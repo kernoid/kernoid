@@ -560,3 +560,115 @@ async fn private_and_confidential_events_stay_the_owners(pool: PgPool) {
     let body = report(&sync(&before)).await;
     assert!(body.contains("private.ics") && body.contains("Clinic"), "{body}");
 }
+
+fn task(uid: &str, lines: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VTODO\r\nUID:{uid}\r\nDTSTAMP:20261001T080000Z\r\n\
+         SUMMARY:{uid}\r\n{lines}END:VTODO\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+/// KPR 0004, 11 to 13: tasks have a collection of their own, which a client finds by its component set.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn tasks_have_their_own_collection(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.account("alice").await;
+    let home = format!("/dav/calendars/{alice}/");
+    let groupware = setup.dav.groupware().clone();
+    let calendar = format!("{home}{}/", groupware.default_calendar(alice).await.unwrap().resource_name);
+    let list = format!("{home}{}/", groupware.default_task_list(alice).await.unwrap().resource_name);
+    let components = r#"<D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><C:supported-calendar-component-set/></D:prop></D:propfind>"#;
+    let set = async |path: &str| text(&setup.request(alice, "PROPFIND", path, &[("depth", "0")], components).await);
+    let (of_calendar, of_list) = (set(&calendar).await, set(&list).await);
+    assert!(of_calendar.contains("VEVENT") && !of_calendar.contains("VTODO"), "{of_calendar}");
+    assert!(of_list.contains("VTODO") && !of_list.contains("VEVENT"), "{of_list}");
+
+    // Neither takes the other's.
+    let paint = task("paint", "DUE:20261105T170000Z\r\nX-OTHER;X-P=1:kept\r\n");
+    let once = event("once", "20261102T140000Z", "", "Once");
+    for (path, body) in [(&calendar, &paint), (&list, &once)] {
+        let response = setup.request(alice, "PUT", &format!("{path}x.ics"), &[], body).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(text(&response).contains("supported-calendar-component"), "{}", text(&response));
+    }
+    let paint_at = format!("{list}paint.ics");
+    let response = setup.request(alice, "PUT", &paint_at, &[], &paint).await;
+    assert_eq!(response.status(), StatusCode::CREATED, "{}", text(&response));
+    // Stored as sent: it has an ETag, and reads as it was written.
+    let tag = response.headers().get("etag").unwrap().to_str().unwrap().to_owned();
+    assert_eq!(text(&setup.request(alice, "GET", &paint_at, &[], "").await), paint);
+    let moved = setup
+        .request(
+            alice,
+            "MOVE",
+            &paint_at,
+            &[("destination", &format!("https://login.firma.example{calendar}p.ics"))],
+            "",
+        )
+        .await;
+    assert_eq!(moved.status(), StatusCode::FORBIDDEN, "{}", text(&moved));
+
+    // What is still to do, as clients ask for it (RFC 4791, 7.8.9).
+    let done = task("done", "STATUS:COMPLETED\r\nCOMPLETED:20261103T100000Z\r\nPERCENT-COMPLETE:100\r\n");
+    setup.request(alice, "PUT", &format!("{list}done.ics"), &[], &done).await;
+    let open = r#"<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/></D:prop>
+      <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VTODO">
+        <C:prop-filter name="COMPLETED"><C:is-not-defined/></C:prop-filter></C:comp-filter></C:comp-filter></C:filter>
+    </C:calendar-query>"#;
+    let body = text(&setup.request(alice, "REPORT", &list, &[("depth", "1")], open).await);
+    assert!(body.contains("paint.ics") && !body.contains("done.ics"), "{body}");
+    let range = r#"<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/></D:prop>
+      <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VTODO">
+        <C:time-range start="20261105T000000Z" end="20261106T000000Z"/></C:comp-filter></C:comp-filter></C:filter>
+    </C:calendar-query>"#;
+    let body = text(&setup.request(alice, "REPORT", &list, &[("depth", "1")], range).await);
+    assert!(body.contains("paint.ics"), "{body}");
+
+    // Ticked off over CalDAV with the ETag, it is so for everyone; a stale one is refused.
+    let ticked = paint.replace("END:VTODO", "STATUS:COMPLETED\r\nCOMPLETED:20261104T100000Z\r\nEND:VTODO");
+    let response = setup.request(alice, "PUT", &paint_at, &[("if-match", &tag)], &ticked).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let response = setup.request(alice, "PUT", &paint_at, &[("if-match", &tag)], &paint).await;
+    assert_eq!(response.status(), StatusCode::PRECONDITION_FAILED);
+
+    // A collection made without saying is for both.
+    setup.request(alice, "MKCALENDAR", &format!("{home}both/"), &[], "").await;
+    let both = set(&format!("{home}both/")).await;
+    assert!(both.contains("VTODO") && both.contains("VEVENT"), "{both}");
+    for (name, body) in [("t.ics", &task("t", "")), ("e.ics", &once)] {
+        let response = setup.request(alice, "PUT", &format!("{home}both/{name}"), &[], body).await;
+        assert_eq!(response.status(), StatusCode::CREATED, "{}", text(&response));
+    }
+}
+
+/// KPR 0004, 14: a guest's categories and alarms are theirs, in CalDAV as in JMAP.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_shared_task_has_everybodys_own_alarms(pool: PgPool) {
+    const ALARM: &str = "BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:x\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n";
+    let setup = setup(pool).await;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let list = setup.dav.groupware().default_task_list(alice).await.unwrap();
+    setup.identity.share_collection(alice, alice, list.id, Principal::Account(bob), "write").await.unwrap();
+    let own = format!("/dav/calendars/{alice}/{}/paint.ics", list.resource_name);
+    let shared = format!("/dav/calendars/{bob}/shared-{}/paint.ics", list.id);
+    let hers = task("paint", &format!("DUE:20261105T170000Z\r\nCATEGORIES:hers\r\n{ALARM}"));
+    setup.request(alice, "PUT", &own, &[], &hers).await;
+    let get = async |account, path: &str| text(&setup.request(account, "GET", path, &[], "").await);
+    let seen = get(bob, &shared).await;
+    assert!(seen.contains("SUMMARY:paint") && !seen.contains("hers") && !seen.contains("VALARM"), "{seen}");
+
+    // Bob adds an alarm and a category, and nothing else: what is stored is not his text, so there is no ETag.
+    let mine = seen.replace("END:VTODO", &format!("CATEGORIES:mine\r\n{ALARM}END:VTODO"));
+    let response = setup.request(bob, "PUT", &shared, &[], &mine).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT, "{}", text(&response));
+    assert!(response.headers().get("etag").is_none());
+    let seen = get(bob, &shared).await;
+    assert!(seen.contains("CATEGORIES:mine") && seen.contains("VALARM"), "{seen}");
+    assert_eq!(get(alice, &own).await, hers);
+    // Bob ticks it off; Alice keeps her own.
+    let done = seen.replace("SUMMARY:paint", "SUMMARY:paint\r\nSTATUS:COMPLETED");
+    setup.request(bob, "PUT", &shared, &[], &done).await;
+    let now = get(alice, &own).await;
+    assert!(now.contains("STATUS:COMPLETED") && now.contains("CATEGORIES:hers") && now.contains("VALARM"), "{now}");
+    assert!(!now.contains("mine"), "{now}");
+}

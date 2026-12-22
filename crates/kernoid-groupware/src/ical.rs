@@ -28,6 +28,8 @@ pub struct ParsedEvent {
     pub span: Option<(Timestamp, Option<Timestamp>)>,
     /// The organizer's address, lower case, without `mailto:`.
     pub organizer: Option<String>,
+    /// For tasks: whether anything is left to do (KPR 0004, 12).
+    pub open: bool,
 }
 
 /// Parses and checks an iCalendar object for a calendar: one UID, one kind of component (RFC 4791, 4.1).
@@ -72,7 +74,8 @@ pub fn parse_event(text: &str, default_tz: TimeZone) -> Result<ParsedEvent> {
         return Err(GroupwareError::Invalid("the UID must have 1 to 255 characters".into()));
     }
     let span = span(&ical, &default_tz);
-    Ok(ParsedEvent { ical, uid, component, span, organizer })
+    let open = component != "VTODO" || kernoid_pim::task::is_open(&ical);
+    Ok(ParsedEvent { ical, uid, component, span, organizer, open })
 }
 
 /// The span of an object's instances (KPR 0004, 3).

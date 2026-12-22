@@ -7,6 +7,7 @@ use std::{net::SocketAddr, sync::Arc};
 use kernoid_accounts::{DnsResolver, Identity};
 use kernoid_config::error::{self, Context};
 use kernoid_config::{Config, Http, Role, format_err};
+use kernoid_mail::proxy::Proxies;
 use kernoid_modules::{Context as ModuleContext, Registry};
 use kernoid_passport::Oidc;
 use kernoid_platform::notify::Notify;
@@ -184,27 +185,11 @@ async fn state(
         state = state.with_mail_dns(checker);
     }
     if services.jmap() {
-        let mut jmap = kernoid_jmap::Jmap::new(
-            stores.mail(),
-            config.mail.max_message_size.max(config.files.max_file_size),
-            stores.queue_lifetime(),
-        )
-        .with_identity(Identity::new(stores.events.clone()))
-        .with_key_directory(Arc::new(kernoid_server::wkd::Lookup::new(config.outbound.trust_proxy)));
-        if services.mail {
-            // Push subscriptions (KPR 0019, 10): made and verified here, woken by the worker.
-            jmap = jmap.with_pusher(Arc::new(stores.web_push()), config.outbound.allow_private_networks);
-        }
-        if services.calendars {
-            jmap = jmap.with_groupware(stores.groupware());
-        }
-        if services.files {
-            jmap = jmap.with_files(stores.files());
-        }
-        if let Some(notify) = notify {
-            // The apps' inbox (KPR 0019, 5).
-            jmap = jmap.with_notify(notify.clone());
-        }
+        // Push subscriptions (KPR 0019, 10): made and verified here, woken by the worker.
+        let jmap = stores
+            .jmap(notify)
+            .with_key_directory(Arc::new(kernoid_server::wkd::Lookup::new(config.outbound.trust_proxy)))
+            .with_pusher(Arc::new(stores.web_push()), config.outbound.allow_private_networks);
         state = state.with_jmap(jmap, mail_events.clone());
     }
     // Calendars and contacts (KPR 0004) over CalDAV and CardDAV.
@@ -299,12 +284,14 @@ async fn smtp(process: &mut Process, certificates: &Certificates) -> error::Resu
     };
     let settings = || kernoid_smtp::Settings::from_config(smtp, &config.mail);
     let max_connections = smtp.max_connections;
+    let proxies = Proxies::new(config.mail.trusted_proxies.clone());
     let tls = certificates.mail_tls(&config, "SMTP")?;
     if tls.is_none() {
         tracing::warn!("no certificates (http.tls or http.acme): SMTP without STARTTLS");
     }
     let server = kernoid_smtp::Server::new(settings(), process.stores.mail(), dns()?, tls.clone())
-        .with_groupware(process.stores.groupware());
+        .with_groupware(process.stores.groupware())
+        .with_proxies(proxies.clone());
     let listener = bind(smtp.listen, "SMTP").await?;
     tracing::info!(address = %smtp.listen, hostname = %smtp.hostname, "smtp listening");
     let stop = process.shutdown.clone();
@@ -319,7 +306,8 @@ async fn smtp(process: &mut Process, certificates: &Certificates) -> error::Resu
         };
         let server =
             kernoid_smtp::Server::submission(settings(), process.stores.mail(), dns()?, tls.clone(), submission)
-                .with_groupware(process.stores.groupware());
+                .with_groupware(process.stores.groupware())
+                .with_proxies(proxies.clone());
         let listener = bind(listen, "submission").await?;
         tracing::info!(address = %listen, implicit_tls, "submission listening");
         let stop = process.shutdown.clone();
@@ -354,7 +342,8 @@ async fn imap(process: &mut Process, certificates: &Certificates, events: &Feed)
             events.clone(),
             tls.clone(),
             implicit_tls,
-        );
+        )
+        .with_proxies(Proxies::new(config.mail.trusted_proxies.clone()));
         let listener = bind(listen, &format!("{protocol:?}")).await?;
         tracing::info!(address = %listen, ?protocol, implicit_tls, "mail clients listening");
         let (max_connections, stop) = (imap.max_connections, process.shutdown.clone());

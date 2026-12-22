@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE push_subscriptions SET sent = sent - $1::text WHERE jsonb_exists(sent, $1::text)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "de3df2b64f3af5c1c57b44a2bb5d8ddf118bdf59255921c3bd15415769b428cb"
+}

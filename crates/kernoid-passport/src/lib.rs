@@ -216,6 +216,12 @@ impl Oidc {
         self.reaching()
     }
 
+    /// Refuses a URL an administrator gives that kernoid may not send requests to (KPR 0024, 9).
+    pub fn check_outbound(&self, url: &str) -> Result<()> {
+        let parsed = url::Url::parse(url).map_err(|_| OidcError::InvalidRequest(format!("{url:?} is not a URL")))?;
+        outbound::check_url(&parsed, self.allow_private).map_err(OidcError::InvalidRequest)
+    }
+
     fn reaching(mut self) -> Self {
         let reach = outbound::Reach { allow_private: self.allow_private, trust_proxy: self.trust_proxy };
         self.outbound = outbound::client(reach);

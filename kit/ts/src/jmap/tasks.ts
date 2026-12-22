@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Tasks and task lists: draft-ietf-jmap-tasks-07 as KPR 0004, 10 to 21 takes it, a Task as JSCalendar 2.0 of
-// draft-ietf-calext-jscalendarbis-23.
-//
-// OPEN: written from the KPR and tested against a server in memory (test/fake.ts), since kernoid's own is built in the
-// same release. To check against it: what `Task/get` leaves out when a property has its default, the ids of instances,
-// `kernoid:external`, the errors' `properties`. `TaskNotification`, `shareWith` and alerts come with stages 2 and 3.
+// draft-ietf-calext-jscalendarbis-23. `Task/get` leaves out what a task does not have.
 
 import type { CalendarAlert, CalendarObject, Open } from "./jscalendar.js";
 import type { Duration, Id, LocalDateTime, SetOf, TimeZoneId, UtcDate } from "./types.js";

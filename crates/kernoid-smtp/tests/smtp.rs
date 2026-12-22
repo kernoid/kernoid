@@ -814,3 +814,44 @@ async fn submission_stops_at_the_limit_of_sending(pool: PgPool) {
     assert_eq!(refused, "451 4.7.1 Sending is blocked for this account for now; ask your administrator");
     assert_eq!(setup.messages(alice, Role::Inbox).await.len(), 1);
 }
+
+/// Behind a load balancer the client's address comes from the PROXY protocol; from others the header is no SMTP, and a
+/// proxy that sends none is not served.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_load_balancer_names_the_client(pool: PgPool) {
+    use kernoid_mail::proxy::Proxies;
+    let setup = setup(pool).await;
+    let alice = setup.account("alice").await;
+    let serve = async |trusted: &str| {
+        let server = setup.server(Dns::offline(), None).with_proxies(Proxies::new(vec![trusted.parse().unwrap()]));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(server.serve(listener, 10, tokio_util::sync::CancellationToken::new()));
+        let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        Client { stream: BufReader::new(stream) }
+    };
+    let header = "PROXY TCP4 192.0.2.77 198.51.100.1 56324 25\r\n";
+
+    let mut client = serve("127.0.0.0/8").await;
+    client.send(&format!("{header}EHLO sender.example\r\n")).await;
+    assert!(client.response().await.starts_with("220 "));
+    assert!(client.response().await.starts_with("250-"));
+    client.command("MAIL FROM:<bob@sender.example>").await;
+    client.command("RCPT TO:<alice@firma.example>").await;
+    client.command("DATA").await;
+    client.send(&message("bob@sender.example", "Hello", "proxied@sender.example", "")).await;
+    assert_eq!(client.response().await, "250 2.0.0 Message accepted for delivery");
+    let stored = &setup.messages(alice, Role::Inbox).await[0];
+    assert!(stored.starts_with("Received: from sender.example (unknown [192.0.2.77])"), "{stored}");
+
+    let mut plain = serve("127.0.0.0/8").await;
+    plain.send("EHLO sender.example\r\n").await;
+    let mut line = String::new();
+    let read = tokio::time::timeout(Duration::from_secs(5), plain.stream.read_line(&mut line)).await.unwrap();
+    assert!(matches!(read, Ok(0) | Err(_)), "closed without a word: {line}");
+
+    let mut other = serve("10.0.0.0/8").await;
+    assert!(other.response().await.starts_with("220 "));
+    other.send(header).await;
+    assert!(other.response().await.starts_with("50"));
+}

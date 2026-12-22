@@ -9,7 +9,7 @@ ALTER TABLE privacy_requests ADD COLUMN export_size bigint;
 -- Looking for what restricts a subject, and for the exports to remove with them.
 CREATE INDEX privacy_requests_by_subject ON privacy_requests (instance_id, subject, requested_at);
 
--- The complete list: that of 0119 with the rights named above.
+-- The complete list: that of 0120 with the rights named above.
 CREATE OR REPLACE FUNCTION kernoid_grant_runtime(runtime name) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
     -- Events are read and added, never changed or removed.
@@ -69,6 +69,9 @@ BEGIN
     -- pruned.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON groupware_accounts, calendars, calendar_events,
                    calendar_notifications, addressbooks, contacts TO %I', runtime);
+    -- What people keep for themselves about shared tasks, and what others did to theirs (KPR 0004, 14 and 16).
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON task_personal, tasklist_personal, task_notifications TO %I',
+                   runtime);
     EXECUTE format('GRANT SELECT, INSERT, DELETE ON groupware_changes TO %I', runtime);
     -- Files are data like mail (RFC 0005): the store is created and changed, and removed when its person is erased;
     -- nodes, contents and locks are created, changed and destroyed; the journal is written and pruned.

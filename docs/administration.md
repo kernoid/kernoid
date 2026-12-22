@@ -29,13 +29,14 @@ A permission allows one kind of administration. **Tenant permissions** act withi
 | `identity_providers.manage` | connecting identity providers accounts log in with ([Identity providers]({{ '/federation/' | relative_url }})) |
 | `provisioning.manage` | SCIM tokens for the tenant's directory |
 | `privacy.manage` | exporting, erasing and restricting what is kept about people; holds, retention, consents ([Privacy]({{ '/privacy/' | relative_url }})) |
+| `webhooks.manage` | the tenant's [webhooks](#webhooks): seeing them with their addresses, setting, testing and removing them |
 
 **Instance permissions** act on the instance:
 
 | Permission | Allows |
 |---|---|
 | `instance.read` | seeing the instance, its domains, tenants, instance roles and signing keys, and the queue of outgoing mail |
-| `instance.manage` | the instance's name, domains and signing keys |
+| `instance.manage` | the instance's name, domains, signing keys and [webhooks](#webhooks) |
 | `tenants.manage` | creating, renaming, deactivating tenants; marking their domains verified without DNS |
 | `instance_roles.manage` | granting and revoking instance roles |
 
@@ -162,6 +163,20 @@ Identity and administration are events, so the audit log is read from them: who 
 account's history). The tenant's events need `directory.read` – the built-in `auditor` role has it –, the instance's
 own (`scope=instance`) `instance.read`. Logins are events too (`session.created`). Events hold no passwords, tokens or
 other secrets: those never enter them.
+
+## Webhooks
+
+A webhook tells a service outside that something happened in the administration – an account was added, a role granted,
+a domain verified –, by signed requests with ids and nothing else. A tenant's webhooks hear of the tenant, the instance's
+(`"scope": "instance"`, permission `instance.manage`) of all its tenants. They are set over `/v1/webhooks`, GraphQL
+(`webhooks`, `addWebhook`, …) and with [`kernoid webhooks`]({{ '/cli/' | relative_url }}#webhooks); the web app has no page for
+them yet (`OPEN`). What a receiver has to do is in
+[Connect your app]({{ '/connect-your-app/' | relative_url }}#hear-of-administrative-events-webhooks), the types of events in
+[KPR 0024](https://github.com/kernoid/kernoid/blob/main/kpr/0024-administration-configuration-modules.md), 10.6.
+
+A webhook whose receiver takes nothing for days becomes `failing`: kernoid stops sending, keeps collecting for up to 30
+days and tells those who may change it. Setting and changing one is in the audit log – with its host, not its whole address,
+which may hold a secret.
 
 ## Removing accounts
 

@@ -17,11 +17,13 @@ use axum::{
     },
 };
 use futures_util::stream::{self, Stream, StreamExt};
-use kernoid_accounts::{IdentityError, services::Service};
+use kernoid_accounts::{Identity, IdentityError, app_password::AppLogin, services::Service};
+use kernoid_config::Services;
 use kernoid_jmap::{Caller, Jmap};
 use serde::Deserialize;
+use uuid::Uuid;
 
-use crate::{AppState, Client, Problem, instance::of_request};
+use crate::{AppState, Client, Problem, instance::of_request, jmap_watch::Watcher};
 
 /// The JMAP of this installation; absent where kernoid handles no mail and no files.
 #[allow(clippy::result_large_err, reason = "the error is the finished answer, built once on the error path")]
@@ -54,11 +56,7 @@ pub(crate) struct MailCaller {
 #[allow(clippy::result_large_err, reason = "the error is the finished answer, built once on the error path")]
 /// Logs in the caller of a program's request – with a kernoid session or HTTP Basic – as an account of this instance
 /// with one of `services`.
-async fn log_in(
-    parts: &Parts,
-    state: &AppState,
-    services: &[Service],
-) -> Result<(kernoid_accounts::account::AccountInfo, String), Response> {
+async fn log_in(parts: &Parts, state: &AppState, services: &[Service]) -> Result<(AppLogin, String), Response> {
     let client = parts.extensions.get::<Client>().cloned();
     let instance = of_request(&state.identity, client.as_ref())
         .await
@@ -73,30 +71,40 @@ async fn log_in(
         .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("basic"))
         .and_then(|(_, token)| kernoid_codec::base64::STANDARD.decode(token.trim()).ok())
         .and_then(|decoded| String::from_utf8(decoded).ok());
-    let account = if let Some(basic) = basic {
+    let whole = |account| AppLogin { account, tasks_only: false, project: None };
+    let login = if let Some(basic) = basic {
         let (user, password) = basic.split_once(':').ok_or_else(|| unauthorized(&parts.headers))?;
         let address = client.as_ref().map(|client| client.address);
         match state.identity.program_login(user, password, address, services, Some(instance.id)).await {
-            Ok(account) => account,
+            Ok(account) => whole(account),
             Err(IdentityError::InvalidCredentials) => return Err(unauthorized(&parts.headers)),
             Err(error) => return Err(crate::sessions::problem(error)),
         }
     } else {
         let token = crate::cookie::session_token(state, &parts.method, &parts.headers, Some(&instance))
             .map_err(|_| unauthorized(&parts.headers))?;
-        // A kernoid session (`ks1.…`), or an app's OpenID Connect access token with the scope `urn:kernoid:data`.
-        let account = if token.starts_with("ks1.") {
-            state.identity.data_session(instance.id, &token).await.map(|session| session.account)
+        // A kernoid session (`ks1.…`), or an app's OpenID Connect access token with the scope `urn:kernoid:data`
+        // or `urn:kernoid:data:tasks`.
+        let login = if token.starts_with("ks1.") {
+            state.identity.data_session(instance.id, &token).await.map(|session| whole(session.account))
         } else {
-            state.identity.data_token_login(&token).await
+            state.identity.app_token_login(&token).await
         };
-        account.map_err(|_| unauthorized(&parts.headers))?
+        login.map_err(|_| unauthorized(&parts.headers))?
     };
     // An account of another instance does not use this one.
-    if account.instance != instance.id {
+    if login.account.instance != instance.id {
         return Err(unauthorized(&parts.headers));
     }
-    Ok((account, base))
+    Ok((login, base))
+}
+
+/// The answer to an access token for tasks alone where there is more than tasks (KPR 0004, 13.6; RFC 6750, 3.1).
+fn tasks_only() -> Response {
+    let mut response = Problem::new(StatusCode::FORBIDDEN).detail("this login is for tasks over JMAP").into_response();
+    let challenge = "Bearer realm=\"kernoid\", error=\"insufficient_scope\", scope=\"urn:kernoid:data\"";
+    response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(challenge));
+    response
 }
 
 impl<S> FromRequestParts<S> for MailCaller
@@ -108,7 +116,11 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
         let state = AppState::from_ref(state);
-        let (account, _) = log_in(parts, &state, &[Service::Mail]).await?;
+        let (login, _) = log_in(parts, &state, &[Service::Mail]).await?;
+        if login.tasks_only {
+            return Err(tasks_only());
+        }
+        let account = login.account;
         // Only an account with the service `mail` has mail, calendars and contacts (KPR 0003, 4; KPR 0004, 2).
         match state.identity.has_service(account.id, Service::Mail).await {
             Ok(true) => {}
@@ -131,6 +143,68 @@ where
     }
 }
 
+/// Accounts as JMAP's callers: what each has, as far as the installation and its tenant have it (KPR 0008, 4).
+#[derive(Debug, Clone)]
+pub struct Callers {
+    identity: Identity,
+    services: Services,
+}
+
+impl Callers {
+    pub fn new(identity: Identity, services: Services) -> Self {
+        Self { identity, services }
+    }
+
+    /// `account` now, with a login for all it has; none when it is not active or has none of JMAP's services.
+    pub(crate) async fn by_id(&self, account: Uuid) -> Result<Option<Caller>, IdentityError> {
+        self.now(account, false, None).await
+    }
+
+    /// `caller` now: its account as it is, its login no wider than it was.
+    pub(crate) async fn again(&self, caller: &Caller) -> Result<Option<Caller>, IdentityError> {
+        self.now(caller.account, caller.tasks_only, caller.program).await
+    }
+
+    async fn now(
+        &self,
+        account: Uuid,
+        tasks_only: bool,
+        project: Option<Uuid>,
+    ) -> Result<Option<Caller>, IdentityError> {
+        match self.identity.account(account).await {
+            Ok(account) if account.active && !account.removed => {
+                self.of(AppLogin { account, tasks_only, project }).await
+            }
+            Ok(_) | Err(IdentityError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// What the account has, as far as the installation runs it and gives the tenant (KPR 0008, 4), and – with a login
+    /// for tasks alone (KPR 0004, 13.6) – of that only the calendars' store, where tasks live.
+    async fn of(&self, login: AppLogin) -> Result<Option<Caller>, IdentityError> {
+        let AppLogin { account, tasks_only, project } = login;
+        let mail = self.identity.has_service(account.id, Service::Mail).await?;
+        let files = self.identity.has_service(account.id, Service::Files).await?;
+        let off = self.identity.account_services_off(account.id).await?;
+        let on = |service: &str| !off.iter().any(|name| name == service);
+        let services = self.services;
+        let caller = Caller {
+            account: account.id,
+            tenant: account.tenant,
+            username: account.address,
+            mail: !tasks_only && mail && services.mail && on("mail"),
+            calendars: mail && services.calendars && on("calendars"),
+            files: !tasks_only && files && services.files && on("files"),
+            shared_files: !tasks_only && services.files && on("files"),
+            relay: !tasks_only && services.relay && on("relay"),
+            tasks_only,
+            program: project,
+        };
+        Ok((caller.mail || caller.calendars || caller.files).then_some(caller))
+    }
+}
+
 /// The caller of a JMAP request, logged in: an account with mail, files or both (KPR 0005, 8).
 pub(crate) struct JmapCaller(pub(crate) Caller, pub(crate) String);
 
@@ -143,42 +217,28 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
         let state = AppState::from_ref(state);
-        let (account, base) = log_in(parts, &state, &[Service::Mail, Service::Files]).await?;
-        let has = |service| state.identity.has_service(account.id, service);
-        let (mail, files) = match (has(Service::Mail).await, has(Service::Files).await) {
-            (Ok(mail), Ok(files)) => (mail, files),
-            (Err(error), _) | (_, Err(error)) => return Err(crate::sessions::problem(error)),
-        };
-        // What the account has, as far as the installation runs it (KPR 0008, 4).
-        // and gives the tenant.
-        let off = match state.identity.account_services_off(account.id).await {
-            Ok(off) => off,
-            Err(error) => return Err(crate::sessions::problem(error)),
-        };
-        let on = |service: &str| !off.iter().any(|name| name == service);
-        let services = state.services;
-        let (calendars, mail, files, shared_files) = (
-            mail && services.calendars && on("calendars"),
-            mail && services.mail && on("mail"),
-            files && services.files && on("files"),
-            services.files && on("files"),
-        );
-        if !mail && !calendars && !files {
-            return Err(Problem::new(StatusCode::FORBIDDEN)
-                .detail("this account has no mail, calendars or files")
-                .into_response());
-        }
-        let caller = Caller {
-            account: account.id,
-            tenant: account.tenant,
-            username: account.address,
-            mail,
-            calendars,
-            files,
-            shared_files,
-            relay: services.relay && on("relay"),
-        };
+        let (login, base) = log_in(parts, &state, &[Service::Mail, Service::Files]).await?;
+        let callers = Callers::new(state.identity.clone(), state.services);
+        let caller = callers.of(login).await.map_err(crate::sessions::problem)?.ok_or_else(|| {
+            Problem::new(StatusCode::FORBIDDEN).detail("this account has no mail, calendars or files").into_response()
+        })?;
         Ok(Self(caller, base))
+    }
+}
+
+/// The same for what is not JMAP – WebDAV, a file written directly, an email shown: not with a login for tasks alone.
+pub(crate) struct DataCaller(pub(crate) Caller);
+
+impl<S> FromRequestParts<S> for DataCaller
+where
+    S: Send + Sync,
+    AppState: FromRef<S>,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
+        let JmapCaller(caller, _) = JmapCaller::from_request_parts(parts, state).await?;
+        if caller.tasks_only { Err(tasks_only()) } else { Ok(Self(caller)) }
     }
 }
 
@@ -285,7 +345,7 @@ const VIEW_POLICY: &str = "sandbox allow-popups allow-popups-to-escape-sandbox; 
 /// The HTML part of an email as a page of its own, for the web app's original view.
 pub(crate) async fn view(
     State(state): State<AppState>,
-    JmapCaller(caller, _): JmapCaller,
+    DataCaller(caller): DataCaller,
     Path((account, blob)): Path<(String, String)>,
 ) -> Response {
     let jmap = match jmap(&state) {
@@ -414,6 +474,8 @@ pub(crate) async fn download(
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct EventSourceQuery {
+    /// The types to hear of, comma-separated; `*` or nothing: all.
+    types: Option<String>,
     closeafter: Option<String>,
     ping: Option<u64>,
 }
@@ -421,7 +483,7 @@ pub(crate) struct EventSourceQuery {
 /// Writes a file's content directly (draft-ietf-jmap-filenode, 4.1; KPR 0005, 8): `PUT` with the new content.
 pub(crate) async fn write_file(
     State(state): State<AppState>,
-    JmapCaller(caller, _): JmapCaller,
+    DataCaller(caller): DataCaller,
     Path((account, node)): Path<(String, String)>,
     headers: HeaderMap,
     body: axum::body::Body,
@@ -455,8 +517,8 @@ pub(crate) fn write_problem(error: kernoid_files::FilesError) -> Response {
     Problem::new(status).detail(error.to_string()).into_response()
 }
 
-/// The push stream (RFC 8620, 7.3): a `state` event whenever the mail of the caller's account or of one shared with
-/// it changes, or the caller's files, and pings if asked for.
+/// The push stream (RFC 8620, 7.3): a `state` event with the current states of all the caller reaches, then one
+/// whenever some of them moved, and pings if asked for.
 pub(crate) async fn event_source(
     State(state): State<AppState>,
     JmapCaller(caller, _): JmapCaller,
@@ -466,29 +528,15 @@ pub(crate) async fn event_source(
         Ok(jmap) => jmap.clone(),
         Err(response) => return response,
     };
-    let Some(events) = state.mail_events.clone() else {
+    let Some(events) = &state.mail_events else {
         return Problem::new(StatusCode::NOT_FOUND).detail("no push here").into_response();
     };
     let close_after_state = query.closeafter.as_deref() == Some("state");
-    let receiver = events.subscribe();
-    // The caller's own account and those shared with it when the stream began.
-    let watched = jmap.watched(&caller).await.unwrap_or_else(|_| vec![caller.account]);
-    let first = jmap.state_change(&caller, &watched).await.ok();
-    let watching = (receiver, jmap, watched, caller);
-    let changes = stream::unfold(watching, move |(mut receiver, jmap, watched, caller)| async move {
-        loop {
-            match receiver.recv().await {
-                Ok(changed) if !watched.contains(&changed) => continue,
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    let change = jmap.state_change(&caller, &watched).await.ok()?;
-                    return Some((change, (receiver, jmap, watched, caller)));
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
-            }
-        }
-    });
-    let stream: std::pin::Pin<Box<dyn Stream<Item = serde_json::Value> + Send>> =
-        Box::pin(stream::iter(first).chain(changes));
+    let types = query.types.as_deref().filter(|types| !types.is_empty() && *types != "*");
+    let types = types.map(|types| types.split(',').map(|kind| kind.trim().to_owned()).collect());
+    let watcher = Watcher::new(jmap, Callers::new(state.identity.clone(), state.services), caller, events, types);
+    let changes = stream::unfold(watcher, |mut watcher| async move { Some((watcher.next().await?, watcher)) });
+    let stream: std::pin::Pin<Box<dyn Stream<Item = serde_json::Value> + Send>> = Box::pin(changes);
     let stream = if close_after_state { Box::pin(stream.take(1)) } else { stream };
     let events = stream.map(|change| Ok::<_, Infallible>(Event::default().event("state").data(change.to_string())));
     // A ping interval of at least 30 seconds (RFC 8620, 7.3 lets the server choose); without, keep-alive comments.

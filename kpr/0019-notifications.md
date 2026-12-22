@@ -224,12 +224,21 @@ operator: what a device registers, kernoid sends to.
 
 ### 10.2 Sending
 
-- On verification, the mail store's state and the inbox's next UID are recorded.
-- The worker (role `worker`) listens to changes of mail stores, gathers them for two seconds and sends each verified
-  subscription a `StateChange` of the mail types it asked for. `EmailDelivery` is included exactly when the inbox's
-  next UID grew, and sent with `Urgency: high`.
-- A subscription is claimed with a conditional update before sending, so that with several workers each change is
-  sent once.
+- Every type with a JMAP state is pushed – mail, calendars, contacts, files, notifications (section 2) and, once there
+  are methods for them, tasks –, in the account's own stores and those shared with it, directly or through a group.
+- A subscription keeps what it was told last: per account and type the state (`push_subscriptions.sent`). On
+  verification, these are the current ones.
+- The worker (role `worker`) listens to changes, gathers them for two seconds and looks at the subscriptions of the
+  account that changed and of those something of it is shared with. Each is sent one `StateChange` of the types it asked
+  for whose state is another than it was told. At its start, and when it missed changes, the worker compares every
+  subscription.
+- The state of `EmailDelivery` is the inbox's next UID, which grows exactly when mail comes in. A change with it is sent
+  with `Urgency: high`; for a shared mailbox it is told only to who may read its inbox.
+- An account that comes into sight because something of it was shared is noted, and told of with its next change. One
+  that is no longer shared is forgotten. An account that is not active, or has none of the services, is sent nothing.
+- `Notification` is not part of this: a notice is pushed by itself, as its kind and the account's choices say.
+- What was told is noted with a conditional update before sending, so that with several workers each change is sent
+  once; who loses reads the subscription again.
 - Messages to subscriptions with `keys` are encrypted with `aes128gcm` (RFC 8291); a subscription without `keys` gets
   the JSON as it is.
 - Messages are signed with the instance's VAPID key: ES256, made at first use, its private key sealed with the main
@@ -237,9 +246,8 @@ operator: what a device registers, kernoid sends to.
   (`applicationServerKey`). The VAPID `sub` is the instance's primary domain.
 - A push service answering 404 or 410 removes the subscription. Expired subscriptions are removed hourly.
 
-Every type with a JMAP state is pushed – mail, calendars, contacts, files, notifications (section 2), in the
-account's own stores and those shared with it. **OPEN:** only the own store's mail types and `Notification` are pushed
-yet.
+**OPEN:** a store that changes all the time wakes a device every few seconds; whether changes other than new mail wait
+longer is not decided.
 
 ### 10.3 The web app
 
@@ -247,6 +255,20 @@ With notifications switched on in the account, the web app registers its service
 scope `/app/`) and a subscription for `EmailDelivery`, renewed at each start. The service worker confirms the
 verification. When mail arrived and no window of the app is in front, it asks kernoid over JMAP with the session
 cookie for new unread mail in the inbox and shows sender and subject.
+
+### 10.4 While an app is open
+
+The event stream (`/jmap/eventsource`, RFC 8620, 7.3) and the WebSocket (`/jmap/ws`, RFC 8887) tell the same as 10.2, and
+`Notification`, without a subscription:
+
+- The first `StateChange` names the current state of every type the caller reaches; each later one only what moved. So
+  nothing is missed after a break, and neither `Last-Event-ID` nor `pushState` is needed.
+- `types` (the stream) and `dataTypes` (`WebSocketPushEnable`) limit it to the types named.
+- What is shared with the caller is read again with each change and once a minute. An account that is deactivated or
+  loses the services is hung up on.
+- **Browser apps of another origin** cannot send `Authorization` with `EventSource` or `WebSocket`. They read the event
+  stream with `fetch`, which can: the endpoint answers any origin, without cookies. A login in the URL – where logs and
+  histories keep it – is not offered, nor a ticket for the WebSocket: it would carry nothing that `fetch` does not.
 
 ## 11. APNs and FCM with the operator's keys
 

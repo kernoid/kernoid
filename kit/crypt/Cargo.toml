@@ -68,6 +68,8 @@ otp = ["dep:aws-lc-rs", "secret"]
 secret = ["dep:getrandom", "dep:hmac"]
 # PKCE (`pkce`, RFC 7636, S256): verifiers, challenges and their check – kernoid's provider, its clients, kernoid-auth.
 pkce = ["secret"]
+# Signatures of webhooks (`webhook`): Standard Webhooks 1.0.0, both sides – kernoid sends, programs check.
+webhook = ["secret"]
 
 [lints]
 workspace = true

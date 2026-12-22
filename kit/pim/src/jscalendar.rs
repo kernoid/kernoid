@@ -8,7 +8,8 @@
 //! `{"excluded": true}`. Times keep their zone: a `TZID` becomes its IANA name, UTC `Etc/UTC`, a floating time no
 //! `timeZone`, a date `showWithoutTime`; a zone only the calendar's `VTIMEZONE` defines is converted to UTC (OPEN:
 //! `timeZones`). What has no JSCalendar property is kept: properties in `iCalProps` (`[name, params, "unknown",
-//! value]`, the value as written) and components in `iCalComponents` (their text), so that they go back unchanged.
+//! value]`, the value as written) and components in `iCalComponents` (their text), so that they go back unchanged. What
+//! a Task has of its own is in [`crate::task`].
 //! Back to iCalendar, every override is a whole component, and each IANA zone used gets its `VTIMEZONE`.
 
 use std::{
@@ -20,11 +21,12 @@ use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    content::{Error, Param, Property, escape},
+    content::{Error, Param, Property},
     expand::{Instance, duration_of, start_of},
     ical::Component,
     jmap,
     recur::{Frequency, Rule, parse_weekday, weekday_code},
+    task,
     time::{self, Duration, Time, format_local, format_utc, parse_local, parse_utc},
     tz::{self, Zones},
 };
@@ -32,8 +34,9 @@ use crate::{
 type Object = Map<String, Value>;
 
 /// Keys of an object that do not belong into an override's patch.
-const NOT_PATCHED: [&str; 11] = [
+const NOT_PATCHED: [&str; 12] = [
     "@type",
+    "version",
     "uid",
     "prodId",
     "method",
@@ -147,17 +150,14 @@ pub fn from_icalendar(calendar: &Component) -> Vec<Object> {
                     let Some(id) = part.property("RECURRENCE-ID").and_then(Property::time_value) else { continue };
                     let key = frame.local_key(&id, &zones);
                     let mut full = component_object(part, &zones);
-                    if part.property("DTEND").is_none()
-                        && part.property("DURATION").is_none()
-                        && part.property("DUE").is_none()
-                    {
+                    if part.is("VEVENT") && part.property("DTEND").is_none() && part.property("DURATION").is_none() {
                         // Lasts as its series.
                         if let Some(duration) = base.get("duration") {
                             full.insert("duration".into(), duration.clone());
                         }
                     }
                     let mut base = base.clone();
-                    base.insert("start".into(), json!(key));
+                    task::move_to(&mut base, &key);
                     patches.insert(key, Value::Object(diff(&base, &full)));
                 }
                 if !patches.is_empty() {
@@ -264,12 +264,19 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
     let mut object = Object::new();
     let task = component.is("VTODO");
     object.insert("@type".into(), json!(if task { "Task" } else { "Event" }));
+    if task {
+        object.insert("version".into(), json!(task::VERSION));
+    }
     if let Some(uid) = component.uid() {
         object.insert("uid".into(), json!(uid));
     }
     let mut extra: Vec<&Property> = Vec::new();
-    // Times.
-    let start = component.property("DTSTART").and_then(Property::time_value);
+    // Times. A task that repeats without a start is one of its due dates (JSCalendar wants a start then).
+    let recurs = ["RRULE", "RDATE", "RECURRENCE-ID"].iter().any(|name| component.property(name).is_some());
+    let start = match component.property("DTSTART").and_then(Property::time_value) {
+        None if task && recurs => component.property("DUE").and_then(Property::time_value),
+        start => start,
+    };
     let (start_local, zone_name) = match &start {
         Some(start) => {
             let (local, zone) = local_and_zone(start, zones);
@@ -289,18 +296,31 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
     if task {
         if let Some(due) = component.property("DUE").and_then(Property::time_value) {
             let (local, zone) = local_and_zone(&due, zones);
+            // In the time zone of the start, if both have one.
+            let start_zone = zone_name.as_deref().filter(|_| zone.is_some() && zone != zone_name).and_then(tz::iana);
+            let local = match start_zone {
+                Some(zone) => format_local(zone.to_datetime(due.resolve(zones, &TimeZone::UTC))),
+                None => local,
+            };
             object.insert("due".into(), json!(local));
-            if zone_name.is_none()
-                && let Some(zone) = zone
-            {
-                object.insert("timeZone".into(), json!(zone));
+            if start.is_none() {
+                if let Some(zone) = zone {
+                    object.insert("timeZone".into(), json!(zone));
+                }
+                if due.is_date() {
+                    object.insert("showWithoutTime".into(), json!(true));
+                }
             }
-            if due.is_date() {
-                object.insert("showWithoutTime".into(), json!(true));
+        } else if let Some(duration) = component.property("DURATION") {
+            // A window: due when it ends. The line is kept, and stands as long as it says the same.
+            let end = start_local.as_deref().and_then(parse_local).and_then(|at| task::window_end(at, &duration.value));
+            if let Some(end) = end {
+                object.insert("due".into(), json!(format_local(end)));
             }
+            extra.push(duration);
         }
-        if let Some(duration) = component.property("DURATION").and_then(|d| Duration::parse(&d.value)) {
-            object.insert("estimatedDuration".into(), json!(duration.to_string()));
+        if component.property("SHOW-WITHOUT-TIME").is_some_and(|show| show.value.trim().eq_ignore_ascii_case("TRUE")) {
+            object.insert("showWithoutTime".into(), json!(true));
         }
     } else if let Some(start) = &start {
         let duration = civil_duration(component, start, zones);
@@ -312,16 +332,54 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
     let mut virtual_locations = Object::new();
     let mut keywords = Object::new();
     let mut links = Object::new();
-    let mut related = Object::new();
+    let mut related: Vec<&Property> = Vec::new();
+    let (mut categories, mut ref_ids, mut external) = (Object::new(), Object::new(), Object::new());
+    let mut js_props: Vec<&Property> = Vec::new();
+    // Of a task, the entries of its maps keep their ids.
+    let key_of = |property: &Property, prefix: &str, taken: &Object| {
+        task::key_for(property.param("JSID").filter(|_| task), prefix, taken)
+    };
     for property in &component.properties {
         match property.name.as_str() {
+            "ESTIMATED-DURATION" if task => match Duration::parse(&property.value) {
+                Some(duration) => {
+                    object.insert("estimatedDuration".into(), json!(duration.to_string()));
+                }
+                None => extra.push(property),
+            },
+            "X-APPLE-SORT-ORDER" if task => match property.integer() {
+                Some(order) if (0..1 << 31).contains(&order) => {
+                    object.insert("sortOrder".into(), json!(order));
+                }
+                _ => extra.push(property),
+            },
+            "CONCEPT" if task => {
+                categories.insert(property.value.trim().to_owned(), json!(true));
+            }
+            "REFID" if task => {
+                ref_ids.insert(property.as_text().trim().to_owned(), json!(true));
+            }
+            "LINK" | "URL" if task => match task::link_of(property) {
+                Some(link) => {
+                    links.insert(key_of(property, "k", &links), Value::Object(link));
+                }
+                None => extra.push(property),
+            },
+            task::EXTERNAL_PROPERTY if task => match task::external_of(property) {
+                Some((program, entry)) if !external.contains_key(&program) => {
+                    external.insert(program, entry);
+                }
+                _ => extra.push(property),
+            },
+            "JSPROP" if task => js_props.push(property),
+            "SHOW-WITHOUT-TIME" if task => {}
             "SUMMARY" => insert_text(&mut object, "title", property),
             "DESCRIPTION" if !object.contains_key("description") => insert_text(&mut object, "description", property),
             "LOCATION" => {
                 let mut location = Object::new();
                 location.insert("@type".into(), json!("Location"));
                 location.insert("name".into(), json!(property.as_text()));
-                locations.insert(format!("l{}", locations.len() + 1), Value::Object(location));
+                locations.insert(key_of(property, "l", &locations), Value::Object(location));
             }
             "GEO" => {
                 let fields = property.fields();
@@ -333,7 +391,7 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
                         }
                         _ => {
                             locations.insert(
-                                format!("l{}", locations.len() + 1),
+                                key_of(property, "l", &locations),
                                 json!({ "@type": "Location", "coordinates": uri }),
                             );
                         }
@@ -354,7 +412,7 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
                 if !features.is_empty() {
                     location.insert("features".into(), Value::Object(features));
                 }
-                virtual_locations.insert(format!("v{}", virtual_locations.len() + 1), Value::Object(location));
+                virtual_locations.insert(key_of(property, "v", &virtual_locations), Value::Object(location));
             }
             "STATUS" => {
                 let status = property.as_text().trim().to_ascii_lowercase();
@@ -421,17 +479,9 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
                     link.insert("title".into(), json!(name));
                 }
                 link.insert("rel".into(), json!("enclosure"));
-                links.insert(format!("k{}", links.len() + 1), Value::Object(link));
+                links.insert(key_of(property, "k", &links), Value::Object(link));
             }
-            "RELATED-TO" => {
-                let relation = property.param("RELTYPE").unwrap_or("PARENT").to_ascii_lowercase();
-                let entry = related
-                    .entry(property.as_text().trim().to_owned())
-                    .or_insert_with(|| json!({ "@type": "Relation", "relation": {} }));
-                if let Some(Value::Object(relations)) = entry.get_mut("relation") {
-                    relations.insert(relation, json!(true));
-                }
-            }
+            "RELATED-TO" => related.push(property),
             "RRULE" if !object.contains_key("recurrenceRule") => match property.value.parse::<Rule>() {
                 Ok(rule) => {
                     object.insert("recurrenceRule".into(), rule_object(&rule, start.as_ref(), zones));
@@ -443,7 +493,9 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
             _ => extra.push(property),
         }
     }
-    let participants = participants(component, &mut object);
+    let (related, kept) = task::relations(&related);
+    extra.extend(kept);
+    let participants = participants(component, &mut object, task);
     if !participants.is_empty() {
         object.insert("participants".into(), Value::Object(participants));
     }
@@ -453,6 +505,9 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
         ("keywords", keywords),
         ("links", links),
         ("relatedTo", related),
+        ("categories", categories),
+        (task::REF_IDS, ref_ids),
+        (task::EXTERNAL, external),
     ] {
         if !map.is_empty() {
             object.insert(key.into(), Value::Object(map));
@@ -462,9 +517,10 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
     let mut alerts = Object::new();
     let mut components = Vec::new();
     for inner in &component.components {
-        match alert_object(inner) {
+        match alert_object(inner, task) {
             Some(alert) => {
-                alerts.insert(format!("a{}", alerts.len() + 1), Value::Object(alert));
+                let id = inner.text("JSID").filter(|_| task);
+                alerts.insert(task::key_for(id.as_deref(), "a", &alerts), Value::Object(alert));
             }
             None => components.push(json!(inner.to_string())),
         }
@@ -478,6 +534,7 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
     if !components.is_empty() {
         object.insert("iCalComponents".into(), Value::Array(components));
     }
+    task::restore(&mut object, &js_props);
     object
 }
 
@@ -553,7 +610,7 @@ fn addresses(property: &Property, name: &str) -> Object {
     property.param_values(name).map(|value| (value.to_owned(), json!(true))).collect()
 }
 
-fn participants(component: &Component, object: &mut Object) -> Object {
+fn participants(component: &Component, object: &mut Object, task: bool) -> Object {
     let mut out = Object::new();
     let organizer = component.property("ORGANIZER");
     if let Some(organizer) = organizer {
@@ -598,14 +655,25 @@ fn participants(component: &Component, object: &mut Object) -> Object {
             organizer_merged = true;
         }
         participant.insert("roles".into(), Value::Object(roles));
-        if let Some(status) = attendee.param("PARTSTAT") {
-            participant.insert("participationStatus".into(), json!(status.to_ascii_lowercase()));
+        if let Some(status) = attendee.param("PARTSTAT").map(str::to_ascii_lowercase) {
+            // What is done about a task: the participant takes part in it, and is this far.
+            let status = match status.as_str() {
+                "completed" | "in-process" | "failed" if task => {
+                    participant.insert("progress".into(), json!(status));
+                    "accepted".to_owned()
+                }
+                _ => status,
+            };
+            participant.insert("participationStatus".into(), json!(status));
         }
         if attendee.param("RSVP").is_some_and(|rsvp| rsvp.eq_ignore_ascii_case("TRUE")) {
             participant.insert("expectReply".into(), json!(true));
         }
         participant_params(attendee, &mut participant);
-        let id = participant_id(address.as_deref().unwrap_or(""), &out);
+        let id = match attendee.param("JSID").filter(|_| task) {
+            Some(id) => task::key_for(Some(id), "p", &out),
+            None => participant_id(address.as_deref().unwrap_or(""), &out),
+        };
         out.insert(id, Value::Object(participant));
     }
     if let Some(organizer) = organizer
@@ -619,7 +687,10 @@ fn participants(component: &Component, object: &mut Object) -> Object {
         }
         participant.insert("roles".into(), json!({ "owner": true }));
         participant_params(organizer, &mut participant);
-        let id = participant_id(organizer_address.as_deref().unwrap_or(""), &out);
+        let id = match organizer.param("JSID").filter(|_| task) {
+            Some(id) => task::key_for(Some(id), "p", &out),
+            None => participant_id(organizer_address.as_deref().unwrap_or(""), &out),
+        };
         out.insert(id, Value::Object(participant));
     } else if let Some(organizer) = organizer {
         // The organizer's own parameters on the merged participant.
@@ -745,7 +816,7 @@ fn rule_object(rule: &Rule, start: Option<&Time>, zones: &Zones) -> Value {
     Value::Object(out)
 }
 
-fn alert_object(component: &Component) -> Option<Object> {
+fn alert_object(component: &Component, task: bool) -> Option<Object> {
     if !component.is("VALARM") {
         return None;
     }
@@ -776,6 +847,7 @@ fn alert_object(component: &Component) -> Option<Object> {
     for property in &component.properties {
         match property.name.as_str() {
             "TRIGGER" => {}
+            "JSID" if task => {}
             "ACTION" if action != "audio" => {}
             "ACKNOWLEDGED" => match property.time_value() {
                 Some(time) => {
@@ -878,7 +950,13 @@ struct Writer {
 
 impl Writer {
     fn of(object: &Object) -> Result<Writer, Error> {
-        let all_day = object.get("showWithoutTime").and_then(Value::as_bool).unwrap_or(false);
+        let mut all_day = object.get("showWithoutTime").and_then(Value::as_bool).unwrap_or(false);
+        // A task that is shown without its time may still have one.
+        all_day &= str_of(object, "@type") != Some("Task")
+            || ["start", "due"].iter().all(|key| {
+                let time = str_of(object, key).and_then(parse_local);
+                time.is_none_or(|time| time.time() == jiff::civil::Time::midnight())
+            });
         let zone_name = match object.get("timeZone") {
             None | Some(Value::Null) => None,
             Some(Value::String(name)) if all_day => {
@@ -943,10 +1021,10 @@ fn object_components(object: &Object) -> Result<Built, Error> {
         return Err(Error("start: an event needs one".into()));
     }
     let mut zones = Vec::new();
-    if let (Some(name), Some(start)) = (&writer.zone_name, start)
+    if let (Some(name), Some(at)) = (&writer.zone_name, start.or(local_of(&object, "due")?))
         && !writer.is_utc()
     {
-        zones.push((name.clone(), writer.instant(start)));
+        zones.push((name.clone(), writer.instant(at)));
     }
     let mut master = component_of(&object, &writer, None)?;
     let mut components = Vec::new();
@@ -1000,7 +1078,7 @@ fn object_components(object: &Object) -> Result<Built, Error> {
                 continue;
             }
             let mut instance = base.clone();
-            instance.insert("start".into(), json!(key));
+            task::move_to(&mut instance, key);
             jmap::patch(&mut instance, patch).map_err(|error| Error(format!("recurrenceOverrides/{key}: {error}")))?;
             let instance_writer = Writer::of(&instance)?;
             if let (Some(name), Some(at)) = (&instance_writer.zone_name, local_of(&instance, "start")?)
@@ -1126,12 +1204,25 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
     if let Some(start) = start {
         props.push(Property::time("DTSTART", &writer.time(start)));
     }
+    let extra: Vec<Property> = object
+        .get("iCalProps")
+        .and_then(Value::as_array)
+        .map(|extra| extra.iter().filter_map(prop_from_json).collect())
+        .unwrap_or_default();
     if task {
-        if let Some(due) = local_of(object, "due")? {
-            props.push(Property::time("DUE", &writer.time(due)));
+        // The window an iCalendar object gave as a duration stays one until its start or end changes.
+        let window = extra.iter().find(|property| property.is("DURATION"));
+        let same = |due: DateTime| start.and_then(|start| task::window_end(start, &window?.value)) == Some(due);
+        match local_of(object, "due")? {
+            Some(due) if same(due) => props.extend(window.cloned()),
+            Some(due) => props.push(Property::time("DUE", &writer.time(due))),
+            None => {}
+        }
+        if !writer.all_day && object.get("showWithoutTime") == Some(&json!(true)) {
+            props.push(Property::new("SHOW-WITHOUT-TIME", "TRUE").with_param("VALUE", "BOOLEAN"));
         }
         if let Some(duration) = str_of(object, "estimatedDuration").and_then(Duration::parse) {
-            props.push(Property::new("DURATION", duration.to_string()));
+            props.push(Property::new("ESTIMATED-DURATION", duration.to_string()));
         }
     } else if let (Some(start), Some(duration)) = (start, object.get("duration")) {
         let duration = match duration {
@@ -1159,9 +1250,13 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
         props.push(Property::text("DESCRIPTION", description));
     }
     if let Some(Value::Object(locations)) = object.get("locations") {
-        for location in locations.values() {
+        for (id, location) in locations {
             if let Some(name) = location.get("name").and_then(Value::as_str) {
-                props.push(Property::text("LOCATION", name));
+                let mut property = Property::text("LOCATION", name);
+                if task {
+                    property.set_param("JSID", id.as_str());
+                }
+                props.push(property);
             }
         }
         if let Some(geo) = locations
@@ -1175,7 +1270,7 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
         }
     }
     if let Some(Value::Object(locations)) = object.get("virtualLocations") {
-        for location in locations.values() {
+        for (id, location) in locations {
             let Some(uri) = location.get("uri").and_then(Value::as_str) else { continue };
             // RFC 7986, 5.11: CONFERENCE has no default value type.
             let mut property = Property::new("CONFERENCE", uri.trim()).with_param("VALUE", "URI");
@@ -1189,6 +1284,9 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
             }
             if let Some(name) = location.get("name").and_then(Value::as_str) {
                 property.set_param("LABEL", name);
+            }
+            if task {
+                property.set_param("JSID", id.as_str());
             }
             props.push(property);
         }
@@ -1209,7 +1307,15 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
         Some(_) => props.push(Property::new("CLASS", "PRIVATE")),
         None => {}
     }
-    for (key, name) in [("sequence", "SEQUENCE"), ("priority", "PRIORITY"), ("percentComplete", "PERCENT-COMPLETE")] {
+    for (key, name) in [
+        ("sequence", "SEQUENCE"),
+        ("priority", "PRIORITY"),
+        ("percentComplete", "PERCENT-COMPLETE"),
+        ("sortOrder", "X-APPLE-SORT-ORDER"),
+    ] {
+        if !task && key == "sortOrder" {
+            continue;
+        }
         if let Some(number) = object.get(key).and_then(Value::as_i64) {
             props.push(Property::new(name, number.to_string()));
         }
@@ -1219,8 +1325,7 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
             .push(Property::new("CREATED", format!("{}Z", time::format_date_time(TimeZone::UTC.to_datetime(created)))));
     }
     if let Some(Value::Object(keywords)) = object.get("keywords") {
-        let words: Vec<String> =
-            keywords.iter().filter(|(_, on)| on.as_bool() == Some(true)).map(|(word, _)| escape(word)).collect();
+        let words = task::words(keywords);
         if !words.is_empty() {
             props.push(Property::new("CATEGORIES", words.join(",")));
         }
@@ -1229,7 +1334,9 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
         props.push(Property::text("COLOR", color));
     }
     participants_back(object, props);
-    if let Some(Value::Object(links)) = object.get("links") {
+    if let Some(Value::Object(links)) = object.get("links").filter(|_| task) {
+        props.extend(task::link_lines(links));
+    } else if let Some(Value::Object(links)) = object.get("links") {
         for link in links.values() {
             let Some(href) = link.get("href").and_then(Value::as_str) else { continue };
             let mut property = Property::new("ATTACH", href);
@@ -1243,32 +1350,36 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
         }
     }
     if let Some(Value::Object(related)) = object.get("relatedTo") {
-        for (uid, relation) in related {
-            let kinds: Vec<String> = relation
-                .get("relation")
-                .and_then(Value::as_object)
-                .map(|kinds| {
-                    kinds
-                        .iter()
-                        .filter(|(_, on)| on.as_bool() == Some(true))
-                        .map(|(k, _)| k.to_ascii_uppercase())
-                        .collect()
-                })
-                .unwrap_or_default();
-            if kinds.is_empty() {
-                props.push(Property::text("RELATED-TO", uid));
-            }
-            for kind in kinds {
-                props.push(Property::text("RELATED-TO", uid).with_param("RELTYPE", kind));
+        let kept: Vec<Property> = extra.iter().filter(|property| property.is("RELATED-TO")).cloned().collect();
+        props.extend(task::relation_lines(related, &kept, !task));
+    }
+    if task {
+        for (key, name) in [("categories", "CONCEPT"), (task::REF_IDS, "REFID")] {
+            for entry in object.get(key).and_then(Value::as_object).into_iter().flat_map(Object::keys) {
+                props.push(if name == "CONCEPT" { Property::new(name, entry) } else { Property::text(name, entry) });
             }
         }
-    }
-    if let Some(Value::Array(extra)) = object.get("iCalProps") {
-        props.extend(extra.iter().filter_map(prop_from_json));
+        for (program, entry) in object.get(task::EXTERNAL).and_then(Value::as_object).into_iter().flatten() {
+            props.push(task::external_line(program, entry));
+        }
+        // What a duration without a start would mean nobody knows; it is kept.
+        let stays = |property: &Property| {
+            if property.is("DURATION") {
+                return start.is_none() && !object.contains_key("due");
+            }
+            let sorted = property.is("X-APPLE-SORT-ORDER") && object.get("sortOrder").is_some_and(Value::is_i64);
+            !sorted && !task::WRITTEN.iter().any(|name| property.is(name))
+        };
+        props.extend(extra.into_iter().filter(stays));
+    } else {
+        props.extend(extra.into_iter().filter(|property| !property.is("RELATED-TO")));
     }
     if let Some(Value::Object(alerts)) = object.get("alerts") {
-        for alert in alerts.values() {
-            if let Some(alarm) = alarm_of(alert, object) {
+        for (id, alert) in alerts {
+            if let Some(mut alarm) = alarm_of(alert, object) {
+                if task {
+                    alarm.properties.push(Property::new("JSID", id.as_str()));
+                }
                 component.components.push(alarm);
             }
         }
@@ -1280,10 +1391,15 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
             }
         }
     }
+    if task {
+        let lost = task::lost(object, &component_object(&component, &Zones::default()));
+        component.properties.extend(lost);
+    }
     Ok(component)
 }
 
 fn participants_back(object: &Object, props: &mut Vec<Property>) {
+    let task = str_of(object, "@type") == Some("Task");
     let participants = object.get("participants").and_then(Value::as_object);
     let organizer_address = str_of(object, "organizerCalendarAddress")
         .map(str::to_owned)
@@ -1325,11 +1441,17 @@ fn participants_back(object: &Object, props: &mut Vec<Property>) {
             if !attends && let Some(email) = owner.get("email").and_then(Value::as_str) {
                 organizer.set_param("EMAIL", email);
             }
+            if task
+                && !attends
+                && let Some((id, _)) = participants.and_then(|all| all.iter().find(|(_, one)| *one == owner))
+            {
+                organizer.set_param("JSID", id.as_str());
+            }
         }
         props.push(organizer);
     }
     let Some(participants) = participants else { return };
-    for participant in participants.values() {
+    for (id, participant) in participants {
         let Some(address) = participant.get("calendarAddress").and_then(Value::as_str) else { continue };
         let roles = participant.get("roles").and_then(Value::as_object);
         let role = |name: &str| roles.and_then(|r| r.get(name)).and_then(Value::as_bool) == Some(true);
@@ -1358,7 +1480,12 @@ fn participants_back(object: &Object, props: &mut Vec<Property>) {
         if let Some(role) = role_param {
             attendee.set_param("ROLE", role);
         }
-        if let Some(status) = participant.get("participationStatus").and_then(Value::as_str) {
+        let progress = participant.get("progress").and_then(Value::as_str).filter(|progress| {
+            let takes_part = participant.get("participationStatus").is_none_or(|status| status == "accepted");
+            task && takes_part && ["completed", "in-process", "failed"].contains(progress)
+        });
+        let status = participant.get("participationStatus").and_then(Value::as_str);
+        if let Some(status) = progress.or(status) {
             attendee.set_param("PARTSTAT", status.to_ascii_uppercase());
         }
         if participant.get("expectReply").and_then(Value::as_bool) == Some(true) {
@@ -1389,6 +1516,9 @@ fn participants_back(object: &Object, props: &mut Vec<Property>) {
                 "SCHEDULE-STATUS",
                 status.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect(),
             );
+        }
+        if task {
+            attendee.set_param("JSID", id.as_str());
         }
         props.push(attendee);
     }

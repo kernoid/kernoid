@@ -1147,6 +1147,13 @@ async fn erase_rows(connection: &mut PgConnection, id: Uuid) -> std::result::Res
         .execute(&mut *connection)
         .await?;
     sqlx::query!("DELETE FROM push_subscriptions WHERE account_id = $1", id).execute(&mut *connection).await?;
+    // What the devices of others were last told of its stores.
+    sqlx::query!(
+        "UPDATE push_subscriptions SET sent = sent - $1::text WHERE jsonb_exists(sent, $1::text)",
+        id.to_string()
+    )
+    .execute(&mut *connection)
+    .await?;
     sqlx::query!("DELETE FROM refresh_tokens WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM access_tokens WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM authorization_codes WHERE account_id = $1", id).execute(&mut *connection).await?;

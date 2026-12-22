@@ -127,6 +127,14 @@ pub enum TenantEvent {
     /// administrators.
     #[serde(rename = "tenant.recovery_key_set")]
     RecoveryKeySet { fingerprint: String },
+    /// A webhook, made or changed (KPR 0024, 3). Of its URL only the host is here: the rest may be the receiver's secret.
+    #[serde(rename = "tenant.webhook_set")]
+    WebhookSet { id: Uuid, name: String, host: String, events: Vec<String>, on: bool },
+    #[serde(rename = "tenant.webhook_removed")]
+    WebhookRemoved { id: Uuid },
+    /// Its secret was replaced; the secret is in `webhook_endpoints`, sealed.
+    #[serde(rename = "tenant.webhook_secret_changed")]
+    WebhookSecretChanged { id: Uuid },
 }
 
 fn limit_error(error: limits::LimitError) -> Error {
@@ -209,6 +217,7 @@ pub struct Tenant {
     pub service_policies: BTreeMap<Service, ServicePolicy>,
     pub e2e_policy: E2ePolicy,
     pub recovery_key: Option<String>,
+    pub webhooks: BTreeSet<Uuid>,
 }
 
 /// How a tenant's accounts log in.
@@ -314,6 +323,13 @@ impl Aggregate for Tenant {
                 self.e2e_policy = E2ePolicy { mail, vaults, collections, recovery };
             }
             TenantEvent::RecoveryKeySet { fingerprint } => self.recovery_key = Some(fingerprint),
+            TenantEvent::WebhookSet { id, .. } => {
+                self.webhooks.insert(id);
+            }
+            TenantEvent::WebhookRemoved { id } => {
+                self.webhooks.remove(&id);
+            }
+            TenantEvent::WebhookSecretChanged { .. } => {}
         }
     }
 }
@@ -596,6 +612,10 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
             }
             // Written by the command, which holds the token's hash.
             TenantEvent::ScimTokenAdded { .. } => {}
+            // The command wrote what is kept of them.
+            TenantEvent::WebhookSet { .. }
+            | TenantEvent::WebhookRemoved { .. }
+            | TenantEvent::WebhookSecretChanged { .. } => {}
             TenantEvent::ScimTokenRemoved { id: token } => {
                 sqlx::query!("DELETE FROM scim_tokens WHERE id = $1 AND tenant_id = $2", token, id)
                     .execute(&mut *connection)

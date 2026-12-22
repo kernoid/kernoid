@@ -121,10 +121,13 @@ void main() {
         ),
       );
       expect(made.uid, isNotEmpty);
+      final path = patchPath(['keywords', 'a/b']);
+      await expectLater(client.update(Task.type, account, made.id, {path: true}), setError('invalidPatch'));
       await client.update(Task.type, account, made.id, {
         'progress': Progress.completed,
-        patchPath(['keywords', 'a/b']): true,
+        'keywords': {'home': true},
       });
+      await client.update(Task.type, account, made.id, {path: true, 'keywords/home': null});
       final task = (await client.get(Task.type, account, ids: [made.id])).list.single;
       expect(
         [task.progress, task.keywords, task.due],

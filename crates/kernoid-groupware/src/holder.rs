@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Calendars and contacts as a holder of personal data (KPR 0020, 3): the person's own collections with everything in
-//! them, whoever they were shared with, and the notices about them. What the person wrote into the calendars of others,
-//! and invitations and address-book entries that name them there, are those others'.
+//! them, whoever they were shared with, and the notices about them; and what the person keeps for themselves about the
+//! task lists and tasks of others (KPR 0004, 14). What the person wrote into the calendars and task lists of others, and
+//! invitations and address-book entries that name them there, are those others'.
 //!
 //! Everything goes by collection, not by what a collection holds, so that a kind of collection added later goes with
-//! its table.
+//! its table: task lists are calendars, tasks their events, and what others keep about them goes with the rows.
 
 use kernoid_privacy::{
     archive::Paths,
@@ -37,15 +38,24 @@ impl GroupwareHolder {
 
     async fn erase_collections(&self, account: Uuid, calendars: bool, contacts: bool) -> sqlx::Result<()> {
         let mut tx = self.groupware.pool().begin().await?;
+        if calendars {
+            // About the lists and tasks of others, which stay as they are – also without a store of one's own.
+            sqlx::query!("DELETE FROM task_notifications WHERE recipient = $1", account).execute(&mut *tx).await?;
+            sqlx::query!("DELETE FROM task_personal WHERE account_id = $1", account).execute(&mut *tx).await?;
+            sqlx::query!("DELETE FROM tasklist_personal WHERE account_id = $1", account).execute(&mut *tx).await?;
+            // Changes nobody else is told of.
+            sqlx::query!("DELETE FROM groupware_changes WHERE only_for = $1", account).execute(&mut *tx).await?;
+        }
         // The row every change of the store takes first; none: there is no store.
         let locked =
             sqlx::query_scalar!("SELECT account_id FROM mail_accounts WHERE account_id = $1 FOR UPDATE", account)
                 .fetch_optional(&mut *tx)
                 .await?;
         if locked.is_none() {
-            return Ok(());
+            return tx.commit().await;
         }
         if calendars {
+            sqlx::query!("DELETE FROM task_notifications WHERE account_id = $1", account).execute(&mut *tx).await?;
             sqlx::query!("DELETE FROM calendar_notifications WHERE account_id = $1", account).execute(&mut *tx).await?;
             sqlx::query!("DELETE FROM calendar_events WHERE account_id = $1", account).execute(&mut *tx).await?;
             sqlx::query!(
@@ -105,7 +115,29 @@ impl GroupwareHolder {
         tx.commit().await
     }
 
+    /// What the person keeps for themselves about the lists and tasks of others.
+    async fn export_personal(&self, account: Uuid, out: &mut dyn ArchiveWriter) -> Result<(), HolderError> {
+        let lists: Vec<_> = self
+            .groupware
+            .personal_lists(account)
+            .await
+            .map_err(failed)?
+            .into_iter()
+            .map(|(list, subscribed, own)| json!({ "list": list, "subscribed": subscribed, "own": own }))
+            .collect();
+        if !lists.is_empty() {
+            let bytes = serde_json::to_vec_pretty(&lists).map_err(failed)?;
+            out.entry("shared_task_lists.json", &bytes).map_err(failed)?;
+        }
+        for (task, text) in self.groupware.personal_tasks(account).await.map_err(failed)? {
+            out.entry(&format!("shared_tasks/{task}.ics"), text.as_bytes()).map_err(failed)?;
+        }
+        out.ready().await;
+        Ok(())
+    }
+
     async fn export_collections(&self, account: Uuid, out: &mut dyn ArchiveWriter) -> Result<(), HolderError> {
+        self.export_personal(account, out).await?;
         // Asked first: reading a store makes it.
         let there = sqlx::query_scalar!(
             r#"SELECT EXISTS (SELECT 1 FROM groupware_accounts WHERE account_id = $1) AS "there!""#,

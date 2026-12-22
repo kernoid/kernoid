@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! kernoid's Rust SDK for clients. JMAP (RFC 8620) over HTTPS: the session, method calls with result references,
-//! uploads, downloads and the push stream. Typed calls for mail, files, calendars, contacts and principals are in the
+//! uploads, downloads and the push stream. Typed calls for mail, files, calendars, tasks, contacts and principals are in the
 //! submodules; end-to-end encrypted mail in `e2e` (KPR 0006), finding a server in `srv`, iCalendar and vCard files in
 //! `transfer`, a folder kept in step with a file store in `sync` (the feature `sync`). Everything is async on tokio;
 //! the terminal app and the apps share it.
@@ -22,6 +22,7 @@ pub mod reply;
 pub mod srv;
 #[cfg(feature = "sync")]
 pub mod sync;
+pub mod tasks;
 pub mod transfer;
 
 use std::{
@@ -43,6 +44,7 @@ pub const CORE: &str = "urn:ietf:params:jmap:core";
 pub const MAIL: &str = "urn:ietf:params:jmap:mail";
 pub const SUBMISSION: &str = "urn:ietf:params:jmap:submission";
 pub const CALENDARS: &str = "urn:ietf:params:jmap:calendars";
+pub const TASKS: &str = "urn:ietf:params:jmap:tasks";
 pub const CONTACTS: &str = "urn:ietf:params:jmap:contacts";
 pub const FILENODE: &str = "urn:ietf:params:jmap:filenode";
 /// kernoid's extension for the versions of a file (`FileVersion/get`).

@@ -1348,6 +1348,9 @@ async fn kernoids_own_apps_have_a_client_on_every_instance(pool: PgPool) {
         .await
         .unwrap();
     assert!(setup.identity.data_token_login(&narrow.access_token).await.is_err());
+    assert!(setup.identity.app_token_login(&narrow.access_token).await.is_err());
+    let whole = setup.identity.app_token_login(&tokens.access_token).await.unwrap();
+    assert_eq!((whole.tasks_only, whole.project), (false, None), "kernoid's own apps are of no project");
     // The everyday settings take the app's token – name and language here –, the password and the rest do not.
     let instance = setup.instance.id;
     assert_eq!(setup.identity.settings_account(instance, &tokens.access_token, true).await.unwrap().id, bob);

@@ -15,7 +15,7 @@ and which periods and holds that means, is yours to decide; kernoid gives the fu
 
 | Kind | What happens |
 |---|---|
-| `export` | everything kept about the account in one ZIP file: mail as mbox, calendars and contacts as iCalendar and vCard, files as they are, the rest as JSON, with a manifest. It can be fetched for 7 days. |
+| `export` | everything kept about the account in one ZIP file: mail as mbox, calendars, tasks and contacts as iCalendar and vCard, files as they are, the rest as JSON, with a manifest. It can be fetched for 7 days. |
 | `erase` | the account goes out of use at once; after a grace period of 14 days everything of it is erased for good |
 | `restrict` | the account and what it keeps are out of use until released |
 | `release` | ends a restriction |
@@ -39,8 +39,11 @@ Operators do the same with `kernoid privacy`. The worker carries requests on eve
 
 It takes the person's own stores with everything in them – also what they shared with others, who have the grace period to
 copy it. It leaves what lies in the stores of others: files on a drive, mail in a shared mailbox, messages the person
-sent, entries in other people's calendars and address books. An encrypted space the person founded stays as long as
+sent, entries in other people's calendars, task lists and address books. An encrypted space the person founded stays as long as
 anybody else is in it.
+
+[Webhooks]({{ '/administration/' | relative_url }}#webhooks) hear of an erasure as `account.erased`, with the account's id and nothing
+else: services outside that keep something about the person have to erase it themselves.
 
 Refused are the last administrator of a tenant or of the instance, and accounts that are no person's: drives, shared
 mailboxes and service accounts are removed as such.

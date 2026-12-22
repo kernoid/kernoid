@@ -90,11 +90,11 @@ fn stores(pool: &PgPool, more: &str) -> Stores {
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn every_store_does_its_own_housekeeping(pool: PgPool) {
-    // What 'kernoid migrate' makes after the migrations in SQL.
-    kernoid_platform::limits::migrate(&pool.clone().into()).await.unwrap();
     let queue = Queue::new(pool.clone());
     let all = |stores: &Stores| jobs::stores::all(stores, None).unwrap();
     let everything = stores(&pool, "");
+    // What 'kernoid migrate' makes after the migrations in SQL.
+    kernoid_server::stores::migrate_parts(&pool, &everything.config, false).await.unwrap();
     // Every schedule of the stores runs now: a job of each kind, as if its time had come.
     let work = all(&everything);
     let names: Vec<String> = work.schedules.iter().map(|schedule| schedule.name.clone()).collect();

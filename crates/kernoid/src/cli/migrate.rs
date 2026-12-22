@@ -19,7 +19,7 @@ pub(crate) async fn run(config: &Arc<Config>) -> error::Result<()> {
     tracing::info!("database schema is up to date");
     let stores = Stores::open(config.clone()).await?;
     let owner = kernoid_store::connect_owner(&config.database).await.context("connecting as the owner")?;
-    kernoid_server::stores::migrate_parts(config, &owner, separated).await.context("migrating the building blocks")?;
+    kernoid_server::stores::migrate_parts(&owner, config, separated).await.context("migrating the building blocks")?;
     let erasure = kernoid_platform::privacy::erasure(stores.db.clone(), stores.main_keys.clone());
     let rewritten =
         kernoid_accounts::erasable::migrate(&owner, erasure.as_ref()).await.context("sealing account events")?;

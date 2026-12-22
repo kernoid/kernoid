@@ -13,9 +13,10 @@ use kernoid_accounts::{
     role::{Principal, Role},
     services::Service,
     session::ClientMeta,
+    webhooks::{WebhookOwner, WebhookProjection, WebhookSettings},
 };
 use kernoid_files::{Content, FileAccess, NewNode, NodeUpdate, SetOptions};
-use kernoid_groupware::{Expect, Viewer};
+use kernoid_groupware::{Expect, ListPersonal, Viewer};
 use kernoid_mail::{Delivery, NewMailbox, Outgoing, VacationResponse};
 use kernoid_platform::{
     notify::{KERNOID, NewContent, NewNotice, Texts},
@@ -27,7 +28,13 @@ use kernoid_privacy::{
     retention::Covers,
 };
 use kernoid_server::stores::Stores;
-use kernoid_store::{BlobStore, TenantKeys, events::EventStore};
+use kernoid_store::{
+    BlobStore, TenantKeys,
+    events::{
+        EventStore,
+        projection::{CatchUp, Runner},
+    },
+};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 
@@ -40,7 +47,7 @@ const KEPT: &str = "keptbyothers";
 /// An installation with every service on `pool`, its objects in the database.
 fn stores(pool: &PgPool) -> Stores {
     let toml = format!(
-        "[database]\nurl = \"postgres://unused\"\n[blob]\nkind = \"memory\"\n[encryption]\nmain_key = \"{}\"\n",
+        "[database]\nurl = \"postgres://kernoid_test_runtime@unused\"\n[blob]\nkind = \"memory\"\n[encryption]\nmain_key = \"{}\"\n",
         "11".repeat(32)
     );
     let config = Arc::new(kernoid_config::Config::from_sources(&toml, []).unwrap());
@@ -59,6 +66,8 @@ async fn as_runtime(pool: &PgPool) -> PgPool {
         .fetch_one(pool)
         .await
         .unwrap();
+    // And what the building blocks keep beside the migrations in SQL.
+    kernoid_server::stores::migrate_parts(pool, &stores(pool).config, true).await.unwrap();
     PgPoolOptions::new()
         .max_connections(5)
         .after_connect(|connection, _| {
@@ -161,6 +170,13 @@ fn event(uid: &str, summary: &str) -> String {
     )
 }
 
+fn task(uid: &str, summary: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VTODO\r\nUID:{uid}\r\nDTSTAMP:20261001T080000Z\r\n\
+         SUMMARY:{summary}\r\nCATEGORIES:own\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+    )
+}
+
 fn card(uid: &str, name: &str) -> String {
     format!("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:{uid}\r\nFN:{name}\r\nEND:VCARD\r\n")
 }
@@ -195,6 +211,31 @@ impl World {
         let text = card(&format!("{marker}-card"), &format!("{marker} Friend"));
         groupware.put_contact(account, book, &format!("{marker}.vcf"), &text, Expect::New).await.unwrap();
         calendar
+    }
+
+    /// `account` and `guest` share the first one's task list: each has a task in it, keeps something for themselves about
+    /// it and about the task of the other, and was told what the other did. Returns the list.
+    async fn tasks(&self, account: Uuid, guest: Uuid) -> Uuid {
+        let groupware = self.stores.groupware();
+        let list = groupware.default_task_list(account).await.unwrap().id;
+        self.stores
+            .identity()
+            .set_collection_access(account, list, Principal::Account(guest), "write", WHO)
+            .await
+            .unwrap();
+        let (owner, visitor) = (Viewer::owner(account), Viewer::of(guest, account));
+        let own = ListPersonal {
+            is_subscribed: Some(true),
+            name: Some("Under another name".into()),
+            ..ListPersonal::default()
+        };
+        groupware.update_list_personal(visitor, list, own).await.unwrap();
+        for (viewer, uid) in [(owner, "owners"), (visitor, "guests")] {
+            groupware.create_task(viewer, list, &task(uid, uid)).await.unwrap();
+        }
+        assert_eq!(groupware.task_notifications(owner).await.unwrap().len(), 1);
+        assert_eq!(groupware.task_notifications(visitor).await.unwrap().len(), 1);
+        list
     }
 
     async fn notice(&self, recipient: Uuid, marker: &str) {
@@ -330,6 +371,22 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
     let bobs = world.stores.groupware().default_calendar(bob).await.unwrap().id;
     let hers = event("guest-event", &format!("{KEPT} written by a guest"));
     world.stores.groupware().put_event(Viewer::of(alice, bob), bobs, "guest.ics", &hers, Expect::New).await.unwrap();
+    // Task lists shared both ways, and a webhook that hears of everything.
+    let bobs_tasks = world.tasks(bob, alice).await;
+    world.tasks(alice, bob).await;
+    let settings = WebhookSettings {
+        name: "Payroll".into(),
+        url: "https://hooks.example.org/in".into(),
+        events: vec!["*".into()],
+    };
+    let owner = WebhookOwner::Tenant(world.tenant);
+    let (webhook, _) = identity.add_webhook(owner, settings, true, WHO).await.unwrap();
+    let hear = async || {
+        let runner = Runner::new(runtime.clone(), WebhookProjection::new(identity.webhooks().unwrap()));
+        while runner.catch_up().await.unwrap() != CatchUp::Applied(0) {}
+        let page = kernoid_accounts::page::Page::new(Some(500), None).unwrap();
+        identity.webhook_deliveries(owner, webhook, None, &page).await.unwrap().items
+    };
     let team = identity.add_group(world.tenant, "Team", WHO).await.unwrap();
     for account in [alice, bob] {
         identity.add_group_member(world.tenant, team, account, WHO).await.unwrap();
@@ -338,6 +395,15 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
     identity.set_file_access(alice, None, Principal::Account(bob), "r", WHO).await.unwrap();
     identity.set_mail_access(shared, Principal::Account(alice), None, "lr", true, WHO).await.unwrap();
     // Bob copied a file out of Alice's store: the two share its bytes. And a file of hers came from an upload.
+    // What a device of Bob's was told of Alice's store.
+    sqlx::query!(
+        "UPDATE push_subscriptions SET sent = jsonb_build_object($2::text, 'x', $1::text, 'y') WHERE account_id = $1::uuid",
+        bob,
+        alice.to_string(),
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let own = files.nodes(alice).await.unwrap().into_iter().find(|node| node.name.contains(GONE)).unwrap();
     let shared_bytes = files.store_bytes(alice, Bytes::from(format!("{KEPT} copied out of a store"))).await.unwrap();
     let update = NodeUpdate { content: Some(shared_bytes), ..NodeUpdate::default() };
@@ -382,6 +448,10 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
     let request = world.ask(alice, Kind::Erase).await;
     assert_eq!(world.run(request).await, State::Done);
     world.collect(&pool).await;
+    // The services outside hear that she was erased, by her id.
+    let told = hear().await;
+    let erased = told.iter().find(|delivery| delivery.event == "account.erased").unwrap();
+    assert!(erased.body.contains(&alice.to_string()), "{}", erased.body);
 
     // No table and no object has a trace of her words, names, addresses.
     let after = tables(&pool).await;
@@ -396,7 +466,8 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
     assert_eq!(containing(&objects_after, GONE), Vec::<String>::new());
     // Her id alone – random, and nobody's name any more – is left: where it says that something happened (`accounts`,
     // `events`, `privacy_requests`, `sessions`), in jobs that will find nothing, on the mail sent for the shared
-    // mailbox, and in the names of the objects that files of others share with hers.
+    // mailbox, in the names of the objects that files of others share with hers, in what a webhook tells, and in what
+    // Bob was told of the task she wrote into his list.
     assert_eq!(
         containing(&after, &alice.to_string()),
         [
@@ -407,7 +478,9 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
             "outbound_messages",
             "privacy_requests",
             "queue_jobs",
-            "sessions"
+            "sessions",
+            "task_notifications",
+            "webhook_deliveries"
         ],
         "tables that still name the account"
     );
@@ -418,8 +491,14 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
     }
     for (table, rows) in &after {
         let (then, now) = (others_before[table.as_str()], rows.matches(&bob.to_string()).count());
-        let expected = if table == "file_access" { then - 1 } else { then };
-        // Grants of Alice's store to Bob go with the store; notices to him stay.
+        // Grants of Alice's store and task list to Bob go with them, and what he kept and was told about that list; what
+        // he keeps in his own stays.
+        let expected = match table.as_str() {
+            "file_access" => then - 1,
+            "collection_access" | "tasklist_personal" | "task_personal" | "task_notifications"
+            | "groupware_changes" => 0,
+            _ => then,
+        };
         assert!(now >= expected, "{table}: {then} → {now}");
     }
     assert_eq!(world.read_file(bob, copy.id).await, format!("{KEPT} copied out of a store"));
@@ -428,6 +507,9 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
     assert_eq!(world.stores.mail().email_ids(shared).await.unwrap().len(), 1);
     assert_eq!(world.stores.mail().email_ids(bob).await.unwrap().len(), 3);
     assert_eq!(world.stores.groupware().events(Viewer::owner(bob), bobs).await.unwrap().len(), 2);
+    let tasks = world.stores.groupware().events(Viewer::owner(bob), bobs_tasks).await.unwrap();
+    assert_eq!(tasks.len(), 2, "his own, and the one she wrote into his list");
+    assert_eq!(world.stores.groupware().task_notifications(Viewer::owner(bob)).await.unwrap().len(), 1);
     let queued = sqlx::query_scalar!("SELECT id FROM outbound_messages ORDER BY id").fetch_all(&pool).await.unwrap();
     assert_eq!(queued.len(), 2, "Bob's mail and the one of the shared mailbox");
     assert!(queued.contains(&from_info));
@@ -572,6 +654,7 @@ async fn an_export_has_every_store_in_open_formats(pool: PgPool) {
     let world = world(&runtime).await;
     world.fill(world.alice, GONE).await;
     world.fill(world.bob, KEPT).await;
+    world.tasks(world.bob, world.alice).await;
     let request = world.ask(world.alice, Kind::Export).await;
     assert_eq!(world.run(request).await, State::Done);
     let bytes = world.privacy.export_archive(request, Timestamp::now()).await.unwrap();
@@ -591,5 +674,9 @@ async fn an_export_has_every_store_in_open_formats(pool: PgPool) {
     assert_eq!(find(&format!("store/{GONE}.txt")), &format!("Second diary of {GONE}"));
     assert!(texts.values().any(|text| *text == format!("Diary of {GONE}")), "the version before: {paths:?}");
     assert!(find("notifications.jsonl").contains(&format!("New for {GONE}")));
+    // What she keeps for herself about Bob's tasks, not the tasks.
+    assert!(find("shared_task_lists.json").contains("Under another name"));
+    assert!(texts.iter().any(|(path, text)| path.contains("shared_tasks/") && text.contains("CATEGORIES:own")));
+    assert!(!texts.values().any(|text| text.contains("SUMMARY:owners")));
     assert!(!texts.values().any(|text| text.contains(KEPT)), "something of somebody else's");
 }

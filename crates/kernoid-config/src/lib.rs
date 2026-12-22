@@ -238,6 +238,11 @@ pub struct Mail {
     /// The journal of changes behind JMAP's `*/changes` keeps this many days; clients away longer start over.
     #[serde(default = "default_changes_kept_days")]
     pub changes_kept_days: u32,
+    /// Load balancers (addresses or networks) in front of the ports of SMTP, submission, IMAP and POP3 that pass the
+    /// client's address on by the PROXY protocol, version 1 or 2. From them the header is required; from anyone else it
+    /// is not understood.
+    #[serde(default)]
+    pub trusted_proxies: Vec<ipnet::IpNet>,
     /// Certificates for SMTP, IMAP and POP3 from files – when a reverse proxy holds them (e.g. Caddy's); read again
     /// when they change. Without it, the mail protocols use ACME's or `http.tls`.
     pub tls: Option<Tls>,
@@ -254,6 +259,7 @@ impl Default for Mail {
         Self {
             max_message_size: default_max_message_size(),
             changes_kept_days: default_changes_kept_days(),
+            trusted_proxies: Vec::new(),
             tls: None,
             notification_from: None,
             notification_relay: None,

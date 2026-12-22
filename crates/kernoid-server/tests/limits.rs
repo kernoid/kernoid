@@ -64,7 +64,7 @@ async fn world(owner: &PgPool, limits: &str) -> World {
         "11".repeat(32)
     );
     let config = Arc::new(kernoid_config::Config::from_sources(&toml, []).unwrap());
-    kernoid_server::stores::migrate_parts(&config, owner, true).await.unwrap();
+    kernoid_server::stores::migrate_parts(owner, &config, true).await.unwrap();
     let main_keys = kernoid_server::stores::main_keys(&config).unwrap();
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main_keys.clone()));
     let blobs = BlobStore::in_database(pool.clone(), keys.clone());
@@ -244,6 +244,31 @@ async fn requests_without_a_login_are_bounded_per_address(owner: PgPool) {
     assert_eq!(ask("192.0.2.7", Some("ks1.no.no"), "/v1/limits").await.status(), 429);
     assert_eq!(ask("192.0.2.7", Some(&root), "/v1/limits").await.status(), 200);
     assert_eq!(ask("192.0.2.8", None, "/v1/limits").await.status(), 401);
+
+    // A program's token for tasks alone (KPR 0004, 21) is a login like any: free while it holds, counted once it ended.
+    let project = w.stores.identity().add_project(w.tenant, "Tasks", WHO).await.unwrap();
+    let redirect = ["https://app.firma.de/callback".to_owned()];
+    let kind = kernoid_passport::application::Kind::Public;
+    let (application, _) =
+        w.stores.oidc().add_application(w.tenant, project, "Tasks", kind, &redirect, &[], WHO).await.unwrap();
+    sqlx::query!(
+        "INSERT INTO access_tokens (token_hash, instance_id, application_id, account_id, scopes, expires_at)
+         VALUES ($1, $2, $3, $4, ARRAY[$5::text], now() + interval '1 hour')",
+        &kernoid_crypt::secret::lookup_hash("a-token-for-tasks")[..],
+        w.instance,
+        application,
+        w.alice,
+        kernoid_accounts::app_password::TASKS_SCOPE,
+    )
+    .execute(&owner)
+    .await
+    .unwrap();
+    let tasks = async || ask("192.0.2.9", Some("a-token-for-tasks"), "/jmap/session").await.status().as_u16();
+    for _ in 0..5 {
+        assert_eq!(tasks().await, 200);
+    }
+    sqlx::query!("UPDATE access_tokens SET expires_at = now()").execute(&owner).await.unwrap();
+    assert_eq!([tasks().await, tasks().await, tasks().await, tasks().await], [401, 401, 401, 429]);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

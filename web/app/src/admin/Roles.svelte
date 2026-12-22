@@ -30,6 +30,7 @@
     "provisioning.manage",
     "tenant.notify.manage",
     "privacy.manage",
+    "webhooks.manage",
   ];
   const INSTANCE_PERMISSIONS = ["instance.read", "instance.manage", "tenants.manage", "instance_roles.manage"];
 

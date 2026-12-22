@@ -19,6 +19,7 @@ mod relay;
 mod tenant;
 #[cfg(test)]
 mod tests;
+mod webhooks;
 
 use std::{io::IsTerminal, path::PathBuf, str::FromStr, sync::Arc};
 
@@ -98,6 +99,8 @@ kernoid_base::commands! {
         Limits(limits::LimitsCommand),
         /// The queue of jobs and its schedules (KPR 0018): what the worker does, and what failed.
         Jobs(jobs::JobsCommand),
+        /// Webhooks: services outside that hear of the administration (KPR 0024, 3).
+        Webhooks(webhooks::WebhooksCommand),
     }
 }
 
@@ -177,6 +180,7 @@ pub(crate) async fn run(config: &Arc<Config>, command: Command) -> error::Result
         Command::Privacy(command) => privacy::run(config, command).await,
         Command::Limits(command) => limits::run(config, command).await,
         Command::Jobs(command) => jobs::run(config, command).await,
+        Command::Webhooks(command) => webhooks::run(config, command).await,
         Command::Acme(keys::AcmeCommand::Status) => keys::acme_status(config).await,
         Command::Openapi | Command::GraphqlSchema => unreachable!("handled before the configuration"),
     }

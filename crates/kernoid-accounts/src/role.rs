@@ -74,6 +74,9 @@ pub enum Permission {
     /// Export, erase and restrict what is kept about accounts; holds, retention and consents (KPR 0020).
     #[serde(rename = "privacy.manage")]
     PrivacyManage,
+    /// Webhooks: which services outside hear of the tenant's administration (KPR 0024, 3).
+    #[serde(rename = "webhooks.manage")]
+    WebhooksManage,
     /// See the instance, its domains, signing keys, tenants and instance roles.
     #[serde(rename = "instance.read")]
     InstanceRead,
@@ -90,7 +93,7 @@ pub enum Permission {
 
 impl Permission {
     /// Permissions within one tenant – the ones a tenant's own roles may contain.
-    pub const TENANT: [Self; 14] = [
+    pub const TENANT: [Self; 15] = [
         Self::DirectoryRead,
         Self::TenantManage,
         Self::DomainsManage,
@@ -105,6 +108,7 @@ impl Permission {
         Self::ProvisioningManage,
         Self::NotifyManage,
         Self::PrivacyManage,
+        Self::WebhooksManage,
     ];
     pub const INSTANCE: [Self; 4] =
         [Self::InstanceRead, Self::InstanceManage, Self::TenantsManage, Self::InstanceRolesManage];
@@ -125,6 +129,7 @@ impl Permission {
             Self::ProvisioningManage => "provisioning.manage",
             Self::NotifyManage => "tenant.notify.manage",
             Self::PrivacyManage => "privacy.manage",
+            Self::WebhooksManage => "webhooks.manage",
             Self::InstanceRead => "instance.read",
             Self::InstanceManage => "instance.manage",
             Self::TenantsManage => "tenants.manage",

@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0119 and 0130). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0130). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 **Behind a reverse proxy, name it in `http.trusted_proxies`:** requests without a login are now bounded per client address
@@ -18,7 +18,7 @@ reactivates the account.
 
 ### Added
 
-- **Erasing a person reaches everything** (KPR 0020; migration 0130): mail, calendars and contacts, files, encrypted
+- **Erasing a person reaches everything** (KPR 0020; migration 0130): mail, calendars, tasks and contacts, files, encrypted
   spaces, notifications and push subscriptions as well as the account, with their objects in object storage – and again
   after an old backup was restored. What lies in the stores of others stays: drives, shared mailboxes, other people's
   mail, files and calendars. Exports have all of it in open formats and are written piece by piece.
@@ -32,11 +32,6 @@ reactivates the account.
   times a second without a login, 600 at once (`429` with `Retry-After`). Tenants set their own limits up to these and
   stop an account's sending: `/v1/limits`, GraphQL, `kernoid limits`. The building block is the feature `limits` of
   `kernoid-platform`, for PostgreSQL and SQLite.
-- **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
-  `BrowserLogin` – login with PKCE, tokens in memory, the tab or the browser, renewed once over all tabs –; `JmapClient`,
-  typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,
-  uploads and downloads with progress, the server's limits; a copy kept in step (`sync`); push for pages of any origin
-  over a streamed `fetch` (`listen`). Tasks follow KPR 0004 and wait for the server. An example app, `kit/ts/examples/todo`.
 - **`kernoid_sdk`, the Flutter SDK, for apps by anyone** (`kit/flutter/kernoid_sdk`, MIT, to be on pub.dev from this
   release), with the parts and names of the TypeScript one: `AppLogin` – login in the system's browser on Android, iOS,
   Linux, macOS, Windows and the web, kept in the system's key store –, `JmapClient` with `sync` and `listen`, and a
@@ -107,6 +102,31 @@ reactivates the account.
 - **JMAP: calendars and address books are shared through `shareWith`** (KPR 0004, 8.2; RFC 9670), by the owner and by
   grantees with `admin` – so far only an administrator could.
 - **JMAP: the filter `header` of `Email/query`** (RFC 8621, 4.4.1), over at most 2000 messages opened per query.
+- **Tasks** (KPR 0004, 10 to 21): task lists and tasks over JMAP (`urn:ietf:params:jmap:tasks`, after
+  draft-ietf-jmap-tasks-07) and as `VTODO` over CalDAV – subtasks and dependencies with their gaps (RFC 9253), single
+  instances of a series, a program's own reference in a task (`kernoid:external`), filters by relation, shared lists
+  with everyone's own keywords and alerts, notifications of what others did, encrypted lists. Every account has a list
+  "Tasks" beside its calendar. The scope **`urn:kernoid:data:tasks`** gives an app the tasks and nothing else. In the Rust
+  SDK `kernoid_client::tasks`. Alerts are kept, not yet set off by the server.
+- **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
+  `BrowserLogin` – login with PKCE, tokens in memory, the tab or the browser, renewed once over all tabs –; `JmapClient`,
+  typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,
+  uploads and downloads with progress, the server's limits; a copy kept in step (`sync`); push for pages of any origin
+  over a streamed `fetch` (`listen`). Tasks as KPR 0004 has them. An example app, `kit/ts/examples/todo`.
+- **Webhooks** (KPR 0024, 3; migration 0125): services outside hear of administration events by signed requests
+  (*Standard Webhooks*), for a public list of types with ids only. Per tenant (the new permission `webhooks.manage`, which
+  `tenant_admin` has) or for the instance, over REST (`/v1/webhooks`), GraphQL and `kernoid webhooks`; secrets replaced with
+  an overlap, a log of 30 days, sending again, tests, and a pause with a notice for a dead receiver. Receivers:
+  `verifyWebhook` in `@kernoid/sdk`, `kernoid_crypt::webhook` in Rust.
+- **The PROXY protocol on the mail ports** (KPR 0002, 9.1), versions 1 and 2: `mail.trusted_proxies` names the load
+  balancers in front of SMTP, submission, IMAP and POP3 that say whose a connection is.
+- **Notifications in kernoid built into a program** (KPR 0008, 9): `Embedded::notify()`; they are on unless
+  `services.notifications` is off, and the program's process runs their work.
+- **Push for every type** (KPR 0019, 10; migration 0126): push subscriptions are woken for calendars, contacts and files,
+  too, and for whatever others share with the account, directly or through a group; accounts without mail may subscribe.
+  The event stream and the WebSocket also tell of shared calendars and address books and of notifications, honour `types`
+  and `dataTypes`, and hear of new shares within a minute. After the first, a `StateChange` names only what moved. The
+  state of `EmailDelivery` is now the inbox's next UID.
 
 ### Changed
 
@@ -204,6 +224,14 @@ reactivates the account.
 - **One feed of changes** (`kernoid_store::feed`, PostgreSQL channel `kernoid_feed`) in place of `kernoid_mail::MailEvents`
   and its channel's name in three crates. New processes still hear old ones; while an installation is replaced process
   by process, streams and `IDLE` on old processes do not hear of changes made by new ones.
+- **Tasks are no longer events in JMAP.** `CalendarEvent/*` neither shows nor takes `VTODO`s, calendars made through JMAP
+  take events only, and `CalendarEvent/parse` answers with a list of events per blob. Migration 0120 tells clients so; a calendar
+  that takes tasks is now a task list, too. Over CalDAV nothing changes for existing calendars; a calendar that takes no
+  tasks refuses them (`supported-calendar-component`).
+- `GET …/collections` (REST) and `collections` (GraphQL) say which `components` a calendar takes and which is the
+  default task list.
+- **`kernoid-tui sync` reads its arguments with `kernoid_base::cli`**, like the other programs: the commands are the same,
+  each has its own help, and a mistake ends with exit code 2 (it was 1). A name that begins with `-` comes after `--`.
 
 ### Removed
 

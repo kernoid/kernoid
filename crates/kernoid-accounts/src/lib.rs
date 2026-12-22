@@ -55,6 +55,7 @@ pub mod session;
 pub mod shared;
 pub mod tenant;
 pub mod token;
+pub mod webhooks;
 
 pub use address::{Address, InvalidAddress};
 pub use dns::{DnsResolver, TxtLookup};

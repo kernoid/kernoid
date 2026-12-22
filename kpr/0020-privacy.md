@@ -118,21 +118,26 @@ Erasing a person MUST NOT take anything from somebody else. What decides is whos
 wrote it or whom it speaks of:
 
 - **The person's own stores** go, with everything in them and whoever they are shared with: the mailbox, its scripts,
-  settings, uploads and what still waits to be sent; calendars, address books and other collections; files with their
+  settings, uploads and what still waits to be sent; calendars, task lists, address books and other collections; files with their
   versions, trash, vaults and links; notifications and preferences; push subscriptions; logins, sessions, keys, consents to
-  applications. Those they were shared with have the grace period to copy what they need.
+  applications. With a task list goes what others keep for themselves about it and its tasks, and what anybody was told of
+  them (KPR 0004, 14 and 16). Those they were shared with have the grace period to copy what they need.
 - **What lies in the stores of others** stays: files the person put on a drive or in a colleague's folder, mail in a
-  shared mailbox, mail the person sent to others, entries in the calendars and address books of others, notices to others.
+  shared mailbox, mail the person sent to others, entries in the calendars, task lists and address books of others, notices to others – also those that tell of a task the
+  person changed.
   Mail waiting to be sent in the name of a shared mailbox or a group is that mailbox's.
 - **What connects the person to others** goes from both sides: memberships, roles, grants given and received, locks held in
-  the stores of others, copies of keys sealed for the person.
+  the stores of others, copies of keys sealed for the person, what the person keeps for themselves about the task lists and
+  tasks of others and was told of them, what devices of others were last told of the person's stores.
 - **Content that several files share** (a copy names the same object) is removed with the last file that names it.
 - **A space of the relay** the person founded goes if nobody else is in its roster, nobody waits to join it, and it is no
   vault in somebody else's file store. Otherwise it stays and forgets who founded it. A space whose roster the server
   cannot read stays. The roster of a space of others names persons by an account id, signed by those others: it stays.
 
 The id of the account, which is random, remains where it says that something happened: in events, requests, issued
-credentials, and the names of shared objects.
+credentials, notices to others, the names of shared objects, and the log of **webhooks**. What a webhook tells holds ids
+and nothing else about a person (KPR 0024, 3), so an erasure takes nothing back from its deliveries: they go after 30
+days like all of them, and `account.erased` is one – by it a service outside learns that it has to erase, too.
 
 Only a person is erased. Shared mailboxes, drives and service accounts belong to the tenant and are removed as such;
 their holders MUST refuse, as they refuse an account that is not of the tenant the request names. The last account that

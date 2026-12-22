@@ -16386,6 +16386,627 @@
         }
       }
     },
+    "/v1/webhook-event-types": {
+      "get": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "The types of events webhooks are sent, and `webhook.test`.",
+        "operationId": "get_v1_webhook_event_types",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/webhooks": {
+      "get": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "The tenant's webhooks (needs `webhooks.manage`) or the instance's (needs `instance.manage`).",
+        "operationId": "get_v1_webhooks",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`tenant` (the default) or `instance`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Whose a webhook is.",
+              "enum": [
+                "tenant",
+                "instance"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_WebhookView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Makes a webhook: a service that hears of administration events by signed requests, at most 20 for a tenant or the\ninstance (needs `webhooks.manage`, for the instance's `instance.manage`). The answer holds its secret, this once.",
+        "operationId": "post_v1_webhooks",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWebhook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/webhooks/{id}": {
+      "get": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "One webhook (needs the permission of its scope).",
+        "operationId": "get_v1_webhooks_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Removes a webhook with the log of its deliveries (needs the permission of its scope).",
+        "operationId": "delete_v1_webhooks_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Changes a webhook, switches it off or – also after it was failing – on (needs the permission of its scope).",
+        "operationId": "patch_v1_webhooks_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/webhooks/{id}/deliveries": {
+      "get": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "The deliveries of a webhook of the last 30 days, newest first (needs the permission of its scope).",
+        "operationId": "get_v1_webhooks_id_deliveries",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Only `waiting`, `delivered` or `failed` ones.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_WebhookDeliveryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/webhooks/{id}/deliveries/{delivery}/redeliver": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Sends a delivery that ended once more – the same message, with the same `webhook-id` (needs the permission of its\nscope).",
+        "operationId": "post_v1_webhooks_id_deliveries_delivery_redeliver",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "delivery",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/webhooks/{id}/secret": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Gives a webhook a new secret, shown this once (needs the permission of its scope). The former one goes on signing\nbeside it for a while, so that the receiver can change without missing anything.",
+        "operationId": "post_v1_webhooks_id_secret",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookSecretChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/webhooks/{id}/test": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Sends a `webhook.test` to a webhook that is on (needs the permission of its scope); what came of it is in the\ndeliveries.",
+        "operationId": "post_v1_webhooks_id_test",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/version": {
       "get": {
         "tags": [
@@ -17123,6 +17744,8 @@
           "id",
           "name",
           "is_default",
+          "is_default_tasks",
+          "components",
           "level"
         ],
         "properties": {
@@ -17132,11 +17755,22 @@
               "null"
             ]
           },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a calendar takes: `VEVENT` (events), `VTODO` (tasks – it is a task list), `VJOURNAL`; empty for an address\nbook."
+          },
           "id": {
             "type": "string"
           },
           "is_default": {
             "type": "boolean"
+          },
+          "is_default_tasks": {
+            "type": "boolean",
+            "description": "The list new tasks go to, unless a program says otherwise."
           },
           "kind": {
             "type": "string",
@@ -19099,6 +19733,8 @@
                 "id",
                 "name",
                 "is_default",
+                "is_default_tasks",
+                "components",
                 "level"
               ],
               "properties": {
@@ -19108,11 +19744,22 @@
                     "null"
                   ]
                 },
+                "components": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "What a calendar takes: `VEVENT` (events), `VTODO` (tasks – it is a task list), `VJOURNAL`; empty for an address\nbook."
+                },
                 "id": {
                   "type": "string"
                 },
                 "is_default": {
                   "type": "boolean"
+                },
+                "is_default_tasks": {
+                  "type": "boolean",
+                  "description": "The list new tasks go to, unless a program says otherwise."
                 },
                 "kind": {
                   "type": "string",
@@ -21384,6 +22031,194 @@
           }
         }
       },
+      "List_WebhookDeliveryView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "message_id",
+                "event",
+                "state",
+                "attempts",
+                "created_at",
+                "body"
+              ],
+              "properties": {
+                "attempts": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "body": {
+                  "type": "string",
+                  "description": "The body, as it is sent and signed."
+                },
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Why the last attempt got no answer: `refused` (an address webhooks may not go to), `connect`, `tls`, `timeout`,\n`redirect`, `protocol`, `request` or `io`."
+                },
+                "event": {
+                  "type": "string",
+                  "description": "The event's public type."
+                },
+                "id": {
+                  "type": "string"
+                },
+                "last_attempt_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "message_id": {
+                  "type": "string",
+                  "description": "The header `webhook-id`: the same in every attempt."
+                },
+                "next_attempt_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "None while an earlier event of the same object goes first, or when the delivery ended."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "description": "`waiting`, `delivered` or `failed`."
+                },
+                "status": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "The HTTP status of the last attempt.",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_WebhookView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "scope",
+                "name",
+                "url",
+                "events",
+                "state",
+                "created_at"
+              ],
+              "properties": {
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "events": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The types it is sent; `*` for all."
+                },
+                "failing_since": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "Since when every attempt failed."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "former_secret_until": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "Until when the former secret signs beside the current one."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "last_success_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "scope": {
+                  "$ref": "#/components/schemas/WebhookScope"
+                },
+                "state": {
+                  "type": "string",
+                  "description": "`on`, `off`, or `failing`: its receiver took nothing for too long, so nothing is sent until it is switched on."
+                },
+                "url": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
       "LoggedOut": {
         "type": "object",
         "properties": {
@@ -22255,6 +23090,40 @@
           },
           "content": {
             "type": "string"
+          }
+        }
+      },
+      "NewWebhook": {
+        "type": "object",
+        "required": [
+          "name",
+          "url",
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Some of the types of `/v1/webhook-event-types`, or `*` for all."
+          },
+          "name": {
+            "type": "string"
+          },
+          "on": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Left out: yes."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/WebhookScope"
+          },
+          "url": {
+            "type": "string",
+            "description": "HTTPS, to a public address."
           }
         }
       },
@@ -24927,6 +25796,231 @@
           "redirect": {
             "type": "string",
             "description": "Where to send the browser: the wallet's redirect URI with the code or the error."
+          }
+        }
+      },
+      "WebhookChange": {
+        "type": "object",
+        "description": "What is left out stays.",
+        "properties": {
+          "events": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True also takes a failing webhook up again: it goes on where it stopped."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "WebhookCreated": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WebhookView"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "secret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Left out where the answer to a\nrepeated request is told again."
+              }
+            }
+          }
+        ]
+      },
+      "WebhookDeliveryView": {
+        "type": "object",
+        "required": [
+          "id",
+          "message_id",
+          "event",
+          "state",
+          "attempts",
+          "created_at",
+          "body"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "body": {
+            "type": "string",
+            "description": "The body, as it is sent and signed."
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/DateTime"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last attempt got no answer: `refused` (an address webhooks may not go to), `connect`, `tls`, `timeout`,\n`redirect`, `protocol`, `request` or `io`."
+          },
+          "event": {
+            "type": "string",
+            "description": "The event's public type."
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_attempt_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message_id": {
+            "type": "string",
+            "description": "The header `webhook-id`: the same in every attempt."
+          },
+          "next_attempt_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "None while an earlier event of the same object goes first, or when the delivery ended."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`waiting`, `delivered` or `failed`."
+          },
+          "status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The HTTP status of the last attempt.",
+            "minimum": 0
+          }
+        }
+      },
+      "WebhookScope": {
+        "type": "string",
+        "description": "Whose a webhook is.",
+        "enum": [
+          "tenant",
+          "instance"
+        ]
+      },
+      "WebhookSecretChange": {
+        "type": "object",
+        "properties": {
+          "overlap_hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many hours the former secret goes on signing beside the new one: 24 if left out, at most 720, 0 for none.",
+            "minimum": 0
+          }
+        }
+      },
+      "WebhookView": {
+        "type": "object",
+        "required": [
+          "id",
+          "scope",
+          "name",
+          "url",
+          "events",
+          "state",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "$ref": "#/components/schemas/DateTime"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The types it is sent; `*` for all."
+          },
+          "failing_since": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "Since when every attempt failed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "former_secret_until": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "Until when the former secret signs beside the current one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_success_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/WebhookScope"
+          },
+          "state": {
+            "type": "string",
+            "description": "`on`, `off`, or `failing`: its receiver took nothing for too long, so nothing is sent until it is switched on."
+          },
+          "url": {
+            "type": "string"
           }
         }
       }
