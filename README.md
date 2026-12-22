@@ -16,8 +16,8 @@ time the mailbox, the login for single sign-on and the owner of files. Free soft
 > WebDAV, drives, public links), LDAP for older software, a Kubernetes operator, virus scanning and Jitsi as the first
 > modules, a web app with administration and a terminal app; an installation runs only the services it wants, down to
 > identity alone or a relay alone; the foundation of end-to-end encrypted spaces and its relay; a kit of crates and
-> Flutter packages others build on (on crates.io). On `main`, not released yet: service accounts and the building
-> blocks for programs – evidence, access, search on the device, jobs, notifications, privacy and retention. For
+> Flutter packages others build on (on crates.io); service accounts and the building blocks for programs – evidence,
+> access, search on the device, jobs, notifications, privacy and retention. For
 > trying out and testing: no external security audit yet, and formats may still change ([changelog](CHANGELOG.md)).
 > The app for desktop and mobile is an unsigned preview ([kernoid/apps](https://github.com/kernoid/apps)); the first
 > stable release, ready for production, comes with it signed once falkOSS is incorporated and holds the app stores'

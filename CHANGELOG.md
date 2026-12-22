@@ -7,6 +7,13 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Changed
+
+- **KPRs:** nineteen living documents instead of twenty-three. KPR 0007, 0009, 0010, 0011 and 0014 are retired and say
+  where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
+  and modules, with a registry of kernoid's names); KPR 0004 now specifies tasks. What is not built yet is marked OPEN.
+  Later features are on the documentation's new page Roadmap.
+
 ## [0.9.0] – 2026-12-20
 
 The building blocks for programs (KPR 0014–0021), service accounts, digital credentials (KPR 0022), fewer and

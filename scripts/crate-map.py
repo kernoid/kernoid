@@ -16,21 +16,22 @@ import sys
 import tomllib
 from pathlib import Path
 
+from kpr_moves import RETIRED
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "_data" / "crate_map.json"
 WORKSPACES = [".", "kit", "tui", "operator", "kit/flutter/kernoid_bridge/rust"]
 
 # The columns of the map, left to right, and what each is about.
 AREAS = [
-    ("core", "Core", "configuration, storage, events, encodings and markup"),
-    ("identity", "Identity", "accounts, logins, OIDC, SAML, LDAP, digital credentials"),
+    ("foundation", "Foundation", "storage, events, cryptography, encodings"),
+    ("identity", "Identity", "accounts, logins, federation, credentials"),
     ("mail", "Mail", "the mail store and its protocols"),
-    ("groupware", "Calendars & contacts", "the store, CalDAV and CardDAV"),
+    ("groupware", "Calendars, contacts, tasks", "the store, CalDAV and CardDAV"),
     ("files", "Files", "file stores, versions, sharing"),
-    ("e2e", "End to end", "OpenPGP and the keys of spaces"),
     ("spaces", "Spaces", "encrypted spaces and their relay"),
-    ("platform", "Platform", "building blocks for programs"),
-    ("interfaces", "Interfaces", "HTTP, JMAP, the web builds"),
+    ("blocks", "Building blocks", "for programs' servers and apps"),
+    ("server", "Server & operation", "HTTP, JMAP, web builds, modules"),
     ("apps", "Apps", "the SDK, the bridge, the terminal app"),
 ]
 
@@ -43,12 +44,12 @@ LAYERS = [
 
 # crate → (layer, area)
 PLACES = {
-    "kernoid": ("program", "interfaces"),
+    "kernoid": ("program", "server"),
     "kernoid-tui": ("program", "apps"),
-    "kernoid-operator": ("program", "core"),
-    "kernoid-runner": ("program", "platform"),
-    "kernoid-config": ("server", "core"),
-    "kernoid-store": ("server", "core"),
+    "kernoid-operator": ("program", "server"),
+    "kernoid-runner": ("program", "blocks"),
+    "kernoid-config": ("server", "foundation"),
+    "kernoid-store": ("server", "foundation"),
     "kernoid-accounts": ("server", "identity"),
     "kernoid-passport": ("server", "identity"),
     "kernoid-auth": ("server", "identity"),
@@ -60,46 +61,68 @@ PLACES = {
     "kernoid-dav": ("server", "groupware"),
     "kernoid-files": ("server", "files"),
     "kernoid-relay": ("server", "spaces"),
-    "kernoid-platform": ("server", "platform"),
-    "kernoid-modules": ("server", "platform"),
-    "kernoid-jmap": ("server", "interfaces"),
-    "kernoid-server": ("server", "interfaces"),
-    "kernoid-web": ("server", "interfaces"),
+    "kernoid-platform": ("server", "blocks"),
+    "kernoid-modules": ("server", "server"),
+    "kernoid-jmap": ("server", "server"),
+    "kernoid-server": ("server", "server"),
+    "kernoid-web": ("server", "server"),
     "kernoid-mime": ("kit", "mail"),
     "kernoid-pim": ("kit", "groupware"),
-    "kernoid-base": ("kit", "spaces"),
-    "kernoid-codec": ("kit", "core"),
-    "kernoid-markup": ("kit", "core"),
-    "kernoid-blob": ("kit", "spaces"),
-    "kernoid-crypt": ("kit", "e2e"),
+    "kernoid-base": ("kit", "foundation"),
+    "kernoid-codec": ("kit", "foundation"),
+    "kernoid-markup": ("kit", "foundation"),
+    "kernoid-blob": ("kit", "foundation"),
+    "kernoid-crypt": ("kit", "foundation"),
     "kernoid-spaces": ("kit", "spaces"),
-    "kernoid-proof": ("kit", "platform"),
+    "kernoid-proof": ("kit", "blocks"),
     "kernoid-credentials": ("kit", "identity"),
-    "kernoid-access": ("kit", "platform"),
-    "kernoid-search": ("kit", "platform"),
-    "kernoid-jobs": ("kit", "platform"),
-    "kernoid-privacy": ("kit", "platform"),
+    "kernoid-access": ("kit", "blocks"),
+    "kernoid-search": ("kit", "blocks"),
+    "kernoid-jobs": ("kit", "blocks"),
+    "kernoid-privacy": ("kit", "blocks"),
     "kernoid-client": ("kit", "apps"),
     "kernoid_bridge": ("kit", "apps"),
 }
 
-# KPR → the crates that build it. The KPRs describe parts, not crates; this is where the two meet.
+# KPR → the crates that build it. The KPRs describe parts, not crates; this is where the two meet. Retired KPRs
+# are not on the map.
 IMPLEMENTS = {
     "0001": ["kernoid-store", "kernoid-accounts", "kernoid-server"],
-    "0002": ["kernoid-mail", "kernoid-smtp", "kernoid-imap", "kernoid-sieve", "kernoid-mime", "kernoid-markup", "kernoid-jmap"],
-    "0003": ["kernoid-accounts", "kernoid-passport", "kernoid-codec", "kernoid-server"],
+    "0002": [
+        "kernoid-mail",
+        "kernoid-smtp",
+        "kernoid-imap",
+        "kernoid-sieve",
+        "kernoid-mime",
+        "kernoid-markup",
+        "kernoid-jmap",
+    ],
+    "0003": ["kernoid-accounts", "kernoid-server", "kernoid-web"],
     "0004": ["kernoid-groupware", "kernoid-dav", "kernoid-pim", "kernoid-jmap"],
     "0005": ["kernoid-files", "kernoid-jmap", "kernoid-server", "kernoid-client"],
-    "0006": ["kernoid-crypt", "kernoid-mail", "kernoid-files", "kernoid-groupware", "kernoid-accounts", "kernoid-client"],
-    "0007": ["kernoid-server", "kernoid-jmap"],
-    "0008": ["kernoid", "kernoid-config", "kernoid-server", "kernoid-modules", "kernoid-web", "kernoid-tui", "kernoid-operator"],
-    "0009": ["kernoid-auth", "kernoid-server"],
-    "0010": ["kernoid-base", "kernoid-blob", "kernoid-crypt", "kernoid-spaces", "kernoid-relay"],
-    "0011": ["kernoid_bridge", "kernoid-client"],
-    "0012": ["kernoid-crypt", "kernoid-spaces", "kernoid-relay"],
-    "0013": ["kernoid-crypt", "kernoid-base"],
-    "0014": ["kernoid-platform", "kernoid-runner"],
-    "0015": ["kernoid-proof"],
+    "0006": [
+        "kernoid-crypt",
+        "kernoid-mail",
+        "kernoid-files",
+        "kernoid-groupware",
+        "kernoid-accounts",
+        "kernoid-spaces",
+        "kernoid-client",
+    ],
+    "0008": [
+        "kernoid",
+        "kernoid-config",
+        "kernoid-server",
+        "kernoid-auth",
+        "kernoid-platform",
+        "kernoid_bridge",
+        "kernoid-web",
+        "kernoid-tui",
+        "kernoid-operator",
+    ],
+    "0012": ["kernoid-base", "kernoid-blob", "kernoid-crypt", "kernoid-spaces", "kernoid-relay"],
+    "0013": ["kernoid-crypt", "kernoid-base", "kernoid-spaces"],
+    "0015": ["kernoid-proof", "kernoid-crypt"],
     "0016": ["kernoid-access", "kernoid-platform"],
     "0017": ["kernoid-search"],
     "0018": ["kernoid-jobs", "kernoid-platform", "kernoid-runner"],
@@ -107,7 +130,8 @@ IMPLEMENTS = {
     "0020": ["kernoid-privacy", "kernoid-platform", "kernoid-store", "kernoid-accounts"],
     "0021": [],
     "0022": ["kernoid-credentials", "kernoid-crypt", "kernoid-passport"],
-    "0023": [],
+    "0023": ["kernoid-passport", "kernoid-accounts", "kernoid-auth", "kernoid-server"],
+    "0024": ["kernoid-config", "kernoid-server", "kernoid-modules", "kernoid", "kernoid-operator"],
 }
 
 
@@ -196,18 +220,23 @@ def crates() -> list[dict]:
 def kprs() -> list[dict]:
     found = []
     for path in sorted((ROOT / "kpr").glob("[0-9][0-9][0-9][0-9]-*.md")):
+        number = path.name[:4]
+        if number in RETIRED:
+            continue
+        if number not in IMPLEMENTS:
+            sys.exit(f"crate-map: KPR {number} has no crates – add it to IMPLEMENTS in scripts/crate-map.py")
         text = path.read_text()
         title = re.search(r"^# KPR \d{4} – (.+)$", text, re.M)
         status = re.search(r"^- \*\*Status:\*\* (.+)$", text, re.M)
         abstract = re.search(r"^## Abstract\n\n(.+?)\n\n", text, re.M | re.S)
         found.append(
             {
-                "number": path.name[:4],
+                "number": number,
                 "title": title.group(1) if title else path.stem,
                 "status": status.group(1) if status else "",
                 "abstract": " ".join(abstract.group(1).split()) if abstract else "",
                 "file": f"kpr/{path.name}",
-                "crates": IMPLEMENTS.get(path.name[:4], []),
+                "crates": IMPLEMENTS[number],
             }
         )
     return found
