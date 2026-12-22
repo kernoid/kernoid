@@ -7,8 +7,9 @@ permalink: /connect-your-app/
 # Connect your app
 
 You have an app, a program or a service, and people who use kernoid. This page takes you from there to an app that logs
-them in, works with their data and hears of changes. The examples use the [TypeScript SDK]({{ '/sdk/' | relative_url }});
-everything underneath is a public standard – OpenID Connect and JMAP –, so any language and library will do.
+them in, works with their data and hears of changes. The examples use the [TypeScript SDK]({{ '/sdk/' | relative_url }}) for web
+apps and the [Flutter SDK]({{ '/flutter/' | relative_url }}), which have the same parts under the same names; everything
+underneath is a public standard – OpenID Connect and JMAP –, so any language and library will do.
 
 What is marked **OPEN** is specified but not built yet.
 
@@ -16,13 +17,15 @@ What is marked **OPEN** is specified but not built yet.
 |---|---|
 | a web app that only needs to know who is there | [the login](#log-people-in) |
 | a web app on people's mail, calendars, files, tasks | the login with a [scope for data](#scopes), then [JMAP](#work-with-the-persons-data) |
-| an app for desktops or phones | the same, or the [app kit]({{ '/app-kit/' | relative_url }}) for Flutter |
+| an app for desktops or phones | the same, with the [Flutter SDK]({{ '/flutter/' | relative_url }}) |
+| a variant of kernoid's own app | the [app kit]({{ '/app-kit/' | relative_url }}) |
 | a program with a server of its own | `kernoid-auth` in Rust ([Building on kernoid]({{ '/building-on-kernoid/' | relative_url }})), any OpenID Connect library otherwise |
 | something that runs without a person | a [service account](#without-a-person-service-accounts) |
 | something that reacts to changes of accounts and groups | [webhooks](#hear-of-administrative-events-webhooks) (OPEN) |
 
-A complete small example is the
-[to-do app](https://github.com/kernoid/kernoid/tree/main/kit/ts/examples/todo): login, tasks, live changes, no framework.
+A complete small example is the to-do app – login, tasks, live changes –, once
+[in TypeScript](https://github.com/kernoid/kernoid/tree/main/kit/ts/examples/todo) without a framework and once
+[in Flutter](https://github.com/kernoid/kernoid/tree/main/kit/flutter/kernoid_sdk/example).
 
 ## Register the application
 
@@ -41,7 +44,9 @@ curl -H "authorization: Bearer $SESSION" -H 'content-type: application/json' \
 - **`public` or `confidential`?** An app that runs at the person's – in the browser, on a phone – cannot keep a secret:
   it is `public`. Only a program on a server of yours is `confidential` and gets a secret, shown once.
 - **Redirect URIs** match exactly, to the last `/`. `https` only; `http` for `localhost` and loopback addresses. Of
-  `127.0.0.1` and `[::1]` any port matches, for desktop apps; `localhost` needs the port registered.
+  `127.0.0.1` and `[::1]` any port matches, for desktop apps; `localhost` needs the port registered. An app on a phone or
+  a Mac takes a scheme of its own with a dot in it, its application id: `org.example.todo:/login`. The Flutter SDK's
+  page lists [which system needs which]({{ '/flutter/' | relative_url }}#logging-in).
 - **Not your own app?** Have the administrator switch on `consent_required`: people then see what it asks for before
   they agree ([Application options]({{ '/login/' | relative_url }}#application-options)).
 
@@ -63,7 +68,7 @@ Ask for as little as the app needs. The person, and whoever runs their kernoid, 
 | `offline_access` | a login that outlives the person's session at kernoid; the application has to be allowed to |
 
 Keep `sub` as the person's key, never their address: addresses change. What an access token was granted is in the token
-answer's `scope` (`BrowserLogin.scopes`) – it may be less than the app asked for.
+answer's `scope` (`BrowserLogin.scopes`, `AppLogin.scopes`) – it may be less than the app asked for.
 
 ## Log people in
 
@@ -83,9 +88,24 @@ loginButton.onclick = () => login.login();            // to kernoid and back
 logoutButton.onclick = () => login.logout();
 ```
 
+```dart
+import 'package:kernoid_sdk/kernoid_sdk.dart';
+
+final login = AppLogin(
+  issuer: Uri.parse('https://kernoid.example.org'),
+  clientId: '<client id>',
+  scheme: 'org.example.todo',
+  scopes: ['urn:kernoid:data'],
+);
+
+await login.start();                                  // when the app starts
+await login.login();                                  // on a button: kernoid's login in the system's browser
+await login.logout();
+```
+
 The person logs in at their kernoid, with whatever it asks of them – password, passkey, second factor, another
 provider. The app never sees any of it. [Where the tokens are kept]({{ '/sdk/' | relative_url }}#where-the-tokens-are-kept)
-is worth a thought.
+is worth a thought in a browser; on other systems the Flutter SDK takes the key store.
 
 With another library: authorization code flow with PKCE (`S256`, required), discovery at
 `/.well-known/openid-configuration`, no client secret. Two things to know:
@@ -113,6 +133,18 @@ const { id } = await client.create("CalendarEvent", accountId, {
 });
 ```
 
+```dart
+final client = JmapClient(server: Uri.parse('https://kernoid.example.org'), auth: login);
+final account = await client.account(calendarsCapability);
+final event = await client.create(CalendarEvent.type, account, CalendarEvent.draft(
+  calendarId: calendar,
+  title: 'Planning',
+  start: '2027-01-12T10:00:00',
+  timeZone: 'Europe/Berlin',
+  duration: 'PT1H',
+));
+```
+
 By hand: `GET /.well-known/jmap` gives the session – addresses, accounts, limits –, and method calls go to its `apiUrl`:
 
 ```sh
@@ -134,7 +166,7 @@ curl -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' https
   `primaryAccounts` names the person's own.
 - **Limits** are in the session under `urn:ietf:params:jmap:core`. The SDK keeps to them.
 - **Encrypted data.** Mail, calendars and files may be end-to-end encrypted. kernoid then has no more than ciphertext to
-  give; the TypeScript SDK does not decrypt it.
+  give; these two SDKs do not decrypt it.
 - **Older protocols:** the same token (`urn:kernoid:data`) works for CalDAV, CardDAV and WebDAV; for IMAP and SMTP there
   is the scope `mail`.
 
@@ -155,14 +187,20 @@ await events.pull();
 client.listen({ types: ["CalendarEvent"], onChange: () => void events.pull() });
 ```
 
+```dart
+final events = client.sync(CalendarEvent.type, account);
+await events.pull();
+client.listen(types: [CalendarEvent.type], onChange: (_) => events.pull());
+```
+
 A browser's `EventSource` cannot send an `Authorization` header, and neither can `WebSocket`, so an app of another
 origin reads the stream with `fetch`, as the SDK does. By hand: `GET /jmap/eventsource?types=*&closeafter=no&ping=60`
 with the header; each `state` event names the types that changed and their new states, and the first one after
 connecting names the current states – so after a break nothing is missed. Then ask `<Type>/changes` with the last state you
 have; it may answer in pages (`hasMoreChanges`) or say `cannotCalculateChanges`, which means: fetch everything again.
 
-The stream works while the page is open. Web Push to a closed page (JMAP `PushSubscription`, RFC 8291) is there on the
-server, but the SDK does not wrap it. Push for phone apps goes through the operator's own set-up.
+The stream works while the page or the app is open. Web Push to a closed page (JMAP `PushSubscription`, RFC 8291) is
+there on the server, but the SDKs do not wrap it. Push for phone apps goes through the operator's own set-up.
 
 ## Without a person: service accounts
 
@@ -232,7 +270,7 @@ async function isGenuine(headers: Headers, body: string, secret: string): Promis
 
 - Your real address is registered as redirect URI; those on `localhost` are gone from the production registration.
 - The app asks for the smallest scope that does.
-- It copes with a login that ends: a new password, an administrator, a long absence (`LoginRequiredError`).
+- It copes with a login that ends: a new password, an administrator, a long absence (`LoginRequiredError`, `LoginRequiredException`).
 - It says what it could not save.
 - A strict [Content-Security-Policy](https://developer.mozilla.org/docs/Web/HTTP/CSP) with kernoid in `connect-src`:
   a script that gets into your page can do whatever your token can. Never put text or HTML from mail or tasks into the

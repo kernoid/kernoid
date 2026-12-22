@@ -13,6 +13,9 @@ The Flutter packages kernoid's apps are made of ([KPR 0011](../../kpr/0011-app-k
 | `kernoid_mail`, `kernoid_calendar`, `kernoid_contacts`, `kernoid_files` | the features of kernoid's own app |
 | `kernoid_credentials` | digital credentials on the device (KPR 0022, 11): received from an issuer's offer, kept sealed, shown to a verifier – works without an account; `CredentialsFeature(accessAnchors: …)` names the verifiers it answers |
 
+`kernoid_sdk` is none of them: it is the [Flutter SDK](https://kernoid.dev/flutter/) for apps by others, on pub.dev – Dart
+alone, without the bridge –, and the kit does not use it.
+
 An app is a list of features:
 
 ```dart
@@ -22,4 +25,4 @@ Future<void> main() => runKernoidApp(features: const [MailFeature(), CalendarFea
 The packages refer to each other by path; an app takes them from git at a release's tag and names every one of them in
 `dependency_overrides` (kernoid/apps does). Each package: `flutter pub get && flutter analyze && flutter test`; the
 bridge's Rust side: `(cd kernoid_bridge/rust && cargo fmt --check && cargo clippy --locked --all-targets && cargo test
---locked && cargo deny check)` – CI's job `flutter`.
+--locked && cargo deny check)` – CI's job `flutter`. `kernoid_sdk/tool/check_package.sh` shows the SDK as pub.dev gets it.

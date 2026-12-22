@@ -72,6 +72,7 @@ programs built on kernoid; a Cargo workspace apart from the server's:
 | `kernoid-jobs` (`kit/jobs`) | jobs and schedules: cron, backoff, missed runs, a queue on devices |
 | `kernoid-privacy` (`kit/privacy`) | erasable payloads, retention and holds, requests, consents, export archives |
 | `@kernoid/sdk` (`kit/ts`) | the TypeScript SDK for web apps: login, JMAP, synchronisation, push, the session API for login UIs; with an example app |
+| `kernoid_sdk` (`kit/flutter/kernoid_sdk`) | the Flutter SDK for apps by anyone, with the parts of the TypeScript one; Dart alone, with an example app |
 | `kit/flutter` | the Flutter packages apps are made of ([KPR 0011](kpr/0011-app-kit.md)) – shell, mail, calendar, contacts, files, design system, strings, the Rust bridge |
 
 Programs and other folders:

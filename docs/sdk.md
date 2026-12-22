@@ -12,7 +12,8 @@ a login UI of one's own. It has no runtime dependencies, comes as ES modules wit
 only: made for current browsers, tested in Node 24 or later.
 
 New here? [Connect your app]({{ '/connect-your-app/' | relative_url }}) goes through it from the start, and the
-[to-do app](https://github.com/kernoid/kernoid/tree/main/kit/ts/examples/todo) shows it at work.
+[to-do app](https://github.com/kernoid/kernoid/tree/main/kit/ts/examples/todo) shows it at work. For apps on phones and desktops there is the
+[Flutter SDK]({{ '/flutter/' | relative_url }}) with the same parts.
 
 {: .note }
 **OPEN:** the package is not on npm yet; it goes there with kernoid 0.10.0 (`npm install --save-exact @kernoid/sdk`).
