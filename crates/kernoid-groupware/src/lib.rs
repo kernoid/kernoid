@@ -147,6 +147,17 @@ impl Groupware {
         Ok(change)
     }
 
+    /// Notes a change of a calendar or an address book that is kept elsewhere – with whom it is shared –, so that
+    /// clients read it anew.
+    pub async fn touch_collection(&self, account: Uuid, id: Uuid) -> Result<()> {
+        match self.update_calendar(account, id, CalendarUpdate::default()).await {
+            Err(GroupwareError::NotFound(_)) => {
+                self.update_addressbook(account, id, AddressBookUpdate::default()).await
+            }
+            result => result,
+        }
+    }
+
     /// Starts a read; the first one creates the defaults.
     async fn read(&self, account: Uuid) -> Result<StoreRead> {
         let ready = sqlx::query_scalar!("SELECT 1 AS \"one!\" FROM groupware_accounts WHERE account_id = $1", account)
