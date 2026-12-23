@@ -49,7 +49,7 @@ pub fn fingerprint(key: &Key) -> [u8; 8] {
     digest[..8].try_into().expect("SHA-256 is longer than 8 bytes")
 }
 
-fn wrap_aad(tenant: Uuid, number: u32) -> Vec<u8> {
+pub(crate) fn wrap_aad(tenant: Uuid, number: u32) -> Vec<u8> {
     [WRAP_CONTEXT, tenant.as_bytes(), &number.to_be_bytes()].concat()
 }
 

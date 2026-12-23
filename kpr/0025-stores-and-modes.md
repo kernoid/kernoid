@@ -59,10 +59,14 @@ around it: one file, one machine.
   original in its file. The program says who may found a space, and MAY give one quota for all tenants alike.
 - What a space takes – its roster and streams too – counts. A limit MAY be set for one space, for a tenant's together and for
   their number, and is kept in the transaction that writes. What changes members and keys is taken up to 16 MiB beyond it.
-- It has no accounts, so none is deactivated; no vaults of a file store (KPR 0006); no quotas by tenant; no API to administer
-  it – the program calls `spaces`, `used` and `remove_space` –; and no object storage. Content is sealed end to
-  end, but not again under a tenant's key: who holds the file sees what a relay sees (KPR 0012).
+- It has no accounts, so none is deactivated; no vaults of a file store (KPR 0006); no quotas by tenant; no API to
+  administer it – the program calls `spaces`, `used` and `remove_space`. Content is sealed end to end, but not again
+  under a tenant's key: who holds the file sees what a relay sees (KPR 0012).
 - One process writes at a time, so a write to one space waits for one to another.
+- Its originals are in the database. It MAY be given a place for those larger than 64 KiB, a folder or S3
+  (`Relay::with_blobs`, `[blob]` of the program); what is in the database already stays there and MUST stay readable.
+  An object is named in a table before it is written, and removed after the transaction that no longer needs it, as in
+  an installation (KPR 0002, 7).
 
 The same works in PostgreSQL.
 

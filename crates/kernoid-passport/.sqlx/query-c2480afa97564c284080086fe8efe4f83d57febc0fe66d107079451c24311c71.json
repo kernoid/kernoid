@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE saml_sp_keys SET private_sealed = $2 WHERE id = $1 AND private_sealed = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c2480afa97564c284080086fe8efe4f83d57febc0fe66d107079451c24311c71"
+}

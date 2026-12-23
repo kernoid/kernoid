@@ -426,7 +426,8 @@ async fn certificates_come_from_acme(pool: PgPool) {
     let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let issued = Params::new([host]).self_signed(&key).unwrap();
     let main = kernoid_server::stores::main_keys(&settings).unwrap();
-    let sealed = main.seal_secret(b"kernoid/tls-key/v1/music.test", key.pkcs8_der()).unwrap();
+    let sealed =
+        main.seal_secret(kernoid_store::Purpose::TlsKey, b"kernoid/tls-key/v1/music.test", key.pkcs8_der()).unwrap();
     sqlx::query!(
         "INSERT INTO tls_certificates (domain, chain_pem, key_sealed, not_after)
          VALUES ('music.test', $1, $2, now() + interval '60 days')",

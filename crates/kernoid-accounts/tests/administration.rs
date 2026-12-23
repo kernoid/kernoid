@@ -77,6 +77,11 @@ async fn an_account_comes_with_its_password_or_not_at_all(pool: PgPool) {
     assert_eq!(identity.authenticate(instance, "alice@firma.de", PASSWORD).await.unwrap().id, id);
 }
 
+/// No file store listens here.
+fn tell(_: &mut sqlx::PgConnection) -> kernoid_store::events::InlineFuture<'_> {
+    Box::pin(async { Ok(()) })
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_drive_is_changed_and_removed(pool: PgPool) {
     let identity = identity(pool.clone());
@@ -89,7 +94,7 @@ async fn a_drive_is_changed_and_removed(pool: PgPool) {
     let admin = identity.admin(instance, &session.token, None).await.unwrap();
 
     let drive = identity.admin_add_drive(&admin, "Team").await.unwrap();
-    identity.admin_set_file_access(&admin, drive, None, Principal::Account(alice), "wr").await.unwrap();
+    identity.admin_set_file_access(&admin, drive, None, Principal::Account(alice), "wr", tell).await.unwrap();
     assert_eq!(identity.admin_file_access(&admin, drive).await.unwrap()[0].rights, "rw", "in their order");
     let change = DriveUpdate { name: Some("Projects".into()), quota: Some(Some(1000)), active: None };
     let version = identity.version(instance, &Versioned::account(drive)).await.unwrap();

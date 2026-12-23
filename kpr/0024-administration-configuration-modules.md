@@ -355,8 +355,8 @@ The names kernoid defines. A new one is added here first. Names are never used a
 | `https://kernoid.dev/jmap/push` | KPR 0019, 11 – **OPEN:** not built |
 
 Properties kernoid adds to objects of the IETF's begin with `kernoid:` – `collectionKey`, `encrypted`, `encryptedName`,
-`encryptedSummary`, `newEncrypted`, `newVault`, `vault`, `vaultKey`, `space` (KPR 0006), `drive` (KPR 0005), `members`
-(KPR 0006, 10), `external` and `refIds` (KPR 0004, 20).
+`encryptedSummary`, `newEncrypted`, `newVault`, `vault`, `vaultKey`, `space` (KPR 0006), `drive`, `trash` (KPR 0005),
+`members` (KPR 0006, 10), `external` and `refIds` (KPR 0004, 20).
 
 ### 10.2 Scopes
 

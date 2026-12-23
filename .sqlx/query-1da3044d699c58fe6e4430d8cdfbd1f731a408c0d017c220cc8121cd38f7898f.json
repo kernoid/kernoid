@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE file_access SET rights = 'r' WHERE owner_id = $1 AND grantee_account = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1da3044d699c58fe6e4430d8cdfbd1f731a408c0d017c220cc8121cd38f7898f"
+}

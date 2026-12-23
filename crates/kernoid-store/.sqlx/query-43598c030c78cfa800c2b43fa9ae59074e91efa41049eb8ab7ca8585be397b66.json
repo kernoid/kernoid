@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT current_user::text AS \"role!\" FROM pg_class\n           WHERE oid = to_regclass('events') AND NOT pg_has_role(relowner, 'USAGE')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "role!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "43598c030c78cfa800c2b43fa9ae59074e91efa41049eb8ab7ca8585be397b66"
+}

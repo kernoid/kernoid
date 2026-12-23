@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tenant_modules (tenant_id, module) SELECT tenant_id, 'clamav' FROM accounts WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f9727c3293fdc7fa7ed92ca299807a56464b5b4c51f5007b636f5b9abb8e65b4"
+}

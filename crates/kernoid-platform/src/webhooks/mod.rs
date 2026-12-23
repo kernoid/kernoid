@@ -277,6 +277,15 @@ pub struct Webhooks {
     sealer: Arc<dyn Sealer>,
 }
 
+/// A secret as it is stored ([`Webhooks::sealed_secrets`]).
+#[derive(Debug, Clone)]
+pub struct SealedSecret {
+    pub endpoint: Uuid,
+    /// The one before the endpoint's own, which still signs for a while.
+    pub older: bool,
+    pub sealed: Vec<u8>,
+}
+
 impl Webhooks {
     pub fn new(db: impl Into<Db>, sealer: Arc<dyn Sealer>) -> Self {
         let db = db.into();
@@ -564,36 +573,47 @@ impl Webhooks {
         Ok(())
     }
 
-    /// Seals every secret again, after the program's key changed. Returns how many endpoints there were.
-    pub async fn seal_again(&self) -> Result<u64> {
+    /// Every secret as it is stored – the endpoints' own and, for a while after a change, the older ones.
+    pub async fn sealed_secrets(&self) -> Result<Vec<SealedSecret>> {
         const PAGE: usize = 200;
-        let mut count = 0;
+        let mut found = Vec::new();
         let mut last: Option<(Uuid, Uuid)> = None;
         loop {
-            let mut find = endpoints().by("owner").read(&["owner", "id"]).limit(PAGE as u32);
+            let mut find = endpoints().by("owner").read(&["owner", "id", "secret", "older_secret"]).limit(PAGE as u32);
             if let Some((owner, id)) = last {
                 find = find.after([Value::from(owner), Value::from(id)]);
             }
             let rows = self.db.find(find).await?;
             for row in &rows {
-                let id: Uuid = row.get("id")?;
-                last = Some((row.get("owner")?, id));
-                count += kernoid_db::transaction!(self.db, Isolation::Locked, |tx| {
-                    let one = endpoints().at([id]);
-                    let Some(held) = tx.lock(one.clone()).await? else { return Ok(0) };
-                    let secret = self.open(id, &held.get::<Vec<u8>>("secret")?)?;
-                    let mut changes = Changes::new().set("secret", self.seal(id, &secret)?);
-                    if let Some(older) = held.get::<Option<Vec<u8>>>("older_secret")? {
-                        changes = changes.set("older_secret", self.seal(id, &self.open(id, &older)?)?);
-                    }
-                    tx.change(one, changes).await?;
-                    Ok::<u64, WebhookError>(1)
-                })?;
+                let endpoint: Uuid = row.get("id")?;
+                last = Some((row.get("owner")?, endpoint));
+                found.push(SealedSecret { endpoint, older: false, sealed: row.get("secret")? });
+                if let Some(sealed) = row.get::<Option<Vec<u8>>>("older_secret")? {
+                    found.push(SealedSecret { endpoint, older: true, sealed });
+                }
             }
             if rows.len() < PAGE {
-                return Ok(count);
+                return Ok(found);
             }
         }
+    }
+
+    /// Puts `new` – the same secret sealed again – where `secret` was read, if it still is there; whether it was.
+    pub async fn replace_sealed(&self, secret: &SealedSecret, new: Vec<u8>) -> Result<bool> {
+        let field = if secret.older { "older_secret" } else { "secret" };
+        let same = endpoints().at([secret.endpoint]).when(is(field, secret.sealed.clone()));
+        Ok(self.db.change(same, Changes::new().set(field, new)).await?.is_some())
+    }
+
+    /// Seals every secret again, after the program's key changed. Returns how many endpoints there were.
+    pub async fn seal_again(&self) -> Result<u64> {
+        let mut count = 0;
+        for secret in self.sealed_secrets().await? {
+            let opened = self.open(secret.endpoint, &secret.sealed)?;
+            let replaced = self.replace_sealed(&secret, self.seal(secret.endpoint, &opened)?).await?;
+            count += u64::from(replaced && !secret.older);
+        }
+        Ok(count)
     }
 
     fn seal(&self, endpoint: Uuid, secret: &Secret) -> Result<Vec<u8>> {

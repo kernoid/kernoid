@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE file_nodes SET changed = now() - interval '1 year' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9795b56e3f62164b82d3882aa200edb557c616acf1746a70c254f828ecfb01db"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE events e SET transaction_id = (\n             SELECT count(DISTINCT (c.transaction_id, c.position)) FROM projection_cursors c\n             WHERE (c.transaction_id::text::xid8, c.position) < (e.transaction_id, e.position))::text::xid8\n         WHERE e.position <= $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a08da186c2d5b159acf399934f7a3adb5b0b0c75d96f5beaff3792bd364cb137"
+}

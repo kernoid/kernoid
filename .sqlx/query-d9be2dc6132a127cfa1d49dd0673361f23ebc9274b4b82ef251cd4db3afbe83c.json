@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE account_totp SET secret_sealed = 'damaged'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "d9be2dc6132a127cfa1d49dd0673361f23ebc9274b4b82ef251cd4db3afbe83c"
+}

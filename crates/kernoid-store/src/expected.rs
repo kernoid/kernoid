@@ -38,6 +38,11 @@ impl Expected {
         Self { account, state, progress: Arc::new(Mutex::new(Progress::Waiting)) }
     }
 
+    /// The account whose state is expected.
+    pub fn account(&self) -> Uuid {
+        self.account
+    }
+
     fn progress(&self) -> Progress {
         self.progress.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }

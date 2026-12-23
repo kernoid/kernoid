@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_keys SET sealed = $2 WHERE id = $1 AND sealed = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "61a07975713e04812d6289d16a2ded09d8ead697e94d763e186e4251e9a84fbd"
+}

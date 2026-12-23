@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO credential_transactions (id, instance_id, purpose_id, nonce, browser_hash, response_key,\n             same_device, redirect, expires_at, result)\n         VALUES ($1, $2, $3, 'n', '', $4, false, '', now() + interval '5 minutes', $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5ab6c54e3a603fd4d0acce189c05cb77e44ddc656afb5632bab2514f9ad1fd79"
+}

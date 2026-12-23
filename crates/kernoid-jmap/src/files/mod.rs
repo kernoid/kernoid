@@ -41,6 +41,8 @@ pub(crate) fn capability(access: &FileAccess) -> Value {
         "caseInsensitiveNames": false,
         "webUrlTemplate": null,
         "webWriteUrlTemplate": null,
+        // `FileNode/set` knows `kernoid:trash` (KPR 0005, 4).
+        "kernoid:trash": true,
     })
 }
 

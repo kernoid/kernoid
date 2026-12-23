@@ -7,6 +7,10 @@ use uuid::Uuid;
 
 use super::refused;
 use crate::{Oidc, Result, internal};
+use kernoid_store::{
+    PgPool, Purpose,
+    rewrap::{Again, Place, Sealed},
+};
 
 /// One of kernoid's SAML keys of an instance (KPR 0023, 2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +47,7 @@ impl Oidc {
 
     /// kernoid's SAML keys of an instance, the active one first, then the next, then retired ones (newest first).
     pub(super) async fn saml_sp_keys(&self, instance: Uuid) -> Result<Vec<(SamlKeyInfo, crate::saml::SpKey)>> {
-        let context = format!("kernoid/saml-sp-key/v1/{instance}").into_bytes();
+        let context = context(instance);
         let rows = sqlx::query!(
             "SELECT id, state, created_at, state_since, private_sealed, certificate FROM saml_sp_keys
              WHERE instance_id = $1
@@ -73,13 +77,13 @@ impl Oidc {
 
     /// Makes a SAML key for the instance and stores it in `state`; false if another one in that state was quicker.
     async fn make_saml_key(&self, instance: &InstanceInfo, state: &str) -> Result<bool> {
-        let context = format!("kernoid/saml-sp-key/v1/{}", instance.id).into_bytes();
+        let context = context(instance.id);
         let entity = self.saml_entity_id(&instance.primary_domain);
         let key = tokio::task::spawn_blocking(move || crate::saml::SpKey::generate(&entity))
             .await
             .map_err(internal)?
             .map_err(internal)?;
-        let sealed = self.main.seal_secret(&context, &key.private).map_err(internal)?;
+        let sealed = self.main.seal_secret(Purpose::SamlKey, &context, &key.private).map_err(internal)?;
         let inserted = sqlx::query!(
             "INSERT INTO saml_sp_keys (id, instance_id, state, private_sealed, certificate) VALUES ($1, $2, $3, $4, $5)
              ON CONFLICT DO NOTHING",
@@ -157,4 +161,35 @@ impl Oidc {
             .map_err(internal)?;
         transaction.commit().await.map_err(internal)
     }
+}
+
+fn context(instance: Uuid) -> Vec<u8> {
+    format!("kernoid/saml-sp-key/v1/{instance}").into_bytes()
+}
+
+/// The SAML keys of instances, as something the main key seals.
+pub fn under_main_key(pool: &PgPool) -> Place {
+    Place::rows(
+        pool,
+        Purpose::SamlKey,
+        |pool| async move {
+            let rows =
+                sqlx::query!("SELECT id, instance_id, private_sealed FROM saml_sp_keys").fetch_all(&pool).await?;
+            Ok(rows
+                .into_iter()
+                .map(|row| Sealed { key: row.id, context: context(row.instance_id), sealed: row.private_sealed })
+                .collect())
+        },
+        |pool, again: Again<Uuid>| async move {
+            Ok(sqlx::query!(
+                "UPDATE saml_sp_keys SET private_sealed = $2 WHERE id = $1 AND private_sealed = $3",
+                again.key,
+                again.new,
+                again.old
+            )
+            .execute(&pool)
+            .await?
+            .rows_affected())
+        },
+    )
 }

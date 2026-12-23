@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT domain, selector, private_sealed FROM dkim_keys",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "domain",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dkim_keys",
+            "name": "domain"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "selector",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dkim_keys",
+            "name": "selector"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "private_sealed",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "dkim_keys",
+            "name": "private_sealed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "987b8119fbf5911f4e6b4c409e1d24a5191da853431b46fdbfe465ee3af4c8be"
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE notify_notices SET content = $2 WHERE id = $1 AND content = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c353d6f5ea644eee088ced4a1d0957f0a46538709505db386a6ad2e7de963b1b"
+}

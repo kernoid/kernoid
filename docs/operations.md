@@ -258,11 +258,22 @@ kernoid says so once on stderr; at exit it waits up to five seconds for the last
 
 ## Keys
 
-**The main key** (`encryption.main_key`) wraps the tenant keys and seals the signing keys. To change it:
+**The main key** (`encryption.main_key`) wraps the tenant keys and seals everything else kernoid must read again: signing
+and SAML keys, the keys for DKIM, TLS, Web Push and digital credentials, the account at the certificate authority, the
+secrets of webhooks, identity providers and authenticator apps, notifications to somebody without a tenant, and
+privacy's secrets with the list of erased subjects in object storage. To change it:
 
-1. set the new key as `main_key` and move the old one to `previous_main_keys`;
-2. run `kernoid keys rewrap` (as the owner);
-3. once `kernoid keys status` shows no key wrapped with an old main key, remove `previous_main_keys`.
+1. Set the new key as `main_key`, move the old one to `previous_main_keys` – with Compose `KERNOID_PREVIOUS_MAIN_KEYS` in
+   `.env`, as `["<old key>"]` –, and restart **every** kernoid process: from here on, all of them open what either key sealed
+   and seal with the new one.
+2. Run `kernoid keys rewrap` as the owner of the schema: it needs `database.migrate_url`, and without it ends saying so. It
+   seals everything again with the new key and shows what it found. It can run again at any time; it ends with
+   an error if there is something no configured key opens, and leaves that as it is.
+3. Once `kernoid keys status` shows nothing under `previous` or `unknown`, remove `previous_main_keys` and restart. Keep the
+   old key with the backups that were made with it.
+
+Requests with an `Idempotency-Key` are remembered for a day by a hash that needs the key they came under: remove the old
+key a day after step 1 at the earliest, or repeating one of them is refused as another request with its key.
 
 **Tenant keys** encrypt a tenant's content in object storage. `kernoid keys rotate <tenant>` adds the next key: new
 content is encrypted with it, older content stays readable.
@@ -288,7 +299,7 @@ A backup has three parts. Without any one of them, nothing can be restored.
 | Part | What it holds | How |
 |---|---|---|
 | **PostgreSQL** | the events (all identity and administration, the audit log), the read models, sealed secrets and keys, sessions | continuous archiving with point-in-time recovery (e.g. `pg_basebackup` with WAL archiving, or the provider's backups); `pg_dump` for small installations |
-| **Object storage** | the content: mail, files – encrypted with the tenants' keys | bucket versioning or replication to a second site, or a copy (`rclone`, the provider's backups) |
+| **Object storage** – or its folder (`[blob] kind = "folder"`) | the content: mail, files – encrypted with the tenants' keys | bucket versioning or replication to a second site, or a copy (`rclone`, the provider's backups) |
 | **The main key** | `encryption.main_key` – without it, the tenant keys, signing keys and every sealed secret cannot be opened | kept apart from both, e.g. in the operator's password manager or a key store; never next to a database backup |
 
 **Order and consistency.** kernoid writes content to object storage before the database records it. So:
@@ -318,10 +329,13 @@ and `.env`, which has the main key, goes to another place than these two files.
 
 **Restoring:**
 
-1. Restore PostgreSQL (as the owner), then run `kernoid migrate` – a restored older schema is brought up to date.
+1. Restore PostgreSQL (as the owner), then run `kernoid migrate`, always and before anything serves: it brings a restored
+   older schema up to date, and after a `pg_dump` it lets webhooks go on where they stood – a new PostgreSQL cluster counts
+   its transactions from the start, and without this step no new event would be sent. Until it ran, the worker logs
+   `the database was restored into another PostgreSQL cluster`.
 2. Restore the object storage bucket.
 3. Configure the main key (and `previous_main_keys`, if the backup is older than the last change of main key).
-4. Check before serving: `kernoid keys status` must show no key wrapped with an unknown main key; `kernoid check-config`
+4. Check before serving: `kernoid keys status` must show nothing under `unknown`; `kernoid check-config`
    shows the configuration.
 5. Start the processes; `GET /readyz` answers `200` once PostgreSQL and object storage are reachable.
 

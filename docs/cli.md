@@ -76,9 +76,9 @@ one of them is, it refuses.
 
 | Command | Effect |
 |---|---|
-| `kernoid keys status` | counts the tenant keys by the main key that wraps them |
+| `kernoid keys status` | counts everything sealed with the main key, kind by kind: with the current one, a previous one, or one that is not configured |
 | `kernoid keys rotate <TENANT>` | adds a tenant's next key; new content is encrypted with it, older content stays readable |
-| `kernoid keys rewrap` | wraps every tenant key and signing key with the current main key, after changing it; runs as the owner |
+| `kernoid keys rewrap` | seals all of it again with the current main key, after changing it; runs as the owner ([Operations]({{ '/operations/' \| relative_url }})) |
 
 ## Instances
 

@@ -14,7 +14,7 @@ use kernoid_accounts::{DomainName, Identity};
 use kernoid_config::Http;
 use kernoid_server::acme::{Certificates, http_router, status};
 use kernoid_store::events::EventStore;
-use kernoid_store::{MainKeys, crypto::Key};
+use kernoid_store::{MainKeys, Purpose, crypto::Key};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
@@ -32,7 +32,7 @@ async fn stored_certificates_are_served_by_name(pool: PgPool) {
     use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
     let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let issued = Params::new(["login.firma.de"]).self_signed(&key).unwrap();
-    let sealed = main.seal_secret(b"kernoid/tls-key/v1/login.firma.de", key.pkcs8_der()).unwrap();
+    let sealed = main.seal_secret(Purpose::TlsKey, b"kernoid/tls-key/v1/login.firma.de", key.pkcs8_der()).unwrap();
     sqlx::query!(
         "INSERT INTO tls_certificates (domain, chain_pem, key_sealed, not_after)
          VALUES ('login.firma.de', $1, $2, now() + interval '60 days')",

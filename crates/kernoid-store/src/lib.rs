@@ -19,11 +19,13 @@ pub mod journal;
 mod keys;
 pub mod lock;
 pub mod parts;
+pub mod rewrap;
 pub mod scan;
 pub mod subject;
 
 pub use blob::{BlobError, BlobStore, DATABASE_OBJECT_LIMIT, MemoryObjects, ObjectError, Objects, objects, s3_config};
-pub use keys::{KeyError, MainKeys, TenantKeys, WrapStatus, rewrap, wrap_status};
+pub use keys::{KeyError, MainKeys, TenantKeys, under_main_key};
+pub use rewrap::Purpose;
 pub use sqlx::PgPool;
 
 use std::str::FromStr;
@@ -40,6 +42,8 @@ pub enum MigrateError {
     Database(#[from] sqlx::Error),
     #[error(transparent)]
     Migrate(#[from] sqlx::migrate::MigrateError),
+    #[error(transparent)]
+    Owner(#[from] OwnerError),
 }
 
 /// Opens the connection pool of the runtime role, with the statement and idle-transaction limits of `config`.
@@ -86,16 +90,40 @@ pub fn runtime_role(config: &Database) -> Result<String, sqlx::Error> {
     Ok(PgConnectOptions::from_str(config.url.expose())?.get_username().to_owned())
 }
 
-/// One connection as the owner of the schema (`migrate_url`, else `url`), for migrations and key maintenance.
-pub async fn connect_owner(config: &Database) -> Result<PgPool, sqlx::Error> {
+/// Why nothing can be done as the owner of the schema.
+#[derive(Debug, thiserror::Error)]
+pub enum OwnerError {
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    #[error(
+        "this needs the owner of kernoid's tables, and {role:?} does not own them: set database.migrate_url \
+         (KERNOID_DATABASE__MIGRATE_URL) to the URL of the role that ran `kernoid migrate`"
+    )]
+    NotTheOwner { role: String },
+}
+
+/// One connection as the owner of the schema (`migrate_url`, else `url`), for migrations and key maintenance; refused
+/// if the role does not own kernoid's tables.
+pub async fn connect_owner(config: &Database) -> Result<PgPool, OwnerError> {
     let owner_url = config.migrate_url.as_ref().unwrap_or(&config.url);
-    PgPoolOptions::new()
+    let owner = PgPoolOptions::new()
         .max_connections(1)
         .connect_with(in_schema(
             PgConnectOptions::from_str(owner_url.expose())?.application_name("kernoid-owner"),
             config,
         ))
-        .await
+        .await?;
+    // Without tables yet, whoever makes them will own them.
+    let stranger = sqlx::query_scalar!(
+        r#"SELECT current_user::text AS "role!" FROM pg_class
+           WHERE oid = to_regclass('events') AND NOT pg_has_role(relowner, 'USAGE')"#
+    )
+    .fetch_optional(&owner)
+    .await?;
+    match stranger {
+        Some(role) => Err(OwnerError::NotTheOwner { role }),
+        None => Ok(owner),
+    }
 }
 
 /// Checks that PostgreSQL answers.

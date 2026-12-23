@@ -13,7 +13,12 @@ pub mod log;
 #[cfg(feature = "serve")]
 pub mod serve;
 
-use std::{collections::BTreeMap, fmt, net::SocketAddr, path::Path};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 
 use serde::Deserialize;
 
@@ -727,7 +732,9 @@ fn default_relay_domains() -> Vec<String> {
 pub enum Blob {
     /// S3-compatible object storage.
     S3(S3),
-    /// In PostgreSQL, up to 4 MiB an object – for an installation of identity alone, which keeps only pictures of
+    /// Files below one directory – for an installation on a single machine.
+    Folder(Folder),
+    /// In PostgreSQL, up to 64 MiB an object – for an installation of identity alone, which keeps only pictures of
     /// accounts (KPR 0008, 5); refused while a service that keeps content is on.
     Database,
     /// Kept in memory and lost on exit – for tests and trying kernoid out only.
@@ -746,6 +753,13 @@ pub struct Encryption {
     /// shows none left.
     #[serde(default)]
     pub previous_main_keys: Vec<Secret>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Folder {
+    /// The directory, made if it is not there; for this user alone. On a disk of this machine, not a network's.
+    pub path: PathBuf,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -865,6 +879,9 @@ impl Config {
             return Err(Error::Conflict(
                 "[blob] kind = \"database\" is only for installations without mail and files: use object storage",
             ));
+        }
+        if matches!(&self.blob, Blob::Folder(folder) if !folder.path.is_absolute()) {
+            return Err(Error::Conflict("blob.path: an absolute path, so that every command finds the same directory"));
         }
         Ok(())
     }
@@ -990,6 +1007,23 @@ mod tests {
         let small = MINIMAL.replace("kind = \"memory\"", "kind = \"database\"")
             + "\n[services]\nmail = false\ncalendars = false\nfiles = false\nrelay = true\n";
         assert!(matches!(Config::from_sources(&small, []).unwrap().blob, Blob::Database));
+    }
+
+    #[test]
+    fn a_folder_keeps_mail_and_files_and_is_named_from_the_root() {
+        let config = |path: &str| {
+            let toml = format!(
+                "[database]\nurl = \"postgres://unused\"\n[blob]\nkind = \"folder\"\npath = \"{path}\"\n\
+                 [encryption]\nmain_key = \"{}\"\n",
+                "00".repeat(32)
+            );
+            Config::from_sources(&toml, [])
+        };
+        assert!(
+            matches!(config("/srv/kernoid").unwrap().blob, Blob::Folder(folder) if folder.path == Path::new("/srv/kernoid"))
+        );
+        assert!(matches!(config("objects"), Err(Error::Conflict(_))));
+        assert!(config("").is_err());
     }
 
     #[test]

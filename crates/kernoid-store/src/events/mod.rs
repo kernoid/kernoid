@@ -12,6 +12,7 @@
 pub mod aggregate;
 pub mod erasure;
 pub mod projection;
+pub mod restore;
 
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -112,6 +113,11 @@ pub enum Error {
     /// An erasable member met by a store without an [`Erasure`](erasure::Erasure) to open it.
     #[error("event {entry} has a sealed member {name}, and this store cannot open it")]
     Sealed { entry: String, name: String },
+    /// The cursor is ahead of everything this PostgreSQL cluster has written ([`restore`]).
+    #[error(
+        "the database was restored into another PostgreSQL cluster: run `kernoid migrate`, new events are not read before"
+    )]
+    Restored,
     /// Sealing or opening an erasable member failed.
     #[error("erasable member: {0}")]
     Erasure(String),

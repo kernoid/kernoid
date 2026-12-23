@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE file_contents SET index_attempts = index_attempts + 1,\n                                    index_after = now() + make_interval(mins => (1 << index_attempts) * 5)\n                             WHERE id = $1 AND index_attempts < $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8d71321e56b74dddc592a8e90a49074a50d020334a9e7adf5ab6eac8aed52d21"
+}

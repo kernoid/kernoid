@@ -65,13 +65,28 @@ One table, `file_nodes`:
 
 The first use of a store creates one top-level directory **Trash** with the role `trash` (named `Trash (2)` where a
 directory of that name exists). A directory with a role cannot be renamed, moved or destroyed. Clients choose what
-goes into the trash; destroying a node is final.
+goes into the trash – WebDAV's `DELETE` always does (section 9) –; destroying a node is final.
 
 - Moving a node into its store's trash needs only `mayDelete` on the node – no right on the trash.
 - The node records where it lay (`trashed_from`, none for the top). While it lies in the trash its rights come from
   there: whoever could reach it before can look at it, take it back (a move: `mayRename` and `mayAddChildren` where it
   goes) or destroy it (`mayDelete`), and nobody else. The trash shows to whoever sees something in it and gives no
   rights of its own unless granted on the whole store.
+- **Into the trash without seeing it:** `FileNode/set` updates a node with `"kernoid:trash": true`, and nothing else in the
+  patch. The server finds the trash of the node's store. It needs `mayDelete` on the node, and nothing that is hidden is
+  told: neither that the trash is there nor its id, nor whether it holds something of the same name.
+  - Clients find the property `"kernoid:trash": true` in the account's capability `urn:ietf:params:jmap:filenode`. A
+    server that does not know it lacks that property and refuses the update as `invalidProperties`.
+  - The answer is in `updated`. Whoever still sees the node – who could read it where it lay – gets its new `parentId`,
+    `name` and `changed`. For anybody else it is gone: `null` in `updated`, its id in `destroyed` too, and `destroyed` in
+    `FileNode/changes`.
+  - What lies in the trash already stays as it is, and the update succeeds: repeating it is harmless. Whoever no longer sees
+    the node gets `notFound`, as for any id they do not see.
+- **Names in the trash:** the owner, and who may read the whole store, get a number on a name that is taken
+  (`plan (2).txt`). For anybody else every node that goes into the trash – this way or by `parentId` – gets the time in UTC
+  in its name, `plan (2026-12-23 14.30.05.123).txt`, whether or not the name was taken; `onExists` does not count there.
+- Whoever deleted a node has no more rights to it than others: they may still see it and take it back exactly as the rights
+  of where it lay say.
 - Taken out, a node forgets `trashed_from`. A node whose former place was destroyed takes the rights of the store's
   top.
 - A tenant may keep the trash for a number of days (`tenant.files_retention_set`, 1 to 3650,
@@ -89,6 +104,9 @@ goes into the trash; destroying a node is final.
   an upload takes its parts without copying; a file that takes another file's content shares its parts (`FileNode/set`
   with its `blobId`, WebDAV `COPY`). Several contents may name one prefix; the parts go with the last of them. Content
   that is an email or part of one is copied in.
+- **Room for uploads:** the uploads of an account together take at most four times the largest upload. A new one makes the
+  oldest go until there is room (RFC 8620, 6.1); what a file took of them stays. Those that fail are garbage at once, those
+  cut off within an hour.
 - **Garbage** follows mail (KPR 0002): each part is named in `blob_garbage` before it is written – an upload's part due
   when the upload expires, a file's within an hour; the transaction that gives the content to a file removes the
   names; a content that goes hands parts no other content names to the garbage at once.
@@ -125,6 +143,18 @@ retention holds for it too (KPR 0002, 6).
 
 Destroying a directory with all it holds (`onDestroyRemoveChildren`) destroys at most 10 000 nodes at once; a larger
 subtree is refused and the client destroys it in parts (the draft, section 10.3).
+
+### 7.1 Copying and moving
+
+`FileNode/copy`, WebDAV `COPY` and `MOVE` are one operation in one transaction. It takes the stores involved in the order
+of their ids, checks rights, locks, conditions and quota under them, puts away what is replaced and makes the copy: it
+happens as a whole or not at all, and what was to be replaced stays where it fails.
+
+- A copy shares the contents' parts and keeps `created`, `modified` and `executable`; it has no versions. It counts against
+  the target's quota.
+- A move to another store needs `mayDelete` where it comes from and removes exactly what it copied. A node made or
+  changed there meanwhile cannot get lost: changes to that store wait for the move.
+- A node is not copied onto itself, onto one of its ancestors or below itself.
 
 ## 8. JMAP
 
@@ -173,19 +203,33 @@ shared with it (`isPersonal` false), and the tenant's drives it has rights on (`
 WebDAV (RFC 4918, classes 1 and 2) at `/webdav/` of every instance host. Login as for JMAP (section 8).
 
 - `/webdav/` lists the stores the caller reaches as collections: its own by its login name, others by their names (an
-  owner's address, a drive's name). Below a store, paths are the nodes' names.
+  owner's address, a drive's name). Stores of the same name each carry the last eight digits of their id in parentheses,
+  so that such a path never leads to another store. Below a store, paths are the nodes' names.
 - **Methods:** `OPTIONS`, `PROPFIND` (depth 0 and 1; `infinity` answers like 1), `GET` and `HEAD` (with ranges), `PUT`
   (streaming; an existing file gets new content and the old becomes a version), `DELETE`, `MKCOL`, `COPY`, `MOVE`,
   `PROPPATCH` (accepted, not kept), `LOCK`, `UNLOCK`.
-- `COPY` and `MOVE` work within a store and into any other store the caller reaches: what they may read is copied,
-  sharing the content's parts, and counts against the target's quota; a move between stores needs `mayDelete` and
-  deletes after copying.
+- `COPY` and `MOVE` work within a store and into any other store the caller reaches (section 7.1). `COPY` of a
+  directory with `Depth: 0` makes the directory alone. A resource copied or moved onto itself, onto a directory it lies in
+  or below itself is refused (403). A directory that holds a vault is not copied, moved to another store or deleted over
+  WebDAV, which does not show the vault (403).
+- **`DELETE`** moves into the store's trash (section 4), in the caller's own store as in a share or a drive; what lies in the
+  trash is destroyed, and the trash itself stays (403). What lies in the trash counts against the quota until then. There are
+  no exceptions by name: the hidden files and lock files of programs go there too.
+- **What `COPY` and `MOVE` replace** (`Overwrite: T`, the default) is destroyed, not moved into the trash: a file with its
+  versions, a directory with all it holds; the two are not merged. A vault in it, a hold and more than 10,000 nodes
+  refuse it. `PUT` on a file keeps the old content as a version (section 6).
+- **Conditions:** `If-Match`, `If-None-Match` and the ETags of `If` hold for `PUT`, `DELETE`, `MOVE`, `COPY`, `MKCOL` and
+  `LOCK`, for the resource and for what `If` names. They are checked in the transaction that changes it; one that does not
+  hold answers 412.
+- `PUT` and `LOCK` check the rights and the room before any content is stored.
 - **Properties:** `displayname`, `resourcetype`, `getcontentlength`, `getcontenttype`, `getetag` (the content id; for
   a directory its last change), `getlastmodified`, `creationdate`, `supportedlock`, `lockdiscovery`, and for a store
   `quota-used-bytes` and `quota-available-bytes` (RFC 4331).
 - **Locks** (`file_locks`): write locks, exclusive or shared, on a node or a directory with all below it, for at most
-  an hour unless refreshed. A change to what a lock holds needs its token in the `If` header (423 otherwise). A lock on
-  a free name makes an empty file there. Only WebDAV honours locks.
+  an hour unless refreshed. A change to what a lock holds needs its token in the `If` header (423 otherwise); a
+  lock on a directory also holds which members it has. This is checked in the transaction of the change. Refreshing a lock
+  needs its token and the right to write there. `owner` is kept as sent, up to 4096 bytes. A lock on a free name makes
+  an empty file there. Only WebDAV honours locks.
 - Media types of files sent without one are guessed from the name.
 - WebDAV does not show vaults (KPR 0006).
 
@@ -210,7 +254,7 @@ The draft's rights (section 5): `mayRead`, `mayAddChildren`, `mayRename`, `mayDe
 - A node is **discoverable** if the user may read it, or if it or a node below it is granted to them; discoverable
   nodes above what is granted show their name only.
 - Creating at the top of a store needs `mayAddChildren` on the whole store (`mayCreateTopLevelFileNode`). Moving needs
-  `mayRename`, and `mayAddChildren` where it goes; destroying a directory with what it holds needs `mayDelete` and
+  `mayRename`, and `mayAddChildren` where it goes; changing the encrypted name of a node in a vault is a rename; destroying a directory with what it holds needs `mayDelete` and
   `mayRead` on it.
 
 ### 11.2 Who grants
@@ -235,8 +279,8 @@ reading, for adding files to a directory, or both.
   no update: a changed link is a new one. The capability names where links open (`urlTemplate`,
   `https://<instance>/app/link.html#{token}`).
 - **Rights:** `mayRead` (default true) – see, list and download; `mayAdd` (default false) – add files, to a directory
-  only. At least one MUST be true. A link never allows more than its maker may: adding needs `mayAddChildren` on the
-  directory. A link that adds without reading is a **drop box**: people add files without seeing what is there, not
+  only. At least one MUST be true. A link never allows more than its maker may: reading needs `mayRead` on
+  the node, adding `mayAddChildren` on the directory. A link that adds without reading is a **drop box**: people add files without seeing what is there, not
   even what they added.
 - **Events:** making and removing a link are `account.file_link_added` (link id, node, expiry, whether it has a
   password, `read`, `add`; an event without the last two is read-only) and `account.file_link_removed` on the owning

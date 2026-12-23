@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT max(position) FROM events WHERE transaction_id >= pg_snapshot_xmax(pg_current_snapshot())",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "max",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "780c9b8b7ba89e67472f1f208458153b2f566a8d351ea85f83c3c640f81093c1"
+}

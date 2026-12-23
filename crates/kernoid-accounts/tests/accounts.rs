@@ -372,3 +372,50 @@ async fn shared_mailboxes_and_grants(pool: PgPool) {
     identity.set_default_mail_quota(tenant, Some(1000), WHO).await.unwrap();
     assert_eq!(identity.default_mail_quota(tenant).await.unwrap(), Some(1000));
 }
+
+/// The password of a link, guessed by many at once: no more get an answer than one after the other would.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_link_s_password_is_not_guessed_by_many_at_once(pool: PgPool) {
+    use kernoid_accounts::file_link::LinkRights;
+    let identity = identity(pool.clone());
+    let (_, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let alice = identity.add_account(tenant, &address("alice@firma.de"), "Alice", WHO).await.unwrap();
+    let node = uuid::Uuid::now_v7();
+    sqlx::query!(
+        "INSERT INTO file_accounts (account_id, tenant_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        alice,
+        tenant
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO file_nodes (id, account_id, name, node_type, created, modified, accessed)
+         VALUES ($1, $2, 'Plans', 'directory', now(), now(), now())",
+        node,
+        alice,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let rights = LinkRights { read: true, add: false };
+    let (link, _) = identity.add_file_link(alice, node, rights, None, Some(PASSWORD), WHO).await.unwrap();
+    // The right one takes the count away.
+    assert!(matches!(identity.unlock_file_link(link, "wrong").await, Err(IdentityError::InvalidCredentials)));
+    identity.unlock_file_link(link, PASSWORD).await.unwrap();
+
+    let guesses = (0..30).map(|n| {
+        let identity = identity.clone();
+        tokio::spawn(async move { identity.unlock_file_link(link, &format!("guess {n}")).await })
+    });
+    let mut looked_at = 0;
+    for guess in guesses.collect::<Vec<_>>() {
+        match guess.await.unwrap() {
+            Err(IdentityError::InvalidCredentials) => looked_at += 1,
+            Err(IdentityError::TooManyAttempts { .. }) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(looked_at, 10);
+    assert!(matches!(identity.unlock_file_link(link, PASSWORD).await, Err(IdentityError::TooManyAttempts { .. })));
+}

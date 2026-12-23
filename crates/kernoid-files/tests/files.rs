@@ -8,11 +8,15 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup, role::Principal, services::Service};
 use kernoid_files::{
-    Content, FileAccess, Files, FilesError, Limits, LockRequest, MAX_DEPTH, NewNode, NodeUpdate, OnExists, Rights,
-    Role, SetOptions,
+    Content, Copying, FileAccess, Files, FilesError, Limits, LockRequest, MAX_DEPTH, NewNode, NodeUpdate, OnExists,
+    Rights, Role, SetOptions,
 };
 use kernoid_store::events::EventStore;
-use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
+use kernoid_store::{
+    BlobStore, MainKeys, TenantKeys,
+    crypto::Key,
+    scan::{Scanner, Verdict},
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -382,6 +386,60 @@ async fn a_drive_has_a_trash_that_keeps_the_rights(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_is_deleted_in_a_share_goes_into_a_trash_nobody_shows(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let (alice, bob, carol) = (setup.account("alice").await, setup.account("bob").await, setup.account("carol").await);
+    let files = &setup.files;
+    let me = own(alice);
+    let shared = files.create(&me, NewNode::directory(None, "Shared"), &options()).await.unwrap().node;
+    let file = async |parent: Option<Uuid>, name: &'static str| {
+        let content = setup.content(alice, name.as_bytes()).await;
+        files.create(&me, NewNode::file(parent, name, content, None), &options()).await.unwrap().node
+    };
+    // Alice's own, deleted: bob never learns of it.
+    let secret = file(None, "plan.txt").await;
+    let trash = files.trash(&me, secret.id).await.unwrap();
+    assert_eq!((trash.name.as_str(), trash.trashed_from), ("plan.txt", None));
+    let trash = trash.parent.unwrap();
+    let grant = async |who, rights| {
+        setup.identity.set_file_access(alice, Some(shared.id), Principal::Account(who), rights, WHO).await.unwrap();
+        files.access(who, alice).await.unwrap()
+    };
+    let as_bob = grant(bob, "rd").await;
+    assert!(files.view(as_bob.clone()).await.unwrap().node(trash).is_none());
+
+    // The name is the same whether or not one like it is there.
+    let (taken, free) = (file(Some(shared.id), "plan.txt").await, file(Some(shared.id), "free.txt").await);
+    for (node, stem) in [(&taken, "plan (20"), (&free, "free (20")] {
+        let gone = files.trash(&as_bob, node.id).await.unwrap();
+        assert_eq!((gone.parent, gone.trashed_from), (Some(trash), Some(shared.id)));
+        assert!(gone.name.starts_with(stem) && gone.name.ends_with(").txt"), "{}", gone.name);
+        assert_eq!(gone.name.len(), "plan (2026-12-23 14.30.05.123).txt".len());
+        // Once more is harmless.
+        assert_eq!(files.trash(&as_bob, node.id).await.unwrap(), gone);
+    }
+    // The same where bob knows the trash by now and names it himself, whatever he asks for.
+    let again = file(Some(shared.id), "plan.txt").await;
+    let into = NodeUpdate { parent: Some(Some(trash)), ..NodeUpdate::default() };
+    for on_exists in [OnExists::Refuse, OnExists::Replace] {
+        let gone = files.update(&as_bob, again.id, into.clone(), &SetOptions { on_exists, ..options() }).await.unwrap();
+        assert!(gone.node.name.starts_with("plan (20") && gone.destroyed.is_empty(), "{}", gone.node.name);
+    }
+    // He sees what he could read before, and nothing else there.
+    let view = files.view(as_bob.clone()).await.unwrap();
+    assert!(view.readable(taken.id) && view.node(secret.id).is_none() && view.rights(trash).is_empty());
+    assert!(matches!(files.trash(&as_bob, secret.id).await, Err(FilesError::NotFound(_))));
+
+    // It takes the right to delete, and Alice's own names get a number.
+    let kept = file(Some(shared.id), "plan.txt").await;
+    let as_carol = grant(carol, "ranw").await;
+    assert!(matches!(files.trash(&as_carol, kept.id).await, Err(FilesError::Forbidden(_))));
+    assert!(matches!(files.trash(&as_carol, taken.id).await, Err(FilesError::Forbidden(_))));
+    assert_eq!(files.trash(&me, kept.id).await.unwrap().name, "plan (2).txt");
+    assert!(matches!(files.trash(&me, trash).await, Err(FilesError::Forbidden(_))));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn locks_keep_others_out(pool: PgPool) {
     let setup = setup(pool, Limits::default()).await;
     let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
@@ -467,14 +525,22 @@ async fn a_copy_made_during_an_erasure_is_whole_or_not_there(pool: PgPool) {
         let content = setup.content(owner, b"shared bytes").await;
         let node = NewNode::file(None, "a.txt", content, None);
         let node = setup.files.create(&own(owner), node, &options()).await.unwrap().node;
-        let view = setup.files.view(own(owner)).await.unwrap();
         let holder = FilesHolder::new(setup.files.clone());
         let subject = Subject { owner: setup.tenant.to_string(), id: owner.to_string() };
         let scope = Scope::default();
-        let (mine, set) = (own(bob), options());
+        let (mine, theirs) = (own(bob), own(owner));
         let copy = async {
             tokio::time::sleep(std::time::Duration::from_micros(round * 400)).await;
-            setup.files.copy_tree(&mine, &view, &node, None, format!("{round}.txt"), &set).await
+            let copying = Copying {
+                from: &theirs,
+                node: node.id,
+                to: &mine,
+                parent: None,
+                name: format!("{round}.txt"),
+                options: options(),
+                alone: false,
+            };
+            Ok::<_, FilesError>(setup.files.copy(copying).await?.node)
         };
         let (erased, copy) = tokio::join!(holder.erase(&subject, &scope), copy);
         erased.unwrap();
@@ -546,7 +612,16 @@ async fn a_hold_keeps_files_and_their_versions(pool: PgPool) {
     let away = NodeUpdate { parent: Some(Some(trash)), ..NodeUpdate::default() };
     files.update(&me, report, away, &options()).await.unwrap();
     held(files.destroy(&me, report, true).await);
-    assert!(matches!(files.refuse_held(alice, report).await, Err(FilesError::Held)));
+    let away = Copying {
+        from: &me,
+        node: report,
+        to: &him,
+        parent: None,
+        name: "report".into(),
+        options: options(),
+        alone: false,
+    };
+    assert!(matches!(files.move_across(away).await, Err(FilesError::Held)));
     // Its versions stay, more than are kept otherwise.
     for bytes in [b"22".as_slice(), b"333", b"4444"] {
         let content = setup.content(alice, bytes).await;
@@ -570,4 +645,231 @@ async fn a_hold_keeps_files_and_their_versions(pool: PgPool) {
     held(files.destroy(&me, report, true).await);
     lift(&pool).await;
     files.destroy(&me, report, true).await.unwrap();
+}
+
+/// Who sees a directory only in one of two places learns of everything in it when it moves between them.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_move_across_a_share_is_told_for_everything_below(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let files = &setup.files;
+    let me = own(alice);
+    let make = async |parent: Option<Uuid>, name: &str| {
+        files.create(&me, NewNode::directory(parent, name), &options()).await.unwrap().node.id
+    };
+    let shared = make(None, "Shared").await;
+    let private = make(None, "Private").await;
+    let moved = make(Some(private), "moved").await;
+    let child = make(Some(moved), "child").await;
+    let grandchild = make(Some(child), "grandchild").await;
+    setup.identity.set_file_access(alice, Some(shared), Principal::Account(bob), "r", WHO).await.unwrap();
+
+    let sorted = |mut ids: Vec<Uuid>| {
+        ids.sort_unstable();
+        ids
+    };
+    for to in [shared, private] {
+        let start = files.state(alice).await.unwrap();
+        let update = NodeUpdate { parent: Some(Some(to)), ..NodeUpdate::default() };
+        files.update(&me, moved, update, &options()).await.unwrap();
+        let changes = files.changes(alice, start, None).await.unwrap();
+        assert_eq!(sorted(changes.updated), sorted(vec![moved, child, grandchild]));
+    }
+    // Within the same shares, only what moved.
+    let start = files.state(alice).await.unwrap();
+    let rename = NodeUpdate { name: Some("renamed".into()), ..NodeUpdate::default() };
+    files.update(&me, moved, rename, &options()).await.unwrap();
+    assert_eq!(files.changes(alice, start, None).await.unwrap().updated, vec![moved]);
+}
+
+/// What is removed after a copy is what was copied: something that came in or changed meanwhile keeps it all.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_original_that_changed_since_its_copy_stays(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let files = &setup.files;
+    let me = own(alice);
+    let top = files.create(&me, NewNode::directory(None, "top"), &options()).await.unwrap().node;
+    let copying = |name: &str| Copying {
+        from: &me,
+        node: top.id,
+        to: &me,
+        parent: None,
+        name: name.into(),
+        options: options(),
+        alone: false,
+    };
+    let copied = files.copy(copying("one")).await.unwrap();
+    let late = files.create(&me, NewNode::directory(Some(top.id), "late"), &options()).await.unwrap().node;
+    assert!(matches!(files.destroy_copied(&me, &copied.original).await, Err(FilesError::Changed)));
+    assert_eq!(files.get(alice, &[top.id, late.id]).await.unwrap().len(), 2);
+    let copied = files.copy(copying("two")).await.unwrap();
+    assert_eq!(files.destroy_copied(&me, &copied.original).await.unwrap().len(), 2);
+    assert!(files.get(alice, &[top.id, late.id]).await.unwrap().is_empty());
+}
+
+/// Finds malware in what says so; cannot be asked while it is `down`.
+#[derive(Debug, Default)]
+struct Words {
+    down: std::sync::atomic::AtomicBool,
+}
+
+impl Scanner for Words {
+    fn module(&self) -> &'static str {
+        "clamav"
+    }
+    fn max_size(&self) -> u64 {
+        1 << 30
+    }
+    fn refuse_unchecked(&self) -> bool {
+        false
+    }
+    fn scan(
+        &self,
+        mut content: futures_util::stream::BoxStream<'static, Bytes>,
+    ) -> futures_util::future::BoxFuture<'static, Result<Verdict, String>> {
+        let down = self.down.load(std::sync::atomic::Ordering::Relaxed);
+        Box::pin(async move {
+            let mut all = Vec::new();
+            while let Some(chunk) = content.next().await {
+                all.extend_from_slice(&chunk);
+            }
+            match (down, all.starts_with(b"malware")) {
+                (true, _) => Err("down".into()),
+                (_, true) => Ok(Verdict::Infected("Test".into())),
+                _ => Ok(Verdict::Clean),
+            }
+        })
+    }
+}
+
+/// Takes the parts of a file out of object storage.
+async fn lose(setup: &Setup, content: Uuid) {
+    let stored = setup.files.existing(content).await.unwrap();
+    setup.files.blobs().delete(stored.tenant, &format!("{}/0", stored.prefix)).await.unwrap();
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_content_that_cannot_be_read_holds_up_no_scan(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let me = own(alice);
+    let mut contents = Vec::new();
+    for text in ["lost", "clean", "malware"] {
+        let content = setup.content(alice, text.as_bytes()).await;
+        let node = setup.files.create(&me, NewNode::file(None, text, content, None), &options()).await.unwrap().node;
+        contents.push(node.content.unwrap());
+    }
+    lose(&setup, contents[0]).await;
+    sqlx::query!(
+        "INSERT INTO tenant_modules (tenant_id, module) SELECT tenant_id, 'clamav' FROM accounts WHERE id = $1",
+        alice
+    )
+    .execute(&setup.pool)
+    .await
+    .unwrap();
+    let words = Arc::new(Words::default());
+    let blobs = setup.files.blobs().clone().with_scanner(words.clone());
+    let files = Files::new(setup.pool.clone(), blobs, Limits::default());
+
+    // Not asked: everything waits, and nothing is noted about the contents.
+    words.down.store(true, std::sync::atomic::Ordering::Relaxed);
+    // The first cannot be read, whoever scans; the scanner fails at the second.
+    let round = files.scan_stored(10).await.unwrap();
+    assert_eq!((round.claimed, round.unreadable, round.unscanned), (3, 1, 2));
+    words.down.store(false, std::sync::atomic::Ordering::Relaxed);
+    let round = files.scan_stored(10).await.unwrap();
+    assert_eq!((round.claimed, round.clean, round.infected, round.unscanned), (2, 1, 1, 0));
+    assert_eq!(files.scan_stored(10).await.unwrap().claimed, 0);
+
+    // After an hour it is tried again.
+    let error = sqlx::query_scalar!("SELECT scan_error FROM file_contents WHERE id = $1", contents[0]);
+    assert!(error.fetch_one(&setup.pool).await.unwrap().is_some());
+    sqlx::query!("UPDATE file_contents SET scanned_at = now() - interval '61 minutes' WHERE id = $1", contents[0])
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    assert_eq!(files.scan_stored(10).await.unwrap().unreadable, 1);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_scan_stops_where_nothing_can_be_read(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    for n in 0..8 {
+        let content = setup.content(alice, b"x").await;
+        let node = NewNode::file(None, format!("{n}"), content, None);
+        let node = setup.files.create(&own(alice), node, &options()).await.unwrap().node;
+        lose(&setup, node.content.unwrap()).await;
+    }
+    sqlx::query!(
+        "INSERT INTO tenant_modules (tenant_id, module) SELECT tenant_id, 'clamav' FROM accounts WHERE id = $1",
+        alice
+    )
+    .execute(&setup.pool)
+    .await
+    .unwrap();
+    let blobs = setup.files.blobs().clone().with_scanner(Arc::new(Words::default()));
+    let files = Files::new(setup.pool.clone(), blobs, Limits::default());
+    let round = files.scan_stored(10).await.unwrap();
+    assert_eq!((round.claimed, round.unreadable, round.unscanned), (8, 5, 3));
+    // The next goes on behind them.
+    assert_eq!(files.scan_stored(10).await.unwrap().unreadable, 3);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_text_that_cannot_be_read_is_indexed_later(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let (files, me) = (&setup.files, own(alice));
+    let content = setup.content(alice, b"minutes of the meeting").await;
+    let part = format!("{}/0", content.prefix);
+    let tenant = content.tenant;
+    let node =
+        files.create(&me, NewNode::file(None, "a.txt", content, Some("text/plain".into())), &options()).await.unwrap();
+    let kept = files.blobs().get(tenant, &part).await.unwrap();
+    files.blobs().delete(tenant, &part).await.unwrap();
+    assert_eq!(files.index_pending(10).await.unwrap(), 1);
+    // Not again at once, and not given up.
+    assert_eq!(files.index_pending(10).await.unwrap(), 0);
+    files.blobs().put(tenant, &part, kept).await.unwrap();
+    sqlx::query!("UPDATE file_contents SET index_after = now() - interval '1 second'")
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    assert_eq!(files.index_pending(10).await.unwrap(), 1);
+    assert!(files.body_matches(alice, "meeting").await.unwrap().contains(&node.node.id));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_trash_lets_go_of_very_large_directories(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let (files, me) = (&setup.files, own(alice));
+    let big = files.create(&me, NewNode::directory(None, "Big"), &options()).await.unwrap().node;
+    sqlx::query!(
+        "INSERT INTO file_nodes (id, account_id, parent_id, name, node_type, created, modified, accessed)
+         SELECT gen_random_uuid(), $1, $2, 'd' || n, 'directory', now(), now(), now() FROM generate_series(1, $3) n",
+        alice,
+        big.id,
+        kernoid_files::MAX_DESTROY as i32 + 1,
+    )
+    .execute(&setup.pool)
+    .await
+    .unwrap();
+    assert!(matches!(files.destroy(&me, big.id, true).await, Err(FilesError::TooMany(_))));
+    files.trash(&me, big.id).await.unwrap();
+    sqlx::query!("UPDATE file_nodes SET changed = now() - interval '1 year' WHERE id = $1", big.id)
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    sqlx::query!("UPDATE tenants SET files_trash_retention_days = 30").execute(&setup.pool).await.unwrap();
+    let mut rounds = 0;
+    while files.apply_trash_retention(10).await.unwrap() > 0 {
+        rounds += 1;
+    }
+    assert!(rounds > 1);
+    let left =
+        sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_nodes WHERE id = $1 OR parent_id = $1"#, big.id);
+    assert_eq!(left.fetch_one(&setup.pool).await.unwrap(), 0);
 }

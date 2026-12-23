@@ -115,7 +115,7 @@ impl Files {
 }
 
 /// Gives a closure the signature of what runs in a transaction.
-fn inline<F>(make: F) -> F
+pub(crate) fn inline<F>(make: F) -> F
 where
     F: for<'c> Fn(&'c mut PgConnection) -> InlineFuture<'c>,
 {

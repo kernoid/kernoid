@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT g.prefix AS \"prefix!\", g.parts AS \"parts!\"\n           FROM unnest($1::text[], $2::int[]) AS g (prefix, parts)\n           WHERE NOT EXISTS (SELECT 1 FROM file_contents c WHERE c.prefix = g.prefix)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "prefix!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "parts!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "a83b20c3d68d7ff5ac62583bb8a5278a6c7b9d110e0da514d6e606939a5e5b4d"
+}

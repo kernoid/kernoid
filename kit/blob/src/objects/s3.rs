@@ -374,11 +374,16 @@ impl Inner {
 /// The error a response that is not one of the expected says.
 async fn failed(response: Response) -> ObjectError {
     let status = response.status();
-    if status == Status::NOT_FOUND {
+    refusal(status, &response.text(MAX_DOCUMENT).await.unwrap_or_default())
+}
+
+/// What an answer with `status` and `body` that is not one of the expected means. Not every 404 is an object that is not
+/// there: where the bucket is missing nothing can be said about it – and deleting it did not work.
+fn refusal(status: Status, body: &str) -> ObjectError {
+    if status == Status::NOT_FOUND && element(body, "Code").as_deref() != Some("NoSuchBucket") {
         return ObjectError::NotFound;
     }
-    let body = response.text(MAX_DOCUMENT).await.unwrap_or_default();
-    ObjectError::Service { status: status.as_u16(), message: error_message(&body) }
+    ObjectError::Service { status: status.as_u16(), message: error_message(body) }
 }
 
 /// S3's code and message from an error document, or the start of whatever it is.
@@ -815,6 +820,19 @@ mod tests {
     }
 
     /// RFC 4648, section 10.
+    #[test]
+    fn a_missing_bucket_is_not_a_missing_object() {
+        let error = |code: &str| format!("<Error><Code>{code}</Code><Message>gone</Message></Error>");
+        let of = |status, body: &str| refusal(status, body);
+        assert_eq!(of(Status::NOT_FOUND, &error("NoSuchKey")), ObjectError::NotFound);
+        assert_eq!(of(Status::NOT_FOUND, &error("NoSuchUpload")), ObjectError::NotFound);
+        // The answer to a HEAD has no body.
+        assert_eq!(of(Status::NOT_FOUND, ""), ObjectError::NotFound);
+        let message = "NoSuchBucket: gone".to_owned();
+        assert_eq!(of(Status::NOT_FOUND, &error("NoSuchBucket")), ObjectError::Service { status: 404, message });
+        assert!(matches!(of(Status::FORBIDDEN, ""), ObjectError::Service { status: 403, .. }));
+    }
+
     #[test]
     fn writes_base64() {
         let vectors = [

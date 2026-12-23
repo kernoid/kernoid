@@ -41,3 +41,33 @@ async fn changes_are_heard_from_this_version_and_the_one_before(pool: PgPool) {
     stop.cancel();
     tokio::time::timeout(Duration::from_secs(5), listening).await.expect("it stops").unwrap();
 }
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_lost_connection_counts_as_a_change_of_every_account(pool: PgPool) {
+    let feed = Feed::default();
+    let mut changes = feed.subscribe();
+    let stop = CancellationToken::new();
+    let listening = tokio::spawn(feed.clone().listen(pool.clone(), stop.clone()));
+    let account = Uuid::from_u128(7);
+    let heard = async |changes: &mut tokio::sync::broadcast::Receiver<Uuid>| {
+        tokio::time::timeout(std::time::Duration::from_secs(20), changes.recv()).await.unwrap()
+    };
+    // Until it listens nothing is heard.
+    while changes.is_empty() {
+        feed::publish(&mut pool.acquire().await.unwrap(), account).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(heard(&mut changes).await, Ok(account));
+    while changes.try_recv().is_ok() {}
+    let ended = sqlx::query_scalar!(
+        r#"SELECT count(pg_terminate_backend(pid)) AS "ended!" FROM pg_stat_activity
+           WHERE datname = current_database() AND query LIKE 'LISTEN%'"#
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(ended, 1);
+    assert!(matches!(heard(&mut changes).await, Err(tokio::sync::broadcast::error::RecvError::Lagged(_))));
+    stop.cancel();
+    listening.await.unwrap();
+}

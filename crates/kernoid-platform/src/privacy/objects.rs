@@ -7,7 +7,7 @@ use std::{pin::pin, sync::Arc};
 
 use bytes::{Bytes, BytesMut};
 use futures_util::{Stream, StreamExt, stream};
-use kernoid_store::{BlobStore, MainKeys, objects::Objects, parts};
+use kernoid_store::{BlobStore, MainKeys, Purpose, objects::Objects, parts};
 use uuid::Uuid;
 
 use super::{PrivacyError, Result};
@@ -25,8 +25,9 @@ pub(super) enum Outside {
 }
 
 impl Outside {
-    /// The list of erased subjects of `instance`, if it was ever stored. The outer `None`: there is no object storage.
-    pub(super) async fn read_list(&self, instance: Uuid) -> Result<Option<Option<Bytes>>> {
+    /// The list of erased subjects of `instance`, if it was ever stored, and whether a previous main key sealed
+    /// it. The outer `None`: there is no object storage.
+    pub(super) async fn read_list(&self, instance: Uuid) -> Result<Option<Option<(Bytes, bool)>>> {
         Ok(match self {
             Outside::Nothing => None,
             Outside::Kernoid(blobs) => Some(blobs.get_under_main_key(instance, ERASED_LIST).await?),
@@ -65,13 +66,16 @@ fn part_path(object: &str, part: u64) -> String {
 
 impl Sealed {
     async fn put(&self, path: &str, content: &[u8]) -> Result<()> {
-        let sealed = self.main.seal_secret(&context(path), content)?;
+        let sealed = self.main.seal_secret(Purpose::PrivacyObject, &context(path), content)?;
         Ok(self.objects.put(path, sealed.into()).await?)
     }
 
-    async fn get(&self, path: &str) -> Result<Option<Bytes>> {
+    async fn get(&self, path: &str) -> Result<Option<(Bytes, bool)>> {
         match self.objects.read(path).await {
-            Ok(sealed) => Ok(Some(Bytes::from(self.main.open_secret(&context(path), &sealed)?.0.to_vec()))),
+            Ok(sealed) => {
+                let (content, previous) = self.main.open_secret(&context(path), &sealed)?;
+                Ok(Some((Bytes::from(content.to_vec()), previous)))
+            }
             Err(kernoid_store::objects::ObjectError::NotFound) => Ok(None),
             Err(error) => Err(error.into()),
         }
@@ -107,7 +111,7 @@ impl Sealed {
             let expected = (size - part * PART as u64).min(PART as u64);
             async move {
                 match sealed.get(&path).await? {
-                    Some(bytes) if bytes.len() as u64 == expected => Ok(bytes),
+                    Some((bytes, _)) if bytes.len() as u64 == expected => Ok(bytes),
                     _ => Err(PrivacyError::Corrupt("a part of an archive is missing")),
                 }
             }

@@ -365,6 +365,60 @@ async fn alone_everything_is_in_one_database(db: Db) {
     assert_eq!(relay.relay.remove_destroyed_vaults(10).await.unwrap(), 0);
 }
 
+/// With a place for them, large originals go there and leave with their space; what was in the database stays readable.
+async fn alone_large_originals_are_where_it_is_told(db: Db) {
+    use kernoid_relay::kernoid_blob::objects::{MemoryObjects, Objects as _};
+    let mut relay = alone(db.clone());
+    let laptop = HybridKeys::generate(D);
+    relay.found(&laptop, None).await;
+    let (_, before, sealed_before, read_before) = relay.keep(&laptop, 200 * 1024).await;
+
+    let objects = MemoryObjects::new();
+    relay.relay = relay.relay.with_blobs(Arc::new(objects.clone()));
+    relay.app = router(relay.relay.clone());
+    let (status, original, sealed, read) = relay.keep(&laptop, 200 * 1024).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, small, sealed_small, read_small) = relay.keep(&laptop, 1024).await;
+    let keys = objects.list("").await.unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(objects.read(&keys[0]).await.unwrap(), sealed);
+    let of = kernoid_relay::part().of("relay_stream_originals");
+    let rows = db.find(of.all()).await.unwrap();
+    assert_eq!(rows.iter().filter(|row| row.get::<Option<Vec<u8>>>("content").unwrap().is_none()).count(), 1);
+    for (path, bytes, read) in
+        [(&before, &sealed_before, &read_before), (&original, &sealed, &read), (&small, &sealed_small, &read_small)]
+    {
+        let call = Call { keys: Some(&laptop), read: Some(read.clone()), ..Call::default() };
+        let (status, answer) = relay.send("GET", path, call, vec![]).await;
+        assert_eq!((status, answer == *bytes), (StatusCode::OK, true));
+    }
+    // What is needed stays.
+    assert_eq!(relay.relay.remove_unneeded_objects().await.unwrap(), 0);
+    assert_eq!(objects.list("").await.unwrap(), keys);
+
+    let holder = kernoid_relay::holder::RelayHolder::new(relay.relay.clone());
+    let subject = Subject { owner: relay.founder.tenant.to_string(), id: relay.founder.account.to_string() };
+    let mut out = Entries::default();
+    holder.export(&subject, &mut out).await.unwrap();
+    assert!(out.0.iter().any(|(path, bytes)| path.contains("/originals/") && *bytes == sealed));
+
+    assert!(relay.relay.remove_space(relay.founder.tenant, space().as_str()).await.unwrap());
+    assert_eq!(relay.relay.remove_unneeded_objects().await.unwrap(), 1);
+    assert_eq!(relay.relay.remove_unneeded_objects().await.unwrap(), 0);
+    assert!(objects.list("").await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn alone_in_postgresql_large_originals_are_where_it_is_told(pool: PgPool) {
+    alone_large_originals_are_where_it_is_told(common::made(pool.into()).await).await;
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread")]
+async fn alone_in_sqlite_large_originals_are_where_it_is_told() {
+    alone_large_originals_are_where_it_is_told(common::file().await).await;
+}
+
 /// An export in memory.
 #[derive(Default)]
 struct Entries(Vec<(String, Vec<u8>)>);

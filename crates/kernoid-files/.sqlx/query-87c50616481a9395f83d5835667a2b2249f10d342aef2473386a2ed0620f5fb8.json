@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE tree AS (\n               SELECT id FROM file_nodes WHERE id = $1\n               UNION ALL\n               SELECT n.id FROM file_nodes n JOIN tree ON n.parent_id = tree.id)\n           SELECT id AS \"id!\" FROM tree",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "87c50616481a9395f83d5835667a2b2249f10d342aef2473386a2ed0620f5fb8"
+}

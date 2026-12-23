@@ -325,7 +325,7 @@ pub(crate) fn refused_problem(refused: &kernoid_store::scan::Refused) -> Respons
 }
 
 /// A `Range` header with one range of bytes (RFC 9110, 14.1.2): its start and inclusive end; `bytes=-n` (the last n
-/// bytes) is not supported and reads as the whole.
+/// bytes) is not supported and reads as the whole, as does a range that ends before it starts, which is none.
 pub(crate) fn byte_range(headers: &HeaderMap) -> Option<(u64, Option<u64>)> {
     let value = headers.get(header::RANGE)?.to_str().ok()?.strip_prefix("bytes=")?;
     if value.contains(',') {
@@ -337,10 +337,12 @@ pub(crate) fn byte_range(headers: &HeaderMap) -> Option<(u64, Option<u64>)> {
         "" => None,
         end => Some(end.parse().ok()?),
     };
+    if end.is_some_and(|end| end < start) {
+        return None;
+    }
     Some((start, end))
 }
 
-/// The answer to a download: the whole, or the part a range asked for (206).
 /// What a downloaded blob may do in the browser. Its type comes from whoever stored it, and it is served from the
 /// instance's origin: an HTML or SVG file opened directly would run its scripts there. So the browser takes the type
 /// as given (`nosniff`) and treats the content as a sandboxed document of its own origin – except a PDF, which the
@@ -381,7 +383,8 @@ pub(crate) async fn view(
     }
 }
 
-/// The response for a download – once its first part could be read: content that cannot be read (an object missing in
+/// The answer to a download: the whole, or the part a range asked for (206); nothing has no parts, so it is always
+/// whole. Made once its first part could be read: content that cannot be read (an object missing in
 /// storage, a key that does not open it) is a problem with a status, not a connection that breaks off empty.
 pub(crate) async fn download_response(download: kernoid_jmap::Download, ranged: bool) -> Response {
     let length = download.end - download.start;
@@ -396,7 +399,7 @@ pub(crate) async fn download_response(download: kernoid_jmap::Download, ranged: 
         first => first,
     };
     let mut response = axum::body::Body::from_stream(stream::iter(first).chain(content)).into_response();
-    if ranged {
+    if ranged && download.size > 0 {
         *response.status_mut() = StatusCode::PARTIAL_CONTENT;
         let range = format!("bytes {}-{}/{}", download.start, download.end.saturating_sub(1), download.size);
         if let Ok(range) = HeaderValue::from_str(&range) {

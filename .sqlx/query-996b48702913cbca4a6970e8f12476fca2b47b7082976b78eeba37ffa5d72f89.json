@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT domain, key_sealed FROM tls_certificates",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "domain",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tls_certificates",
+            "name": "domain"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "key_sealed",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "tls_certificates",
+            "name": "key_sealed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "996b48702913cbca4a6970e8f12476fca2b47b7082976b78eeba37ffa5d72f89"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE file_contents SET index_after = now() - interval '1 second'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "fbf549577efec16d006292c3e9b902ffa1fe634eb34ba5a5cc0a21144bd24a92"
+}

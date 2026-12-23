@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE file_nodes SET created = '2001-01-01Z', modified = '2002-02-02Z', executable = true WHERE name = 'old'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "89bcf91ca9af3e7e149f691b6fa63e8c2de4163cbdd9666cdb225f1527fd37c7"
+}

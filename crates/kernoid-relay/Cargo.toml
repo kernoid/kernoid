@@ -16,6 +16,7 @@ workspace = true
 axum = "0.8.9"
 jiff = { version = "1.0.1", features = ["serde"] }
 kernoid-base = { version = "0.10.0", path = "../../kit/base" }
+kernoid-blob = { version = "0.10.0", path = "../../kit/blob", features = ["object"] }
 kernoid-crypt = { version = "0.10.0", path = "../../kit/crypt", default-features = false, features = ["spaces"] }
 kernoid-db = { version = "0.10.0", path = "../../kit/db", features = ["postgres"] }
 kernoid-privacy = { version = "0.10.0", path = "../../kit/privacy", optional = true }
@@ -47,6 +48,7 @@ installation = ["dep:kernoid-privacy", "dep:kernoid-store", "dep:sqlx"]
 program = [
     "sqlite",
     "kernoid-base/cli",
+    "kernoid-blob/s3",
     "kernoid-crypt/secret",
     "dep:ipnet",
     "dep:kernoid-config",

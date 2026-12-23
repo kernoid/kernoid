@@ -4,12 +4,10 @@
 //! while the scanner could not be asked –, then again every `Scanner::rescan_days` with the signatures of then. Each
 //! content is claimed with `FOR UPDATE SKIP LOCKED`, so that several workers share the work. A content with malware is
 //! not handed out ([`Files::readable`] refuses it) until a later scan finds it clean; nothing is removed.
-//! Content larger than the scanner takes stays unscanned.
+//! Content larger than the scanner takes stays unscanned. Content that cannot be read is noted with the reason
+//! (`scan_error`) and tried again after an hour; it holds up nothing behind it.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::StreamExt;
 use kernoid_store::{
@@ -31,8 +29,21 @@ pub struct ScanRound {
     pub infected: usize,
     /// Larger than the scanner takes.
     pub too_large: usize,
-    /// Not scanned: the scanner or the storage could not be asked; the round stopped, they wait for the next.
+    /// Could not be read; noted, and tried again after an hour.
+    pub unreadable: usize,
+    /// Not scanned: the scanner could not be asked, or nothing could be read; the round stopped, they wait for the next.
     pub unscanned: usize,
+}
+
+/// After so many contents in a row that could not be read, it is the storage: the round stops.
+const UNREADABLE_IN_A_ROW: usize = 5;
+
+/// Why a content has no verdict.
+enum Unscanned {
+    /// The scanner could not be asked.
+    Scanner,
+    /// The content could not be read.
+    Content(String),
 }
 
 impl Files {
@@ -46,6 +57,7 @@ impl Files {
                    JOIN file_accounts f ON f.account_id = c.account_id
                    WHERE EXISTS (SELECT 1 FROM tenant_modules m WHERE m.tenant_id = f.tenant_id AND m.module = $1)
                      AND (c.scanned_at IS NULL
+                          OR (c.scan_error IS NOT NULL AND c.scanned_at < now() - interval '1 hour')
                           OR ($2 > 0 AND c.scanned_at < now() - make_interval(days => $2)))
                    ORDER BY c.scanned_at NULLS FIRST, c.created_at
                    LIMIT $3
@@ -62,7 +74,13 @@ impl Files {
         .await?;
         let mut round = ScanRound { claimed: due.len(), ..ScanRound::default() };
         let mut rows = due.into_iter();
+        let mut in_a_row = 0;
         for row in rows.by_ref() {
+            if in_a_row == UNREADABLE_IN_A_ROW {
+                self.unclaim(row.id, row.before).await?;
+                round.unscanned += 1;
+                break;
+            }
             let size = row.size as u64;
             if size > scanner.max_size() {
                 round.too_large += 1;
@@ -78,20 +96,34 @@ impl Files {
                 },
             };
             match self.scan_one(&scanner, &content).await {
-                Some(Verdict::Clean) => {
-                    sqlx::query!("UPDATE file_contents SET malware = NULL WHERE id = $1", row.id)
+                Ok(Verdict::Clean) => {
+                    in_a_row = 0;
+                    sqlx::query!("UPDATE file_contents SET malware = NULL, scan_error = NULL WHERE id = $1", row.id)
                         .execute(&self.pool)
                         .await?;
                     round.clean += 1;
                 }
-                Some(Verdict::Infected(name)) => {
+                Ok(Verdict::Infected(name)) => {
+                    in_a_row = 0;
                     tracing::warn!(content = %row.id, malware = %name, "a stored file contains malware");
-                    sqlx::query!("UPDATE file_contents SET malware = $2 WHERE id = $1", row.id, name)
-                        .execute(&self.pool)
-                        .await?;
+                    sqlx::query!(
+                        "UPDATE file_contents SET malware = $2, scan_error = NULL WHERE id = $1",
+                        row.id,
+                        name
+                    )
+                    .execute(&self.pool)
+                    .await?;
                     round.infected += 1;
                 }
-                None => {
+                Err(Unscanned::Content(error)) => {
+                    in_a_row += 1;
+                    tracing::warn!(content = %row.id, %error, "a stored file could not be read for scanning");
+                    sqlx::query!("UPDATE file_contents SET scan_error = $2 WHERE id = $1", row.id, error)
+                        .execute(&self.pool)
+                        .await?;
+                    round.unreadable += 1;
+                }
+                Err(Unscanned::Scanner) => {
                     self.unclaim(row.id, row.before).await?;
                     round.unscanned += 1;
                     break;
@@ -111,32 +143,27 @@ impl Files {
         Ok(())
     }
 
-    /// The scanner's verdict on a content read whole; none when it or the storage could not be asked.
-    async fn scan_one(&self, scanner: &Arc<dyn Scanner>, content: &Content) -> Option<Verdict> {
-        let broken = Arc::new(AtomicBool::new(false));
+    /// The scanner's verdict on a content read whole.
+    async fn scan_one(&self, scanner: &Arc<dyn Scanner>, content: &Content) -> std::result::Result<Verdict, Unscanned> {
+        let broken = Arc::new(Mutex::new(None));
         let flag = broken.clone();
         let chunks = self
             .read(content, 0, content.stored.size)
             .take_while(move |chunk| {
-                let ok = chunk.is_ok();
-                if !ok {
-                    flag.store(true, Ordering::Relaxed);
+                if let Err(error) = chunk {
+                    *flag.lock().unwrap_or_else(PoisonError::into_inner) = Some(error.to_string());
                 }
-                futures_util::future::ready(ok)
+                futures_util::future::ready(chunk.is_ok())
             })
             .filter_map(|chunk| futures_util::future::ready(chunk.ok()))
             .boxed();
         let verdict = scanner.scan(chunks).await;
-        if broken.load(Ordering::Relaxed) {
-            tracing::warn!(prefix = %content.prefix, "a stored file could not be read for scanning");
-            return None;
+        if let Some(error) = broken.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            return Err(Unscanned::Content(error));
         }
-        match verdict {
-            Ok(verdict) => Some(verdict),
-            Err(error) => {
-                tracing::warn!(%error, "the malware scanner could not be asked about stored files");
-                None
-            }
-        }
+        verdict.map_err(|error| {
+            tracing::warn!(%error, "the malware scanner could not be asked about stored files");
+            Unscanned::Scanner
+        })
     }
 }

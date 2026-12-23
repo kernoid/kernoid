@@ -21,6 +21,10 @@ use uuid::Uuid;
 
 use super::{not_found, refused};
 use crate::{Oidc, Result, internal};
+use kernoid_store::{
+    PgPool, Purpose,
+    rewrap::{Again, Place, Sealed},
+};
 
 /// What a key is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -109,7 +113,10 @@ impl Oidc {
         let domain = instance.primary_domain.clone();
         let (key, leaf, ca) = tokio::task::spawn_blocking(move || make(&domain, purpose)).await.map_err(internal)??;
         let id = Uuid::now_v7();
-        let sealed = self.main.seal_secret(&context(instance.id, id), key.pkcs8_der()).map_err(internal)?;
+        let sealed = self
+            .main
+            .seal_secret(Purpose::CredentialKey, &context(instance.id, id), key.pkcs8_der())
+            .map_err(internal)?;
         sqlx::query!(
             "INSERT INTO credential_keys (id, instance_id, purpose, sealed, chain, anchor, active)
              VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING",
@@ -275,4 +282,30 @@ impl Oidc {
 /// SHA-256 of `der`, hex – for display.
 pub fn fingerprint(der: &[u8]) -> String {
     Sha256::digest(der).iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// The keys for digital credentials, as something the main key seals.
+pub fn under_main_key(pool: &PgPool) -> Place {
+    Place::rows(
+        pool,
+        Purpose::CredentialKey,
+        |pool| async move {
+            let rows = sqlx::query!("SELECT id, instance_id, sealed FROM credential_keys").fetch_all(&pool).await?;
+            Ok(rows
+                .into_iter()
+                .map(|row| Sealed { key: row.id, context: context(row.instance_id, row.id), sealed: row.sealed })
+                .collect())
+        },
+        |pool, again: Again<Uuid>| async move {
+            Ok(sqlx::query!(
+                "UPDATE credential_keys SET sealed = $2 WHERE id = $1 AND sealed = $3",
+                again.key,
+                again.new,
+                again.old
+            )
+            .execute(&pool)
+            .await?
+            .rows_affected())
+        },
+    )
 }

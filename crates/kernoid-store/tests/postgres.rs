@@ -7,7 +7,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use kernoid_config::Blob;
 use kernoid_store::{
-    BlobError, BlobStore, KeyError, MainKeys, MemoryObjects, Objects, TenantKeys, WrapStatus, crypto::Key,
+    BlobError, BlobStore, KeyError, MainKeys, MemoryObjects, ObjectError, Objects, TenantKeys, crypto::Key, objects,
+    rewrap::Tally, under_main_key,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -203,7 +204,7 @@ async fn raw(memory: &MemoryObjects, tenant: Uuid, key: &str) -> Bytes {
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn content_is_encrypted_per_tenant(pool: PgPool) {
     let (store, memory) = blobs(&pool, Key::random().unwrap());
-    let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let (a, b) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
     let content = Bytes::from_static(b"Subject: hello\r\n\r\nthe body of a message");
     store.put(a, "mail/1", content.clone()).await.unwrap();
     store.put(b, "mail/1", content.clone()).await.unwrap();
@@ -228,7 +229,7 @@ async fn content_is_encrypted_per_tenant(pool: PgPool) {
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn changed_or_moved_content_is_refused(pool: PgPool) {
     let (store, memory) = blobs(&pool, Key::random().unwrap());
-    let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let (a, b) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
     store.put(a, "mail/1", Bytes::from_static(b"for tenant a")).await.unwrap();
     store.put(b, "mail/1", Bytes::from_static(b"for tenant b")).await.unwrap();
     let sealed = raw(&memory, a, "mail/1").await;
@@ -348,15 +349,13 @@ async fn main_key_rotation_rewraps_everything(pool: PgPool) {
 
     // New main key configured, old one kept as previous: everything stays readable before the rewrap.
     let both = MainKeys::new(new.clone(), vec![old.clone()]);
-    let status = kernoid_store::wrap_status(&pool, &both).await.unwrap();
-    assert_eq!(status, WrapStatus { current: 0, previous: 3, unknown: 0 });
+    let keys = under_main_key(&pool, &both);
+    assert_eq!(keys.count(&both).await.unwrap(), Tally { previous: 3, ..Tally::default() });
     let during = BlobStore::new(memory.clone(), Arc::new(TenantKeys::with_main_keys(pool.clone(), both.clone())));
     assert_eq!(during.get(Uuid::from_u128(1), "mail/1").await.unwrap(), "tenant 1");
 
-    assert_eq!(kernoid_store::rewrap(&pool, &both).await.unwrap(), 3);
-    assert_eq!(kernoid_store::rewrap(&pool, &both).await.unwrap(), 0);
-    let status = kernoid_store::wrap_status(&pool, &both).await.unwrap();
-    assert_eq!(status, WrapStatus { current: 3, previous: 0, unknown: 0 });
+    assert_eq!(keys.seal_again(&both).await.unwrap(), Tally { current: 3, again: 3, ..Tally::default() });
+    assert_eq!(keys.seal_again(&both).await.unwrap(), Tally { current: 3, ..Tally::default() });
 
     // The old main key is no longer needed – and no longer enough.
     let after = BlobStore::new(memory.clone(), Arc::new(TenantKeys::new(pool.clone(), new)));
@@ -368,13 +367,14 @@ async fn main_key_rotation_rewraps_everything(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn rewrap_stops_at_a_key_it_cannot_unwrap(pool: PgPool) {
+async fn a_key_no_main_key_opens_is_counted_and_left(pool: PgPool) {
     let tenant = Uuid::from_u128(1);
     TenantKeys::new(pool.clone(), Key::random().unwrap()).current(tenant).await.unwrap();
     // A main key that never wrapped anything: the existing key is "unknown" and cannot be rewrapped.
     let unrelated = MainKeys::new(Key::random().unwrap(), Vec::new());
-    assert_eq!(kernoid_store::wrap_status(&pool, &unrelated).await.unwrap().unknown, 1);
-    assert!(matches!(kernoid_store::rewrap(&pool, &unrelated).await, Err(KeyError::Crypto { .. })));
+    let keys = under_main_key(&pool, &unrelated);
+    assert_eq!(keys.count(&unrelated).await.unwrap(), Tally { unknown: 1, ..Tally::default() });
+    assert_eq!(keys.seal_again(&unrelated).await.unwrap(), Tally { unknown: 1, ..Tally::default() });
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -397,4 +397,128 @@ async fn one_process_holds_a_lock(pool: sqlx::PgPool) {
     }
     assert!(taken.is_some(), "the lock ended with its connection");
     other.release().await.unwrap();
+}
+
+async fn tenant(pool: &PgPool) -> Uuid {
+    let (instance, tenant) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query!("INSERT INTO instances (id, name) VALUES ($1, 'i')", instance).execute(pool).await.unwrap();
+    sqlx::query!("INSERT INTO tenants (id, instance_id, name) VALUES ($1, $2, 't')", tenant, instance)
+        .execute(pool)
+        .await
+        .unwrap();
+    tenant
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn content_that_arrives_slowly_is_not_garbage_at_its_end(pool: PgPool) {
+    use kernoid_store::parts;
+    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let (store, tenant) = (BlobStore::in_memory(keys), tenant(&pool).await);
+    // A part at once, and the rest in small pieces for longer than that part may wait.
+    let wait = jiff::SignedDuration::from_secs(6);
+    let slow = futures_util::stream::unfold(0, |n| async move {
+        let piece = if n == 0 {
+            vec![7u8; parts::PART_SIZE]
+        } else {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            vec![7u8; 1]
+        };
+        (n < 16).then_some((Ok::<_, std::convert::Infallible>(Bytes::from(piece)), n + 1))
+    });
+    let due = jiff::Timestamp::now() + wait;
+    let stored = parts::put(&store, &pool, tenant, "files/slow", slow, u64::MAX, due).await.unwrap();
+    assert_eq!(stored.parts, 2);
+    let due = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM blob_garbage WHERE due_at <= now()"#);
+    assert_eq!(due.fetch_one(&pool).await.unwrap(), 0);
+}
+
+/// Object storage that does not let go of one object.
+#[derive(Debug)]
+struct Stuck(MemoryObjects);
+
+impl Objects for Stuck {
+    fn put(&self, key: &str, bytes: Bytes) -> objects::BoxFuture<'_, Result<(), ObjectError>> {
+        self.0.put(key, bytes)
+    }
+    fn get(
+        &self,
+        key: &str,
+        range: Option<std::ops::Range<u64>>,
+    ) -> objects::BoxFuture<'_, Result<objects::Body, ObjectError>> {
+        self.0.get(key, range)
+    }
+    fn head(&self, key: &str) -> objects::BoxFuture<'_, Result<u64, ObjectError>> {
+        self.0.head(key)
+    }
+    fn delete(&self, key: &str) -> objects::BoxFuture<'_, Result<(), ObjectError>> {
+        if key.ends_with("/stuck") {
+            return Box::pin(async { Err(ObjectError::Service { status: 403, message: "locked".into() }) });
+        }
+        self.0.delete(key)
+    }
+    fn list(&self, prefix: &str) -> objects::BoxFuture<'_, Result<Vec<String>, ObjectError>> {
+        self.0.list(prefix)
+    }
+    fn copy(&self, from: &str, to: &str) -> objects::BoxFuture<'_, Result<(), ObjectError>> {
+        self.0.copy(from, to)
+    }
+    fn upload(&self, key: &str) -> objects::BoxFuture<'_, Result<Box<dyn objects::Upload>, ObjectError>> {
+        self.0.upload(key)
+    }
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_object_that_cannot_be_deleted_holds_up_no_other(pool: PgPool) {
+    use kernoid_store::garbage;
+    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let (store, tenant) = (BlobStore::new(Arc::new(Stuck(MemoryObjects::new())), keys), tenant(&pool).await);
+    for key in ["stuck", "other"] {
+        store.put(tenant, key, Bytes::from_static(b"x")).await.unwrap();
+        garbage::mark_now(&mut pool.acquire().await.unwrap(), tenant, key).await.unwrap();
+    }
+    // It is told, after everything else went; and it is not due again at once.
+    assert!(garbage::collect(&pool, &store, 10).await.is_err());
+    assert!(matches!(store.get(tenant, "other").await, Err(BlobError::NotFound)));
+    assert_eq!(garbage::collect(&pool, &store, 10).await.unwrap(), 0);
+    let left = sqlx::query_scalar!("SELECT key FROM blob_garbage").fetch_all(&pool).await.unwrap();
+    assert_eq!(left, ["stuck"]);
+}
+
+/// Whoever seals inside a transaction holds a connection, perhaps the last one of the pool.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn tenant_keys_do_not_wait_for_a_second_connection(pool: PgPool) {
+    let one = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(3))
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let main = Key::random().unwrap();
+    let keys = TenantKeys::new(one.clone(), main.clone());
+    let tenants: Vec<Uuid> = (1..=5).map(Uuid::from_u128).collect();
+    let tx = one.begin().await.unwrap();
+    let made = futures_util::future::join_all(tenants.iter().map(|tenant| keys.current(*tenant))).await;
+    assert!(made.iter().all(|made| made.as_ref().unwrap().0 == 1));
+    // Known by its number alone, as content names it.
+    TenantKeys::new(one.clone(), main).get(tenants[0], 1).await.unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(keys.rotate(tenants[0]).await.unwrap(), 2);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn objects_in_a_folder_are_sealed_files(pool: PgPool) {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("objects-{}", Uuid::now_v7()));
+    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let config = Blob::Folder(kernoid_config::Folder { path: path.clone() });
+    let store = BlobStore::open(&config, keys.clone(), pool.clone()).unwrap();
+    let tenant = Uuid::from_u128(1);
+    store.put(tenant, "mail/a", Bytes::from_static(b"a letter")).await.unwrap();
+    // Another process finds it, sealed under the tenant's key.
+    let again = BlobStore::from_config(&config, keys).unwrap();
+    assert_eq!(again.get(tenant, "mail/a").await.unwrap(), "a letter");
+    let file = std::fs::read(path.join(format!("tenants/{tenant}/mail/a.object"))).unwrap();
+    assert!(!file.windows(6).any(|part| part == b"letter"));
+    again.delete(tenant, "mail/a").await.unwrap();
+    assert!(matches!(store.get(tenant, "mail/a").await, Err(BlobError::NotFound)));
+    std::fs::remove_dir_all(path).unwrap();
 }

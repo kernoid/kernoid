@@ -24,10 +24,14 @@ use kernoid_credentials::{
 };
 use kernoid_crypt::jose::{AgreementKey, Algorithm, Curve, Encryption, Jws, PublicKey};
 use kernoid_crypt::secret;
-use kernoid_store::events::{
-    Error, Event, InlineFuture,
-    aggregate::{Aggregate, DomainEvent},
-    inline,
+use kernoid_store::{
+    PgPool, Purpose,
+    events::{
+        Error, Event, InlineFuture,
+        aggregate::{Aggregate, DomainEvent},
+        inline,
+    },
+    rewrap::{Again, Place, Sealed},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -269,7 +273,10 @@ impl Oidc {
         let secret = random_secret(SECRET_PREFIX)?;
         let nonce = secret::token_of(32)?;
         let key = AgreementKey::generate(Curve::P256).map_err(internal)?;
-        let sealed = self.main.seal_secret(&transaction_context(id, "key"), &key.scalar()).map_err(internal)?;
+        let sealed = self
+            .main
+            .seal_secret(Purpose::CredentialTransaction, &transaction_context(id, "key"), &key.scalar())
+            .map_err(internal)?;
         let expires_at = Timestamp::now() + SignedDuration::try_from(TRANSACTION_LIFETIME).map_err(internal)?;
         sqlx::query!(
             "INSERT INTO credential_transactions (id, instance_id, purpose_id, nonce, browser_hash, response_key,
@@ -465,7 +472,14 @@ impl Oidc {
         Ok(match verified {
             Ok(outcome) => {
                 let bytes = serde_json::to_vec(&outcome).map_err(internal)?;
-                (Some(self.main.seal_secret(&transaction_context(id, "result"), &bytes).map_err(internal)?), None)
+                (
+                    Some(
+                        self.main
+                            .seal_secret(Purpose::CredentialTransaction, &transaction_context(id, "result"), &bytes)
+                            .map_err(internal)?,
+                    ),
+                    None,
+                )
             }
             Err(error) => (None, Some(error)),
         })
@@ -865,6 +879,42 @@ impl Oidc {
 /// The purposes of a tenant a browser may start, for the login UI: id, name and use.
 pub fn public_purposes(purposes: &[PurposeInfo]) -> Vec<(Uuid, String, Use)> {
     purposes.iter().map(|p| (p.id, p.settings.name.clone(), p.settings.use_)).collect()
+}
+
+/// The keys and results of presentations under way, as something the main key seals.
+pub fn under_main_key(pool: &PgPool) -> Place {
+    Place::rows(
+        pool,
+        Purpose::CredentialTransaction,
+        |pool| async move {
+            let rows =
+                sqlx::query!("SELECT id, response_key, result FROM credential_transactions").fetch_all(&pool).await?;
+            let sealed = |id, what, sealed| Sealed { key: (id, what), context: transaction_context(id, what), sealed };
+            Ok(rows
+                .into_iter()
+                .flat_map(|row| {
+                    let result = row.result.map(|result| sealed(row.id, "result", result));
+                    std::iter::once(sealed(row.id, "key", row.response_key)).chain(result)
+                })
+                .collect())
+        },
+        |pool, again: Again<(Uuid, &'static str)>| async move {
+            let (id, what) = again.key;
+            Ok(sqlx::query!(
+                "UPDATE credential_transactions
+                 SET response_key = CASE WHEN $2 = 'key' THEN $3 ELSE response_key END,
+                     result = CASE WHEN $2 = 'result' THEN $3 ELSE result END
+                 WHERE id = $1 AND CASE WHEN $2 = 'key' THEN response_key ELSE result END = $4",
+                id,
+                what,
+                again.new,
+                again.old,
+            )
+            .execute(&pool)
+            .await?
+            .rows_affected())
+        },
+    )
 }
 
 #[cfg(test)]

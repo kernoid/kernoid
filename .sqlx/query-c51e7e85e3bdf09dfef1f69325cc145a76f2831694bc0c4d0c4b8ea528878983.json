@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE tree AS (\n                   SELECT id FROM file_nodes WHERE account_id = $1 AND (id = $2 OR ($2::uuid IS NULL AND parent_id IS NULL))\n                   UNION ALL\n                   SELECT n.id FROM file_nodes n JOIN tree ON n.parent_id = tree.id)\n               SELECT t.id AS \"id!\" FROM tree t\n               WHERE NOT EXISTS (SELECT 1 FROM file_nodes c WHERE c.parent_id = t.id)\n               LIMIT 500",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c51e7e85e3bdf09dfef1f69325cc145a76f2831694bc0c4d0c4b8ea528878983"
+}

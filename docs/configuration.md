@@ -60,7 +60,8 @@ mailboxes, and the calendars stay as they are.
 A **relay alone** – the spaces of a program's apps on a small server – needs nothing but PostgreSQL as well: with
 only `relay = true` in `[services]`, `[blob] kind = "database"` keeps its originals larger than 64 KiB in PostgreSQL.
 `deploy/compose/relay.yaml` runs one. A relay without accounts and without PostgreSQL is a program of its own with its own
-configuration: [A relay by itself]({{ '/relay/' | relative_url }}). Only mail and files need object storage.
+configuration: [A relay by itself]({{ '/relay/' | relative_url }}). Only mail and files need object storage
+– S3, or [a folder](#objects-in-a-folder) on a single machine.
 
 A service the installation runs can still be switched off for **one tenant** – a plan without files, a tenant that
 only logs in: `kernoid tenant service <TENANT> files --enabled false` (or `PUT /v1/tenant/services/files` by an
@@ -93,13 +94,14 @@ instance administrator). Its accounts then do not see it; what they keep there s
 | `database.statement_timeout_ms` | `30000` | longest time one statement may run; `0` for no limit |
 | `database.idle_in_transaction_timeout_ms` | `10000` | longest time a transaction may stay open without a statement; `0` for no limit |
 | `database.schema` | `public` | the schema of kernoid's tables – for a program that builds kernoid in and keeps its own tables in the same database ([Building on kernoid]({{ '/building-on-kernoid/' | relative_url }})); it must exist, owned by the role of `migrate_url` |
-| `blob.kind` | required | `s3`; `database` – objects in PostgreSQL, up to 4 MiB each, only with `services.mail` and `services.files` off (identity alone keeps nothing but pictures of accounts; a relay may keep its large originals there); or `memory` (lost on exit – for tests only) |
+| `blob.kind` | required | `s3`; `folder` – files below one directory, for an installation [on a single machine](#objects-in-a-folder); `database` – objects in PostgreSQL, up to 64 MiB each, only with `services.mail` and `services.files` off (identity alone keeps nothing but pictures of accounts; a relay may keep its large originals there); or `memory` (lost on exit – for tests only) |
 | `blob.endpoint` | – | S3 endpoint URL; leave out for AWS |
 | `blob.region` | `us-east-1` | |
 | `blob.bucket`, `blob.access_key_id`, `blob.secret_access_key` | required for `s3` | |
 | `blob.allow_http` | `false` | allow an endpoint over plain HTTP, e.g. object storage on the same host |
+| `blob.path` | required for `folder` | the directory, an absolute path; made if it is not there, readable by kernoid's user alone |
 | `encryption.main_key` | required | 64 hex characters (256 bit); wraps the tenant keys and the signing keys |
-| `encryption.previous_main_keys` | `[]` | earlier main keys, only to read what is not rewrapped yet |
+| `encryption.previous_main_keys` | `[]` | earlier main keys, only to read what `kernoid keys rewrap` has not sealed again yet |
 | `modules.<name>.enabled` | `false` | switches a compiled-in module on for the installation; the rest of the table is the module's own configuration |
 | `outbound.allow_private_networks` | `false` | let kernoid reach identity providers and back-channel logout URIs at private, loopback and link-local addresses and over plain HTTP – for an own Keycloak in the network; only where the tenants are trusted with that. These requests then also use the proxies of the environment |
 | `outbound.trust_proxy` | `false` | for an installation that reaches the internet only through a proxy: send these requests – to identity providers, back-channel logout, status and trusted lists, Web Push, Web Key Directory, MTA-STS – through the proxy the environment names (`HTTPS_PROXY` or `ALL_PROXY`, an HTTP proxy that takes `CONNECT`). **The proxy must then refuse names that resolve to private, loopback and link-local addresses:** it resolves them, kernoid cannot see where they lead. kernoid itself still sends only HTTPS and refuses URLs, redirects too, whose host is `localhost` or an address that is not public. Hosts in `NO_PROXY` are reached directly and checked in full, as without this setting – which without it is how all of them go, never through a proxy |
@@ -167,3 +169,28 @@ KERNOID__HTTP__TRUSTED_PROXIES='["172.16.0.0/12"]'
 
 The modules compiled in and their settings are listed under [Modules]({{ '/modules/' | relative_url }}). A table `[modules.<name>]` for a
 module that does not exist is an error, and so is a setting a module does not know.
+
+## Objects in a folder
+
+`[blob] kind = "folder"` keeps the content – mail, files, large originals of the relay – as files below one directory,
+sealed with the tenants' keys like objects in S3. It is for an installation whose processes all run on one machine, without
+object storage to operate:
+
+```toml
+[blob]
+kind = "folder"
+path = "/var/lib/kernoid/objects"
+```
+
+- **One machine.** Several processes and containers of it may share the directory, with the same user. Not several
+  machines, and not a network file system: a file must be on the disk when the system says so, and renamed at once or
+  not at all.
+- **No copies and no presigned URLs:** everything goes through kernoid, and the disk is all there is. Back the directory up
+  like a bucket, [after the database]({{ '/operations/' | relative_url }}#backups); files in it never change once they have
+  their name.
+- Files are written beside their place, brought to the disk and renamed, so a power cut leaves no half an object. The
+  directory is made for kernoid's user alone; one that is there keeps its permissions, so check them.
+- Under systemd the directory must be writable for the service (`StateDirectory=` or `ReadWritePaths=`), in a container a
+  volume.
+
+There is no command to move from a folder into S3 or back.

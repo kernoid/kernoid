@@ -34,7 +34,7 @@ statement_timeout_ms = 30000              # 0: no limit
 idle_in_transaction_timeout_ms = 10000    # 0: no limit
 
 [blob]
-kind = "s3"                         # or "memory": lost on exit, for trying kernoid out only
+kind = "s3"                         # or "folder" with `path`, on a single machine; "memory": lost on exit, to try it
 endpoint = "http://localhost:3900"  # e.g. Garage; leave out for AWS
 region = "garage"                   # as configured in the object storage
 bucket = "kernoid"

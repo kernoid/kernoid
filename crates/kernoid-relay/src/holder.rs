@@ -18,7 +18,7 @@ use kernoid_store::subject::Person;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{Relay, around, of_tenant, tables, tables::of_space, tables::of_stream, v2};
+use crate::{Relay, of_tenant, tables, tables::of_space, tables::of_stream, v2};
 
 /// The kind of data of the relay's spaces.
 pub const KIND: &str = "spaces";
@@ -81,7 +81,7 @@ impl RelayHolder {
                 return Ok(false);
             }
             let objects = v2::objects(tx, of_space("relay_stream_originals", space)).await?;
-            around::discard(tx, tenant, &objects).await?;
+            self.relay.around.discard(tx, tenant, &objects).await?;
             tx.remove(one).await
         })?;
         if removed {
@@ -172,7 +172,7 @@ impl RelayHolder {
             out.ready().await;
         }
         out.end().map_err(failed)?;
-        // One at a time: on a relay alone every original is in its row, however large.
+        // One at a time: on a relay alone every original may be in its row, however large.
         let originals = of_stream("relay_stream_originals", space, stream).read(&["hash"]);
         for row in db.find(originals).await.map_err(failed)? {
             let hash: String = row.get("hash").map_err(failed)?;

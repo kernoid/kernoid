@@ -23,7 +23,10 @@ use kernoid_jmap::{
 };
 use kernoid_passport::outbound::Reach;
 use kernoid_platform::jobs::kernoid_jobs::Backoff;
-use kernoid_store::{MainKeys, PgPool};
+use kernoid_store::{
+    MainKeys, PgPool, Purpose,
+    rewrap::{Again, Place, Sealed},
+};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -119,7 +122,7 @@ impl WebPush {
                 let key = SigningKey::generate(Algorithm::Es256).map_err(|error| PushError::Key(error.to_string()))?;
                 let sealed = self
                     .main
-                    .seal_secret(&context(instance), key.to_pkcs8())
+                    .seal_secret(Purpose::WebPushKey, &context(instance), key.to_pkcs8())
                     .map_err(|error| PushError::Key(error.to_string()))?;
                 // Two processes may make one at once: the first stays.
                 sqlx::query!(
@@ -519,6 +522,36 @@ fn vapid_token(vapid: &Vapid, url: &url::Url, now: jiff::Timestamp) -> Result<St
     // The header as written since the first release – its own order of members, signed as these bytes.
     jose::sign_raw(&vapid.key, r#"{"typ":"JWT","alg":"ES256"}"#, claims.to_string().as_bytes())
         .map_err(|error| PushError::Key(error.to_string()))
+}
+
+/// The Web Push keys of instances, as something the main key seals.
+pub fn under_main_key(pool: &PgPool) -> Place {
+    Place::rows(
+        pool,
+        Purpose::WebPushKey,
+        |pool| async move {
+            let rows = sqlx::query!("SELECT instance_id, private_sealed FROM web_push_keys").fetch_all(&pool).await?;
+            Ok(rows
+                .into_iter()
+                .map(|row| Sealed {
+                    key: row.instance_id,
+                    context: context(row.instance_id),
+                    sealed: row.private_sealed,
+                })
+                .collect())
+        },
+        |pool, again: Again<Uuid>| async move {
+            Ok(sqlx::query!(
+                "UPDATE web_push_keys SET private_sealed = $2 WHERE instance_id = $1 AND private_sealed = $3",
+                again.key,
+                again.new,
+                again.old
+            )
+            .execute(&pool)
+            .await?
+            .rows_affected())
+        },
+    )
 }
 
 #[cfg(test)]

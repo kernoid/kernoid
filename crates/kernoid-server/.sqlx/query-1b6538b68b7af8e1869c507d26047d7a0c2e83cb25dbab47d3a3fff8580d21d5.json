@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT directory, credentials_sealed FROM acme_accounts",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "directory",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "acme_accounts",
+            "name": "directory"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "credentials_sealed",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "acme_accounts",
+            "name": "credentials_sealed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "1b6538b68b7af8e1869c507d26047d7a0c2e83cb25dbab47d3a3fff8580d21d5"
+}

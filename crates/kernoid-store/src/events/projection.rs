@@ -71,7 +71,9 @@ impl<P: Projection> Runner<P> {
             .execute(&mut *tx)
             .await?;
         let Some(row) = sqlx::query!(
-            "SELECT transaction_id, position FROM projection_cursors WHERE name = $1 FOR UPDATE SKIP LOCKED",
+            r#"SELECT transaction_id, position,
+                      transaction_id::text::xid8 >= pg_snapshot_xmax(pg_current_snapshot()) AS "restored!"
+               FROM projection_cursors WHERE name = $1 FOR UPDATE SKIP LOCKED"#,
             name
         )
         .fetch_optional(&mut *tx)
@@ -79,6 +81,10 @@ impl<P: Projection> Runner<P> {
         else {
             return Ok(CatchUp::Busy);
         };
+        // What is written now would lie before the cursor and never be read.
+        if row.restored {
+            return Err(Error::Restored);
+        }
         let cursor = Cursor { transaction_id: row.transaction_id, position: row.position };
         let events = read_all(&mut *tx, cursor, self.batch).await?;
         let Some(last) = events.last().map(|event| event.cursor) else {

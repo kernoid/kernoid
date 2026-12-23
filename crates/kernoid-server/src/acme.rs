@@ -28,7 +28,11 @@ use kernoid_accounts::Identity;
 use kernoid_config::{Acme, serve::certificates::read_certificate};
 use kernoid_crypt::pki::issue::{Algorithm, KeyPair, signing_request};
 use kernoid_platform::jobs::kernoid_jobs::Backoff;
-use kernoid_store::{MainKeys, PgPool, lock::Lock};
+use kernoid_store::{
+    MainKeys, PgPool, Purpose,
+    lock::Lock,
+    rewrap::{Again, Place, Sealed},
+};
 use rustls::{
     server::{ClientHello, ResolvesServerCert},
     sign::CertifiedKey,
@@ -260,7 +264,10 @@ impl Orderer {
         let json = zeroize::Zeroizing::new(
             serde_json::to_vec(&credentials).map_err(|e| AcmeError::Certificate(e.to_string()))?,
         );
-        let sealed = self.main.seal_secret(&context, &json).map_err(|e| AcmeError::Certificate(e.to_string()))?;
+        let sealed = self
+            .main
+            .seal_secret(Purpose::AcmeAccount, &context, &json)
+            .map_err(|e| AcmeError::Certificate(e.to_string()))?;
         sqlx::query!(
             "INSERT INTO acme_accounts (directory, credentials_sealed) VALUES ($1, $2)
              ON CONFLICT (directory) DO NOTHING",
@@ -383,7 +390,7 @@ impl Orderer {
         certified_key(&chain, key.secret_der())?;
         let sealed = self
             .main
-            .seal_secret(&tls_key_context(domain), key.secret_der())
+            .seal_secret(Purpose::TlsKey, &tls_key_context(domain), key.secret_der())
             .map_err(|e| AcmeError::Certificate(e.to_string()))?;
         sqlx::query!(
             "INSERT INTO tls_certificates (domain, chain_pem, key_sealed, not_after, updated_at)
@@ -431,6 +438,62 @@ pub async fn status(pool: &PgPool) -> Result<Vec<CertificateState>, AcmeError> {
             last_error: row.last_error,
         })
         .collect())
+}
+
+/// The keys of certificates, as something the main key seals.
+pub fn keys_under_main_key(pool: &PgPool) -> Place {
+    Place::rows(
+        pool,
+        Purpose::TlsKey,
+        |pool| async move {
+            let rows = sqlx::query!("SELECT domain, key_sealed FROM tls_certificates").fetch_all(&pool).await?;
+            Ok(rows
+                .into_iter()
+                .map(|row| Sealed { context: tls_key_context(&row.domain), key: row.domain, sealed: row.key_sealed })
+                .collect())
+        },
+        |pool, again: Again<String>| async move {
+            Ok(sqlx::query!(
+                "UPDATE tls_certificates SET key_sealed = $2 WHERE domain = $1 AND key_sealed = $3",
+                again.key,
+                again.new,
+                again.old
+            )
+            .execute(&pool)
+            .await?
+            .rows_affected())
+        },
+    )
+}
+
+/// The accounts at certificate authorities, as something the main key seals.
+pub fn accounts_under_main_key(pool: &PgPool) -> Place {
+    Place::rows(
+        pool,
+        Purpose::AcmeAccount,
+        |pool| async move {
+            let rows = sqlx::query!("SELECT directory, credentials_sealed FROM acme_accounts").fetch_all(&pool).await?;
+            Ok(rows
+                .into_iter()
+                .map(|row| Sealed {
+                    context: account_context(&row.directory),
+                    key: row.directory,
+                    sealed: row.credentials_sealed,
+                })
+                .collect())
+        },
+        |pool, again: Again<String>| async move {
+            Ok(sqlx::query!(
+                "UPDATE acme_accounts SET credentials_sealed = $2 WHERE directory = $1 AND credentials_sealed = $3",
+                again.key,
+                again.new,
+                again.old
+            )
+            .execute(&pool)
+            .await?
+            .rows_affected())
+        },
+    )
 }
 
 #[cfg(test)]

@@ -124,7 +124,7 @@ runs mail later, accounts with the service get their mailboxes at the first use.
 
 - **Identity alone:** every service `false`, the roles `api` and `worker`. It needs PostgreSQL only: with
   `[blob] kind = "database"` the few objects identity keeps (account pictures) are stored in PostgreSQL
-  (`blob_objects`), sealed like any other object, up to 4 MiB each. `database` is refused while `mail` or `files` is
+  (`blob_objects`), sealed like any other object, up to 64 MiB each. `database` is refused while `mail` or `files` is
   on.
 - **A relay alone:** `relay = true`, the others `false`, the roles `api`, `worker` and `relay` (or `all`). The relay MAY
   keep large envelopes in PostgreSQL too (`[blob] kind = "database"`). Spaces are founded by accounts of the
@@ -132,7 +132,12 @@ runs mail later, accounts with the service get their mailboxes at the first use.
   (KPR 0025, 2).
 - **Everything:** all services on.
 
-kernoid requires only PostgreSQL and, where content is kept, S3-compatible object storage.
+- **One machine:** where all processes run on one machine, `[blob] kind = "folder"` keeps the objects as files below
+  one directory instead of S3, also of mail and files. A file is written under another name, brought to the disk and
+  renamed; no key MAY name a file outside the directory; the directory and its files are for kernoid's user alone. It
+  is not for several machines or a network file system, and hands out no presigned URLs.
+
+kernoid requires only PostgreSQL and, where content is kept, S3-compatible object storage or a folder of its machine.
 
 ## 6. Licences
 

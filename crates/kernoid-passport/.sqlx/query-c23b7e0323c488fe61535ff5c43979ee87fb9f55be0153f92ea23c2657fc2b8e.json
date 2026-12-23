@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_transactions\n                 SET response_key = CASE WHEN $2 = 'key' THEN $3 ELSE response_key END,\n                     result = CASE WHEN $2 = 'result' THEN $3 ELSE result END\n                 WHERE id = $1 AND CASE WHEN $2 = 'key' THEN response_key ELSE result END = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c23b7e0323c488fe61535ff5c43979ee87fb9f55be0153f92ea23c2657fc2b8e"
+}

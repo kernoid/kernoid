@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notify_notices (id, recipient, tenant_id, program, kind, subject, urgency, content, sealed,\n                 language, created, created_modseq, modseq)\n             VALUES ($1, 'somebody', $2, 'p', 'k', 's', 'normal', $3, $4, 'en', now(), 1, 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a22f620d1eff6a1bee9c2ab13f2ff3072050bfcd285d901b58ae0d3d2d61bfcb"
+}

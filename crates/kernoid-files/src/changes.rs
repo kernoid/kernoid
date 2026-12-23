@@ -36,6 +36,28 @@ pub(crate) async fn record(
     Ok(())
 }
 
+/// The same for many nodes at once.
+pub(crate) async fn record_all(
+    connection: &mut PgConnection,
+    account: Uuid,
+    modseq: i64,
+    nodes: &[Uuid],
+    change: Change,
+) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO file_changes (account_id, modseq, node_id, change)
+         SELECT $1, $2, id, $4 FROM unnest($3::uuid[]) AS id
+         ON CONFLICT (account_id, modseq, node_id) DO NOTHING",
+        account,
+        modseq,
+        nodes,
+        change.as_str(),
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 impl Files {
     /// The nodes that changed after `since`, at most `max` of them (RFC 8620, 5.2): a change of more nodes at once is
     /// [`FilesError::CannotCalculateChanges`].
@@ -43,10 +65,12 @@ impl Files {
         let mut tx = self.pool.begin().await?;
         let locked = self.open(&mut tx, account).await?;
         let state = locked.modseq;
-        let floor = sqlx::query_scalar!("SELECT changes_floor FROM file_accounts WHERE account_id = $1", account)
-            .fetch_one(&mut *tx)
-            .await?;
-        let page = Page::new(since, floor, state, max).ok_or(FilesError::CannotCalculateChanges)?;
+        let floor = async |tx: &mut PgConnection| {
+            sqlx::query_scalar!("SELECT changes_floor FROM file_accounts WHERE account_id = $1", account)
+                .fetch_one(tx)
+                .await
+        };
+        let page = Page::new(since, floor(&mut tx).await?, state, max).ok_or(FilesError::CannotCalculateChanges)?;
         let rows = sqlx::query!(
             "SELECT modseq, node_id, change FROM file_changes
              WHERE account_id = $1 AND modseq > $2 AND modseq <= $3
@@ -58,6 +82,10 @@ impl Files {
         )
         .fetch_all(&mut *tx)
         .await?;
+        // Each statement sees what was committed before it: if the journal was cut meanwhile, rows are missing.
+        if floor(&mut tx).await? > since {
+            return Err(FilesError::CannotCalculateChanges);
+        }
         tx.commit().await?;
         let rows = rows
             .into_iter()

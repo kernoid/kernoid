@@ -137,11 +137,18 @@ Read models come in two kinds:
 transactions older than the oldest one still running (`pg_snapshot_xmin`). No locks are needed between writers and
 readers.
 
+Transaction ids belong to a PostgreSQL cluster. After a logical restore into another one the events are from transactions
+it has not come to: `kernoid migrate` numbers them anew, in their order and each still on its side of every cursor, and a
+projection whose cursor is ahead of the cluster refuses to run before.
+
 ## 6. Keys
 
 - **Content keys** per tenant, 256 bits, wrapped by the 256-bit main key; both seal with XChaCha20-Poly1305
   (`kernoid_crypt::seal`, one implementation for all of it). A sealed value is bound to its place and names its key,
   so that rotation leaves it readable. Both rotate (`kernoid keys rotate`, `kernoid keys rewrap`).
+- **Everything under the main key** has a purpose, and its context begins with the purpose's own prefix. Nothing is sealed
+  without naming one, and whoever adds a purpose says where it lies: `kernoid keys rewrap` seals all of it again with a
+  new main key, `kernoid keys status` counts it by key. What no configured key opens is reported and left as it is.
 - **OIDC signing keys** per instance with the states *initial → active → inactive → removed*: a new key is published
   before it signs; an old one stays published until the tokens it signed have expired (KPR 0023, 1).
 - **Secrets** kernoid must read again (SMTP relay passwords, IdP client secrets, webhook secrets) are encrypted with

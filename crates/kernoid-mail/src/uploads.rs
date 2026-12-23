@@ -9,13 +9,17 @@ use bytes::Bytes;
 use futures_util::Stream;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
-use kernoid_store::{BlobError, parts};
+use kernoid_store::{BlobError, garbage, parts};
 use uuid::Uuid;
 
 use crate::{Mail, MailError, Result};
 
 /// How long an upload is kept.
 pub const UPLOAD_LIFETIME: SignedDuration = SignedDuration::from_hours(24);
+
+/// How many times the largest upload an account's uploads take together: a file in pieces, the file they make, and as
+/// much again. Beyond it the oldest go (RFC 8620, 6.1).
+const UPLOADS_KEPT: u32 = 4;
 
 fn key(account: Uuid, id: Uuid) -> String {
     format!("upload/{account}/{id}")
@@ -46,7 +50,8 @@ impl From<parts::PartsError> for MailError {
 }
 
 impl Mail {
-    /// Stores an upload of at most `max_size` bytes as it arrives; returns its id and size.
+    /// Stores an upload of at most `max_size` bytes as it arrives; returns its id and size. The account's oldest uploads
+    /// make room for it; what a file took of them stays.
     pub async fn put_upload<S, E>(
         &self,
         account: Uuid,
@@ -63,8 +68,12 @@ impl Mail {
             .await?
             .ok_or(MailError::NotFound("the account"))?;
         let id = Uuid::now_v7();
+        // Garbage soon, should the client go away in the middle.
+        let pending = Timestamp::now() + garbage::PENDING;
+        let stored = parts::put(&self.blobs, &self.pool, tenant, &key(account, id), content, max_size, pending).await?;
         let expires = Timestamp::now() + UPLOAD_LIFETIME;
-        let stored = parts::put(&self.blobs, &self.pool, tenant, &key(account, id), content, max_size, expires).await?;
+        let mut tx = self.pool.begin().await?;
+        garbage::later(&mut tx, tenant, &format!("{}/", key(account, id)), expires).await?;
         sqlx::query!(
             "INSERT INTO jmap_uploads (id, account_id, tenant_id, content_type, size, expires_at, parts, sha256)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -77,8 +86,24 @@ impl Mail {
             stored.parts as i32,
             &stored.sha256[..],
         )
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        let oldest = sqlx::query_scalar!(
+            "DELETE FROM jmap_uploads WHERE id <> $1 AND id IN (
+                 SELECT id FROM (SELECT id, (sum(size) OVER (ORDER BY expires_at DESC, id DESC))::float8 AS together
+                                 FROM jmap_uploads WHERE account_id = $2) AS uploads
+                 WHERE together > $3)
+             RETURNING id",
+            id,
+            account,
+            max_size as f64 * f64::from(UPLOADS_KEPT),
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        for upload in oldest {
+            garbage::sooner(&mut tx, tenant, &key(account, upload)).await?;
+        }
+        tx.commit().await?;
         Ok((id, stored.size))
     }
 

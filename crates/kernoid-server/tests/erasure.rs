@@ -15,7 +15,7 @@ use kernoid_accounts::{
     session::ClientMeta,
     webhooks::{WebhookOwner, WebhookProjection, WebhookSettings},
 };
-use kernoid_files::{Content, FileAccess, NewNode, NodeUpdate, SetOptions};
+use kernoid_files::{Content, Copying, FileAccess, NewNode, NodeUpdate, SetOptions};
 use kernoid_groupware::{Expect, ListPersonal, Viewer};
 use kernoid_mail::{Delivery, NewMailbox, Outgoing, VacationResponse};
 use kernoid_platform::{
@@ -441,12 +441,19 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
     let shared_bytes = files.store_bytes(alice, Bytes::from(format!("{KEPT} copied out of a store"))).await.unwrap();
     let update = NodeUpdate { content: Some(shared_bytes), ..NodeUpdate::default() };
     files.update(&FileAccess::own(alice), own.id, update, &SetOptions::default()).await.unwrap();
-    let view = files.view(FileAccess::own(alice)).await.unwrap();
-    let node = view.node(own.id).unwrap().clone();
     let copy = files
-        .copy_tree(&FileAccess::own(bob), &view, &node, None, "copy.txt".into(), &SetOptions::default())
+        .copy(Copying {
+            from: &FileAccess::own(alice),
+            node: own.id,
+            to: &FileAccess::own(bob),
+            parent: None,
+            name: "copy.txt".into(),
+            options: SetOptions::default(),
+            alone: false,
+        })
         .await
-        .unwrap();
+        .unwrap()
+        .node;
     // An upload of Alice's that became a file on the drive: its bytes lie under her uploads.
     let content = futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from(format!("{KEPT} uploaded")))]);
     let (upload, _) = world.stores.mail().put_upload(alice, "text/plain", content, 1000).await.unwrap();

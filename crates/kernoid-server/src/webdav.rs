@@ -16,7 +16,7 @@ use axum::{
 };
 use kernoid_codec::percent::{self, AsciiSet, CONTROLS};
 use kernoid_dav::proto::{
-    Depth, RequestHeaders, Timeout,
+    Depth, IfCondition, RequestHeaders, Timeout,
     schema::{
         property::{ActiveLock, DavProperty, DavPropertyValue, DavValue, LockScope, ResourceType, WebDavProperty},
         request::{LockInfo, PropFind, PropertyUpdate},
@@ -24,7 +24,8 @@ use kernoid_dav::proto::{
     },
 };
 use kernoid_files::{
-    FileAccess, Files, FilesError, LockRequest, NewNode, NodeInfo, NodeType, NodeUpdate, OnExists, SetOptions, View,
+    Copying, FileAccess, Files, FilesError, Guard, LockRequest, NewNode, NodeInfo, NodeType, NodeUpdate, OnExists,
+    Rights, SetOptions, View,
 };
 use kernoid_jmap::Caller;
 use uuid::Uuid;
@@ -91,12 +92,12 @@ impl IntoResponse for Failure {
                 FilesError::NotFound(_) => StatusCode::NOT_FOUND,
                 FilesError::Forbidden(_) => StatusCode::FORBIDDEN,
                 FilesError::Invalid(_) => StatusCode::BAD_REQUEST,
-                FilesError::AlreadyExists(_) => StatusCode::PRECONDITION_FAILED,
+                FilesError::AlreadyExists(_) | FilesError::Changed => StatusCode::PRECONDITION_FAILED,
                 FilesError::HasChildren => StatusCode::CONFLICT,
                 FilesError::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
                 FilesError::OverQuota => StatusCode::INSUFFICIENT_STORAGE,
                 FilesError::Locked => StatusCode::LOCKED,
-                error @ FilesError::Held => {
+                error @ (FilesError::Held | FilesError::HoldsVault) => {
                     return Problem::new(StatusCode::FORBIDDEN).detail(error.to_string()).into_response();
                 }
                 // Malware is forbidden content, as WebDAV servers commonly answer; a scanner away is a pause.
@@ -168,15 +169,24 @@ async fn stores(state: &AppState, caller: &Caller) -> Result<(Files, Vec<Store>)
     };
     for shared in shared {
         let access = files.access(caller.account, shared.owner).await?;
-        let mut name = shared.name.replace('/', "-");
-        let mut number = 2;
-        while stores.iter().any(|store: &Store| store.name == name) {
-            name = format!("{} ({number})", shared.name.replace('/', "-"));
-            number += 1;
-        }
-        stores.push(Store { owner: shared.owner, name, access });
+        stores.push(Store { owner: shared.owner, name: shared.name.replace('/', "-"), access });
     }
+    tell_apart(&mut stores);
     Ok((files, stores))
+}
+
+/// Gives stores of the same name each a mark of its own – the end of its owner's id –, whichever others come
+/// and go beside them: such a path never leads to another store. The caller's own store has its name for itself.
+fn tell_apart(stores: &mut [Store]) {
+    let names: Vec<String> = stores.iter().map(|store| store.name.clone()).collect();
+    for store in stores.iter_mut().filter(|store| !store.access.owned) {
+        // Said the same by some file managers, which do not tell the case apart.
+        let same = |name: &&String| name.to_lowercase() == store.name.to_lowercase();
+        if names.iter().filter(same).count() > 1 {
+            let id = store.owner.simple().to_string();
+            store.name = format!("{} ({})", store.name, &id[id.len() - 8..]);
+        }
+    }
 }
 
 /// The node at `names` below the top of a store's view: `None` for the top itself. Vaults are not there: what is in
@@ -255,6 +265,115 @@ fn xml(status: StatusCode, body: impl std::fmt::Display) -> Response {
     response
 }
 
+/// What the conditions of a request are about: a store's nodes as they are, below its name.
+struct Place<'a> {
+    store: &'a Store,
+    view: &'a View,
+}
+
+/// Whether a list of entity tags (`If-Match`, `If-None-Match`) names this node.
+fn names_tag(list: &str, node: Option<&NodeInfo>) -> bool {
+    let Some(node) = node else { return false };
+    let tag = etag(node);
+    list.trim() == "*" || list.split(',').any(|one| one.trim().trim_start_matches("W/") == tag)
+}
+
+/// Checks the conditions of a request that changes something – `If-Match`, `If-None-Match` (RFC 9110, 13.1) and `If` (RFC
+/// 4918, 10.4) – and gives what they were checked against, to be checked again where it is changed ([`Guard`]). The lock
+/// tokens of `If` hold as long as they are in force in the store; whether they are the right ones, the locks tell.
+async fn conditions(
+    files: &Files,
+    headers: &RequestHeaders,
+    raw: &HeaderMap,
+    below: &[String],
+    places: &[Place<'_>],
+) -> Result<Guard> {
+    let tokens = headers.state_tokens();
+    let mut seen: Vec<(Uuid, NodeInfo)> = Vec::new();
+    let mut remember = |owner: Uuid, node: Option<&NodeInfo>| {
+        if let Some(node) = node
+            && !seen.iter().any(|(_, seen)| seen.id == node.id)
+        {
+            seen.push((owner, node.clone()));
+        }
+    };
+    let here = &places[0];
+    let node = resolve(here.view, below).ok().flatten();
+    let text = |name| raw.get_all(name).iter().map(|value| value.to_str().unwrap_or_default()).collect::<Vec<_>>();
+    let (matching, none_matching) = (text(header::IF_MATCH), text(header::IF_NONE_MATCH));
+    if !matching.is_empty() || !none_matching.is_empty() {
+        remember(here.store.owner, node);
+    }
+    if !matching.is_empty() && !matching.iter().any(|list| names_tag(list, node))
+        || none_matching.iter().any(|list| names_tag(list, node))
+    {
+        return Err(StatusCode::PRECONDITION_FAILED.into());
+    }
+    if headers.if_.is_empty() {
+        return Ok(Guard { tokens, seen });
+    }
+    let mut in_force = Vec::new();
+    for place in places {
+        in_force.extend(files.locks_in_force(place.store.owner, &tokens).await?);
+    }
+    let mut holds = false;
+    for list in &headers.if_ {
+        let (owner, node) = match list.resource.as_deref().map(destination) {
+            None => (here.store.owner, node),
+            Some(path) => {
+                let path = path.unwrap_or_default();
+                let Some((place, below)) = path
+                    .split_first()
+                    .and_then(|(name, below)| Some((places.iter().find(|place| &place.store.name == name)?, below)))
+                else {
+                    // Of something else on this server, which this request does not reach: it cannot hold.
+                    continue;
+                };
+                (place.store.owner, resolve(place.view, below).ok().flatten())
+            }
+        };
+        let tag = node.map(etag);
+        let mut tagged = false;
+        let all = !list.conditions.is_empty()
+            && list.conditions.iter().all(|condition| match condition {
+                IfCondition::StateToken { is_not, token } => in_force.contains(token) != *is_not,
+                IfCondition::ETag { is_not, tag: wanted } => {
+                    tagged = true;
+                    (tag.as_deref() == Some(wanted.trim_start_matches("W/"))) != *is_not
+                }
+            });
+        if all && tagged {
+            remember(owner, node);
+        }
+        holds |= all;
+    }
+    if holds { Ok(Guard { tokens, seen }) } else { Err(StatusCode::PRECONDITION_FAILED.into()) }
+}
+
+/// Refuses before anything is stored what could not be written: a file larger than allowed, or one the quota has no room
+/// for. What a request does not tell in advance, the change itself finds.
+async fn has_room(files: &Files, owner: Uuid, headers: &HeaderMap) -> Result<()> {
+    let length = headers.get(header::CONTENT_LENGTH).and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
+    let Some(length) = length else { return Ok(()) };
+    let limit = files.limits().max_file_size;
+    if length > limit {
+        return Err(FilesError::TooLarge { limit }.into());
+    }
+    let (used, quota) = files.quota(owner).await?;
+    if quota.is_some_and(|quota| used.saturating_add(length) > quota) {
+        return Err(FilesError::OverQuota.into());
+    }
+    Ok(())
+}
+
+/// Whether the caller may put something into a directory, or at the top of the store.
+fn may_add(view: &View, parent: Option<&NodeInfo>) -> bool {
+    match parent {
+        Some(parent) => view.rights(parent.id).contains(Rights::ADD),
+        None => view.access.may_create_top_level(),
+    }
+}
+
 pub(crate) async fn handle(State(state): State<AppState>, request: Request) -> Response {
     let (mut parts, body) = request.into_parts();
     if parts.method == Method::OPTIONS {
@@ -320,8 +439,7 @@ async fn dispatch(
     };
     let store = stores.iter().find(|store| &store.name == store_name).ok_or(StatusCode::NOT_FOUND)?;
     let view = files.view(store.access.clone()).await?;
-    // The lock tokens the client names in its `If` header.
-    let tokens = headers.state_tokens();
+    let places = [Place { store, view: &view }];
     match method.as_str() {
         "PROPFIND" => {
             let propfind = parse_propfind(xml_body(body).await?)?;
@@ -383,10 +501,18 @@ async fn dispatch(
             if existing.is_some_and(|node| node.node_type == NodeType::Directory) {
                 return Err(StatusCode::METHOD_NOT_ALLOWED.into());
             }
-            let lock_target = existing.or(parent);
-            if let Some(target) = lock_target {
-                files.check_unlocked(&store.access, target.id, false, &tokens).await?;
+            let guard = conditions(&files, &headers, raw_headers, below, &places).await?;
+            // All of it once more in the change itself: here so that nothing is stored in vain.
+            if let Some(target) = existing.or(parent) {
+                files.check_unlocked(&store.access, target.id, false, &guard.tokens).await?;
             }
+            let may =
+                existing.map_or_else(|| may_add(&view, parent), |node| view.rights(node.id).contains(Rights::WRITE));
+            if !may {
+                return Err(StatusCode::FORBIDDEN.into());
+            }
+            has_room(&files, store.owner, raw_headers).await?;
+            let files = files.guarded(guard);
             let sent = raw_headers.get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok());
             let sent = sent.map(|kind| kind.split(';').next().unwrap_or_default().trim().to_owned());
             let media_type = match sent.filter(|kind| !kind.is_empty() && kind != "application/octet-stream") {
@@ -412,8 +538,9 @@ async fn dispatch(
         }
         "DELETE" => {
             let node = resolve(&view, below)?.ok_or(StatusCode::FORBIDDEN)?;
-            files.check_unlocked(&store.access, node.id, true, &tokens).await?;
-            files.destroy(&store.access, node.id, true).await?;
+            let guard = conditions(&files, &headers, raw_headers, below, &places).await?;
+            // Into the trash of the store, and for good only from there (KPR 0005, 9).
+            files.guarded(guard).discard(&store.access, node.id).await?;
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         "MKCOL" => {
@@ -426,11 +553,9 @@ async fn dispatch(
                 return Err(StatusCode::METHOD_NOT_ALLOWED.into());
             }
             let parent = resolve(&view, parent_names).map_err(|_| StatusCode::CONFLICT)?;
-            if let Some(parent) = parent {
-                files.check_unlocked(&store.access, parent.id, false, &tokens).await?;
-            }
+            let guard = conditions(&files, &headers, raw_headers, below, &places).await?;
             let new = NewNode::directory(parent.map(|parent| parent.id), name.clone());
-            files.create(&store.access, new, &SetOptions::default()).await?;
+            files.guarded(guard).create(&store.access, new, &SetOptions::default()).await?;
             Ok(StatusCode::CREATED.into_response())
         }
         "COPY" | "MOVE" => {
@@ -449,36 +574,41 @@ async fn dispatch(
             if existing.is_some() && headers.overwrite_fail {
                 return Err(StatusCode::PRECONDITION_FAILED.into());
             }
-            if let Some(existing) = existing {
-                files.check_unlocked(&other.access, existing.id, true, &tokens).await?;
+            // Onto itself, into itself, onto what it lies in (RFC 4918, 9.8.5 and 9.9.4).
+            if !across && (target_below.starts_with(below) || below.starts_with(target_below)) {
+                return Err(StatusCode::FORBIDDEN.into());
             }
+            let mut places = vec![Place { store, view: &view }];
+            places.extend(other_view.as_ref().map(|view| Place { store: other, view }));
+            let files = files.guarded(conditions(&files, &headers, raw_headers, below, &places).await?);
             let options = SetOptions { on_exists: OnExists::Replace, remove_children: true, ..SetOptions::default() };
             let parent_id = parent.map(|parent| parent.id);
-            if method.as_str() == "MOVE" {
-                files.check_unlocked(&store.access, node.id, true, &tokens).await?;
-            }
             if method.as_str() == "MOVE" && !across {
                 let update = NodeUpdate { parent: Some(parent_id), name: Some(name.clone()), ..NodeUpdate::default() };
                 files.update(&store.access, node.id, update, &options).await?;
             } else {
-                // A move between stores is a copy there and a delete here: it needs the right to delete first.
-                if method.as_str() == "MOVE" && !view.rights(node.id).contains(kernoid_files::Rights::DELETE) {
-                    return Err(StatusCode::FORBIDDEN.into());
-                }
+                let copying = Copying {
+                    from: &store.access,
+                    node: node.id,
+                    to: &other.access,
+                    parent: parent_id,
+                    name: name.clone(),
+                    options,
+                    alone: headers.depth == Depth::Zero,
+                };
                 if method.as_str() == "MOVE" {
-                    files.refuse_held(store.owner, node.id).await?;
-                }
-                files.copy_tree(&other.access, &view, node, parent_id, name.clone(), &options).await?;
-                if method.as_str() == "MOVE" {
-                    files.destroy(&store.access, node.id, true).await?;
+                    files.move_across(copying).await?;
+                } else {
+                    files.copy(copying).await?;
                 }
             }
             Ok(if existing.is_some() { StatusCode::NO_CONTENT } else { StatusCode::CREATED }.into_response())
         }
         "PROPPATCH" => {
             let node = resolve(&view, below)?;
+            let guard = conditions(&files, &headers, raw_headers, below, &places).await?;
             if let Some(node) = node {
-                files.check_unlocked(&store.access, node.id, false, &tokens).await?;
+                files.check_unlocked(&store.access, node.id, false, &guard.tokens).await?;
             }
             let update = PropertyUpdate::parse(&xml_body(body).await?).map_err(|_| StatusCode::BAD_REQUEST)?;
             // Properties programs set (Windows' times and attributes) are accepted and not kept (OPEN).
@@ -502,12 +632,18 @@ async fn dispatch(
             let body = xml_body(body).await?;
             // No body: a refresh of a lock named in the If header.
             if body.is_empty() {
+                let tokens = headers.state_tokens();
                 let token = tokens.first().ok_or(StatusCode::BAD_REQUEST)?;
-                let lock = files.refresh_lock(&store.access, token, timeout).await?;
+                let lock = match files.refresh_lock(&store.access, token, timeout).await {
+                    // No such lock of the caller's here (RFC 4918, 9.10.6).
+                    Err(FilesError::NotFound(_)) => return Err(StatusCode::PRECONDITION_FAILED.into()),
+                    lock => lock?,
+                };
                 let node = view.node(lock.node).ok_or(StatusCode::NOT_FOUND)?;
-                return Ok(lock_response(StatusCode::OK, &lock, &href(&store.name, &names(&view, node), false), None));
+                return Ok(lock_response(StatusCode::OK, &lock, &href(&store.name, &names(&view, node), false)));
             }
             let info = LockInfo::parse(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+            let files = files.guarded(conditions(&files, &headers, raw_headers, below, &places).await?);
             // A lock on a name that is free makes an empty file there (RFC 4918, 9.10.4).
             let (node, status) = match resolve(&view, below) {
                 Ok(Some(node)) => (node.clone(), StatusCode::OK),
@@ -516,6 +652,9 @@ async fn dispatch(
                     let (parent_names, name) =
                         below.split_last().map(|(name, parent)| (parent, name)).ok_or(StatusCode::CONFLICT)?;
                     let parent = resolve(&view, parent_names).map_err(|_| StatusCode::CONFLICT)?;
+                    if !may_add(&view, parent) {
+                        return Err(StatusCode::FORBIDDEN.into());
+                    }
                     let empty = files.store_bytes(store.owner, bytes::Bytes::new()).await?;
                     let new =
                         NewNode::file(parent.map(|parent| parent.id), name.clone(), empty, Some(guess(name).into()));
@@ -525,12 +664,12 @@ async fn dispatch(
             let request = LockRequest {
                 exclusive: info.scope == LockScope::Exclusive,
                 deep: headers.depth != Depth::Zero && node.node_type == NodeType::Directory,
-                owner_info: None,
+                owner_info: info.owner,
                 timeout,
             };
             let lock = files.lock(&store.access, node.id, request).await?;
             let collection = node.node_type == NodeType::Directory;
-            Ok(lock_response(status, &lock, &href(&store.name, &names(&view, &node), collection), info.owner))
+            Ok(lock_response(status, &lock, &href(&store.name, &names(&view, &node), collection)))
         }
         "UNLOCK" => {
             let token = headers.lock_token.as_deref().ok_or(StatusCode::BAD_REQUEST)?;
@@ -542,8 +681,8 @@ async fn dispatch(
 }
 
 /// A LOCK's answer: the lock in `lockdiscovery`, and its token in `Lock-Token`.
-fn lock_response(status: StatusCode, lock: &kernoid_files::Lock, root: &str, owner: Option<String>) -> Response {
-    let active = active_lock(lock, root, owner, Some(lock.token.clone()));
+fn lock_response(status: StatusCode, lock: &kernoid_files::Lock, root: &str) -> Response {
+    let active = active_lock(lock, root, Some(lock.token.clone()));
     let discovery = DavPropertyValue::new(WebDavProperty::LockDiscovery, DavValue::Locks(vec![active]));
     let mut response = xml(status, PropResponse(vec![discovery]));
     if let Ok(value) = HeaderValue::from_str(&format!("<{}>", lock.token)) {
@@ -553,13 +692,13 @@ fn lock_response(status: StatusCode, lock: &kernoid_files::Lock, root: &str, own
 }
 
 /// A lock as `lockdiscovery` shows it; the token only to the one who took it.
-fn active_lock(lock: &kernoid_files::Lock, root: &str, owner: Option<String>, token: Option<String>) -> ActiveLock {
+fn active_lock(lock: &kernoid_files::Lock, root: &str, token: Option<String>) -> ActiveLock {
     ActiveLock {
         root: root.to_owned(),
         scope: if lock.exclusive { LockScope::Exclusive } else { LockScope::Shared },
         depth: if lock.deep { Depth::Infinity } else { Depth::Zero },
         timeout: Some((lock.expires_at - jiff::Timestamp::now()).as_secs().max(1) as u64),
-        owner,
+        owner: lock.owner_info.clone(),
         token,
     }
 }
@@ -651,7 +790,7 @@ async fn value(property: &DavProperty, item: &Item<'_>, href: &str, files: &File
         WebDavProperty::LockDiscovery => {
             let Item::Node(_, node) = item else { return Some(DavValue::Locks(Vec::new())) };
             let locks = files.locks(node.id).await.unwrap_or_default();
-            Some(DavValue::Locks(locks.iter().map(|lock| active_lock(lock, href, None, None)).collect()))
+            Some(DavValue::Locks(locks.iter().map(|lock| active_lock(lock, href, None)).collect()))
         }
         WebDavProperty::QuotaUsedBytes | WebDavProperty::QuotaAvailableBytes => {
             let Item::Store(store) = item else { return None };

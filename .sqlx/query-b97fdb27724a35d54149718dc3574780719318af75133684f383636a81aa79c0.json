@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tenants SET files_trash_retention_days = 30",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b97fdb27724a35d54149718dc3574780719318af75133684f383636a81aa79c0"
+}

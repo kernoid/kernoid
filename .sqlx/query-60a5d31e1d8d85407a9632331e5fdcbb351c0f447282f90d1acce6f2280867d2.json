@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notify_recipients (recipient) VALUES ('somebody')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "60a5d31e1d8d85407a9632331e5fdcbb351c0f447282f90d1acce6f2280867d2"
+}

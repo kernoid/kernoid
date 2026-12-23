@@ -4,10 +4,14 @@
 use std::{collections::BTreeSet, sync::Mutex};
 
 use kernoid_accounts::{AtMember, DomainName, IdentityError};
-use kernoid_store::events::{
-    Error, Event, InlineFuture,
-    aggregate::{Aggregate, DomainEvent},
-    inline,
+use kernoid_store::{
+    PgPool, Purpose,
+    events::{
+        Error, Event, InlineFuture,
+        aggregate::{Aggregate, DomainEvent},
+        inline,
+    },
+    rewrap::{Again, Place, Sealed},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
@@ -490,7 +494,11 @@ impl Oidc {
         let settings = self.checked_settings(owner, None, settings).await?;
         let id = Uuid::now_v7();
         let sealed = match client_secret {
-            Some(secret) => Some(self.main.seal_secret(&secret_context(id), secret.as_bytes()).map_err(internal)?),
+            Some(secret) => Some(
+                self.main
+                    .seal_secret(Purpose::ProviderSecret, &secret_context(id), secret.as_bytes())
+                    .map_err(internal)?,
+            ),
             None => None,
         };
         let has_secret = sealed.is_some();
@@ -582,9 +590,11 @@ impl Oidc {
         let owner = owner.into();
         self.idp_of(owner, idp).await?;
         let sealed = match client_secret {
-            Some(secret) if !secret.is_empty() && secret.len() <= 1024 => {
-                Some(self.main.seal_secret(&secret_context(idp), secret.as_bytes()).map_err(internal)?)
-            }
+            Some(secret) if !secret.is_empty() && secret.len() <= 1024 => Some(
+                self.main
+                    .seal_secret(Purpose::ProviderSecret, &secret_context(idp), secret.as_bytes())
+                    .map_err(internal)?,
+            ),
             Some(_) => return Err(refused("a client secret has 1 to 1024 bytes").at("client_secret")),
             None => None,
         };
@@ -756,4 +766,30 @@ impl Oidc {
             None => Ok(None),
         }
     }
+}
+
+/// The client secrets of identity providers, as something the main key seals.
+pub fn under_main_key(pool: &PgPool) -> Place {
+    Place::rows(
+        pool,
+        Purpose::ProviderSecret,
+        |pool| async move {
+            let rows = sqlx::query!("SELECT idp_id, sealed FROM identity_provider_secrets").fetch_all(&pool).await?;
+            Ok(rows
+                .into_iter()
+                .map(|row| Sealed { key: row.idp_id, context: secret_context(row.idp_id), sealed: row.sealed })
+                .collect())
+        },
+        |pool, again: Again<Uuid>| async move {
+            Ok(sqlx::query!(
+                "UPDATE identity_provider_secrets SET sealed = $2 WHERE idp_id = $1 AND sealed = $3",
+                again.key,
+                again.new,
+                again.old
+            )
+            .execute(&pool)
+            .await?
+            .rows_affected())
+        },
+    )
 }

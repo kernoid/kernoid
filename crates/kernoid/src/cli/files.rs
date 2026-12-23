@@ -119,14 +119,14 @@ pub(crate) async fn run(config: &Arc<Config>, command: FilesCommand) -> error::R
         FilesCommand::Grant { account, grantee, rights, node } => {
             let tenant = identity.account(account).await?.tenant;
             let grantee = identity.mail_grantee(tenant, &grantee).await?;
-            identity.set_file_access(account, node, grantee, &rights, OPERATOR).await?;
-            files.touch(account, node).await?;
+            let tell = files.touching(account, node);
+            identity.set_file_access_telling(account, node, grantee, &rights, OPERATOR, tell).await?;
         }
         FilesCommand::Revoke { account, grantee, node } => {
             let tenant = identity.account(account).await?.tenant;
             let grantee = identity.mail_grantee(tenant, &grantee).await?;
-            identity.remove_file_access(account, node, grantee, OPERATOR).await?;
-            files.touch(account, node).await?;
+            let tell = files.touching(account, node);
+            identity.remove_file_access_telling(account, node, grantee, OPERATOR, tell).await?;
         }
     }
     Ok(())

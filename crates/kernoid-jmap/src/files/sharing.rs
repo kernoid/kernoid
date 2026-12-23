@@ -95,13 +95,17 @@ impl Context<'_> {
         if files.expects() {
             files.touch(owner, Some(node)).await?;
         }
+        let tell = files.touching(owner, Some(node));
         for (grantee, rights) in grants.set {
-            identity.set_file_access(owner, Some(node), grantee, &rights.letters(), &who).await.map_err(refused)?;
+            let rights = rights.letters();
+            let set = identity.set_file_access_telling(owner, Some(node), grantee, &rights, &who, tell.clone());
+            set.await.map_err(refused)?;
         }
         for grantee in grants.remove {
-            identity.remove_file_access(owner, Some(node), grantee, &who).await.map_err(refused)?;
+            let removed = identity.remove_file_access_telling(owner, Some(node), grantee, &who, tell.clone());
+            removed.await.map_err(refused)?;
         }
-        Ok(files.touch(owner, Some(node)).await?)
+        Ok(())
     }
 }
 

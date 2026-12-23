@@ -366,7 +366,7 @@ mod data {
         loop {
             match files.scan_stored(BATCH).await {
                 Ok(round) => {
-                    if round.infected > 0 || round.unscanned > 0 {
+                    if round.infected + round.unreadable + round.unscanned > 0 {
                         tracing::info!(?round, "scanned stored files");
                     }
                     // Nothing more, or the scanner not answering: the next run.
