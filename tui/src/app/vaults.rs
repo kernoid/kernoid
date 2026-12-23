@@ -6,81 +6,43 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 
 use kernoid_tui::{
-    block,
+    block, config,
     jmap::{
         e2e::Vaults,
         files::{self, FileNode},
     },
+    vault_store::{self, SystemKeys},
 };
 
 use super::{App, dialogs::Prompt, disk::free_path, select};
 
-/// The key the vaults on spaces of `account` are sealed with on this computer: 32 random bytes, made the first time
-/// and kept in the system's key store (Keychain, Credential Manager, Secret Service) – never in a file.
-fn vaults_key(account: &str) -> Result<[u8; 32], String> {
-    const SERVICE: &str = "kernoid-tui vaults";
-    match kernoid_tui::jmap::keystore::get(SERVICE, account)? {
-        Some(kept) => {
-            let bytes: Vec<u8> = (0..kept.len())
-                .step_by(2)
-                .filter_map(|i| {
-                    kept.get(i..i + 2).and_then(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
-                })
-                .collect();
-            bytes.try_into().map_err(|_| "a key that is not one in the key store".to_owned())
-        }
-        None => {
-            let mut key = [0u8; 32];
-            getrandom::fill(&mut key).map_err(|e| e.to_string())?;
-            let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
-            kernoid_tui::jmap::keystore::set(SERVICE, account, hex.as_bytes())?;
-            Ok(key)
-        }
-    }
-}
-
 impl App {
     /// The store of vaults on spaces of this account on this computer – in `$XDG_STATE_HOME/kernoid` (or
-    /// `~/.local/state/kernoid`), one file per account, sealed under a key of the system's key store –, opened at the
-    /// first use.
+    /// `~/.local/state/kernoid`), one file per account and server, sealed under a key of the system's key store –,
+    /// opened at the first use.
     pub(super) fn vaults(&mut self) -> Option<Vaults> {
         if let Some(vaults) = &self.vaults {
             return Some(vaults.clone());
         }
-        let base = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
-        let directory = base.join("kernoid");
+        let directory = config::state_directory()?;
         if let Err(error) = std::fs::create_dir_all(&directory) {
             self.fail(format!("{}: {error}", directory.display()));
             return None;
         }
-        let name: String =
-            self.client.session.username.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-        let key = match vaults_key(&self.client.session.username) {
-            Ok(key) => key,
-            Err(error) => {
-                self.fail(format!("no key store for the vaults on this computer: {error}"));
-                return None;
-            }
-        };
-        let path = directory.join(format!("vaults-{name}.sealed"));
-        let vaults = match Vaults::open_sealed(&path, key, "terminal") {
-            Ok(vaults) => vaults,
-            // Sealed under a key the key store no longer has: nothing in it is lost – the vaults come again from
-            // their relay, with the account's code.
-            Err(_) if path.exists() => {
-                let _ = std::fs::remove_file(&path);
-                self.attempt(|_| Vaults::open_sealed(&path, key, "terminal"))?
+        let username = &self.client.session.username;
+        match vault_store::open(&directory, self.client.origin(), username, &SystemKeys) {
+            Ok((vaults, note)) => {
+                if let Some(note) = note {
+                    self.fail(note);
+                }
+                self.vaults = Some(vaults.clone());
+                Some(vaults)
             }
             Err(error) => {
-                self.fail(error);
-                return None;
+                self.fail(format!("the vaults on this computer: {error}"));
+                None
             }
-        };
-        self.vaults = Some(vaults.clone());
-        Some(vaults)
+        }
     }
 
     /// The vault on a space open, and the directory of it shown – `None`: its top.
