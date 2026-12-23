@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use kernoid_client::sync::{
-    Folder, PIECE, Report,
+    Confirm, Error, Folder, PIECE, Report, Why,
     state::{Pieces, State},
 };
 use kernoid_client::{Client, FILENODE, Options, files};
@@ -89,11 +89,179 @@ async fn two_folders_kept_in_step() {
     one.sync(&client).await.unwrap();
     assert!(a.join("Sync test").join(copy.file_name().unwrap()).exists(), "the copy reached the other folder");
 
-    // Deleted in one, gone in the other – the directory with what is in it, to the store's trash.
+    // Deleted in one, gone in the other – the directory with what is in it, to the store's trash. Another file keeps the
+    // folder from being empty, which would be asked about.
+    std::fs::write(a.join("stays.txt"), "stays").unwrap();
+    one.sync(&client).await.unwrap();
+    two.sync(&client).await.unwrap();
     std::fs::remove_dir_all(a.join("Sync test")).unwrap();
     assert_eq!(one.sync(&client).await.unwrap().deleted_there, 1);
     assert_eq!(two.sync(&client).await.unwrap().deleted_here, 1);
     assert!(!b.join("Sync test").exists());
+    empty(&mut one, &a, &client).await;
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
+/// Deletes everything in a folder and the store, as the person who says so.
+async fn empty(folder: &mut Folder, at: &Path, client: &Client) {
+    for entry in std::fs::read_dir(at).unwrap().map(|entry| entry.unwrap().path()) {
+        if entry.is_dir() { std::fs::remove_dir_all(entry).unwrap() } else { std::fs::remove_file(entry).unwrap() }
+    }
+    folder.confirm(Confirm::Deleted);
+    let report = folder.sync(client).await.unwrap();
+    assert!(report.failed.is_empty(), "{report:?}");
+}
+
+fn why(result: Result<Report, Error>) -> Why {
+    match result {
+        Err(Error::Refused(refusal)) => refusal.why,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_gone_or_emptied_deletes_nothing_unasked() {
+    let Some(client) = client().await else { return };
+    let store = client.primary(FILENODE).unwrap();
+    let work: PathBuf = std::env::temp_dir().join(format!("kernoid-sync-gone-{}", std::process::id()));
+    let a = work.join("a");
+    let mut one = Folder::open(&a, &store, &work.join("a.db")).unwrap();
+    std::fs::create_dir_all(a.join("Bleibt")).unwrap();
+    std::fs::write(a.join("Bleibt/x.txt"), "x").unwrap();
+    one.sync(&client).await.unwrap();
+    let before = ids(&client, &store).await;
+
+    std::fs::remove_dir_all(&a).unwrap();
+    assert_eq!(why(one.sync(&client).await), Why::Missing);
+    // Opened anew, as an app does at its start: still not made and not taken for emptied.
+    let mut one = Folder::open(&a, &store, &work.join("a.db")).unwrap();
+    assert_eq!(why(one.sync(&client).await), Why::Missing);
+    std::fs::create_dir_all(&a).unwrap();
+    assert!(matches!(why(one.sync(&client).await), Why::Other | Why::Empty));
+    assert_eq!(ids(&client, &store).await, before);
+
+    one.confirm(Confirm::FetchAgain);
+    let report = one.sync(&client).await.unwrap();
+    assert_eq!((report.deleted_there, report.failed.len()), (0, 0), "{report:?}");
+    assert_eq!(read(&a.join("Bleibt/x.txt")), "x");
+    assert_eq!(ids(&client, &store).await, before);
+    nothing(one.sync(&client).await.unwrap());
+    empty(&mut one, &a, &client).await;
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_there_already_are_compared_not_copied() {
+    let Some(client) = client().await else { return };
+    let store = client.primary(FILENODE).unwrap();
+    let work: PathBuf = std::env::temp_dir().join(format!("kernoid-sync-again-{}", std::process::id()));
+    let a = work.join("a");
+    let mut one = Folder::open(&a, &store, &work.join("a.db")).unwrap();
+    std::fs::create_dir_all(a.join("Schon da")).unwrap();
+    std::fs::write(a.join("Schon da/gleich.txt"), "gleich").unwrap();
+    std::fs::write(a.join("Schon da/anders.txt"), "wie im Speicher").unwrap();
+    one.sync(&client).await.unwrap();
+
+    // The state is lost – or was not written yet when the round broke off.
+    std::fs::write(a.join("Schon da/anders.txt"), "hier inzwischen anders").unwrap();
+    let mut again = Folder::open(&a, &store, &work.join("again.db")).unwrap();
+    let report = again.sync(&client).await.unwrap();
+    assert_eq!(report.conflicts, ["Schon da/anders.txt"], "{report:?}");
+    assert_eq!(report.failed, []);
+    assert_eq!(read(&a.join("Schon da/gleich.txt")), "gleich");
+    assert_eq!(read(&a.join("Schon da/anders.txt")), "wie im Speicher");
+    let there = std::fs::read_dir(a.join("Schon da")).unwrap().count();
+    assert_eq!(there, 3, "one copy, of what differs");
+    assert_eq!(again.sync(&client).await.unwrap().uploaded, 1);
+    nothing(again.sync(&client).await.unwrap());
+    empty(&mut again, &a, &client).await;
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
+/// On a file system that takes both spellings for one (macOS and Windows by default): nothing of either side is lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn names_that_are_one_here_keep_both_files() {
+    let Some(client) = client().await else { return };
+    let store = client.primary(FILENODE).unwrap();
+    let work: PathBuf = std::env::temp_dir().join(format!("kernoid-sync-case-{}", std::process::id()));
+    let (a, b) = (work.join("a"), work.join("b"));
+    let mut one = Folder::open(&a, &store, &work.join("a.db")).unwrap();
+    let mut two = Folder::open(&b, &store, &work.join("b.db")).unwrap();
+    if !b.join(".KERNOID-FOLDER").exists() {
+        std::fs::remove_dir_all(&work).unwrap();
+        return;
+    }
+    std::fs::create_dir_all(a.join("Namen")).unwrap();
+    std::fs::write(a.join("Namen/Bericht.txt"), "aus a").unwrap();
+    std::fs::write(a.join("Namen/bleibt.txt"), "bleibt").unwrap();
+    one.sync(&client).await.unwrap();
+    std::fs::create_dir_all(b.join("namen")).unwrap();
+    std::fs::write(b.join("namen/bericht.txt"), "aus b, anders").unwrap();
+    let report = two.sync(&client).await.unwrap();
+    assert_eq!(report.failed, []);
+    assert_eq!(report.conflicts, ["Namen/Bericht.txt"], "{report:?}");
+    assert_eq!(read(&b.join("Namen/Bericht.txt")), "aus a");
+    let copies = |at: &Path| -> Vec<String> {
+        let names = std::fs::read_dir(at).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
+        names.filter(|name| name.contains("(conflict ")).collect()
+    };
+    assert_eq!(read(&b.join("Namen").join(&copies(&b.join("Namen"))[0])), "aus b, anders");
+    two.sync(&client).await.unwrap();
+    one.sync(&client).await.unwrap();
+    assert_eq!(copies(&a.join("Namen")).len(), 1);
+
+    // Spelled anew in one folder, it is in the other – the same node.
+    let before = ids(&client, &store).await;
+    std::fs::rename(a.join("Namen/Bericht.txt"), a.join("Namen/BERICHT.txt")).unwrap();
+    let report = one.sync(&client).await.unwrap();
+    assert_eq!((report.moved, report.uploaded, report.deleted_there), (1, 0, 0), "{report:?}");
+    let report = two.sync(&client).await.unwrap();
+    assert_eq!((report.moved, report.downloaded, report.failed.len()), (1, 0, 0), "{report:?}");
+    assert_eq!(ids(&client, &store).await["BERICHT.txt"], before["Bericht.txt"]);
+    let names: Vec<_> = std::fs::read_dir(b.join("Namen")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert!(names.contains(&"BERICHT.txt".into()), "{names:?}");
+    nothing(one.sync(&client).await.unwrap());
+    nothing(two.sync(&client).await.unwrap());
+    empty(&mut one, &a, &client).await;
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_the_trash_at_hand_a_deletion_stays_here() {
+    let Some(alice) = client().await else { return };
+    let Some(bob) = login("KERNOID_TEST_VAULT_ADDRESS", "KERNOID_TEST_VAULT_PASSWORD").await else { return };
+    let store = alice.primary(FILENODE).unwrap();
+    let work: PathBuf = std::env::temp_dir().join(format!("kernoid-sync-shared-{}", std::process::id()));
+    let (a, b) = (work.join("a"), work.join("b"));
+    let mut one = Folder::open(&a, &store, &work.join("a.db")).unwrap();
+    std::fs::create_dir_all(a.join("Geteilt")).unwrap();
+    std::fs::write(a.join("Geteilt/wichtig.txt"), "wichtig").unwrap();
+    std::fs::write(a.join("Geteilt/noch.txt"), "noch").unwrap();
+    one.sync(&alice).await.unwrap();
+    let shared = ids(&alice, &store).await;
+    let address = std::env::var("KERNOID_TEST_VAULT_ADDRESS").unwrap();
+    let principal = files::find_principals(&alice, &address).await.unwrap().remove(0);
+    files::share(&alice, &store, &shared["Geteilt"], &[(principal.id, files::Level::Full)]).await.unwrap();
+
+    // The store is there for the one shared with from their next session on.
+    let bob = match bob.session.accounts.contains_key(&store) {
+        true => bob,
+        false => login("KERNOID_TEST_VAULT_ADDRESS", "KERNOID_TEST_VAULT_PASSWORD").await.unwrap(),
+    };
+    let mut two = Folder::open(&b, &store, &work.join("b.db")).unwrap();
+    two.sync(&bob).await.unwrap();
+    assert_eq!(read(&b.join("Geteilt/wichtig.txt")), "wichtig");
+    std::fs::remove_file(b.join("Geteilt/wichtig.txt")).unwrap();
+    // Either into the owner's trash, or not at all – and then it is said, in every round.
+    for _ in 0..2 {
+        let report = two.sync(&bob).await.unwrap();
+        assert_eq!(report.deleted_there, 0, "{report:?}");
+        assert_eq!(report.failed.len(), 1, "{report:?}");
+        assert_eq!(report.failed[0].0, "Geteilt/wichtig.txt");
+    }
+    assert_eq!(ids(&alice, &store).await["wichtig.txt"], shared["wichtig.txt"]);
+    nothing(one.sync(&alice).await.unwrap());
+    empty(&mut one, &a, &alice).await;
     std::fs::remove_dir_all(&work).unwrap();
 }
 
@@ -136,8 +304,7 @@ async fn moves_stay_moves() {
     nothing(one.sync(&client).await.unwrap());
     nothing(two.sync(&client).await.unwrap());
 
-    std::fs::remove_dir_all(a.join("Move test")).unwrap();
-    one.sync(&client).await.unwrap();
+    empty(&mut one, &a, &client).await;
     std::fs::remove_dir_all(&work).unwrap();
 }
 
@@ -193,8 +360,7 @@ async fn large_files_go_in_pieces_and_transfers_go_on() {
     assert!(std::fs::read(b.join("Pieces/large.bin")).unwrap() == content, "the whole file, in order");
     assert!(!b.join("Pieces/large.bin.kernoid-part").exists());
 
-    std::fs::remove_dir_all(a.join("Pieces")).unwrap();
-    one.sync(&client).await.unwrap();
+    empty(&mut one, &a, &client).await;
     std::fs::remove_dir_all(&work).unwrap();
 }
 

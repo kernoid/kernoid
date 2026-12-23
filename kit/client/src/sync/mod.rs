@@ -20,11 +20,18 @@
 //! ends the round before anything is done ([`Error::Refused`], [`home`]) until the person says what it means
 //! ([`Folder::confirm`]). A folder that cannot be read whole ends it too.
 //!
+//! The scan is as old as the round: what changed since is neither replaced nor deleted but left for the next round,
+//! nothing is written through a link, and of a deleted directory only what the scan saw goes. What is deleted here goes
+//! into the store's trash; where that is not at hand – in files shared by others – it stays in the store and is
+//! reported ([`Report::failed`]). A file that is on both sides without being known is fetched and compared: a copy is
+//! kept only of what differs.
+//!
 //! OPEN: content hashes to tell a change that keeps size and time; vault contents in pieces (a file there is encrypted
 //! in memory, as in the web app); file ids on Windows (moves there are a deletion and a creation).
 
 #[cfg(feature = "peer")]
 pub mod device;
+mod disk;
 pub mod home;
 #[cfg(feature = "peer")]
 pub mod keys;
@@ -36,10 +43,11 @@ pub mod space;
 pub mod state;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt,
+    io::ErrorKind,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use crate::{
@@ -62,6 +70,8 @@ const PARTIAL: &str = ".kernoid-part";
 pub const PIECE: u64 = 8 << 20;
 /// Pieces older than this are sent again: the server keeps uploads for a day.
 const PIECES_KEPT: i64 = 20 * 3600;
+/// How often a round writes down what is in step already, should it be interrupted.
+const SAVE_EVERY: Duration = Duration::from_secs(5);
 
 /// Which names the folder's file system can hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,8 +189,26 @@ pub struct Folder {
     root: PathBuf,
     store: String,
     state: State,
-    names: Names,
+    /// Given by the app; else the system's.
+    names: Option<Names>,
     confirmed: Option<Confirm>,
+}
+
+/// What one round knows and did besides what is in step.
+#[derive(Default)]
+struct Round {
+    /// The folder as scanned, moved along with what the round moves here.
+    local: BTreeMap<RelPath, Local>,
+    /// Files here the store has another of, under the same path: kept as copies if they differ from it.
+    rivals: BTreeSet<RelPath>,
+    /// The copies made.
+    copies: Vec<RelPath>,
+    /// Paths found to be called on disk as they should ([`disk::spelled`]).
+    spelled: BTreeSet<RelPath>,
+    /// The store's trash, once asked for.
+    trash: Option<Option<String>>,
+    /// Paths changed on the server by this round: their node is read again at the end.
+    touched: Vec<RelPath>,
 }
 
 impl Folder {
@@ -197,7 +225,7 @@ impl Folder {
             None => state.set_meta("store", store)?,
         }
         home::set_up(&root, &state)?;
-        Ok(Folder { root, store: store.to_owned(), state, names: Names::default(), confirmed: None })
+        Ok(Folder { root, store: store.to_owned(), state, names: None, confirmed: None })
     }
 
     /// The person's answer to [`Error::Refused`], for the next round alone.
@@ -207,7 +235,20 @@ impl Folder {
 
     /// Other rules for names than the system's (a file system of another kind).
     pub fn set_names(&mut self, names: Names) {
-        self.names = names;
+        self.names = Some(names);
+    }
+
+    /// The rules for names in this round: the app's or the system's – and whether capitals tell names apart as it is
+    /// found on this disk. Taken for apart where they are not, one file would be written over another.
+    fn names(&self) -> Names {
+        let found = disk::ignores_case(&self.root);
+        match self.names {
+            Some(names) => Names { ignore_case: names.ignore_case || found == Some(true), ..names },
+            None => {
+                let names = Names::of_this_system();
+                Names { ignore_case: found.unwrap_or(names.ignore_case), ..names }
+            }
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -237,6 +278,9 @@ impl Folder {
             self.look()?;
         }
         let mut report = Report::default();
+        let names = self.names();
+        // Of names that are one here, the one in step already stays.
+        let known: BTreeSet<String> = self.state.base()?.into_values().map(|entry| entry.remote.id).collect();
         let mut nodes = self.read_store(client, e2e.as_deref_mut()).await?;
         // Vaults on spaces: their names from the space, what is in them below them; locked where not at hand.
         let mut spaces: BTreeMap<String, String> = BTreeMap::new();
@@ -254,7 +298,7 @@ impl Folder {
                 None => node.locked = true,
             }
         }
-        let mut remote = tree_with(&nodes, self.names, &mut report.skipped);
+        let mut remote = tree_knowing(&nodes, names, &known, &mut report.skipped);
         if let Some(vaults) = vaults {
             let roots: Vec<(RelPath, Node)> = remote
                 .iter()
@@ -262,7 +306,7 @@ impl Folder {
                 .map(|(path, (node, _))| (path.clone(), node.clone()))
                 .collect();
             for (path, root) in roots {
-                space_tree(vaults, &root, &path, self.names, &mut remote, &mut report.skipped).await?;
+                space_tree(vaults, &root, &path, names, &known, &mut remote, &mut report.skipped).await?;
             }
         }
         let (mut local, mut base) = self.look()?;
@@ -271,10 +315,10 @@ impl Folder {
         let frozen = frozen(&nodes, &base, &mut report.locked);
         let kept: BTreeMap<RelPath, Base> = base.extract_if(.., |path, _| inside(path, &frozen)).collect();
         local.retain(|path, _| !inside(path, &frozen));
-        let actions = plan::plan(&base, &paths(&remote), &local);
-        let mut trash = None;
-        // Paths changed on the server by this round: their node is read again at the end.
-        let mut touched: Vec<RelPath> = Vec::new();
+        let fold = |path: &str| names.fold(path);
+        let actions = plan::plan_folded(&base, &paths(&remote), &local, Some(&fold));
+        let mut round = Round { local, ..Round::default() };
+        let mut saved = Instant::now();
         let mut downloading = Vec::new();
         for action in actions {
             let path = action_path(&action).to_owned();
@@ -296,36 +340,56 @@ impl Folder {
             .and_then(|vault| spaces.get(&vault).map(|space| (vault, space.clone())));
             let result = match (in_space, vaults) {
                 (Some((vault, space)), Some(vaults)) => {
-                    self.run_in_space(client, vaults, &vault, &space, &action, &remote, &mut base).await
+                    self.run_in_space(client, vaults, &vault, &space, &action, &remote, &mut base, &mut round).await
                 }
-                _ => self.run(client, e2e.as_deref_mut(), &action, &remote, &mut base, &mut trash, &mut touched).await,
+                _ => self.run(client, e2e.as_deref_mut(), &action, names, &remote, &mut base, &mut round).await,
             };
             match result {
+                // Told by the copies made.
+                Ok(()) if matches!(action, Action::KeepLocalCopy(_)) => {}
                 Ok(()) => count(&mut report, &action),
                 Err(error) => report.failed.push((path, error.to_string())),
             }
+            if saved.elapsed() > SAVE_EVERY {
+                self.save(&base, &kept)?;
+                saved = Instant::now();
+            }
         }
+        report.conflicts = std::mem::take(&mut round.copies);
         // Partial downloads nothing wants any more.
         for path in self.state.downloads()? {
             if !downloading.contains(&path) {
-                let _ = std::fs::remove_file(partial_of(&self.local(&path)));
+                let _ = std::fs::remove_file(disk::partial_of(&self.local(&path)));
                 self.state.set_download(&path, None)?;
             }
         }
-        // Read the store again: what this round made there gets the server's ids and blobs. Changes by others in
-        // the meantime stay with their old base, so the next round sees them.
-        if !touched.is_empty() {
+        self.save(&base, &kept)?;
+        // Read the store again: what this round made there gets the server's word. Where others changed it in the
+        // meantime, what this round wrote stays the base, so the next round sees their change.
+        if !round.touched.is_empty() {
             nodes = self.read_store(client, e2e).await?;
-            let after = tree_with(&nodes, self.names, &mut Vec::new());
-            for path in touched {
-                if let (Some((node, _)), Some(entry)) = (after.get(&path), base.get_mut(&path)) {
-                    entry.remote = remote_of(node);
+            let known = base.values().map(|entry| entry.remote.id.clone()).collect();
+            let after = tree_knowing(&nodes, names, &known, &mut Vec::new());
+            for path in round.touched {
+                if let (Some((_, now)), Some(entry)) = (after.get(&path), base.get_mut(&path))
+                    && as_written(now, &entry.remote)
+                {
+                    entry.remote = now.clone();
                 }
             }
+            self.save(&base, &kept)?;
         }
-        base.extend(kept);
-        self.state.set_base(&base)?;
         Ok(report)
+    }
+
+    /// Writes down what is in step: what this round knows, and what it left alone.
+    fn save(&mut self, base: &BTreeMap<RelPath, Base>, kept: &BTreeMap<RelPath, Base>) -> Result<()> {
+        if kept.is_empty() {
+            return self.state.set_base(base);
+        }
+        let mut whole = base.clone();
+        whole.extend(kept.iter().map(|(path, entry)| (path.clone(), entry.clone())));
+        self.state.set_base(&whole)
     }
 
     /// The folder as it is and what was agreed on – or [`Error::Refused`].
@@ -381,42 +445,57 @@ impl Folder {
         client: &Client,
         e2e: Option<&mut E2e>,
         action: &Action,
+        names: Names,
         remote: &BTreeMap<RelPath, (Node, Remote)>,
         base: &mut BTreeMap<RelPath, Base>,
-        trash: &mut Option<Option<String>>,
-        touched: &mut Vec<RelPath>,
+        round: &mut Round,
     ) -> Result<()> {
         match action {
             Action::KeepLocalCopy(path) => {
-                let from = self.local(path);
+                let two_files = round.local.get(path).is_some_and(|here| !here.directory)
+                    && remote.get(path).is_some_and(|(node, _)| !node.directory);
+                if two_files {
+                    // Once the store's is here and turns out to be another ([`Folder::place`]).
+                    round.rivals.insert(path.clone());
+                    return Ok(());
+                }
+                let from = disk::inside(&self.root, path)?;
                 tokio::fs::rename(&from, conflict_copy(&from)).await?;
-                base.remove(path);
+                round.copies.push(path.clone());
+                forget(&mut round.local, path);
+                forget(base, path);
             }
             Action::DeleteLocal(path) => {
-                let at = self.local(path);
-                match tokio::fs::symlink_metadata(&at).await {
-                    Ok(meta) if meta.is_dir() => tokio::fs::remove_dir_all(&at).await?,
-                    Ok(_) => tokio::fs::remove_file(&at).await?,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error.into()),
+                // Downloads begun in it are the sync's own.
+                for begun in self.state.downloads()?.iter().filter(|begun| inside(begun, std::slice::from_ref(path))) {
+                    let _ = std::fs::remove_file(disk::partial_of(&self.local(begun)));
                 }
+                let mut gone = Vec::new();
+                let result = disk::remove(&self.root, &round.local, path, |path| gone.push(path.clone()));
+                for path in gone {
+                    base.remove(&path);
+                    round.local.remove(&path);
+                }
+                result?;
                 forget(base, path);
             }
             Action::MakeLocalDirectory(path) => {
-                let at = self.local(path);
+                let at = self.place_for(round, path)?;
                 tokio::fs::create_dir_all(&at).await?;
                 let (_, node) = remote.get(path).ok_or_else(|| gone(path))?;
                 base.insert(path.clone(), Base { remote: node.clone(), local: stat(&at)? });
             }
             Action::Download { path, id, blob } => {
                 let (node, known) = remote.get(path).filter(|(n, _)| &n.id == id).ok_or_else(|| gone(path))?;
-                let at = self.local(path);
+                let at = self.place_for(round, path)?;
                 match (&node.vault, e2e) {
                     (Some(vault), Some(e2e)) => self.download_sealed(client, e2e, vault, blob, &at).await?,
                     (Some(_), None) => return Err(locked()),
                     (None, _) => self.download(client, path, blob, &at).await?,
                 }
-                base.insert(path.clone(), Base { remote: known.clone(), local: stat(&at)? });
+                let placed = place(round, path, &at);
+                self.state.set_download(path, None)?;
+                base.insert(path.clone(), Base { remote: known.clone(), local: placed? });
             }
             Action::MakeRemoteDirectory(path) => {
                 let (parent, name) = self.parent_and_name(path, remote, base)?;
@@ -436,10 +515,10 @@ impl Folder {
                 let local = stat(&self.local(path))?;
                 let remote = Remote { id, directory: true, blob: None, size: 0, vault };
                 base.insert(path.clone(), Base { remote, local });
-                touched.push(path.clone());
+                round.touched.push(path.clone());
             }
             Action::Upload { path, id } => {
-                let at = self.local(path);
+                let at = disk::inside(&self.root, path)?;
                 // The state of the file before it is read: a change while it travels shows in the next round.
                 let local = stat(&at)?;
                 let name = path.rsplit('/').next().unwrap_or(path).to_owned();
@@ -464,12 +543,12 @@ impl Folder {
                     (Some(_), None) => return Err(locked()),
                     (None, _) => self.upload(client, path, &at, &local, kind).await?,
                 };
-                let node_id = match id {
+                let (node_id, blob) = match id {
                     Some(id) => {
                         let update =
                             json!({ "update": { id.as_str(): { "blobId": upload.blob_id, "mediaType": kind } } });
-                        client.set(&[FILENODE], "FileNode", &self.store, update, json!({})).await?;
-                        id.clone()
+                        let result = client.set(&[FILENODE], "FileNode", &self.store, update, json!({})).await?;
+                        (id.clone(), blob_in(&result["updated"][id.as_str()]))
                     }
                     None => {
                         let (parent, _) = self.parent_and_name(path, remote, base)?;
@@ -484,34 +563,52 @@ impl Folder {
                         }
                         let create = json!({ "create": { "f": create } });
                         let result = client.set(&[FILENODE], "FileNode", &self.store, create, json!({})).await?;
-                        created_id(&result)?
+                        (created_id(&result)?, blob_in(&result["created"]["f"]))
                     }
                 };
-                let remote =
-                    Remote { id: node_id, directory: false, blob: Some(upload.blob_id), size: upload.size, vault };
+                // The file's blob as the server calls it from now on.
+                let blob = Some(blob.unwrap_or(upload.blob_id));
+                let remote = Remote { id: node_id, directory: false, blob, size: upload.size, vault };
                 base.insert(path.clone(), Base { remote, local });
-                touched.push(path.clone());
+                round.touched.push(path.clone());
             }
             Action::DeleteRemote { path, id } => {
-                if trash.is_none() {
-                    *trash = Some(files::trash(client, &self.store).await?.map(|node| node.id));
+                self.still_gone(round, path)?;
+                if round.trash.is_none() {
+                    round.trash = Some(files::trash(client, &self.store).await?.map(|node| node.id));
                 }
-                match trash.as_ref().and_then(Option::as_ref) {
+                match round.trash.as_ref().and_then(Option::as_ref) {
                     Some(trash) => files::move_to(client, &self.store, id, Some(trash)).await?,
-                    None => files::destroy(client, &self.store, id).await?,
+                    // Never for good: no one could bring it back.
+                    None => return Err(Error::State(NO_TRASH.into())),
                 }
                 forget(base, path);
             }
             Action::Adopt(path) => {
                 let (_, node) = remote.get(path).ok_or_else(|| gone(path))?;
-                base.insert(path.clone(), Base { remote: node.clone(), local: stat(&self.local(path))? });
+                // As scanned: a change since then shows in the next round.
+                let local = round.local.get(path).cloned().ok_or_else(|| gone(path))?;
+                base.insert(path.clone(), Base { remote: node.clone(), local });
             }
             Action::MoveLocal { from, to } => {
-                let target = self.local(to);
+                let source = disk::inside(&self.root, from)?;
+                self.place_for(round, plan::parent(to))?;
+                let target = disk::inside(&self.root, to)?;
+                if round.local.get(from).is_none_or(|seen| !seen.directory) {
+                    disk::unchanged(&source, round.local.get(from))?;
+                }
+                if std::fs::symlink_metadata(&target).is_ok() {
+                    // Its own old name in another spelling, or something in the way.
+                    let same = names.fold(from) == names.fold(to) && stat(&source)?.file == stat(&target)?.file;
+                    if !same {
+                        return Err(Error::State("changed meanwhile: there is something of its new name".into()));
+                    }
+                }
                 if let Some(parent) = target.parent() {
                     tokio::fs::create_dir_all(parent).await?;
                 }
-                tokio::fs::rename(self.local(from), &target).await?;
+                tokio::fs::rename(&source, &target).await?;
+                plan::rename(&mut round.local, from, to);
                 plan::rename(base, from, to);
             }
             Action::MoveRemote { from, to, id } => {
@@ -536,7 +633,7 @@ impl Folder {
                     }
                 }
                 plan::rename(base, from, to);
-                touched.push(to.clone());
+                round.touched.push(to.clone());
             }
         }
         Ok(())
@@ -553,6 +650,7 @@ impl Folder {
         action: &Action,
         remote: &BTreeMap<RelPath, (Node, Remote)>,
         base: &mut BTreeMap<RelPath, Base>,
+        round: &mut Round,
     ) -> Result<()> {
         let node = FileNode { id: vault.to_owned(), space: Some(space.to_owned()), ..FileNode::default() };
         // The stream of the directory a path lies in: none for the vault's top.
@@ -574,7 +672,7 @@ impl Folder {
                 base.insert(path.clone(), Base { remote, local: stat(&self.local(path))? });
             }
             Action::Upload { path, id } => {
-                let at = self.local(path);
+                let at = disk::inside(&self.root, path)?;
                 let local = stat(&at)?;
                 let data = tokio::fs::read(&at).await?;
                 let size = data.len() as u64;
@@ -601,17 +699,18 @@ impl Folder {
             }
             Action::Download { path, id, .. } => {
                 let (_, known) = remote.get(path).filter(|(n, _)| &n.id == id).ok_or_else(|| gone(path))?;
-                let at = self.local(path);
+                let at = self.place_for(round, path)?;
                 let data = vaults.read_file(&node, id).await?;
-                let partial = partial_of(&at);
+                let partial = disk::partial_of(&at);
                 let mut file = tokio::fs::File::create(&partial).await?;
                 file.write_all(&data).await?;
                 file.sync_all().await?;
                 drop(file);
-                tokio::fs::rename(&partial, &at).await?;
-                base.insert(path.clone(), Base { remote: known.clone(), local: stat(&at)? });
+                let local = place(round, path, &at)?;
+                base.insert(path.clone(), Base { remote: known.clone(), local });
             }
             Action::DeleteRemote { path, id } if id != vault => {
+                self.still_gone(round, path)?;
                 // Into the vault's own trash, from where an app can bring it back.
                 let parent = parent_of(path, base)?;
                 vaults.set_trashed(&node, parent.as_deref(), id, true).await?;
@@ -645,9 +744,29 @@ impl Folder {
         Ok(())
     }
 
-    /// Downloads a blob to a path through its partial file – going on with one that broke off for the same blob.
+    /// Where something of the store goes here: not through a link, and not onto something of nearly the same name.
+    fn place_for(&self, round: &mut Round, path: &str) -> Result<PathBuf> {
+        let same = |one: &str, other: &str| disk::compose(one) == disk::compose(other);
+        disk::spelled(&self.root, &round.local, &mut round.spelled, path, same)?;
+        if path.is_empty() { Ok(self.root.clone()) } else { disk::inside(&self.root, path) }
+    }
+
+    /// Fails if there is something again where a path was gone, or something the scan leaves out, a link: that is no
+    /// deletion. A directory in place of a file is.
+    fn still_gone(&self, round: &Round, path: &str) -> Result<()> {
+        let replaced = round.local.get(path).is_some_and(|here| here.directory);
+        match std::fs::symlink_metadata(self.local(path)) {
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(()),
+            Err(error) => Err(error.into()),
+            Ok(meta) if replaced && meta.is_dir() => Ok(()),
+            Ok(meta) if meta.is_symlink() => Err(Error::State("a link is in its place: it stays in the store".into())),
+            Ok(_) => Err(Error::State("changed meanwhile".into())),
+        }
+    }
+
+    /// Downloads a blob into the partial file of a path – going on with one that broke off for the same blob.
     async fn download(&self, client: &Client, path: &str, blob: &str, at: &Path) -> Result<()> {
-        let partial = partial_of(at);
+        let partial = disk::partial_of(at);
         let resume = self.state.download(path)?.as_deref() == Some(blob);
         let from = if resume { tokio::fs::metadata(&partial).await.map(|m| m.len()).unwrap_or(0) } else { 0 };
         let mut file = if from > 0 {
@@ -677,25 +796,20 @@ impl Folder {
             }
         }
         file.sync_all().await?;
-        drop(file);
-        tokio::fs::rename(&partial, at).await?;
-        self.state.set_download(path, None)?;
         Ok(())
     }
 
-    /// Downloads a file of a vault, decrypted here (in memory, as the SDK does).
+    /// Downloads a file of a vault into the partial file of a path, decrypted here (in memory, as the SDK does).
     async fn download_sealed(&self, client: &Client, e2e: &mut E2e, vault: &str, blob: &str, at: &Path) -> Result<()> {
         let mut sealed = Vec::new();
         client
             .download(&self.store, blob, "encrypted", "application/octet-stream", &mut sealed, &mut |_, _| {})
             .await?;
         let data = e2e.open_content(client, &self.store, vault, sealed).await?;
-        let partial = partial_of(at);
+        let partial = disk::partial_of(at);
         let mut file = tokio::fs::File::create(&partial).await?;
         file.write_all(&data).await?;
         file.sync_all().await?;
-        drop(file);
-        tokio::fs::rename(&partial, at).await?;
         Ok(())
     }
 
@@ -736,7 +850,7 @@ impl Folder {
     }
 
     fn local(&self, path: &str) -> PathBuf {
-        path.split('/').fold(self.root.clone(), |at, part| at.join(part))
+        disk::at(&self.root, path)
     }
 
     /// The id of a path's parent in the store – `None` at the top – and its name.
@@ -754,6 +868,45 @@ impl Folder {
             .ok_or_else(|| gone(parent))?;
         Ok((Some(id), name.to_owned()))
     }
+}
+
+/// Why a deletion is not carried over.
+const NO_TRASH: &str = "it stays in the store: the trash of these files is not at hand, and without it, it would be \
+                        deleted for good";
+
+/// Puts what was fetched into the partial file of `at` in its place – unless what is there changed since the scan. A file
+/// here the store has another of becomes a copy first, or stays if both are the same.
+fn place(round: &mut Round, path: &str, at: &Path) -> Result<Local> {
+    let partial = disk::partial_of(at);
+    let discard = |error: Error| {
+        let _ = std::fs::remove_file(&partial);
+        error
+    };
+    if round.rivals.remove(path) && std::fs::symlink_metadata(at).is_ok() {
+        let here = stat(at)?;
+        if !here.directory && disk::same_content(at, &partial)? {
+            std::fs::remove_file(&partial)?;
+            return Ok(here);
+        }
+        std::fs::rename(at, conflict_copy(at)).map_err(|error| discard(error.into()))?;
+        round.copies.push(path.to_owned());
+    } else {
+        disk::unchanged(at, round.local.get(path)).map_err(discard)?;
+    }
+    // Before it has its name: a change after that shows in the next round.
+    let local = stat(&partial)?;
+    std::fs::rename(&partial, at)?;
+    Ok(local)
+}
+
+/// Whether the server's node is as this round left it: no one changed it since.
+fn as_written(now: &Remote, written: &Remote) -> bool {
+    now.id == written.id && now.directory == written.directory && now.blob == written.blob
+}
+
+/// A file's blob as the answer to a change names it.
+fn blob_in(node: &Value) -> Option<String> {
+    node["blobId"].as_str().map(str::to_owned)
 }
 
 /// Brings this device into a vault on a space (with the account's key, where it is not in yet) and reads what is new;
@@ -783,6 +936,7 @@ async fn space_tree(
     root: &Node,
     root_path: &str,
     names: Names,
+    known: &BTreeSet<String>,
     tree: &mut BTreeMap<RelPath, (Node, Remote)>,
     skipped: &mut Vec<String>,
 ) -> Result<()> {
@@ -790,8 +944,10 @@ async fn space_tree(
     let mut pending: Vec<(Option<String>, String)> = vec![(None, root_path.to_owned())];
     while let Some((directory, at)) = pending.pop() {
         let mut seen: Vec<String> = Vec::new();
-        for entry in vaults.list(&file, directory.as_deref()).await? {
-            let key = if names.ignore_case { entry.name.to_lowercase() } else { entry.name.clone() };
+        let mut entries = vaults.list(&file, directory.as_deref()).await?;
+        entries.sort_by_key(|entry| !known.contains(&entry.id));
+        for entry in entries {
+            let key = names.fold(&entry.name);
             if entry.trashed || !names.usable(&entry.name) || seen.contains(&key) {
                 if !entry.trashed {
                     skipped.push(entry.name.clone());
@@ -829,10 +985,6 @@ fn gone(path: &str) -> Error {
 
 fn locked() -> Error {
     Error::Client(crate::Error::E2e("the vault's key is not at hand".into()))
-}
-
-fn partial_of(at: &Path) -> PathBuf {
-    PathBuf::from(format!("{}{PARTIAL}", at.display()))
 }
 
 /// The vault a path lies in, from what this round knows: what it made (`base`) or what the store has.
@@ -895,9 +1047,9 @@ fn count(report: &mut Report, action: &Action) {
 }
 
 /// Forgets a path and what lies below it.
-fn forget(base: &mut BTreeMap<RelPath, Base>, path: &str) {
+fn forget<T>(map: &mut BTreeMap<RelPath, T>, path: &str) {
     let prefix = format!("{path}/");
-    base.retain(|known, _| known != path && !known.starts_with(&prefix));
+    map.retain(|known, _| known != path && !known.starts_with(&prefix));
 }
 
 fn created_id(result: &Value) -> Result<String> {
@@ -950,18 +1102,29 @@ pub fn tree_with(
     names: Names,
     skipped: &mut Vec<String>,
 ) -> BTreeMap<RelPath, (Node, Remote)> {
-    // Where case does not tell names apart, the first of a parent's children by id keeps a name; the others are left
-    // out.
+    tree_knowing(nodes, names, &BTreeSet::new(), skipped)
+}
+
+/// [`tree_with`] for a folder that has some nodes already (`known`, by id): of names that are one in the folder, theirs
+/// comes first.
+fn tree_knowing(
+    nodes: &BTreeMap<String, Node>,
+    names: Names,
+    known: &BTreeSet<String>,
+    skipped: &mut Vec<String>,
+) -> BTreeMap<RelPath, (Node, Remote)> {
+    // Where the file system does not tell names apart, one of a parent's children keeps a name – one in the folder
+    // already, else the first by id; the others are left out.
     let mut taken: BTreeMap<(Option<&str>, String), &str> = BTreeMap::new();
-    if names.ignore_case {
-        for node in nodes.values() {
-            taken.entry((node.parent.as_deref(), node.name.to_lowercase())).or_insert(node.id.as_str());
+    for first in [true, false] {
+        for node in nodes.values().filter(|node| known.contains(&node.id) == first && node.role.is_none()) {
+            taken.entry((node.parent.as_deref(), names.fold(&node.name))).or_insert(node.id.as_str());
         }
     }
     let fits = |node: &Node| {
         names.usable(&node.name)
-            && (!names.ignore_case
-                || taken.get(&(node.parent.as_deref(), node.name.to_lowercase())) == Some(&node.id.as_str()))
+            && (node.role.is_some()
+                || taken.get(&(node.parent.as_deref(), names.fold(&node.name))) == Some(&node.id.as_str()))
     };
     let mut out = BTreeMap::new();
     for node in nodes.values() {
@@ -996,18 +1159,16 @@ fn paths(tree: &BTreeMap<RelPath, (Node, Remote)>) -> BTreeMap<RelPath, Remote> 
 }
 
 fn stat(path: &Path) -> Result<Local> {
-    let meta = std::fs::symlink_metadata(path)?;
+    Ok(local_of(&std::fs::symlink_metadata(path)?))
+}
+
+fn local_of(meta: &std::fs::Metadata) -> Local {
     let modified = meta
         .modified()
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |since| since.as_nanos() as i128);
-    Ok(Local {
-        directory: meta.is_dir(),
-        size: if meta.is_dir() { 0 } else { meta.len() },
-        modified,
-        file: file_id(&meta),
-    })
+    Local { directory: meta.is_dir(), size: if meta.is_dir() { 0 } else { meta.len() }, modified, file: file_id(meta) }
 }
 
 /// The file's id on its file system: the inode on Unix; none elsewhere yet (**OPEN**: Windows' file index).
@@ -1021,23 +1182,45 @@ fn file_id(_: &std::fs::Metadata) -> u64 {
     0
 }
 
-/// The files and directories of a folder by path; links, unfinished downloads and other kinds are left out.
+/// The files and directories of a folder by path; links, unfinished downloads and other kinds are left out, and what
+/// goes while it is looked at. A directory that cannot be read is an error: what is in it is not gone.
 pub fn scan(root: &Path) -> Result<BTreeMap<RelPath, Local>> {
+    // `None` for what is not there any more.
+    fn there<T>(result: std::io::Result<T>) -> Result<Option<T>> {
+        match result {
+            Ok(found) => Ok(Some(found)),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
     let mut out = BTreeMap::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, prefix)) = stack.pop() {
-        for entry in std::fs::read_dir(&dir)? {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            // Deleted since it was listed – not the folder itself.
+            Err(error) if error.kind() == ErrorKind::NotFound && !prefix.is_empty() => {
+                if there(std::fs::symlink_metadata(&dir))?.is_some() || !root.is_dir() {
+                    return Err(error.into());
+                }
+                forget(&mut out, &prefix);
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
             let entry = entry?;
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
             if name.is_empty() || name.ends_with(PARTIAL) || name.eq_ignore_ascii_case(home::MARK) {
                 continue;
             }
-            let kind = entry.file_type()?;
+            let Some(kind) = there(entry.file_type())? else { continue };
             if !kind.is_dir() && !kind.is_file() {
                 continue;
             }
+            let Some(meta) = there(std::fs::symlink_metadata(entry.path()))? else { continue };
             let path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
-            out.insert(path.clone(), stat(&entry.path())?);
+            out.insert(path.clone(), local_of(&meta));
             if kind.is_dir() {
                 stack.push((entry.path(), path));
             }
@@ -1048,21 +1231,7 @@ pub fn scan(root: &Path) -> Result<BTreeMap<RelPath, Local>> {
 
 /// `report (conflict 2026-10-30 1412).txt` beside `report.txt` – a name not taken yet.
 pub fn conflict_copy(path: &Path) -> PathBuf {
-    conflict_copy_unless(path, |_| false)
-}
-
-/// [`conflict_copy`] with a name that is not `taken` elsewhere either.
-fn conflict_copy_unless(path: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let extension = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    let when = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H%M");
-    let mut candidate = path.with_file_name(format!("{stem} (conflict {when}){extension}"));
-    let mut n = 2;
-    while candidate.exists() || taken(&candidate) {
-        candidate = path.with_file_name(format!("{stem} (conflict {when} {n}){extension}"));
-        n += 1;
-    }
-    candidate
+    disk::conflict_copy(path, |_| false)
 }
 
 #[cfg(test)]
@@ -1086,6 +1255,126 @@ mod tests {
                 space: None,
             },
         )
+    }
+
+    /// A folder with files, as scanned.
+    fn folder(files: &[(&str, &str)]) -> (PathBuf, Round) {
+        let root = std::env::temp_dir().join(format!("kernoid-round-{}", kernoid_crypt::secret::token_of(8).unwrap()));
+        std::fs::create_dir_all(&root).unwrap();
+        for (path, text) in files {
+            let at = root.join(path);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap();
+        }
+        let local = scan(&root).unwrap();
+        (root, Round { local, ..Round::default() })
+    }
+
+    fn text(path: &Path) -> String {
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn what_changed_during_the_round_is_not_replaced() {
+        let (root, mut round) = folder(&[("a.txt", "old"), ("b.txt", "old")]);
+        let (a, b, new) = (root.join("a.txt"), root.join("b.txt"), root.join("new.txt"));
+        for at in [&a, &b, &new] {
+            std::fs::write(disk::partial_of(at), "from the store").unwrap();
+        }
+        std::fs::write(&a, "saved while it was fetched").unwrap();
+        std::fs::write(&new, "made while it was fetched").unwrap();
+        assert!(place(&mut round, "a.txt", &a).is_err() && place(&mut round, "new.txt", &new).is_err());
+        place(&mut round, "b.txt", &b).unwrap();
+        assert_eq!(text(&a), "saved while it was fetched");
+        assert_eq!(text(&new), "made while it was fetched");
+        assert_eq!(text(&b), "from the store");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 3, "nothing half fetched stays");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_rival_becomes_a_copy_only_if_it_differs() {
+        let (root, mut round) = folder(&[("same", "text"), ("other", "here")]);
+        round.rivals = ["same".to_owned(), "other".to_owned()].into();
+        for name in ["same", "other"] {
+            std::fs::write(disk::partial_of(&root.join(name)), "text").unwrap();
+        }
+        let before = round.local["same"].clone();
+        assert_eq!(place(&mut round, "same", &root.join("same")).unwrap(), before, "left as it was");
+        place(&mut round, "other", &root.join("other")).unwrap();
+        assert_eq!(round.copies, ["other"]);
+        assert_eq!(text(&root.join("other")), "text");
+        let names: Vec<String> = scan(&root).unwrap().into_keys().collect();
+        assert_eq!(names.len(), 3, "{names:?}");
+        let copy = names.iter().find(|name| name.contains("(conflict ")).unwrap();
+        assert_eq!(text(&root.join(copy)), "here");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_what_the_scan_saw_is_deleted() {
+        let (root, round) = folder(&[("D/known.txt", "x"), ("D/in/deep.txt", "x"), ("D/changed.txt", "x")]);
+        std::fs::write(root.join("D/new.txt"), "made since").unwrap();
+        std::fs::write(root.join("D/changed.txt"), "changed since").unwrap();
+        let mut gone = Vec::new();
+        assert!(disk::remove(&root, &round.local, "D", |path| gone.push(path.clone())).is_err(), "changed meanwhile");
+        std::fs::write(root.join("D/changed.txt"), "x").unwrap();
+        let round = Round { local: scan(&root).unwrap(), ..Round::default() };
+        std::fs::write(root.join("D/late.txt"), "made since").unwrap();
+        disk::remove(&root, &round.local, "D", |_| {}).unwrap();
+        assert_eq!(scan(&root).unwrap().into_keys().collect::<Vec<_>>(), ["D", "D/late.txt"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_deletion_is_one_only_while_nothing_is_there() {
+        let (root, round) = folder(&[("D/x", "x")]);
+        let folder = Folder::open(&root, "x", &root.with_extension("db")).unwrap();
+        assert!(folder.still_gone(&round, "gone.txt").is_ok() && folder.still_gone(&round, "gone/too.txt").is_ok());
+        assert!(folder.still_gone(&round, "D").is_ok(), "a file replaced by a directory");
+        std::fs::write(root.join("again.txt"), "saved anew").unwrap();
+        assert!(folder.still_gone(&round, "again.txt").is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_file(root.with_extension("db")).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nothing_goes_through_a_link() {
+        let (root, mut round) = folder(&[("a", "x")]);
+        let (outside, _) = folder(&[("precious.txt", "x")]);
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        let folder = Folder::open(&root, "x", &root.with_extension("db")).unwrap();
+        for path in ["link", "link/new.txt", "link/precious.txt"] {
+            assert!(folder.place_for(&mut round, path).is_err(), "{path}");
+        }
+        assert!(folder.still_gone(&round, "link").is_err(), "a link in its place is no deletion");
+        assert!(disk::inside(&root, "link/precious.txt").is_err());
+        assert!(folder.place_for(&mut round, "b/c.txt").is_ok());
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_dir_all(&outside).unwrap();
+        std::fs::remove_file(root.with_extension("db")).unwrap();
+    }
+
+    #[test]
+    fn of_names_that_are_one_here_the_one_in_the_folder_stays() {
+        let nodes: BTreeMap<String, Node> =
+            [node("1", None, "a.txt", false), node("2", None, "A.txt", false)].into_iter().collect();
+        let names = Names { windows: false, ignore_case: true };
+        let mut skipped = Vec::new();
+        let tree = tree_knowing(&nodes, names, &["2".to_owned()].into(), &mut skipped);
+        assert_eq!(
+            (tree.keys().map(String::as_str).collect::<Vec<_>>(), skipped),
+            (vec!["A.txt"], vec!["a.txt".to_owned()])
+        );
+    }
+
+    #[test]
+    fn what_others_changed_meanwhile_is_not_taken_for_this_rounds() {
+        let written = Remote { id: "1".into(), directory: false, blob: Some("mine".into()), size: 1, vault: None };
+        assert!(as_written(&Remote { size: 2, ..written.clone() }, &written));
+        assert!(!as_written(&Remote { blob: Some("theirs".into()), ..written.clone() }, &written));
+        assert!(!as_written(&Remote { id: "2".into(), ..written.clone() }, &written));
     }
 
     #[test]

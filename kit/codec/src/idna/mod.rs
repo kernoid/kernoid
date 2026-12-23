@@ -17,6 +17,8 @@ mod nfc;
 pub mod punycode;
 mod tables;
 
+pub use nfc::nfc;
+
 /// UTS #46's status of a code point (section 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Status {

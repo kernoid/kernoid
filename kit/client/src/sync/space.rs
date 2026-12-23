@@ -32,7 +32,7 @@ use kernoid_spaces::vault::{Event, stream_id};
 
 use super::plan::{self, Action, Base, Local, RelPath, Remote};
 use super::state::State;
-use super::{Error, Names, Report, Result, action_path, count, forget, partial_of, scan, stat};
+use super::{Error, Names, Report, Result, action_path, count, disk, forget, scan, stat};
 
 impl From<kernoid_spaces::SyncError> for Error {
     fn from(error: kernoid_spaces::SyncError) -> Self {
@@ -234,24 +234,12 @@ impl SpaceFolder {
     }
 
     fn local(&self, path: &str) -> PathBuf {
-        path.split('/').fold(self.root.clone(), |at, part| at.join(part))
+        disk::at(&self.root, path)
     }
 
     /// The path in the folder for writing: no directory on the way may be a link that leads elsewhere.
     fn inside(&self, path: &str) -> Result<PathBuf> {
-        let mut at = self.root.clone();
-        let mut parts = path.split('/').peekable();
-        while let Some(part) = parts.next() {
-            at.push(part);
-            let link = std::fs::symlink_metadata(&at).is_ok_and(|meta| meta.is_symlink());
-            if link {
-                return Err(Error::State(format!("{} is a link: nothing is written there", at.display())));
-            }
-            if parts.peek().is_none() {
-                break;
-            }
-        }
-        Ok(at)
+        disk::inside(&self.root, path)
     }
 }
 
@@ -362,25 +350,7 @@ impl Round<'_> {
     /// (letters composed or not, capitals) find it all the same: two directories would become one here, and what is not
     /// seen under its own name would be taken as deleted.
     fn spelled(&mut self, path: &str) -> Result<()> {
-        let mut at = String::new();
-        for name in path.split('/').filter(|name| !name.is_empty()) {
-            let parent = self.folder.local(&at);
-            at = if at.is_empty() { name.to_owned() } else { format!("{at}/{name}") };
-            if self.local.contains_key(&at) || self.spelled.contains(&at) {
-                continue;
-            }
-            if std::fs::symlink_metadata(self.folder.local(&at)).is_err() {
-                return Ok(());
-            }
-            let same = std::fs::read_dir(parent)?.any(|entry| entry.is_ok_and(|entry| entry.file_name() == name));
-            if !same {
-                return Err(Error::State(
-                    "there is something of nearly the same name, which this disk takes for it".into(),
-                ));
-            }
-            self.spelled.insert(at.clone());
-        }
-        Ok(())
+        disk::spelled(&self.folder.root, &self.local, &mut self.spelled, path, |a, b| a == b)
     }
 
     /// The directory a path lies in, and its name there. A directory that is only here yet is made first.
@@ -433,7 +403,7 @@ impl Round<'_> {
             let path = if parent.is_empty() { name.into_owned() } else { format!("{parent}/{name}") };
             self.view.remote.contains_key(&path)
         };
-        std::fs::rename(&from, super::conflict_copy_unless(&from, coming))?;
+        std::fs::rename(&from, disk::conflict_copy(&from, coming))?;
         forget(self.base, path);
         Ok(())
     }
@@ -479,7 +449,7 @@ impl Round<'_> {
         if let Some(parent) = at.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let partial = partial_of(&at);
+        let partial = disk::partial_of(&at);
         let mut out = File::create(&partial)?;
         let (mut hasher, mut size) = (Hasher::default(), 0u64);
         for part in &latest.parts {
@@ -511,36 +481,13 @@ impl Round<'_> {
 
     /// Fails if what is at a path is not what was there when the round began.
     fn unchanged(&self, path: &str, at: &Path) -> Result<()> {
-        let now = match std::fs::symlink_metadata(at) {
-            Ok(_) => Some(stat(at)?),
-            Err(_) => None,
-        };
-        // Moved away as a copy by this round, or there as it was.
-        if now.is_none() || now.as_ref() == self.local.get(path) {
-            return Ok(());
-        }
-        Err(Error::State("changed meanwhile".into()))
+        disk::unchanged(at, self.local.get(path))
     }
 
     /// Deletes here what the space has no longer – only what was there when the round began: anything else in a
     /// directory keeps it.
     fn delete_here(&mut self, path: &str) -> Result<Done> {
-        let prefix = format!("{path}/");
-        let mut below: Vec<&RelPath> =
-            self.local.keys().filter(|known| *known == path || known.starts_with(&prefix)).collect();
-        below.reverse();
-        for known in below {
-            let at = self.folder.inside(known)?;
-            if self.local[known].directory {
-                let _ = std::fs::remove_dir(&at);
-                continue;
-            }
-            self.unchanged(known, &at)?;
-            match std::fs::remove_file(&at) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-                _ => {}
-            }
-        }
+        disk::remove(&self.folder.root, &self.local, path, |_| {})?;
         forget(self.base, path);
         Ok(Done::Yes)
     }
