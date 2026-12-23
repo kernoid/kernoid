@@ -298,3 +298,28 @@ async fn an_administrator_has_a_link_sent_which_asking_does_not_end(pool: PgPool
         Err(IdentityError::Refused(_))
     ));
 }
+
+/// A request that took so long that another took over its key does not replace the other's answer, or its key.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_late_answer_does_not_replace_the_one_given(pool: PgPool) {
+    use kernoid_accounts::idempotency::{Begun, KeptAnswer, RequestKey};
+    let identity = identity(pool.clone());
+    let (instance, _) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let key = RequestKey { instance, scope: "someone", key: "k1" };
+    let answer = |body: &str| KeptAnswer { status: 201, etag: None, body: body.into() };
+    let begin = async || match identity.begin_request(key, b"asked").await.unwrap() {
+        Begun::New(turn) => turn,
+        other => panic!("{other:?}"),
+    };
+    let slow = begin().await;
+    let abandon = "UPDATE idempotent_requests SET created_at = now() - interval '2 minutes'";
+    #[allow(clippy::disallowed_methods, reason = "a fixed statement of the test")]
+    sqlx::query(abandon).execute(&pool).await.unwrap();
+    let fast = begin().await;
+    // The first fails late: the key still belongs to the second.
+    identity.drop_request(key, slow).await.unwrap();
+    identity.finish_request(key, slow, &answer("late")).await.unwrap();
+    identity.finish_request(key, fast, &answer("given")).await.unwrap();
+    identity.finish_request(key, slow, &answer("later still")).await.unwrap();
+    assert_eq!(identity.begin_request(key, b"asked").await.unwrap(), Begun::Repeated(answer("given")));
+}
