@@ -291,6 +291,20 @@ impl Email {
         Some(kernoid_crypt::openpgp::compose::part(&inner.0, index).map_err(Error::from))
     }
 
+    /// The attachments that lie on the server, to send them along again – not those of an encrypted email, which are
+    /// [`decrypted_attachments`](Self::decrypted_attachments).
+    pub fn stored_attachments(&self) -> Vec<Attachment> {
+        let stored = self.attachments.iter().filter_map(|part| {
+            Some(Attachment {
+                blob_id: part.blob_id.clone()?,
+                kind: part.kind.clone(),
+                name: part.name.clone().unwrap_or_else(|| "attachment".into()),
+                size: part.size,
+            })
+        });
+        stored.collect()
+    }
+
     /// The attachments decrypted here, in memory – to forward them: they are on the server only inside the encrypted
     /// message, so a forward cannot name them by blob as it does with others.
     pub fn decrypted_attachments(&self) -> Result<Vec<InlineFile>> {
@@ -730,6 +744,43 @@ pub async fn save_draft(client: &Client, account: &str, draft: &Draft, boxes: &[
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| Error::Protocol("the draft has no id".into()))
+}
+
+/// A draft as the message it is, to go on writing it: `email` as read with [`email`] or – an encrypted one – opened with
+/// [`E2e::open`](crate::e2e::E2e::open), whose attachments are
+/// [`Email::decrypted_attachments`]. Its text is plain, also where it was formatted. Nothing in JMAP changes an email
+/// (RFC 8621, 4.6): what is written then is stored anew, and this one destroyed.
+pub async fn draft(client: &Client, account: &str, email: &Email) -> Result<Draft> {
+    if email.sealed.is_some_and(|sealed| sealed.locked) {
+        return Err(Error::E2e("this draft is encrypted, and cannot be read here".into()));
+    }
+    #[derive(Default, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct More {
+        #[serde(default)]
+        bcc: Option<Vec<EmailAddress>>,
+        #[serde(default)]
+        in_reply_to: Option<Vec<String>>,
+    }
+    let references = email.references.clone().unwrap_or_default();
+    let more = if email.sealed.is_some() {
+        // An encrypted draft has no Bcc; what it answers is the last of what it refers to (RFC 5322, 3.6.4).
+        More { bcc: None, in_reply_to: references.last().map(|last| vec![last.clone()]) }
+    } else {
+        let get = json!({ "accountId": account, "ids": [email.summary.id], "properties": ["bcc", "inReplyTo"] });
+        parse::<More>(client.call(&[MAIL], "Email/get", get).await?)?.pop().unwrap_or_default()
+    };
+    Ok(Draft {
+        from: email.summary.from.clone().and_then(|from| from.into_iter().next()),
+        to: email.summary.to.clone().unwrap_or_default(),
+        cc: email.cc.clone().unwrap_or_default(),
+        bcc: more.bcc.unwrap_or_default(),
+        subject: email.summary.subject.clone().unwrap_or_default(),
+        body: email.text(76),
+        in_reply_to: more.in_reply_to.unwrap_or_default(),
+        references,
+        attachments: email.stored_attachments(),
+    })
 }
 
 /// Stores the message in Drafts and submits it as `identity`; once sent it moves to Sent and is no draft any more

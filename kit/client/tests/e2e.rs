@@ -144,7 +144,8 @@ fn method(name: &str, arguments: &Value, stored: &Stored) -> Value {
               "receivedAt": "2026-10-01T09:00:00Z", "kernoid:encrypted": true,
               "kernoid:encryptedSummary": stored.summary_retired },
             { "id": "e3", "threadId": "t3", "mailboxIds": { "m1": true }, "keywords": {}, "subject": "Plain",
-              "receivedAt": "2026-09-01T09:00:00Z", "kernoid:encrypted": false, "kernoid:encryptedSummary": null },
+              "receivedAt": "2026-09-01T09:00:00Z", "bcc": [{ "email": "dave@x.example" }], "inReplyTo": ["m0@x.example"],
+              "kernoid:encrypted": false, "kernoid:encryptedSummary": null },
         ] }),
         "Email/import" => json!({ "accountId": account, "created": { "draft": { "id": "e9" } } }),
         "EmailSubmission/set" => json!({ "accountId": account, "created": { "send": { "id": "s1" } } }),
@@ -423,6 +424,29 @@ async fn forwarding_the_attachments_of_an_encrypted_email() {
     assert_eq!(parsed.attachments.len(), 1);
     assert_eq!(parsed.attachments[0].name.as_deref(), Some("plan.txt"));
     assert_eq!(compose::part(&opened.data, parsed.attachments[0].index).unwrap(), b"step one");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_to_go_on_with() {
+    let server = server();
+    let client = connect(&server).await;
+    let mut e2e = E2e::load(&client).await.unwrap();
+    let email = mail::email(&client, "A", "e1").await.unwrap().unwrap();
+    let locked = e2e.open(&client, "A", email.clone()).await.unwrap();
+    assert!(mail::draft(&client, "A", &locked).await.is_err());
+    e2e.unlock(&keys().code).unwrap();
+    let open = e2e.open(&client, "A", email).await.unwrap();
+    let draft = mail::draft(&client, "A", &open).await.unwrap();
+    assert_eq!((draft.subject.as_str(), draft.body.as_str()), ("The secret plan", "Meet at noon."));
+    assert_eq!(draft.to[0].email, "alice@firma.example");
+    // What it has attached is in memory, not on the server.
+    assert!(draft.attachments.is_empty());
+    assert_eq!(open.decrypted_attachments().unwrap().len(), 1);
+    // Of another one the server is asked for what reading it does not tell.
+    let plain = mail::email(&client, "A", "e3").await.unwrap().unwrap();
+    let draft = mail::draft(&client, "A", &plain).await.unwrap();
+    assert_eq!((draft.subject.as_str(), draft.bcc[0].email.as_str()), ("Plain", "dave@x.example"));
+    assert_eq!(draft.in_reply_to, ["m0@x.example"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
