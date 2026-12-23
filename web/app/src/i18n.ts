@@ -26,6 +26,11 @@ const de: Record<string, string> = {
   "No messages": "Keine Nachrichten",
   "{count} of {total} emails": "{count} von {total} E-Mails",
   "Show more": "Mehr anzeigen",
+  "Discard this email? What you have written is not kept.": "Diese E-Mail verwerfen? Was Sie geschrieben haben, wird nicht aufbewahrt.",
+  Discard: "Verwerfen",
+  "Send it without end-to-end encryption? The lock was still shown, but this email cannot be encrypted for all its recipients.":
+    "Ohne Ende-zu-Ende-Verschlüsselung senden? Das Schloss war noch zu sehen, aber diese E-Mail lässt sich nicht für alle Empfänger verschlüsseln.",
+  "Send anyway": "Trotzdem senden",
   "Select a message": "Wählen Sie eine Nachricht",
   From: "Von",
   To: "An",

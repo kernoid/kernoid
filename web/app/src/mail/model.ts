@@ -374,7 +374,12 @@ export interface Draft {
   html?: string;
   inReplyTo?: string[] | null;
   references?: string[] | null;
+  /** The window says it goes out end-to-end encrypted: then it does, or not at all (`NotSealed`). */
+  sealed?: boolean;
 }
+
+/** It cannot go out end-to-end encrypted, though the window said so; nothing was sent. */
+export class NotSealed extends Error {}
 
 /** What was sent: where, and the submission – to take it back while it is held. */
 export interface Sent {
@@ -389,11 +394,12 @@ export interface Sent {
  * (RFC 8621, 7: HOLDFOR), so that it can be taken back until then. */
 export async function send(jmap: Jmap, draft: Draft, holdSeconds = 0): Promise<Sent> {
   const accountId = draft.identity.accountId;
+  const recipients = await sealedTo(jmap, draft);
+  if (draft.sealed && !recipients) throw new NotSealed();
   const boxes = await mailboxes(jmap, accountId);
   const drafts = boxes.find((box) => box.role === "drafts");
   const sent = boxes.find((box) => box.role === "sent");
   if (!drafts) throw new Error("no Drafts mailbox");
-  const recipients = await sealedTo(jmap, draft);
   if (recipients) return sendSealed(jmap, draft, recipients, drafts, sent, holdSeconds);
   const attachments = await Promise.all((draft.files ?? []).map((entry) => entry.attachment ?? upload(jmap, accountId, entry.file)));
   const email: Record<string, unknown> = {

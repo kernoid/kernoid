@@ -38,6 +38,8 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from "svelte";
+
   import { Lock, LockOpen, Paperclip, Send, X } from "../ui/icons.js";
   import Icon from "../ui/Icon.svelte";
 
@@ -46,10 +48,11 @@
   import { formatSize } from "../files/model.js";
   import { locale, t } from "../i18n.js";
   import { MAIL } from "../jmap.js";
+  import { sure } from "../ui/sure.svelte.js";
   import FileIcon from "../ui/FileIcon.svelte";
   import Editor from "./Editor.svelte";
   import { e2e } from "../e2e/e2e.svelte.js";
-  import { identities, parseAddresses, sealedTo, send, upload } from "./model.js";
+  import { NotSealed, identities, parseAddresses, sealedTo, send, upload } from "./model.js";
 
   let {
     start,
@@ -122,21 +125,30 @@
 
   const sender = $derived((from.value ?? []).find((entry) => entry.id === identity) ?? from.value?.[0]);
 
+  const ownAddresses = $derived(new Set((from.value ?? []).map((entry) => entry.email.toLowerCase())));
+  const recipientsIn = (value: string) =>
+    parseAddresses(value).filter((address) => !start.excludeOwn || !ownAddresses.has(address.email.toLowerCase()));
+
   /** Whether it goes out end-to-end encrypted, as far as the recipients typed so far tell. */
   let sealed = $state(false);
   $effect(() => {
     const chosen = sender;
-    const recipients = { to: parseAddresses(to), cc: parseAddresses(cc) };
+    const recipients = { to: recipientsIn(to), cc: recipientsIn(cc) };
     if (!chosen || !e2e.unlocked) {
       sealed = false;
       return;
     }
+    // An answer about recipients that are others by now does not count.
+    let current = true;
     const timer = setTimeout(() => {
       sealedTo(jmap, { identity: chosen, ...recipients })
-        .then((keys) => (sealed = Boolean(keys)))
-        .catch(() => (sealed = false));
+        .then((keys) => current && (sealed = Boolean(keys)))
+        .catch(() => current && (sealed = false));
     }, 400);
-    return () => clearTimeout(timer);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
   });
 
   async function add(list: FileList | null | undefined): Promise<void> {
@@ -160,32 +172,32 @@
 
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    const list = from.value ?? [];
     const chosen = sender;
-    if (!chosen) return;
-    const own = new Set(list.map((entry) => entry.email.toLowerCase()));
-    const keep = (value: string) =>
-      parseAddresses(value).filter((address) => !start.excludeOwn || !own.has(address.email.toLowerCase()));
+    if (!chosen || busy) return;
     busy = true;
     error = undefined;
     try {
       // Attachments go out from the sender's account: what went to another is uploaded again, if needed at all.
       const attached = files.map((entry) => ({ file: entry.file, ...(entry.account === chosen.accountId && entry.attachment ? { attachment: entry.attachment } : {}) }));
-      const sent = await send(
-        jmap,
-        {
-          identity: chosen,
-          files: attached,
-          to: keep(to),
-          cc: keep(cc),
-          subject,
-          body: text,
-          html,
-          inReplyTo: start.inReplyTo ?? null,
-          references: start.references ?? null,
-        },
-        holdSeconds,
-      );
+      const draft = {
+        identity: chosen,
+        files: attached,
+        to: recipientsIn(to),
+        cc: recipientsIn(cc),
+        subject,
+        body: text,
+        html,
+        inReplyTo: start.inReplyTo ?? null,
+        references: start.references ?? null,
+      };
+      // As the lock said when Send was pressed; without it only on a yes.
+      const sent = await send(jmap, { ...draft, sealed }, holdSeconds).catch(async (failure: unknown) => {
+        if (!(failure instanceof NotSealed)) throw failure;
+        sealed = false;
+        const plain = await sure(t("Send it without end-to-end encryption? The lock was still shown, but this email cannot be encrypted for all its recipients."), t("Send anyway"));
+        return plain ? send(jmap, draft, holdSeconds) : undefined;
+      });
+      if (!sent) return;
       const again: ComposeStart = { ...start, to, cc, subject, body: "", html, identity: chosen.id, files };
       onclose({ sent, again });
     } catch (failure) {
@@ -194,8 +206,37 @@
       busy = false;
     }
   }
+
+  /** The editor's text as it began: it gives it back in its own words. */
+  let begun = $state<string>();
+  const written = $derived(
+    start.html !== undefined || files.length > 0 || to !== start.to || cc !== start.cc || subject !== start.subject || (begun !== undefined && html !== begun),
+  );
+  const discard = async (): Promise<boolean> => !written || sure(t("Discard this email? What you have written is not kept."), t("Discard"));
+  async function close(): Promise<void> {
+    if (!busy && (await discard())) onclose();
+  }
+
+  /** The browser's Back, or a link: what is written stays until somebody says it may go. */
+  function leaving(event: HashChangeEvent): void {
+    const target = window.location.hash;
+    if (!written || ["", "mail"].includes(target.replace(/^#\/?/, "").split("/")[0] ?? "")) return;
+    // Heard before the page follows the address (`capture`).
+    event.stopImmediatePropagation();
+    history.pushState(null, "", new URL(event.oldURL).hash || "#/mail");
+    void discard().then((yes) => {
+      if (!yes) return;
+      onclose();
+      window.location.hash = target;
+    });
+  }
+  $effect(() => {
+    window.addEventListener("hashchange", leaving, true);
+    return () => window.removeEventListener("hashchange", leaving, true);
+  });
 </script>
 
+<svelte:window onbeforeunload={(event) => written && event.preventDefault()} />
 <div class="overlay" role="dialog" aria-modal="true" aria-label={t("Write")}>
   <form
     class="dialog wide compose"
@@ -217,7 +258,7 @@
   >
     <div class="compose-head">
       <h2>{subject.trim() || t("New message")}</h2>
-      <button type="button" class="icon quiet" aria-label={t("Cancel")} data-tip={t("Cancel")} onclick={() => onclose()}>
+      <button type="button" class="icon quiet" aria-label={t("Cancel")} data-tip={t("Cancel")} onclick={() => void close()}>
         <Icon icon={X} size={18} />
       </button>
     </div>
@@ -253,6 +294,8 @@
       {content}
       autofocus={Boolean(start.to)}
       onchange={(nextHtml, nextText) => {
+        // Called while the editor is made, which is not to be made again for this.
+        if (untrack(() => begun) === undefined) begun = nextHtml;
         html = nextHtml;
         text = nextText;
       }}
