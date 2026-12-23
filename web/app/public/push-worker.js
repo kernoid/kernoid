@@ -12,6 +12,7 @@ const HEADERS = { "content-type": "application/json", accept: "application/json"
 // What was shown last: kept in the Cache API, as a worker may be stopped between pushes.
 const SHOWN = "kernoid-push";
 const SHOWN_KEY = "/app/push-worker/shown";
+const EMAILS_KEY = "/app/push-worker/emails";
 const NOTICES_KEY = "/app/push-worker/notices";
 const WINDOW = 15 * 60 * 1000;
 
@@ -51,6 +52,12 @@ async function setLastShown(time, key = SHOWN_KEY) {
   await cache.put(key, new Response(String(time)));
 }
 
+/** The emails shown last, by id: the server's `after` includes the time itself, and several may have come at it. */
+async function shownEmails() {
+  const found = await (await caches.open(SHOWN)).match(EMAILS_KEY);
+  return found ? await found.json() : [];
+}
+
 async function inFront() {
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   return windows.some((client) => client.focused && client.visibilityState === "visible");
@@ -76,8 +83,10 @@ async function showNewMail() {
   if (!responses) return;
   const inbox = responses.find(([, , id]) => id === "m")?.[1]?.ids?.[0];
   const list = responses.find(([name, , id]) => name === "Email/get" && id === "g")?.[1]?.list ?? [];
+  const shown = await shownEmails();
+  const fresh = list.filter((email) => inbox && email.mailboxIds?.[inbox] && !shown.includes(email.id)).slice(0, 5);
   let newest = since;
-  for (const email of list.filter((email) => inbox && email.mailboxIds?.[inbox]).slice(0, 5)) {
+  for (const email of fresh) {
     const sender = email.from?.[0];
     await self.registration.showNotification(sender?.name || sender?.email || text.newEmail, {
       body: email.subject || text.noSubject,
@@ -88,6 +97,7 @@ async function showNewMail() {
     newest = Math.max(newest, Date.parse(email.receivedAt));
   }
   await setLastShown(newest);
+  await (await caches.open(SHOWN)).put(EMAILS_KEY, new Response(JSON.stringify([...fresh.map((email) => email.id), ...shown].slice(0, 50))));
 }
 
 /** What a notice points to, as the app's inbox does (src/notifications/model.ts). */
