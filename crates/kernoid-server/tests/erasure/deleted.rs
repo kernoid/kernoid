@@ -236,8 +236,7 @@ async fn a_deleted_tenant_leaves_nothing_and_its_neighbour_is_whole(pool: PgPool
     identity.create_session(instance, &login, "correct horse battery staple", None, &client).await.unwrap();
 
     // The operator's program hears of it, by the id.
-    let runner = Runner::new(runtime.clone(), WebhookProjection::new(identity.webhooks().unwrap()));
-    while runner.catch_up().await.unwrap() != CatchUp::Applied(0) {}
+    tell_webhooks(&identity, &runtime, &pool).await;
     let page = kernoid_accounts::page::Page::new(Some(500), None).unwrap();
     let told = identity.webhook_deliveries(operator, hook, None, &page).await.unwrap().items;
     let removed = told.iter().find(|delivery| delivery.event == "tenant.removed").unwrap();
@@ -261,4 +260,132 @@ async fn an_empty_tenant_is_deleted_without_more(pool: PgPool) {
     let cleared = sqlx::query_scalar!(r#"SELECT cleared_at IS NOT NULL AS "c!" FROM tenants WHERE id = $1"#, empty);
     assert!(cleared.fetch_one(&pool).await.unwrap());
     assert_eq!(identity.tenants(world.instance).await.unwrap().len(), 1);
+}
+
+/// A backup from before the tenant was deleted is restored: the list in object storage knows, and it goes again.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_deleted_tenant_a_restore_brings_back_is_deleted_again(pool: PgPool) {
+    let runtime = as_runtime(&pool).await;
+    let neighbour = world(&runtime).await;
+    let instance = neighbour.instance;
+    let back = company(neighbour.stores.clone(), instance, FIRM, &format!("{FIRM}.de")).await;
+    let (identity, privacy) = (back.stores.identity(), &back.privacy);
+    neighbour.fill(neighbour.bob, KEPT).await;
+    back.fill(back.alice, GONE).await;
+    // As the deletion leaves it in object storage …
+    let mut tx = runtime.begin().await.unwrap();
+    privacy.note_deleted_tenant(&mut tx, instance, back.tenant).await.unwrap();
+    tx.commit().await.unwrap();
+    privacy.store_erased_list(instance).await.unwrap();
+    // … and the backup, which knows nothing of it: people even register with the tenant.
+    sqlx::query!("DELETE FROM privacy_erased").execute(&pool).await.unwrap();
+    sqlx::query!("DELETE FROM privacy_secrets").execute(&pool).await.unwrap();
+    identity.set_registration_tenant(instance, Some(back.tenant), WHO).await.unwrap();
+
+    // A hold that came back is respected, and the tenant stays as it is – also if the worker runs before anyone looked
+    // at the list.
+    let hold = Hold { covers: Covers::Kind("mail".into()), reason: "a dispute".into(), end: None };
+    let held = privacy.set_hold(instance, back.tenant, &hold, WHO).await.unwrap();
+    removal::run(&back.stores, privacy).await.unwrap();
+    assert!(!identity.tenant_removed(back.tenant).await.unwrap());
+    assert_eq!(identity.instance_registration_tenant(instance).await.unwrap(), Some(back.tenant));
+    assert_eq!(removal::after_restore(&back.stores, privacy).await.unwrap(), 0);
+    privacy.lift_hold(instance, back.tenant, held, WHO).await.unwrap();
+    for _ in 0..8 {
+        removal::run(&back.stores, privacy).await.unwrap();
+    }
+    assert!(identity.tenant_removed(back.tenant).await.unwrap());
+    let cleared =
+        sqlx::query_scalar!(r#"SELECT cleared_at IS NOT NULL AS "c!" FROM tenants WHERE id = $1"#, back.tenant);
+    assert!(cleared.fetch_one(&pool).await.unwrap());
+    back.collect(&pool).await;
+    assert_eq!(containing(&objects(&back.stores, &pool).await, GONE), Vec::<String>::new());
+    assert!(!identity.tenant_removed(neighbour.tenant).await.unwrap());
+    assert_eq!(neighbour.stores.mail().email_ids(neighbour.bob).await.unwrap().len(), 3);
+}
+
+/// A deletion is on the list in object storage before the tenant is cleared.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_deleted_tenant_is_on_the_list(pool: PgPool) {
+    let runtime = as_runtime(&pool).await;
+    let world = world(&runtime).await;
+    let identity = world.stores.identity();
+    let empty = identity.add_tenant(world.instance, "Empty", WHO).await.unwrap();
+    identity.set_tenant_active(world.instance, empty, false, WHO).await.unwrap();
+    removal::remove_tenant(&identity, &world.privacy, empty, false, WHO).await.unwrap();
+    removal::run(&world.stores, &world.privacy).await.unwrap();
+    sqlx::query!("DELETE FROM privacy_erased").execute(&pool).await.unwrap();
+    sqlx::query!("DELETE FROM privacy_secrets").execute(&pool).await.unwrap();
+    world.privacy.adopt_erased_list(world.instance).await.unwrap();
+    let known = world.privacy.deleted_tenants(world.instance, &[world.tenant, empty]).await.unwrap();
+    assert_eq!(known, [empty]);
+}
+
+/// A hold on one object – as programs set them – keeps the kind it is of, whichever store knows it, from an erasure and
+/// from what trashes are emptied of.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_hold_on_an_object_keeps_it(pool: PgPool) {
+    let runtime = as_runtime(&pool).await;
+    let world = world(&runtime).await;
+    let (identity, privacy, alice) = (world.stores.identity(), &world.privacy, world.alice);
+    world.fill(alice, GONE).await;
+    let calendar = world.stores.groupware().default_calendar(alice).await.unwrap().id;
+    let mail = world.stores.mail().email_ids(alice).await.unwrap()[0];
+    let hold = async |id: Uuid| {
+        let hold = Hold { covers: Covers::Object(id.to_string()), reason: "a dispute".into(), end: None };
+        privacy.set_hold(world.instance, world.tenant, &hold, WHO).await.unwrap()
+    };
+    let holds = [hold(mail).await, hold(calendar).await];
+    // Of nobody's here: it holds nothing back.
+    hold(Uuid::now_v7()).await;
+
+    // Files of Bob's in the trash, one of them held in a folder of its own.
+    let files = world.stores.files();
+    let access = FileAccess::own(world.bob);
+    let folder =
+        files.create(&access, NewNode::directory(None, "folder"), &SetOptions::default()).await.unwrap().node.id;
+    let (held, other) = (
+        world.file(world.bob, world.bob, "held.txt", KEPT).await,
+        world.file(world.bob, world.bob, "other.txt", KEPT).await,
+    );
+    let trash = sqlx::query_scalar!("SELECT id FROM file_nodes WHERE account_id = $1 AND role = 'trash'", world.bob)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for (node, parent) in [(held, folder), (folder, trash), (other, trash)] {
+        sqlx::query!("UPDATE file_nodes SET parent_id = $2 WHERE id = $1", node, parent).execute(&pool).await.unwrap();
+    }
+    sqlx::query!("UPDATE file_nodes SET changed = now() - interval '40 days' WHERE account_id = $1", world.bob)
+        .execute(&pool)
+        .await
+        .unwrap();
+    identity.set_files_retention(world.tenant, Some(30), WHO).await.unwrap();
+    let on_file = hold(held).await;
+    assert_eq!(files.apply_trash_retention(100).await.unwrap(), 1);
+    assert_eq!(files.get(world.bob, &[held, folder, other]).await.unwrap().len(), 2);
+    privacy.lift_hold(world.instance, world.tenant, on_file, WHO).await.unwrap();
+    assert_eq!(files.apply_trash_retention(100).await.unwrap(), 1);
+
+    let request = world.ask(alice, Kind::Erase).await;
+    for _ in 0..6 {
+        privacy.run_due(Timestamp::now()).await.unwrap();
+    }
+    assert_eq!(privacy.request_view(request).await.unwrap().state, State::Restricted);
+    let kept = async || {
+        let counted = sqlx::query!(
+            r#"SELECT (SELECT count(*) FROM emails WHERE account_id = $1) AS "mail!",
+                      (SELECT count(*) FROM calendar_events WHERE account_id = $1) AS "events!",
+                      (SELECT count(*) FROM contacts WHERE account_id = $1) AS "contacts!",
+                      (SELECT count(*) FROM file_nodes WHERE account_id = $1) AS "files!""#,
+            alice,
+        );
+        let counted = counted.fetch_one(&pool).await.unwrap();
+        (counted.mail, counted.events, counted.contacts, counted.files)
+    };
+    assert_eq!(kept().await, (3, 1, 0, 0));
+    for held in holds {
+        privacy.lift_hold(world.instance, world.tenant, held, WHO).await.unwrap();
+    }
+    assert_eq!(world.run(request).await, State::Done);
+    assert_eq!(kept().await, (0, 0, 0, 0));
 }

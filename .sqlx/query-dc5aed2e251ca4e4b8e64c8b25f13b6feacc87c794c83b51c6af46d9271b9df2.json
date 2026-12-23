@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM privacy_secrets",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "dc5aed2e251ca4e4b8e64c8b25f13b6feacc87c794c83b51c6af46d9271b9df2"
+}

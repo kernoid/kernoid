@@ -10,7 +10,10 @@ use futures_util::StreamExt;
 use kernoid_privacy::holder::{
     ArchiveWriter, BoxFuture, DataKind, Erased, Holder, HolderError, Location, Scope, Subject,
 };
-use kernoid_store::{garbage, subject::person};
+use kernoid_store::{
+    garbage,
+    subject::{person, uuids},
+};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -196,6 +199,29 @@ impl Holder for FilesHolder {
             location: Location::Server,
             retention: "until the person deletes them; the trash as long as the tenant keeps it".into(),
         }]
+    }
+
+    /// Files and folders by their ids, and the vaults whose space is named.
+    fn objects<'a>(
+        &'a self,
+        subject: &'a Subject,
+        ids: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<(String, String)>, HolderError>> {
+        Box::pin(async move {
+            let person = person(self.files.pool(), subject).await?;
+            let theirs = sqlx::query!(
+                "SELECT id, space_id FROM file_nodes WHERE account_id = $1 AND (id = ANY($2) OR space_id = ANY($3))",
+                person.account,
+                &uuids(ids),
+                ids,
+            )
+            .fetch_all(self.files.pool())
+            .await
+            .map_err(HolderError::new)?;
+            let named = |id: &String| ids.contains(id);
+            let theirs = theirs.into_iter().flat_map(|node| [Some(node.id.to_string()), node.space_id]).flatten();
+            Ok(theirs.filter(named).map(|id| (id, KIND.to_owned())).collect())
+        })
     }
 
     fn export<'a>(

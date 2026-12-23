@@ -97,6 +97,35 @@ async fn the_narrowest_bound_holds(db: Db) {
     assert_eq!(limits.usage(&SENT, &ada()[0]).await.unwrap().most, Some(3));
 }
 
+on_both!(blocks_are_read_in_pages);
+async fn blocks_are_read_in_pages(db: Db) {
+    let (limits, db, clock) = limits(db).await;
+    let mut tx = db.begin(Isolation::Locked).await.unwrap();
+    let hour = db.now().await.unwrap() + SignedDuration::from_hours(1);
+    for n in 0..23 {
+        // Every third ends soon and does not count then.
+        let until = (n % 3 == 0).then_some(hour);
+        limits::store_block(&mut tx, SENT.name, &format!("account:{n:02}"), "tenant:t", until, "test").await.unwrap();
+    }
+    limits::store_block(&mut tx, SENT.name, "account:else", "tenant:u", None, "test").await.unwrap();
+    tx.commit().await.unwrap();
+    for (expected, forward) in [(23, 0), (15, 3601)] {
+        clock.forward(Duration::from_secs(forward));
+        let (mut seen, mut last) = (Vec::new(), None::<String>);
+        loop {
+            let after = last.as_ref().map(|scope| (SENT.name, scope.as_str()));
+            let page = limits.blocks("tenant:t", after, 4).await.unwrap();
+            seen.extend(page.iter().map(|block| block.scope.clone()));
+            match page.last() {
+                Some(block) if page.len() == 4 => last = Some(block.scope.clone()),
+                _ => break,
+            }
+        }
+        assert_eq!(seen.len(), expected);
+        assert!(seen.is_sorted_by(|a, b| a < b), "each once, in order");
+    }
+}
+
 on_both!(crossing_a_limit_blocks_longer_each_time);
 async fn crossing_a_limit_blocks_longer_each_time(db: Db) {
     let (limits, db, clock) = limits(db).await;
@@ -114,11 +143,11 @@ async fn crossing_a_limit_blocks_longer_each_time(db: Db) {
         let refusal = refused(limits.take(&SENT, 1, &sending).await);
         assert_eq!((refusal.blocked, refusal.retry_after), (true, Some(SignedDuration::from_hours(hours))));
         assert_eq!(limits.blocked(SENT.name, "account:ada").await.unwrap(), Some(refusal));
-        assert_eq!(limits.blocks("tenant:t").await.unwrap()[0].reason, "test.refused");
+        assert_eq!(limits.blocks("tenant:t", None, 10).await.unwrap()[0].reason, "test.refused");
         // Nobody else is.
         limits.take(&SENT, 1, &[Count::new("account:bob", None)]).await.unwrap();
         clock.forward(hour * u32::try_from(hours).unwrap());
-        assert!(limits.blocks("tenant:t").await.unwrap().is_empty());
+        assert!(limits.blocks("tenant:t", None, 10).await.unwrap().is_empty());
     }
     // Clean for a day, it is forgotten.
     clock.forward(hour * 24);

@@ -259,6 +259,11 @@ async fn an_account_asks_for_itself(owner: PgPool) {
     assert_eq!(w.call(&alice, "POST", own, json!({ "kind": "restrict" })).await.0, 400);
     let (status, export) = w.call(&alice, "POST", own, json!({ "kind": "export" })).await;
     assert_eq!(status, 201, "{export}");
+    // The worker is to look at once.
+    let waiting = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM queue_jobs WHERE kind = 'kernoid.privacy.requests' AND state = 'ready'"#
+    );
+    assert_eq!(waiting.fetch_one(&owner).await.unwrap(), 1);
     w.work(0).await;
     let archive = format!("{own}/{}/export", export["id"].as_str().unwrap());
     let (status, zip) = w.raw(&alice, "GET", &archive, Value::Null).await;

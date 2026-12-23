@@ -5,11 +5,12 @@
 
 use kernoid_db::{
     Isolation, Value,
-    op::{is, is_not, present},
+    op::{is, is_not, one_of, present},
 };
 use kernoid_privacy::holder::{
     ArchiveWriter, BoxFuture, DataKind, Erased, Holder, HolderError, Location, Scope, Subject,
 };
+use kernoid_store::subject::uuids;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -122,6 +123,26 @@ impl Holder for NotifyHolder {
             location: Location::Server,
             retention: format!("{} days after the person archived a notice", super::KEEP_ARCHIVED.as_hours() / 24),
         }]
+    }
+
+    /// Notices.
+    fn objects<'a>(
+        &'a self,
+        subject: &'a Subject,
+        ids: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<(String, String)>, HolderError>> {
+        Box::pin(async move {
+            let recipient = self.recipient(subject).await?;
+            let mut theirs = Vec::new();
+            for some in uuids(ids).chunks(1000) {
+                let named = notices().all().when(one_of("id", some.iter().copied())).when(is("recipient", recipient));
+                for row in self.notify.db().find(named.read(&["id"])).await.map_err(HolderError::new)? {
+                    let id: Uuid = row.get("id").map_err(HolderError::new)?;
+                    theirs.push((id.to_string(), KIND.to_owned()));
+                }
+            }
+            Ok(theirs)
+        })
     }
 
     fn export<'a>(

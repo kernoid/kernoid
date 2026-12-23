@@ -45,9 +45,12 @@ offline: files as vaults (KPR 0006), calendars, contacts and tasks as collection
 space are not built yet.
 
 Everything else MUST work with both PostgreSQL and SQLite: access, jobs with the runner protocol, notices, limits,
-retention and erasure, webhooks, login sessions of programs, the relay, and a server as a node of a space. **OPEN:** of the parts on servers, access,
-jobs with the runner protocol, webhooks, notices, limits, login sessions, the node and the relay are on the interface of section 3
-and work in SQLite; retention and erasure are still PostgreSQL's.
+retention and erasure, webhooks, login sessions of programs, the relay, and a server as a node of a space. All of them are on the
+interface of section 3.
+
+**Retention and erasure** keep their requests, holds, rules and consents as events of kernoid's event store where there is
+one; that store is part of identity and PostgreSQL's. A program without kernoid gets a log of the part's own in its place, in
+either database, with the same flows (KPR 0020, 4.5).
 
 **A relay on SQLite** (`kernoid_relay::Relay::alone`, KPR 0012, 14) is a relay in a program of its own, without an installation of kernoid
 around it: one file, one machine.

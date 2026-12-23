@@ -158,8 +158,10 @@ pub(crate) struct PrivacyHoldView {
     id: String,
     /// The account it covers …
     account: Option<String>,
-    /// … or the kind of data, in the whole tenant.
+    /// … or the kind of data, in the whole tenant …
     kind: Option<String>,
+    /// … or one object, by its id. Programs set these; what is of the same kind and account is kept with it.
+    object: Option<String>,
     reason: String,
     /// None: until it is lifted.
     end: Option<DateTime>,
@@ -169,15 +171,16 @@ pub(crate) struct PrivacyHoldView {
 
 impl From<Held> for PrivacyHoldView {
     fn from(held: Held) -> Self {
-        let (account, kind) = match held.hold.covers {
-            Covers::Subject(account) => (Some(account), None),
-            Covers::Kind(kind) => (None, Some(kind)),
-            Covers::Object(object) => (None, Some(object)),
+        let (account, kind, object) = match held.hold.covers {
+            Covers::Subject(account) => (Some(account), None, None),
+            Covers::Kind(kind) => (None, Some(kind), None),
+            Covers::Object(object) => (None, None, Some(object)),
         };
         Self {
             id: held.id.to_string(),
             account,
             kind,
+            object,
             reason: held.hold.reason,
             end: held.hold.end.map(Into::into),
             set_by: held.set_by,
@@ -455,7 +458,7 @@ pub(crate) struct PrivacyKindView {
     kind: String,
     purpose: String,
     basis: String,
-    /// `server`, `device` or `encrypted` – end to end, unreadable for the server.
+    /// `server`, `device` or `end_to_end` – on the server, but encrypted end to end and unreadable for it.
     location: String,
     /// How long it is kept.
     retention: String,
@@ -537,6 +540,7 @@ pub(crate) async fn make_request(
     let made = acting(state, admin, Some(account.id))?
         .request(admin.instance(), admin.tenant(), &account.id.to_string(), kind, &admin.creator(), Timestamp::now())
         .await?;
+    crate::removal::carry_on(&state.db).await;
     request(state, admin, &made.to_string()).await
 }
 
@@ -602,7 +606,9 @@ pub(crate) async fn set_hold(state: &AppState, admin: &Admin, new: NewPrivacyHol
 pub(crate) async fn lift_hold(state: &AppState, admin: &Admin, name: &str) -> Answer<()> {
     let privacy = acting(state, admin, None)?;
     let found = Uuid::parse_str(&hold(state, admin, name).await?.id).expect("made from one");
-    Ok(privacy.lift_hold(admin.instance(), admin.tenant(), found, &admin.creator()).await?)
+    privacy.lift_hold(admin.instance(), admin.tenant(), found, &admin.creator()).await?;
+    crate::removal::carry_on(&state.db).await;
+    Ok(())
 }
 
 /// The rules of retention that are the tenant's policies (KPR 0002, 13.2; KPR 0005, 4): they have one home.
@@ -902,6 +908,7 @@ pub(crate) async fn ask(state: &AppState, instance: Uuid, token: &str, kind: &st
     }
     state.identity.recent_session(instance, token).await?;
     let made = privacy.request_own(instance, account.tenant, account.id, kind, Timestamp::now()).await?;
+    crate::removal::carry_on(&state.db).await;
     let periods = privacy.periods(instance, account.tenant).await?;
     Ok(own_view(privacy.request_view(made).await?, &periods))
 }

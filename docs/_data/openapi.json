@@ -23630,7 +23630,14 @@
                     "string",
                     "null"
                   ],
-                  "description": "… or the kind of data, in the whole tenant."
+                  "description": "… or the kind of data, in the whole tenant …"
+                },
+                "object": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "… or one object, by its id. Programs set these; what is of the same kind and account is kept with it."
                 },
                 "reason": {
                   "type": "string"
@@ -23682,7 +23689,7 @@
                 },
                 "location": {
                   "type": "string",
-                  "description": "`server`, `device` or `encrypted` – end to end, unreadable for the server."
+                  "description": "`server`, `device` or `end_to_end` – on the server, but encrypted end to end and unreadable for it."
                 },
                 "purpose": {
                   "type": "string"
@@ -26490,7 +26497,14 @@
               "string",
               "null"
             ],
-            "description": "… or the kind of data, in the whole tenant."
+            "description": "… or the kind of data, in the whole tenant …"
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "… or one object, by its id. Programs set these; what is of the same kind and account is kept with it."
           },
           "reason": {
             "type": "string"
@@ -26523,7 +26537,7 @@
           },
           "location": {
             "type": "string",
-            "description": "`server`, `device` or `encrypted` – end to end, unreadable for the server."
+            "description": "`server`, `device` or `end_to_end` – on the server, but encrypted end to end and unreadable for it."
           },
           "purpose": {
             "type": "string"

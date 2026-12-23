@@ -26,8 +26,9 @@ pub(crate) async fn run(config: &Arc<Config>) -> error::Result<()> {
     if rewritten.rewritten > 0 {
         tracing::info!(read = rewritten.read, sealed = rewritten.rewritten, "account events sealed");
     }
-    let again =
-        stores.privacy()?.apply_erased_list(jiff::Timestamp::now()).await.context("the list of erased subjects")?;
+    let again = kernoid_server::removal::after_restore(&stores, &stores.privacy()?)
+        .await
+        .context("the list of erased subjects")?;
     if again > 0 {
         tracing::warn!(subjects = again, "subjects erased after the backup was taken were erased again");
     }

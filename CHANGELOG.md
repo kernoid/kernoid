@@ -73,6 +73,11 @@ reactivates the account.
   `jobs::MIGRATOR` made and adds an index. `kernoid migrate` does it for kernoid.
 - **Notifications in SQLite** (KPR 0019): the feature `notify` of `kernoid-platform` works in PostgreSQL and, with `sqlite`, in SQLite.
   `Notify::send_now` sends in a transaction of its own, `Notify::listen` hears whose inbox changed.
+- **Privacy and retention in SQLite, and without kernoid** (KPR 0020, 4.5): the feature `privacy` of `kernoid-platform` works in
+  PostgreSQL and, with `sqlite`, in SQLite. `Privacy::alone` gives a program without kernoid the same requests, holds, rules,
+  consents and exports, with a log of its own in place of the event store and any object storage of `kernoid-blob`.
+- **Holds on single objects** – as programs set them – are respected by kernoid's stores: an erasure holds back the kind the
+  object is of, and the retention of trash and junk passes over it. The API shows such a hold with `object`.
 - **Devices without a server** (KPR 0012, 16 to 22): the devices of a space exchange it directly, at configured
   addresses – in a local network or a VPN – over mutual TLS 1.3 with the post-quantum key exchange, each proving a key of the
   roster; `kernoid_spaces::peer` (the feature `peer`). New among them: a roster that may fork and is resolved by rule,
@@ -309,6 +314,15 @@ reactivates the account.
     either; `Notify::pool` (now `db`) and `with_mail_events` are gone – changes are announced always, on the channel
     `kernoid_notices_<schema>`, which kernoid's feed hears. `NotifyError::Database` holds `kernoid_db::Error`; `is_database` says
     whether the transaction is lost. `Mailer` and `Pusher` may be asked twice for one notice.
+- **`kernoid_platform::privacy` is on `kernoid-db`.** `kernoid migrate` adds indexes; tables and data stay. For programs that use
+  it: `privacy::migrate(&Db::from(pool))` as the owner after kernoid's migrations; `PrivacyError::Database` holds
+  `kernoid_db::Error`, and there is a variant `Objects`; `Privacy::events` is an `Option`; `SubjectKeys` takes a transaction of
+  either database and has no `pool`; `read_export` gives a stream whose errors are `PrivacyError`s. **`Holder` has the new
+  method `objects`** every holder has to answer: which of the ids a hold names are the subject's, and of which kind.
+- **An erasure is done once the list of erased subjects is stored**, which is now written for many at once: deleting a tenant with
+  thousands of accounts wrote it once for each.
+- `Limits::blocks` reads in pages: it takes the last block seen and a limit. The lists of blocks in REST, GraphQL and
+  `kernoid limits` go on past 1,000.
 - **The relay is on `kernoid-db`.** Protocol, tables and data stay, nothing is migrated. For programs that use `kernoid-relay`:
   `Relay::new` is called as before; `used`, `spaces`, `remove_space` and `remove_destroyed_vaults` fail with a `kernoid_db::Error`
   instead of sqlx's; `RelayError` no longer shows its status and text as fields. When writers keep getting in each other's way, the relay answers
@@ -336,6 +350,13 @@ reactivates the account.
   removal was accepted though its object was about to go. The mark is taken back now, or the upload refused with 503.
 - Withdrawing an erasure no longer lifts a restriction that was asked for on its own, nor the reverse; the last
   administrator of a tenant or the instance, and accounts that are no person's, are not erased.
+- **A deleted tenant came back with an older backup**, with its names and settings: it is on the list of erased subjects now,
+  and the worker deletes it again (KPR 0020, 4.4). Tenants deleted before this release are not on it.
+- `kernoid keys rewrap` left the secret of the list of erased subjects, and the list itself, under the old main key: once that
+  was removed from the configuration, neither could be read.
+- A hold on a single object was shown as one on a kind.
+- A request about privacy moved one step every five minutes, so that a person to be erased stayed logged in for up to ten:
+  the worker now begins at once, logs the person out first and goes on as long as there is something to do.
 - A hold now keeps the trash and junk of whom it covers from being emptied by their retention.
 - A stream purged while the relay could not be reached is removed there even if another device gave it a new key
   meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
