@@ -4,7 +4,7 @@
      tenants choose among them. -->
 <script lang="ts">
   import { emptyText, loaded } from "../../app.svelte.js";
-  import { t } from "../../i18n.js";
+  import { counted, t } from "../../i18n.js";
   import { sure } from "../../ui/sure.svelte.js";
   import { admin, every, need } from "../api.svelte.js";
   import { Action, when } from "../ui.svelte.js";
@@ -73,14 +73,14 @@
         <td class="name">
           <button type="button" class="quiet file" onclick={() => (editing = trust)}>{trust.name}</button>
           <div class="small muted">
-            {formatName(trust.format)} · <code>{trust.credential_type}</code> · {t("{count} anchors", { count: trust.anchors.length })}
+            {formatName(trust.format)} · <code>{trust.credential_type}</code> · {counted(trust.anchors.length, "1 anchor", "{count} anchors")}
             {#if (trust.subject_claims ?? []).length > 0}· {t("for logins")}{/if}
           </div>
           {#if trust.trusted_list}
             <div class="small muted">
               {t("Trusted list")}: <code>{trust.trusted_list.url}</code> ·
               {#if trust.list_state}
-                {t("{count} anchors", { count: trust.list_state.anchors.length })} · {t("checked {date}", { date: when(trust.list_state.checked_at) })}
+                {counted(trust.list_state.anchors.length, "1 anchor", "{count} anchors")} · {t("checked {date}", { date: when(trust.list_state.checked_at) })}
                 {#if trust.list_state.next_update}· {t("next update {date}", { date: when(trust.list_state.next_update) })}{/if}
               {:else}
                 {t("not read yet")}

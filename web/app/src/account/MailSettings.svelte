@@ -5,7 +5,7 @@
   import { admin, need } from "../admin/api.svelte.js";
   import { loaded, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
-  import { t } from "../i18n.js";
+  import { counted, t } from "../i18n.js";
   import { MAIL } from "../jmap.js";
   import { identities } from "../mail/model.js";
 
@@ -74,7 +74,7 @@
           <input type="radio" name="own" value="off" checked={!ownDays} onchange={() => (own = false)} />
           <span>
             {current.tenant_trash_retention_days
-              ? t("As the organisation sets it ({days} days)", { days: current.tenant_trash_retention_days })
+              ? counted(current.tenant_trash_retention_days, "As the organisation sets it (one day)", "As the organisation sets it ({days} days)")
               : t("As the organisation sets it (until deleted)")}
           </span>
         </label>

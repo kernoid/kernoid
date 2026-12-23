@@ -2,7 +2,7 @@
 <!-- For instance administrators: the queue of outgoing mail not yet delivered. -->
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
-  import { t } from "../i18n.js";
+  import { counted, t } from "../i18n.js";
   import { admin, every } from "./api.svelte.js";
   import { when } from "./ui.svelte.js";
   import Head from "./ui/Head.svelte";
@@ -24,7 +24,7 @@
           {/if}
         </td>
         <td class="small">{t(entry.status)}</td>
-        <td class="small muted">{t("{count} tries", { count: entry.attempts })}</td>
+        <td class="small muted">{counted(entry.attempts, "1 try", "{count} tries")}</td>
         <td class="small muted">{t("next {date}", { date: when(entry.next_attempt_at) })}</td>
       </tr>
     {:else}

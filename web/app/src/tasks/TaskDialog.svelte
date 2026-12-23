@@ -5,7 +5,7 @@
   import Dialog from "../admin/ui/Dialog.svelte";
   import { changed, resource, touch, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
-  import { t } from "../i18n.js";
+  import { counted, t } from "../i18n.js";
   import SeenChoice from "../calendar/Seen.svelte";
   import { sure } from "../ui/sure.svelte.js";
   import { services } from "../services.svelte.js";
@@ -132,7 +132,7 @@
     }
     await run(async () => {
       const all = await allSubtasks(jmap, entry.accountId, entry.uid);
-      const question = all.length > 0 ? t("Delete this task and the {count} below it?", { count: all.length }) : series ? t("Delete all tasks of the series?") : t("Delete this task?");
+      const question = all.length > 0 ? counted(all.length, "Delete this task and the one below it?", "Delete this task and the {count} below it?") : series ? t("Delete all tasks of the series?") : t("Delete this task?");
       if (!(await sure(question, t("Delete")))) return;
       await removeTasks(jmap, entry.accountId, [entry.baseTaskId ?? entry.id, ...all.map((task) => task.id)]);
       onclose(true);

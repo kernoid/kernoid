@@ -2,7 +2,7 @@
 <!-- The tenant's projects, and the projects other tenants have granted to it. -->
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
-  import { t } from "../i18n.js";
+  import { counted, t } from "../i18n.js";
   import { type GrantView, admin, every, need } from "./api.svelte.js";
   import { Action, go } from "./ui.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
@@ -29,7 +29,7 @@
         <td class="name">
           <button type="button" class="quiet file" onclick={() => go("projects", project.id)}>{project.name}</button>
         </td>
-        <td class="small muted">{t("{count} roles", { count: project.roles.length })}</td>
+        <td class="small muted">{counted(project.roles.length, "1 role", "{count} roles")}</td>
       </tr>
     {:else}
       <tr><td class="muted">{emptyText(projects, t("No projects yet."))}</td></tr>

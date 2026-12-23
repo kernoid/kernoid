@@ -9,7 +9,7 @@
 
   import { loaded, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
-  import { t } from "../i18n.js";
+  import { counted, t } from "../i18n.js";
   import { MAIL } from "../jmap.js";
   import { identities } from "../mail/model.js";
   import Unlock from "../e2e/Unlock.svelte";
@@ -124,7 +124,7 @@
         </div>
       {/if}
       {#if passkeyCopies.length > 0}
-        <p class="muted small">{t("{count} passkeys unlock the key.", { count: passkeyCopies.length })}</p>
+        <p class="muted small">{counted(passkeyCopies.length, "One passkey unlocks the key.", "{count} passkeys unlock the key.")}</p>
         <ul class="plain">
           {#each passkeyCopies as label (label)}
             <li class="row"><span class="muted small">{label.slice(8, 20)}…</span><button type="button" class="quiet small" onclick={() => void run(() => removeCopy(jmap, label))}>{t("Remove")}</button></li>

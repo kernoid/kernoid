@@ -3,7 +3,7 @@
      issues or declines, and the wallet learns of it the next time it asks the deferred credential endpoint. -->
 <script lang="ts">
   import { emptyText, loaded, resource } from "../../app.svelte.js";
-  import { t } from "../../i18n.js";
+  import { counted, t } from "../../i18n.js";
   import { sure } from "../../ui/sure.svelte.js";
   import { admin, every, need } from "../api.svelte.js";
   import { Action, useDirectory, when } from "../ui.svelte.js";
@@ -52,7 +52,7 @@
           {typeName(request.credential_type)}
           <div class="small muted">
             {directory.name("account", request.account)} · {formatName(request.format)} ·
-            {t("{count} credentials", { count: String(request.count) })} · {t("asked {date}", { date: when(request.created_at) })} ·
+            {counted(Number(request.count), "1 credential", "{count} credentials")} · {t("asked {date}", { date: when(request.created_at) })} ·
             {t("expires {date}", { date: when(request.expires_at) })}
           </div>
         </td>

@@ -3,7 +3,7 @@
      how long the trash and junk keep mail, and the modules the tenant uses. -->
 <script lang="ts">
   import { loaded } from "../app.svelte.js";
-  import { t } from "../i18n.js";
+  import { counted, t } from "../i18n.js";
   import { admin, every, need } from "./api.svelte.js";
   import { serviceLabel } from "./services.js";
   import { Action, bytes, parseBytes, toList } from "./ui.svelte.js";
@@ -75,7 +75,7 @@
         label={t("Everyone needs a second factor")}
         name="mfa"
         checked={view.mfa_required}
-        hint={t("a passkey or an authenticator app; {days} days to set one up", { days: view.mfa_grace_days })}
+        hint={counted(view.mfa_grace_days, "a passkey or an authenticator app; one day to set one up", "a passkey or an authenticator app; {days} days to set one up")}
       />
       <Buttons busy={action.busy} />
     </Form>

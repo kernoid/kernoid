@@ -3,7 +3,7 @@
      making one for somebody, withdrawing one, fetching an archive. -->
 <script lang="ts">
   import { emptyText, loaded, resource } from "../../app.svelte.js";
-  import { t } from "../../i18n.js";
+  import { counted, t } from "../../i18n.js";
   import { saveArchive } from "../../privacy/archive.js";
   import { type Request, canWithdraw, isOpen, isReady, kindText, stateText } from "../../privacy/model.js";
   import { sure } from "../../ui/sure.svelte.js";
@@ -119,7 +119,7 @@
             </div>
           {/if}
           {#if request.last_error && isOpen(request)}
-            <div class="warn">{t("Failed {count} times, tried again: {reason}", { count: request.attempts, reason: request.last_error })}</div>
+            <div class="warn">{request.attempts > 0 ? counted(request.attempts, "Failed once, tried again: {reason}", "Failed {count} times, tried again: {reason}", { reason: request.last_error }) : request.last_error}</div>
           {/if}
         </td>
         <td class="end">

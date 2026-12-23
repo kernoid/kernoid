@@ -27,7 +27,7 @@
   import Viewer from "../files/Viewer.svelte";
   import { kindOf } from "../files/kind.js";
   import { formatSize } from "../files/model.js";
-  import { locale, t } from "../i18n.js";
+  import { counted, locale, t } from "../i18n.js";
   import { sure } from "../ui/sure.svelte.js";
   import Avatar from "../ui/Avatar.svelte";
   import FileIcon from "../ui/FileIcon.svelte";
@@ -164,7 +164,7 @@
 
   async function empty(box: Mailbox): Promise<void> {
     const account = store;
-    const question = t("Delete the {count} emails in {name} for good?", { count: box.totalEmails, name: boxName(box) });
+    const question = counted(box.totalEmails, "Delete the one email in {name} for good?", "Delete the {count} emails in {name} for good?", { name: boxName(box) });
     if (!(await sure(question, t("Empty")))) return;
     act(async () => {
       await emptyMailbox(jmap, account, box.id);
@@ -356,7 +356,7 @@
         <Icon icon={Trash2} size={16} />
         <span class="grow small">
           {trashDays
-            ? t("Emails here are deleted for good after {days} days.", { days: trashDays })
+            ? counted(trashDays, "Emails here are deleted for good after one day.", "Emails here are deleted for good after {days} days.")
             : t("Emails stay here until you delete them.")}
           <a href="#/account" data-tip={t("Change in your account")} aria-label={t("Change in your account")}><Icon icon={Settings} size={13} /></a>
         </span>
@@ -419,7 +419,7 @@
     <Failure error={error ?? message.error} />
     {#if chosen.length > 0}
       <div class="many">
-        <h2>{t("{count} emails chosen", { count: chosen.length })}</h2>
+        <h2>{counted(chosen.length, "1 email chosen", "{count} emails chosen")}</h2>
         <p class="muted">{t("Drag them onto a folder, or:")}</p>
         <div class="actions">
           <Icon icon={FolderInput} size={17} class="muted" aria-hidden="true" />

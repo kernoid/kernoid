@@ -2,7 +2,7 @@
 <!-- An account's mailboxes: each saved as an mbox file (with its keywords), and messages of an mbox file stored in one –
      up to 2 MiB here; larger files go with the CLI (`kernoid mail import-mbox`). -->
 <script lang="ts">
-  import { t } from "../i18n.js";
+  import { counted, t } from "../i18n.js";
   import { type MailOverviewView, type Schema, send } from "./api.svelte.js";
   import Outcome from "./ui/Outcome.svelte";
   import { Action } from "./ui.svelte.js";
@@ -49,7 +49,7 @@
     {#each mail.mailboxes as mailbox (mailbox.id)}
       <li>
         <span class="grow">
-          {mailbox.name} <small class="muted">· {t("{count} emails", { count: mailbox.total_emails })}</small>
+          {mailbox.name} <small class="muted">· {counted(mailbox.total_emails, "1 email", "{count} emails")}</small>
         </span>
         <button type="button" class="quiet" disabled={action.busy} onclick={() => save(mailbox)}>{t("Save as mbox")}</button>
       </li>
