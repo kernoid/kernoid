@@ -91,14 +91,15 @@ class _KernoidAppState extends State<KernoidApp> {
     final account = _account;
     setState(() => _account = null);
     await KeptLogin.forget();
+    if (account == null) return;
     // What the features registered with the system goes with the account.
     for (final feature in widget.features) {
       try {
-        await feature.signingOut();
+        await feature.signingOutOf(account);
       } catch (_) {}
     }
     try {
-      await account?.signOut();
+      await account.signOut();
     } catch (_) {
       // Offline: the login ends at the server when its refresh token expires.
     }

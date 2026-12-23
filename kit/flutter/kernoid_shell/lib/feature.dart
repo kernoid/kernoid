@@ -52,6 +52,9 @@ abstract class KFeature {
   /// Before the account signs out: what the feature registered with the system goes with it. What a feature keeps on
   /// the device without an account stays.
   Future<void> signingOut() async {}
+
+  /// [signingOut], told which account it is – what the shell calls.
+  Future<void> signingOutOf(Kernoid account) => signingOut();
 }
 
 /// What a feature keeps while the account is signed in.

@@ -17,6 +17,7 @@ import 'files.dart';
 import 'sync_folders.dart';
 import 'tray.dart';
 import 'l10n/files_text.dart';
+import 'viewer.dart' show clearViewed;
 
 export 'sync_folders.dart' show SyncFolders;
 export 'tray.dart' show Tray;
@@ -65,9 +66,19 @@ class FilesFeature extends KFeature {
   }
 
   @override
-  Future<void> signingOut() async {
-    // The stores leave the Files app with the account.
-    if (system && DocumentsProvider.available) await DocumentsProvider.disable();
+  Future<void> signingOutOf(Kernoid account) async {
+    // The stores leave the system's file manager with the account, and the logins made for that end. One that fails
+    // does not keep the others.
+    for (final step in [
+      clearViewed,
+      if (system && DocumentsProvider.available) DocumentsProvider.disable,
+      if (system && FileProvider.available) FileProvider.disable,
+      if (system && ExplorerFiles.available) () => ExplorerFiles.forget(account),
+    ]) {
+      try {
+        await step();
+      } catch (_) {}
+    }
   }
 }
 
@@ -80,6 +91,8 @@ class FilesSession extends KFeatureSession {
     _system = system;
     sync.addListener(_trayWhenNeeded);
     sync.start();
+    // What was opened in other apps the last time.
+    clearViewed().ignore();
     if (_system) explorer.start();
   }
 
