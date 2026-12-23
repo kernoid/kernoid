@@ -88,7 +88,7 @@ Programs and other folders:
 | `deploy/` | Docker Compose (`compose/`: kernoid, PostgreSQL, [Garage](https://garagehq.deuxfleurs.fr) as object storage; `relay.yaml`: a relay alone, `relay-alone.yaml`: one without accounts, in SQLite), the image of `kernoid-relay` (`relay/`), Kubernetes and the operator's Helm chart, devenv, a public test machine |
 | `flake.nix`, `nix/` | packages, a NixOS module and devenv ([NixOS and devenv](https://kernoid.dev/nixos/)) |
 | `fuzz/` | libFuzzer targets for kernoid's own parsers ([README](fuzz/README.md)); a Cargo workspace of its own |
-| `scripts/` | checks beyond `cargo test` – the SDK against a real kernoid, identity alone, fuzzing, the kit's licences, the query caches of each crate – and the release's publishing |
+| `scripts/` | checks beyond `cargo test` – the SDK against a real kernoid, identity alone, the images' first start, fuzzing, the kit's licences, the query caches of each crate – and the release's publishing |
 
 ## Trying it out
 
@@ -141,7 +141,7 @@ part (`web/`) needs Node 26 and pnpm. [Contributing](https://kernoid.dev/contrib
 
 Every change is checked by CI: formatting, `cargo clippy`, that the query caches match queries and schema, the tests
 of every workspace, the SDK against a real kernoid (`scripts/client-check.sh`), identity alone
-(`scripts/profile-check.sh`), the dependencies
+(`scripts/profile-check.sh`), that the images start and work (`scripts/image-check.sh`), the dependencies
 (`cargo deny`), [REUSE](https://reuse.software) compliance and `scripts/check-sel.sh`, which keeps code under the
 Stalwart Enterprise License out of the repository.
 

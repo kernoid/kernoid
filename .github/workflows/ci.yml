@@ -2,10 +2,9 @@
 # Format, lints, the sqlx query cache, tests against PostgreSQL and the API files of the documentation – on Linux and
 # on macOS; the kit (kit/, MIT); the web SDK, login UI and web app (types, tests, build); the terminal app (its own
 # Cargo workspace: format, lints, tests); the operator and its Helm chart; no Stalwart Enterprise License material; known
-# vulnerabilities and licences of the dependencies; the container image builds, and is pushed to ghcr.io from main.
-# Releases are release.yml's: a version tag checks nothing
-# again, and this workflow holds no permission to publish crates (no `id-token`). The licence check
-# (REUSE) and the sign-off (DCO) come from falkoss/starterpack, pinned by commit. Actions are pinned by commit, with the
+# vulnerabilities and licences of the dependencies; the container images build, start and are used once, and are
+# pushed to ghcr.io from main. Releases are release.yml's: a version tag checks nothing again, and this workflow holds
+# no permission to publish crates (no `id-token`). The licence check (REUSE) and the sign-off (DCO) come from falkoss/starterpack, pinned by commit. Actions are pinned by commit, with the
 # version as a comment.
 name: CI
 
@@ -455,7 +454,8 @@ jobs:
   # building Rust under emulation takes hours. From main, once every other check passed, each pushes its image by
   # digest, and `manifest` names both `main` and `sha-<commit>` – so an image `sha-<commit>` says that commit passed
   # all of them, and `release` gives it a version.
-  # Two images: kernoid's, and the relay's by itself (deploy/relay/Dockerfile).
+  # Two images: kernoid's, and the relay's by itself (deploy/relay/Dockerfile). Each is started and used once before its
+  # digest goes to `manifest` (scripts/image-check.sh).
   image:
     needs: [rust, kit, flutter, flutter-sdk, macos, tui, operator, web, sdk, deps, stalwart, licences]
     strategy:
@@ -493,10 +493,16 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: ${{ matrix.platform }}
           # Pushed without a tag: `manifest` gives the tags to both architectures at once.
-          outputs: ${{ env.PUSH == 'true' && format('type=image,name=ghcr.io/kernoid/{0},push-by-digest=true,name-canonical=true,push=true', matrix.image) || 'type=cacheonly' }}
+          outputs: ${{ env.PUSH == 'true' && format('type=image,name=ghcr.io/kernoid/{0},push-by-digest=true,name-canonical=true,push=true', matrix.image) || format('type=docker,name={0}:local', matrix.image) }}
           # Layers that did not change (the web build, the toolchain stage) come from GitHub's cache.
           cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.platform }}
+      - name: The image starts and works
+        env:
+          # Compose builds Garage's image: with Docker's own builder, not the one set up above.
+          BUILDX_BUILDER: default
+          IMAGE: ${{ env.PUSH == 'true' && format('ghcr.io/kernoid/{0}@{1}', matrix.image, steps.build.outputs.digest) || format('{0}:local', matrix.image) }}
+        run: scripts/image-check.sh '${{ matrix.image }}' "$IMAGE"
       - if: env.PUSH == 'true'
         run: |
           mkdir -p digests
