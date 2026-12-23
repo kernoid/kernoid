@@ -64,7 +64,8 @@ export async function changeSealed<T>(jmap: Jmap, using: string, accountId: stri
     const { state, list } = await jmap.call<{ state: string; list: { data: string }[] }>([using, OPENPGP], "SealedItem/get", args);
     const fingerprint = await collectionKey(jmap, using, accountId, collection);
     const ring = await unlockedRing();
-    if (!fingerprint || !ring) throw new JmapError("locked", "unlock your key first (account page)");
+    if (!ring) throw new JmapError("locked");
+    if (!fingerprint) throw new JmapError("noKey");
     if (!list[0]) throw new JmapError("notFound");
     const value = change(JSON.parse(new TextDecoder().decode(ring.decrypt(binary(list[0].data), []).data)) as T);
     try {
@@ -89,7 +90,8 @@ export async function putSealed(
 ): Promise<string> {
   const fingerprint = await collectionKey(jmap, using, accountId, collection);
   const ring = await unlockedRing();
-  if (!fingerprint || !ring) throw new JmapError("locked", "unlock your key first (account page)");
+  if (!ring) throw new JmapError("locked");
+  if (!fingerprint) throw new JmapError("noKey");
   const data = base64(ring.encrypt(new TextEncoder().encode(JSON.stringify(value)), [fingerprint], e2e.unlocked, false));
   const change = id ? { update: { [id]: { data } } } : { create: { e: { data } } };
   const result = await jmap.call<{ created?: Record<string, { id: string }> | null; notCreated?: Record<string, { type: string; description?: string }> | null; notUpdated?: Record<string, { type: string; description?: string }> | null }>(
@@ -118,7 +120,7 @@ export async function createSealedCollection(
 ): Promise<string> {
   const ring = await unlockedRing();
   const own = e2e.unlocked;
-  if (!ring || !own) throw new JmapError("locked", "unlock your key first (account page)");
+  if (!ring || !own) throw new JmapError("locked");
   const fingerprint = ring.generate("pqc", [`collection-${crypto.randomUUID()}@vault.invalid`]);
   const secret = new TextEncoder().encode(ring.exportSecret(fingerprint));
   const result = await jmap.set([using, OPENPGP], type, accountId, {

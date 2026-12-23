@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// What the server refused, in the person's language: the types of its problems (KPR 0024, 10.5) and of JMAP's errors
+// (RFC 8620, 3.6 and 5.3; RFC 8621; kernoid's own) that someone at this app can meet. The server's own words, in
+// English, stay beside it where they say more. A type that is not here is told in the server's words alone.
+
+import { t } from "./i18n.js";
+
+/** An error of a JMAP call, or one of this app in the same form. */
+export class JmapError extends Error {
+  constructor(
+    readonly type: string,
+    readonly description?: string,
+  ) {
+    super(description ? `${type}: ${description}` : type);
+  }
+}
+
+/** kernoid's problem details (RFC 9457) as an error. */
+export class ProblemError extends Error {
+  /** After `urn:kernoid:problem:`; of another server's answer, nothing. */
+  readonly type: string | undefined;
+  readonly detail: string | undefined;
+
+  constructor(
+    readonly status: number,
+    problem: unknown,
+  ) {
+    const { type, title, detail } = (typeof problem === "object" && problem ? problem : {}) as { type?: string; title?: string; detail?: string };
+    super(detail ?? title ?? `${status}`);
+    this.type = type?.startsWith(PREFIX) ? type.slice(PREFIX.length) : undefined;
+    this.detail = detail;
+  }
+}
+
+const PREFIX = "urn:kernoid:problem:";
+
+/** A meaning, and whether the server's words say more: which value, which rule, which permission. */
+type Meaning = [text: string, more?: "more"];
+
+const NOT_ALLOWED: Meaning = ["You are not allowed to do this.", "more"];
+const NOT_VALID: Meaning = ["The server does not accept this.", "more"];
+const GONE: Meaning = ["This does not exist any more, or you have no access to it."];
+const CHANGED: Meaning = ["Somebody else changed this in the meantime. Load it again."];
+const FULL: Meaning = ["There is no room left for it."];
+const TOO_LARGE: Meaning = ["This is too large.", "more"];
+const TOO_MANY: Meaning = ["Too many attempts – try again later."];
+const FAILED: Meaning = ["Something went wrong on the server. Try again later."];
+
+const PROBLEMS: Record<string, Meaning> = {
+  invalid: NOT_VALID,
+  refused: ["This is not possible as things are.", "more"],
+  "verification-failed": ["The proof was not found.", "more"],
+  malformed: NOT_VALID,
+  "login-required": ["Log in again first."],
+  "mfa-required": ["This needs a second factor."],
+  forbidden: NOT_ALLOWED,
+  "own-erasure-off": ["Your organisation does not let its people ask for this themselves. Its administrators can."],
+  "account-deactivated": ["This account is deactivated."],
+  "not-found": ["This does not exist, or you have no access to it.", "more"],
+  "service-off": ["This server does not offer this.", "more"],
+  timeout: ["The server took too long. Try again."],
+  exists: ["This exists already, or the name is taken.", "more"],
+  "idempotency-in-progress": ["This is still being worked on."],
+  changed: CHANGED,
+  "too-large": TOO_LARGE,
+  "too-many-attempts": TOO_MANY,
+  internal: FAILED,
+  unavailable: ["The server cannot reach its data right now. Try again later."],
+};
+
+/** Where an answer has no type, or one that is new: by its status (KPR 0024, 10.5). */
+const STATUSES: Record<number, Meaning> = {
+  403: NOT_ALLOWED,
+  404: PROBLEMS["not-found"]!,
+  409: PROBLEMS.exists!,
+  412: CHANGED,
+  413: TOO_LARGE,
+  429: TOO_MANY,
+  500: FAILED,
+  503: PROBLEMS.unavailable!,
+  507: FULL,
+};
+
+const REFUSALS: Record<string, Meaning> = {
+  // Of any object (RFC 8620, 3.6.2 and 5.3).
+  forbidden: NOT_ALLOWED,
+  invalidProperties: NOT_VALID,
+  invalidPatch: NOT_VALID,
+  notFound: GONE,
+  accountNotFound: GONE,
+  blobNotFound: GONE,
+  alreadyExists: ["This exists already.", "more"],
+  stateMismatch: CHANGED,
+  overQuota: FULL,
+  tooLarge: TOO_LARGE,
+  requestTooLarge: TOO_LARGE,
+  rateLimit: ["This is more than is allowed in this time. Try again later.", "more"],
+  serverFail: FAILED,
+  // Of what still holds something.
+  mailboxHasEmail: ["The folder still has mail in it."],
+  mailboxHasChild: ["The folder still has folders in it."],
+  nodeHasChildren: ["The folder is not empty."],
+  calendarHasEvent: ["The calendar still has events in it."],
+  taskListHasTask: ["The list still has tasks in it."],
+  addressBookHasContents: ["The address book still has contacts in it."],
+  // Of sending (RFC 8621, 7.5).
+  noRecipients: ["The mail has no recipients."],
+  invalidRecipients: ["The server does not accept a recipient's address.", "more"],
+  forbiddenFrom: ["You may not send from this address.", "more"],
+  forbiddenMailFrom: ["You may not send from this address.", "more"],
+  forbiddenToSend: ["You may not send mail.", "more"],
+  cannotUnsend: ["The mail has been sent already."],
+  // Of this app.
+  locked: ["Unlock your key on the account page first"],
+  noKey: ["Nobody has given you the key for this yet."],
+  uploadFailed: ["The file could not be uploaded.", "more"],
+  downloadFailed: ["The file could not be downloaded.", "more"],
+};
+
+/** A failure for the person: what it means in their language, and what the server said, in English, if that is more. */
+export function explain(failure: unknown): { text: string; detail?: string } {
+  if (failure instanceof JmapError) return said(REFUSALS[failure.type], failure.description, failure.message);
+  if (failure instanceof ProblemError) return said(PROBLEMS[failure.type ?? ""] ?? STATUSES[failure.status], failure.detail, failure.message);
+  return { text: failure instanceof Error ? failure.message : String(failure) };
+}
+
+function said(meaning: Meaning | undefined, detail: string | undefined, otherwise: string): { text: string; detail?: string } {
+  if (!meaning) return { text: otherwise };
+  return meaning[1] && detail ? { text: t(meaning[0]), detail } : { text: t(meaning[0]) };
+}
+
+/** A failure as one line of text. */
+export function message(failure: unknown): string {
+  const { text, detail } = explain(failure);
+  return detail ? `${text} (${detail})` : text;
+}
+
+/** The problem in the text of an answer, or its status alone. */
+export function problemOf(status: number, body: string): ProblemError {
+  let problem: unknown;
+  try {
+    problem = JSON.parse(body);
+  } catch {
+    // No problem details: the status says it.
+  }
+  return new ProblemError(status, problem);
+}
