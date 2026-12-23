@@ -2,6 +2,7 @@
 // Mail over JMAP (RFC 8621): mailboxes, the emails of one, one email to read, and sending.
 
 import { base64, e2e, lookup, OPENPGP, unlockedRing } from "../e2e/e2e.svelte.js";
+import { isHeld } from "../errors.js";
 import { type Jmap, JmapError, MAIL, SUBMISSION } from "../jmap.js";
 
 export interface Mailbox {
@@ -268,8 +269,9 @@ export async function move(jmap: Jmap, accountId: string, id: string, to: string
   await jmap.set([MAIL], "Email", accountId, { update: { [id]: { mailboxIds: { [to]: true } } } });
 }
 
-export async function destroy(jmap: Jmap, accountId: string, id: string): Promise<void> {
-  await jmap.set([MAIL], "Email", accountId, { destroy: [id] });
+/** Destroys emails for good, all it can. */
+export async function destroy(jmap: Jmap, accountId: string, ids: string[]): Promise<void> {
+  await jmap.destroy([MAIL], "Email", accountId, ids);
 }
 
 export async function upload(jmap: Jmap, accountId: string, file: File): Promise<Attachment> {
@@ -502,7 +504,14 @@ async function sendSealed(jmap: Jmap, draft: Draft, recipients: string[], drafts
 /** Takes back an email held before sending: it is not sent, and leaves Sent; the writing window opens again. */
 export async function unsend(jmap: Jmap, sent: Sent): Promise<void> {
   await jmap.set([MAIL, SUBMISSION], "EmailSubmission", sent.accountId, { update: { [sent.submissionId]: { undoStatus: "canceled" } } });
-  await jmap.set([MAIL], "Email", sent.accountId, { destroy: [sent.emailId] });
+  try {
+    await destroy(jmap, sent.accountId, [sent.emailId]);
+  } catch (failure) {
+    // Kept by a hold: it was not sent all the same, so it goes to the Trash instead.
+    if (!isHeld(failure)) throw failure;
+    const trash = (await mailboxes(jmap, sent.accountId)).find((box) => box.role === "trash");
+    if (trash) await moveMany(jmap, sent.accountId, [sent.emailId], trash.id);
+  }
 }
 
 // Mailboxes of one's own (RFC 8621, 2.5): made, renamed, moved under another and destroyed.
@@ -517,8 +526,15 @@ export async function updateMailbox(jmap: Jmap, accountId: string, id: string, c
 
 /** Destroys a mailbox; its emails go to the Trash first (they would be lost otherwise). */
 export async function destroyMailbox(jmap: Jmap, accountId: string, box: Mailbox, trash: Mailbox | undefined): Promise<void> {
-  if (trash && box.totalEmails > 0) await moveAll(jmap, accountId, box.id, trash.id);
-  await jmap.set([MAIL], "Mailbox", accountId, { destroy: [box.id] }, { onDestroyRemoveEmails: !trash });
+  const ids = trash && box.totalEmails > 0 ? await idsIn(jmap, accountId, box.id) : [];
+  if (trash) await moveMany(jmap, accountId, ids, trash.id);
+  try {
+    await jmap.destroy([MAIL], "Mailbox", accountId, [box.id], { onDestroyRemoveEmails: !trash });
+  } catch (failure) {
+    // The folder stays – kept by a hold, say –, and so do its emails in it.
+    await moveMany(jmap, accountId, ids, box.id);
+    throw failure;
+  }
 }
 
 /** The ids of every email in a mailbox, page by page. */
@@ -539,17 +555,9 @@ export async function moveMany(jmap: Jmap, accountId: string, ids: string[], to:
   }
 }
 
-async function moveAll(jmap: Jmap, accountId: string, from: string, to: string): Promise<void> {
-  await moveMany(jmap, accountId, await idsIn(jmap, accountId, from), to);
-}
-
-/** Destroys every email in a mailbox (emptying the Trash). */
+/** Destroys every email in a mailbox (emptying the Trash), but what a hold keeps. */
 export async function emptyMailbox(jmap: Jmap, accountId: string, mailbox: string): Promise<void> {
-  for (;;) {
-    const ids = (await idsIn(jmap, accountId, mailbox)).slice(0, 500);
-    if (ids.length === 0) return;
-    await jmap.set([MAIL], "Email", accountId, { destroy: ids });
-  }
+  await destroy(jmap, accountId, await idsIn(jmap, accountId, mailbox));
 }
 
 export interface TreeEntry {

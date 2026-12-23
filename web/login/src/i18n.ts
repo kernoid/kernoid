@@ -13,6 +13,7 @@ const de = {
   "The login could not be completed.": "Die Anmeldung konnte nicht abgeschlossen werden.",
   "Try again": "Erneut versuchen",
   "The passkey was not used.": "Der Passkey wurde nicht verwendet.",
+  "Too many failed attempts – try again in one minute.": "Zu viele Fehlversuche – versuchen Sie es in einer Minute erneut.",
   "Too many failed attempts – try again in {minutes} minutes.":
     "Zu viele Fehlversuche – versuchen Sie es in {minutes} Minuten erneut.",
   "kernoid cannot be reached right now.": "kernoid ist gerade nicht erreichbar.",

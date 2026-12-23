@@ -395,8 +395,7 @@ export async function complete(jmap: Jmap, entry: Entry): Promise<string[]> {
 /** Destroys tasks of one account – or, by the id of an instance, that instance. */
 export async function removeTasks(jmap: Jmap, accountId: string, ids: string[]): Promise<void> {
   for (const id of ids.filter(isSealed)) await destroySealed(jmap, id);
-  const plain = ids.filter((id) => !isSealed(id));
-  if (plain.length > 0) await jmap.set(USING, "Task", accountId, { destroy: plain });
+  await jmap.destroy(USING, "Task", accountId, ids.filter((id) => !isSealed(id)));
 }
 
 /** Moves a whole task, and what is below it, to another list – of another account by copying it there. */
@@ -409,14 +408,8 @@ export async function moveTask(jmap: Jmap, entry: Entry, to: List): Promise<void
     return;
   }
   // Refused if a single one is: `onSuccessDestroyOriginal` only destroys what was copied.
-  const copied = await jmap.call<{ notCreated?: Record<string, { type: string; description?: string }> | null }>(USING, "Task/copy", {
-    fromAccountId: entry.accountId,
-    accountId: to.accountId,
-    create: Object.fromEntries(ids.map((one, index) => [`c${index}`, { id: one, taskListIds }])),
-    onSuccessDestroyOriginal: true,
-  });
-  const failed = Object.values(copied.notCreated ?? {})[0];
-  if (failed) throw new JmapError(failed.type, failed.description);
+  const create = Object.fromEntries(ids.map((one, index) => [`c${index}`, { id: one, taskListIds }]));
+  await jmap.moveOver(USING, "Task", entry.accountId, to.accountId, create);
 }
 
 // ---------------------------------------------------------------------------------------------------------- the form

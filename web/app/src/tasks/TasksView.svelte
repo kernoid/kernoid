@@ -8,7 +8,7 @@
   import { current as keyInUse, e2e, refresh as refreshE2e } from "../e2e/e2e.svelte.js";
   import Unlock from "../e2e/Unlock.svelte";
   import Failure from "../Failure.svelte";
-  import { locale, t } from "../i18n.js";
+  import { counted, locale, t } from "../i18n.js";
   import { sure } from "../ui/sure.svelte.js";
   import { toast } from "../ui/toasts.svelte.js";
   import ListDialog from "./ListDialog.svelte";
@@ -186,7 +186,7 @@
     await run(async () => {
       const ids = await complete(jmap, entry);
       const name = entry.title || t("(no title)");
-      toast(ids.length > 1 ? t("“{name}” and {count} below it are done.", { name, count: ids.length - 1 }) : t("“{name}” is done.", { name }), {
+      toast(ids.length > 1 ? counted(ids.length - 1, "“{name}” and the one below it are done.", "“{name}” and {count} below it are done.", { name }) : t("“{name}” is done.", { name }), {
         seconds: 8,
         action: { label: t("Undo"), run: () => reopen(entry, ids) },
       });

@@ -153,6 +153,7 @@ reactivates the account.
 - **Holds on single objects** (KPR 0020, 5.2; REST and GraphQL `object`, `kernoid privacy hold --object`): an email, thread,
   mailbox, file, folder, vault, calendar, task list, address book, an entry of one, or a space. An erasure holds back the
   kind the object is of, and the retention of trash and junk passes over it.
+  The administration of the web app sets them by an id or a link.
 - **What a hold covers can no longer be deleted for good by people and programs** (KPR 0020, 5.3; migration 0160): JMAP answers
   `forbidden`, DAV 403, IMAP `NO`, POP3 `-ERR`, each saying that a hold is in force. The trash stays usable; every version
   of a held file is kept. Before, a hold stopped erasures and retention only. A hold on spaces keeps the space of a
@@ -510,7 +511,11 @@ reactivates the account.
 - The web app works for accounts without mail: they can make a key for encrypted calendars, task lists and address books,
   which failed, and are offered neither participants nor settings for mail; how
   programs connect names only what the account has.
-- Where a hold refuses a deletion, the web app says so in the person's language, not that they are not allowed.
+- Where a hold refuses a deletion, the web app says so in the person's language, not that they are not allowed – also for
+  encrypted entries and contacts, which seemed deleted or did nothing. The rest of what was chosen goes, the held stays
+  chosen; a folder that stays keeps its emails; what cannot leave an account is not left in both; an email taken back
+  goes to the Trash.
+- The web app offers to withdraw an erasure only where that is possible, and speaks of one thing in the singular.
 - Accessibility of the web app: enough contrast for faint text, placeholders and initials in both themes; the month is read
   out in weeks and days; each area has a heading and is the page's main part.
 - An all-day event has no time of day in the web app's dialog, which showed the day before west of UTC.

@@ -205,11 +205,15 @@ export async function move(jmap: Jmap, accountId: string, node: FileNode, parent
 /** Copies a node – a directory with what it holds – into another store (`FileNode/copy`); with `moveIt` the original
  * goes. A name that is taken there gets a number. */
 export async function copyTo(jmap: Jmap, from: string, to: string, node: FileNode, parent: string | null, moveIt: boolean): Promise<void> {
-  const responses = await jmap.request([FILENODE], [
-    ["FileNode/copy", { fromAccountId: from, accountId: to, create: { c: { id: node.id, parentId: parent } }, onSuccessDestroyOriginal: moveIt, onExists: "rename" }, "0"],
-  ]);
-  const result = responses.get("0")?.[0] as { notCreated?: Record<string, { type: string; description?: string }> } | undefined;
-  const failed = result?.notCreated?.c;
+  const create = { c: { id: node.id, parentId: parent } };
+  if (moveIt) return jmap.moveOver([FILENODE], "FileNode", from, to, create, { onExists: "rename" });
+  const result = await jmap.call<{ notCreated?: Record<string, { type: string; description?: string }> }>([FILENODE], "FileNode/copy", {
+    fromAccountId: from,
+    accountId: to,
+    create,
+    onExists: "rename",
+  });
+  const failed = result.notCreated?.c;
   if (failed) throw new JmapError(failed.type, failed.description);
 }
 
@@ -308,6 +312,6 @@ export async function createLink(
 }
 
 export async function removeLink(jmap: Jmap, accountId: string, link: FileLink): Promise<void> {
-  await jmap.call(LINKS, "FileLink/set", { accountId, destroy: [link.id] });
+  await jmap.destroy(LINKS, "FileLink", accountId, [link.id]);
 }
 

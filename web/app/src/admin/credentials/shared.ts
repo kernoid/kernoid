@@ -87,5 +87,6 @@ export const toPaths = (text: string): string[][] =>
 /** A lifetime in seconds as days. */
 export function days(seconds: number): string {
   const value = seconds / 86400;
+  if (value === 1) return t("1 day");
   return t("{days} days", { days: value.toLocaleString(undefined, { maximumFractionDigits: 2 }) });
 }

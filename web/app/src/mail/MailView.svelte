@@ -27,7 +27,8 @@
   import Viewer from "../files/Viewer.svelte";
   import { kindOf } from "../files/kind.js";
   import { formatSize } from "../files/model.js";
-  import { locale, t } from "../i18n.js";
+  import { NotDestroyed } from "../errors.js";
+  import { counted, locale, t } from "../i18n.js";
   import { sure } from "../ui/sure.svelte.js";
   import Avatar from "../ui/Avatar.svelte";
   import FileIcon from "../ui/FileIcon.svelte";
@@ -148,10 +149,17 @@
 
   function act(run: () => Promise<void>): void {
     error = undefined;
-    run().then(
-      () => touch("Email", "Mailbox"),
-      (failure: unknown) => (error = failure),
-    );
+    run()
+      .catch((failure: unknown) => {
+        error = failure;
+        // What is still there stays chosen.
+        if (!(failure instanceof NotDestroyed)) return;
+        const left = (id: string) => failure.ids.includes(id);
+        chosen = chosen.filter(left);
+        if (open && !left(open)) open = undefined;
+      })
+      // Some of it may have been done all the same.
+      .finally(() => touch("Email", "Mailbox"));
   }
 
   const here = $derived(boxes.find((box) => box.id === selected));
@@ -164,7 +172,7 @@
 
   async function empty(box: Mailbox): Promise<void> {
     const account = store;
-    const question = t("Delete the {count} emails in {name} for good?", { count: box.totalEmails, name: boxName(box) });
+    const question = counted(box.totalEmails, "Delete the one email in {name} for good?", "Delete the {count} emails in {name} for good?", { name: boxName(box) });
     if (!(await sure(question, t("Empty")))) return;
     act(async () => {
       await emptyMailbox(jmap, account, box.id);
@@ -177,8 +185,8 @@
       // As it is now: the question leaves time for the page to change.
       const account = store;
       if (!trash || inTrash) {
-        if (inTrash && !(await sure(t("Delete {count} emails for good?", { count: ids.length }), t("Delete for good")))) return;
-        for (const id of ids) await destroy(jmap, account, id);
+        if (inTrash && !(await sure(counted(ids.length, "Delete this email for good?", "Delete {count} emails for good?"), t("Delete for good")))) return;
+        await destroy(jmap, account, ids);
       } else {
         await moveMany(jmap, store, ids, trash.id);
       }
@@ -273,6 +281,7 @@
   }
 
   function choose(account: string, box: string): void {
+    error = undefined;
     store = account;
     selected = box;
     open = undefined;
@@ -356,7 +365,7 @@
         <Icon icon={Trash2} size={16} />
         <span class="grow small">
           {trashDays
-            ? t("Emails here are deleted for good after {days} days.", { days: trashDays })
+            ? counted(trashDays, "Emails here are deleted for good after one day.", "Emails here are deleted for good after {days} days.")
             : t("Emails stay here until you delete them.")}
           <a href="#/account" data-tip={t("Change in your account")} aria-label={t("Change in your account")}><Icon icon={Settings} size={13} /></a>
         </span>
@@ -372,6 +381,8 @@
       </div>
     {/if}
     <Failure error={list.error} />
+    <!-- A phone shows the list or what is read, not both. -->
+    <div class="phone"><Failure {error} /></div>
     {#if list.value?.list.length === 0}
       <p class="muted pad empty">{inTrash ? t("The Trash is empty") : t("No messages")}</p>
     {/if}
@@ -419,7 +430,7 @@
     <Failure error={error ?? message.error} />
     {#if chosen.length > 0}
       <div class="many">
-        <h2>{t("{count} emails chosen", { count: chosen.length })}</h2>
+        <h2>{counted(chosen.length, "1 email chosen", "{count} emails chosen")}</h2>
         <p class="muted">{t("Drag them onto a folder, or:")}</p>
         <div class="actions">
           <Icon icon={FolderInput} size={17} class="muted" aria-hidden="true" />

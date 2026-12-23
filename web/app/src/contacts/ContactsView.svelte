@@ -49,10 +49,14 @@
 
   async function removeCard(card: Card): Promise<void> {
     if (!(await sure(t("Delete this?"), t("Delete")))) return;
-    void remove(jmap, card, books.value ?? []).then(() => {
+    making = undefined;
+    try {
+      await remove(jmap, card, books.value ?? []);
       open = undefined;
       touch("ContactCard");
-    });
+    } catch (failure) {
+      making = failure;
+    }
   }
 </script>
 

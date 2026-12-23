@@ -25,15 +25,21 @@ export const isOpen = (request: Request): boolean => request.state !== "done" &&
 export const isReady = (request: Request, now = Date.now()): boolean =>
   request.kind === "export" && request.state === "done" && !!request.export_expires && Date.parse(request.export_expires) > now;
 
-/** Whether nothing final was done yet: an erasure until its grace period ends, anything else until it begins. */
-export function canWithdraw(request: Request): boolean {
-  if (request.kind === "erase") return ["requested", "checked", "waiting"].includes(request.state);
-  return request.state === "requested";
-}
-
 /** One withdraws what one asked for oneself, as long as one can log in: until an erasure waits. */
 export const canWithdrawOwn = (request: Request, account: string): boolean =>
-  canWithdraw(request) && request.state !== "waiting" && request.requested_by === `account:${account}`;
+  request.can_withdraw && request.state !== "waiting" && request.requested_by === `account:${account}`;
+
+/** The id of what a hold is to cover, as someone pastes it: alone, or as the last one of a link to it in this app. */
+export function objectId(text: string): string | undefined {
+  const parts = text.trim().split(/[/#?&=\s]+/).filter(Boolean).map((part) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      return part;
+    }
+  });
+  return parts.length === 1 ? parts[0] : parts.filter((part) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(part)).at(-1);
+}
 
 /** How far it is, in words. */
 export function stateText(request: Request, now = Date.now()): string {

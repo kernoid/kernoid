@@ -3,7 +3,7 @@
      same settings as under Settings –; rules of other kinds are for programs, which read and apply them. -->
 <script lang="ts">
   import { emptyText, loaded } from "../../app.svelte.js";
-  import { t } from "../../i18n.js";
+  import { counted, t } from "../../i18n.js";
   import { dataText } from "../../privacy/model.js";
   import { sure } from "../../ui/sure.svelte.js";
   import { admin, every, need } from "../api.svelte.js";
@@ -69,8 +69,8 @@
           <small class="muted">
             –
             {[
-              rule.minimum_days != null ? t("kept at least {days} days", { days: rule.minimum_days }) : "",
-              rule.maximum_days != null ? t("removed after {days} days", { days: rule.maximum_days }) : "",
+              rule.minimum_days != null ? counted(rule.minimum_days, "kept at least one day", "kept at least {days} days") : "",
+              rule.maximum_days != null ? counted(rule.maximum_days, "removed after one day", "removed after {days} days") : "",
             ]
               .filter(Boolean)
               .join(", ")}

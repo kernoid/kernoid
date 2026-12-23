@@ -18,7 +18,7 @@
   import Dialog from "../admin/ui/Dialog.svelte";
 
   import { useJmap } from "../app.svelte.js";
-  import { t } from "../i18n.js";
+  import { counted, t } from "../i18n.js";
   import { sure } from "../ui/sure.svelte.js";
   import FolderDialog from "./FolderDialog.svelte";
   import {
@@ -71,19 +71,21 @@
 
   function act(run: () => Promise<void>): void {
     menu = undefined;
-    run().then(onchanged, onerror);
+    onerror(undefined);
+    // Some of it may have been done although it failed.
+    run().catch(onerror).finally(onchanged);
   }
 
   async function remove(box: Mailbox): Promise<void> {
     const text =
       box.totalEmails > 0
-        ? t("Delete the folder {name}? Its {count} emails go to the Trash.", { name: box.name, count: box.totalEmails })
+        ? counted(box.totalEmails, "Delete the folder {name}? Its one email goes to the Trash.", "Delete the folder {name}? Its {count} emails go to the Trash.", { name: box.name })
         : t("Delete the folder {name}?", { name: box.name });
     if (await sure(text, t("Delete"))) act(() => destroyMailbox(jmap, account, box, trash));
   }
 
   async function empty(box: Mailbox): Promise<void> {
-    const text = t("Delete the {count} emails in {name} for good?", { count: box.totalEmails, name: boxName(box) });
+    const text = counted(box.totalEmails, "Delete the one email in {name} for good?", "Delete the {count} emails in {name} for good?", { name: boxName(box) });
     if (await sure(text, t("Empty"))) act(() => emptyMailbox(jmap, account, box.id));
   }
 

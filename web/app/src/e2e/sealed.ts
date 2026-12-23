@@ -108,7 +108,7 @@ export async function putSealed(
 }
 
 export async function removeSealed(jmap: Jmap, using: string, accountId: string, collection: string, id: string): Promise<void> {
-  await jmap.call([using, OPENPGP], "SealedItem/set", { accountId, collectionId: collection, destroy: [id] });
+  await jmap.destroy([using, OPENPGP], "SealedItem", accountId, [id], { collectionId: collection });
 }
 
 /** Makes an encrypted calendar, task list or address book: its key here, the secret wrapped for the account's own key.

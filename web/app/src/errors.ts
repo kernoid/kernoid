@@ -5,6 +5,9 @@
 
 import { t } from "./i18n.js";
 
+/** How kernoid's words begin where a hold refuses a deletion (KPR 0020, 5.2): not a matter of permissions. */
+const HELD = "a hold is in force";
+
 /** An error of a JMAP call, or one of this app in the same form. */
 export class JmapError extends Error {
   constructor(
@@ -14,6 +17,20 @@ export class JmapError extends Error {
     super(description ? `${type}: ${description}` : type);
   }
 }
+
+/** Some of several objects were not deleted: why the first of them was not, and which are still there. */
+export class NotDestroyed extends JmapError {
+  constructor(
+    type: string,
+    description: string | undefined,
+    readonly ids: string[],
+  ) {
+    super(type, description);
+  }
+}
+
+/** Whether a deletion was refused because a hold is in force (KPR 0020, 5.2). */
+export const isHeld = (failure: unknown): boolean => failure instanceof JmapError && failure.type === "forbidden" && !!failure.description?.startsWith(HELD);
 
 /** kernoid's problem details (RFC 9457) as an error. */
 export class ProblemError extends Error {
@@ -116,9 +133,6 @@ const REFUSALS: Record<string, Meaning> = {
   uploadFailed: ["The file could not be uploaded.", "more"],
   downloadFailed: ["The file could not be downloaded.", "more"],
 };
-
-/** How kernoid's words begin where a hold refuses a deletion (KPR 0020, 5.2): not a matter of permissions. */
-const HELD = "a hold is in force";
 
 /** A failure for the person: what it means in their language, and what the server said, in English, if that is more. */
 export function explain(failure: unknown): { text: string; detail?: string } {
