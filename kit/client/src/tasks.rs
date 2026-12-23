@@ -353,7 +353,16 @@ pub async fn raw_tasks(client: &Client, account: &str, ids: &[String]) -> Result
     let mut out = Vec::new();
     for part in ids.chunks(client.objects_in_get()) {
         let mut result = client.call(&[TASKS], "Task/get", json!({ "accountId": account, "ids": part })).await?;
-        out.extend(parse::<Map<String, Value>>(result["list"].take())?);
+        let mut tasks = parse::<Map<String, Value>>(result["list"].take())?;
+        // What of a file has no place in a Task – such as when it was done – is told only if asked for.
+        let arguments = json!({ "accountId": account, "ids": part, "properties": ["iCalProps", "iCalComponents"] });
+        let mut result = client.call(&[TASKS], "Task/get", arguments).await?;
+        for kept in parse::<Map<String, Value>>(result["list"].take())? {
+            if let Some(task) = tasks.iter_mut().find(|task| task.get("id") == kept.get("id")) {
+                task.extend(kept.into_iter().filter(|(_, value)| !value.is_null()));
+            }
+        }
+        out.append(&mut tasks);
     }
     Ok(out)
 }
