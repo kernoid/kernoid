@@ -12,7 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sqlx::PgPool;
+use futures_util::future::BoxFuture;
+use sqlx::{Connection, PgConnection, PgPool, Postgres, pool::PoolConnection};
+use tokio::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
 
 use crate::{
@@ -101,6 +103,23 @@ pub struct TenantKeys {
     main: MainKeys,
     keys: RwLock<HashMap<(Uuid, u32), Arc<Key>>>,
     current: RwLock<HashMap<Uuid, (u32, Instant)>>,
+    /// Held by whoever has the one connection beside the pool ([`TenantKeys::connection`]).
+    beside: Mutex<()>,
+}
+
+/// A connection that nobody waited for.
+enum Free<'a> {
+    Pooled(PoolConnection<Postgres>),
+    Beside { connection: PgConnection, _turn: MutexGuard<'a, ()> },
+}
+
+impl Free<'_> {
+    fn get(&mut self) -> &mut PgConnection {
+        match self {
+            Self::Pooled(connection) => connection,
+            Self::Beside { connection, .. } => connection,
+        }
+    }
 }
 
 impl TenantKeys {
@@ -109,7 +128,25 @@ impl TenantKeys {
     }
 
     pub fn with_main_keys(pool: PgPool, main: MainKeys) -> Self {
-        Self { pool, main, keys: RwLock::default(), current: RwLock::default() }
+        Self { pool, main, keys: RwLock::default(), current: RwLock::default(), beside: Mutex::default() }
+    }
+
+    /// A connection for looking a key up. Content is sealed and opened inside transactions, whose callers hold a
+    /// connection already: waiting for a second one of the pool would block all of them for good once they hold every
+    /// one. So it is an idle one, or else one of its own, closed after use; one such at a time.
+    ///
+    /// Boxed, since every call that seals holds its future: a new connection's is large.
+    fn connection(&self) -> BoxFuture<'_, Result<Free<'_>, sqlx::Error>> {
+        Box::pin(async move {
+            if let Some(mut idle) = self.pool.try_acquire()
+                && idle.ping().await.is_ok()
+            {
+                return Ok(Free::Pooled(idle));
+            }
+            let turn = self.beside.lock().await;
+            let connection = PgConnection::connect_with(&self.pool.connect_options()).await?;
+            Ok(Free::Beside { connection, _turn: turn })
+        })
     }
 
     /// The main keys that wrap the tenant keys.
@@ -154,7 +191,7 @@ impl TenantKeys {
             tenant,
             i32::try_from(number).map_err(|_| KeyError::Missing { tenant, number })?,
         )
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.connection().await?.get())
         .await?
         .ok_or(KeyError::Missing { tenant, number })?;
         let key = Arc::new(self.main.unwrap(tenant, number, &row.wrapped, row.main_key.as_deref())?);
@@ -164,7 +201,7 @@ impl TenantKeys {
 
     async fn newest(&self, tenant: Uuid) -> Result<Option<u32>, KeyError> {
         let number = sqlx::query_scalar!("SELECT max(number) FROM tenant_keys WHERE tenant_id = $1", tenant)
-            .fetch_one(&self.pool)
+            .fetch_one(self.connection().await?.get())
             .await?;
         Ok(number.map(|n| n as u32))
     }
@@ -182,7 +219,7 @@ impl TenantKeys {
             wrapped,
             &crypto::fingerprint(&self.main.current)[..],
         )
-        .execute(&self.pool)
+        .execute(self.connection().await?.get())
         .await?;
         Ok(number)
     }

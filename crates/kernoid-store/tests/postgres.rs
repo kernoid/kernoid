@@ -204,7 +204,7 @@ async fn raw(memory: &MemoryObjects, tenant: Uuid, key: &str) -> Bytes {
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn content_is_encrypted_per_tenant(pool: PgPool) {
     let (store, memory) = blobs(&pool, Key::random().unwrap());
-    let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let (a, b) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
     let content = Bytes::from_static(b"Subject: hello\r\n\r\nthe body of a message");
     store.put(a, "mail/1", content.clone()).await.unwrap();
     store.put(b, "mail/1", content.clone()).await.unwrap();
@@ -229,7 +229,7 @@ async fn content_is_encrypted_per_tenant(pool: PgPool) {
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn changed_or_moved_content_is_refused(pool: PgPool) {
     let (store, memory) = blobs(&pool, Key::random().unwrap());
-    let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let (a, b) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
     store.put(a, "mail/1", Bytes::from_static(b"for tenant a")).await.unwrap();
     store.put(b, "mail/1", Bytes::from_static(b"for tenant b")).await.unwrap();
     let sealed = raw(&memory, a, "mail/1").await;
@@ -471,4 +471,25 @@ async fn an_object_that_cannot_be_deleted_holds_up_no_other(pool: PgPool) {
     assert_eq!(garbage::collect(&pool, &store, 10).await.unwrap(), 0);
     let left = sqlx::query_scalar!("SELECT key FROM blob_garbage").fetch_all(&pool).await.unwrap();
     assert_eq!(left, ["stuck"]);
+}
+
+/// Whoever seals inside a transaction holds a connection, perhaps the last one of the pool.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn tenant_keys_do_not_wait_for_a_second_connection(pool: PgPool) {
+    let one = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(3))
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let main = Key::random().unwrap();
+    let keys = TenantKeys::new(one.clone(), main.clone());
+    let tenants: Vec<Uuid> = (1..=5).map(Uuid::from_u128).collect();
+    let tx = one.begin().await.unwrap();
+    let made = futures_util::future::join_all(tenants.iter().map(|tenant| keys.current(*tenant))).await;
+    assert!(made.iter().all(|made| made.as_ref().unwrap().0 == 1));
+    // Known by its number alone, as content names it.
+    TenantKeys::new(one.clone(), main).get(tenants[0], 1).await.unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(keys.rotate(tenants[0]).await.unwrap(), 2);
 }
