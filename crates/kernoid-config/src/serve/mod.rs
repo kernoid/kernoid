@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Serving HTTP, as kernoid's programs do it: the loop that accepts connections, plain or over TLS (`listener`), who is
-//! asking behind a proxy (`forwarded`), and certificates from files (`certificates`).
+//! asking behind a proxy (`forwarded`), what one address may ask (`gate`), and certificates from files (`certificates`).
 
 pub mod certificates;
 pub mod forwarded;
+pub mod gate;
 pub mod listener;
 
 use std::sync::Arc;
