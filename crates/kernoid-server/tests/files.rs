@@ -693,3 +693,322 @@ async fn a_hold_keeps_files_over_webdav(pool: PgPool) {
         StatusCode::NO_CONTENT
     );
 }
+
+const BOB: &str = "/webdav/bob@firma.de";
+
+/// Bob's file manager: a request below his own store.
+async fn bobs(app: &Router, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> (StatusCode, String) {
+    let (status, _, body) =
+        text(app, dav(method, &format!("{BOB}/{path}"), "bob@firma.de", headers, body.to_owned())).await;
+    (status, body)
+}
+
+/// `COPY` or `MOVE` within Bob's store.
+async fn bobs_to(app: &Router, method: &str, from: &str, to: &str) -> StatusCode {
+    bobs(app, method, from, &[("destination", &format!("http://{HOST}{BOB}/{to}"))], "").await.0
+}
+
+/// A drive called `name` on which Alice and Bob have every right.
+async fn drive(app: &Router, name: &str, members: &[Uuid]) -> Uuid {
+    let alice = login(app, "alice@firma.de").await;
+    let drive =
+        alice.send("POST", "/v1/drives", Some(json!({ "name": name }))).await.1["id"].as_str().unwrap().to_owned();
+    for member in members {
+        let grant = json!({ "grantee_kind": "account", "grantee_id": member.to_string(), "rights": "randws" });
+        assert_eq!(alice.status("PUT", &format!("/v1/accounts/{drive}/files/access"), Some(grant)).await, 204);
+    }
+    drive.parse().unwrap()
+}
+
+/// RFC 4918, 9.8.5 and 9.9.4: onto itself, onto what holds it, into what it holds – refused, and nothing is lost.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_directory_copied_or_moved_onto_itself_stays(pool: PgPool) {
+    let (app, _, _) = setup(&pool).await;
+    for directory in ["a", "a/b", "a/b/c"] {
+        assert_eq!(bobs(&app, "MKCOL", directory, &[], "").await.0, StatusCode::CREATED);
+    }
+    assert_eq!(bobs(&app, "PUT", "a/b/c/file.txt", &[], "kept").await.0, StatusCode::CREATED);
+    for method in ["COPY", "MOVE"] {
+        for (from, to) in [
+            ("a/b", "a/b"),
+            ("a/b", "a"),
+            ("a/b/c", "a"),
+            ("a", "a/b"),
+            ("a", "a/new"),
+            ("a", "a/b/c/new"),
+            ("a/b/c/file.txt", "a/b/c/file.txt"),
+            ("a/b/c/file.txt", "a/b"),
+        ] {
+            assert_eq!(bobs_to(&app, method, from, to).await, StatusCode::FORBIDDEN, "{method} {from} {to}");
+            assert_eq!(bobs(&app, "GET", "a/b/c/file.txt", &[], "").await.1, "kept", "{method} {from} {to}");
+        }
+    }
+    let nodes = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_nodes WHERE role IS NULL"#);
+    assert_eq!(nodes.fetch_one(&pool).await.unwrap(), 4);
+    let garbage = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM blob_garbage WHERE due_at <= now()"#);
+    assert_eq!(garbage.fetch_one(&pool).await.unwrap(), 0);
+    // Beside it, it is a copy – with all it holds, or alone.
+    assert_eq!(bobs_to(&app, "COPY", "a/b", "copy").await, StatusCode::CREATED);
+    assert_eq!(bobs(&app, "GET", "copy/c/file.txt", &[], "").await.1, "kept");
+    let to = format!("http://{HOST}{BOB}/alone");
+    let alone = bobs(&app, "COPY", "a/b", &[("destination", &to), ("depth", "0")], "").await.0;
+    assert_eq!(alone, StatusCode::CREATED);
+    assert_eq!(bobs(&app, "GET", "alone/c/file.txt", &[], "").await.0, StatusCode::NOT_FOUND);
+}
+
+/// What a copy or a move cannot do whole it does not begin: what it would replace stays, and nothing is half there.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_copy_that_fails_leaves_what_it_would_replace(pool: PgPool) {
+    let (app, alice, bob) = setup(&pool).await;
+    let team = drive(&app, "Team", &[alice, bob]).await;
+    for directory in ["big", "old"] {
+        assert_eq!(bobs(&app, "MKCOL", directory, &[], "").await.0, StatusCode::CREATED);
+    }
+    for (file, content) in [("big/1", "12345"), ("big/2", "12345"), ("old/precious", "abc")] {
+        assert_eq!(bobs(&app, "PUT", file, &[], content).await.0, StatusCode::CREATED);
+    }
+    sqlx::query!("UPDATE accounts SET files_quota = 19 WHERE id = $1", bob).execute(&pool).await.unwrap();
+    assert_eq!(bobs_to(&app, "COPY", "big", "old").await, StatusCode::INSUFFICIENT_STORAGE);
+    assert_eq!(bobs(&app, "GET", "old/precious", &[], "").await.1, "abc");
+    assert_eq!(bobs(&app, "GET", "old/1", &[], "").await.0, StatusCode::NOT_FOUND);
+    // What is replaced makes room.
+    sqlx::query!("UPDATE accounts SET files_quota = 20 WHERE id = $1", bob).execute(&pool).await.unwrap();
+    assert_eq!(bobs_to(&app, "COPY", "big", "old").await, StatusCode::NO_CONTENT);
+    assert_eq!(bobs(&app, "GET", "old/2", &[], "").await.1, "12345");
+    // Into another store.
+    sqlx::query!("UPDATE accounts SET files_quota = 9 WHERE id = $1", team).execute(&pool).await.unwrap();
+    let to = format!("http://{HOST}/webdav/Team/big");
+    for method in ["COPY", "MOVE"] {
+        let refused = bobs(&app, method, "big", &[("destination", &to)], "").await.0;
+        assert_eq!(refused, StatusCode::INSUFFICIENT_STORAGE);
+        assert_eq!(bobs(&app, "GET", "big/2", &[], "").await.1, "12345");
+    }
+    let there = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_nodes WHERE account_id = $1"#, team);
+    assert_eq!(there.fetch_one(&pool).await.unwrap(), 1, "the trash alone");
+}
+
+/// A file put into a directory while it is moved to another store is in one of the two.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_arrives_during_a_move_is_not_lost(pool: PgPool) {
+    let (app, alice, bob) = setup(&pool).await;
+    drive(&app, "Team", &[alice, bob]).await;
+    for round in 0..8_u64 {
+        assert_eq!(bobs(&app, "MKCOL", &format!("d{round}"), &[], "").await.0, StatusCode::CREATED);
+        for n in 0..6 {
+            assert_eq!(bobs(&app, "PUT", &format!("d{round}/{n}"), &[], "x").await.0, StatusCode::CREATED);
+        }
+        let to = format!("http://{HOST}/webdav/Team/d{round}");
+        let (from, late) = (format!("d{round}"), format!("d{round}/late"));
+        let headers = [("destination", to.as_str())];
+        let moving = bobs(&app, "MOVE", &from, &headers, "");
+        let putting = async {
+            tokio::time::sleep(std::time::Duration::from_millis(round * 12)).await;
+            bobs(&app, "PUT", &late, &[], "late").await
+        };
+        let (moved, put) = tokio::join!(moving, putting);
+        assert_eq!(moved.0, StatusCode::CREATED);
+        if put.0 == StatusCode::CREATED {
+            let there = dav("GET", &format!("/webdav/Team/{late}"), "bob@firma.de", &[], "");
+            let here = bobs(&app, "GET", &late, &[], "").await.0;
+            assert!(text(&app, there).await.0 == StatusCode::OK || here == StatusCode::OK, "round {round}");
+        }
+    }
+}
+
+/// A copy is of the times it was: only the move between stores leaves the earlier versions behind.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_copy_keeps_the_times_and_the_flag(pool: PgPool) {
+    let (app, alice, bob) = setup(&pool).await;
+    drive(&app, "Team", &[alice, bob]).await;
+    assert_eq!(bobs(&app, "PUT", "old", &[], "x").await.0, StatusCode::CREATED);
+    sqlx::query!(
+        "UPDATE file_nodes SET created = '2001-01-01Z', modified = '2002-02-02Z', executable = true WHERE name = 'old'"
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(bobs_to(&app, "COPY", "old", "copy").await, StatusCode::CREATED);
+    let to = format!("http://{HOST}/webdav/Team/moved");
+    assert_eq!(bobs(&app, "MOVE", "old", &[("destination", &to)], "").await.0, StatusCode::CREATED);
+    let kept = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM file_nodes WHERE name IN ('copy', 'moved') AND created = '2001-01-01Z'
+           AND modified = '2002-02-02Z' AND executable"#
+    );
+    assert_eq!(kept.fetch_one(&pool).await.unwrap(), 2);
+}
+
+/// `If-Match` and `If-None-Match` (RFC 9110, 13.1) and the tags of `If` (RFC 4918, 10.4) are honoured by whatever writes.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn conditions_keep_changes_of_others(pool: PgPool) {
+    let (app, _, _) = setup(&pool).await;
+    let tag = async |name: &str| {
+        let answer = text(&app, dav("GET", &format!("{BOB}/{name}"), "bob@firma.de", &[], "")).await;
+        answer.1["etag"].to_str().unwrap().to_owned()
+    };
+    assert_eq!(bobs(&app, "PUT", "f", &[("if-none-match", "*")], "1").await.0, StatusCode::CREATED);
+    let first = tag("f").await;
+    assert_eq!(bobs(&app, "PUT", "f", &[("if-match", &first)], "2").await.0, StatusCode::NO_CONTENT);
+    let second = tag("f").await;
+    let to = format!("http://{HOST}{BOB}/g");
+    let (stale, unmatched) = (format!("([{first}])"), format!("(Not [{second}])"));
+    for (method, header, value) in [
+        ("PUT", "if-none-match", "*"),
+        ("PUT", "if-none-match", second.as_str()),
+        ("PUT", "if-match", &first),
+        ("PUT", "if", &stale),
+        ("PUT", "if", &unmatched),
+        ("DELETE", "if-match", &first),
+        ("DELETE", "if", &stale),
+        ("MOVE", "if-match", &first),
+        ("COPY", "if-match", &first),
+        ("PROPPATCH", "if-match", &first),
+    ] {
+        let (status, _) = bobs(&app, method, "f", &[(header, value), ("destination", &to)], "3").await;
+        assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{method} {header}: {value}");
+        assert_eq!(bobs(&app, "GET", "f", &[], "").await.1, "2");
+    }
+    assert_eq!(bobs(&app, "PUT", "new", &[("if-match", "*")], "x").await.0, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(bobs(&app, "GET", "new", &[], "").await.0, StatusCode::NOT_FOUND);
+    let both = format!("\"other\", {second}");
+    assert_eq!(bobs(&app, "PUT", "f", &[("if-match", &both)], "3").await.0, StatusCode::NO_CONTENT);
+    let third = format!("([{}])", tag("f").await);
+    assert_eq!(bobs(&app, "DELETE", "f", &[("if", &third)], "").await.0, StatusCode::NO_CONTENT);
+}
+
+/// WebDAV shows no vaults: what holds one is not removed by who cannot know of it.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_directory_with_a_vault_is_not_removed_over_webdav(pool: PgPool) {
+    let (app, _, _) = setup(&pool).await;
+    for directory in ["a", "a/b", "a/b/Safe", "other"] {
+        assert_eq!(bobs(&app, "MKCOL", directory, &[], "").await.0, StatusCode::CREATED);
+    }
+    sqlx::query!("UPDATE file_nodes SET vault_id = id, encrypted_name = 'x' WHERE name = 'Safe'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body) = bobs(&app, "DELETE", "a", &[], "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(body.contains("vault"), "{body}");
+    for method in ["COPY", "MOVE"] {
+        assert_eq!(bobs_to(&app, method, "other", "a/b").await, StatusCode::FORBIDDEN);
+    }
+    let there = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_nodes WHERE name = 'Safe'"#);
+    assert_eq!(there.fetch_one(&pool).await.unwrap(), 1);
+    // Moved within the store, it goes along.
+    assert_eq!(bobs_to(&app, "MOVE", "a/b", "b").await, StatusCode::CREATED);
+    assert_eq!(bobs(&app, "DELETE", "a", &[], "").await.0, StatusCode::NO_CONTENT);
+}
+
+/// A lock on a directory keeps its members (RFC 4918, 7.4), a lock names who took it, and only who may write refreshes.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_lock_keeps_the_members_of_a_directory(pool: PgPool) {
+    let (app, alice, bob) = setup(&pool).await;
+    let team = drive(&app, "Team", &[alice, bob]).await;
+    let info = r#"<?xml version="1.0"?><D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype><D:owner>Alice's laptop</D:owner></D:lockinfo>"#;
+    let (at, as_bob) = ("/webdav/Team", "bob@firma.de");
+    for directory in ["locked", "free"] {
+        assert_eq!(
+            text(&app, dav("MKCOL", &format!("{at}/{directory}"), as_bob, &[], "")).await.0,
+            StatusCode::CREATED
+        );
+    }
+    for file in ["locked/f", "free/f"] {
+        assert_eq!(text(&app, dav("PUT", &format!("{at}/{file}"), as_bob, &[], "x")).await.0, StatusCode::CREATED);
+    }
+    let lock = dav("LOCK", &format!("{at}/locked"), "alice@firma.de", &[("depth", "0")], info);
+    let (status, headers, _) = text(&app, lock).await;
+    assert_eq!(status, StatusCode::OK);
+    let token = format!("({})", headers["lock-token"].to_str().unwrap());
+    let to = |name: &str| format!("http://{HOST}{at}/{name}");
+    for (method, path, destination, body) in [
+        ("DELETE", "locked/f", None, ""),
+        ("PUT", "locked/new", None, "x"),
+        ("MKCOL", "locked/new", None, ""),
+        ("MOVE", "locked/f", Some("free/new"), ""),
+        ("MOVE", "free/f", Some("locked/new"), ""),
+        ("COPY", "free/f", Some("locked/new"), ""),
+        ("COPY", "free/f", Some("locked/f"), ""),
+        ("LOCK", "locked/new", None, info),
+    ] {
+        let destination = destination.map(to);
+        let headers: Vec<(&str, &str)> = destination.iter().map(|to| ("destination", to.as_str())).collect();
+        let answer = text(&app, dav(method, &format!("{at}/{path}"), as_bob, &headers, body)).await;
+        assert_eq!(answer.0, StatusCode::LOCKED, "{method} {path}");
+    }
+    let shown = text(&app, dav("PROPFIND", &format!("{at}/locked"), as_bob, &[("depth", "0")], "")).await.2;
+    assert!(shown.contains("Alice's laptop") || shown.contains("Alice&apos;s laptop"), "{shown}");
+    // Its holder does all of it.
+    let headers = [("if", token.as_str())];
+    let gone = dav("DELETE", &format!("{at}/locked/f"), "alice@firma.de", &headers, "");
+    assert_eq!(text(&app, gone).await.0, StatusCode::NO_CONTENT);
+    // Another store's path refreshes nothing; and once she may only read, nor does this one.
+    let refresh = async |path: &str| text(&app, dav("LOCK", path, "alice@firma.de", &headers, "")).await.0;
+    assert_eq!(refresh(&format!("{at}/locked")).await, StatusCode::OK);
+    assert_eq!(refresh("/webdav/alice@firma.de/").await, StatusCode::PRECONDITION_FAILED);
+    sqlx::query!("UPDATE file_access SET rights = 'r' WHERE owner_id = $1 AND grantee_account = $2", team, alice)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(refresh(&format!("{at}/locked")).await, StatusCode::FORBIDDEN);
+}
+
+/// Nothing is stored for who may not write, nor what cannot fit.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn nothing_is_stored_before_it_may_be(pool: PgPool) {
+    let (app, alice, bob) = setup(&pool).await;
+    let team = drive(&app, "Team", &[alice, bob]).await;
+    let put = async |path: &str, body: &'static str| {
+        let headers = [("content-length", &*body.len().to_string())].map(|(name, value)| (name, value.to_owned()));
+        let headers: Vec<(&str, &str)> = headers.iter().map(|(name, value)| (*name, value.as_str())).collect();
+        text(&app, dav("PUT", path, "bob@firma.de", &headers, body)).await.0
+    };
+    assert_eq!(put("/webdav/Team/f", "x").await, StatusCode::CREATED);
+    sqlx::query!("UPDATE file_access SET rights = 'r' WHERE owner_id = $1 AND grantee_account = $2", team, bob)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query!("UPDATE accounts SET files_quota = 3 WHERE id = $1", bob).execute(&pool).await.unwrap();
+    assert_eq!(put("/webdav/Team/f", "x").await, StatusCode::FORBIDDEN);
+    assert_eq!(put("/webdav/Team/new", "x").await, StatusCode::FORBIDDEN);
+    assert_eq!(put(&format!("{BOB}/new"), "four").await, StatusCode::INSUFFICIENT_STORAGE);
+    let stored = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM blob_garbage"#);
+    assert_eq!(stored.fetch_one(&pool).await.unwrap(), 0);
+}
+
+/// Stores of the same name are told apart by something of their own, not by their order.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_store_keeps_its_name_when_another_goes(pool: PgPool) {
+    let (app, alice, bob) = setup(&pool).await;
+    let first = drive(&app, "Team", &[alice, bob]).await;
+    for _ in 0..2 {
+        drive(&app, "Team", &[alice, bob]).await;
+    }
+    let names = async || {
+        let body = text(&app, dav("PROPFIND", "/webdav/", "bob@firma.de", &[("depth", "1")], "")).await.2;
+        let mut names: Vec<String> = body
+            .split("<D:displayname>")
+            .skip(1)
+            .map(|rest| rest.split('<').next().unwrap().to_owned())
+            .filter(|name| name.starts_with("Team"))
+            .collect();
+        names.sort();
+        names
+    };
+    let all = names().await;
+    assert_eq!(all.len(), 3);
+    let path = |name: &str| format!("/webdav/{}", name.replace(' ', "%20"));
+    for name in &all {
+        let put = dav("PUT", &format!("{}/which", path(name)), "bob@firma.de", &[], name.clone());
+        assert_eq!(text(&app, put).await.0, StatusCode::CREATED);
+    }
+    // One of the three goes: the others keep their names, and no name leads to another store.
+    sqlx::query!("DELETE FROM file_access WHERE owner_id = $1 AND grantee_account = $2", first, bob)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(names().await.len(), 2);
+    for name in &all {
+        let answer = text(&app, dav("GET", &format!("{}/which", path(name)), "bob@firma.de", &[], "")).await;
+        assert!(answer.0 == StatusCode::NOT_FOUND || &answer.2 == name, "{name} leads to {}", answer.2);
+    }
+}

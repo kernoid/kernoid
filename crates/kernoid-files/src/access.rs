@@ -254,7 +254,7 @@ impl Files {
                  AND EXISTS (SELECT 1 FROM account_services s WHERE s.account_id = a.id AND s.service = 'files' AND s.state = 'on')
                  AND (f.grantee_account = $1
                       OR f.grantee_group IN (SELECT group_id FROM group_members WHERE account_id = $1))
-               ORDER BY a.display_name"#,
+               ORDER BY a.display_name, a.id"#,
             user,
         )
         .fetch_all(&self.pool)
@@ -292,9 +292,7 @@ impl Files {
         )
         .fetch_all(&mut *tx)
         .await?;
-        for id in ids {
-            changes::record(&mut tx, owner, modseq, id, changes::Change::Updated).await?;
-        }
+        changes::record_all(&mut tx, owner, modseq, &ids, changes::Change::Updated).await?;
         tx.commit().await?;
         Ok(())
     }

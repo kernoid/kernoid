@@ -36,6 +36,28 @@ pub(crate) async fn record(
     Ok(())
 }
 
+/// The same for many nodes at once.
+pub(crate) async fn record_all(
+    connection: &mut PgConnection,
+    account: Uuid,
+    modseq: i64,
+    nodes: &[Uuid],
+    change: Change,
+) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO file_changes (account_id, modseq, node_id, change)
+         SELECT $1, $2, id, $4 FROM unnest($3::uuid[]) AS id
+         ON CONFLICT (account_id, modseq, node_id) DO NOTHING",
+        account,
+        modseq,
+        nodes,
+        change.as_str(),
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 impl Files {
     /// The nodes that changed after `since`, at most `max` of them (RFC 8620, 5.2): a change of more nodes at once is
     /// [`FilesError::CannotCalculateChanges`].

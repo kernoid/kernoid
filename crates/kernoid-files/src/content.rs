@@ -133,7 +133,7 @@ fn sha(value: &[u8]) -> [u8; 32] {
 /// stores may share parts (a copy does), and each store is changed under its own row alone: without this, one store
 /// could hand parts to the garbage while another – somebody else's – is just taking them, and two giving them up at
 /// once would each take the other for one that still needs them. Locked in order, and by a bounded number of keys.
-async fn lock_prefixes(connection: &mut PgConnection, prefixes: &[&str]) -> Result<()> {
+pub(crate) async fn lock_prefixes(connection: &mut PgConnection, prefixes: &[&str]) -> Result<()> {
     /// Tells these locks from other advisory locks of two numbers.
     const CLASS: i32 = 0x6b66_7078;
     if prefixes.is_empty() {
@@ -149,6 +149,20 @@ async fn lock_prefixes(connection: &mut PgConnection, prefixes: &[&str]) -> Resu
     .fetch_all(connection)
     .await?;
     Ok(())
+}
+
+/// The prefixes of all contents of a node and what lies below it.
+pub(crate) async fn prefixes_below(connection: &mut PgConnection, node: Uuid) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar!(
+        "WITH RECURSIVE tree AS (
+             SELECT id FROM file_nodes WHERE id = $1
+             UNION ALL
+             SELECT n.id FROM file_nodes n JOIN tree ON n.parent_id = tree.id)
+         SELECT DISTINCT prefix FROM file_contents WHERE node_id IN (SELECT id FROM tree)",
+        node,
+    )
+    .fetch_all(connection)
+    .await?)
 }
 
 /// Gives stored content to a file of the locked store, as a new content row; counts it against the quota.
@@ -211,16 +225,19 @@ pub(crate) async fn released(tx: &mut PgConnection, locked: &mut Locked, gone: V
     locked.charge(tx, -freed).await?;
     let prefixes: Vec<&str> = gone.iter().map(|content| content.prefix.as_str()).collect();
     lock_prefixes(tx, &prefixes).await?;
-    for content in gone {
-        let named = sqlx::query_scalar!(
-            r#"SELECT EXISTS (SELECT 1 FROM file_contents WHERE prefix = $1) AS "named!""#,
-            content.prefix
-        )
-        .fetch_one(&mut *tx)
-        .await?;
-        if !named {
-            parts::mark_now(tx, locked.tenant, &content.prefix, content.parts as u32).await?;
-        }
+    let prefixes: Vec<String> = gone.iter().map(|content| content.prefix.clone()).collect();
+    let parts: Vec<i32> = gone.iter().map(|content| content.parts).collect();
+    let unnamed = sqlx::query!(
+        r#"SELECT DISTINCT g.prefix AS "prefix!", g.parts AS "parts!"
+           FROM unnest($1::text[], $2::int[]) AS g (prefix, parts)
+           WHERE NOT EXISTS (SELECT 1 FROM file_contents c WHERE c.prefix = g.prefix)"#,
+        &prefixes,
+        &parts,
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for content in unnamed {
+        parts::mark_now(tx, locked.tenant, &content.prefix, content.parts as u32).await?;
     }
     Ok(())
 }

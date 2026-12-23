@@ -12,7 +12,9 @@ use kernoid_accounts::{
     services::Service,
     tenant::{E2ePolicy, E2eRule},
 };
-use kernoid_files::{FileAccess, Files, FilesError, Limits, NewNode, NewVault, NodeInfo, NodeUpdate, Role, SetOptions};
+use kernoid_files::{
+    Copying, FileAccess, Files, FilesError, Limits, NewNode, NewVault, NodeInfo, NodeUpdate, Role, SetOptions,
+};
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use sqlx::PgPool;
@@ -222,8 +224,9 @@ async fn a_vault_on_a_space_names_it_and_holds_nothing(pool: PgPool) {
     assert!(matches!(files.create(&own, inside, &options).await, Err(FilesError::Invalid(_))));
     let plain = NewNode::directory(Some(node.id), "Plain");
     assert!(matches!(files.create(&own, plain, &options).await, Err(FilesError::Invalid(_))));
-    let view = files.view(own.clone()).await.unwrap();
-    assert!(files.copy_tree(&own, &view, &node, None, "Copy".into(), &options).await.is_err());
+    let copying =
+        Copying { from: &own, node: node.id, to: &own, parent: None, name: "Copy".into(), options, alone: false };
+    assert!(matches!(files.copy(copying).await, Err(FilesError::HoldsVault)));
 
     // Destroyed, its space waits for the worker.
     files.destroy(&own, node.id, true).await.unwrap();
@@ -231,4 +234,27 @@ async fn a_vault_on_a_space_names_it_and_holds_nothing(pool: PgPool) {
     let waiting: Vec<String> =
         sqlx::query_scalar("SELECT space FROM relay_space_removals").fetch_all(&pool).await.unwrap();
     assert_eq!(waiting, [space]);
+}
+
+/// The name of a node in a vault is its encrypted name: changing it takes the right to rename, like any name.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_encrypted_name_changes_only_with_the_right_to_rename(pool: PgPool) {
+    let (identity, files, tenant) = setup(pool.clone()).await;
+    let (alice, bob) = (account(&identity, tenant, "alice").await, account(&identity, tenant, "bob").await);
+    let own = FileAccess::own(alice);
+    let options = SetOptions::default();
+    let vault = openpgp_vault(&pool, &files, &own, "v-1", b"wrapped for alice").await;
+    let content = files.store_bytes(alice, Bytes::from_static(b"ciphertext")).await.unwrap();
+    let file = named(NewNode::file(Some(vault.id), "f-1", content, None), b"name of the file");
+    let file = files.create(&own, file, &options).await.unwrap().node;
+
+    let bobs = Principal::Account(bob);
+    identity.set_file_access(alice, Some(vault.id), bobs, "rw", "operator").await.unwrap();
+    let as_bob = files.access(bob, alice).await.unwrap();
+    let rename = NodeUpdate { encrypted_name: Some(b"another".to_vec()), ..NodeUpdate::default() };
+    let refused = files.update(&as_bob, file.id, rename.clone(), &options).await;
+    assert!(matches!(refused, Err(FilesError::Forbidden(_))), "{refused:?}");
+    identity.set_file_access(alice, Some(vault.id), bobs, "rn", "operator").await.unwrap();
+    let as_bob = files.access(bob, alice).await.unwrap();
+    files.update(&as_bob, file.id, rename, &options).await.unwrap();
 }

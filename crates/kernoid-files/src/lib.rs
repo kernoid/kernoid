@@ -13,6 +13,7 @@ mod changes;
 mod content;
 pub mod copy;
 mod directories;
+mod guard;
 pub mod holder;
 pub mod housekeeping;
 mod locks;
@@ -23,12 +24,16 @@ mod vault;
 pub use access::{FileAccess, Rights, SharedStore, View};
 pub use changes::{Changes, prune_changes};
 pub use content::{Content, ContentInfo, Readable};
+pub use copy::{Copied, Copying, Original};
 pub use directories::DirectoryInfo;
+pub use guard::Guard;
 pub use locks::{Lock, LockRequest};
 pub use node::{
     FORBIDDEN_CHARS, MAX_DEPTH, MAX_DESTROY, MAX_NAME, NewNode, NewVault, NodeInfo, NodeType, NodeUpdate, OnExists,
     Role, SetOptions, Written, check_media_type, check_name,
 };
+
+use std::sync::Arc;
 
 use kernoid_store::{BlobError, BlobStore, PgPool, expected::Expected, holds::Held};
 use sqlx::PgConnection;
@@ -57,6 +62,12 @@ pub enum FilesError {
     /// A WebDAV lock of someone else holds the node (HTTP 423).
     #[error("the node is locked")]
     Locked,
+    /// It holds a vault, which is not copied, and which who cannot know of it (WebDAV) does not remove.
+    #[error("it holds a vault, which only kernoid's apps move and remove")]
+    HoldsVault,
+    /// Somebody changed it since the caller looked at it (HTTP 412).
+    #[error("it was changed meanwhile")]
+    Changed,
     /// Storing it would take the account over its quota (JMAP `overQuota`).
     #[error("the account's quota does not leave room for it")]
     OverQuota,
@@ -97,7 +108,9 @@ pub struct Files {
     pool: PgPool,
     blobs: BlobStore,
     limits: Limits,
-    expected: Option<Expected>,
+    /// The states the call expects, each of another account.
+    expected: Vec<Expected>,
+    guard: Option<Arc<Guard>>,
 }
 
 /// An account's file store as a transaction sees it after taking its row.
@@ -112,22 +125,31 @@ struct Locked {
     expected: Option<Expected>,
     /// Whether any hold is in force in the tenant ([`Locked::held`]).
     holds: bool,
+    /// What a WebDAV request says about what it changes.
+    guard: Option<Arc<Guard>>,
 }
 
 impl Files {
     pub fn new(pool: PgPool, blobs: BlobStore, limits: Limits) -> Self {
-        Self { pool, blobs, limits, expected: None }
+        Self { pool, blobs, limits, expected: Vec::new(), guard: None }
     }
 
-    /// The same store for one call that expects a state of an account: until the call's first change of it, every change
+    /// The same store for one call that expects a state of an account – besides the states of others it expects already:
+    /// until the call's first change of it, every change
     /// is refused with [`FilesError::Missed`] once somebody else changed it.
     pub fn expecting(&self, expected: Expected) -> Self {
-        Self { expected: Some(expected), ..self.clone() }
+        let mut files = self.clone();
+        files.expected.push(expected);
+        files
     }
 
     /// Whether this is for a call that expects a state.
     pub fn expects(&self) -> bool {
-        self.expected.is_some()
+        !self.expected.is_empty()
+    }
+
+    fn expected_of(&self, account: Uuid) -> Option<Expected> {
+        self.expected.iter().find(|expected| expected.account() == account).cloned()
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -180,11 +202,15 @@ impl Files {
             modseq: row.modseq,
             used_bytes: row.used_bytes,
             quota: row.files_quota,
-            expected: self.expected.clone(),
+            expected: self.expected_of(account),
             holds: row.holds,
+            guard: self.guard.clone(),
         };
-        if let Some(expected) = &self.expected {
+        if let Some(expected) = &locked.expected {
             expected.check::<FilesError>(tx, account, locked.modseq).await?;
+        }
+        if let Some(guard) = &self.guard {
+            guard.check(tx, account).await?;
         }
         if created.is_some() {
             node::create_defaults(tx, &mut locked).await?;
@@ -210,8 +236,9 @@ impl Files {
                 modseq: row.modseq,
                 used_bytes: row.used_bytes,
                 quota: row.files_quota,
-                expected: self.expected.clone(),
+                expected: self.expected_of(account),
                 holds: row.holds,
+                guard: self.guard.clone(),
             }),
             None => self.lock_store(tx, account).await,
         }

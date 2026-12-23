@@ -126,6 +126,18 @@ retention holds for it too (KPR 0002, 6).
 Destroying a directory with all it holds (`onDestroyRemoveChildren`) destroys at most 10 000 nodes at once; a larger
 subtree is refused and the client destroys it in parts (the draft, section 10.3).
 
+### 7.1 Copying and moving
+
+`FileNode/copy`, WebDAV `COPY` and `MOVE` are one operation in one transaction. It takes the stores involved in the order
+of their ids, checks rights, locks, conditions and quota under them, puts away what is replaced and makes the copy: it
+happens as a whole or not at all, and what was to be replaced stays where it fails.
+
+- A copy shares the contents' parts and keeps `created`, `modified` and `executable`; it has no versions. It counts against
+  the target's quota.
+- A move to another store needs `mayDelete` where it comes from and removes exactly what it copied. A node made or
+  changed there meanwhile cannot get lost: changes to that store wait for the move.
+- A node is not copied onto itself, onto one of its ancestors or below itself.
+
 ## 8. JMAP
 
 The capability `urn:ietf:params:jmap:filenode` is in the session for every store the caller reaches – its own, those
@@ -173,19 +185,27 @@ shared with it (`isPersonal` false), and the tenant's drives it has rights on (`
 WebDAV (RFC 4918, classes 1 and 2) at `/webdav/` of every instance host. Login as for JMAP (section 8).
 
 - `/webdav/` lists the stores the caller reaches as collections: its own by its login name, others by their names (an
-  owner's address, a drive's name). Below a store, paths are the nodes' names.
+  owner's address, a drive's name). Stores of the same name each carry the last eight digits of their id in parentheses,
+  so that such a path never leads to another store. Below a store, paths are the nodes' names.
 - **Methods:** `OPTIONS`, `PROPFIND` (depth 0 and 1; `infinity` answers like 1), `GET` and `HEAD` (with ranges), `PUT`
   (streaming; an existing file gets new content and the old becomes a version), `DELETE`, `MKCOL`, `COPY`, `MOVE`,
   `PROPPATCH` (accepted, not kept), `LOCK`, `UNLOCK`.
-- `COPY` and `MOVE` work within a store and into any other store the caller reaches: what they may read is copied,
-  sharing the content's parts, and counts against the target's quota; a move between stores needs `mayDelete` and
-  deletes after copying.
+- `COPY` and `MOVE` work within a store and into any other store the caller reaches (section 7.1). `COPY` of a
+  directory with `Depth: 0` makes the directory alone. A resource copied or moved onto itself, onto a directory it lies in
+  or below itself is refused (403). A directory that holds a vault is not copied, moved to another store or deleted over
+  WebDAV, which does not show the vault (403).
+- **Conditions:** `If-Match`, `If-None-Match` and the ETags of `If` hold for `PUT`, `DELETE`, `MOVE`, `COPY`, `MKCOL` and
+  `LOCK`, for the resource and for what `If` names. They are checked in the transaction that changes it; one that does not
+  hold answers 412.
+- `PUT` and `LOCK` check the rights and the room before any content is stored.
 - **Properties:** `displayname`, `resourcetype`, `getcontentlength`, `getcontenttype`, `getetag` (the content id; for
   a directory its last change), `getlastmodified`, `creationdate`, `supportedlock`, `lockdiscovery`, and for a store
   `quota-used-bytes` and `quota-available-bytes` (RFC 4331).
 - **Locks** (`file_locks`): write locks, exclusive or shared, on a node or a directory with all below it, for at most
-  an hour unless refreshed. A change to what a lock holds needs its token in the `If` header (423 otherwise). A lock on
-  a free name makes an empty file there. Only WebDAV honours locks.
+  an hour unless refreshed. A change to what a lock holds needs its token in the `If` header (423 otherwise); a
+  lock on a directory also holds which members it has. This is checked in the transaction of the change. Refreshing a lock
+  needs its token and the right to write there. `owner` is kept as sent, up to 4096 bytes. A lock on a free name makes
+  an empty file there. Only WebDAV honours locks.
 - Media types of files sent without one are guessed from the name.
 - WebDAV does not show vaults (KPR 0006).
 
@@ -210,7 +230,7 @@ The draft's rights (section 5): `mayRead`, `mayAddChildren`, `mayRename`, `mayDe
 - A node is **discoverable** if the user may read it, or if it or a node below it is granted to them; discoverable
   nodes above what is granted show their name only.
 - Creating at the top of a store needs `mayAddChildren` on the whole store (`mayCreateTopLevelFileNode`). Moving needs
-  `mayRename`, and `mayAddChildren` where it goes; destroying a directory with what it holds needs `mayDelete` and
+  `mayRename`, and `mayAddChildren` where it goes; changing the encrypted name of a node in a vault is a rename; destroying a directory with what it holds needs `mayDelete` and
   `mayRead` on it.
 
 ### 11.2 Who grants

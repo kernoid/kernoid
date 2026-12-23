@@ -8,8 +8,8 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup, role::Principal, services::Service};
 use kernoid_files::{
-    Content, FileAccess, Files, FilesError, Limits, LockRequest, MAX_DEPTH, NewNode, NodeUpdate, OnExists, Rights,
-    Role, SetOptions,
+    Content, Copying, FileAccess, Files, FilesError, Limits, LockRequest, MAX_DEPTH, NewNode, NodeUpdate, OnExists,
+    Rights, Role, SetOptions,
 };
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
@@ -467,14 +467,22 @@ async fn a_copy_made_during_an_erasure_is_whole_or_not_there(pool: PgPool) {
         let content = setup.content(owner, b"shared bytes").await;
         let node = NewNode::file(None, "a.txt", content, None);
         let node = setup.files.create(&own(owner), node, &options()).await.unwrap().node;
-        let view = setup.files.view(own(owner)).await.unwrap();
         let holder = FilesHolder::new(setup.files.clone());
         let subject = Subject { owner: setup.tenant.to_string(), id: owner.to_string() };
         let scope = Scope::default();
-        let (mine, set) = (own(bob), options());
+        let (mine, theirs) = (own(bob), own(owner));
         let copy = async {
             tokio::time::sleep(std::time::Duration::from_micros(round * 400)).await;
-            setup.files.copy_tree(&mine, &view, &node, None, format!("{round}.txt"), &set).await
+            let copying = Copying {
+                from: &theirs,
+                node: node.id,
+                to: &mine,
+                parent: None,
+                name: format!("{round}.txt"),
+                options: options(),
+                alone: false,
+            };
+            Ok::<_, FilesError>(setup.files.copy(copying).await?.node)
         };
         let (erased, copy) = tokio::join!(holder.erase(&subject, &scope), copy);
         erased.unwrap();
@@ -546,7 +554,16 @@ async fn a_hold_keeps_files_and_their_versions(pool: PgPool) {
     let away = NodeUpdate { parent: Some(Some(trash)), ..NodeUpdate::default() };
     files.update(&me, report, away, &options()).await.unwrap();
     held(files.destroy(&me, report, true).await);
-    assert!(matches!(files.refuse_held(alice, report).await, Err(FilesError::Held)));
+    let away = Copying {
+        from: &me,
+        node: report,
+        to: &him,
+        parent: None,
+        name: "report".into(),
+        options: options(),
+        alone: false,
+    };
+    assert!(matches!(files.move_across(away).await, Err(FilesError::Held)));
     // Its versions stay, more than are kept otherwise.
     for bytes in [b"22".as_slice(), b"333", b"4444"] {
         let content = setup.content(alice, bytes).await;
@@ -570,4 +587,65 @@ async fn a_hold_keeps_files_and_their_versions(pool: PgPool) {
     held(files.destroy(&me, report, true).await);
     lift(&pool).await;
     files.destroy(&me, report, true).await.unwrap();
+}
+
+/// Who sees a directory only in one of two places learns of everything in it when it moves between them.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_move_across_a_share_is_told_for_everything_below(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let files = &setup.files;
+    let me = own(alice);
+    let make = async |parent: Option<Uuid>, name: &str| {
+        files.create(&me, NewNode::directory(parent, name), &options()).await.unwrap().node.id
+    };
+    let shared = make(None, "Shared").await;
+    let private = make(None, "Private").await;
+    let moved = make(Some(private), "moved").await;
+    let child = make(Some(moved), "child").await;
+    let grandchild = make(Some(child), "grandchild").await;
+    setup.identity.set_file_access(alice, Some(shared), Principal::Account(bob), "r", WHO).await.unwrap();
+
+    let sorted = |mut ids: Vec<Uuid>| {
+        ids.sort_unstable();
+        ids
+    };
+    for to in [shared, private] {
+        let start = files.state(alice).await.unwrap();
+        let update = NodeUpdate { parent: Some(Some(to)), ..NodeUpdate::default() };
+        files.update(&me, moved, update, &options()).await.unwrap();
+        let changes = files.changes(alice, start, None).await.unwrap();
+        assert_eq!(sorted(changes.updated), sorted(vec![moved, child, grandchild]));
+    }
+    // Within the same shares, only what moved.
+    let start = files.state(alice).await.unwrap();
+    let rename = NodeUpdate { name: Some("renamed".into()), ..NodeUpdate::default() };
+    files.update(&me, moved, rename, &options()).await.unwrap();
+    assert_eq!(files.changes(alice, start, None).await.unwrap().updated, vec![moved]);
+}
+
+/// What is removed after a copy is what was copied: something that came in or changed meanwhile keeps it all.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_original_that_changed_since_its_copy_stays(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let files = &setup.files;
+    let me = own(alice);
+    let top = files.create(&me, NewNode::directory(None, "top"), &options()).await.unwrap().node;
+    let copying = |name: &str| Copying {
+        from: &me,
+        node: top.id,
+        to: &me,
+        parent: None,
+        name: name.into(),
+        options: options(),
+        alone: false,
+    };
+    let copied = files.copy(copying("one")).await.unwrap();
+    let late = files.create(&me, NewNode::directory(Some(top.id), "late"), &options()).await.unwrap().node;
+    assert!(matches!(files.destroy_copied(&me, &copied.original).await, Err(FilesError::Changed)));
+    assert_eq!(files.get(alice, &[top.id, late.id]).await.unwrap().len(), 2);
+    let copied = files.copy(copying("two")).await.unwrap();
+    assert_eq!(files.destroy_copied(&me, &copied.original).await.unwrap().len(), 2);
+    assert!(files.get(alice, &[top.id, late.id]).await.unwrap().is_empty());
 }

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     FileAccess, Files, FilesError, Locked, Result, Rights,
-    changes::{Change, record},
+    changes::{Change, record, record_all},
     content::{self, Content, ContentInfo, Readable, Released},
     holder::KIND,
 };
@@ -285,7 +285,7 @@ macro_rules! node_info {
 }
 
 /// The vault a node lies in, if any.
-async fn vault_of(connection: &mut PgConnection, account: Uuid, node: Option<Uuid>) -> Result<Option<Uuid>> {
+pub(crate) async fn vault_of(connection: &mut PgConnection, account: Uuid, node: Option<Uuid>) -> Result<Option<Uuid>> {
     let Some(node) = node else { return Ok(None) };
     Ok(sqlx::query_scalar!("SELECT vault_id FROM file_nodes WHERE id = $1 AND account_id = $2", node, account)
         .fetch_optional(connection)
@@ -355,7 +355,7 @@ pub(crate) async fn placed_in_vault(
 }
 
 /// The nodes of `account` among `ids`.
-async fn load(connection: &mut PgConnection, account: Uuid, ids: &[Uuid]) -> Result<Vec<NodeInfo>> {
+pub(crate) async fn load(connection: &mut PgConnection, account: Uuid, ids: &[Uuid]) -> Result<Vec<NodeInfo>> {
     let rows = sqlx::query!(
         "SELECT id, parent_id, node_type, name, role, content_id, size, media_type, executable,
                 created, modified, accessed, changed, is_subscribed, vault_id, vault_key, encrypted_name, space_id,
@@ -369,12 +369,12 @@ async fn load(connection: &mut PgConnection, account: Uuid, ids: &[Uuid]) -> Res
     Ok(rows.into_iter().map(|row| node_info!(row)).collect())
 }
 
-async fn load_one(connection: &mut PgConnection, account: Uuid, id: Uuid) -> Result<NodeInfo> {
+pub(crate) async fn load_one(connection: &mut PgConnection, account: Uuid, id: Uuid) -> Result<NodeInfo> {
     load(connection, account, &[id]).await?.pop().ok_or(FilesError::NotFound("the node"))
 }
 
 /// The ancestors of a node, its parent first.
-async fn ancestors(connection: &mut PgConnection, id: Uuid) -> Result<Vec<Uuid>> {
+pub(crate) async fn ancestors(connection: &mut PgConnection, id: Uuid) -> Result<Vec<Uuid>> {
     Ok(sqlx::query_scalar!(
         r#"WITH RECURSIVE up AS (
                SELECT parent_id AS id, 1 AS depth FROM file_nodes WHERE id = $1 AND parent_id IS NOT NULL
@@ -414,6 +414,39 @@ pub(crate) async fn rights_of(connection: &mut PgConnection, access: &FileAccess
         return Ok(Rights::ALL);
     }
     Ok(access.rights(id, &rights_ancestors(connection, id).await?))
+}
+
+/// Whether something is granted on only one of two lists of directories, which rights come from.
+async fn shared_otherwise(
+    connection: &mut PgConnection,
+    account: Uuid,
+    before: &[Uuid],
+    after: &[Uuid],
+) -> Result<bool> {
+    let left = before.iter().filter(|id| !after.contains(id));
+    let entered = after.iter().filter(|id| !before.contains(id));
+    let differing: Vec<Uuid> = left.chain(entered).copied().collect();
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM file_access WHERE owner_id = $1 AND node_id = ANY($2)) AS "shared!""#,
+        account,
+        &differing,
+    )
+    .fetch_one(connection)
+    .await?)
+}
+
+/// A node and all that lies below it.
+async fn subtree(connection: &mut PgConnection, id: Uuid) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar!(
+        r#"WITH RECURSIVE tree AS (
+               SELECT id FROM file_nodes WHERE id = $1
+               UNION ALL
+               SELECT n.id FROM file_nodes n JOIN tree ON n.parent_id = tree.id)
+           SELECT id AS "id!" FROM tree"#,
+        id,
+    )
+    .fetch_all(connection)
+    .await?)
 }
 
 /// The trash of a store, if `parent` is it.
@@ -575,8 +608,18 @@ async fn kept(tx: &mut PgConnection, held: &Held, top: Uuid, ids: &[Uuid]) -> Re
     Ok(found.contents && held.all_of(KIND) || spaces.iter().any(|space| held.space(space)))
 }
 
+/// Whether something of a vault is among these nodes.
+async fn holds_vault(connection: &mut PgConnection, ids: &[Uuid]) -> Result<bool> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM file_nodes WHERE id = ANY($1) AND vault_id IS NOT NULL) AS "holds!""#,
+        ids,
+    )
+    .fetch_one(connection)
+    .await?)
+}
+
 /// Destroys a node – with all it holds, if `remove_children` – in the change in progress; returns the ids gone.
-async fn destroy_in(
+pub(crate) async fn destroy_in(
     tx: &mut Transaction<'static, Postgres>,
     locked: &mut Locked,
     access: &FileAccess,
@@ -598,6 +641,11 @@ async fn destroy_in(
     // Only who can see all of it removes a subtree (draft, section 5).
     if ids.len() > 1 && !rights_of(tx, access, id).await?.contains(Rights::READ) {
         return Err(FilesError::Forbidden("it holds what you cannot see".into()));
+    }
+    locked.guard_node(tx, access, id, true).await?;
+    locked.guard_members(tx, access, node.parent).await?;
+    if locked.guard.is_some() && holds_vault(tx, &ids).await? {
+        return Err(FilesError::HoldsVault);
     }
     let held = locked.held(tx).await?;
     if kept(tx, &held, id, &ids).await? {
@@ -634,16 +682,13 @@ pub(crate) async fn remove_nodes(
             .await?;
     }
     content::released(tx, locked, gone).await?;
-    for id in ids {
-        record(tx, locked.account, modseq, *id, Change::Destroyed).await?;
-    }
-    Ok(())
+    record_all(tx, locked.account, modseq, ids, Change::Destroyed).await
 }
 
 /// The name a node gets under `parent` when another may hold it already, following `options`; nodes replaced are
 /// destroyed and returned.
 #[allow(clippy::too_many_arguments, reason = "one step of a change, with all it needs")]
-async fn place(
+pub(crate) async fn place(
     tx: &mut Transaction<'static, Postgres>,
     locked: &mut Locked,
     access: &FileAccess,
@@ -667,6 +712,11 @@ async fn place(
         OnExists::Replace => {
             if rights_of(tx, access, existing).await?.is_empty() {
                 return Err(FilesError::Forbidden("the name is taken".into()));
+            }
+            if let Some(own) = own
+                && ancestors(tx, own).await?.contains(&existing)
+            {
+                return Err(FilesError::Forbidden("a node does not replace what it lies in".into()));
             }
             let destroyed = destroy_in(tx, locked, access, modseq, existing, options.remove_children).await?;
             Ok((name, destroyed))
@@ -771,6 +821,7 @@ impl Files {
         let mut tx = self.pool.begin().await?;
         let mut locked = self.lock_store(&mut tx, account).await?;
         check_parent(&mut tx, access, new.parent, 0).await?;
+        locked.guard_members(&mut tx, access, new.parent).await?;
         let modseq = locked.next_modseq(&mut tx).await?;
         let (name, destroyed) =
             place(&mut tx, &mut locked, access, modseq, new.parent, new.name, None, options).await?;
@@ -863,7 +914,8 @@ impl Files {
         let parent = update.parent.unwrap_or(node.parent);
         let name = update.name.unwrap_or_else(|| node.name.clone());
         let moved = parent != node.parent;
-        let renamed = moved || name != node.name;
+        // In a vault the encrypted name is the name.
+        let renamed = moved || name != node.name || update.encrypted_name.is_some();
         let content_changes = update.content.is_some()
             || media_type.is_some()
             || update.executable.is_some()
@@ -878,6 +930,13 @@ impl Files {
         let may_move = if to_trash { rights.contains(Rights::DELETE) } else { rights.contains(Rights::RENAME) };
         if renamed && !may_move || content_changes && !rights.contains(Rights::WRITE) {
             return Err(FilesError::Forbidden("not allowed".into()));
+        }
+        locked.guard_node(&mut tx, access, id, renamed).await?;
+        if renamed {
+            locked.guard_members(&mut tx, access, node.parent).await?;
+        }
+        if moved {
+            locked.guard_members(&mut tx, access, parent).await?;
         }
         if node.node_type == NodeType::Directory
             && (update.content.is_some() || media_type.is_some() || update.executable.is_some())
@@ -910,6 +969,7 @@ impl Files {
         if update.encrypted_name.is_some() && node.vault.is_none() {
             return Err(FilesError::Invalid("only a name in a vault is encrypted".into()));
         }
+        let above = if moved { rights_ancestors(&mut tx, id).await? } else { Vec::new() };
         let modseq = locked.next_modseq(&mut tx).await?;
         let (name, destroyed) = if renamed {
             place(&mut tx, &mut locked, access, modseq, parent, name, Some(id), options).await?
@@ -979,6 +1039,12 @@ impl Files {
             .execute(&mut *tx)
             .await?;
         }
+        let now_above = if moved { rights_ancestors(&mut tx, id).await? } else { Vec::new() };
+        if moved && shared_otherwise(&mut tx, account, &above, &now_above).await? {
+            // All below it is shared with others now: for them it came or went, node by node.
+            let below = subtree(&mut tx, id).await?;
+            record_all(&mut tx, account, modseq, &below, Change::Updated).await?;
+        }
         record(&mut tx, account, modseq, id, Change::Updated).await?;
         let node = load_one(&mut tx, account, id).await?;
         tx.commit().await?;
@@ -1034,18 +1100,6 @@ impl Files {
         let node = load_one(&mut tx, account, id).await?;
         tx.commit().await?;
         Ok(node)
-    }
-
-    /// Refuses if a hold keeps something of a node, with all it holds, from being destroyed – before a move between
-    /// stores copies it.
-    pub async fn refuse_held(&self, account: Uuid, id: Uuid) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
-        let held = self.open(&mut tx, account).await?.held(&mut tx).await?;
-        if held.is_empty() {
-            return Ok(());
-        }
-        let tree = tree(&mut tx, account, id).await?;
-        if kept(&mut tx, &held, id, &tree).await? { Err(FilesError::Held) } else { Ok(()) }
     }
 
     /// Destroys a node – with all it holds, if `remove_children` –, unless a hold keeps something of it; returns the ids of
