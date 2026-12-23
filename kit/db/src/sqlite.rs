@@ -94,6 +94,37 @@ impl SqliteDb {
         &self.pool
     }
 
+    /// Writes the database as it is now into a new file – readable by this user alone – while others go on reading and
+    /// writing. The file is there once it is whole; one that is there already is an error.
+    pub async fn backup(&self, to: impl AsRef<Path>) -> Result<()> {
+        let to = to.as_ref();
+        if to.exists() {
+            return Err(Error::database(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "the file exists")));
+        }
+        let mut name = to.file_name().unwrap_or_default().to_owned();
+        name.push(".partial");
+        let partial = to.with_file_name(name);
+        // Left by a backup that broke off.
+        let _ = std::fs::remove_file(&partial);
+        // SQLite writes into an empty file, and leaves its rights as they are.
+        let mut new = std::fs::OpenOptions::new();
+        new.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
+        new.open(&partial).map_err(Error::database)?;
+        let text = partial.to_str().ok_or_else(|| Error::Schema("the file's name is not UTF-8".into()))?;
+        let mut connection = self.pool.acquire().await.map_err(failed)?;
+        let written = match ask(&mut connection, "VACUUM INTO ?1", &[text]).await {
+            Ok(_) => std::fs::File::open(&partial).and_then(|file| file.sync_all()).map_err(Error::database),
+            Err(error) => Err(error),
+        };
+        let written = written.and_then(|()| std::fs::rename(&partial, to).map_err(Error::database));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&partial);
+        }
+        written
+    }
+
     /// How SQLite would run an operation, for tests of a part: that it searches an index and sorts nothing.
     pub async fn explain(&self, op: &Op) -> Result<String> {
         let mut statement = Statement::of(Dialect::Sqlite, op)?;
