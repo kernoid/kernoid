@@ -18,7 +18,7 @@ other need [no relay at all]({{ '/peer-sync/' | relative_url }}).
 
 ## Start
 
-**With Cargo.** You need Rust and CMake:
+**With Cargo.** You need Rust 1.94 or later and a C compiler:
 
 ```sh
 cargo install kernoid-relay --locked --no-default-features --features program
