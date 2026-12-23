@@ -60,7 +60,7 @@ pub const CHECK_CREDENTIAL: &str = "credential";
 pub fn is_multi_factor(checks: &[String]) -> bool {
     checks.len() > 1 || checks.iter().any(|check| check == CHECK_PASSKEY)
 }
-/// How fresh a session must be to change how its account logs in (add or remove TOTP and passkeys).
+/// How fresh a session must be to change how its account logs in.
 pub const RECENT: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -545,10 +545,10 @@ impl Identity {
         self.rename_account(account.id, display_name, &format!("account:{}", account.id)).await
     }
 
-    /// Changes the password of the token's own account: needs a recent session and the current password, which is
-    /// checked – and limited – like a login. Every other session of the account ends.
+    /// Changes the password of the token's own account: needs a [`factor_session`](Self::factor_session) and the
+    /// current password, which is checked – and limited – like a login. Every other session of the account ends.
     pub async fn change_own_password(&self, instance: Uuid, token: &str, current: &str, new: &str) -> Result<()> {
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         let key = name_key(&session.account.address);
         self.refuse_if_throttled(instance, &key, FAILURES_PER_NAME).await?;
         match self.authenticate(instance, &session.account.address, current).await {
@@ -602,8 +602,8 @@ impl Identity {
             .map_err(IdentityError::from)
     }
 
-    /// The session of `token`, if it is recent enough to change how its account logs in.
-    /// The token's session, if it began a short while ago – for changes to how one logs in.
+    /// The token's session, if it began a short while ago. Not enough for changes to how the account logs in:
+    /// [`Identity::factor_session`].
     pub async fn recent_session(&self, instance: Uuid, token: &str) -> Result<SessionInfo> {
         let session = self.session(instance, token).await?;
         let recent = jiff::SignedDuration::try_from(RECENT).expect("small");
@@ -611,6 +611,30 @@ impl Identity {
             return Err(IdentityError::RecentLoginRequired);
         }
         Ok(session)
+    }
+
+    /// The token's session, if it may change how its account logs in – its password, second factors, recovery codes,
+    /// linked logins and app passwords: a recent one, and if the account has a second factor, one that passed more than
+    /// one check. Otherwise whoever knows the password alone could make a factor of their own and pass as the person.
+    /// The first factor is set up with the password; who lost every factor has them reset (KPR 0003, 12).
+    pub async fn factor_session(&self, instance: Uuid, token: &str) -> Result<SessionInfo> {
+        let session = self.recent_session(instance, token).await?;
+        if !is_multi_factor(&session.checks) && self.has_second_factor(session.account.id).await? {
+            return Err(IdentityError::MfaRequired);
+        }
+        Ok(session)
+    }
+
+    /// Whether the account has a second factor: TOTP that was confirmed, or a passkey. Recovery codes stand in for one
+    /// and are none by themselves.
+    pub(crate) async fn has_second_factor(&self, account: Uuid) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT (EXISTS (SELECT 1 FROM account_totp WHERE account_id = $1 AND confirmed_at IS NOT NULL)
+                       OR EXISTS (SELECT 1 FROM account_passkeys WHERE account_id = $1)) AS "has_factor!""#,
+            account,
+        )
+        .fetch_one(self.pool())
+        .await?)
     }
 
     /// Refuses with [`IdentityError::TooManyAttempts`] while `key` has failed `limit` times in the window – for

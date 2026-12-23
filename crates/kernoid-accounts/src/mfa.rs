@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TOTP (RFC 6238): a further check of a session with a six-digit code from an app.
 //!
-//! - **Setting up** needs a recent session (see [`crate::session::RECENT`]): kernoid proposes a secret (160 bits,
+//! - **Setting up** needs a recent session – with a second factor, if the account has one already (see
+//!   [`Identity::factor_session`]): kernoid proposes a secret (160 bits,
 //!   sealed with the main key, never in an event), the app shows it as a QR code from the `otpauth://` URI, and the
 //!   first correct code confirms it (`account.totp_enabled`).
 //! - **Checking:** HMAC-SHA1, six digits, 30-second steps (`kernoid_crypt::otp::Totp::DEFAULT`), one step of
@@ -66,7 +67,7 @@ impl Identity {
 
     /// Proposes a TOTP secret for the session's account; `issuer` names kernoid in the app.
     pub async fn start_totp(&self, instance: Uuid, token: &str, issuer: &str) -> Result<TotpSetup> {
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         let account = session.account.id;
         let mut secret = zeroize::Zeroizing::new([0u8; SECRET_BYTES]);
         kernoid_crypt::secret::fill(secret.as_mut())?;
@@ -106,7 +107,7 @@ impl Identity {
 
     /// Confirms the proposed secret with a first code; TOTP is then on, and the session has passed it.
     pub async fn confirm_totp(&self, instance: Uuid, token: &str, code: &str) -> Result<()> {
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         self.consume_code(instance, &session, code, false).await?;
         let account = session.account.id;
         let confirm = inline(move |connection, events| {
@@ -133,7 +134,7 @@ impl Identity {
 
     /// Removes TOTP from the session's account.
     pub async fn remove_totp(&self, instance: Uuid, token: &str) -> Result<()> {
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         self.remove_totp_of(
             instance,
             session.account.tenant,
@@ -257,10 +258,10 @@ fn new_recovery_code() -> Result<String> {
 }
 
 impl Identity {
-    /// Generates new recovery codes for the session's account (needs a recent session); all earlier ones stop
+    /// Generates new recovery codes for the session's account (needs a [`factor_session`](Self::factor_session)); all earlier ones stop
     /// working. The codes are shown this once.
     pub async fn generate_recovery_codes(&self, instance: Uuid, token: &str) -> Result<Vec<String>> {
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         let account = session.account.id;
         let codes = (0..RECOVERY_CODES).map(|_| new_recovery_code()).collect::<Result<Vec<_>>>()?;
         let hashes: Vec<Vec<u8>> = codes.iter().map(|code| recovery_hash(account, code).to_vec()).collect();

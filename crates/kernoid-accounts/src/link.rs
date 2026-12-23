@@ -53,10 +53,10 @@ impl Identity {
         .await
     }
 
-    /// Unlinks an external identity from the token's own account – after a recent login, and never the last way to
-    /// log in (no password, no passkey, no other link).
+    /// Unlinks an external identity from the token's own account – after a recent login (with a second factor, if
+    /// the account has one), and never the last way to log in (no password, no passkey, no other link).
     pub async fn unlink_own(&self, instance: Uuid, token: &str, idp: Uuid, subject: &str) -> Result<()> {
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         let account = session.account.id;
         let (instance, tenant) = self.account_owner(account).await?;
         let subject = subject.to_owned();

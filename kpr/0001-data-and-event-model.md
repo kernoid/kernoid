@@ -193,7 +193,7 @@ Connect), 7.7 (external identity providers) and 7.8 (SCIM) are KPR 0023, 1 to 3.
   instance administrator cannot deactivate their own tenant. Operators assign administrators from the command line
   (`kernoid tenant grant`, `kernoid instance grant`).
 - **Own account:** everyone lists and ends their own sessions, changes their display name and – with the current
-  password and a recent session – their password, which ends their other sessions.
+  password and a recent session (KPR 0003, 12) – their password, which ends their other sessions.
 - **Pictures of accounts:** an account sets, replaces and removes its own picture (`PUT`/`DELETE
   /v1/account/avatar`): PNG, JPEG or WebP, recognised by its first bytes, never SVG, up to 1 MiB. A picture is content:
   sealed with the tenant's key in object storage under a new version each time, named in `account_avatars`. Everyone

@@ -155,11 +155,11 @@ async fn totp_needs_a_recent_login_and_limits_guesses(pool: PgPool) {
 
     let fresh =
         s.identity.create_session(s.instance, "alice@firma.de", PASSWORD, None, &ClientMeta::default()).await.unwrap();
+    assert!(matches!(s.identity.remove_totp(s.instance, &fresh.token).await, Err(IdentityError::MfaRequired)));
+    sqlx::query!("DELETE FROM login_failures").execute(&pool).await.unwrap();
+    s.identity.check_totp(s.instance, &fresh.token, &totp(&proposal.secret, 1)).await.unwrap();
     s.identity.remove_totp(s.instance, &fresh.token).await.unwrap();
-    assert!(matches!(
-        s.identity.check_totp(s.instance, &fresh.token, "123456").await,
-        Err(IdentityError::TooManyAttempts { .. }) | Err(IdentityError::Refused(_))
-    ));
+    assert!(matches!(s.identity.check_totp(s.instance, &fresh.token, "123456").await, Err(IdentityError::Refused(_))));
 }
 
 fn rp() -> RelyingParty {
@@ -418,4 +418,111 @@ async fn a_grace_period_gives_time_to_set_up_a_second_factor(pool: PgPool) {
     sqlx::query!("UPDATE tenants SET mfa_required_since = now() - interval '15 days'").execute(&pool).await.unwrap();
     sqlx::query!("UPDATE accounts SET created_at = now() - interval '15 days'").execute(&pool).await.unwrap();
     assert!(s.identity.mfa_required_now(s.account).await.unwrap());
+}
+
+/// A session with the password alone.
+async fn password_session(s: &Setup) -> String {
+    let client = ClientMeta::default();
+    s.identity.create_session(s.instance, "alice@firma.de", PASSWORD, None, &client).await.unwrap().token
+}
+
+/// Whoever knows only the password of an account with a second factor changes nothing about how it logs in – and so
+/// cannot make a factor of their own.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_password_alone_changes_no_factors_of_an_account_that_has_one(pool: PgPool) {
+    fn refused<T: std::fmt::Debug>(what: &str, answer: Result<T, IdentityError>) {
+        assert!(matches!(answer, Err(IdentityError::MfaRequired)), "{what}: {answer:?}");
+    }
+    let s = setup(&pool).await;
+    let (identity, instance) = (&s.identity, s.instance);
+    // The first factor, and all that follows it in the same session, with the password alone.
+    let proposal = identity.start_totp(instance, &s.token, "kernoid").await.unwrap();
+    let mut authenticator = SoftPasskey::new(ES256);
+    identity.confirm_totp(instance, &s.token, &totp(&proposal.secret, 0)).await.unwrap();
+    let codes = identity.generate_recovery_codes(instance, &s.token).await.unwrap();
+    register(&s, &mut authenticator).await;
+    let passkey = identity.passkeys(instance, &s.token).await.unwrap()[0].id;
+    let idp = Uuid::now_v7();
+
+    let thief = password_session(&s).await;
+    let token = thief.as_str();
+    refused("recovery codes", identity.generate_recovery_codes(instance, token).await);
+    refused("start TOTP", identity.start_totp(instance, token, "kernoid").await);
+    refused("confirm TOTP", identity.confirm_totp(instance, token, "123456").await);
+    refused("remove TOTP", identity.remove_totp(instance, token).await);
+    refused("start a passkey", identity.start_passkey_registration(&rp(), instance, token).await);
+    let nothing = serde_json::json!({});
+    refused(
+        "finish a passkey",
+        identity.finish_passkey_registration(&rp(), instance, token, "wac1.x", "Mine", &nothing).await,
+    );
+    refused("remove a passkey", identity.remove_passkey(instance, token, passkey).await);
+    refused("unlink", identity.unlink_own(instance, token, idp, "alice").await);
+    refused("app password", identity.add_own_app_password(instance, token, "Mail").await);
+    refused("password", identity.change_own_password(instance, token, PASSWORD, "another long password").await);
+
+    // Nothing was replaced: the codes from before still pass, and then all of it is open.
+    let checked = identity.check_recovery_code(instance, token, &codes[0]).await.unwrap();
+    assert_eq!(checked.checks, ["password", "recovery"]);
+    identity.generate_recovery_codes(instance, token).await.unwrap();
+    identity.add_own_app_password(instance, token, "Mail").await.unwrap();
+    identity.remove_totp(instance, token).await.unwrap();
+
+    // A passkey alone counts as a factor the account has, too.
+    let another = password_session(&s).await;
+    refused("start TOTP beside a passkey", identity.start_totp(instance, &another, "kernoid").await);
+    // Who lost everything is let in again by a reset, and starts over with the password.
+    identity.reset_second_factors(s.account, WHO).await.unwrap();
+    identity.start_totp(instance, &another, "kernoid").await.unwrap();
+}
+
+/// Administrators of their own account get no further with the password alone than anybody else.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_password_alone_administers_no_logins_of_its_own_account(pool: PgPool) {
+    let s = setup(&pool).await;
+    let (identity, instance) = (&s.identity, s.instance);
+    let tenant = identity.account(s.account).await.unwrap().tenant;
+    identity
+        .grant_role(
+            tenant,
+            kernoid_accounts::role::Principal::Account(s.account),
+            &"tenant_admin".parse().unwrap(),
+            WHO,
+        )
+        .await
+        .unwrap();
+    let admin = identity.admin(instance, &s.token, None).await.unwrap();
+    // Without a factor: as before.
+    identity.admin_reset_second_factors(&admin, s.account).await.unwrap();
+    let proposal = identity.start_totp(instance, &s.token, "kernoid").await.unwrap();
+    identity.confirm_totp(instance, &s.token, &totp(&proposal.secret, 0)).await.unwrap();
+
+    let thief = identity.admin(instance, &password_session(&s).await, None).await.unwrap();
+    let reset = identity.admin_reset_second_factors(&thief, s.account).await;
+    assert!(matches!(reset, Err(IdentityError::MfaRequired)), "{reset:?}");
+    let change = kernoid_accounts::account::AccountUpdate {
+        password: Some("another long password".into()),
+        ..Default::default()
+    };
+    let password = identity.admin_update_account(&thief, s.account, &change).await;
+    assert!(matches!(password, Err(IdentityError::MfaRequired)), "{password:?}");
+    // The session that passed the factor may.
+    identity.admin_reset_second_factors(&admin, s.account).await.unwrap();
+}
+
+/// A tenant that requires a second factor leaves the password session what it needs to set up the first.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn the_first_factor_is_set_up_with_the_password_where_one_is_required(pool: PgPool) {
+    let s = setup(&pool).await;
+    let tenant = s.identity.account(s.account).await.unwrap().tenant;
+    s.identity.set_tenant_mfa_required(s.instance, tenant, true, WHO).await.unwrap();
+    let mut authenticator = SoftPasskey::new(ES256);
+    register(&s, &mut authenticator).await;
+    // The new passkey confirms the login it was made in; then come the recovery codes.
+    assert!(matches!(s.identity.generate_recovery_codes(s.instance, &s.token).await, Err(IdentityError::MfaRequired)));
+    let challenge = s.identity.start_passkey_check(&rp(), s.instance, &s.token).await.unwrap();
+    let answer = authenticator.authenticate(ORIGIN, &challenge.options);
+    s.identity.finish_passkey_check(&rp(), s.instance, &s.token, &challenge.id, &answer).await.unwrap();
+    s.identity.generate_recovery_codes(s.instance, &s.token).await.unwrap();
+    s.identity.data_session(s.instance, &s.token).await.unwrap();
 }

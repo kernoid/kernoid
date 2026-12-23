@@ -372,7 +372,8 @@ impl CredentialsMutation {
         Ok(session.into())
     }
 
-    /// Links the credential of a finished login presentation to the own account (needs a recent login).
+    /// Links the credential of a finished login presentation to the own account (needs a recent login, with a second
+    /// factor if the account has one).
     async fn link_my_credential(
         &self,
         context: &Context<'_>,
@@ -381,7 +382,7 @@ impl CredentialsMutation {
         response_code: Option<String>,
     ) -> async_graphql::Result<String> {
         let instance = instance(context)?.id;
-        let session = context.data::<Identity>()?.recent_session(instance, token(context)?).await.map_err(error)?;
+        let session = context.data::<Identity>()?.factor_session(instance, token(context)?).await.map_err(error)?;
         let account = session.account.id;
         let linked = context
             .data::<Oidc>()?
@@ -398,10 +399,11 @@ impl CredentialsMutation {
         Ok(linked.to_string())
     }
 
-    /// Removes a credential linked to the own account (needs a recent login).
+    /// Removes a credential linked to the own account (needs a recent login, with a second
+    /// factor if the account has one).
     async fn unlink_my_credential(&self, context: &Context<'_>, id: String) -> async_graphql::Result<bool> {
         let instance = instance(context)?.id;
-        let session = context.data::<Identity>()?.recent_session(instance, token(context)?).await.map_err(error)?;
+        let session = context.data::<Identity>()?.factor_session(instance, token(context)?).await.map_err(error)?;
         let account = session.account.id;
         context
             .data::<Oidc>()?

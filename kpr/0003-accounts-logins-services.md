@@ -65,12 +65,13 @@ A phone number is not a login name: whoever takes over the number would take ove
   a native address or verified contact address of an account of the instance. If so, it **proposes linking** – the
   user logs in to that account (password, passkey) and the link is made – or, if the tenant allows registration,
   **creating a separate account** (without that address as contact address). Confirming needs a recent login – the one
-  that proved the account. An account is never linked unasked.
+  that proved the account, with a second factor if the account has one. An account is never linked unasked.
 - Providers that serve domains of a tenant keep `auto_link` and `auto_create` (KPR 0023, 2): there the tenant vouches
   for the addresses.
 - **Account page:** `GET /v1/account/idp-links` lists the linked providers, `GET /v1/account/idp-providers` those that
   may be linked (the tenant's and the instance's); `POST /v1/account/idp-links` links one, `DELETE
-  /v1/account/idp-links/{idp}/{subject}` unlinks one. Both need a **recent login**. The last way to log in – no
+  /v1/account/idp-links/{idp}/{subject}` unlinks one. Both need a **recent login**, with a second factor if the account
+  has one (section 12). The last way to log in – no
   password, no passkey, no other link – cannot be unlinked.
 
 ## 4. Services
@@ -166,9 +167,18 @@ tasks, contacts, files and spaces (KPR 0020, 3.1) – and keeps the id.
   user verification counts as two.
 - **Logging in with a passkey alone** (`/v1/sessions/passkey/start|finish`): a discoverable passkey, no name, no
   password; the answer tells nothing about which accounts exist. Failed attempts count against the client address.
-- **Setting up and removing** TOTP and passkeys (`/v1/account/totp`, `/v1/account/passkeys`) needs a session from the
-  last 15 minutes – otherwise `401` with `urn:kernoid:problem:login-required`. Operators reset all second factors of an
-  account (`kernoid account reset-second-factors`).
+- **Changing how an account logs in** needs a session from the last 15 minutes – otherwise `401` with
+  `urn:kernoid:problem:login-required` – and, once the account has TOTP or a passkey, one that passed a second factor –
+  otherwise `401` with `urn:kernoid:problem:mfa-required`, whatever the tenant requires. This holds for setting up and
+  removing TOTP and passkeys (`/v1/account/totp`, `/v1/account/passkeys`), making recovery codes, linking and unlinking
+  providers and digital credentials, adding an app password and changing the password; and for administrators who change
+  their own account through the administration. Whoever knows the password alone would otherwise make a factor of
+  their own and pass as the person. Removing an app password or ending a session only takes access away: any valid
+  session may.
+- **The first factor** is set up with the password alone, also where the tenant requires one; recovery codes by
+  themselves are no factor an account has. Someone who lost every factor and code cannot get back in alone: an
+  administrator (`DELETE /v1/accounts/{id}/second-factors`) or an operator (`kernoid account reset-second-factors`)
+  resets them, and the password sets up the first again.
 - **TOTP** (RFC 6238): HMAC-SHA1, six digits, 30-second steps, one step of tolerance; every code works once (the last
   accepted step is kept); failed codes are limited like passwords. The secret (160 bits) is sealed with the main key;
   `account.totp_enabled` carries none of it. Setup answers with a QR code (byte mode, error correction M) as an SVG
@@ -194,7 +204,7 @@ tasks, contacts, files and spaces (KPR 0020, 3.1) – and keeps the id.
   (KPR 0002).
 - **Recovery codes:** ten at a time (`xxxx-xxxx-xxxx-xxxx` from 31 unambiguous characters, about 79 bits), shown once,
   stored only as SHA-256 bound to the account; each works once as a further check (`recovery`, `amr` `otp`). New ones
-  replace all earlier ones and need a recent session; guesses are limited. `GET /v1/account/factors` tells the login UI
+  replace all earlier ones; guesses are limited. `GET /v1/account/factors` tells the login UI
   which factors an account has and how many codes are left.
 - **Grace period** (`tenant.mfa_grace_set`, 0 to 365 days): an account without a second factor may log in without one
   until that many days after the requirement or the account began (`tenants.mfa_required_since`,
@@ -263,8 +273,8 @@ tasks, contacts, files and spaces (KPR 0020, 3.1) – and keeps the id.
 
 - Linking requires logging in to both sides; a provider's verified address alone never links accounts outside a
   tenant's own domains (`auto_link`).
-- Linking, unlinking and confirming a proposed link need a recent login, so that a taken-over session cannot add a
-  lasting way in.
+- Every change of how an account logs in needs a recent login, so that a taken-over session cannot add a lasting way in,
+  and the second factor of an account that has one, so that a stolen password cannot replace it (section 12).
 - Registration writes no events before the code is confirmed; attempts are throttled.
 - Login failures are indistinguishable and equally slow; throttling counts per name, per client address and per
   device; anonymous requests write no events.

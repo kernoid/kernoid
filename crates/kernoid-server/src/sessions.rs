@@ -265,11 +265,12 @@ pub(crate) struct PasswordChange {
     new_password: String,
 }
 
-/// Changes the password of one's own account: needs a recent session and the current password. Every other session
+/// Changes the password of one's own account: needs a recent session – with a second factor, if the
+/// account has one – and the current password. Every other session
 /// of the account ends.
 #[utoipa::path(put, path = "/v1/account/password", tag = "account", request_body = PasswordChange, responses(
     (status = 204),
-    (status = 401, description = "wrong current password, or no recent session", body = Problem),
+    (status = 401, description = "wrong current password, no recent session, or one without the second factor the account has", body = Problem),
 ))]
 pub(crate) async fn change_password(
     State(state): State<AppState>,

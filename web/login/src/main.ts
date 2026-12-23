@@ -8,6 +8,7 @@
 import "../../fonts/ibm-plex-sans.css";
 import "./style.css";
 
+import type { KernoidError } from "@kernoid/sdk";
 import { mount } from "svelte";
 
 import { applyTheme } from "./theme.js";
@@ -16,7 +17,7 @@ import { account, rememberNext } from "./account.js";
 import App from "./App.svelte";
 import { returnedFromWallet, walletAuthorization } from "./credentials.js";
 import { describe } from "./describe.js";
-import { showLogin } from "./factors.js";
+import { showLogin, showSecondFactor } from "./factors.js";
 import { device } from "./device.js";
 import { answer } from "./flow.js";
 import { lang, t } from "./i18n.js";
@@ -62,6 +63,17 @@ async function returned(): Promise<void> {
  * provider – or create a separate account. */
 async function propose(link: string, request: string | null, next: (authRequest: string | null) => Promise<void>): Promise<void> {
   const proposal = await client.linkProposal(link);
+  // An account with a second factor is linked only after it was passed, too.
+  const confirm = async (): Promise<void> => {
+    try {
+      await client.confirmIdpLink(link);
+    } catch (error) {
+      if ((error as KernoidError).kind !== "mfa-required") throw error;
+      return showSecondFactor(confirm, logIn);
+    }
+    await next(request);
+  };
+  const logIn = () => showLogin(confirm, { address: proposal.email });
   show(Choice, {
     title: t("Link {provider}?", { provider: proposal.provider }),
     notice: {
@@ -71,14 +83,7 @@ async function propose(link: string, request: string | null, next: (authRequest:
     actions: [
       {
         label: t("Log in and link"),
-        run: async () =>
-          showLogin(
-            async () => {
-              await client.confirmIdpLink(link);
-              await next(request);
-            },
-            { address: proposal.email },
-          ),
+        run: async () => logIn(),
         kind: "primary",
       },
       ...(proposal.may_register

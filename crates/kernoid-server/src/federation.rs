@@ -425,11 +425,12 @@ pub(crate) async fn own_links(
     }
 }
 
-/// Unlinks a provider from one's own account – after a recent login, and never the last way to log in.
+/// Unlinks a provider from one's own account – after a recent login (with a second factor, if the account
+/// has one), and never the last way to log in.
 #[utoipa::path(delete, path = "/v1/account/idp-links/{idp}/{subject}", tag = "account", responses(
     (status = 204),
     (status = 400, description = "the last way to log in", body = Problem),
-    (status = 401, description = "no valid session, or not recent enough", body = Problem),
+    (status = 401, description = "no valid session, or not recent enough or without the second factor the account has", body = Problem),
     (status = 404, description = "no such link", body = Problem),
 ))]
 pub(crate) async fn unlink_own(

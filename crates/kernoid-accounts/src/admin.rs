@@ -24,8 +24,8 @@ use crate::{
     guard::RoleScope,
     page::{Page, Paged},
     project::{ProjectAccess, ProjectAuthorization, ProjectGrant, ProjectInfo, ProjectRole, ProjectUpdate},
-    role::{Admin, Assignment, InstanceRoleInfo, Permission, Principal, Role, RoleInfo},
-    session::SessionSummary,
+    role::{Actor, Admin, Assignment, InstanceRoleInfo, Permission, Principal, Role, RoleInfo},
+    session::{SessionSummary, is_multi_factor},
     tenant::TenantDomain,
 };
 
@@ -199,9 +199,23 @@ impl Identity {
         }
     }
 
-    /// Checks the same, and returns the identity whose commands check it again when they take effect.
+    /// Checks the same, and returns the identity whose commands check it again when they take effect. Administrators
+    /// who change their own account need the second factor it has, as on the account page
+    /// ([`factor_session`](Self::factor_session)).
     pub(crate) async fn over_account(&self, admin: &Admin, account: Uuid) -> Result<Self> {
         self.weaker_account(admin, account).await?;
+        if account == admin.account()
+            && let Actor::Session(session) = admin.actor()
+            && self.has_second_factor(account).await?
+        {
+            let checks = sqlx::query_scalar!("SELECT checks FROM sessions WHERE id = $1", session)
+                .fetch_optional(self.pool())
+                .await?
+                .unwrap_or_default();
+            if !is_multi_factor(&checks) {
+                return Err(IdentityError::MfaRequired);
+            }
+        }
         Ok(self.acting(admin, Permission::AccountsManage).under(|c| c.over.push(account)))
     }
 

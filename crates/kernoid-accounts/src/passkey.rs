@@ -3,7 +3,8 @@
 //! aws-lc-rs). Passkeys stored by webauthn-rs, which kernoid used up to 0.5.1, still read and are written in kernoid's
 //! form at their next use (`webauthn::Credential::from_stored`).
 //!
-//! - **Registering** needs a recent session. The challenge and its state stay on the server (`webauthn_challenges`,
+//! - **Registering** needs a recent session – with a second factor, if the account has one already
+//!   ([`Identity::factor_session`]). The challenge and its state stay on the server (`webauthn_challenges`,
 //!   five minutes); the passkey's public key and counter go to `account_passkeys`, the event `account.passkey_added`
 //!   only names it.
 //! - **A further check** of a session: the account's passkeys are offered, user verification is required.
@@ -159,7 +160,7 @@ impl Identity {
         token: &str,
     ) -> Result<Challenge> {
         usable(rp)?;
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         let account = &session.account;
         let existing: Vec<Vec<u8>> =
             self.stored_passkeys(account.id).await?.into_iter().map(|(_, credential)| credential.id).collect();
@@ -187,7 +188,7 @@ impl Identity {
         credential: &Value,
     ) -> Result<Uuid> {
         usable(rp)?;
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         let name = crate::valid_name(name)?;
         let state = self.take_challenge(instance, challenge, "registration", Some(session.id)).await?;
         if state.get("account").and_then(Value::as_str) != Some(session.account.id.to_string().as_str()) {
@@ -257,7 +258,7 @@ impl Identity {
 
     /// Removes one of the session's account's passkeys.
     pub async fn remove_passkey(&self, instance: Uuid, token: &str, passkey: Uuid) -> Result<()> {
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         self.events
             .execute_with(
                 instance,
