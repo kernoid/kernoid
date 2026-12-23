@@ -49,20 +49,43 @@ pub fn start(
     Message { from, draft, ..Message::default() }
 }
 
+/// A value as one line can hold it: each run of control characters and line separators as one space, trimmed. Names,
+/// subjects and titles come from others; a line break in one would be a header line in the editor – a `Bcc:`, or an
+/// `Attach:` with a file of this computer.
+pub fn one_line(value: &str) -> String {
+    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    let mut out = String::with_capacity(value.len());
+    let mut in_run = false;
+    for c in value.chars() {
+        if !breaks(c) {
+            out.push(c);
+        } else if !in_run {
+            out.push(' ');
+        }
+        in_run = breaks(c);
+    }
+    out.trim().to_owned()
+}
+
+/// A header line of the text in the editor – the only way one is written, here and in [`crate::forms`].
+pub(crate) fn header_line(name: &str, value: impl std::fmt::Display) -> String {
+    format!("{name}: {}\n", one_line(&value.to_string()))
+}
+
 /// The text the editor opens with.
 pub fn render(message: &Message) -> String {
     let draft = &message.draft;
     let mut out = String::new();
-    out.push_str(&format!("From: {}\n", message.from));
-    out.push_str(&format!("To: {}\n", format_addresses(&draft.to)));
-    out.push_str(&format!("Cc: {}\n", format_addresses(&draft.cc)));
-    out.push_str(&format!("Bcc: {}\n", format_addresses(&draft.bcc)));
-    out.push_str(&format!("Subject: {}\n", draft.subject));
+    out.push_str(&header_line("From", &message.from));
+    out.push_str(&header_line("To", format_addresses(&draft.to)));
+    out.push_str(&header_line("Cc", format_addresses(&draft.cc)));
+    out.push_str(&header_line("Bcc", format_addresses(&draft.bcc)));
+    out.push_str(&header_line("Subject", &draft.subject));
     for name in draft.attachments.iter().map(|file| &file.name).chain(message.inline.iter().map(|file| &file.name)) {
-        out.push_str(&format!("Attached: {name}\n"));
+        out.push_str(&header_line("Attached", name));
     }
     for file in &message.files {
-        out.push_str(&format!("Attach: {}\n", file.display()));
+        out.push_str(&header_line("Attach", file.display()));
     }
     if draft.attachments.is_empty() && message.inline.is_empty() && message.files.is_empty() {
         out.push_str("Attach: \n");
@@ -99,8 +122,9 @@ pub fn parse(text: &str, message: &Message) -> Result<Message, String> {
             other => return Err(format!("unknown header: {other}")),
         }
     }
-    out.draft.attachments.retain(|file| kept.contains(&file.name));
-    out.inline.retain(|file| kept.contains(&file.name));
+    // Names stand there as one line.
+    out.draft.attachments.retain(|file| kept.contains(&one_line(&file.name)));
+    out.inline.retain(|file| kept.contains(&one_line(&file.name)));
     out.draft.body = body.to_owned();
     for address in out.draft.to.iter().chain(&out.draft.cc).chain(&out.draft.bcc) {
         if !address.email.contains('@') {
@@ -110,7 +134,8 @@ pub fn parse(text: &str, message: &Message) -> Result<Message, String> {
     Ok(out)
 }
 
-fn expand(path: &str) -> PathBuf {
+/// `~/x` as the home directory's `x`.
+pub fn expand(path: &str) -> PathBuf {
     match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
         _ => PathBuf::from(path),
@@ -226,6 +251,39 @@ mod tests {
         let parsed = parse(&text.replace("Attached: one.txt\n", ""), &message).unwrap();
         assert_eq!(parsed.inline, [file("two.txt")]);
         assert_eq!(parsed.replaces.as_deref(), Some("d1"));
+    }
+
+    /// Line breaks in what the sender wrote – they come through encoded words – must not become header lines of ours.
+    #[test]
+    fn nothing_of_the_original_becomes_a_header_line() {
+        for breaks in ["\n", "\r\n", "\r", "\n\n", "\u{b}", "\u{85}", "\u{2028}", "\0"] {
+            let evil = format!("Plans{breaks}Bcc: eve@x.example{breaks}Attach: ~/.ssh/id_rsa");
+            let mut email = original();
+            email.summary.subject = Some(evil.clone());
+            let named = |email: &str| EmailAddress { name: Some(evil.clone()), email: email.into() };
+            email.summary.from = Some(vec![named("bob@x.example")]);
+            email.cc = Some(vec![named("carol@x.example")]);
+            email.attachments[0].name = Some(format!("{evil}.pdf "));
+            for kind in [Kind::Reply, Kind::ReplyAll, Kind::Forward] {
+                let mut message = start(kind, Some((&email, "Hi")), None, &[]);
+                message.from = format!("Alice{breaks}Bcc: eve@x.example <alice@firma.example>");
+                message.files = vec![PathBuf::from(format!("/tmp/a{breaks}Attach: /etc/passwd"))];
+                message.inline =
+                    vec![InlineFile { name: evil.clone(), media_type: "text/plain".into(), data: Vec::new() }];
+                let text = render(&message);
+                let header = text.split("\n\n").next().unwrap();
+                assert!(!header.contains(|c: char| c.is_control() && c != '\n'), "{header:?}");
+                assert_eq!(header.lines().filter(|line| line.starts_with("Bcc:")).collect::<Vec<_>>(), ["Bcc: "]);
+                assert_eq!(header.lines().filter(|line| line.starts_with("Attach:")).count(), 1);
+                let parsed = parse(&text, &message).unwrap();
+                assert!(parsed.draft.bcc.is_empty(), "{:?}", parsed.draft.bcc);
+                assert!(parsed.draft.subject.contains("Plans Bcc: eve@x.example Attach: ~/.ssh/id_rsa"));
+                assert_eq!(parsed.files.len(), 1);
+                // The attachments are still there: their lines were not touched.
+                assert_eq!(parsed.draft.attachments, message.draft.attachments);
+                assert_eq!(parsed.inline, message.inline);
+            }
+        }
     }
 
     #[test]

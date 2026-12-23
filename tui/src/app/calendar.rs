@@ -44,10 +44,11 @@ pub const DAYS: i64 = 14;
 
 /// A calendar as the editor names it: its name, and whose it is when shared.
 pub fn calendar_name(calendar: &Calendar) -> String {
-    match &calendar.shared {
+    let name = match &calendar.shared {
         Some(owner) => format!("{} ({owner})", calendar.name),
         None => calendar.name.clone(),
-    }
+    };
+    kernoid_tui::compose::one_line(&name)
 }
 
 /// When an event is, in local time.

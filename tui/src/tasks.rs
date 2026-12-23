@@ -24,10 +24,11 @@ pub fn order_lists(lists: &mut [TaskList]) {
 
 /// A list as the editor and the screen name it: its name, and whose it is when shared.
 pub fn list_name(list: &TaskList) -> String {
-    match &list.shared {
+    let name = match &list.shared {
         Some(owner) => format!("{} ({owner})", list.name),
         None => list.name.clone(),
-    }
+    };
+    crate::compose::one_line(&name)
 }
 
 /// When a task is due, by the clock here.
