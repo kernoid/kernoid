@@ -548,6 +548,42 @@ abstract class FilesLocalizations {
   /// **'{count} vaults left as they are – unlock your key to sync them'**
   String syncLocked(int count);
 
+  /// No description provided for @syncMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'The folder is not there – moved, deleted, or on a disk that is missing. Nothing is deleted in the store.'**
+  String get syncMissing;
+
+  /// No description provided for @syncOther.
+  ///
+  /// In en, this message translates to:
+  /// **'Another folder is where the one kept in step was. Nothing is changed.'**
+  String get syncOther;
+
+  /// No description provided for @syncEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'The folder is empty. Nothing is deleted in the store until you say so.'**
+  String get syncEmpty;
+
+  /// No description provided for @syncFetchAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Fill this folder again'**
+  String get syncFetchAgain;
+
+  /// No description provided for @syncDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete in the store too'**
+  String get syncDeleted;
+
+  /// No description provided for @syncDeletedSure.
+  ///
+  /// In en, this message translates to:
+  /// **'Everything missing from this folder is deleted in “{store}” too – on all devices, and for everyone it is shared with.'**
+  String syncDeletedSure(String store);
+
   /// No description provided for @syncAtLogin.
   ///
   /// In en, this message translates to:

@@ -141,7 +141,9 @@ store's changes (`FileNode/changes`, the whole store when the state is too old),
 time) and decides in `plan` – a pure function with the tests of every case – what to carry over; a change on both sides
 keeps the local version as a copy beside the server's; moves stay moves (node ids on the server, inodes here), downloads
 go on from where they broke off and large uploads go in pieces (`Blob/upload`), vaults are kept in step with the
-account's key (`Folder::sync_with`), and names the file system cannot hold are left out (`Names`). Its state is SQLite
+account's key (`Folder::sync_with`), and names the file system cannot hold are left out (`Names`). A folder that is gone, another one or empty is refused, never
+taken for one whose files were deleted (`home`: its id, its mark `.kernoid-folder`), until the person says so
+(`Folder::confirm`). Its state is SQLite
 through rusqlite (bundled) outside the folder (`state`, upgraded by `PRAGMA user_version`). `scripts/client-check.sh` runs the
 SDK's, its and the TypeScript SDK's tests against a real kernoid (this checkout's binary, a fresh database, objects in memory) – CI does in
 the job `rust`.

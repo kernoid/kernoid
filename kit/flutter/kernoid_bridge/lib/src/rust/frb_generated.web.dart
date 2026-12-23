@@ -138,6 +138,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Shut dco_decode_box_autoadd_shut(dynamic raw);
 
   @protected
+  SyncAnswer dco_decode_box_autoadd_sync_answer(dynamic raw);
+
+  @protected
+  SyncRefusal dco_decode_box_autoadd_sync_refusal(dynamic raw);
+
+  @protected
   Task dco_decode_box_autoadd_task(dynamic raw);
 
   @protected
@@ -366,6 +372,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Shut? dco_decode_opt_box_autoadd_shut(dynamic raw);
 
   @protected
+  SyncAnswer? dco_decode_opt_box_autoadd_sync_answer(dynamic raw);
+
+  @protected
+  SyncRefusal? dco_decode_opt_box_autoadd_sync_refusal(dynamic raw);
+
+  @protected
   Task? dco_decode_opt_box_autoadd_task(dynamic raw);
 
   @protected
@@ -403,6 +415,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Shut dco_decode_shut(dynamic raw);
+
+  @protected
+  SyncAnswer dco_decode_sync_answer(dynamic raw);
+
+  @protected
+  SyncRefusal dco_decode_sync_refusal(dynamic raw);
 
   @protected
   SyncReport dco_decode_sync_report(dynamic raw);
@@ -556,6 +574,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Shut sse_decode_box_autoadd_shut(SseDeserializer deserializer);
+
+  @protected
+  SyncAnswer sse_decode_box_autoadd_sync_answer(SseDeserializer deserializer);
+
+  @protected
+  SyncRefusal sse_decode_box_autoadd_sync_refusal(SseDeserializer deserializer);
 
   @protected
   Task sse_decode_box_autoadd_task(SseDeserializer deserializer);
@@ -786,6 +810,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Shut? sse_decode_opt_box_autoadd_shut(SseDeserializer deserializer);
 
   @protected
+  SyncAnswer? sse_decode_opt_box_autoadd_sync_answer(SseDeserializer deserializer);
+
+  @protected
+  SyncRefusal? sse_decode_opt_box_autoadd_sync_refusal(SseDeserializer deserializer);
+
+  @protected
   Task? sse_decode_opt_box_autoadd_task(SseDeserializer deserializer);
 
   @protected
@@ -823,6 +853,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Shut sse_decode_shut(SseDeserializer deserializer);
+
+  @protected
+  SyncAnswer sse_decode_sync_answer(SseDeserializer deserializer);
+
+  @protected
+  SyncRefusal sse_decode_sync_refusal(SseDeserializer deserializer);
 
   @protected
   SyncReport sse_decode_sync_report(SseDeserializer deserializer);
@@ -985,6 +1021,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_shut(Shut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_sync_answer(SyncAnswer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_sync_refusal(SyncRefusal self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_task(Task self, SseSerializer serializer);
@@ -1215,6 +1257,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_shut(Shut? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_sync_answer(SyncAnswer? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_sync_refusal(SyncRefusal? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_task(Task? self, SseSerializer serializer);
 
   @protected
@@ -1252,6 +1300,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_shut(Shut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sync_answer(SyncAnswer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sync_refusal(SyncRefusal self, SseSerializer serializer);
 
   @protected
   void sse_encode_sync_report(SyncReport self, SseSerializer serializer);

@@ -262,6 +262,27 @@ class FilesLocalizationsEn extends FilesLocalizations {
   }
 
   @override
+  String get syncMissing =>
+      'The folder is not there – moved, deleted, or on a disk that is missing. Nothing is deleted in the store.';
+
+  @override
+  String get syncOther => 'Another folder is where the one kept in step was. Nothing is changed.';
+
+  @override
+  String get syncEmpty => 'The folder is empty. Nothing is deleted in the store until you say so.';
+
+  @override
+  String get syncFetchAgain => 'Fill this folder again';
+
+  @override
+  String get syncDeleted => 'Delete in the store too';
+
+  @override
+  String syncDeletedSure(String store) {
+    return 'Everything missing from this folder is deleted in “$store” too – on all devices, and for everyone it is shared with.';
+  }
+
+  @override
   String get syncAtLogin => 'Start with the computer, so that the folders are kept in step without opening the app';
 
   @override

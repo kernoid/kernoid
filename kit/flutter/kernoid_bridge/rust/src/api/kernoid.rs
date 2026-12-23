@@ -628,6 +628,29 @@ pub struct SyncReport {
     pub skipped: Vec<String>,
     /// Vaults left as they are: the account's key is locked, or no member gave it the vault's key.
     pub locked: u32,
+    /// Nothing was done: the folder is not as it should be, and what is not in it is not taken as deleted without a
+    /// word of the person's ([`SyncAnswer`]).
+    pub refused: Option<SyncRefusal>,
+}
+
+/// Why a round did nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncRefusal {
+    /// The folder is gone, or on a disk that is not there.
+    Missing,
+    /// Another folder is in its place.
+    Other,
+    /// Nothing is left in it.
+    Empty,
+}
+
+/// What the person says to a [`SyncRefusal`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncAnswer {
+    /// What is not in the folder was deleted: delete it in the store too.
+    Deleted,
+    /// This is the folder; get what is not in it from the store again.
+    FetchAgain,
 }
 
 /// Where end-to-end encryption stands for this account (KPR 0006).
@@ -1855,28 +1878,45 @@ impl Kernoid {
     /// One round of keeping a folder of the device in step with a store (`kernoid_client::sync`): what changed on both sides is
     /// carried over, conflicts keep both versions. `state` is the round's database, outside the folder and one per
     /// folder. Vaults are kept in step while the account's key is unlocked, else left as they are; vaults on spaces
-    /// once this device has them (or comes in with the key) and their store is open.
+    /// once this device has them (or comes in with the key) and their store is open. A folder that is gone, another
+    /// one or empty is refused ([`SyncReport::refused`]) until `answer` says what that means.
     pub async fn sync_folder(
         &self,
         account_id: String,
         root: String,
         state: String,
+        answer: Option<SyncAnswer>,
     ) -> Result<SyncReport, KernoidError> {
+        use kernoid_client::sync::{Confirm, Error, Why};
         let (client, e2e) = (self.client.clone(), self.e2e.clone());
         // Vaults on spaces too, once their store is open here (KPR 0006, 10).
         let vaults = self.vaults.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-        let report = RUNTIME
+        let round = RUNTIME
             .spawn(async move {
                 let mut folder = kernoid_client::sync::Folder::open(&root, &account_id, std::path::Path::new(&state))?;
+                match answer {
+                    Some(SyncAnswer::Deleted) => folder.confirm(Confirm::Deleted),
+                    Some(SyncAnswer::FetchAgain) => folder.confirm(Confirm::FetchAgain),
+                    None => {}
+                }
                 let mut e2e = e2e.lock().await;
                 folder.sync_all(&client, Some(&mut e2e), vaults.as_ref()).await
             })
             .await
-            .map_err(|error| KernoidError { message: error.to_string(), unauthorized: false })?
-            .map_err(|error| match error {
-                kernoid_client::sync::Error::Client(error) => KernoidError::from(error),
-                error => KernoidError { message: error.to_string(), unauthorized: false },
-            })?;
+            .map_err(|error| KernoidError { message: error.to_string(), unauthorized: false })?;
+        let report = match round {
+            Ok(report) => report,
+            Err(Error::Refused(refusal)) => {
+                let why = match refusal.why {
+                    Why::Missing => SyncRefusal::Missing,
+                    Why::Other => SyncRefusal::Other,
+                    Why::Empty => SyncRefusal::Empty,
+                };
+                return Ok(SyncReport { refused: Some(why), ..SyncReport::default() });
+            }
+            Err(Error::Client(error)) => return Err(error.into()),
+            Err(error) => return Err(KernoidError { message: error.to_string(), unauthorized: false }),
+        };
         let n = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
         Ok(SyncReport {
             downloaded: n(report.downloaded),
@@ -1889,6 +1929,7 @@ impl Kernoid {
             failed: report.failed.into_iter().map(|(path, why)| format!("{path}: {why}")).collect(),
             skipped: report.skipped,
             locked: n(report.locked.len()),
+            refused: None,
         })
     }
 

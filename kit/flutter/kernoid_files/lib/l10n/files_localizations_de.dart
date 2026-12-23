@@ -264,6 +264,28 @@ class FilesLocalizationsDe extends FilesLocalizations {
   }
 
   @override
+  String get syncMissing =>
+      'Der Ordner ist nicht da – verschoben, gelöscht oder auf einem Laufwerk, das fehlt. Im Speicher wird nichts gelöscht.';
+
+  @override
+  String get syncOther =>
+      'An dieser Stelle liegt ein anderer Ordner als der, der abgeglichen wurde. Es wird nichts geändert.';
+
+  @override
+  String get syncEmpty => 'Der Ordner ist leer. Im Speicher wird nichts gelöscht, solange du es nicht sagst.';
+
+  @override
+  String get syncFetchAgain => 'Diesen Ordner wieder füllen';
+
+  @override
+  String get syncDeleted => 'Auch im Speicher löschen';
+
+  @override
+  String syncDeletedSure(String store) {
+    return 'Alles, was in diesem Ordner fehlt, wird auch in „$store“ gelöscht – auf allen Geräten und für alle, mit denen es geteilt ist.';
+  }
+
+  @override
   String get syncAtLogin => 'Mit dem Computer starten, damit die Ordner abgeglichen werden, ohne die App zu öffnen';
 
   @override

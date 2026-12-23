@@ -16,11 +16,16 @@
 //! Windows its reserved names and characters, and where case does not tell names apart a second name that differs
 //! only in case – are left out ([`Names`]).
 //!
+//! What is not in the folder was deleted here – as long as it is the folder: one that is gone, another one or empty
+//! ends the round before anything is done ([`Error::Refused`], [`home`]) until the person says what it means
+//! ([`Folder::confirm`]). A folder that cannot be read whole ends it too.
+//!
 //! OPEN: content hashes to tell a change that keeps size and time; vault contents in pieces (a file there is encrypted
 //! in memory, as in the web app); file ids on Windows (moves there are a deletion and a creation).
 
 #[cfg(feature = "peer")]
 pub mod device;
+pub mod home;
 #[cfg(feature = "peer")]
 pub mod keys;
 pub mod plan;
@@ -45,6 +50,7 @@ use crate::{
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
+pub use home::{Confirm, Refusal, Why};
 use plan::{Action, Base, Local, RelPath, Remote};
 use state::{Node, Pieces, State};
 
@@ -79,7 +85,7 @@ impl Names {
         if name.is_empty() || name == "." || name == ".." || name.len() > 255 {
             return false;
         }
-        if name.contains(['/', '\\', '\0']) || name.ends_with(PARTIAL) {
+        if name.contains(['/', '\\', '\0']) || name.ends_with(PARTIAL) || name.eq_ignore_ascii_case(home::MARK) {
             return false;
         }
         if self.windows {
@@ -114,6 +120,8 @@ pub enum Error {
     State(String),
     /// The folder.
     Io(std::io::Error),
+    /// The folder is gone, another one or empty: nothing was done ([`Folder::confirm`]).
+    Refused(Refusal),
 }
 
 impl fmt::Display for Error {
@@ -122,6 +130,7 @@ impl fmt::Display for Error {
             Self::Client(error) => write!(f, "{error}"),
             Self::State(error) => write!(f, "the local state: {error}"),
             Self::Io(error) => write!(f, "{error}"),
+            Self::Refused(refusal) => write!(f, "{refusal}"),
         }
     }
 }
@@ -171,13 +180,14 @@ pub struct Folder {
     store: String,
     state: State,
     names: Names,
+    confirmed: Option<Confirm>,
 }
 
 impl Folder {
-    /// The folder at `root` for the store `store` (a JMAP account id), with its state in `state` (made if missing).
+    /// The folder at `root` for the store `store` (a JMAP account id), with its state in `state` (made if missing). The
+    /// folder is made only for a new state.
     pub fn open(root: impl Into<PathBuf>, store: &str, state: &Path) -> Result<Folder> {
         let root = root.into();
-        std::fs::create_dir_all(&root)?;
         let state = State::open(state)?;
         match state.meta("store")? {
             Some(known) if known != store => {
@@ -186,7 +196,13 @@ impl Folder {
             Some(_) => {}
             None => state.set_meta("store", store)?,
         }
-        Ok(Folder { root, store: store.to_owned(), state, names: Names::default() })
+        home::set_up(&root, &state)?;
+        Ok(Folder { root, store: store.to_owned(), state, names: Names::default(), confirmed: None })
+    }
+
+    /// The person's answer to [`Error::Refused`], for the next round alone.
+    pub fn confirm(&mut self, answer: Confirm) {
+        self.confirmed = Some(answer);
     }
 
     /// Other rules for names than the system's (a file system of another kind).
@@ -216,6 +232,10 @@ impl Folder {
         mut e2e: Option<&mut E2e>,
         vaults: Option<&Vaults>,
     ) -> Result<Report> {
+        // Told without a server, too.
+        if self.confirmed.is_none() {
+            self.look()?;
+        }
         let mut report = Report::default();
         let mut nodes = self.read_store(client, e2e.as_deref_mut()).await?;
         // Vaults on spaces: their names from the space, what is in them below them; locked where not at hand.
@@ -245,8 +265,7 @@ impl Folder {
                 space_tree(vaults, &root, &path, self.names, &mut remote, &mut report.skipped).await?;
             }
         }
-        let mut local = scan(&self.root)?;
-        let mut base = self.state.base()?;
+        let (mut local, mut base) = self.look()?;
         // Vaults whose key is not at hand stay as they are on both sides: what was known of them is kept, nothing
         // in them is compared.
         let frozen = frozen(&nodes, &base, &mut report.locked);
@@ -307,6 +326,11 @@ impl Folder {
         base.extend(kept);
         self.state.set_base(&base)?;
         Ok(report)
+    }
+
+    /// The folder as it is and what was agreed on – or [`Error::Refused`].
+    fn look(&mut self) -> Result<(BTreeMap<RelPath, Local>, BTreeMap<RelPath, Base>)> {
+        home::look(&self.root, &mut self.state, self.confirmed.take())
     }
 
     /// The store's tree, brought up to date with its changes – or read whole; names in vaults opened where the key
@@ -1005,7 +1029,7 @@ pub fn scan(root: &Path) -> Result<BTreeMap<RelPath, Local>> {
         for entry in std::fs::read_dir(&dir)? {
             let entry = entry?;
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
-            if name.is_empty() || name.ends_with(PARTIAL) {
+            if name.is_empty() || name.ends_with(PARTIAL) || name.eq_ignore_ascii_case(home::MARK) {
                 continue;
             }
             let kind = entry.file_type()?;

@@ -162,6 +162,19 @@
       }
     }
   },
+  "syncMissing": "The folder is not there – moved, deleted, or on a disk that is missing. Nothing is deleted in the store.",
+  "syncOther": "Another folder is where the one kept in step was. Nothing is changed.",
+  "syncEmpty": "The folder is empty. Nothing is deleted in the store until you say so.",
+  "syncFetchAgain": "Fill this folder again",
+  "syncDeleted": "Delete in the store too",
+  "syncDeletedSure": "Everything missing from this folder is deleted in “{store}” too – on all devices, and for everyone it is shared with.",
+  "@syncDeletedSure": {
+    "placeholders": {
+      "store": {
+        "type": "String"
+      }
+    }
+  },
   "syncAtLogin": "Start with the computer, so that the folders are kept in step without opening the app",
   "trayOpen": "Open kernoid",
   "traySync": "Sync folders now",

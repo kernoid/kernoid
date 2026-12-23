@@ -70,6 +70,9 @@ let mut folder = kernoid_client::sync::Folder::open("/home/alice/kernoid", &stor
 let report = folder.sync(&client).await?;                                   // again after every push of `FileNode`
 let report = folder.sync_with(&client, Some(&mut e2e)).await?;               // vaults too, with the account's key
 let report = folder.sync_all(&client, Some(&mut e2e), Some(&vaults)).await?; // and vaults on spaces
+if let Err(Error::Refused(why)) = folder.sync(&client).await {               // ask, then for the next round:
+    folder.confirm(Confirm::FetchAgain);                                     // or Confirm::Deleted
+}
 ```
 
 - **Changes** from the store's journal (`FileNode/changes`); the whole store when there is no state yet or it is too
@@ -77,6 +80,10 @@ let report = folder.sync_all(&client, Some(&mut e2e), Some(&vaults)).await?; // 
 - **Conflicts:** a file changed on both sides keeps the server's version under its name and the local one as a copy
   beside it (`notes (conflict 2026-10-30 1412).txt`), which goes up in the next round – never merged, never lost.
 - **Deletions** carry over – on the server into the store's trash –, but never take a change of the other side along.
+- **The folder itself** is known by its id on the file system and by a mark in it (`.kernoid-folder`). Gone, another one
+  or empty – a disk that is not mounted looks like that –, the round is refused (`Error::Refused`) and nothing is
+  deleted; `Folder::confirm` says what it means: it was emptied, or it is to be filled again. In a copy or a backup
+  known by its mark, what is missing is fetched again. A folder that cannot be read whole ends the round.
 - **Moves** stay moves: a node moved on the server is moved here, a file moved here (its inode at another path, size
   and time unchanged) is moved on the server – it keeps its versions and shares and is not sent again. Not into or out
   of a vault, and not on Windows yet.

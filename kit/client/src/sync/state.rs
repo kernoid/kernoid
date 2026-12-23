@@ -117,7 +117,7 @@ impl State {
         Ok(())
     }
 
-    #[cfg(all(test, feature = "peer"))]
+    #[cfg(test)]
     pub(super) fn forget_meta(&self, key: &str) -> Result<()> {
         self.db().execute("DELETE FROM meta WHERE key = ?1", [key])?;
         Ok(())

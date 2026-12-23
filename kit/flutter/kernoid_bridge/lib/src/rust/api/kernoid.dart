@@ -12,7 +12,7 @@ import 'tasks.dart';
 
 // These functions are ignored because they are not marked as `pub`: `account`, `addresses`, `children`, `count`, `default_book`, `directory`, `draft`, `event_form`, `event`, `file_node`, `here`, `hex`, `html_of`, `identity`, `kept`, `key`, `link_mode_name`, `mail_account`, `options`, `own_addresses`, `principal`, `read_codes`, `recipients`, `renew`, `run`, `sdk_client`, `shell_vaults`, `signed_in`, `space_vault`, `status`, `stays`, `stop_renewing`, `unique_path`, `vault_entry`, `vault_node`, `vaults`, `walk`, `write`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Kept`, `Login`, `ShellVaults`, `Step`, `Target`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Kernoid>>
 abstract class Kernoid implements RustOpaqueInterface {
@@ -447,8 +447,14 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// One round of keeping a folder of the device in step with a store (`kernoid_client::sync`): what changed on both sides is
   /// carried over, conflicts keep both versions. `state` is the round's database, outside the folder and one per
   /// folder. Vaults are kept in step while the account's key is unlocked, else left as they are; vaults on spaces
-  /// once this device has them (or comes in with the key) and their store is open.
-  Future<SyncReport> syncFolder({required String accountId, required String root, required String state});
+  /// once this device has them (or comes in with the key) and their store is open. A folder that is gone, another
+  /// one or empty is refused ([`SyncReport::refused`]) until `answer` says what that means.
+  Future<SyncReport> syncFolder({
+    required String accountId,
+    required String root,
+    required String state,
+    SyncAnswer? answer,
+  });
 
   /// One task, or one instance of a task that repeats; none if it is gone.
   Future<Task?> task({required String accountId, required String id});
@@ -1881,6 +1887,27 @@ enum Shut {
   notGiven,
 }
 
+/// What the person says to a [`SyncRefusal`].
+enum SyncAnswer {
+  /// What is not in the folder was deleted: delete it in the store too.
+  deleted,
+
+  /// This is the folder; get what is not in it from the store again.
+  fetchAgain,
+}
+
+/// Why a round did nothing.
+enum SyncRefusal {
+  /// The folder is gone, or on a disk that is not there.
+  missing,
+
+  /// Another folder is in its place.
+  other,
+
+  /// Nothing is left in it.
+  empty,
+}
+
 /// What a round of keeping a folder in step did (`kernoid_client::sync`).
 class SyncReport {
   final int downloaded;
@@ -1902,6 +1929,10 @@ class SyncReport {
   /// Vaults left as they are: the account's key is locked, or no member gave it the vault's key.
   final int locked;
 
+  /// Nothing was done: the folder is not as it should be, and what is not in it is not taken as deleted without a
+  /// word of the person's ([`SyncAnswer`]).
+  final SyncRefusal? refused;
+
   const SyncReport({
     required this.downloaded,
     required this.uploaded,
@@ -1913,6 +1944,7 @@ class SyncReport {
     required this.failed,
     required this.skipped,
     required this.locked,
+    this.refused,
   });
 
   static Future<SyncReport> default_() => RustLib.instance.api.crateApiKernoidSyncReportDefault();
@@ -1928,7 +1960,8 @@ class SyncReport {
       conflicts.hashCode ^
       failed.hashCode ^
       skipped.hashCode ^
-      locked.hashCode;
+      locked.hashCode ^
+      refused.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1944,7 +1977,8 @@ class SyncReport {
           conflicts == other.conflicts &&
           failed == other.failed &&
           skipped == other.skipped &&
-          locked == other.locked;
+          locked == other.locked &&
+          refused == other.refused;
 }
 
 /// A reminder of a task: which one, for [`Kernoid::task`].

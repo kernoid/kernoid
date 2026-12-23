@@ -38,12 +38,16 @@ class SyncFolder {
 /// How a folder's rounds went.
 @immutable
 class SyncStatus {
-  const SyncStatus({this.running = false, this.last, this.report, this.error});
+  const SyncStatus({this.running = false, this.last, this.report, this.error, this.refused});
 
   final bool running;
   final DateTime? last;
   final SyncReport? report;
   final String? error;
+
+  /// The folder is gone, another one or empty: nothing is deleted in the store until the person says so
+  /// ([SyncFolders.answer]).
+  final SyncRefusal? refused;
 }
 
 /// The folders of this computer kept in step with the account's stores (desktops only – phones show files through
@@ -68,6 +72,9 @@ class SyncFolders extends ChangeNotifier {
 
   /// On macOS: the paths of folders whose bookmark was opened – the access stays while the folder is kept in step.
   final Map<String, String> _opened = {};
+
+  /// What the person said to a round that was refused, for the next one.
+  final Map<String, SyncAnswer> _answers = {};
   bool _round = false;
   bool _again = false;
   bool _disposed = false;
@@ -164,6 +171,7 @@ class SyncFolders extends ChangeNotifier {
   Future<void> remove(String store) async {
     _folders = [..._folders.where((f) => f.store != store)];
     _status.remove(store);
+    _answers.remove(store);
     await _save();
     await _close(store);
     _watchAll();
@@ -176,6 +184,12 @@ class SyncFolders extends ChangeNotifier {
       // Left behind: a later folder of the store starts from it, which only costs a comparison.
     }
     _changed();
+  }
+
+  /// Goes on with a folder a round refused: what is not in it was deleted, or is to be fetched again.
+  Future<void> answer(String store, SyncAnswer answer) {
+    _answers[store] = answer;
+    return syncAll();
   }
 
   /// A round for every folder, one after the other; asked while one runs, another follows it (what the round itself
@@ -202,7 +216,12 @@ class SyncFolders extends ChangeNotifier {
 
   Future<void> _sync(SyncFolder folder) async {
     final before = statusOf(folder.store);
-    _status[folder.store] = SyncStatus(running: true, last: before.last, report: before.report);
+    _status[folder.store] = SyncStatus(
+      running: true,
+      last: before.last,
+      report: before.report,
+      refused: before.refused,
+    );
     _changed();
     try {
       await (await _directory()).create(recursive: true);
@@ -216,8 +235,11 @@ class SyncFolders extends ChangeNotifier {
         accountId: folder.store,
         root: _pathOf(folder),
         state: (await _state(folder.store)).path,
+        answer: _answers.remove(folder.store),
       );
-      _status[folder.store] = SyncStatus(last: DateTime.now(), report: report);
+      _status[folder.store] = report.refused == null
+          ? SyncStatus(last: DateTime.now(), report: report)
+          : SyncStatus(last: before.last, report: before.report, refused: report.refused);
     } on KernoidError catch (error) {
       _status[folder.store] = SyncStatus(last: before.last, report: before.report, error: error.message);
     }

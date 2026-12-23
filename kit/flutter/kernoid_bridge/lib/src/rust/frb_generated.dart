@@ -626,6 +626,7 @@ abstract class RustLibApi extends BaseApi {
     required String accountId,
     required String root,
     required String state,
+    SyncAnswer? answer,
   });
 
   Future<Task?> crateApiKernoidKernoidTask({required Kernoid that, required String accountId, required String id});
@@ -3627,6 +3628,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String accountId,
     required String root,
     required String state,
+    SyncAnswer? answer,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -3636,18 +3638,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(accountId, serializer);
           sse_encode_String(root, serializer);
           sse_encode_String(state, serializer);
+          sse_encode_opt_box_autoadd_sync_answer(answer, serializer);
           pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 110, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_sync_report, decodeErrorData: sse_decode_kernoid_error),
         constMeta: kCrateApiKernoidKernoidSyncFolderConstMeta,
-        argValues: [that, accountId, root, state],
+        argValues: [that, accountId, root, state, answer],
         apiImpl: this,
       ),
     );
   }
 
   TaskConstMeta get kCrateApiKernoidKernoidSyncFolderConstMeta =>
-      const TaskConstMeta(debugName: "Kernoid_sync_folder", argNames: ["that", "accountId", "root", "state"]);
+      const TaskConstMeta(debugName: "Kernoid_sync_folder", argNames: ["that", "accountId", "root", "state", "answer"]);
 
   @override
   Future<Task?> crateApiKernoidKernoidTask({required Kernoid that, required String accountId, required String id}) {
@@ -4806,6 +4809,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SyncAnswer dco_decode_box_autoadd_sync_answer(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_sync_answer(raw);
+  }
+
+  @protected
+  SyncRefusal dco_decode_box_autoadd_sync_refusal(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_sync_refusal(raw);
+  }
+
+  @protected
   Task dco_decode_box_autoadd_task(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_task(raw);
@@ -5520,6 +5535,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SyncAnswer? dco_decode_opt_box_autoadd_sync_answer(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_sync_answer(raw);
+  }
+
+  @protected
+  SyncRefusal? dco_decode_opt_box_autoadd_sync_refusal(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_sync_refusal(raw);
+  }
+
+  @protected
   Task? dco_decode_opt_box_autoadd_task(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_task(raw);
@@ -5637,10 +5664,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SyncAnswer dco_decode_sync_answer(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SyncAnswer.values[raw as int];
+  }
+
+  @protected
+  SyncRefusal dco_decode_sync_refusal(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SyncRefusal.values[raw as int];
+  }
+
+  @protected
   SyncReport dco_decode_sync_report(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10) throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11) throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return SyncReport(
       downloaded: dco_decode_u_32(arr[0]),
       uploaded: dco_decode_u_32(arr[1]),
@@ -5652,6 +5691,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       failed: dco_decode_list_String(arr[7]),
       skipped: dco_decode_list_String(arr[8]),
       locked: dco_decode_u_32(arr[9]),
+      refused: dco_decode_opt_box_autoadd_sync_refusal(arr[10]),
     );
   }
 
@@ -6053,6 +6093,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Shut sse_decode_box_autoadd_shut(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_shut(deserializer));
+  }
+
+  @protected
+  SyncAnswer sse_decode_box_autoadd_sync_answer(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_sync_answer(deserializer));
+  }
+
+  @protected
+  SyncRefusal sse_decode_box_autoadd_sync_refusal(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_sync_refusal(deserializer));
   }
 
   @protected
@@ -7115,6 +7167,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SyncAnswer? sse_decode_opt_box_autoadd_sync_answer(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_sync_answer(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  SyncRefusal? sse_decode_opt_box_autoadd_sync_refusal(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_sync_refusal(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   Task? sse_decode_opt_box_autoadd_task(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -7258,6 +7332,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SyncAnswer sse_decode_sync_answer(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SyncAnswer.values[inner];
+  }
+
+  @protected
+  SyncRefusal sse_decode_sync_refusal(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SyncRefusal.values[inner];
+  }
+
+  @protected
   SyncReport sse_decode_sync_report(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_downloaded = sse_decode_u_32(deserializer);
@@ -7270,6 +7358,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_failed = sse_decode_list_String(deserializer);
     var var_skipped = sse_decode_list_String(deserializer);
     var var_locked = sse_decode_u_32(deserializer);
+    var var_refused = sse_decode_opt_box_autoadd_sync_refusal(deserializer);
     return SyncReport(
       downloaded: var_downloaded,
       uploaded: var_uploaded,
@@ -7281,6 +7370,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       failed: var_failed,
       skipped: var_skipped,
       locked: var_locked,
+      refused: var_refused,
     );
   }
 
@@ -7726,6 +7816,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_box_autoadd_shut(Shut self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_shut(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_sync_answer(SyncAnswer self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_sync_answer(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_sync_refusal(SyncRefusal self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_sync_refusal(self, serializer);
   }
 
   @protected
@@ -8469,6 +8571,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_sync_answer(SyncAnswer? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_sync_answer(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_sync_refusal(SyncRefusal? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_sync_refusal(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_task(Task? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -8585,6 +8707,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_sync_answer(SyncAnswer self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_sync_refusal(SyncRefusal self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_sync_report(SyncReport self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.downloaded, serializer);
@@ -8597,6 +8731,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.failed, serializer);
     sse_encode_list_String(self.skipped, serializer);
     sse_encode_u_32(self.locked, serializer);
+    sse_encode_opt_box_autoadd_sync_refusal(self.refused, serializer);
   }
 
   @protected
@@ -9392,9 +9527,20 @@ class KernoidImpl extends RustOpaque implements Kernoid {
   /// One round of keeping a folder of the device in step with a store (`kernoid_client::sync`): what changed on both sides is
   /// carried over, conflicts keep both versions. `state` is the round's database, outside the folder and one per
   /// folder. Vaults are kept in step while the account's key is unlocked, else left as they are; vaults on spaces
-  /// once this device has them (or comes in with the key) and their store is open.
-  Future<SyncReport> syncFolder({required String accountId, required String root, required String state}) =>
-      RustLib.instance.api.crateApiKernoidKernoidSyncFolder(that: this, accountId: accountId, root: root, state: state);
+  /// once this device has them (or comes in with the key) and their store is open. A folder that is gone, another
+  /// one or empty is refused ([`SyncReport::refused`]) until `answer` says what that means.
+  Future<SyncReport> syncFolder({
+    required String accountId,
+    required String root,
+    required String state,
+    SyncAnswer? answer,
+  }) => RustLib.instance.api.crateApiKernoidKernoidSyncFolder(
+    that: this,
+    accountId: accountId,
+    root: root,
+    state: state,
+    answer: answer,
+  );
 
   /// One task, or one instance of a task that repeats; none if it is gone.
   Future<Task?> task({required String accountId, required String id}) =>
