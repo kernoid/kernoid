@@ -114,12 +114,23 @@ impl Held {
         if partial.is_dir() {
             for file in std::fs::read_dir(partial)? {
                 let file = file?;
-                if let Some(part) = file.file_name().to_str().and_then(|name| name.strip_suffix(".part")) {
-                    arriving.push((part.to_owned(), file.metadata()?.len()));
+                if let Some(part) = file.file_name().to_str().and_then(|name| name.strip_suffix(".part"))
+                    && let Some(about) = there(file.metadata())?
+                {
+                    arriving.push((part.to_owned(), about.len()));
                 }
             }
         }
         Ok(Held { contents: Contents::read(streams)?, parts, arriving })
+    }
+}
+
+/// None for a file that is gone: a content that has arrived in full leaves its place while this looks.
+fn there<T>(found: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match found {
+        Ok(found) => Ok(Some(found)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -181,8 +192,9 @@ pub fn sweep(streams: &Streams, state: &State, partial: &Path, passed: Duration,
         let name = format!("{part}.part");
         let age = age(&name);
         if age >= DAY {
-            std::fs::remove_file(partial.join(&name))?;
-            removed.add(*size);
+            if there(std::fs::remove_file(partial.join(&name)))?.is_some() {
+                removed.add(*size);
+            }
         } else {
             unused.insert(name, age);
         }
