@@ -76,6 +76,10 @@ pub struct Limits {
     pub requests_per_second: u32,
     /// How many it may make at once.
     pub burst: u32,
+    /// Connections open at once.
+    pub connections: u32,
+    /// Of one address; those of `http.trusted_proxies` count towards `connections` alone.
+    pub connections_per_address: u32,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -114,13 +118,31 @@ impl Default for Database {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { bytes: 10 * GIB, space_bytes: 2 * GIB, spaces: 1000, requests_per_second: 50, burst: 1000 }
+        Self {
+            bytes: 10 * GIB,
+            space_bytes: 2 * GIB,
+            spaces: 1000,
+            requests_per_second: 50,
+            burst: 1000,
+            connections: 500,
+            connections_per_address: 100,
+        }
     }
 }
 
 impl Config {
     pub(super) fn load(path: Option<&Path>) -> error::Result<Self> {
         Ok(kernoid_config::read(&kernoid_config::text_of(path)?, std::env::vars(), ENV_PREFIX)?)
+    }
+
+    /// The relay's file; unused with PostgreSQL.
+    pub(super) fn file(&self) -> PathBuf {
+        self.data.join("relay.db")
+    }
+
+    /// Whether the relay's file is yet to be made.
+    pub(super) fn is_new(&self) -> bool {
+        self.database.url.is_none() && !self.file().exists()
     }
 
     /// Refuses what makes no relay.
