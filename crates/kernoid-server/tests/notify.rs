@@ -353,6 +353,36 @@ fn graphql_value(value: &Value) -> String {
     }
 }
 
+/// Which programs a tenant runs is nobody else's to know: an account sees the kinds of programs that may send to it.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn accounts_see_the_kinds_of_their_programs_alone(pool: PgPool) {
+    let s = setup(&pool).await;
+    let program = format!("Bearer {}", s.program.trim_start_matches("Bearer "));
+    let (status, answer) =
+        call(&s.app, "POST", "/v1/notify/kinds", Some(&program), Some(json!({ "kinds": [kind()] }))).await;
+    assert_eq!(status, 204, "{answer}");
+    let kinds = async |address: &str| {
+        let token = login(&s.app, address).await;
+        let (_, rest) = call(&s.app, "GET", "/v1/account/notification-preferences", Some(&token), None).await;
+        let query = Some(json!({ "query": "{ notificationKinds { program spec } }" }));
+        let (_, graphql) = call(&s.app, "POST", "/graphql", Some(&token), query).await;
+        let programs = |list: &Value| -> std::collections::BTreeSet<String> {
+            list.as_array().unwrap().iter().map(|kind| kind["program"].as_str().unwrap().to_owned()).collect()
+        };
+        let found = programs(&rest["kinds"]);
+        assert_eq!(found, programs(&graphql["data"]["notificationKinds"]));
+        found
+    };
+    let (own, project) = ("kernoid".to_owned(), s.project.to_string());
+    assert_eq!(kinds("bob@firma.de").await, [own.clone(), project.clone()].into());
+    assert_eq!(kinds("dave@other.de").await, [own.clone()].into());
+    // Granted to Other, the program may send to its accounts.
+    let tenants = sqlx::query!("SELECT id, name FROM tenants ORDER BY name").fetch_all(&s.pool).await.unwrap();
+    let (firma, other) = (tenants[0].id, tenants[1].id);
+    s.identity.grant_project(firma, s.project, other, &["notify".to_owned()].into(), "test").await.unwrap();
+    assert_eq!(kinds("dave@other.de").await, [own, project].into());
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn without_the_service_there_are_no_routes(pool: PgPool) {
     let events = EventStore::new(pool.clone());

@@ -109,14 +109,13 @@ impl NotifyQuery {
         Ok(preference_views(notify.preferences(&recipient).await.map_err(failure)?))
     }
 
-    /// The kinds programs declared (a session or an app token).
+    /// The kinds the programs declared that may send to the account (a session or an app token).
     async fn notification_kinds(&self, context: &Context<'_>) -> async_graphql::Result<Vec<NotificationKind>> {
         let notify = notify(context)?;
-        recipient(context).await?;
-        Ok(notify
-            .kinds(None)
+        let state = context.data::<AppState>()?;
+        Ok(crate::notify::kinds_for(state, notify, instance(context)?.id, token(context)?)
             .await
-            .map_err(failure)?
+            .map_err(Failure::graphql)?
             .into_iter()
             .map(|kind| NotificationKind {
                 program: kind.program,

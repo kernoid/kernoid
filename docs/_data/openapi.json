@@ -26469,7 +26469,7 @@
             "items": {
               "$ref": "#/components/schemas/KindView"
             },
-            "description": "The kinds programs declared, to set them for."
+            "description": "The kinds the programs declared that may send to the account, to set them for."
           },
           "preferences": {
             "type": "array",

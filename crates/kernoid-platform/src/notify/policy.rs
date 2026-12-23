@@ -224,6 +224,8 @@ pub struct Effective {
     pub zone: TimeZone,
     /// The tenant made the kind mandatory.
     pub mandatory: bool,
+    /// The channels the recipient cannot switch off: the tenant's where it made the kind mandatory, else none.
+    pub required: BTreeSet<Channel>,
     pub security: bool,
     /// Whether mail may show the text of notices that are not sealed.
     pub mail_text: bool,
@@ -250,7 +252,7 @@ pub fn effective(kind: &KindSpec, tenant: &[&Setting], own: &[&Setting]) -> Effe
         }
         mail_text = layer.mail_text.unwrap_or(mail_text);
     }
-    let required = channels.clone();
+    let required = if mandatory { channels.clone() } else { BTreeSet::new() };
     for layer in own {
         if let Some(chosen) = &layer.channels {
             channels = chosen.clone();
@@ -259,13 +261,11 @@ pub fn effective(kind: &KindSpec, tenant: &[&Setting], own: &[&Setting]) -> Effe
         quiet = layer.quiet.or(quiet);
         zone = layer.time_zone.clone().or(zone);
     }
-    if mandatory {
-        channels.extend(required);
-    }
+    channels.extend(required.iter().copied());
     channels.remove(&Channel::Inbox);
     let zone = zone.and_then(|name| TimeZone::get(&name).ok()).unwrap_or(TimeZone::UTC);
     let quiet = quiet.filter(|quiet| quiet.start != quiet.end);
-    Effective { channels, delivery, quiet, zone, mandatory, security: kind.security, mail_text }
+    Effective { channels, delivery, quiet, zone, mandatory, required, security: kind.security, mail_text }
 }
 
 /// When a delivery goes.

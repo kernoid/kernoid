@@ -77,7 +77,8 @@ the tenant's default, the account's own setting.
 | delivery | `now`, or collected `hourly`, `daily` at a time, `weekly` on a day at a time |
 | quiet hours | a span of local time in the account's time zone |
 
-A tenant MAY make a kind **mandatory**: the account sees it but cannot switch its channels off.
+A tenant MAY make a kind **mandatory**: the account sees it but cannot switch its channels off –
+not through the link in a mail either.
 
 **Security notices** – a new login, a changed password, reset factors or keys, a new app password – are always sent
 by mail and cannot be switched off.
@@ -103,7 +104,7 @@ by mail and cannot be switched off.
 5. **Mail:** through the server's mail queue where it keeps mail, otherwise through the configured notification relay;
    without a configured sender address (`mail.notification_from`) there is no mail channel. Mail is written as text
    and HTML. It carries `List-Unsubscribe` and `List-Unsubscribe-Post` (RFC 8058), which switch off that kind's mail
-   with one click; security kinds carry neither. A collected mail groups notices by program and kind and uses the group
+   with one click; security kinds, and kinds whose mail the tenant requires, carry neither. A collected mail groups notices by program and kind and uses the group
    texts. A tenant MAY switch off texts in mail; mail then names only the program and the group text and links to the
    inbox.
 6. **The worker** runs a job of the queue (KPR 0018) whenever a recipient has something due; it is added in the
@@ -150,9 +151,12 @@ resolves an opaque recipient by itself. Content is sealed at rest through a `Sea
   - `POST /v1/notify/notices` – send; the recipient MUST be an active account of the project's tenant or of a tenant
     that granted the project.
 - **Accounts**: the inbox and preferences at `/v1/account/notifications…`, with a session or an app token.
+  They see the kinds of kernoid's own and of the programs that may send to them – of projects that are their tenant's or
+  granted to it –, not which programs other tenants run.
 - **Tenant administrators**: defaults and mandatory kinds at `/v1/tenant/notify…`, read with `directory.read`, set with
   `tenant.notify.manage` as the event `tenant.notify_default_set`.
-- **One-click unsubscribe**: `/notify/unsubscribe/{token}` (RFC 8058).
+- **One-click unsubscribe**: `/notify/unsubscribe/{token}` (RFC 8058). For a kind the tenant made mandatory since, it
+  changes nothing and says so (`403`).
 
 Everything is available in GraphQL as well.
 
@@ -270,6 +274,10 @@ operator: what a device registers, kernoid sends to.
 - Messages are signed with the instance's VAPID key: ES256, made at first use, its private key sealed with the main
   key in `web_push_keys`. The session names the public key in the capability `https://kernoid.dev/jmap/web-push`
   (`applicationServerKey`). The VAPID `sub` is the instance's primary domain.
+- When the push service cannot be reached or answers 408, 429 or 5xx, the subscription's noted states go back to what it was
+  told before, and the account's subscriptions are looked at again after 5 seconds, doubling to at most ten minutes, up to
+  ten times; what is still not told then goes out with the next change or start of the worker. A push of `Notification`
+  that fails so is a failed delivery (section 2, 6).
 - A push service answering 404 or 410 removes the subscription. Expired subscriptions are removed hourly.
 
 **OPEN:** a store that changes all the time wakes a device every few seconds; whether changes other than new mail wait
