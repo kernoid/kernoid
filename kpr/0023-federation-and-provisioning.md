@@ -234,13 +234,17 @@ changed only through kernoid's API, SCIM and the web app.
   - A group is a `groupOfNames` at `cn=<name>,ou=groups,o=<tenant>` with `cn`, `mail`, `member` and `entryUUID`.
 - **Binding:** simple binds only, over TLS only (`confidentialityRequired` otherwise), with the account's DN or login
   name and an app password – or its password if it needs no second factor. Failures count like failed logins.
-  Anonymous binds see the root DSE and nothing else; a bind with a name and no password is refused (RFC 4513,
+  A bind stands as long as what it was made with: the account is looked at with every search, the login – the app
+  password may have been removed – every five minutes; if it no longer holds, the search is answered
+  `insufficientAccessRights` and the connection closed. Anonymous binds see the root DSE and nothing else; a bind with a name and no password is refused (RFC 4513,
   5.1.2).
 - **Searching:** a bound account reads its own tenant's tree; other tenants' trees do not exist for it. Scopes base,
   one level, subtree and children; filters with and, or, not, equality, presence, substrings and ordering (values
   compare without case); the attributes asked for, `*`, `+` and `1.1`; at most `ldap.max_entries` entries
   (`sizeLimitExceeded` beyond). Simple paged results (RFC 2696) are answered with every entry on the first page.
+  DNs are compared by what they name, whichever way they are escaped (RFC 4514).
 - **Extended operations:** StartTLS and Who am I? (RFC 4532).
+- **Controls:** a critical control kernoid does not know is answered `unavailableCriticalExtension` (RFC 4511, 4.1.11).
 
 ## 5. Service accounts
 

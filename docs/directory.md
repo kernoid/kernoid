@@ -49,6 +49,8 @@ A group is a `groupOfNames` with `cn` (its name), `mail` (its addresses), `membe
 Bind over TLS – LDAPS, or StartTLS first – with a DN (`uid=alice@firma.example,ou=people,o=…`) or simply the login
 name (`alice@firma.example`), and an **app password** (account page) – or the account's password, if it needs no
 second factor. Failed binds count like failed logins. Without a bind, only the root DSE can be read.
+Once the account is deactivated or its app password removed, a connection that is still bound ends – at its next search,
+for an app password within five minutes.
 
 A bound account reads its own tenant's tree. Software that first searches for a user and then binds as that user
 binds for the search with an account of its own – e.g. `wiki@firma.example`, with an app password.
