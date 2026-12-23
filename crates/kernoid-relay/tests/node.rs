@@ -11,7 +11,11 @@ use std::sync::{
 
 use axum::http::{Extensions, HeaderMap};
 use kernoid_base::SpaceId;
-use kernoid_crypt::{Domain, stream::StreamId};
+use kernoid_crypt::{
+    Domain,
+    pq::HybridKeys,
+    stream::{RosterRecord, StreamId, found},
+};
 use kernoid_relay::node::kernoid_db::{Db, Object, op::is};
 use kernoid_relay::node::{Node, migrate, part};
 use kernoid_relay::{BoxFuture, Founder, Founders, Relay, router};
@@ -406,6 +410,20 @@ async fn what_a_node_keeps(_: PgPool, db: Db) {
         node.remove_stream_space(space).unwrap();
         assert_eq!(node.stream_spaces().unwrap(), spaces[1..]);
         assert!(node.space_state(space).unwrap().is_none() && node.outbox(space).unwrap().is_empty());
+
+        // Records of a roster and what follows from them for the streams, in one: all of it or nothing.
+        let (space, keys) = (SpaceId::generate(9), HybridKeys::generate(D));
+        let founding = found(D, &space, &keys, "one".parse().unwrap(), None, None).unwrap();
+        node.add_roster_records(D, &space, std::slice::from_ref(&founding.record), false).unwrap();
+        let next = node.roster(D, &space).unwrap().next(RosterRecord::blank(&space)).sign(&keys);
+        node.add_stream(&space, &below, false).unwrap();
+        node.add_stream(&space, &stream, true).unwrap();
+        let due = |stream: &StreamId| node.stream(&space, stream).unwrap().unwrap().due;
+        assert!(node.clone().add_roster_records(D, &space, &[next.clone(), next.clone()], true).is_err());
+        assert_eq!((node.roster(D, &space).unwrap().records().len(), due(&below)), (1, false));
+        node.clone().add_roster_records(D, &space, &[next], true).unwrap();
+        assert_eq!(node.roster(D, &space).unwrap().records().len(), 2);
+        assert!(due(&below) && !due(&stream), "a person's stream is the roster's");
     })
     .await
     .unwrap();

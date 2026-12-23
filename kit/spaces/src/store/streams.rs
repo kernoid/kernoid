@@ -94,7 +94,8 @@ CREATE INDEX IF NOT EXISTS stream_outbox_space ON stream_outbox (space, seq);
 pub(crate) const PURGING: &str = "ALTER TABLE streams ADD COLUMN purging INTEGER NOT NULL DEFAULT 0;";
 
 /// Where a stream's key came from: a link in a stream above, or one sealed to a person.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Parent {
     Stream(StreamId),
     Person(PersonId),
@@ -151,6 +152,24 @@ pub trait StreamBackend: Send {
 
     /// Applies a record to the roster and stores it – only if it is the next valid one.
     fn add_roster_record(&mut self, domain: Domain, record: &RosterRecord) -> Result<(), StoreError>;
+
+    /// Applies records to a space's roster and stores them, all or none, each only if it is the next valid one; with
+    /// `due`, every stream of the space but persons' is marked as due for a new generation in the same step – someone
+    /// was removed, and no break may leave the records without the mark. A backend without transactions marks first.
+    fn add_roster_records(
+        &mut self,
+        domain: Domain,
+        space: &SpaceId,
+        records: &[RosterRecord],
+        due: bool,
+    ) -> Result<(), StoreError> {
+        if due {
+            for stream in self.streams(space)?.iter().filter(|stream| !stream.inbox) {
+                self.set_due(space, &stream.stream, true)?;
+            }
+        }
+        records.iter().try_for_each(|record| self.add_roster_record(domain, record))
+    }
 
     /// The spaces of streams on this node, in order.
     fn stream_spaces(&self) -> Result<Vec<SpaceId>, StoreError>;
@@ -259,6 +278,12 @@ pub trait StreamBackend: Send {
     /// Takes an entry out of the outbox: sent, or refused for good.
     fn dequeue(&self, space: &SpaceId, seq: i64) -> Result<(), StoreError>;
 
+    /// Makes what was kept so far outlast the program – called before the engine sends what cannot be done over without
+    /// it. For a backend whose writes last by themselves there is nothing to do.
+    fn persist(&mut self) -> Result<(), StoreError> {
+        Ok(())
+    }
+
     /// The device's store, where it can hold spaces among peers (KPR 0012, 16): SQLite's alone.
     #[cfg(feature = "peer")]
     fn device_store(&self) -> Option<&Store> {
@@ -306,6 +331,15 @@ impl StreamBackend for Store {
     }
     fn add_roster_record(&mut self, domain: Domain, record: &RosterRecord) -> Result<(), StoreError> {
         Store::add_roster_record(self, domain, record)
+    }
+    fn add_roster_records(
+        &mut self,
+        domain: Domain,
+        space: &SpaceId,
+        records: &[RosterRecord],
+        due: bool,
+    ) -> Result<(), StoreError> {
+        Store::add_roster_records(self, domain, space, records, due)
     }
     fn stream_spaces(&self) -> Result<Vec<SpaceId>, StoreError> {
         Store::stream_spaces(self)
@@ -397,6 +431,9 @@ impl StreamBackend for Store {
     fn dequeue(&self, space: &SpaceId, seq: i64) -> Result<(), StoreError> {
         Store::dequeue(self, space, seq)
     }
+    fn persist(&mut self) -> Result<(), StoreError> {
+        self.write_out()
+    }
     #[cfg(feature = "peer")]
     fn device_store(&self) -> Option<&Store> {
         Some(self)
@@ -423,15 +460,37 @@ impl Store {
 
     /// Applies a record to the roster and stores it – only if it is the next valid one.
     pub fn add_roster_record(&mut self, domain: Domain, record: &RosterRecord) -> Result<(), StoreError> {
-        let mut roster = self.roster(domain, &record.space)?;
-        roster
-            .apply(record.clone())
-            .map_err(|error| StoreError::Record { space: record.space.clone(), error: error.to_string() })?;
-        let canonical = to_root(record).expect("a record has a canonical encoding");
-        self.connection.execute(
-            "INSERT INTO roster (space, seq, canonical) VALUES (?1, ?2, ?3)",
-            params![record.space.as_str(), record.seq as i64, canonical],
-        )?;
+        self.add_roster_records(domain, &record.space, std::slice::from_ref(record), false)
+    }
+
+    /// Applies records to a space's roster and stores them, all or none; with `due`, its streams are marked as due for a
+    /// new generation in the same transaction ([`StreamBackend::add_roster_records`]).
+    pub fn add_roster_records(
+        &mut self,
+        domain: Domain,
+        space: &SpaceId,
+        records: &[RosterRecord],
+        due: bool,
+    ) -> Result<(), StoreError> {
+        if records.is_empty() && !due {
+            return Ok(());
+        }
+        let mut roster = self.roster(domain, space)?;
+        let transaction = self.connection.transaction()?;
+        for record in records {
+            roster
+                .apply(record.clone())
+                .map_err(|error| StoreError::Record { space: space.clone(), error: error.to_string() })?;
+            let canonical = to_root(record).expect("a record has a canonical encoding");
+            transaction.execute(
+                "INSERT INTO roster (space, seq, canonical) VALUES (?1, ?2, ?3)",
+                params![space.as_str(), record.seq as i64, canonical],
+            )?;
+        }
+        if due {
+            transaction.execute("UPDATE streams SET due = 1 WHERE space = ?1 AND inbox = 0", [space.as_str()])?;
+        }
+        transaction.commit()?;
         Ok(())
     }
 

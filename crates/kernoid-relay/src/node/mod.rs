@@ -27,7 +27,7 @@ use kernoid_crypt::{
     stream::{RosterRecord, StreamId, StreamKey},
 };
 use kernoid_db::op::{above, below, is};
-use kernoid_db::{Changes, Db, Find, Isolation, Object, One, Value, transaction};
+use kernoid_db::{Changes, Db, Find, Isolation, Object, One, Retry, Value, transaction};
 use kernoid_spaces::store::StoreError;
 use kernoid_spaces::store::streams::{Outgoing, Parent, StreamBackend, StreamState, identity};
 use tokio::runtime::Handle;
@@ -56,6 +56,25 @@ impl std::fmt::Debug for Node {
 
 fn database(error: kernoid_db::Error) -> StoreError {
     StoreError::Backend(format!("database: {error}"))
+}
+
+/// Why records were not added to a roster.
+enum Adding {
+    Database(kernoid_db::Error),
+    /// One of this number is there.
+    There(u64),
+}
+
+impl From<kernoid_db::Error> for Adding {
+    fn from(error: kernoid_db::Error) -> Self {
+        Adding::Database(error)
+    }
+}
+
+impl Retry for Adding {
+    fn is_again(&self) -> bool {
+        matches!(self, Adding::Database(error) if error.is_again())
+    }
 }
 
 fn parent_parts(parent: &Parent) -> (&'static str, String) {
@@ -168,20 +187,47 @@ impl StreamBackend for Node {
     }
 
     fn add_roster_record(&mut self, domain: Domain, record: &RosterRecord) -> Result<(), StoreError> {
-        let mut roster = self.roster(domain, &record.space)?;
-        let refused = |error: String| StoreError::Record { space: record.space.clone(), error };
-        roster.apply(record.clone()).map_err(|error| refused(error.to_string()))?;
-        let object = Object::new()
-            .set("node", &self.node)
-            .set("space", record.space.as_str())
-            .set("seq", record.seq as i64)
-            .set("canonical", to_root(record).expect("a record has a canonical encoding"));
-        // Two writers of the same record: the second is refused, as the roster would refuse it.
-        if self.wait(self.db.insert(of("node_roster"), object))? {
-            Ok(())
-        } else {
-            Err(refused(format!("record {} is there already", record.seq)))
+        self.add_roster_records(domain, &record.space, std::slice::from_ref(record), false)
+    }
+
+    fn add_roster_records(
+        &mut self,
+        domain: Domain,
+        space: &SpaceId,
+        records: &[RosterRecord],
+        due: bool,
+    ) -> Result<(), StoreError> {
+        let mut roster = self.roster(domain, space)?;
+        let refused = |error: String| StoreError::Record { space: space.clone(), error };
+        let mut objects = Vec::new();
+        for record in records {
+            roster.apply(record.clone()).map_err(|error| refused(error.to_string()))?;
+            let object = Object::new()
+                .set("node", &self.node)
+                .set("space", space.as_str())
+                .set("seq", record.seq as i64)
+                .set("canonical", to_root(record).expect("a record has a canonical encoding"));
+            objects.push((record.seq, object));
         }
+        let added = self.runtime.block_on(async {
+            transaction!(self.db, Isolation::Locked, |tx| {
+                for (seq, object) in &objects {
+                    // Two writers of the same record: the second is refused, as the roster would refuse it.
+                    if !tx.insert(of("node_roster"), object.clone()).await? {
+                        return Err(Adding::There(*seq));
+                    }
+                }
+                if due {
+                    let streams = self.all("node_streams", space).when(is("inbox", false));
+                    tx.change_all(streams, Changes::new().set("due", true)).await?;
+                }
+                Ok(())
+            })
+        });
+        added.map_err(|error| match error {
+            Adding::Database(error) => database(error),
+            Adding::There(seq) => refused(format!("record {seq} is there already")),
+        })
     }
 
     fn stream_spaces(&self) -> Result<Vec<SpaceId>, StoreError> {
