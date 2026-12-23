@@ -778,13 +778,7 @@ struct Search {
     best: TlsError,
 }
 
-fn extend(
-    path: &mut Vec<Certificate>,
-    pool: &[&Certificate],
-    anchor: &Anchor,
-    at: Time,
-    search: &mut Search,
-) -> bool {
+fn extend(path: &mut Vec<Certificate>, pool: &[&Certificate], anchor: &Anchor, at: Time, search: &mut Search) -> bool {
     let last = path.last().expect("the leaf at least").clone();
     let below = path.len() - 1;
     if anchor.issued(&last, &mut search.checks) {

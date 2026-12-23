@@ -648,8 +648,7 @@ fn extend(
     for candidate in pool {
         // A CA is on a way once, whichever of its certificates: a way through two of them has a shorter one.
         let same_ca = |ca: &Certificate| {
-            ca.subject() == candidate.subject()
-                && ca.public_key_info().as_der() == candidate.public_key_info().as_der()
+            ca.subject() == candidate.subject() && ca.public_key_info().as_der() == candidate.public_key_info().as_der()
         };
         if path.contains(candidate) || path[1..].iter().any(same_ca) || !search.issued(&last, candidate) {
             continue;
