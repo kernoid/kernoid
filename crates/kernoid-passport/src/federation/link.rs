@@ -99,6 +99,7 @@ impl Oidc {
             }),
             None => None,
         };
+        let on_own_domain = target.is_some();
         if let (Some(address), Some(target)) = (&address, target) {
             if info.settings.auto_link
                 && let Some(account) = self.identity.account_by_address(address).await?
@@ -135,7 +136,11 @@ impl Oidc {
         }
         if let Some(tenant) = self.registration_tenant(info).await? {
             let name = name.or(address.as_ref().map(Address::as_str)).unwrap_or("New account");
-            let email = address.as_ref().map(|address| (address.as_str(), true));
+            // A tenant decides what its own provider says: that confirms addresses on the tenant's verified domains, as
+            // for linking and creating, and no others – they would be taken for the whole instance. The instance's
+            // operator trusts the providers of the instance.
+            let vouched = info.tenant.is_none() || on_own_domain;
+            let email = address.as_ref().map(|address| (address.as_str(), vouched));
             let account = self.identity.add_external_account(tenant, name, email, &creator).await?;
             self.identity.link_account(account, info.id, subject, &creator).await?;
             return Ok(Resolved::Account(account, checks));

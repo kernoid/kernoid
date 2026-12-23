@@ -117,7 +117,10 @@ RFC 8174) when, and only when, they appear in all capitals.
   existing one; both only for an email address the provider marks verified (`email_verified`) on a verified domain of
   the tenant. Administered with `identity_providers.manage`. A provider with `register` is offered to everyone on the
   login page and creates external accounts where registration is open; an account with the provider's verified address
-  is proposed for linking, never linked unasked (KPR 0003).
+  is proposed for linking, never linked unasked (KPR 0003). The new account's contact address counts as verified only
+  if the provider marks it so and it is on a verified domain of the tenant; any other is kept unverified, until an
+  administrator marks it verified. A provider for the whole instance, which the instance's operator trusts,
+  vouches for any address.
 - **Links** (`account.link_added`, `account.link_removed`): the provider's `sub` logs in as the linked account. One
   external identity is linked to one account; a provider with linked accounts cannot be removed.
 - **Flow:** the login UI asks where a name logs in (`GET /v1/login-options` – by domain, saying nothing about whether

@@ -602,3 +602,38 @@ async fn a_provider_login_belongs_to_one_browser(pool: PgPool) {
     let elsewhere = Browser::default();
     s.oidc.exchange_idp_login(s.instance.id, &done["login"], &elsewhere, None, &ClientMeta::default()).await.unwrap();
 }
+
+/// What a tenant's own provider says about addresses confirms those of the tenant's domains alone: a verified contact
+/// address is unique in the whole instance, and applications take it for the person's.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_tenants_provider_vouches_for_the_tenants_domains(pool: PgPool) {
+    let s = setup(&pool).await;
+    let issuer = s.shared.0.lock().unwrap().issuer.clone();
+    let open = |name: &str| IdpSettings {
+        name: name.into(),
+        domains: vec![],
+        register: true,
+        ..settings(&issuer, false, false)
+    };
+    s.identity.set_registration(s.tenant, true, &[], "test").await.unwrap();
+    let idp = s.oidc.add_identity_provider(s.tenant, &open("Own"), Some("s3cret"), "test").await.unwrap();
+    let owner = kernoid_passport::federation::IdpOwner::Instance(s.instance.id);
+    let wide = s.oidc.add_identity_provider(owner, &open("Everyone's"), Some("s3cret"), "test").await.unwrap();
+    s.identity.set_registration_tenant(s.instance.id, Some(s.tenant), "test").await.unwrap();
+
+    let register = async |idp: Uuid, sub: &str, email: &str, verified: bool| {
+        let claims = json!({ "sub": sub, "email": email, "email_verified": verified });
+        let answer = login(&s, idp, claims).await;
+        let login = answer.get("login").unwrap_or_else(|| panic!("{answer:?}"));
+        let made = s.oidc.exchange_idp_login(s.instance.id, login, &browser(), None, &ClientMeta::default()).await;
+        let names = s.identity.login_names(made.unwrap().session.account.id).await.unwrap();
+        (names.email, names.email_verified)
+    };
+    let mail = |address: &str| Some(address.to_owned());
+    assert_eq!(register(idp, "1", "erika@gmail.com", true).await, (mail("erika@gmail.com"), false));
+    // It is still whoever's it is: the instance's provider confirms it.
+    assert_eq!(s.identity.contact_holder(s.instance.id, "erika@gmail.com").await.unwrap(), None);
+    assert_eq!(register(wide, "2", "erika@gmail.com", true).await, (mail("erika@gmail.com"), true));
+    assert_eq!(register(idp, "3", "bob@firma.de", true).await, (mail("bob@firma.de"), true));
+    assert_eq!(register(idp, "4", "carol@firma.de", false).await, (None, false));
+}
