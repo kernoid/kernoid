@@ -85,8 +85,35 @@ where
     store(blobs, pool, tenant, prefix, content, u64::MAX, due, None).await
 }
 
+/// Stores the parts; what was stored of content that fails is garbage at once.
 #[allow(clippy::too_many_arguments, reason = "what `put` takes, and the scan")]
 async fn store<S, E>(
+    blobs: &BlobStore,
+    pool: &PgPool,
+    tenant: Uuid,
+    prefix: &str,
+    content: S,
+    limit: u64,
+    due: Timestamp,
+    scan: Option<scan::Scan>,
+) -> Result<Stored, PartsError>
+where
+    S: Stream<Item = Result<Bytes, E>>,
+    E: std::fmt::Display,
+{
+    // Boxed, so that the futures of all who store stay small.
+    let stored = Box::pin(store_parts(blobs, pool, tenant, prefix, content, limit, due, scan)).await;
+    // Without the database the parts wait until `due`.
+    if stored.is_err()
+        && let Ok(mut connection) = pool.acquire().await
+    {
+        let _ = garbage::sooner(&mut connection, tenant, &format!("{prefix}/")).await;
+    }
+    stored
+}
+
+#[allow(clippy::too_many_arguments, reason = "what `put` takes, and the scan")]
+async fn store_parts<S, E>(
     blobs: &BlobStore,
     pool: &PgPool,
     tenant: Uuid,
@@ -143,8 +170,6 @@ where
     if let Some(scan) = scan
         && let Err(refused) = scan.finish().await
     {
-        let mut connection = pool.acquire().await?;
-        mark_now(&mut connection, tenant, prefix, parts).await?;
         return Err(refused.into());
     }
     Ok(Stored { parts, size, sha256: hash.finalize().into() })

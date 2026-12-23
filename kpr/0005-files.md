@@ -104,6 +104,9 @@ goes into the trash; destroying a node is final.
   an upload takes its parts without copying; a file that takes another file's content shares its parts (`FileNode/set`
   with its `blobId`, WebDAV `COPY`). Several contents may name one prefix; the parts go with the last of them. Content
   that is an email or part of one is copied in.
+- **Room for uploads:** the uploads of an account together take at most four times the largest upload. A new one makes the
+  oldest go until there is room (RFC 8620, 6.1); what a file took of them stays. Those that fail are garbage at once, those
+  cut off within an hour.
 - **Garbage** follows mail (KPR 0002): each part is named in `blob_garbage` before it is written – an upload's part due
   when the upload expires, a file's within an hour; the transaction that gives the content to a file removes the
   names; a content that goes hands parts no other content names to the garbage at once.

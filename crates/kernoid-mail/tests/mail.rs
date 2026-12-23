@@ -763,3 +763,41 @@ async fn a_hold_keeps_emails(pool: PgPool) {
         .unwrap();
     mail.destroy_email(alice, three).await.unwrap();
 }
+
+/// Uploads take no more room than four of the largest; the oldest go, except what a file took of them.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn old_uploads_make_room_for_new_ones(pool: PgPool) {
+    use kernoid_store::garbage;
+    let setup = setup(pool.clone(), Limits::default()).await;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let mail = &setup.mail;
+    let upload = async |account, size: usize| {
+        let content = futures_util::stream::iter([Ok::<_, std::convert::Infallible>(Bytes::from(vec![b'x'; size]))]);
+        mail.put_upload(account, "text/plain", content, 100).await
+    };
+    let other = upload(bob, 100).await.unwrap().0;
+    let mut made = Vec::new();
+    for _ in 0..4 {
+        made.push(upload(alice, 100).await.unwrap().0);
+    }
+    // A file takes the second one.
+    let part = |id: Uuid| format!("upload/{alice}/{id}/0");
+    assert!(garbage::keep(&mut pool.acquire().await.unwrap(), setup.tenant, &part(made[1])).await.unwrap());
+    for id in &made {
+        mail.upload_info(alice, *id).await.unwrap();
+    }
+    for _ in 0..2 {
+        made.push(upload(alice, 100).await.unwrap().0);
+    }
+    // One that is too large takes no room.
+    assert!(matches!(upload(alice, 101).await, Err(MailError::TooLarge { limit: 100 })));
+    for (n, id) in made.iter().enumerate() {
+        assert_eq!(mail.upload_info(alice, *id).await.is_ok(), n >= 2, "{n}");
+    }
+    mail.upload_info(bob, other).await.unwrap();
+    while garbage::collect(&pool, &setup.blobs, 100).await.unwrap() > 0 {}
+    assert!(setup.blobs.get(setup.tenant, &part(made[0])).await.is_err());
+    for id in &made[1..] {
+        setup.blobs.get(setup.tenant, &part(*id)).await.unwrap();
+    }
+}
