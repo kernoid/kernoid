@@ -224,7 +224,8 @@ tasks, contacts, files and spaces (KPR 0020, 3.1) – and keeps the id.
 - **Session cookie:** a login with `"cookie": true` sets `__Host-kernoid-session` (`kernoid-session` without HTTPS) –
   `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, as long as the session – and leaves the token out of the answer;
   logout removes it. Without it, a login answers with the token, for clients that send it as a bearer token. A request
-  uses the bearer token if it has one, else the cookie.
+  uses the bearer token if it has one, else the cookie. Over HTTPS only the prefixed name counts: another host of the
+  domain, or an answer without HTTPS, could set the other one and slip somebody a session that is not theirs.
 - **Cross-site request forgery:** a request that authenticates with the cookie and changes something (any method but
   `GET`, `HEAD`, `OPTIONS`; GraphQL counts as a change) MUST carry the header `kernoid-csrf` and an `Origin` of the
   instance – one of its domains (over HTTPS if the installation uses it) or its own login UI; otherwise `403` with

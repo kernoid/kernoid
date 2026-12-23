@@ -139,7 +139,7 @@ fn free(method: &Method, path: &str) -> bool {
 }
 
 fn has_credentials(headers: &HeaderMap) -> bool {
-    headers.contains_key(header::AUTHORIZATION) || cookie::from_cookie(headers).is_some()
+    headers.contains_key(header::AUTHORIZATION) || cookie::any(headers)
 }
 
 /// Bounds the requests of a client address that come without credentials, before they are served, and those whose

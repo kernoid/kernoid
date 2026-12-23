@@ -731,7 +731,9 @@ pub async fn handler(
     // A GraphQL request is a POST: with the session cookie, the CSRF check applies.
     match crate::cookie::session_token(&state, &axum::http::Method::POST, &headers, instance.as_ref()) {
         Ok(token) => request = request.data(BearerToken(token)),
-        Err(refused) if crate::cookie::present(&headers) && sessions::bearer(&headers).is_none() => return refused,
+        Err(refused) if crate::cookie::present(&state, &headers) && sessions::bearer(&headers).is_none() => {
+            return refused;
+        }
         Err(_) => {}
     }
     if let Some(instance) = instance {
