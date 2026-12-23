@@ -404,7 +404,8 @@
   .glyph {
     display: inline-flex;
   }
-  .glyph :global(svg) {
+  /* The list's own colour, also where the list is the one shown. */
+  .boxes button .glyph :global(svg) {
     color: inherit;
   }
   .add {

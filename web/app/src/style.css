@@ -13,6 +13,8 @@
   --muted: #8b9ea4;
   --faint: #5f7076;
   --mint: #3ddc97;
+  /* On a ground of the other theme, as a toast has it. */
+  --mint-inverse: #0f7f52;
   --accent: #3ddc97;
   --accent-soft: rgb(61 220 151 / 0.12);
   --accent-text: #06120c;
@@ -58,6 +60,7 @@
     --muted: #4f6472;
     --faint: #8496a1;
     --mint: #0f7f52;
+    --mint-inverse: #3ddc97;
     --accent: #0f7f52;
     --accent-soft: rgb(15 127 82 / 0.1);
     --accent-text: #ffffff;
@@ -82,6 +85,7 @@
   --muted: #4f6472;
   --faint: #8496a1;
   --mint: #0f7f52;
+  --mint-inverse: #3ddc97;
   --accent: #0f7f52;
   --accent-soft: rgb(15 127 82 / 0.1);
   --accent-text: #ffffff;
@@ -720,11 +724,11 @@ input.days { width: 90px; min-width: 0; flex: none !important; }
 /* Toasts (ui/Toasts.svelte). */
 .toasts { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40; display: grid; gap: 8px; width: min(440px, calc(100vw - 32px)); pointer-events: none; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: var(--radius); background: var(--text); color: var(--bg); box-shadow: var(--shadow); font-weight: 520; }
-.toast > svg { color: var(--mint); }
+.toast > svg { color: var(--mint-inverse); }
 .toast.error > svg { color: var(--error); }
 .toast button.icon { color: inherit; opacity: 0.7; }
 .toast button.icon:hover:not(:disabled) { background: rgb(127 127 127 / 0.2); opacity: 1; }
-.toast-action { background: none; border: 0; color: var(--mint); font-weight: 650; min-height: 30px; padding: 0 8px; }
+.toast-action { background: none; border: 0; color: var(--mint-inverse); font-weight: 650; min-height: 30px; padding: 0 8px; }
 .toast-action:hover:not(:disabled) { background: rgb(127 127 127 / 0.2); }
 .toast-action .muted { color: inherit; opacity: 0.7; font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) { .toasts { bottom: 76px; } }
