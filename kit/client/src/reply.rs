@@ -99,10 +99,15 @@ pub fn start(kind: Kind, original: Option<(&Email, &str)>, identities: &[Identit
             let reply_to = email.reply_to.clone().filter(|list| !list.is_empty()).unwrap_or_else(|| sender.clone());
             draft.to = reply_to;
             if kind == Kind::ReplyAll {
+                // A sender only named inside an encrypted message may be among the others to be written to by mistake.
+                let claimed = |address: &EmailAddress| {
+                    let mut others = email.claimed_from.iter().flatten();
+                    others.any(|a| a.email.trim().eq_ignore_ascii_case(address.email.trim()))
+                };
                 let mut cc: Vec<EmailAddress> = Vec::new();
                 for address in email.summary.to.iter().flatten().chain(email.cc.iter().flatten()) {
                     let known = draft.to.iter().chain(cc.iter()).any(|a| a.email.eq_ignore_ascii_case(&address.email));
-                    if !known && !mine(address, identities) {
+                    if !known && !claimed(address) && !mine(address, identities) {
                         cc.push(address.clone());
                     }
                 }
@@ -201,6 +206,19 @@ mod tests {
         assert_eq!(draft.references, ["m1@x", "m2@x"]);
         assert!(draft.body.contains("Bob <bob@x.example> wrote:\n> Hi\n>\n> Bye"), "{}", draft.body);
         assert!(draft.attachments.is_empty());
+    }
+
+    #[test]
+    fn a_sender_only_claimed_gets_no_answer() {
+        let mut email = original();
+        let claimed = EmailAddress { name: Some("The Boss".into()), email: "Dave@x.example".into() };
+        email.claimed_from = Some(vec![claimed]);
+        for kind in [Kind::Reply, Kind::ReplyAll] {
+            let draft = start(kind, Some((&email, "Hi")), &identities(), &Phrases::default());
+            assert_eq!(format_addresses(&draft.to), "Bob <bob@x.example>");
+            assert!(!format_addresses(&draft.cc).contains("dave"), "{:?}", draft.cc);
+            assert!(!draft.body.contains("Boss"), "{}", draft.body);
+        }
     }
 
     #[test]
