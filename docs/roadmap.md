@@ -74,6 +74,7 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 ## End-to-end encryption and spaces
 
 - A new key for vaults of the old form when a member leaves; groups as their members; links to files in a vault.
+- A new key for encrypted calendars, task lists and address books when someone is taken out (KPR 0006, 7.1).
 - Mail to people without a key, encrypted with a password, through a link.
 - An encrypted search index kept by the apps; decrypting again when mail encryption is switched off.
 - Post-quantum signatures in TLS, JOSE, X.509 and DKIM, once the standards and clients are there.
