@@ -99,7 +99,7 @@ fn method(name: &str, arguments: &Value) -> Value {
               "messageId": ["m1@firma.example"], "textBody": [{ "partId": "1", "type": "text/plain" }],
               "htmlBody": [{ "partId": "1", "type": "text/plain" }], "attachments": [],
               "bodyValues": { "1": { "value": "Hi Alice" } } },
-            { "id": "e2", "threadId": "t2", "mailboxIds": { "m1": true }, "keywords": {}, "subject": null,
+            { "id": "e2", "threadId": "t2", "mailboxIds": { "m1": true, "m2": true }, "keywords": {}, "subject": null,
               "receivedAt": "2026-10-27T09:00:00Z", "preview": "", "hasAttachment": true },
             // The reply in Sent: a member of thread t1, asked for through Thread/get only.
             { "id": "e3", "threadId": "t1", "mailboxIds": { "m3": true }, "keywords": { "$seen": true },
@@ -593,6 +593,41 @@ async fn conversations_through_threads() {
         server.api_requests().pop().unwrap().calls()[0].1["update"],
         json!({ "e1": { "mailboxIds": { "m9": true } } })
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_email_in_several_mailboxes_stays_in_the_others() {
+    let server = server();
+    let client = connect(&server).await;
+    // e1 is in m1 alone, e2 in m1 and m2.
+    let changes = |server: &Server| -> Vec<Value> {
+        let calls = server.api_requests().into_iter().flat_map(|request| request.calls());
+        calls.filter(|(name, _)| name == "Email/set").map(|(_, arguments)| arguments).collect()
+    };
+    let ids = ["e1".to_owned(), "e2".to_owned()];
+    mail::move_from(&client, "A", &ids, Some("m1"), "m9").await.unwrap();
+    let out = json!({ "mailboxIds/m1": null, "mailboxIds/m9": true });
+    assert_eq!(changes(&server).pop().unwrap()["update"], json!({ "e1": out, "e2": out }));
+    // Found by a search from another mailbox, or from none: as a whole.
+    mail::move_from(&client, "A", &ids, Some("m2"), "m9").await.unwrap();
+    assert_eq!(
+        changes(&server).pop().unwrap()["update"],
+        json!({ "e1": { "mailboxIds": { "m9": true } }, "e2": { "mailboxIds/m2": null, "mailboxIds/m9": true } })
+    );
+    mail::move_from(&client, "A", &ids[1..], None, "m9").await.unwrap();
+    assert_eq!(changes(&server).pop().unwrap()["update"], json!({ "e2": { "mailboxIds": { "m9": true } } }));
+    let before = changes(&server).len();
+    mail::move_from(&client, "A", &ids, Some("m1"), "m1").await.unwrap();
+    assert_eq!(changes(&server).len(), before, "nowhere to go");
+
+    // For good only where it is in no other; one not in the mailbox stays as it is.
+    mail::remove_from(&client, "A", &ids, "m1").await.unwrap();
+    let last = changes(&server).split_off(before);
+    assert_eq!(last[0]["update"], json!({ "e2": { "mailboxIds/m1": null } }));
+    assert_eq!((last.len(), &last[1]["destroy"]), (2, &json!(["e1"])));
+    let before = changes(&server).len();
+    mail::remove_from(&client, "A", &ids[..1], "m2").await.unwrap();
+    assert_eq!(changes(&server).len(), before);
 }
 
 #[tokio::test(flavor = "multi_thread")]
