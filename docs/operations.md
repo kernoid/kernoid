@@ -141,11 +141,12 @@ Each release pushes the chart as `oci://ghcr.io/kernoid/charts/kernoid-operator`
   its host and its limits by its address, so a client must never be able to set either: the proxy has to **set** all of
   that family (`X-Forwarded-For` may be appended to), and should remove the other, which it otherwise passes on as the
   client sent it – `header_up -Forwarded` in Caddy's `reverse_proxy`, `proxy_set_header Forwarded "";` in nginx.
-  **Upgrading from 0.10.0 or earlier**, which read both: if your proxy sets only `Forwarded`, set
-  `http.forwarded_headers = "forwarded"` (`KERNOID__HTTP__FORWARDED_HEADERS=forwarded`) before the new version starts.
-  Without it all clients have the proxy's address and share one limit, and where the proxy connects with another host
+  If your proxy sets only `Forwarded`, set `http.forwarded_headers = "forwarded"`
+  (`KERNOID__HTTP__FORWARDED_HEADERS=forwarded`). Without it all clients have the proxy's address and share one limit, and where the proxy connects with another host
   than the instance's domain, every request is answered `404`. kernoid warns once in its log when a trusted proxy sends
   only the headers it does not read.
+- **What the proxy lets through:** every method – `PUT` for the parts of large files below `/jmap/upload/`, and those of
+  WebDAV, CalDAV and CardDAV (`PROPFIND`, `REPORT`, `MOVE` …) – and bodies as large as the files people upload.
 
 **Mail behind a reverse proxy.** SMTP, submission, IMAP and POP3 do not pass through an HTTP proxy: kernoid
 terminates TLS for them itself. When the proxy holds the certificates, point `mail.tls.certificate` and `mail.tls.key`
