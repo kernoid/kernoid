@@ -11,6 +11,7 @@ import '../feature.dart';
 import 'account.dart';
 import 'login.dart';
 import 'notices.dart';
+import 'settings.dart';
 
 /// Where the wide layout begins: a side bar and panes side by side instead of a bar and pages on top of each other.
 const wideLayout = 840.0;
@@ -18,7 +19,8 @@ const wideLayout = 840.0;
 /// The signed-in app: the features the server offers and the account – the same functions on every screen size, laid
 /// out for it. Wide: a side bar with the word mark, the sections and the account at its foot; narrow: a bar of the
 /// sections at the bottom (KPR 0008, 19). Without an account – an app with features that work on the device – it shows
-/// those features alone, and the login where the account would be.
+/// those features alone, and the login where the account would be – or, in an app that does not offer it there
+/// ([offersLogin]), the settings of this device.
 class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
@@ -27,6 +29,8 @@ class HomePage extends StatefulWidget {
     required this.onSignOut,
     this.onSignedIn,
     this.notice,
+    this.offersLogin = true,
+    this.onSignIn,
   });
 
   /// None before anyone signs in.
@@ -40,8 +44,14 @@ class HomePage extends StatefulWidget {
   /// Called by the login shown without an account.
   final ValueChanged<Kernoid>? onSignedIn;
 
-  /// Why a kept login could not be resumed – shown with the login.
+  /// Why a kept login could not be resumed – shown with the login, or with the settings.
   final String? notice;
+
+  /// Whether the login stands where the account would be while there is none.
+  final bool offersLogin;
+
+  /// Shows the login on a page of its own – offered beside [notice] in the settings.
+  final void Function(BuildContext context)? onSignIn;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -83,6 +93,9 @@ class _HomePageState extends State<HomePage> {
     if (account != null && NoticeInbox.offeredBy(account)) _inbox = NoticeInbox(account);
     _loadPicture();
   }
+
+  /// Whether the settings of this device stand where the account would be.
+  bool get _settings => widget.account == null && !widget.offersLogin;
 
   void _go(int section) => setState(() {
     _section = section;
@@ -169,6 +182,8 @@ class _HomePageState extends State<HomePage> {
         key: ValueKey(_opened == null ? feature.id : '${feature.id}-$_openedCount'),
         child: account == null ? feature.pageOnDevice() : _opened ?? feature.page(account),
       );
+    } else if (_settings) {
+      page = SettingsPage(notice: widget.notice, onSignIn: widget.onSignIn);
     } else if (account == null) {
       page = LoginPage(key: const ValueKey('login'), onSignedIn: widget.onSignedIn ?? (_) {}, notice: widget.notice);
     } else {
@@ -227,14 +242,23 @@ class _HomePageState extends State<HomePage> {
                           ),
                         ),
                       const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: KDivider()),
-                      _AccountItem(
-                        key: const ValueKey('nav-account'),
-                        name: name ?? l.onThisDevice,
-                        picture: account == null ? null : _picture,
-                        label: account == null ? l.signIn : l.account,
-                        selected: _section == sections.length,
-                        onTap: () => _go(sections.length),
-                      ),
+                      if (_settings)
+                        KSideItem(
+                          key: const ValueKey('nav-settings'),
+                          icon: KIcons.sunMoon,
+                          label: l.settings,
+                          selected: _section == sections.length,
+                          onTap: () => _go(sections.length),
+                        )
+                      else
+                        _AccountItem(
+                          key: const ValueKey('nav-account'),
+                          name: name ?? l.onThisDevice,
+                          picture: account == null ? null : _picture,
+                          label: account == null ? l.signIn : l.account,
+                          selected: _section == sections.length,
+                          onTap: () => _go(sections.length),
+                        ),
                     ],
                   ),
                 ),
@@ -266,7 +290,12 @@ class _HomePageState extends State<HomePage> {
               children: [
                 for (final (i, (id, icon, label)) in [
                   ...sections,
-                  account == null ? ('account', KIcons.logIn, l.signIn) : ('account', KIcons.user, l.account),
+                  if (_settings)
+                    ('settings', KIcons.sunMoon, l.settings)
+                  else if (account == null)
+                    ('account', KIcons.logIn, l.signIn)
+                  else
+                    ('account', KIcons.user, l.account),
                 ].indexed)
                   Expanded(
                     child: ListenableBuilder(

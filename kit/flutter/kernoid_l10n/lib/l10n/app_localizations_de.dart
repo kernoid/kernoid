@@ -43,6 +43,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get account => 'Konto';
 
   @override
+  String get settings => 'Einstellungen';
+
+  @override
   String get inbox => 'Posteingang';
 
   @override

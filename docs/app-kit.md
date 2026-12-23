@@ -59,6 +59,10 @@ A feature works on the server's data, on the device alone (`onDevice`), or both.
 gives the app its name, tokens and word mark. A brand whose accent fills surfaces well but is hard to read as small text
 sets `accentSmall` beside it, the colour of icons and labels in the accent.
 
+An app with features on the device shows the login where the account would be. `runKernoidApp(…, offersLogin: false)`
+puts the settings of the device (the appearance) there instead; `KernoidApp.signIn(context)` opens the login from a
+place of the app's own.
+
 ## A program's own Rust
 
 An app contains exactly one Rust library. A program's Rust is therefore built together with `kernoid_bridge`

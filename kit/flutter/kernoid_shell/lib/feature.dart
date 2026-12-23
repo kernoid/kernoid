@@ -8,7 +8,8 @@ import 'package:kernoid_l10n/l10n/app_localizations.dart';
 abstract class KFeature {
   const KFeature();
 
-  /// A short name: `mail`, `files` … – also the key of its item in the side bar (`nav-<id>`).
+  /// A short name: `mail`, `files` … – also the key of its item in the side bar (`nav-<id>`). `account`,
+  /// `notifications` and `settings` are the shell's own.
   String get id;
 
   IconData get icon;

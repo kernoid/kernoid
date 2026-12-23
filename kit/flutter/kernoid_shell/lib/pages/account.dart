@@ -3,7 +3,6 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../app/appearance.dart';
 import '../app/format.dart';
 
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
@@ -14,6 +13,7 @@ import '../app/notice_inbox.dart';
 import '../widgets/e2e.dart';
 import '../feature.dart';
 import 'notices.dart';
+import 'settings.dart';
 
 /// The user's own account – never administration, which stays in the web app and the terminal app (docs/plan.md, 2):
 /// who is signed in, the look on this device, the vacation response, the end-to-end key – and, with a login of
@@ -82,26 +82,7 @@ class AccountPage extends StatelessWidget {
                       ),
                     ),
                   ),
-                  KSection(
-                    title: l.appearance,
-                    icon: KIcons.sunMoon,
-                    description: l.appearanceHint,
-                    child: ValueListenableBuilder<KThemeMode>(
-                      valueListenable: Appearance.mode,
-                      builder: (context, mode, _) => Align(
-                        alignment: Alignment.centerLeft,
-                        child: KSegmented<KThemeMode>(
-                          options: [
-                            (KThemeMode.system, l.themeSystem),
-                            (KThemeMode.light, l.themeLight),
-                            (KThemeMode.dark, l.themeDark),
-                          ],
-                          value: mode,
-                          onChanged: Appearance.set,
-                        ),
-                      ),
-                    ),
-                  ),
+                  const AppearanceSection(),
                   if (account.settingsAvailable()) ...[
                     _ProfileSection(account: account, picture: picture),
                     _LanguageSection(account: account),

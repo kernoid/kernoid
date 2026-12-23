@@ -22,25 +22,56 @@ export 'feature.dart';
 
 /// Starts the app: the Rust side, the look kept on this device, then [KernoidApp] with `features`. A program's app names
 /// its own native library – its crate on `kernoid_bridge`, the app's only one – and its own name and look, `brand`
-/// (KPR 0008, 20 and 21).
-Future<void> runKernoidApp({required List<KFeature> features, String? library, KBrand brand = KBrand.kernoid}) async {
+/// (KPR 0008, 20 and 21). One that works without an account hides the login from its bars with `offersLogin: false`
+/// ([KernoidApp.offersLogin]).
+Future<void> runKernoidApp({
+  required List<KFeature> features,
+  String? library,
+  KBrand brand = KBrand.kernoid,
+  bool offersLogin = true,
+}) async {
   WidgetsFlutterBinding.ensureInitialized();
   await loadKernoid(library: library);
   await Appearance.load();
-  runApp(KernoidApp(features: features, brand: brand));
+  runApp(KernoidApp(features: features, brand: brand, offersLogin: offersLogin));
 }
 
 /// The app: the login until an account is signed in, then its home. A login kept from before is resumed at start. An
 /// app with a feature that works on the device alone ([KFeature.onDevice]) starts at its home without an account and
-/// offers the login in its side bar (KPR 0008, 19).
+/// offers the login in its side bar (KPR 0008, 19), unless it says otherwise ([offersLogin]).
 class KernoidApp extends StatefulWidget {
-  const KernoidApp({super.key, required this.features, this.brand = KBrand.kernoid});
+  const KernoidApp({super.key, required this.features, this.brand = KBrand.kernoid, this.offersLogin = true});
 
   /// The app's features, in the order of the side bar.
   final List<KFeature> features;
 
   /// Whose app it is: its name, look and word mark; kernoid's unless a program names its own.
   final KBrand brand;
+
+  /// Whether the home without an account shows the login where the account would be. Without it that place holds the
+  /// settings of this device; the app may still offer the login elsewhere, with [signIn]. Whoever is signed in sees
+  /// their account as in any app. An app whose features all need an account starts at the login either way.
+  final bool offersLogin;
+
+  /// Shows the login on top of the page of `context` – for an app that offers it in a place of its own.
+  static Future<void> signIn(BuildContext context) async {
+    final app = context.findAncestorStateOfType<_KernoidAppState>();
+    if (app == null) throw StateError('KernoidApp.signIn needs a context below KernoidApp');
+    await Navigator.of(context).push(
+      KPageRoute<void>(
+        builder: (context) => KScaffold(
+          topBar: KTopBar(title: AppLocalizations.of(context).signIn),
+          body: LoginPage(
+            notice: app._resumeError,
+            onSignedIn: (account) {
+              Navigator.of(context).popUntil((route) => route.isFirst);
+              app._signedIn(account);
+            },
+          ),
+        ),
+      ),
+    );
+  }
 
   /// Wraps the whole app, so that tests can take a picture of it.
   static const screen = ValueKey('kernoid-screen');
@@ -130,6 +161,8 @@ class _KernoidAppState extends State<KernoidApp> {
                   key: ObjectKey(account),
                   account: account,
                   features: widget.features,
+                  offersLogin: widget.offersLogin,
+                  onSignIn: KernoidApp.signIn,
                   onSignOut: _signOut,
                   onSignedIn: _signedIn,
                   notice: _resumeError,

@@ -363,6 +363,11 @@ id, an icon, a label and a page, and says from the JMAP session and `GET /v1/ser
   out returns to the home without an account; what a feature keeps on the device stays. A kept login that cannot be
   resumed (offline) leaves the app at that home, with the reason shown at the login. An app whose features all need an
   account starts at the login.
+- **Without a login in the bars.** An app with a feature on the device MAY leave the login out of them
+  (`runKernoidApp(…, offersLogin: false)`). In its place stand the settings of the device: what the account page holds that is about no account, today the
+  appearance. The app can still offer the login in a place of its own (`KernoidApp.signIn`). Whoever is signed in sees
+  the account in its usual place, and signing out brings the settings back. A kept login that cannot be resumed is named
+  in the settings, with a way to sign in again.
 - A **program** writes its own features in its own packages and makes its own app from `kernoid_shell`, `kernoid_ui`
   and whichever of kernoid's features it wants, under its own name, bundle and brand.
 

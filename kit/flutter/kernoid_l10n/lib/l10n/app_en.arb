@@ -11,6 +11,7 @@
   "onThisDevice": "On this device only",
   "required": "Required",
   "account": "Account",
+  "settings": "Settings",
   "inbox": "Inbox",
   "drafts": "Drafts",
   "sent": "Sent",
