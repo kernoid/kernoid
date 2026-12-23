@@ -115,7 +115,10 @@ to them (`mail`), the relay founds no space for them (`relay`). Nothing is remov
 everything. Tenant administrators read the state (`GET /v1/tenant/services`) and do not change it.
 
 **Calendars** need the accounts' mail store (KPR 0004, 2), not the service `mail`: with `mail = false` and
-`calendars = true`, accounts have a mail store without mailboxes, SMTP or IMAP.
+`calendars = true`, accounts have a mail store without mailboxes, SMTP or IMAP. The service `mail` of an account
+(KPR 0003, 4) does nothing there: it brings its calendars, but the account counts as one without mail – no invitations,
+the same refusals (KPR 0004, 7), and notices go to the address the person confirmed (KPR 0019). When the installation
+runs mail later, accounts with the service get their mailboxes at the first use.
 
 ## 5. Small installations
 

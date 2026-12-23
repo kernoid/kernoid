@@ -5,6 +5,7 @@
 #
 # - identity alone: no object storage (`[blob] kind = "database"`), no JMAP, CalDAV or WebDAV – but logging in and a
 #   picture of the account, kept in PostgreSQL;
+# - calendars without mail: no object storage, no mailboxes, and invitations are refused, also for who has the service;
 # - a relay alone, open, without object storage: the relay's routes, nothing of mail, calendars or files;
 # - a built-in identity taken over (KPR 0008, 12): kernoid's schema in a program's database, dumped and restored into a
 #   database of its own, served at another host – the accounts and their passwords are there.
@@ -130,6 +131,28 @@ expect 204 PUT /v1/account/avatar -H "Authorization: Bearer $token" -H 'Content-
 expect 200 GET "/v1/avatars/$account" -H "Authorization: Bearer $token"
 expect 404 PUT "/v1/accounts/$account/services/files" -H "Authorization: Bearer $token" -H "kernoid-tenant: $tenant"
 echo "identity alone works: logins and pictures without object storage, nothing of mail, calendars or files"
+
+# Calendars without mail: the same database and account, which has the service `mail` as any account of the domain.
+kill "$server" && wait "$server" 2>/dev/null || true
+server=""
+sed -e 's/^calendars = false$/calendars = true/' "$work/config.toml" >"$work/calendars.toml"
+"$binary" --config "$work/calendars.toml" serve >"$work/server.log" 2>&1 &
+server=$!
+ready
+expect 207 PROPFIND /dav/ -u "alice@firma.test:$password" -H 'Depth: 0'
+expect 404 GET /mail/config-v1.1.xml
+session=$(curl -fsS -H "Host: $host:$port" -H "Authorization: Bearer $token" "http://127.0.0.1:$port/jmap/session")
+case $session in *'"urn:ietf:params:jmap:mail"'*) fail "mail without mail: $session" ;; esac
+invite="{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:calendars\"],\"methodCalls\":[[\"CalendarEvent/set\",
+    {\"accountId\":\"$account\",\"sendSchedulingMessages\":true,\"create\":{\"e\":{\"@type\":\"Event\",\"title\":\"Plans\",
+    \"start\":\"2026-11-10T10:00:00\",\"duration\":\"PT1H\",\"participants\":{\"b\":{\"@type\":\"Participant\",
+    \"calendarAddress\":\"mailto:bob@firma.test\",\"roles\":{\"attendee\":true}}}}}},\"0\"]]}"
+answer=$(curl -fsS -H "Host: $host:$port" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+    -d "$invite" "http://127.0.0.1:$port/jmap/api")
+case $answer in *noSupportedScheduleMethods*) ;; *) fail "an invitation without mail: $answer" ;; esac
+mailboxes=$(echo "SELECT count(*) FROM mailboxes" | sql_in "$name" | tr -dc '0-9')
+[ "$mailboxes" = 0 ] || fail "$mailboxes mailboxes without mail"
+echo "calendars without mail work: no object storage, no mailboxes, invitations refused"
 
 # A relay alone, open for the tenant: the same database, other services.
 kill "$server" && wait "$server" 2>/dev/null || true

@@ -110,12 +110,21 @@ pub struct AccountRecipients {
     pool: PgPool,
     scheme: &'static str,
     port: Option<u16>,
+    /// The installation runs mail: accounts with the service have their mailbox here.
+    mail: bool,
 }
 
 impl AccountRecipients {
     /// `scheme` and `port` as the installation is reached (`http.public_scheme`, `http.public_port`).
     pub fn new(pool: PgPool, scheme: &'static str, port: Option<u16>) -> Self {
-        Self { pool, scheme, port }
+        Self { pool, scheme, port, mail: true }
+    }
+
+    /// Of an installation that does not run mail (KPR 0008, 4): nobody has a mailbox here, so emails go to the address
+    /// a person confirmed.
+    pub fn without_mail(mut self) -> Self {
+        self.mail = false;
+        self
     }
 }
 
@@ -128,13 +137,14 @@ impl kernoid_platform::notify::Recipients for AccountRecipients {
                           (SELECT domain FROM instance_domains d WHERE d.instance_id = t.instance_id AND d.is_primary)
                             AS "domain?",
                           -- Its mailbox here, if it has mail; else the address it confirmed; else what it is called by.
-                          CASE WHEN a.email_verified AND NOT (NOT 'mail' = ANY(t.services_off) AND EXISTS (
+                          CASE WHEN a.email_verified AND NOT ($2 AND NOT 'mail' = ANY(t.services_off) AND EXISTS (
                                         SELECT 1 FROM account_services s
                                         WHERE s.account_id = a.id AND s.service = 'mail' AND s.state = 'on'))
                                THEN coalesce(a.email, a.primary_address) ELSE a.primary_address END AS "address?"
                    FROM accounts a JOIN tenants t ON t.id = a.tenant_id
                    WHERE a.id = $1 AND a.active AND a.kind = 'person'"#,
                 account,
+                self.mail,
             )
             .fetch_optional(&self.pool)
             .await

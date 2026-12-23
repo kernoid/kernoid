@@ -13,7 +13,7 @@ pub struct PrincipalInfo {
     pub display_name: String,
     /// The account's addresses, the primary one first, lower case.
     pub addresses: Vec<String>,
-    /// It has the service `mail`, which carries invitations (KPR 0004, 7).
+    /// It has the service `mail`, and the installation runs it: what carries invitations (KPR 0004, 7).
     pub mail: bool,
     /// The language of the emails kernoid writes for it (`kernoid_accounts::language`): its own, its tenant's, or
     /// English.
@@ -50,7 +50,7 @@ impl Groupware {
             tenant: row.tenant_id,
             display_name: row.display_name,
             addresses: row.addresses,
-            mail: row.mail,
+            mail: row.mail && self.mail().served(),
             language: row.language,
         })
     }

@@ -25,7 +25,8 @@ reactivates the account.
   A tenant gives it to everybody with the rule `calendars: all`. Who has or gets mail keeps calendars as before: by default
   they go with it (`with_mail`), also when `mail` is granted or revoked; with a rule of their own the two are apart. Without
   mail there are no invitations: JMAP refuses a change that would send one with `noSupportedScheduleMethods`. Emails for
-  reminders and notices reach people without a mailbox here at the address they confirmed.
+  reminders and notices reach people without a mailbox here at the address they confirmed. An installation with calendars
+  but `services.mail = false` treats all its accounts so, whatever services they have.
 - **Deleting accounts and tenants for good** (KPR 0024, 4; migration 0150): `DELETE /v1/accounts/{id}`,
   `/v1/service-accounts/{id}` and `/v1/instance/tenants/{id}`, GraphQL `removeAccount`, `removeServiceAccount`,
   `removeTenant`, `kernoid account remove` and `kernoid tenant remove`. Only what is deactivated can be deleted, and not

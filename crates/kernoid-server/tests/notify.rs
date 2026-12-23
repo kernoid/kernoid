@@ -383,6 +383,10 @@ async fn without_a_mailbox_notices_go_to_the_confirmed_address(pool: PgPool) {
     assert_eq!(address(unknown.unwrap()).await, None, "never to an address nobody confirmed");
     identity.set_contact_email(setup.alice, Some("alice@elsewhere.example"), true, "test").await.unwrap();
     assert_eq!(address(setup.alice).await.as_deref(), Some("alice@firma.de"));
+    // An installation without mail has nobody's mailbox.
+    let elsewhere = AccountRecipients::new(pool.clone(), "https", None).without_mail();
+    let found = elsewhere.lookup(&setup.alice.to_string()).await.unwrap().unwrap().address;
+    assert_eq!(found.as_deref(), Some("alice@elsewhere.example"));
     identity.revoke_service(setup.alice, Service::Mail, "test").await.unwrap();
     assert_eq!(address(setup.alice).await.as_deref(), Some("alice@elsewhere.example"));
 }
