@@ -809,7 +809,11 @@ const de: Record<string, string> = {
   "Encrypted file": "Verschlüsselte Datei",
   "Decrypted here and saved": "Hier entschlüsselt und gespeichert",
   "Shared – some still wait for the key": "Geteilt – einige warten noch auf den Schlüssel",
-  "These can open the vault once they have a key of their own and you share it again:": "Diese können den Tresor öffnen, sobald sie einen eigenen Schlüssel haben und Sie ihn erneut teilen:",
+  "These can read it once they have a key of their own and you share it again:": "Diese können es lesen, sobald sie einen eigenen Schlüssel haben und Sie es erneut teilen:",
+  "End-to-end encrypted, and nobody has given you the key yet: whoever shared it does so by sharing it again.": "Ende-zu-Ende verschlüsselt, und Sie haben den Schlüssel noch nicht: Wer es geteilt hat, gibt ihn beim erneuten Teilen.",
+  "Sees when you are busy": "Sieht, wann Sie beschäftigt sind",
+  "Can view and answer invitations": "Darf ansehen und Einladungen beantworten",
+  "Whoever it is not shared with any more gets nothing new from kernoid and no key. What they have read already, or a key an app of theirs has kept, cannot be taken back.": "Mit wem es nicht mehr geteilt ist, erhält von kernoid nichts mehr und keinen Schlüssel. Was jemand schon gelesen oder eine App als Schlüssel behalten hat, lässt sich nicht zurückholen.",
   "Name of the new encrypted calendar": "Name des neuen verschlüsselten Kalenders",
   "Encrypted calendars show their events once your key is unlocked on this page.": "Verschlüsselte Kalender zeigen ihre Termine, sobald Ihr Schlüssel auf dieser Seite entsperrt ist.",
   "Its events only those it is shared with can read": "Seine Termine können nur die lesen, mit denen er geteilt ist",
@@ -1238,7 +1242,7 @@ const de: Record<string, string> = {
   "This list is end-to-end encrypted. Its tasks show once your key is unlocked on this page.": "Diese Liste ist Ende-zu-Ende-verschlüsselt. Ihre Aufgaben erscheinen, sobald Ihr Schlüssel auf dieser Seite entsperrt ist.",
   "This list is end-to-end encrypted, and you were not given its key yet.": "Diese Liste ist Ende-zu-Ende-verschlüsselt, und Sie haben ihren Schlüssel noch nicht bekommen.",
   "No reminders from an encrypted list: kernoid cannot read when something in it is due.": "Keine Erinnerungen aus einer verschlüsselten Liste: kernoid kann nicht lesen, wann darin etwas fällig ist.",
-  "only you can read its tasks; no reminders, and calendar programs do not show it": "nur Sie können ihre Aufgaben lesen; keine Erinnerungen, und Kalenderprogramme zeigen sie nicht",
+  "only you and those you share it with can read its tasks; no reminders, and calendar programs do not show it": "nur Sie und alle, mit denen Sie sie teilen, können ihre Aufgaben lesen; keine Erinnerungen, und Kalenderprogramme zeigen sie nicht",
 
   // What others see of an event or a task.
   "Whom you share it with sees": "Mit wem Sie es teilen, sieht",

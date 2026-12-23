@@ -6,13 +6,55 @@ import { putSealed, removeSealed, sealedEntries } from "../e2e/sealed.js";
 import { CALENDARS, type Jmap } from "../jmap.js";
 import type { Seen } from "./seen.js";
 
+/** What one may do in a calendar (draft-ietf-jmap-calendars, 4): kernoid takes the sets of `LEVELS` and no others. */
+export interface Rights {
+  mayReadFreeBusy?: boolean;
+  mayReadItems?: boolean;
+  mayRSVP: boolean;
+  mayWriteAll: boolean;
+  mayWriteOwn?: boolean;
+  mayUpdatePrivate?: boolean;
+  mayAdmin: boolean;
+}
+
+const rights = (mayReadItems: boolean, mayRSVP: boolean, mayWrite: boolean, mayAdmin: boolean) => ({
+  mayReadFreeBusy: true,
+  mayReadItems,
+  mayRSVP,
+  mayWriteAll: mayWrite,
+  mayWriteOwn: mayWrite,
+  mayUpdatePrivate: mayWrite,
+  mayAdmin,
+});
+
+export const LEVELS = {
+  freebusy: rights(false, false, false, false),
+  read: rights(true, false, false, false),
+  rsvp: rights(true, true, false, false),
+  edit: rights(true, true, true, false),
+  full: rights(true, true, true, true),
+} as const;
+
+export function level(rights: Rights): keyof typeof LEVELS {
+  if (rights.mayAdmin) return "full";
+  if (rights.mayWriteAll) return "edit";
+  if (rights.mayRSVP) return "rsvp";
+  return rights.mayReadItems ? "read" : "freebusy";
+}
+
+export async function shareCalendar(jmap: Jmap, calendar: Calendar, shareWith: Record<string, Rights>): Promise<void> {
+  await jmap.set([CALENDARS], "Calendar", calendar.accountId, { update: { [calendar.id]: { shareWith } } });
+}
+
 export interface Calendar {
   id: string;
   name: string;
   color: string | null;
   isDefault: boolean;
   isVisible: boolean;
-  myRights: { mayWriteAll: boolean; mayRSVP: boolean; mayAdmin: boolean };
+  myRights: Rights;
+  /** With whom it is shared, by principal; only who may share it sees it. */
+  shareWith?: Record<string, Rights> | null;
   accountId: string;
   shared: string | null;
   /** Encrypted (KPR 0006, 7): its events are encrypted entries only kernoid's apps read. */

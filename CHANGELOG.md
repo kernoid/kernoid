@@ -51,6 +51,8 @@ reactivates the account.
 - **Kinds of notices have a readable title** (KPR 0019, 1.1): a program may declare `title` by language (`POST
   /v1/notify/kinds`, GraphQL, `KindSpec`), which people choose the kind by; kernoid's own kinds have one. In Rust,
   `KindSpec` has the new field `title`, and `kernoid_client::notifications::Kind` has `titles` and `title(language)`.
+- The web app **shares calendars**, and hands over the key of an encrypted calendar or task list when it shares one (KPR 0006,
+  7), to the members of a group too; taking someone out removes their key.
 - The web app tells what the server refused in the person's language, by the type of the problem (KPR 0024, 10.5) or JMAP
   error, with the server's own words beside it where they say more.
 - The web app shows private events in shared calendars as busy instead of as events without a subject.

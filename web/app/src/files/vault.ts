@@ -5,7 +5,8 @@
 // files are uploaded encrypted to the vault's key and names are an id with the real name encrypted beside it
 // (`kernoid:encryptedName`). Everything here needs the account's own key unlocked (`e2e.svelte.ts`).
 
-import { base64, e2e, lookup, OPENPGP, unlockedRing } from "../e2e/e2e.svelte.js";
+import { base64, e2e, OPENPGP, unlockedRing } from "../e2e/e2e.svelte.js";
+import { wrap } from "../e2e/hand.js";
 import { FILENODE, type Jmap, JmapError } from "../jmap.js";
 import { type FileNode, type Principal, principals } from "./model.js";
 
@@ -160,21 +161,7 @@ export async function giveKeys(jmap: Jmap, accountId: string, vault: string, peo
   if (!ring) throw new JmapError("locked");
   const state = await jmap.call<{ list: { members: string[] }[] }>(USING, "VaultKey/get", { accountId, ids: [vault] });
   const members = new Set(state.list[0]?.members ?? []);
-  const waiting: Principal[] = [];
-  const secret = new TextEncoder().encode(ring.exportSecret(fingerprint));
-  const update: Record<string, string> = {};
-  const groups = people.filter((person) => person.type === "group");
-  const inGroups = await principals(jmap, [...new Set(groups.flatMap((group) => group["kernoid:members"] ?? []))]);
-  const persons = new Map([...people.filter((person) => person.type !== "group"), ...inGroups].map((person) => [person.id, person]));
-  for (const person of persons.values()) {
-    if (members.has(person.id)) continue;
-    const keys = person.type === "individual" && person.email ? ((await lookup(jmap, [person.email])).get(person.email.toLowerCase()) ?? []) : [];
-    if (keys.length === 0) {
-      waiting.push(person);
-      continue;
-    }
-    update[`members/${person.id}`] = base64(ring.encrypt(secret, keys, undefined, false));
-  }
+  const { update, waiting } = await wrap(jmap, people, members, async () => ({ ring, key: new TextEncoder().encode(ring.exportSecret(fingerprint)) }));
   if (Object.keys(update).length > 0) {
     const result = await jmap.call<{ notUpdated?: Record<string, { type: string; description?: string }> | null }>(USING, "VaultKey/set", {
       accountId,

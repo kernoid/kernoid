@@ -11,7 +11,7 @@ import { type Jmap, MAIL } from "../jmap.js";
 export const OPENPGP = "https://kernoid.dev/jmap/openpgp";
 
 type Wasm = typeof import("@kernoid/e2e");
-type Keyring = InstanceType<Wasm["Keyring"]>;
+export type Keyring = InstanceType<Wasm["Keyring"]>;
 
 export type Rule = "allowed" | "required" | "forbidden";
 

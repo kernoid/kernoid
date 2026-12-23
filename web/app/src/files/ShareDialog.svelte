@@ -2,6 +2,7 @@
 <!-- With whom a folder is shared, and at which level: read, edit, or full (which may share on). -->
 <script lang="ts">
   import { useJmap } from "../app.svelte.js";
+  import Waiting from "../e2e/Waiting.svelte";
   import Failure from "../Failure.svelte";
   import { t } from "../i18n.js";
   import People, { type Shared } from "../ui/People.svelte";
@@ -53,21 +54,17 @@
   {#if waiting.length > 0}
     <div class="dialog">
       <h2>{t("Shared – some still wait for the key")}</h2>
-      <p class="muted">{t("These can open the vault once they have a key of their own and you share it again:")}</p>
-      <ul class="plain">
-        {#each waiting as person (person.id)}<li>{person.name}</li>{/each}
-      </ul>
-      <div class="actions"><button type="button" class="primary" onclick={() => onclose(true)}>{t("Close")}</button></div>
+      <Waiting {waiting} onclose={() => onclose(true)} />
     </div>
   {:else}
-  <form class="dialog" onsubmit={(event) => void save(event)}>
-    <h2>{t("Share")} „{node.name}“</h2>
-    <People bind:entries />
-    <Failure {error} />
-    <div class="actions end">
-      <button type="button" class="quiet" onclick={() => onclose(false)}>{t("Cancel")}</button>
-      <button type="submit" class="primary">{t("Save")}</button>
-    </div>
-  </form>
+    <form class="dialog" onsubmit={(event) => void save(event)}>
+      <h2>{t("Share")} „{node.name}“</h2>
+      <People bind:entries />
+      <Failure {error} />
+      <div class="actions end">
+        <button type="button" class="quiet" onclick={() => onclose(false)}>{t("Cancel")}</button>
+        <button type="submit" class="primary">{t("Save")}</button>
+      </div>
+    </form>
   {/if}
 </div>
