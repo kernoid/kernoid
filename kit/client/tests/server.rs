@@ -122,6 +122,38 @@ async fn named(client: &Client, store: &str, parent: Option<&str>, name: &str) -
     nodes.into_iter().find(|node| node.name == name).unwrap().id
 }
 
+/// A large file goes up in a session, which leaves nothing open.
+#[tokio::test]
+async fn a_large_file_in_an_upload_session() {
+    use kernoid_client::{UPLOAD_SESSIONS, uploads::LARGE};
+    let Some(client) = client().await else { return };
+    let account = client.primary(FILENODE).unwrap();
+    assert!(client.has_upload_sessions(&account));
+    let dir = std::env::temp_dir().join(format!("kernoid-client-large-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("large film.mp4");
+    let content: Vec<u8> = (0..LARGE as usize + 12_345).map(|n| (n / 1000 % 251) as u8).collect();
+    std::fs::write(&path, &content).unwrap();
+    let last = std::sync::Arc::new(std::sync::Mutex::new((0, 0)));
+    let heard = last.clone();
+    let tell = move |done, total| *heard.lock().unwrap() = (done, total);
+    files::upload_file(&client, &account, None, &path, None, tell).await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(*last.lock().unwrap(), (content.len() as u64, content.len() as u64));
+    let nodes = files::children(&client, &account, None).await.unwrap();
+    let node = nodes.into_iter().find(|node| node.name == "large film.mp4").unwrap();
+    let (blob, mut read) = (node.blob_id.clone().unwrap(), Vec::new());
+    client.download(&account, &blob, "f", "video/mp4", &mut read, &mut |_, _| {}).await.unwrap();
+    assert!(read == content);
+    let args = serde_json::json!({ "accountId": account, "ids": null });
+    let open = client.call(&[UPLOAD_SESSIONS], "UploadSession/get", args).await.unwrap();
+    assert_eq!(open["list"], serde_json::json!([]));
+    // What is larger than the server takes is refused before a byte is read.
+    let refused = client.open_upload(&account, "video/mp4", 1 << 50).await.unwrap_err();
+    assert!(matches!(refused, kernoid_client::Error::Set { kind, .. } if kind == "tooLarge"));
+    files::destroy(&client, &account, &node.id).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_file_up_down_changed_and_seen_by_push() {
     let Some(client) = client().await else { return };

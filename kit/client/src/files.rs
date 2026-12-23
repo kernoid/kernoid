@@ -467,7 +467,7 @@ pub async fn upload_file(
         .ok_or_else(|| Error::Protocol("the file name is not UTF-8".into()))?
         .to_owned();
     let kind = media_type(&name);
-    let upload = client.upload(account, kind, file, metadata.len(), progress).await?;
+    let upload = client.upload_large(account, kind, file, metadata.len(), progress).await?;
     let modified =
         metadata.modified().ok().and_then(|time| jiff::Timestamp::try_from(time).ok()).map(|time| format!("{time:.0}"));
     match existing.filter(|node| !node.is_directory()) {

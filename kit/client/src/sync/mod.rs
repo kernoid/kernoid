@@ -62,6 +62,8 @@ pub use home::{Confirm, Refusal, Why};
 use plan::{Action, Base, Local, RelPath, Remote};
 use state::{Node, Pieces, State};
 
+use crate::uploads;
+
 /// Changes asked for at once.
 const MAX_CHANGES: u64 = 500;
 /// The suffix of a download not finished yet; such files are not part of the folder.
@@ -828,12 +830,25 @@ impl Folder {
             return Ok(client.upload(&self.store, kind, file, local.size, |_, _| {}).await?);
         }
         let now = jiff::Timestamp::now().as_second();
-        let mut pieces = self
-            .state
-            .upload(path)?
-            .filter(|p| p.size == local.size && p.modified == local.modified && now - p.started < PIECES_KEPT)
-            .unwrap_or(Pieces { size: local.size, modified: local.modified, blobs: Vec::new(), started: now });
+        let before = self.state.upload(path)?;
+        let unchanged = |p: &Pieces| p.size == local.size && p.modified == local.modified;
         let mut file = tokio::fs::File::open(at).await?;
+        // What was begun in pieces is finished so.
+        let in_pieces =
+            before.as_ref().is_some_and(|p| p.session.is_none() && unchanged(p) && now - p.started < PIECES_KEPT);
+        if !in_pieces && client.has_upload_sessions(&self.store) {
+            let session = before.as_ref().and_then(|p| Some((p.session.as_deref()?, unchanged(p))));
+            if let Some(upload) = self.upload_in_session(client, path, &mut file, local, kind, session).await? {
+                return Ok(upload);
+            }
+        }
+        let mut pieces = before.filter(|_| in_pieces).unwrap_or(Pieces {
+            size: local.size,
+            modified: local.modified,
+            blobs: Vec::new(),
+            started: now,
+            session: None,
+        });
         let count = local.size.div_ceil(PIECE);
         while (pieces.blobs.len() as u64) < count {
             let start = pieces.blobs.len() as u64 * PIECE;
@@ -854,6 +869,59 @@ impl Folder {
         // Joined or not, these pieces are done with: a failure (pieces gone) starts afresh next round.
         self.state.set_upload(path, None)?;
         Ok(joined?)
+    }
+
+    /// Uploads a file in an upload session (KPR 0005, 5.1) – the one of a round that broke off (`before`: its id, and
+    /// whether the file is still the same), if the server still has it; what came is not sent again. `None` if there is no
+    /// room for a session.
+    async fn upload_in_session(
+        &self,
+        client: &Client,
+        path: &str,
+        file: &mut tokio::fs::File,
+        local: &Local,
+        kind: &str,
+        before: Option<(&str, bool)>,
+    ) -> Result<Option<crate::Upload>> {
+        let known = match before {
+            Some((id, true)) => client.upload_session(&self.store, id).await?.filter(|s| s.size == local.size),
+            // Of the file as it was: its room is wanted for what is there now.
+            Some((id, false)) => {
+                let _ = client.discard_upload(&self.store, id).await;
+                None
+            }
+            None => None,
+        };
+        let session = match known {
+            Some(session) => session,
+            None => match client.open_upload(&self.store, kind, local.size).await {
+                Ok(session) => session,
+                Err(error) if uploads::no_room(&error) => return Ok(None),
+                Err(error) => return Err(error.into()),
+            },
+        };
+        let pieces = Pieces {
+            size: local.size,
+            modified: local.modified,
+            blobs: Vec::new(),
+            started: jiff::Timestamp::now().as_second(),
+            session: Some(session.id.clone()),
+        };
+        self.state.set_upload(path, Some(&pieces))?;
+        match client.continue_upload(&self.store, &session, file, |_, _| {}).await {
+            Ok(upload) => {
+                self.state.set_upload(path, None)?;
+                Ok(Some(upload))
+            }
+            Err(error) => {
+                // A connection that broke: the next round goes on. Anything else starts afresh.
+                if uploads::over(&error) || matches!(error, crate::Error::Io(_)) {
+                    self.state.set_upload(path, None)?;
+                    let _ = client.discard_upload(&self.store, &session.id).await;
+                }
+                Err(error.into())
+            }
+        }
     }
 
     fn local(&self, path: &str) -> PathBuf {

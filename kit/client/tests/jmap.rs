@@ -1022,3 +1022,68 @@ async fn a_store_whole_and_its_changes() {
     let error = files::changes(&client, "D", "0", 500).await.unwrap_err();
     assert!(matches!(error, Error::Method { ref kind, .. } if kind == "cannotCalculateChanges"), "{error}");
 }
+
+/// Large content goes up in a session: what broke is sent again alone, and without room for a session it goes at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn large_content_goes_up_in_a_session() {
+    use kernoid_client::{UPLOAD_SESSIONS, uploads::LARGE};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+    const PART: usize = 10 << 20;
+    let room = Arc::new(AtomicBool::new(true));
+    let (has_room, broken) = (room.clone(), AtomicBool::new(false));
+    let server = Server::start(move |request| {
+        if request.method == "GET" {
+            let mut session = session();
+            let url = "http://login.firma.example/jmap/upload/{accountId}/{sessionId}/{part}";
+            session["capabilities"][UPLOAD_SESSIONS] = json!({ "uploadUrl": url });
+            session["accounts"]["A"]["accountCapabilities"][UPLOAD_SESSIONS] = json!({});
+            return Answer::json(200, session);
+        }
+        if request.method == "PUT" {
+            // The second part is refused once.
+            let busy = request.path.ends_with("/1") && !broken.swap(true, Ordering::SeqCst);
+            return if busy { Answer::json(503, json!({})) } else { Answer { status: 204, ..Answer::bytes(b"") } };
+        }
+        if request.path.starts_with("/jmap/upload/") {
+            let upload =
+                json!({ "accountId": "A", "blobId": "plain", "type": "video/mp4", "size": request.body.len() });
+            return Answer::json(201, upload);
+        }
+        let (name, arguments) = request.calls().remove(0);
+        let result = match name.as_str() {
+            "UploadSession/set" if !has_room.load(Ordering::SeqCst) => {
+                json!({ "notCreated": { "u": { "type": "noUploadRoom" } } })
+            }
+            "UploadSession/set" => {
+                let size = &arguments["create"]["u"]["size"];
+                json!({ "created": { "u": { "id": "s1", "size": size, "partSize": PART, "received": [] } } })
+            }
+            _ => json!({ "finished": { "s1": { "blobId": "whole", "type": "video/mp4", "size": 7 } } }),
+        };
+        Answer::json(200, json!({ "methodResponses": [[name, result, "0"]], "sessionState": "s1" }))
+    });
+    let client = connect(&server).await;
+    let content: Vec<u8> = (0..LARGE as usize + 3).map(|n| (n / 1000 % 251) as u8).collect();
+    let size = content.len() as u64;
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let send = async |account: &str, content: Vec<u8>| {
+        let (heard, size) = (heard.clone(), content.len() as u64);
+        let tell = move |done, total| heard.lock().unwrap().push((done, total));
+        client.upload_large(account, "video/mp4", Cursor::new(content), size, tell).await.unwrap().blob_id
+    };
+    assert_eq!(send("A", content.clone()).await, "whole");
+    let parts: Vec<_> = server.requests().into_iter().filter(|request| request.method == "PUT").collect();
+    let paths: Vec<_> = parts.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(paths, ["/jmap/upload/A/s1/0", "/jmap/upload/A/s1/1", "/jmap/upload/A/s1/1"]);
+    assert!(parts[0].body == content[..PART] && parts[2].body == content[PART..]);
+    assert_eq!(heard.lock().unwrap().last(), Some(&(size, size)));
+
+    room.store(false, Ordering::SeqCst);
+    assert_eq!(send("A", content.clone()).await, "plain", "no room for a session");
+    room.store(true, Ordering::SeqCst);
+    assert_eq!(send("A", b"small".to_vec()).await, "plain");
+    assert_eq!(send("D", content).await, "plain", "not offered there");
+}

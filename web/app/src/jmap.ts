@@ -4,7 +4,7 @@
 
 import type { TaskAlert } from "@kernoid/sdk";
 
-import { JmapError, NotDestroyed, problemOf } from "./errors.js";
+import { JmapError, NotDestroyed, ProblemError, problemOf } from "./errors.js";
 
 export const CORE = "urn:ietf:params:jmap:core";
 export const MAIL = "urn:ietf:params:jmap:mail";
@@ -18,9 +18,11 @@ export const FILE_VERSIONS = "https://kernoid.dev/jmap/file-versions";
 export const FILE_LINKS = "https://kernoid.dev/jmap/file-links";
 export const PRINCIPALS = "urn:ietf:params:jmap:principals";
 export const BLOB = "urn:ietf:params:jmap:blob";
+/** kernoid's extension for large uploads in parts that belong together (KPR 0005, 5.1). */
+export const UPLOAD_SESSIONS = "https://kernoid.dev/jmap/upload-sessions";
 export const VACATION = "urn:ietf:params:jmap:vacationresponse";
 
-/** Files larger than this go up in pieces of this size (RFC 9404), each sent again if its connection breaks. */
+/** Files larger than this go up in an upload session, or in pieces of this size (RFC 9404); what breaks is sent again alone. */
 export const PIECE_SIZE = 16 * 1024 * 1024;
 /** How long to wait before listening again, in milliseconds: twice as long after each failure, up to a minute. */
 const LISTEN_AGAIN = 2000;
@@ -44,6 +46,24 @@ export type Invocation = [string, Record<string, unknown>, string];
 export { JmapError };
 
 const HEADERS = { "content-type": "application/json", accept: "application/json", "kernoid-csrf": "1" };
+
+/** Whether the server has refused it, and would again: not a broken connection, or a server that is busy. */
+function isFinal(failure: unknown): boolean {
+  if (failure instanceof JmapError) return !["uploadFailed", "serverFail", "serverUnavailable"].includes(failure.type);
+  return failure instanceof ProblemError && failure.status < 500 && failure.status !== 408 && failure.status !== 429;
+}
+
+/** Tries it a few times, waiting longer each time – unless the server refused it for good. */
+async function tried<T>(attempt: () => Promise<T>): Promise<T> {
+  for (let n = 1; ; n++) {
+    try {
+      return await attempt();
+    } catch (failure) {
+      if (n >= PIECE_TRIES || isFinal(failure)) throw failure;
+      await new Promise((resume) => setTimeout(resume, 1000 * 2 ** n));
+    }
+  }
+}
 
 function toLogin(): never {
   const here = window.location.pathname + window.location.search + window.location.hash;
@@ -196,9 +216,17 @@ export class Jmap {
     return (await response.json()) as { blobId: string; type: string; size: number };
   }
 
-  /** Uploads a file of any size, telling how far it got; its blob id. A large file goes up in pieces where the server
-   * joins blobs (`Blob/upload`): a piece whose connection breaks is sent again, not the whole file. */
+  /** Uploads a file of any size, telling how far it got; its blob id. A large file goes up in an upload session, or in
+   * pieces where the server joins blobs (`Blob/upload`): a piece whose connection breaks is sent again, not the whole file. */
   async uploadInPieces(accountId: string, file: Blob, progress: (sent: number, total: number) => void): Promise<{ blobId: string; size: number }> {
+    if (file.size > PIECE_SIZE && this.session.accounts?.[accountId]?.accountCapabilities[UPLOAD_SESSIONS]) {
+      try {
+        return await this.uploadInSession(accountId, file, progress);
+      } catch (failure) {
+        // No room for a session: as without them.
+        if (!(failure instanceof JmapError) || !["noUploadRoom", "tooManyUploadSessions"].includes(failure.type)) throw failure;
+      }
+    }
     if (file.size <= PIECE_SIZE || !(BLOB in (this.session.capabilities ?? {}))) return this.uploadWithProgress(accountId, file, progress);
     // Too large for the server: say so before sending anything.
     const largest = Number(this.session.accounts[accountId]?.accountCapabilities[BLOB] && (this.session.accounts[accountId].accountCapabilities[BLOB] as { maxSizeBlobSet?: number }).maxSizeBlobSet);
@@ -206,16 +234,8 @@ export class Jmap {
     const pieces: string[] = [];
     for (let start = 0; start < file.size; start += PIECE_SIZE) {
       const piece = file.slice(start, Math.min(start + PIECE_SIZE, file.size), "application/octet-stream");
-      for (let attempt = 1; ; attempt++) {
-        try {
-          const { blobId } = await this.uploadWithProgress(accountId, piece, (sent) => progress(start + sent, file.size));
-          pieces.push(blobId);
-          break;
-        } catch (failure) {
-          if (attempt >= PIECE_TRIES) throw failure;
-          await new Promise((resume) => setTimeout(resume, 1000 * 2 ** attempt));
-        }
-      }
+      const { blobId } = await tried(() => this.uploadWithProgress(accountId, piece, (sent) => progress(start + sent, file.size)));
+      pieces.push(blobId);
     }
     const result = await this.call<{ created?: Record<string, { id: string; size: number }> }>([BLOB], "Blob/upload", {
       accountId,
@@ -227,12 +247,48 @@ export class Jmap {
     return { blobId: whole.id, size: whole.size };
   }
 
+  /** Uploads a file in a session: what has no room is refused before anything is sent. */
+  private async uploadInSession(accountId: string, file: Blob, progress: (sent: number, total: number) => void): Promise<{ blobId: string; size: number }> {
+    const using = [UPLOAD_SESSIONS];
+    const { created } = (await this.set(using, "UploadSession", accountId, { create: { u: { size: file.size, type: file.type || "application/octet-stream" } } })) as {
+      created: { u: { id: string; partSize: number } };
+    };
+    const { id, partSize } = created.u;
+    const template = String(this.session.capabilities[UPLOAD_SESSIONS]?.uploadUrl).replace("{accountId}", encodeURIComponent(accountId)).replace("{sessionId}", encodeURIComponent(id));
+    try {
+      for (let part = 0; part * partSize < file.size; part++) {
+        const start = part * partSize;
+        const content = file.slice(start, Math.min(start + partSize, file.size), "application/octet-stream");
+        await tried(() => this.send("PUT", new URL(template.replace("{part}", String(part))), content, (sent) => progress(start + sent, file.size)));
+      }
+      // Asked again after a connection broke, the server answers the same upload.
+      return await tried(async () => {
+        const { finished, notFinished } = await this.call<{
+          finished: Record<string, { blobId: string; size: number }> | null;
+          notFinished: Record<string, { type: string; description?: string }> | null;
+        }>(using, "UploadSession/finish", { accountId, ids: [id] });
+        const whole = finished?.[id];
+        if (whole) return whole;
+        throw new JmapError(notFinished?.[id]?.type ?? "uploadFailed", notFinished?.[id]?.description);
+      });
+    } catch (failure) {
+      // Its room is free again at once; if this fails too, it goes by itself.
+      await this.call(using, "UploadSession/set", { accountId, destroy: [id] }).catch(() => undefined);
+      throw failure;
+    }
+  }
+
   /** Uploads a blob in one request, telling how far it got; its blob id. */
-  uploadWithProgress(accountId: string, file: Blob, progress: (sent: number, total: number) => void): Promise<{ blobId: string; size: number }> {
+  async uploadWithProgress(accountId: string, file: Blob, progress: (sent: number, total: number) => void): Promise<{ blobId: string; size: number }> {
     const url = new URL(this.session.uploadUrl.replace("{accountId}", encodeURIComponent(accountId)));
+    return JSON.parse(await this.send("POST", url, file, progress)) as { blobId: string; size: number };
+  }
+
+  /** Sends a blob, telling how far it got; the text answered. */
+  private send(method: "POST" | "PUT", url: URL, file: Blob, progress: (sent: number, total: number) => void): Promise<string> {
     return new Promise((resolve, reject) => {
       const request = new XMLHttpRequest();
-      request.open("POST", url.pathname);
+      request.open(method, url.pathname);
       request.withCredentials = true;
       request.setRequestHeader("content-type", file.type || "application/octet-stream");
       request.setRequestHeader("kernoid-csrf", "1");
@@ -240,7 +296,7 @@ export class Jmap {
       request.onload = () => {
         if (request.status === 401) toLogin();
         if (request.status < 200 || request.status >= 300) reject(problemOf(request.status, request.responseText));
-        else resolve(JSON.parse(request.responseText) as { blobId: string; size: number });
+        else resolve(request.responseText);
       };
       request.onerror = () => reject(new JmapError("uploadFailed"));
       request.send(file);

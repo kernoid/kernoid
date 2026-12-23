@@ -412,13 +412,41 @@ async fn large_files_go_in_pieces_and_transfers_go_on() {
         let state = State::open(&work.join("a.db")).unwrap();
         state.set_meta("store", &store).unwrap();
         let started = jiff::Timestamp::now().as_second();
-        let pieces = Pieces { size: meta.len(), modified, blobs: vec![first.blob_id], started };
+        let pieces = Pieces { size: meta.len(), modified, blobs: vec![first.blob_id], started, session: None };
         state.set_upload("Pieces/large.bin", Some(&pieces)).unwrap();
     }
     let mut one = Folder::open(&a, &store, &work.join("a.db")).unwrap();
     let report = one.sync(&client).await.unwrap();
     assert_eq!((report.uploaded, report.failed.len()), (1, 0), "{report:?}");
     assert!(State::open(&work.join("a.db")).unwrap().upload("Pieces/large.bin").unwrap().is_none());
+
+    // The same in an upload session, which the round goes on with; one that is gone, or of the file as it was, is replaced.
+    assert!(client.has_upload_sessions(&store));
+    let sessions = async || {
+        let args = serde_json::json!({ "accountId": store, "ids": null });
+        let using = [kernoid_client::UPLOAD_SESSIONS];
+        client.call(&using, "UploadSession/get", args).await.unwrap()["list"].as_array().unwrap().len()
+    };
+    for (name, seen, sent) in [("same.bin", 0, true), ("gone.bin", 0, false), ("other.bin", 1, true)] {
+        let path = format!("Pieces/{name}");
+        std::fs::write(a.join(&path), &content).unwrap();
+        let meta = std::fs::metadata(a.join(&path)).unwrap();
+        let modified = meta.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as i128;
+        let session = client.open_upload(&store, "application/octet-stream", meta.len()).await.unwrap();
+        let part = bytes::Bytes::copy_from_slice(&content[..PIECE as usize]);
+        client.upload_part(&store, &session.id, 0, part, |_, _| {}).await.unwrap();
+        if !sent {
+            client.discard_upload(&store, &session.id).await.unwrap();
+        }
+        let started = jiff::Timestamp::now().as_second();
+        let session = Some(session.id);
+        let pieces = Pieces { size: meta.len(), modified: modified - seen, blobs: Vec::new(), started, session };
+        State::open(&work.join("a.db")).unwrap().set_upload(&path, Some(&pieces)).unwrap();
+        let report = one.sync(&client).await.unwrap();
+        assert_eq!((report.uploaded, report.failed.len()), (1, 0), "{name}: {report:?}");
+        assert!(State::open(&work.join("a.db")).unwrap().upload(&path).unwrap().is_none());
+        assert_eq!(sessions().await, 0, "{name}");
+    }
 
     // A download that broke off after the first piece goes on from there.
     let snapshot = files::snapshot(&client, &store).await.unwrap();
@@ -432,8 +460,10 @@ async fn large_files_go_in_pieces_and_transfers_go_on() {
     }
     let mut two = Folder::open(&b, &store, &work.join("b.db")).unwrap();
     let report = two.sync(&client).await.unwrap();
-    assert_eq!((report.downloaded, report.failed.len()), (1, 0), "{report:?}");
-    assert!(std::fs::read(b.join("Pieces/large.bin")).unwrap() == content, "the whole file, in order");
+    assert_eq!((report.downloaded, report.failed.len()), (4, 0), "{report:?}");
+    for name in ["large.bin", "same.bin", "gone.bin", "other.bin"] {
+        assert!(std::fs::read(b.join("Pieces").join(name)).unwrap() == content, "{name}: the whole file, in order");
+    }
     assert!(!b.join("Pieces/large.bin.kernoid-part").exists());
 
     empty(&mut one, &a, &client).await;

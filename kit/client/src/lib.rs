@@ -29,6 +29,7 @@ pub mod srv;
 pub mod sync;
 pub mod tasks;
 pub mod transfer;
+pub mod uploads;
 
 use std::{
     collections::BTreeMap,
@@ -60,6 +61,8 @@ pub const PRINCIPALS: &str = "urn:ietf:params:jmap:principals";
 pub const VACATION: &str = "urn:ietf:params:jmap:vacationresponse";
 /// Blobs: joining uploads into one (`Blob/upload`, RFC 9404).
 pub const BLOB: &str = "urn:ietf:params:jmap:blob";
+/// kernoid's extension for large uploads in parts that belong together ([`uploads`]).
+pub const UPLOAD_SESSIONS: &str = "https://kernoid.dev/jmap/upload-sessions";
 
 /// What went wrong talking to the server.
 #[derive(Debug)]
@@ -440,12 +443,21 @@ impl Client {
 
     /// Runs method calls; the first method error fails them all.
     pub async fn request(&self, using: &[&str], calls: Vec<(&str, Value, &str)>) -> Result<Responses> {
+        self.request_with(&self.http, using, calls).await
+    }
+
+    /// The same with the client given: the one for transfers waits for what takes the server long.
+    async fn request_with(
+        &self,
+        http: &kernoid_http::Client,
+        using: &[&str],
+        calls: Vec<(&str, Value, &str)>,
+    ) -> Result<Responses> {
         let mut capabilities = vec![CORE];
         capabilities.extend(using.iter().filter(|capability| **capability != CORE));
         let calls: Vec<Value> = calls.into_iter().map(|(name, arguments, id)| json!([name, arguments, id])).collect();
         let body = json!({ "using": capabilities, "methodCalls": calls }).to_string();
-        let response = self
-            .http
+        let response = http
             .post(self.here(&self.session.api_url))
             .header("authorization", self.authorization())
             .header("content-type", "application/json")

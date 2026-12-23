@@ -597,7 +597,7 @@ async fn modify(client: &Client, request: &Value) -> Result<Value, KernoidError>
         let size = tokio::fs::metadata(from).await.map_err(|e| error(&e.to_string()))?.len();
         let file = tokio::fs::File::open(from).await.map_err(|e| error(&e.to_string()))?;
         let kind = files::media_type(optional(request, "name").unwrap_or(&n.name));
-        let upload = client.upload(store, kind, file, size, |_, _| {}).await?;
+        let upload = client.upload_large(store, kind, file, size, |_, _| {}).await?;
         update.insert("blobId".into(), json!(upload.blob_id));
         update.insert("mediaType".into(), json!(kind));
     }

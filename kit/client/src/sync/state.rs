@@ -36,13 +36,15 @@ pub struct Node {
 }
 
 /// An upload in pieces under way: the file it was for (size and modification time), the pieces sent, and when it
-/// began – the server keeps uploads for a day.
+/// began – the server keeps uploads for a day. In an upload session ([`crate::uploads`]) the server knows the pieces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pieces {
     pub size: u64,
     pub modified: i128,
     pub blobs: Vec<String>,
     pub started: i64,
+    /// The upload session, where the server has them; `blobs` is empty then.
+    pub session: Option<String>,
 }
 
 #[derive(Debug)]
@@ -97,6 +99,14 @@ impl State {
                  ALTER TABLE remote ADD COLUMN space TEXT;
                  DELETE FROM meta WHERE key = 'state';
                  PRAGMA user_version = 2;
+                 COMMIT;",
+            )?;
+        }
+        if version < 3 {
+            db.execute_batch(
+                "BEGIN;
+                 ALTER TABLE uploads ADD COLUMN session TEXT;
+                 PRAGMA user_version = 3;
                  COMMIT;",
             )?;
         }
@@ -296,15 +306,22 @@ impl State {
     pub fn upload(&self, path: &str) -> Result<Option<Pieces>> {
         let row = self
             .db()
-            .query_row("SELECT size, modified, blobs, started FROM uploads WHERE path = ?1", [path], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, i64>(3)?))
+            .query_row("SELECT size, modified, blobs, started, session FROM uploads WHERE path = ?1", [path], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
             })
             .optional()?;
-        Ok(row.map(|(size, modified, blobs, started)| Pieces {
+        Ok(row.map(|(size, modified, blobs, started, session)| Pieces {
             size: size as u64,
             modified: modified.parse().unwrap_or_default(),
             blobs: serde_json::from_str(&blobs).unwrap_or_default(),
             started,
+            session,
         }))
     }
 
@@ -312,13 +329,15 @@ impl State {
     pub fn set_upload(&self, path: &str, pieces: Option<&Pieces>) -> Result<()> {
         match pieces {
             Some(p) => self.db().execute(
-                "INSERT OR REPLACE INTO uploads (path, size, modified, blobs, started) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT OR REPLACE INTO uploads (path, size, modified, blobs, started, session)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     path,
                     p.size as i64,
                     p.modified.to_string(),
                     serde_json::to_string(&p.blobs).unwrap_or_default(),
-                    p.started
+                    p.started,
+                    p.session
                 ],
             )?,
             None => self.db().execute("DELETE FROM uploads WHERE path = ?1", [path])?,
@@ -373,7 +392,10 @@ mod tests {
         assert_eq!(state.downloads().unwrap(), ["a.txt"]);
         state.set_download("a.txt", None).unwrap();
         assert_eq!(state.download("a.txt").unwrap(), None);
-        let pieces = Pieces { size: 20, modified: 5, blobs: vec!["p1".into(), "p2".into()], started: 1 };
+        let pieces = Pieces { size: 20, modified: 5, blobs: vec!["p1".into(), "p2".into()], started: 1, session: None };
+        state.set_upload("big.bin", Some(&pieces)).unwrap();
+        assert_eq!(state.upload("big.bin").unwrap(), Some(pieces));
+        let pieces = Pieces { size: 20, modified: 5, blobs: Vec::new(), started: 1, session: Some("s".into()) };
         state.set_upload("big.bin", Some(&pieces)).unwrap();
         assert_eq!(state.upload("big.bin").unwrap(), Some(pieces));
         state.set_upload("big.bin", None).unwrap();
