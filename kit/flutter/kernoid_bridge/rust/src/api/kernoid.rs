@@ -235,6 +235,8 @@ pub struct Attachment {
 pub struct Email {
     pub id: String,
     pub from: Vec<Address>,
+    /// Another sender an encrypted message names inside – to warn of, never to show as who it is from; else empty.
+    pub claimed_from: Vec<Address>,
     pub to: Vec<Address>,
     pub cc: Vec<Address>,
     pub subject: String,
@@ -628,6 +630,29 @@ pub struct SyncReport {
     pub skipped: Vec<String>,
     /// Vaults left as they are: the account's key is locked, or no member gave it the vault's key.
     pub locked: u32,
+    /// Nothing was done: the folder is not as it should be, and what is not in it is not taken as deleted without a
+    /// word of the person's ([`SyncAnswer`]).
+    pub refused: Option<SyncRefusal>,
+}
+
+/// Why a round did nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncRefusal {
+    /// The folder is gone, or on a disk that is not there.
+    Missing,
+    /// Another folder is in its place.
+    Other,
+    /// Nothing is left in it.
+    Empty,
+}
+
+/// What the person says to a [`SyncRefusal`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncAnswer {
+    /// What is not in the folder was deleted: delete it in the store too.
+    Deleted,
+    /// This is the folder; get what is not in it from the store again.
+    FetchAgain,
 }
 
 /// Where end-to-end encryption stands for this account (KPR 0006).
@@ -648,6 +673,15 @@ pub struct E2eStatus {
     pub vaults_allowed: bool,
     /// Encrypted task lists can be made: the server has them and the tenant does not forbid them (KPR 0006, 7).
     pub collections_allowed: bool,
+}
+
+/// What became of a message to be sent: gone out, encrypted or not – or not, because it cannot be encrypted and the user
+/// was not told, with the reason.
+#[derive(Debug, Clone)]
+pub struct Sending {
+    pub sent: bool,
+    pub encrypted: bool,
+    pub reason: Option<String>,
 }
 
 /// How a message to these recipients would go out.
@@ -1228,21 +1262,35 @@ impl Kernoid {
         run(async move { mail::set_keywords(&client, &account, &ids, &keyword, on).await }).await
     }
 
-    /// Moves several emails into one mailbox of their account.
+    /// Moves several emails into another mailbox of their account, out of the one they are shown in – `from_id`: others
+    /// they are in keep them – or, without it (found by a search), out of every other.
     pub async fn move_emails(
         &self,
         account_id: Option<String>,
         ids: Vec<String>,
+        from_id: Option<String>,
         mailbox_id: String,
     ) -> Result<(), KernoidError> {
         let (client, account) = (self.client.clone(), self.mail_account(account_id)?);
-        run(async move { mail::move_all(&client, &account, &ids, &mailbox_id).await }).await
+        run(async move { mail::move_from(&client, &account, &ids, from_id.as_deref(), &mailbox_id).await }).await
     }
 
-    /// Removes several emails for good – the app moves them to the Trash first, and removes them only from there.
-    pub async fn destroy_emails(&self, account_id: Option<String>, ids: Vec<String>) -> Result<(), KernoidError> {
+    /// Removes several emails for good – the app moves them to the Trash first, and removes them only from there. One
+    /// that is in another mailbox than `from_id` too only leaves this one; without it, they go from everywhere.
+    pub async fn destroy_emails(
+        &self,
+        account_id: Option<String>,
+        ids: Vec<String>,
+        from_id: Option<String>,
+    ) -> Result<(), KernoidError> {
         let (client, account) = (self.client.clone(), self.mail_account(account_id)?);
-        run(async move { mail::destroy_all(&client, &account, &ids).await }).await
+        run(async move {
+            match from_id {
+                Some(from) => mail::remove_from(&client, &account, &ids, &from).await,
+                None => mail::destroy_all(&client, &account, &ids).await,
+            }
+        })
+        .await
     }
 
     /// One message to read – an encrypted one decrypted here, with its signature checked.
@@ -1284,6 +1332,7 @@ impl Kernoid {
                 verified: sealed.verified,
                 id: e.summary.id,
                 from: addresses(e.summary.from),
+                claimed_from: addresses(e.claimed_from),
                 to: addresses(e.summary.to),
                 cc: addresses(e.cc),
                 subject: e.summary.subject.unwrap_or_default(),
@@ -1407,9 +1456,10 @@ impl Kernoid {
     }
 
     /// Sends a message – end-to-end encrypted and signed whenever it can be (KPR 0006, 5.3): then the files go inside
-    /// the encrypted message and nothing of them reaches the server as it is; else they are uploaded and attached.
-    /// Returns whether it went encrypted.
-    pub async fn send_draft(&self, draft: EmailDraft) -> Result<bool, KernoidError> {
+    /// the encrypted message and nothing of them reaches the server as it is; else they are uploaded and attached. What
+    /// cannot go encrypted goes only if the user knows (`plain`: the view said so beforehand); else nothing is sent, and
+    /// the answer says why.
+    pub async fn send_draft(&self, draft: EmailDraft, plain: bool) -> Result<Sending, KernoidError> {
         let (client, account, e2e) = (self.client.clone(), self.account(client::MAIL)?, self.e2e.clone());
         let opened = self.opened.clone();
         run(async move {
@@ -1458,7 +1508,8 @@ impl Kernoid {
             let files: Vec<std::path::PathBuf> = draft.files.iter().map(std::path::PathBuf::from).collect();
             let identity = identity(&client, &account).await?;
             let boxes = mail::mailboxes(&client, &account).await?;
-            let mut e2e = e2e.lock().await;
+            // Large files take their time: the account's keys stay free meanwhile.
+            let mut e2e = e2e.lock().await.clone();
             match e2e.plan(&client, &account, &identity, &message).await {
                 Plan::Sealed(keys) => {
                     let outgoing = Outgoing {
@@ -1469,8 +1520,9 @@ impl Kernoid {
                         boxes: &boxes,
                     };
                     e2e.send_with(&client, outgoing, &inline, &keys).await?;
-                    Ok(true)
+                    Ok(Sending { sent: true, encrypted: true, reason: None })
                 }
+                Plan::Plain(reason) if !plain => Ok(Sending { sent: false, encrypted: false, reason: Some(reason) }),
                 Plan::Plain(_) => {
                     for path in &files {
                         message.attachments.push(mail::attach(&client, &account, path).await?);
@@ -1479,7 +1531,7 @@ impl Kernoid {
                         message.attachments.push(mail::attach_bytes(&client, &account, file).await?);
                     }
                     mail::send(&client, &account, &identity, &message, &boxes).await?;
-                    Ok(false)
+                    Ok(Sending { sent: true, encrypted: false, reason: None })
                 }
             }
         })
@@ -1674,7 +1726,8 @@ impl Kernoid {
                             };
                             match (target.vault, &parent) {
                                 (Some(vault), Some(parent)) => {
-                                    let mut e2e = e2e.lock().await;
+                                    // A copy of the keys: others need them while a large file is on its way.
+                                    let mut e2e = e2e.lock().await.clone();
                                     e2e.upload_into(&client, &account_id, vault, parent, &path, same.as_ref(), tell)
                                         .await?;
                                 }
@@ -1807,7 +1860,8 @@ impl Kernoid {
         let (client, e2e) = (self.client.clone(), self.e2e.clone());
         run(async move {
             let node = vault_node(vault_id, id, Some(blob_id));
-            let data = e2e.lock().await.download_from(&client, &account_id, &node).await?;
+            let mut e2e = e2e.lock().await.clone();
+            let data = e2e.download_from(&client, &account_id, &node).await?;
             write(&directory, &name, data).await
         })
         .await
@@ -1855,28 +1909,46 @@ impl Kernoid {
     /// One round of keeping a folder of the device in step with a store (`kernoid_client::sync`): what changed on both sides is
     /// carried over, conflicts keep both versions. `state` is the round's database, outside the folder and one per
     /// folder. Vaults are kept in step while the account's key is unlocked, else left as they are; vaults on spaces
-    /// once this device has them (or comes in with the key) and their store is open.
+    /// once this device has them (or comes in with the key) and their store is open. A folder that is gone, another
+    /// one or empty is refused ([`SyncReport::refused`]) until `answer` says what that means.
     pub async fn sync_folder(
         &self,
         account_id: String,
         root: String,
         state: String,
+        answer: Option<SyncAnswer>,
     ) -> Result<SyncReport, KernoidError> {
+        use kernoid_client::sync::{Confirm, Error, Why};
         let (client, e2e) = (self.client.clone(), self.e2e.clone());
         // Vaults on spaces too, once their store is open here (KPR 0006, 10).
         let vaults = self.vaults.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-        let report = RUNTIME
+        let round = RUNTIME
             .spawn(async move {
                 let mut folder = kernoid_client::sync::Folder::open(&root, &account_id, std::path::Path::new(&state))?;
-                let mut e2e = e2e.lock().await;
+                match answer {
+                    Some(SyncAnswer::Deleted) => folder.confirm(Confirm::Deleted),
+                    Some(SyncAnswer::FetchAgain) => folder.confirm(Confirm::FetchAgain),
+                    None => {}
+                }
+                // A copy of the keys: a round may take minutes, and mail and vaults do not wait for it.
+                let mut e2e = e2e.lock().await.clone();
                 folder.sync_all(&client, Some(&mut e2e), vaults.as_ref()).await
             })
             .await
-            .map_err(|error| KernoidError { message: error.to_string(), unauthorized: false })?
-            .map_err(|error| match error {
-                kernoid_client::sync::Error::Client(error) => KernoidError::from(error),
-                error => KernoidError { message: error.to_string(), unauthorized: false },
-            })?;
+            .map_err(|error| KernoidError { message: error.to_string(), unauthorized: false })?;
+        let report = match round {
+            Ok(report) => report,
+            Err(Error::Refused(refusal)) => {
+                let why = match refusal.why {
+                    Why::Missing => SyncRefusal::Missing,
+                    Why::Other => SyncRefusal::Other,
+                    Why::Empty => SyncRefusal::Empty,
+                };
+                return Ok(SyncReport { refused: Some(why), ..SyncReport::default() });
+            }
+            Err(Error::Client(error)) => return Err(error.into()),
+            Err(error) => return Err(KernoidError { message: error.to_string(), unauthorized: false }),
+        };
         let n = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
         Ok(SyncReport {
             downloaded: n(report.downloaded),
@@ -1889,6 +1961,7 @@ impl Kernoid {
             failed: report.failed.into_iter().map(|(path, why)| format!("{path}: {why}")).collect(),
             skipped: report.skipped,
             locked: n(report.locked.len()),
+            refused: None,
         })
     }
 

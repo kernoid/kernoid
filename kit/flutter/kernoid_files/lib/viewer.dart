@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:kernoid_shell/app/format.dart';
+import 'package:kernoid_shell/app/save.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_ui/ui.dart';
 
@@ -39,6 +40,66 @@ ViewKind viewKindOf(String? mediaType, String name) {
   return ViewKind.other;
 }
 
+/// What a desktop runs, installs or takes settings from when it is opened: one click on a file somebody else put
+/// there must not do that.
+const _programs = {
+  // Windows
+  'exe', 'com', 'scr', 'pif', 'bat', 'cmd', 'ps1', 'ps1xml', 'psm1', 'psd1', 'psc1', 'vb', 'vbs', 'vbe', 'js', 'jse', //
+  'ws', 'wsf', 'wsh', 'wsc', 'sct', 'hta', 'msi', 'msp', 'mst', 'msix', 'msixbundle', 'appx', 'appxbundle', //
+  'appinstaller',
+  'application',
+  'appref-ms',
+  'cpl',
+  'msc',
+  'dll',
+  'ocx',
+  'sys',
+  'drv',
+  'gadget',
+  'lnk',
+  'scf',
+  'url', //
+  'website', 'reg', 'inf', 'ins', 'isp', 'job', 'chm', 'hlp', 'theme', 'themepack', 'deskthemepack', 'diagcab', //
+  'library-ms', 'search-ms', 'searchconnector-ms', 'settingcontent-ms', 'xll', 'wll', 'ppam', 'xlam', 'rdp', //
+  'iso', 'img', 'vhd', 'vhdx',
+  // macOS
+  'app', 'command', 'tool', 'terminal', 'term', 'workflow', 'action', 'scpt', 'scptd', 'applescript', 'pkg', 'mpkg', //
+  'dmg', 'prefpane', 'mobileconfig', 'inetloc', 'webloc', 'fileloc', 'saver', 'kext', 'plugin',
+  // Linux, and what runs everywhere
+  'desktop',
+  'sh',
+  'bash',
+  'zsh',
+  'csh',
+  'ksh',
+  'fish',
+  'run',
+  'appimage',
+  'flatpakref',
+  'flatpakrepo',
+  'snap',
+  'deb', //
+  'rpm', 'jar', 'jnlp', 'py', 'pyc', 'pyw', 'pyz', 'pyzw', 'pl', 'rb', 'php', 'bin', 'out',
+};
+
+/// Whether opening a file of this name runs something – it is saved then, and the user decides.
+bool isProgram(String name) {
+  // Windows drops dots and spaces at the end, and what follows a colon names a part of the file.
+  final plain = name.split(':').first.replaceAll(RegExp(r'[.\s]+$'), '');
+  return plain.contains('.') && _programs.contains(plain.split('.').last.toLowerCase());
+}
+
+/// Marks a file as one from elsewhere, as browsers do, so that Windows asks before it trusts it and Office keeps its
+/// macros off. macOS marks what a sandboxed app writes itself; Linux has no such mark.
+Future<void> _markForeign(String path) async {
+  if (!Platform.isWindows) return;
+  try {
+    await File('$path:Zone.Identifier').writeAsString('[ZoneTransfer]\r\nZoneId=3\r\n');
+  } catch (_) {
+    // A file system without such marks (FAT).
+  }
+}
+
 /// How much of a text file the viewer shows.
 const textLimit = 1024 * 1024;
 
@@ -66,14 +127,28 @@ Future<void> viewFile(
   );
 }
 
-/// A new, empty directory for one file to be viewed, below the app's temporary files – the system clears them.
-Future<Directory> _scratch() async {
-  final base = await getTemporaryDirectory();
-  final directory = Directory('${base.path}/kernoid-view/${DateTime.now().microsecondsSinceEpoch}');
-  return directory.create(recursive: true);
+Future<Directory> _viewed() async => Directory('${(await getTemporaryDirectory()).path}/kernoid-view');
+
+/// A new, empty directory for one file to be viewed, below the app's temporary files ([clearViewed]).
+Future<Directory> _scratch() async =>
+    Directory('${(await _viewed()).path}/${DateTime.now().microsecondsSinceEpoch}').create(recursive: true);
+
+/// Removes the copies handed to other apps: at the next start, as the other app may still read them, and when the
+/// account signs out. Files of vaults are among them, readable.
+Future<void> clearViewed() async {
+  final viewed = await _viewed();
+  if (!await viewed.exists()) return;
+  await for (final one in viewed.list()) {
+    try {
+      await one.delete(recursive: true);
+    } catch (_) {
+      // Still open in the other app (Windows): the next time.
+    }
+  }
 }
 
-/// Hands a file to another app of the system: the one meant for its type on desktops, the share sheet on phones.
+/// Hands a file to another app of the system: the one meant for its type on desktops, the share sheet on phones. What
+/// a desktop would run is only saved ([isProgram]).
 Future<void> openElsewhere(
   BuildContext context, {
   required String name,
@@ -84,10 +159,17 @@ Future<void> openElsewhere(
   final l = AppLocalizations.of(context);
   final box = context.findRenderObject() as RenderBox?;
   final origin = box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & box.size;
+  final phone = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android;
   try {
+    if (!phone && isProgram(name)) {
+      final path = await fetch(await saveDirectory());
+      await _markForeign(path);
+      messenger.show(l.filesText.programSaved(path));
+      return;
+    }
     final directory = await _scratch();
     final path = await fetch(directory.path);
-    final phone = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android;
+    await _markForeign(path);
     if (phone) {
       await SharePlus.instance.share(
         ShareParams(
@@ -95,7 +177,7 @@ Future<void> openElsewhere(
           sharePositionOrigin: origin,
         ),
       );
-    } else if (!await launchUrl(Uri.file(path))) {
+    } else if (isProgram(path.split(Platform.pathSeparator).last) || !await launchUrl(Uri.file(path))) {
       messenger.show(l.filesText.noAppFor(name));
     }
   } catch (error) {

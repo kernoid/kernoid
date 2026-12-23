@@ -329,6 +329,103 @@ impl CardForm {
     }
 }
 
+/// An entry of a card as the form says it, by what it is known by: its address, number or name.
+struct Entry<'a> {
+    value: &'a str,
+    /// Its contexts, and for a phone its features: the labels the form knows of each, and those it has.
+    labels: Vec<(&'static str, &'static [&'static str], &'a Labelled)>,
+}
+
+/// The entries of `stored` with what the form says of them: one that stays, or stands where another value stood, keeps
+/// what the form does not know of it – further labels, which one is preferred, what another program wrote –, and so
+/// does one the form cannot show. `None` if nothing changes.
+fn merged(stored: Option<&Value>, kind: &str, name: &str, prefix: &str, form: &[Entry<'_>]) -> Option<Value> {
+    let empty = Map::new();
+    let before = stored.and_then(Value::as_object).unwrap_or(&empty);
+    let mut out = Map::new();
+    // In the order the form shows them.
+    let mut shown = Vec::new();
+    for (id, entry) in before.iter().collect::<BTreeMap<_, _>>() {
+        match entry.get(name).and_then(Value::as_str) {
+            Some(value) => shown.push(Some((id, value, entry))),
+            None => drop(out.insert(id.clone(), entry.clone())),
+        }
+    }
+    let mut kept: Vec<_> = form
+        .iter()
+        .map(|entry| shown.iter_mut().find(|one| one.is_some_and(|one| one.1 == entry.value)).and_then(Option::take))
+        .collect();
+    for (at, one) in kept.iter_mut().enumerate().filter(|(_, one)| one.is_none()) {
+        *one = shown.get_mut(at).and_then(Option::take);
+    }
+    for (entry, stored) in form.iter().zip(&kept) {
+        let (id, mut value) = match stored {
+            Some((id, _, stored)) => ((*id).clone(), (*stored).clone()),
+            None => {
+                let free = (1..).map(|n| format!("{prefix}{n}"));
+                let mut free = free.filter(|id| !before.contains_key(id) && !out.contains_key(id));
+                (free.next().unwrap_or_default(), json!({ "@type": kind }))
+            }
+        };
+        value[name] = entry.value.into();
+        for (property, known, labels) in &entry.labels {
+            let mut set = value.get(*property).and_then(Value::as_object).cloned().unwrap_or_default();
+            set.retain(|label, _| !known.contains(&label.as_str()));
+            set.extend(labels.set(known).as_object().cloned().unwrap_or_default());
+            match (set.is_empty(), value.as_object_mut()) {
+                (true, Some(value)) => drop(value.remove(*property)),
+                (false, _) => value[*property] = Value::Object(set),
+                _ => {}
+            }
+        }
+        out.insert(id, value);
+    }
+    (&out != before).then(|| if out.is_empty() { Value::Null } else { Value::Object(out) })
+}
+
+impl CardForm {
+    /// What the form changes in a card as stored, property by property (`null` takes one away), and nothing else: the
+    /// parts of a name that stays, further labels and what another program wrote are kept.
+    pub fn changes(&self, stored: &Map<String, Value>) -> Map<String, Value> {
+        let mut out = Map::new();
+        let mut whole = stored.clone();
+        whole.entry("id").or_insert_with(|| "".into());
+        let card = serde_json::from_value::<Card>(Value::Object(whole)).ok();
+        if card.as_ref().is_none_or(|card| card.full_name() != self.name) {
+            // The parts of another name are not known.
+            out.insert("name".into(), json!({ "full": self.name }));
+        }
+        let emails: Vec<_> =
+            self.emails.iter().map(|e| Entry { value: &e.value, labels: vec![("contexts", &CONTEXTS, e)] }).collect();
+        let phones: Vec<_> = self
+            .phones
+            .iter()
+            .map(|p| Entry { value: &p.value, labels: vec![("contexts", &CONTEXTS, p), ("features", &FEATURES, p)] })
+            .collect();
+        let named: Vec<_> = self.organizations.iter().map(|name| Entry { value: name, labels: Vec::new() }).collect();
+        let mut put = |property: &str, changed: Option<Value>| {
+            if let Some(value) = changed {
+                out.insert(property.into(), value);
+            }
+        };
+        put("emails", merged(stored.get("emails"), "EmailAddress", "address", "e", &emails));
+        put("phones", merged(stored.get("phones"), "Phone", "number", "p", &phones));
+        // Shown in one field, several are one text.
+        let together = (!self.organizations.is_empty()).then(|| self.organizations.join(", "));
+        if card.as_ref().and_then(Card::organization) != together {
+            put("organizations", merged(stored.get("organizations"), "Organization", "name", "o", &named));
+        }
+        let words = |text: &str| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        if words(&card.map(|card| card.notes().join("\n")).unwrap_or_default()) != words(&self.note) {
+            // The form shows all notes as one text: from now on they are one.
+            let note = Entry { value: &self.note, labels: Vec::new() };
+            let note = if self.note.is_empty() { &[][..] } else { &[note][..] };
+            put("notes", merged(stored.get("notes"), "Note", "note", "n", note));
+        }
+        out
+    }
+}
+
 pub async fn create(client: &Client, book: &AddressBook, form: &CardForm) -> Result<()> {
     let mut object = form.object();
     object["@type"] = "Card".into();
@@ -338,9 +435,12 @@ pub async fn create(client: &Client, book: &AddressBook, form: &CardForm) -> Res
     Ok(())
 }
 
-/// Changes a card, and moves it to `book` (of the same account).
+/// Changes a card, and moves it to `book` (of the same account). What the form does not show of it stays.
 pub async fn update(client: &Client, book: &AddressBook, id: &str, form: &CardForm) -> Result<()> {
-    let mut object = form.object();
+    let stored = client.call(&[CONTACTS], "ContactCard/get", json!({ "accountId": book.account, "ids": [id] })).await?;
+    let stored = stored.pointer("/list/0").and_then(Value::as_object);
+    let stored = stored.ok_or_else(|| Error::Protocol("the contact is gone".into()))?;
+    let mut object = Value::Object(form.changes(stored));
     object["addressBookIds"] = json!({ book.id.as_str(): true });
     client.set(&[CONTACTS], "ContactCard", &book.account, json!({ "update": { id: object } }), json!({})).await?;
     Ok(())
@@ -379,4 +479,83 @@ pub async fn import(
 pub async fn destroy(client: &Client, account: &str, id: &str) -> Result<()> {
     client.set(&[CONTACTS], "ContactCard", account, json!({ "destroy": [id] }), json!({})).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stored() -> Map<String, Value> {
+        let card = json!({
+            "id": "c", "name": { "components": [
+                { "kind": "given", "value": "Dora" }, { "kind": "surname", "value": "Beispiel" }], "isOrdered": true },
+            "emails": {
+                "a": { "address": "dora@x.example", "contexts": { "work": true, "x.example:club": true }, "pref": 1 },
+                "b": { "address": "dora@home.example", "label": "Garden" },
+            },
+            "phones": { "t": { "number": "+49 1", "features": { "mobile": true, "main-number": true } } },
+            "organizations": {
+                "o": { "name": "Firma", "units": [{ "name": "Research" }] }, "u": { "units": [{ "name": "Choir" }] },
+                "v": { "name": "Verein" },
+            },
+            "notes": { "n": { "note": "Chess", "author": { "name": "Bob" } }, "m": { "note": "Cake" } },
+            "anniversaries": { "y": { "kind": "birth" } },
+        });
+        card.as_object().cloned().unwrap()
+    }
+
+    fn form() -> CardForm {
+        CardForm::of(&serde_json::from_value(Value::Object(stored())).unwrap())
+    }
+
+    #[test]
+    fn a_form_saved_as_it_was_changes_nothing() {
+        assert_eq!(form().changes(&stored()), Map::new());
+        // An app with one field for organizations, that knows no labels of others.
+        let mut one = form();
+        one.organizations = vec!["Firma, Verein".into()];
+        one.note = "Cake\nChess ".into();
+        one.emails[0].labels.retain(|label| CONTEXTS.contains(&label.as_str()));
+        one.phones[0].labels.retain(|label| FEATURES.contains(&label.as_str()));
+        assert_eq!(one.changes(&stored()), Map::new());
+    }
+
+    #[test]
+    fn only_what_the_form_says_changes() {
+        let mut form = form();
+        form.emails[0].value = "dora@new.example".into();
+        form.emails.push(Labelled { value: "third@x.example".into(), labels: vec!["private".into()] });
+        form.phones[0].labels = vec!["work".into(), "fax".into()];
+        form.organizations.remove(1);
+        form.note = "Go".into();
+        let changes = form.changes(&stored());
+        assert!(!changes.contains_key("name") && !changes.contains_key("anniversaries"));
+        assert_eq!(
+            changes["emails"],
+            json!({
+                "a": { "address": "dora@new.example", "contexts": { "work": true, "x.example:club": true }, "pref": 1 },
+                "b": { "address": "dora@home.example", "label": "Garden" },
+                "e1": { "@type": "EmailAddress", "address": "third@x.example", "contexts": { "private": true } },
+            })
+        );
+        let phone = json!({ "number": "+49 1", "contexts": { "work": true }, "features": { "fax": true, "main-number": true } });
+        assert_eq!(changes["phones"]["t"], phone);
+        // One without a name is not shown, and so not removed.
+        let left = json!({ "o": { "name": "Firma", "units": [{ "name": "Research" }] }, "u": { "units": [{ "name": "Choir" }] } });
+        assert_eq!(changes["organizations"], left);
+        assert_eq!(changes["notes"].as_object().unwrap().len(), 1);
+
+        form.emails.clear();
+        form.name = "Dora Muster".into();
+        let changes = form.changes(&stored());
+        assert_eq!((&changes["emails"], &changes["name"]), (&Value::Null, &json!({ "full": "Dora Muster" })));
+    }
+
+    #[test]
+    fn an_entry_removed_leaves_the_others_theirs() {
+        let mut form = form();
+        form.emails.remove(0);
+        let changes = form.changes(&stored());
+        assert_eq!(changes["emails"], json!({ "b": { "address": "dora@home.example", "label": "Garden" } }));
+    }
 }

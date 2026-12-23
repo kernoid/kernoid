@@ -56,7 +56,17 @@ class ExplorerFiles extends ChangeNotifier {
     await _run(kept);
   }
 
-  /// Takes the stores out of Explorer: the folders stay with what was downloaded; the shell's login is dropped.
+  /// The shell of this app's last session on its way down; nothing is unregistered before.
+  static Future<void> _stopping = Future.value();
+
+  /// Takes the stores of an account that signs out from Explorer, whether they are shown now or not: as [remove].
+  static Future<void> forget(Kernoid account) async {
+    await _stopping;
+    final dir = await _stateDirOf(account);
+    if (windowsFilesConfigured(stateDir: dir)) await windowsFilesStop(stateDir: dir, forget: true);
+  }
+
+  /// Takes the stores out of Explorer: the folders stay with what was downloaded; the shell's login ends.
   Future<void> remove() async {
     _busy = true;
     _changed();
@@ -95,7 +105,9 @@ class ExplorerFiles extends ChangeNotifier {
   }
 
   /// This account's directory for the shell in the app's support directory.
-  Future<String> _stateDir() async {
+  Future<String> _stateDir() => _stateDirOf(account);
+
+  static Future<String> _stateDirOf(Kernoid account) async {
     final key = base64Url.encode(utf8.encode('${account.server}|${account.username}')).replaceAll('=', '');
     return '${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}explorer${Platform.pathSeparator}$key';
   }
@@ -108,7 +120,9 @@ class ExplorerFiles extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
-    if (available) unawaited(_stateDir().then((dir) => windowsFilesStop(stateDir: dir, forget: false)));
+    if (available) {
+      _stopping = _stateDir().then((dir) => windowsFilesStop(stateDir: dir, forget: false)).catchError((Object _) {});
+    }
     super.dispose();
   }
 }

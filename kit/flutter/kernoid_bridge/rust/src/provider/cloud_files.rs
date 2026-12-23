@@ -13,7 +13,8 @@
 //! The flow: `start` opens the core with the kept login, registers a sync root per store (`CfRegisterSyncRoot`, the
 //! whole namespace placed by the shell: `CF_POPULATION_POLICY_ALWAYS_FULL`), connects it (`CfConnectSyncRoot`) and runs
 //! a round every minute: `changes` since the store's anchor → placeholders made, renamed, moved, given new content
-//! (dehydrated, unless changed here too) or removed; then files and folders new in Explorer are uploaded and turned
+//! (dehydrated, unless changed here too) or removed – but for what changed here and is not uploaded yet, which stays with
+//! the folders it is in and is uploaded anew ([`stays`]) –; then files and folders new in Explorer are uploaded and turned
 //! into placeholders, and changed ones uploaded again. Opening a placeholder calls FETCH_DATA: the core fetches the
 //! content into a temporary file, which is handed over in pieces (`CfExecute`, TRANSFER_DATA). Deleting and renaming
 //! in Explorer call NOTIFY_DELETE and NOTIFY_RENAME: the item goes into the store's Trash, or is renamed or moved at
@@ -226,8 +227,27 @@ pub(crate) trait Disk {
     fn rename(&mut self, from: &str, to: &str) -> Result<(), String>;
     /// A file's content changed at kernoid: new size and time, the old content dropped – unless it changed here too.
     fn replace(&mut self, path: &str, item: &Item) -> Result<(), String>;
-    /// A placeholder removed, a folder with everything in it.
+    /// What lies at a path and below it – what lies in a folder before the folder, nothing if it is gone.
+    fn find(&mut self, path: &str, directory: bool) -> Result<Vec<Found>, String>;
+    /// A file, or a folder that is empty, removed.
     fn delete(&mut self, path: &str, directory: bool) -> Result<(), String>;
+    /// A file or folder kept though it is gone at kernoid: no placeholder any more, so that it is uploaded as new.
+    fn keep(&mut self, found: &Found) -> Result<(), String>;
+}
+
+/// Something on the disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Found {
+    pub path: String,
+    pub directory: bool,
+    /// Holds what kernoid does not have: changed here, or made here and not uploaded yet.
+    pub changed: bool,
+}
+
+/// What stays when something is deleted at kernoid: what changed here, and the folders it lies in.
+pub(crate) fn stays(found: &[Found]) -> Vec<bool> {
+    let changed: Vec<&str> = found.iter().filter(|f| f.changed).map(|f| f.path.as_str()).collect();
+    found.iter().map(|f| f.changed || (f.directory && changed.iter().any(|path| within(path, &f.path)))).collect()
 }
 
 impl Root {
@@ -333,7 +353,18 @@ impl Root {
 
     fn delete(&mut self, id: &str, disk: &mut impl Disk, problems: &mut Vec<String>) {
         let (Some(path), Some(entry)) = (self.path_of(id), self.items.get(id)) else { return };
-        match disk.delete(&path, entry.directory) {
+        let result = disk.find(&path, entry.directory).and_then(|found| {
+            // Deletions before what stays: a problem on the way leaves the tree as it is, and the next round goes on.
+            let stays = stays(&found);
+            for (found, _) in found.iter().zip(&stays).filter(|(_, stays)| !**stays) {
+                disk.delete(&found.path, found.directory)?;
+            }
+            for (found, _) in found.iter().zip(&stays).filter(|(_, stays)| **stays) {
+                disk.keep(found)?;
+            }
+            Ok(())
+        });
+        match result {
             Ok(()) => self.remove(id),
             Err(problem) => problems.push(format!("{}: {problem}", entry.name)),
         }
@@ -383,9 +414,9 @@ mod tests {
         }
     }
 
-    /// The disk as a list of what was done.
+    /// The disk as a list of what was done; and what lies at a path, where it is not the path alone.
     #[derive(Default)]
-    struct Log(Vec<String>);
+    struct Log(Vec<String>, Vec<Found>);
 
     impl Disk for Log {
         fn create(&mut self, dir: &str, item: &Item) -> Result<(), String> {
@@ -400,10 +431,52 @@ mod tests {
             self.0.push(format!("replace {path}"));
             Ok(())
         }
+        fn find(&mut self, path: &str, directory: bool) -> Result<Vec<Found>, String> {
+            if self.1.is_empty() {
+                return Ok(vec![Found { path: path.into(), directory, changed: false }]);
+            }
+            Ok(self.1.iter().filter(|f| within(&f.path, path)).cloned().collect())
+        }
         fn delete(&mut self, path: &str, _: bool) -> Result<(), String> {
             self.0.push(format!("delete {path}"));
             Ok(())
         }
+        fn keep(&mut self, found: &Found) -> Result<(), String> {
+            self.0.push(format!("keep {}", found.path));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_deletion_at_kernoid_leaves_what_changed_here() {
+        let mut root = Root::new("s", r"C:\k");
+        let mut disk = Log::default();
+        let items = [item("a", None, "Work", true, "-"), item("f", Some("a"), "Plan.txt", false, "x")];
+        assert!(root.apply(&items, &[], true, &mut disk).is_empty());
+        let found = |path: &str, directory: bool, changed: bool| Found { path: path.into(), directory, changed };
+        disk.0.clear();
+        disk.1 = vec![
+            found(r"C:\k\Work\Old\a.txt", false, false),
+            found(r"C:\k\Work\Old", true, false),
+            found(r"C:\k\Work\New\note.txt", false, true),
+            found(r"C:\k\Work\New", true, false),
+            found(r"C:\k\Work\Plan.txt", false, false),
+            found(r"C:\k\Work", true, false),
+        ];
+        assert!(root.apply(&[], &["a".into()], false, &mut disk).is_empty());
+        assert_eq!(
+            disk.0,
+            [
+                r"delete C:\k\Work\Old\a.txt",
+                r"delete C:\k\Work\Old",
+                r"delete C:\k\Work\Plan.txt",
+                r"keep C:\k\Work\New\note.txt",
+                r"keep C:\k\Work\New",
+                r"keep C:\k\Work",
+            ]
+        );
+        // Unknown from now on: the scan uploads it as new.
+        assert!(root.items.is_empty());
     }
 
     #[test]

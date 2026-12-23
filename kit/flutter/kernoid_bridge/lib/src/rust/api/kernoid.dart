@@ -12,7 +12,7 @@ import 'tasks.dart';
 
 // These functions are ignored because they are not marked as `pub`: `account`, `addresses`, `children`, `count`, `default_book`, `directory`, `draft`, `event_form`, `event`, `file_node`, `here`, `hex`, `html_of`, `identity`, `kept`, `key`, `link_mode_name`, `mail_account`, `options`, `own_addresses`, `principal`, `read_codes`, `recipients`, `renew`, `run`, `sdk_client`, `shell_vaults`, `signed_in`, `space_vault`, `status`, `stays`, `stop_renewing`, `unique_path`, `vault_entry`, `vault_node`, `vaults`, `walk`, `write`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Kept`, `Login`, `ShellVaults`, `Step`, `Target`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Kernoid>>
 abstract class Kernoid implements RustOpaqueInterface {
@@ -123,8 +123,9 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// Deletes tasks; with the id of an instance it alone is left out.
   Future<void> deleteTasks({required String accountId, required List<String> ids});
 
-  /// Removes several emails for good – the app moves them to the Trash first, and removes them only from there.
-  Future<void> destroyEmails({String? accountId, required List<String> ids});
+  /// Removes several emails for good – the app moves them to the Trash first, and removes them only from there. One
+  /// that is in another mailbox than `from_id` too only leaves this one; without it, they go from everywhere.
+  Future<void> destroyEmails({String? accountId, required List<String> ids, String? fromId});
 
   /// Removes a node and all it holds, for good.
   Future<void> destroyFile({required String accountId, required String id});
@@ -257,8 +258,9 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// Marks notices read or unread.
   Future<void> markNotices({required List<String> ids, required bool read});
 
-  /// Moves several emails into one mailbox of their account.
-  Future<void> moveEmails({String? accountId, required List<String> ids, required String mailboxId});
+  /// Moves several emails into another mailbox of their account, out of the one they are shown in – `from_id`: others
+  /// they are in keep them – or, without it (found by a search), out of every other.
+  Future<void> moveEmails({String? accountId, required List<String> ids, String? fromId, required String mailboxId});
 
   /// Moves a folder into `parent_id`, or to the top.
   Future<void> moveMailbox({String? accountId, required String id, String? parentId});
@@ -392,9 +394,10 @@ abstract class Kernoid implements RustOpaqueInterface {
   Future<List<FoundFile>> searchFiles({required String accountId, required String text});
 
   /// Sends a message – end-to-end encrypted and signed whenever it can be (KPR 0006, 5.3): then the files go inside
-  /// the encrypted message and nothing of them reaches the server as it is; else they are uploaded and attached.
-  /// Returns whether it went encrypted.
-  Future<bool> sendDraft({required EmailDraft draft});
+  /// the encrypted message and nothing of them reaches the server as it is; else they are uploaded and attached. What
+  /// cannot go encrypted goes only if the user knows (`plain`: the view said so beforehand); else nothing is sent, and
+  /// the answer says why.
+  Future<Sending> sendDraft({required EmailDraft draft, required bool plain});
 
   /// How a message to `to` (every recipient, Cc and Bcc as well) would go out: end-to-end encrypted when the key is
   /// unlocked and every recipient has a key, else as before – with the reason.
@@ -447,8 +450,14 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// One round of keeping a folder of the device in step with a store (`kernoid_client::sync`): what changed on both sides is
   /// carried over, conflicts keep both versions. `state` is the round's database, outside the folder and one per
   /// folder. Vaults are kept in step while the account's key is unlocked, else left as they are; vaults on spaces
-  /// once this device has them (or comes in with the key) and their store is open.
-  Future<SyncReport> syncFolder({required String accountId, required String root, required String state});
+  /// once this device has them (or comes in with the key) and their store is open. A folder that is gone, another
+  /// one or empty is refused ([`SyncReport::refused`]) until `answer` says what that means.
+  Future<SyncReport> syncFolder({
+    required String accountId,
+    required String root,
+    required String state,
+    SyncAnswer? answer,
+  });
 
   /// One task, or one instance of a task that repeats; none if it is gone.
   Future<Task?> task({required String accountId, required String id});
@@ -1004,6 +1013,9 @@ class E2eStatus {
 class Email {
   final String id;
   final List<Address> from;
+
+  /// Another sender an encrypted message names inside – to warn of, never to show as who it is from; else empty.
+  final List<Address> claimedFrom;
   final List<Address> to;
   final List<Address> cc;
   final String subject;
@@ -1023,6 +1035,7 @@ class Email {
   const Email({
     required this.id,
     required this.from,
+    required this.claimedFrom,
     required this.to,
     required this.cc,
     required this.subject,
@@ -1040,6 +1053,7 @@ class Email {
   int get hashCode =>
       id.hashCode ^
       from.hashCode ^
+      claimedFrom.hashCode ^
       to.hashCode ^
       cc.hashCode ^
       subject.hashCode ^
@@ -1059,6 +1073,7 @@ class Email {
           runtimeType == other.runtimeType &&
           id == other.id &&
           from == other.from &&
+          claimedFrom == other.claimedFrom &&
           to == other.to &&
           cc == other.cc &&
           subject == other.subject &&
@@ -1872,6 +1887,28 @@ class SendPlan {
       other is SendPlan && runtimeType == other.runtimeType && encrypted == other.encrypted && reason == other.reason;
 }
 
+/// What became of a message to be sent: gone out, encrypted or not – or not, because it cannot be encrypted and the user
+/// was not told, with the reason.
+class Sending {
+  final bool sent;
+  final bool encrypted;
+  final String? reason;
+
+  const Sending({required this.sent, required this.encrypted, this.reason});
+
+  @override
+  int get hashCode => sent.hashCode ^ encrypted.hashCode ^ reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Sending &&
+          runtimeType == other.runtimeType &&
+          sent == other.sent &&
+          encrypted == other.encrypted &&
+          reason == other.reason;
+}
+
 /// Why an encrypted calendar or task list cannot be read on this device (KPR 0006, 7).
 enum Shut {
   /// The account's key is locked: [`Kernoid::unlock_key`].
@@ -1879,6 +1916,27 @@ enum Shut {
 
   /// No member has given the account the key of it.
   notGiven,
+}
+
+/// What the person says to a [`SyncRefusal`].
+enum SyncAnswer {
+  /// What is not in the folder was deleted: delete it in the store too.
+  deleted,
+
+  /// This is the folder; get what is not in it from the store again.
+  fetchAgain,
+}
+
+/// Why a round did nothing.
+enum SyncRefusal {
+  /// The folder is gone, or on a disk that is not there.
+  missing,
+
+  /// Another folder is in its place.
+  other,
+
+  /// Nothing is left in it.
+  empty,
 }
 
 /// What a round of keeping a folder in step did (`kernoid_client::sync`).
@@ -1902,6 +1960,10 @@ class SyncReport {
   /// Vaults left as they are: the account's key is locked, or no member gave it the vault's key.
   final int locked;
 
+  /// Nothing was done: the folder is not as it should be, and what is not in it is not taken as deleted without a
+  /// word of the person's ([`SyncAnswer`]).
+  final SyncRefusal? refused;
+
   const SyncReport({
     required this.downloaded,
     required this.uploaded,
@@ -1913,6 +1975,7 @@ class SyncReport {
     required this.failed,
     required this.skipped,
     required this.locked,
+    this.refused,
   });
 
   static Future<SyncReport> default_() => RustLib.instance.api.crateApiKernoidSyncReportDefault();
@@ -1928,7 +1991,8 @@ class SyncReport {
       conflicts.hashCode ^
       failed.hashCode ^
       skipped.hashCode ^
-      locked.hashCode;
+      locked.hashCode ^
+      refused.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1944,7 +2008,8 @@ class SyncReport {
           conflicts == other.conflicts &&
           failed == other.failed &&
           skipped == other.skipped &&
-          locked == other.locked;
+          locked == other.locked &&
+          refused == other.refused;
 }
 
 /// A reminder of a task: which one, for [`Kernoid::task`].

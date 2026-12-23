@@ -156,6 +156,11 @@ class FilesLocalizationsDe extends FilesLocalizations {
   String get openElsewhere => 'In anderer App öffnen';
 
   @override
+  String programSaved(String path) {
+    return 'Diese Datei kann Programme starten oder Einstellungen ändern und wird von hier nicht geöffnet. Gespeichert: $path';
+  }
+
+  @override
   String noAppFor(String name) {
     return 'Keine App auf diesem Gerät öffnet $name.';
   }
@@ -261,6 +266,28 @@ class FilesLocalizationsDe extends FilesLocalizations {
   @override
   String syncLocked(int count) {
     return '$count Tresore bleiben unverändert – entsperre deinen Schlüssel, um sie abzugleichen';
+  }
+
+  @override
+  String get syncMissing =>
+      'Der Ordner ist nicht da – verschoben, gelöscht oder auf einem Laufwerk, das fehlt. Im Speicher wird nichts gelöscht.';
+
+  @override
+  String get syncOther =>
+      'An dieser Stelle liegt ein anderer Ordner als der, der abgeglichen wurde. Es wird nichts geändert.';
+
+  @override
+  String get syncEmpty => 'Der Ordner ist leer. Im Speicher wird nichts gelöscht, solange du es nicht sagst.';
+
+  @override
+  String get syncFetchAgain => 'Diesen Ordner wieder füllen';
+
+  @override
+  String get syncDeleted => 'Auch im Speicher löschen';
+
+  @override
+  String syncDeletedSure(String store) {
+    return 'Alles, was in diesem Ordner fehlt, wird auch in „$store“ gelöscht – auf allen Geräten und für alle, mit denen es geteilt ist.';
   }
 
   @override

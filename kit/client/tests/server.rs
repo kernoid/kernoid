@@ -406,7 +406,18 @@ async fn folders_made_renamed_moved_emptied_and_removed() {
         .await
         .unwrap();
     assert!(mail::destroy_mailbox(&client, &account, &child, false).await.is_err(), "it holds an email");
+    // Put into another mailbox too, it stays there when the folder is emptied, and moves on from there alone.
+    let (found, _) = mail::emails(&client, &account, Some(&child), "", 0, 1).await.unwrap();
+    let email = vec![found[0].id.clone()];
+    let patch = serde_json::json!({ "update": { email[0].as_str(): { format!("mailboxIds/{parent}"): true } } });
+    client.set(&[MAIL], "Email", &account, patch, serde_json::json!({})).await.unwrap();
     assert_eq!(mail::empty_mailbox(&client, &account, &child).await.unwrap(), 1);
+    let count = async |mailbox: &str| mail::emails(&client, &account, Some(mailbox), "", 0, 1).await.unwrap().1;
+    assert_eq!((count(&child).await, count(&parent).await), (0, 1));
+    mail::move_from(&client, &account, &email, Some(&parent), &child).await.unwrap();
+    assert_eq!((count(&child).await, count(&parent).await), (1, 0));
+    assert_eq!(mail::empty_mailbox(&client, &account, &child).await.unwrap(), 1);
+    assert!(mail::full(&client, &account, &[email[0].as_str()]).await.unwrap().is_empty(), "in no other: gone");
     mail::destroy_mailbox(&client, &account, &child, false).await.unwrap();
     mail::destroy_mailbox(&client, &account, &parent, true).await.unwrap();
     assert!(find(&child).await.is_none() && find(&parent).await.is_none());

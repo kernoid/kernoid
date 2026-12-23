@@ -79,11 +79,85 @@ pub fn plan(
     remote: &BTreeMap<RelPath, Remote>,
     local: &BTreeMap<RelPath, Local>,
 ) -> Vec<Action> {
+    plan_folded(base, remote, local, None)
+}
+
+/// How a file system compares paths ([`plan_folded`]).
+pub(super) type Fold<'a> = &'a dyn Fn(&str) -> String;
+
+/// [`plan`] for a folder whose file system takes some names that differ for the same – in capitals, for one: a path
+/// there and one of the store that fold to the same are one path, spelled anew on one side or made on both.
+pub(super) fn plan_folded(
+    base: &BTreeMap<RelPath, Base>,
+    remote: &BTreeMap<RelPath, Remote>,
+    local: &BTreeMap<RelPath, Local>,
+    fold: Option<Fold>,
+) -> Vec<Action> {
     let (mut base, mut remote, mut local) = (base.clone(), remote.clone(), local.clone());
-    let mut actions = moved_on_server(&mut base, &remote, &mut local);
+    let mut actions = moved_on_server(&mut base, &remote, &mut local, fold);
     actions.extend(moved_here(&mut base, &mut remote, &local));
+    if let Some(fold) = fold {
+        actions.extend(respelled(&mut base, &mut remote, &mut local, fold));
+    }
     actions.extend(compare(&base, &remote, &local));
     order(actions)
+}
+
+/// Paths of the folder and of the store that fold to the same but are not: `(here, there)`, the shallowest first, whose
+/// parents are the same already.
+pub(super) fn nearly_same(
+    remote: &BTreeMap<RelPath, Remote>,
+    local: &BTreeMap<RelPath, Local>,
+    depth: usize,
+    fold: Fold,
+) -> Vec<(RelPath, RelPath)> {
+    let at = |path: &&RelPath| self::depth(path) == depth;
+    let only_here: Vec<&RelPath> = local.keys().filter(at).filter(|path| !remote.contains_key(*path)).collect();
+    if only_here.is_empty() {
+        return Vec::new();
+    }
+    let mut there: BTreeMap<String, &RelPath> =
+        remote.keys().filter(at).filter(|path| !local.contains_key(*path)).map(|path| (fold(path), path)).collect();
+    only_here
+        .into_iter()
+        .filter_map(|here| there.remove(&fold(here)).map(|there| (here.clone(), there.clone())))
+        .filter(|(here, there)| parent(here) == parent(there))
+        .collect()
+}
+
+/// The deepest a path goes.
+pub(super) fn deepest<T>(map: &BTreeMap<RelPath, T>) -> usize {
+    map.keys().map(|path| depth(path)).max().unwrap_or(0)
+}
+
+/// Paths that are one for the folder's file system, though spelled differently in the store: spelled anew here, it is so
+/// in the store too; else the store's spelling is taken over here, and what is there compared under it – never fetched
+/// over what is here as if that were another file.
+fn respelled(
+    base: &mut BTreeMap<RelPath, Base>,
+    remote: &mut BTreeMap<RelPath, Remote>,
+    local: &mut BTreeMap<RelPath, Local>,
+    fold: Fold,
+) -> Vec<Action> {
+    let mut actions = Vec::new();
+    for depth in 0..=deepest(local) {
+        for (here, there) in nearly_same(remote, local, depth, fold) {
+            let known = base.get(&there).is_some_and(|known| known.remote.id == remote[&there].id);
+            if known && !base.contains_key(&here) {
+                let id = remote[&there].id.clone();
+                rename(base, &there, &here);
+                rename(remote, &there, &here);
+                actions.push(Action::MoveRemote { from: there, to: here, id });
+            } else {
+                if !base.contains_key(&there) {
+                    rename(base, &here, &there);
+                }
+                rename(local, &here, &there);
+                actions.push(Action::MoveLocal { from: here, to: there });
+            }
+        }
+    }
+    actions
 }
 
 /// Paths whose node is at another path on the server now, unchanged here and with nothing in the way: moved here
@@ -92,7 +166,13 @@ fn moved_on_server(
     base: &mut BTreeMap<RelPath, Base>,
     remote: &BTreeMap<RelPath, Remote>,
     local: &mut BTreeMap<RelPath, Local>,
+    fold: Option<Fold>,
 ) -> Vec<Action> {
+    // What is in the way for the file system, under whatever spelling.
+    let mut taken: BTreeMap<String, RelPath> = match fold {
+        Some(fold) => local.keys().map(|path| (fold(path), path.clone())).collect(),
+        None => BTreeMap::new(),
+    };
     let by_id: BTreeMap<&str, &RelPath> = remote.iter().map(|(path, node)| (node.id.as_str(), path)).collect();
     let mut actions = Vec::new();
     // Shallow first: a directory moved takes what is in it along, which then needs nothing of its own.
@@ -108,6 +188,21 @@ fn moved_on_server(
             here.is_some_and(|l| l.directory == b.local.directory && (l.directory || same_file(l, &b.local)));
         if !unchanged || local.contains_key(&to) || base.contains_key(&to) || under(&to, &from) {
             continue;
+        }
+        if let Some(fold) = fold {
+            // Its own old name in another spelling is no obstacle.
+            if taken.get(&fold(&to)).is_some_and(|path| *path != from) {
+                continue;
+            }
+            let moved: Vec<RelPath> =
+                local.keys().filter(|path| **path == from || under(path, &from)).cloned().collect();
+            for path in &moved {
+                taken.remove(&fold(path));
+            }
+            for path in moved {
+                let path = format!("{to}{}", &path[from.len()..]);
+                taken.insert(fold(&path), path);
+            }
         }
         rename(base, &from, &to);
         rename(local, &from, &to);
@@ -200,7 +295,8 @@ fn compare(
 ) -> Vec<Action> {
     let paths: BTreeSet<&RelPath> = base.keys().chain(remote.keys()).chain(local.keys()).collect();
     let mut actions = Vec::new();
-    // Deleted directories take what is below them along; their contents need no actions of their own.
+    // Deleted directories take what is below them along, as do those moved aside for a file of their name; their
+    // contents need no actions of their own.
     let mut gone_here: Vec<&str> = Vec::new();
     let mut gone_there: Vec<&str> = Vec::new();
     let under = |path: &str, roots: &[&str]| roots.iter().any(|root| path.starts_with(&format!("{root}/")));
@@ -235,6 +331,9 @@ fn compare(
                     // Two files, or a file and a directory, of one name: the server's keeps the name.
                     actions.push(Action::KeepLocalCopy((*path).clone()));
                     actions.push(fetch(path, r));
+                    if l.directory {
+                        gone_here.push(path);
+                    }
                 }
             }
             // Known to both before.
@@ -243,7 +342,15 @@ fn compare(
                 (true, false) => {
                     // A file replaced by a directory on the server, or the other way round.
                     if l.directory != r.directory {
-                        actions.push(Action::DeleteLocal((*path).clone()));
+                        // With changes in it, the directory stays as a copy.
+                        actions.push(if l.directory && changed_below(path, base, local) {
+                            Action::KeepLocalCopy((*path).clone())
+                        } else {
+                            Action::DeleteLocal((*path).clone())
+                        });
+                    }
+                    if l.directory && !r.directory {
+                        gone_here.push(path);
                     }
                     actions.push(fetch(path, r));
                 }
@@ -254,6 +361,10 @@ fn compare(
                         actions.push(fetch(path, r));
                     } else if !l.directory {
                         actions.push(send(path, l, Some(r.id.clone())));
+                    } else if !r.directory {
+                        // A file replaced by a directory here.
+                        actions.push(Action::DeleteRemote { path: (*path).clone(), id: r.id.clone() });
+                        actions.push(send(path, l, None));
                     }
                 }
                 (true, true) => {
@@ -262,6 +373,9 @@ fn compare(
                     } else {
                         actions.push(Action::KeepLocalCopy((*path).clone()));
                         actions.push(fetch(path, r));
+                        if l.directory {
+                            gone_here.push(path);
+                        }
                     }
                 }
             },
@@ -335,6 +449,10 @@ fn depth(path: &str) -> usize {
 }
 
 fn order(actions: Vec<Action>) -> Vec<Action> {
+    let made: BTreeSet<RelPath> = actions
+        .iter()
+        .filter_map(|action| if let Action::MakeRemoteDirectory(path) = action { Some(path.clone()) } else { None })
+        .collect();
     let rank = |action: &Action| -> (u8, isize) {
         match action {
             Action::MoveLocal { to, .. } => (0, depth(to) as isize),
@@ -345,6 +463,8 @@ fn order(actions: Vec<Action>) -> Vec<Action> {
             Action::MakeRemoteDirectory(path) => (4, depth(path) as isize),
             Action::MoveRemote { to, .. } => (5, depth(to) as isize),
             Action::Upload { path, .. } => (5, depth(path) as isize),
+            // A file makes room for the directory of its name.
+            Action::DeleteRemote { path, .. } if made.contains(path) => (3, isize::MAX),
             Action::DeleteRemote { path, .. } => (6, -(depth(path) as isize)),
             Action::Adopt(path) => (7, depth(path) as isize),
         }
@@ -585,6 +705,91 @@ mod tests {
         assert_eq!(
             plan(&base, &remote, &local),
             [Action::MoveRemote { from: "V".into(), to: "W".into(), id: "v".into() }]
+        );
+    }
+
+    fn lower(path: &str) -> String {
+        path.to_lowercase()
+    }
+    fn folded(base: &BTreeMap<RelPath, Base>, remote: &[(&str, Remote)], local: &[(&str, Local)]) -> Vec<Action> {
+        plan_folded(base, &map(remote), &map(local), Some(&lower))
+    }
+
+    #[test]
+    fn names_that_differ_only_in_case_are_one_path() {
+        // Made on both sides: compared under the store's spelling, a copy kept where they differ.
+        let actions = folded(&BTreeMap::new(), &[("Case.txt", file("n1", "b1"))], &[("case.txt", here(3, 5))]);
+        assert_eq!(
+            actions,
+            [
+                Action::MoveLocal { from: "case.txt".into(), to: "Case.txt".into() },
+                Action::KeepLocalCopy("Case.txt".into()),
+                Action::Download { path: "Case.txt".into(), id: "n1".into(), blob: "b1".into() },
+            ]
+        );
+        // Spelled anew here – without file ids too –, and in the store.
+        let base = agreed(&[("a.txt", file("n1", "b1"), here(1, 10))]);
+        let actions = folded(&base, &[("a.txt", file("n1", "b1"))], &[("A.txt", here(1, 10))]);
+        assert_eq!(actions, [Action::MoveRemote { from: "a.txt".into(), to: "A.txt".into(), id: "n1".into() }]);
+        let actions = folded(&base, &[("A.txt", file("n1", "b1"))], &[("a.txt", here(1, 10))]);
+        assert_eq!(actions, [Action::MoveLocal { from: "a.txt".into(), to: "A.txt".into() }]);
+        // Another file of the name in the store: never deleted here after it was fetched to the same place.
+        let actions = folded(&base, &[("A.txt", file("n2", "b2"))], &[("a.txt", here(1, 10))]);
+        assert_eq!(
+            actions,
+            [
+                Action::MoveLocal { from: "a.txt".into(), to: "A.txt".into() },
+                Action::Download { path: "A.txt".into(), id: "n2".into(), blob: "b2".into() },
+            ]
+        );
+        // Directories, with what is in them.
+        let actions = folded(
+            &BTreeMap::new(),
+            &[("Docs", dir("n1")), ("Docs/B.txt", file("n2", "b2"))],
+            &[("docs", here_dir()), ("docs/a.txt", here(1, 1))],
+        );
+        assert_eq!(
+            actions,
+            [
+                Action::MoveLocal { from: "docs".into(), to: "Docs".into() },
+                Action::Download { path: "Docs/B.txt".into(), id: "n2".into(), blob: "b2".into() },
+                Action::Upload { path: "Docs/a.txt".into(), id: None },
+                Action::Adopt("Docs".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_move_from_the_store_does_not_go_onto_a_nearly_same_name() {
+        let base = agreed(&[("x", file("n1", "b1"), here(1, 10))]);
+        let actions = folded(&base, &[("Y", file("n1", "b1"))], &[("x", here(1, 10)), ("y", here(9, 9))]);
+        assert!(!actions.contains(&Action::MoveLocal { from: "x".into(), to: "Y".into() }), "{actions:?}");
+        assert!(actions.contains(&Action::KeepLocalCopy("Y".into())), "{actions:?}");
+    }
+
+    #[test]
+    fn a_directory_replaced_by_a_file_keeps_what_changed_in_it() {
+        let base = agreed(&[("D", dir("n1"), here_dir()), ("D/a", file("n2", "b2"), here(1, 10))]);
+        let remote = map(&[("D", file("n3", "b3"))]);
+        let fetched = Action::Download { path: "D".into(), id: "n3".into(), blob: "b3".into() };
+        let unchanged = map(&[("D", here_dir()), ("D/a", here(1, 10))]);
+        assert_eq!(plan(&base, &remote, &unchanged), [Action::DeleteLocal("D".into()), fetched.clone()]);
+        let new_in_it = map(&[("D", here_dir()), ("D/a", here(1, 10)), ("D/new", here(5, 5))]);
+        assert_eq!(plan(&base, &remote, &new_in_it), [Action::KeepLocalCopy("D".into()), fetched]);
+    }
+
+    #[test]
+    fn a_file_replaced_by_a_directory_here_is_replaced_in_the_store() {
+        let base = agreed(&[("a", file("n1", "b1"), here(1, 10))]);
+        let remote = map(&[("a", file("n1", "b1"))]);
+        let local = map(&[("a", here_dir()), ("a/x", here(1, 1))]);
+        assert_eq!(
+            plan(&base, &remote, &local),
+            [
+                Action::DeleteRemote { path: "a".into(), id: "n1".into() },
+                Action::MakeRemoteDirectory("a".into()),
+                Action::Upload { path: "a/x".into(), id: None },
+            ]
         );
     }
 }

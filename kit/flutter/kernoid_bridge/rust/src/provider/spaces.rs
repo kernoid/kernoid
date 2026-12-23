@@ -33,11 +33,13 @@ impl ShellSpaces {
         let path = std::path::Path::new(&given.store);
         let vaults = match Vaults::open_sealed(path, key, "files") {
             Ok(vaults) => vaults,
-            // Sealed under another key: the vaults come again from the relay, with the codes.
-            Err(_) => {
+            // Sealed under another key: the vaults come again from the relay, with the codes. For any other reason the
+            // store stays, with the keys only it has.
+            Err(_) if Vaults::is_sealed_otherwise(path, &key) => {
                 let _ = std::fs::remove_file(path);
                 Vaults::open_sealed(path, key, "files")?
             }
+            Err(failure) => return Err(failure.into()),
         };
         Ok(ShellSpaces { vaults, codes: given.codes.clone(), key })
     }
@@ -170,4 +172,30 @@ pub(crate) async fn entry_item(spaces: &ShellSpaces, vault: &FileNode, stream: &
 /// The directory an item names as a parent inside a vault: its stream, or none for the vault's directory itself.
 pub(crate) fn directory_of(vault: &str, parent: &str) -> Option<String> {
     if parent == vault { None } else { parse(parent).map(|(_, stream)| stream.to_owned()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_store_sealed_under_another_key_is_given_up() {
+        let dir = std::env::temp_dir().join(format!("kernoid-shell-store-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = dir.join("shell.sealed");
+        let given: ShellVaults = serde_json::from_value(json!({
+            "store": store, "codes": dir.join("codes"), "key": "01".repeat(32),
+        }))
+        .unwrap();
+        // Written by a later version: not ours to throw away.
+        std::fs::write(&store, b"KVS2 something of a later version, long enough to be a store").unwrap();
+        assert!(ShellSpaces::open(&given).is_err());
+        assert!(store.exists());
+        // Sealed under another key: nothing opens it any more.
+        let sealed = kernoid_crypt::seal::seal(&kernoid_crypt::seal::Key::from_bytes([2; 32]), b"KVS1", b"database");
+        std::fs::write(&store, [&b"KVS1"[..], &sealed.unwrap()].concat()).unwrap();
+        assert!(ShellSpaces::open(&given).is_ok());
+        assert!(!store.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

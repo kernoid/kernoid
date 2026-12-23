@@ -259,6 +259,7 @@ abstract class RustLibApi extends BaseApi {
     required Kernoid that,
     String? accountId,
     required List<String> ids,
+    String? fromId,
   });
 
   Future<void> crateApiKernoidKernoidDestroyFile({
@@ -414,6 +415,7 @@ abstract class RustLibApi extends BaseApi {
     required Kernoid that,
     String? accountId,
     required List<String> ids,
+    String? fromId,
     required String mailboxId,
   });
 
@@ -574,7 +576,11 @@ abstract class RustLibApi extends BaseApi {
     required String text,
   });
 
-  Future<bool> crateApiKernoidKernoidSendDraft({required Kernoid that, required EmailDraft draft});
+  Future<Sending> crateApiKernoidKernoidSendDraft({
+    required Kernoid that,
+    required EmailDraft draft,
+    required bool plain,
+  });
 
   Future<SendPlan> crateApiKernoidKernoidSendPlan({required Kernoid that, required List<String> to});
 
@@ -626,6 +632,7 @@ abstract class RustLibApi extends BaseApi {
     required String accountId,
     required String root,
     required String state,
+    SyncAnswer? answer,
   });
 
   Future<Task?> crateApiKernoidKernoidTask({required Kernoid that, required String accountId, required String id});
@@ -1662,6 +1669,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required Kernoid that,
     String? accountId,
     required List<String> ids,
+    String? fromId,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1670,18 +1678,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoid(that, serializer);
           sse_encode_opt_String(accountId, serializer);
           sse_encode_list_String(ids, serializer);
+          sse_encode_opt_String(fromId, serializer);
           pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 32, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_kernoid_error),
         constMeta: kCrateApiKernoidKernoidDestroyEmailsConstMeta,
-        argValues: [that, accountId, ids],
+        argValues: [that, accountId, ids, fromId],
         apiImpl: this,
       ),
     );
   }
 
   TaskConstMeta get kCrateApiKernoidKernoidDestroyEmailsConstMeta =>
-      const TaskConstMeta(debugName: "Kernoid_destroy_emails", argNames: ["that", "accountId", "ids"]);
+      const TaskConstMeta(debugName: "Kernoid_destroy_emails", argNames: ["that", "accountId", "ids", "fromId"]);
 
   @override
   Future<void> crateApiKernoidKernoidDestroyFile({
@@ -2509,6 +2518,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required Kernoid that,
     String? accountId,
     required List<String> ids,
+    String? fromId,
     required String mailboxId,
   }) {
     return handler.executeNormal(
@@ -2518,19 +2528,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoid(that, serializer);
           sse_encode_opt_String(accountId, serializer);
           sse_encode_list_String(ids, serializer);
+          sse_encode_opt_String(fromId, serializer);
           sse_encode_String(mailboxId, serializer);
           pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 66, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_unit, decodeErrorData: sse_decode_kernoid_error),
         constMeta: kCrateApiKernoidKernoidMoveEmailsConstMeta,
-        argValues: [that, accountId, ids, mailboxId],
+        argValues: [that, accountId, ids, fromId, mailboxId],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiKernoidKernoidMoveEmailsConstMeta =>
-      const TaskConstMeta(debugName: "Kernoid_move_emails", argNames: ["that", "accountId", "ids", "mailboxId"]);
+  TaskConstMeta get kCrateApiKernoidKernoidMoveEmailsConstMeta => const TaskConstMeta(
+    debugName: "Kernoid_move_emails",
+    argNames: ["that", "accountId", "ids", "fromId", "mailboxId"],
+  );
 
   @override
   Future<void> crateApiKernoidKernoidMoveMailbox({
@@ -3304,25 +3317,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "Kernoid_search_files", argNames: ["that", "accountId", "text"]);
 
   @override
-  Future<bool> crateApiKernoidKernoidSendDraft({required Kernoid that, required EmailDraft draft}) {
+  Future<Sending> crateApiKernoidKernoidSendDraft({
+    required Kernoid that,
+    required EmailDraft draft,
+    required bool plain,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoid(that, serializer);
           sse_encode_box_autoadd_email_draft(draft, serializer);
+          sse_encode_bool(plain, serializer);
           pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 96, port: port_);
         },
-        codec: SseCodec(decodeSuccessData: sse_decode_bool, decodeErrorData: sse_decode_kernoid_error),
+        codec: SseCodec(decodeSuccessData: sse_decode_sending, decodeErrorData: sse_decode_kernoid_error),
         constMeta: kCrateApiKernoidKernoidSendDraftConstMeta,
-        argValues: [that, draft],
+        argValues: [that, draft, plain],
         apiImpl: this,
       ),
     );
   }
 
   TaskConstMeta get kCrateApiKernoidKernoidSendDraftConstMeta =>
-      const TaskConstMeta(debugName: "Kernoid_send_draft", argNames: ["that", "draft"]);
+      const TaskConstMeta(debugName: "Kernoid_send_draft", argNames: ["that", "draft", "plain"]);
 
   @override
   Future<SendPlan> crateApiKernoidKernoidSendPlan({required Kernoid that, required List<String> to}) {
@@ -3627,6 +3645,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String accountId,
     required String root,
     required String state,
+    SyncAnswer? answer,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -3636,18 +3655,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(accountId, serializer);
           sse_encode_String(root, serializer);
           sse_encode_String(state, serializer);
+          sse_encode_opt_box_autoadd_sync_answer(answer, serializer);
           pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 110, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_sync_report, decodeErrorData: sse_decode_kernoid_error),
         constMeta: kCrateApiKernoidKernoidSyncFolderConstMeta,
-        argValues: [that, accountId, root, state],
+        argValues: [that, accountId, root, state, answer],
         apiImpl: this,
       ),
     );
   }
 
   TaskConstMeta get kCrateApiKernoidKernoidSyncFolderConstMeta =>
-      const TaskConstMeta(debugName: "Kernoid_sync_folder", argNames: ["that", "accountId", "root", "state"]);
+      const TaskConstMeta(debugName: "Kernoid_sync_folder", argNames: ["that", "accountId", "root", "state", "answer"]);
 
   @override
   Future<Task?> crateApiKernoidKernoidTask({required Kernoid that, required String accountId, required String id}) {
@@ -4806,6 +4826,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SyncAnswer dco_decode_box_autoadd_sync_answer(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_sync_answer(raw);
+  }
+
+  @protected
+  SyncRefusal dco_decode_box_autoadd_sync_refusal(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_sync_refusal(raw);
+  }
+
+  @protected
   Task dco_decode_box_autoadd_task(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_task(raw);
@@ -4942,21 +4974,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Email dco_decode_email(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13) throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 14) throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return Email(
       id: dco_decode_String(arr[0]),
       from: dco_decode_list_address(arr[1]),
-      to: dco_decode_list_address(arr[2]),
-      cc: dco_decode_list_address(arr[3]),
-      subject: dco_decode_String(arr[4]),
-      receivedAt: dco_decode_String(arr[5]),
-      text: dco_decode_String(arr[6]),
-      html: dco_decode_opt_String(arr[7]),
-      attachments: dco_decode_list_attachment(arr[8]),
-      encrypted: dco_decode_bool(arr[9]),
-      locked: dco_decode_bool(arr[10]),
-      signed: dco_decode_bool(arr[11]),
-      verified: dco_decode_bool(arr[12]),
+      claimedFrom: dco_decode_list_address(arr[2]),
+      to: dco_decode_list_address(arr[3]),
+      cc: dco_decode_list_address(arr[4]),
+      subject: dco_decode_String(arr[5]),
+      receivedAt: dco_decode_String(arr[6]),
+      text: dco_decode_String(arr[7]),
+      html: dco_decode_opt_String(arr[8]),
+      attachments: dco_decode_list_attachment(arr[9]),
+      encrypted: dco_decode_bool(arr[10]),
+      locked: dco_decode_bool(arr[11]),
+      signed: dco_decode_bool(arr[12]),
+      verified: dco_decode_bool(arr[13]),
     );
   }
 
@@ -5520,6 +5553,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SyncAnswer? dco_decode_opt_box_autoadd_sync_answer(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_sync_answer(raw);
+  }
+
+  @protected
+  SyncRefusal? dco_decode_opt_box_autoadd_sync_refusal(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_sync_refusal(raw);
+  }
+
+  @protected
   Task? dco_decode_opt_box_autoadd_task(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_task(raw);
@@ -5631,16 +5676,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Sending dco_decode_sending(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3) throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return Sending(
+      sent: dco_decode_bool(arr[0]),
+      encrypted: dco_decode_bool(arr[1]),
+      reason: dco_decode_opt_String(arr[2]),
+    );
+  }
+
+  @protected
   Shut dco_decode_shut(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return Shut.values[raw as int];
   }
 
   @protected
+  SyncAnswer dco_decode_sync_answer(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SyncAnswer.values[raw as int];
+  }
+
+  @protected
+  SyncRefusal dco_decode_sync_refusal(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SyncRefusal.values[raw as int];
+  }
+
+  @protected
   SyncReport dco_decode_sync_report(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10) throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11) throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return SyncReport(
       downloaded: dco_decode_u_32(arr[0]),
       uploaded: dco_decode_u_32(arr[1]),
@@ -5652,6 +5721,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       failed: dco_decode_list_String(arr[7]),
       skipped: dco_decode_list_String(arr[8]),
       locked: dco_decode_u_32(arr[9]),
+      refused: dco_decode_opt_box_autoadd_sync_refusal(arr[10]),
     );
   }
 
@@ -6056,6 +6126,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SyncAnswer sse_decode_box_autoadd_sync_answer(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_sync_answer(deserializer));
+  }
+
+  @protected
+  SyncRefusal sse_decode_box_autoadd_sync_refusal(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_sync_refusal(deserializer));
+  }
+
+  @protected
   Task sse_decode_box_autoadd_task(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_task(deserializer));
@@ -6217,6 +6299,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
     var var_from = sse_decode_list_address(deserializer);
+    var var_claimedFrom = sse_decode_list_address(deserializer);
     var var_to = sse_decode_list_address(deserializer);
     var var_cc = sse_decode_list_address(deserializer);
     var var_subject = sse_decode_String(deserializer);
@@ -6231,6 +6314,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return Email(
       id: var_id,
       from: var_from,
+      claimedFrom: var_claimedFrom,
       to: var_to,
       cc: var_cc,
       subject: var_subject,
@@ -7115,6 +7199,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SyncAnswer? sse_decode_opt_box_autoadd_sync_answer(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_sync_answer(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  SyncRefusal? sse_decode_opt_box_autoadd_sync_refusal(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_sync_refusal(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   Task? sse_decode_opt_box_autoadd_task(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -7251,10 +7357,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Sending sse_decode_sending(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_sent = sse_decode_bool(deserializer);
+    var var_encrypted = sse_decode_bool(deserializer);
+    var var_reason = sse_decode_opt_String(deserializer);
+    return Sending(sent: var_sent, encrypted: var_encrypted, reason: var_reason);
+  }
+
+  @protected
   Shut sse_decode_shut(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return Shut.values[inner];
+  }
+
+  @protected
+  SyncAnswer sse_decode_sync_answer(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SyncAnswer.values[inner];
+  }
+
+  @protected
+  SyncRefusal sse_decode_sync_refusal(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SyncRefusal.values[inner];
   }
 
   @protected
@@ -7270,6 +7399,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_failed = sse_decode_list_String(deserializer);
     var var_skipped = sse_decode_list_String(deserializer);
     var var_locked = sse_decode_u_32(deserializer);
+    var var_refused = sse_decode_opt_box_autoadd_sync_refusal(deserializer);
     return SyncReport(
       downloaded: var_downloaded,
       uploaded: var_uploaded,
@@ -7281,6 +7411,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       failed: var_failed,
       skipped: var_skipped,
       locked: var_locked,
+      refused: var_refused,
     );
   }
 
@@ -7729,6 +7860,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_sync_answer(SyncAnswer self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_sync_answer(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_sync_refusal(SyncRefusal self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_sync_refusal(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_task(Task self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_task(self, serializer);
@@ -7841,6 +7984,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
     sse_encode_list_address(self.from, serializer);
+    sse_encode_list_address(self.claimedFrom, serializer);
     sse_encode_list_address(self.to, serializer);
     sse_encode_list_address(self.cc, serializer);
     sse_encode_String(self.subject, serializer);
@@ -8469,6 +8613,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_sync_answer(SyncAnswer? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_sync_answer(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_sync_refusal(SyncRefusal? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_sync_refusal(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_task(Task? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -8579,7 +8743,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_sending(Sending self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.sent, serializer);
+    sse_encode_bool(self.encrypted, serializer);
+    sse_encode_opt_String(self.reason, serializer);
+  }
+
+  @protected
   void sse_encode_shut(Shut self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_sync_answer(SyncAnswer self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_sync_refusal(SyncRefusal self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
   }
@@ -8597,6 +8781,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.failed, serializer);
     sse_encode_list_String(self.skipped, serializer);
     sse_encode_u_32(self.locked, serializer);
+    sse_encode_opt_box_autoadd_sync_refusal(self.refused, serializer);
   }
 
   @protected
@@ -8943,9 +9128,10 @@ class KernoidImpl extends RustOpaque implements Kernoid {
   Future<void> deleteTasks({required String accountId, required List<String> ids}) =>
       RustLib.instance.api.crateApiKernoidKernoidDeleteTasks(that: this, accountId: accountId, ids: ids);
 
-  /// Removes several emails for good – the app moves them to the Trash first, and removes them only from there.
-  Future<void> destroyEmails({String? accountId, required List<String> ids}) =>
-      RustLib.instance.api.crateApiKernoidKernoidDestroyEmails(that: this, accountId: accountId, ids: ids);
+  /// Removes several emails for good – the app moves them to the Trash first, and removes them only from there. One
+  /// that is in another mailbox than `from_id` too only leaves this one; without it, they go from everywhere.
+  Future<void> destroyEmails({String? accountId, required List<String> ids, String? fromId}) => RustLib.instance.api
+      .crateApiKernoidKernoidDestroyEmails(that: this, accountId: accountId, ids: ids, fromId: fromId);
 
   /// Removes a node and all it holds, for good.
   Future<void> destroyFile({required String accountId, required String id}) =>
@@ -9117,11 +9303,16 @@ class KernoidImpl extends RustOpaque implements Kernoid {
   Future<void> markNotices({required List<String> ids, required bool read}) =>
       RustLib.instance.api.crateApiKernoidKernoidMarkNotices(that: this, ids: ids, read: read);
 
-  /// Moves several emails into one mailbox of their account.
-  Future<void> moveEmails({String? accountId, required List<String> ids, required String mailboxId}) => RustLib
-      .instance
-      .api
-      .crateApiKernoidKernoidMoveEmails(that: this, accountId: accountId, ids: ids, mailboxId: mailboxId);
+  /// Moves several emails into another mailbox of their account, out of the one they are shown in – `from_id`: others
+  /// they are in keep them – or, without it (found by a search), out of every other.
+  Future<void> moveEmails({String? accountId, required List<String> ids, String? fromId, required String mailboxId}) =>
+      RustLib.instance.api.crateApiKernoidKernoidMoveEmails(
+        that: this,
+        accountId: accountId,
+        ids: ids,
+        fromId: fromId,
+        mailboxId: mailboxId,
+      );
 
   /// Moves a folder into `parent_id`, or to the top.
   Future<void> moveMailbox({String? accountId, required String id, String? parentId}) => RustLib.instance.api
@@ -9317,10 +9508,11 @@ class KernoidImpl extends RustOpaque implements Kernoid {
       RustLib.instance.api.crateApiKernoidKernoidSearchFiles(that: this, accountId: accountId, text: text);
 
   /// Sends a message – end-to-end encrypted and signed whenever it can be (KPR 0006, 5.3): then the files go inside
-  /// the encrypted message and nothing of them reaches the server as it is; else they are uploaded and attached.
-  /// Returns whether it went encrypted.
-  Future<bool> sendDraft({required EmailDraft draft}) =>
-      RustLib.instance.api.crateApiKernoidKernoidSendDraft(that: this, draft: draft);
+  /// the encrypted message and nothing of them reaches the server as it is; else they are uploaded and attached. What
+  /// cannot go encrypted goes only if the user knows (`plain`: the view said so beforehand); else nothing is sent, and
+  /// the answer says why.
+  Future<Sending> sendDraft({required EmailDraft draft, required bool plain}) =>
+      RustLib.instance.api.crateApiKernoidKernoidSendDraft(that: this, draft: draft, plain: plain);
 
   /// How a message to `to` (every recipient, Cc and Bcc as well) would go out: end-to-end encrypted when the key is
   /// unlocked and every recipient has a key, else as before – with the reason.
@@ -9392,9 +9584,20 @@ class KernoidImpl extends RustOpaque implements Kernoid {
   /// One round of keeping a folder of the device in step with a store (`kernoid_client::sync`): what changed on both sides is
   /// carried over, conflicts keep both versions. `state` is the round's database, outside the folder and one per
   /// folder. Vaults are kept in step while the account's key is unlocked, else left as they are; vaults on spaces
-  /// once this device has them (or comes in with the key) and their store is open.
-  Future<SyncReport> syncFolder({required String accountId, required String root, required String state}) =>
-      RustLib.instance.api.crateApiKernoidKernoidSyncFolder(that: this, accountId: accountId, root: root, state: state);
+  /// once this device has them (or comes in with the key) and their store is open. A folder that is gone, another
+  /// one or empty is refused ([`SyncReport::refused`]) until `answer` says what that means.
+  Future<SyncReport> syncFolder({
+    required String accountId,
+    required String root,
+    required String state,
+    SyncAnswer? answer,
+  }) => RustLib.instance.api.crateApiKernoidKernoidSyncFolder(
+    that: this,
+    accountId: accountId,
+    root: root,
+    state: state,
+    answer: answer,
+  );
 
   /// One task, or one instance of a task that repeats; none if it is gone.
   Future<Task?> task({required String accountId, required String id}) =>

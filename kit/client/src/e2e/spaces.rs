@@ -110,6 +110,14 @@ impl Vaults {
         Ok(Self { streams: Arc::new(Mutex::new(streams)), sealed: Some(Arc::new(Mutex::new(sealed))) })
     }
 
+    /// Whether `path` holds a store of [`Vaults::open_sealed`] that `key` does not open: sealed under another key, or
+    /// damaged. A file that cannot be read now, or one this version does not know, is neither.
+    pub fn is_sealed_otherwise(path: &Path, key: &[u8; 32]) -> bool {
+        std::fs::read(path).is_ok_and(|sealed| {
+            sealed.starts_with(b"KVS1") && kernoid_spaces::vault::sealed::open(key, &sealed).is_err()
+        })
+    }
+
     /// The vaults kept in `path` as a SQLite database whose secrets are sealed under `key` ([`Store::open_sealed`]): for
     /// vaults too large to be kept in memory as [`Vaults::open_sealed`] keeps them; which vaults there are, and when
     /// they changed, is readable in the file.

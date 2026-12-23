@@ -70,13 +70,25 @@ let mut folder = kernoid_client::sync::Folder::open("/home/alice/kernoid", &stor
 let report = folder.sync(&client).await?;                                   // again after every push of `FileNode`
 let report = folder.sync_with(&client, Some(&mut e2e)).await?;               // vaults too, with the account's key
 let report = folder.sync_all(&client, Some(&mut e2e), Some(&vaults)).await?; // and vaults on spaces
+if let Err(Error::Refused(why)) = folder.sync(&client).await {               // ask, then for the next round:
+    folder.confirm(Confirm::FetchAgain);                                     // or Confirm::Deleted
+}
 ```
 
 - **Changes** from the store's journal (`FileNode/changes`); the whole store when there is no state yet or it is too
   old. The folder is scanned; size and modification time tell a change.
 - **Conflicts:** a file changed on both sides keeps the server's version under its name and the local one as a copy
   beside it (`notes (conflict 2026-10-30 1412).txt`), which goes up in the next round – never merged, never lost.
+  Contents are compared first: files that are the same on both sides, as after an interrupted round, make no copy. What
+  is saved here while a round runs is looked at again right before anything takes its place.
 - **Deletions** carry over – on the server into the store's trash –, but never take a change of the other side along.
+  Where the account sees no trash, as in a folder shared with it, the server's file stays and the report says so
+  (`Report::failed`); nothing is destroyed.
+- **Links** in the folder are left out, and nothing is written through one.
+- **The folder itself** is known by its id on the file system and by a mark in it (`.kernoid-folder`). Gone, another one
+  or empty – a disk that is not mounted looks like that –, the round is refused (`Error::Refused`) and nothing is
+  deleted; `Folder::confirm` says what it means: it was emptied, or it is to be filled again. In a copy or a backup
+  known by its mark, what is missing is fetched again. A folder that cannot be read whole ends the round.
 - **Moves** stay moves: a node moved on the server is moved here, a file moved here (its inode at another path, size
   and time unchanged) is moved on the server – it keeps its versions and shares and is not sent again. Not into or out
   of a vault, and not on Windows yet.
@@ -85,9 +97,10 @@ let report = folder.sync_all(&client, Some(&mut e2e), Some(&vaults)).await?; // 
 - **Vaults** with the account's key: names and contents decrypted here, encrypted before they go. While a vault's key
   is not at hand, the vault is left as it is on both sides.
 - **Names** a file system cannot hold are left out (`Report::skipped`): on Windows its reserved names and characters,
-  and where case does not tell names apart (Windows, macOS) a second name differing only in case.
+  and where the file system takes two names for one – upper and lower case, composed and decomposed letters, found out
+  in the folder itself – the second of them.
 - **State** in SQLite (built in), outside the folder.
 
-OPEN: content hashes; vault contents in pieces (a file there is encrypted in memory); file ids on Windows.
+OPEN: vault contents in pieces (a file there is encrypted in memory); file ids on Windows.
 
 MIT – see [LICENSE](LICENSE).

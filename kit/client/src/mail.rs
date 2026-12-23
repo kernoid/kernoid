@@ -358,6 +358,8 @@ struct List<T> {
     list: Vec<T>,
 }
 
+/// Emails changed in one request.
+const AT_ONCE: usize = 200;
 const ROLES: [&str; 6] = ["inbox", "drafts", "sent", "archive", "junk", "trash"];
 
 /// The mailboxes of an account: by role (Inbox first), then by sort order and name.
@@ -602,7 +604,8 @@ pub async fn destroy_mailbox(client: &Client, account: &str, id: &str, with_emai
     Ok(())
 }
 
-/// Removes every email of a mailbox for good – emptying the Trash or Junk – and returns how many.
+/// Empties a mailbox – the Trash or Junk –: its emails go for good, but one that is in another mailbox too only leaves
+/// this one. Returns how many.
 pub async fn empty_mailbox(client: &Client, account: &str, id: &str) -> Result<u64> {
     let mut removed = 0;
     loop {
@@ -613,7 +616,7 @@ pub async fn empty_mailbox(client: &Client, account: &str, id: &str) -> Result<u
         if ids.is_empty() {
             return Ok(removed);
         }
-        destroy_all(client, account, &ids).await?;
+        remove_from(client, account, &ids, id).await?;
         removed += ids.len() as u64;
     }
 }
@@ -627,7 +630,67 @@ pub async fn set_keywords(client: &Client, account: &str, ids: &[String], keywor
     Ok(())
 }
 
-/// Moves several emails into one mailbox.
+/// The mailboxes emails are in, by email.
+async fn mailboxes_of(client: &Client, account: &str, ids: &[String]) -> Result<BTreeMap<String, Vec<String>>> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct In {
+        id: String,
+        mailbox_ids: BTreeMap<String, bool>,
+    }
+    let arguments = json!({ "accountId": account, "ids": ids, "properties": ["mailboxIds"] });
+    let found: Vec<In> = parse(client.call(&[MAIL], "Email/get", arguments).await?)?;
+    Ok(found.into_iter().map(|email| (email.id, email.mailbox_ids.into_keys().collect())).collect())
+}
+
+/// Moves emails from the mailbox they are shown in to another; further mailboxes they are in keep them. One that is not
+/// in `from` – found by a search – moves out of every other, as all do without `from`.
+pub async fn move_from(client: &Client, account: &str, ids: &[String], from: Option<&str>, to: &str) -> Result<()> {
+    let Some(from) = from else { return move_all(client, account, ids, to).await };
+    if from == to {
+        return Ok(());
+    }
+    for ids in ids.chunks(AT_ONCE) {
+        let mailboxes = mailboxes_of(client, account, ids).await?;
+        let patch = |id: &String| {
+            if mailboxes.get(id).is_some_and(|mailboxes| mailboxes.iter().any(|mailbox| mailbox == from)) {
+                json!({ format!("mailboxIds/{from}"): null, format!("mailboxIds/{to}"): true })
+            } else {
+                json!({ "mailboxIds": { to: true } })
+            }
+        };
+        let update: Map<String, Value> = ids.iter().map(|id| (id.clone(), patch(id))).collect();
+        client.set(&[MAIL], "Email", account, json!({ "update": update }), json!({})).await?;
+    }
+    Ok(())
+}
+
+/// Deletes emails of a mailbox for good. One that is in another mailbox too only leaves this one, and one that is not
+/// in it (any more) stays as it is.
+pub async fn remove_from(client: &Client, account: &str, ids: &[String], mailbox: &str) -> Result<()> {
+    for ids in ids.chunks(AT_ONCE) {
+        let (mut leave, mut last) = (Map::new(), Vec::new());
+        for (id, mailboxes) in mailboxes_of(client, account, ids).await? {
+            if !mailboxes.iter().any(|other| other == mailbox) {
+                continue;
+            }
+            if mailboxes.len() > 1 {
+                leave.insert(id, json!({ format!("mailboxIds/{mailbox}"): null }));
+            } else {
+                last.push(id);
+            }
+        }
+        if !leave.is_empty() {
+            client.set(&[MAIL], "Email", account, json!({ "update": leave }), json!({})).await?;
+        }
+        if !last.is_empty() {
+            destroy_all(client, account, &last).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Moves several emails into one mailbox, out of every other they are in ([`move_from`] leaves those).
 pub async fn move_all(client: &Client, account: &str, ids: &[String], mailbox: &str) -> Result<()> {
     let update: Map<String, Value> =
         ids.iter().map(|id| (id.clone(), json!({ "mailboxIds": { mailbox: true } }))).collect();
@@ -635,7 +698,7 @@ pub async fn move_all(client: &Client, account: &str, ids: &[String], mailbox: &
     Ok(())
 }
 
-/// Removes several emails for good.
+/// Removes several emails for good, from every mailbox they are in ([`remove_from`] leaves the others).
 pub async fn destroy_all(client: &Client, account: &str, ids: &[String]) -> Result<()> {
     client.set(&[MAIL], "Email", account, json!({ "destroy": ids }), json!({})).await?;
     Ok(())
@@ -649,7 +712,7 @@ pub async fn set_keyword(client: &Client, account: &str, id: &str, keyword: &str
     Ok(())
 }
 
-/// Moves an email into one mailbox (out of all others).
+/// Moves an email into one mailbox (out of all others; [`move_from`] leaves those).
 pub async fn move_to(client: &Client, account: &str, id: &str, mailbox: &str) -> Result<()> {
     client
         .set(&[MAIL], "Email", account, json!({ "update": { id: { "mailboxIds": { mailbox: true } } } }), json!({}))
@@ -657,7 +720,7 @@ pub async fn move_to(client: &Client, account: &str, id: &str, mailbox: &str) ->
     Ok(())
 }
 
-/// Removes an email for good.
+/// Removes an email for good, from every mailbox it is in.
 pub async fn destroy(client: &Client, account: &str, id: &str) -> Result<()> {
     client.set(&[MAIL], "Email", account, json!({ "destroy": [id] }), json!({})).await?;
     Ok(())

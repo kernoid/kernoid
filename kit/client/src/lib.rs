@@ -196,13 +196,19 @@ impl Responses {
 }
 
 /// The scheme and authority of an absolute URL (`https://host:port`), and the rest (path and query, at least `/`).
+/// `None` for one with a user in it, or with characters readers of URLs disagree about: what is taken for the host here
+/// must be what is connected to.
 pub fn split_origin(url: &str) -> Option<(&str, &str)> {
     let (scheme, after) = url.split_once("://")?;
     if scheme.is_empty() || !scheme.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b)) {
         return None;
     }
     let end = after.find(['/', '?', '#']).unwrap_or(after.len());
-    if end == 0 {
+    let authority = &after[..end];
+    if authority.is_empty()
+        || authority.contains(['@', '\\'])
+        || authority.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
         return None;
     }
     let origin = &url[..scheme.len() + 3 + end];
@@ -213,7 +219,6 @@ pub fn split_origin(url: &str) -> Option<(&str, &str)> {
 /// The host of an origin, without port and brackets.
 fn host(origin: &str) -> &str {
     let authority = origin.split_once("://").map_or(origin, |(_, rest)| rest);
-    let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
     if let Some(rest) = authority.strip_prefix('[') {
         return rest.split_once(']').map_or(rest, |(host, _)| host);
     }
@@ -222,10 +227,14 @@ fn host(origin: &str) -> &str {
 
 /// Whether plain HTTP to this origin stays on this machine: loopback addresses, `localhost` and `*.localhost`.
 pub fn is_local(origin: &str) -> bool {
-    let host = host(origin).to_ascii_lowercase();
-    host == "localhost"
-        || host.ends_with(".localhost")
-        || host.parse::<std::net::IpAddr>().is_ok_and(|address| address.is_loopback())
+    // Read as the HTTP client does.
+    let Some(url) = split_origin(origin).and_then(|(origin, _)| url::Url::parse(origin).ok()) else { return false };
+    match url.host() {
+        Some(url::Host::Domain(host)) => host == "localhost" || host.ends_with(".localhost"),
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
 }
 
 /// Percent-encodes everything but RFC 3986's unreserved characters, for the variables of URL templates.
@@ -816,6 +825,18 @@ mod tests {
         assert!(is_local("http://[::1]:1"));
         assert!(!is_local("http://example.org"));
         assert!(!is_local("http://localhost.example.org"));
+    }
+
+    #[test]
+    fn a_host_is_what_is_connected_to() {
+        // Readers of URLs take a backslash for a slash, and what is before an `@` for a user.
+        for url in
+            ["http://evil.example\\@localhost/", "http://localhost@evil.example/", "http://evil.example\t.localhost/"]
+        {
+            assert_eq!(split_origin(url), None, "{url}");
+            assert!(!is_local(url) && session_url(Some(url), "a@x.example").is_err(), "{url}");
+        }
+        assert!(session_url(Some("alice:secret@login.example"), "a").is_err());
     }
 
     #[test]

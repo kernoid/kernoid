@@ -68,7 +68,7 @@ fn compose(first: char, second: char) -> Option<char> {
 }
 
 /// `text` in Normalization Form C.
-pub(crate) fn nfc(text: &str) -> String {
+pub fn nfc(text: &str) -> String {
     if text.is_ascii() {
         return text.to_owned();
     }

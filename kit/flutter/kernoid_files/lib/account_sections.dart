@@ -33,19 +33,36 @@ class SyncSection extends StatelessWidget {
     if (status.running) return l.filesText.syncRunning;
     final lines = <String>[
       if (status.error != null) l.filesText.syncFailed(status.error!),
+      if (status.refused case final why?)
+        switch (why) {
+          SyncRefusal.missing => l.filesText.syncMissing,
+          SyncRefusal.other => l.filesText.syncOther,
+          SyncRefusal.empty => l.filesText.syncEmpty,
+        },
       if (status.last case final last?)
         l.filesText.syncDone(
           KTime.fromDateTime(last).format(context),
           status.report?.downloaded ?? 0,
           status.report?.uploaded ?? 0,
         )
-      else if (status.error == null)
+      else if (status.error == null && status.refused == null)
         l.filesText.syncNever,
       if (status.report case final r? when r.conflicts.isNotEmpty || r.failed.isNotEmpty)
         l.filesText.syncIssues(r.conflicts.length, r.failed.length),
       if (status.report case final r? when r.locked > 0) l.filesText.syncLocked(r.locked),
     ];
     return lines.join('\n');
+  }
+
+  Future<void> _deleted(BuildContext context, FileStore store) async {
+    final l = AppLocalizations.of(context);
+    final sure = await confirmAction(
+      context,
+      text: l.filesText.syncDeletedSure(store.name),
+      confirm: l.filesText.syncDeleted,
+      danger: true,
+    );
+    if (sure) await sync.answer(store.accountId, SyncAnswer.deleted);
   }
 
   @override
@@ -85,6 +102,27 @@ class SyncSection extends StatelessWidget {
                               key: ValueKey('sync-status-${store.accountId}'),
                               style: TextStyle(color: k.muted, fontSize: 13),
                             ),
+                            if (sync.statusOf(store.accountId) case SyncStatus(running: false, refused: _?))
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    KButton(
+                                      key: ValueKey('sync-again-${store.accountId}'),
+                                      label: l.filesText.syncFetchAgain,
+                                      onPressed: () => sync.answer(store.accountId, SyncAnswer.fetchAgain),
+                                    ),
+                                    KButton(
+                                      key: ValueKey('sync-deleted-${store.accountId}'),
+                                      label: l.filesText.syncDeleted,
+                                      tone: KTone.quiet,
+                                      onPressed: () => _deleted(context, store),
+                                    ),
+                                  ],
+                                ),
+                              ),
                           ],
                         ],
                       ),

@@ -53,7 +53,7 @@ kernoid-credentials = { version = "0.10.0", path = "../credentials", optional = 
 
 [features]
 # A folder kept in step with a file store (`sync`, KPR 0005): changes, transfers, conflicts, the local state in SQLite.
-sync = ["dep:rusqlite"]
+sync = ["dep:rusqlite", "kernoid-codec/idna"]
 # A folder kept in step among devices without a server (`sync::space`, `sync::device`; KPR 0012, 16 to 22).
 peer = ["sync", "dep:kernoid-blob", "kernoid-crypt/password", "kernoid-crypt/seal", "kernoid-spaces/peer"]
 # A wallet's steps over the network (`kernoid_client::credentials`, KPR 0022, 11): OpenID4VP and OpenID4VCI, for

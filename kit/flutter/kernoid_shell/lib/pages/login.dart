@@ -77,9 +77,10 @@ class _LoginPageState extends State<LoginPage> {
       final account = await signInWithBrowser(_server.text, address.isEmpty ? null : address);
       widget.onSignedIn(account);
     } on PlatformException catch (error) {
+      if (!mounted) return;
       setState(() => _error = error.code == 'CANCELED' ? l.signInCancelled : error.message ?? error.code);
     } catch (error) {
-      setState(() => _error = errorText(error));
+      if (mounted) setState(() => _error = errorText(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -100,10 +101,11 @@ class _LoginPageState extends State<LoginPage> {
       _password.clear();
       widget.onSignedIn(account);
     } on KernoidError catch (error) {
+      if (!mounted) return;
       // The server says only that it did not accept them – the same for a wrong address and a wrong password.
       setState(() => _error = error.unauthorized ? AppLocalizations.of(context).appPasswordWrong : errorText(error));
     } catch (error) {
-      setState(() => _error = errorText(error));
+      if (mounted) setState(() => _error = errorText(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
