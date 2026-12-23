@@ -1299,7 +1299,7 @@ mod tests {
         for name in ["same", "other"] {
             std::fs::write(disk::partial_of(&root.join(name)), "text").unwrap();
         }
-        let before = round.local["same"].clone();
+        let before = round.local["same"];
         assert_eq!(place(&mut round, "same", &root.join("same")).unwrap(), before, "left as it was");
         place(&mut round, "other", &root.join("other")).unwrap();
         assert_eq!(round.copies, ["other"]);

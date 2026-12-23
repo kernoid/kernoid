@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Renewing a login: only a server that says so ends it.
 
+#[allow(dead_code, reason = "the server's helpers serve other tests too")]
 mod support;
 
 use kernoid_client::{
