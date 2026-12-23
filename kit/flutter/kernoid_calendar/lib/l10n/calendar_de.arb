@@ -46,5 +46,10 @@
   "editThisEvent": "Diesen Termin ändern",
   "instanceEditsOne": "Nur dieser Termin der Serie ändert sich; die Eingeladenen bleiben wie in der Serie.",
   "monthView": "Monat",
-  "listView": "Liste"
+  "listView": "Liste",
+  "lockedCalendars": "{names}: Ende-zu-Ende-verschlüsselt. Die Termine erscheinen, sobald dein Schlüssel entsperrt ist.",
+  "notGivenCalendars": "{names}: Ende-zu-Ende-verschlüsselt, und du hast den Schlüssel noch nicht bekommen.",
+  "noInvitations": "Aus einem verschlüsselten Kalender gehen noch keine Einladungen hinaus",
+  "deleteEncryptedConfirm": "Diesen Termin löschen?",
+  "deleteRecurringEncryptedConfirm": "Diesen Termin mit allen Wiederholungen löschen?"
 }

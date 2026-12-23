@@ -166,7 +166,7 @@
       {#each webhooks.value ?? [] as entry (entry.id)}
         <tr>
           <td class="name">
-            <button type="button" class="quiet" onclick={() => go(page, entry.id)}>{entry.name}</button>
+            <button type="button" class="quiet file" onclick={() => go(page, entry.id)}>{entry.name}</button>
             <div class="small muted">{entry.url}</div>
           </td>
           <td class="small muted">{eventsText(entry.events)}</td>

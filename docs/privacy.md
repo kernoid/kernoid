@@ -36,7 +36,8 @@ A tenant can leave erasing to its administrators: `PUT /v1/privacy/own-requests`
 erasure and are told to ask an administrator; what they asked for before goes on, and their export they can always ask
 for. `GET /v1/account/privacy` (`myPrivacy`) says whether an account may ask, so that an app need not offer it.
 
-Operators do the same with `kernoid privacy`. The worker carries requests on every five minutes.
+Operators do the same with `kernoid privacy`. The worker begins with a request at once – the person
+is logged out within seconds – and looks every five minutes for grace periods and holds that have ended.
 
 **An erasure cannot be undone** once its grace period is over. Until then, administrators withdraw it with
 `POST /v1/privacy/requests/<id>/withdraw`, and the account is as it was.
@@ -70,7 +71,8 @@ that near their date are listed as `due_soon`, those past it as `overdue`.
 
 A hold keeps an account, or a kind of data in the whole tenant, from being erased until it ends or is lifted
 (`POST /v1/privacy/holds` with `account` or `kind`, a `reason` and perhaps an `end`; `GET /v1/privacy/kinds` lists the
-kinds). `DELETE /v1/privacy/holds/<id>` lifts it. An erasure takes what is not held; the rest stays, out of use, and is
+kinds, with where each lies: `server`, or `end_to_end` for what the server cannot read). `DELETE /v1/privacy/holds/<id>` lifts it. A program built on
+kernoid can hold a single object, too; the list then names it as `object`. An erasure takes what is not held; the rest stays, out of use, and is
 erased when the hold ends. The trash is not
 emptied by its retention meanwhile. A hold does not keep people from deleting single messages or files themselves.
 

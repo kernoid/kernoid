@@ -1,17 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Subject keys (KPR 0020, 2.2): 32 random bytes per subject and number, sealed with the owner's tenant key in
-//! `privacy_subject_keys` – never in events – and the sealed payloads of erasable members in `privacy_payloads`.
-//! Destroying both is the erasure. And the instance's secret for keyed hashes of subjects, sealed with the main key.
+//! Subject keys (KPR 0020, 2.2): 32 random bytes per subject and number, sealed with the owner's tenant key – in a
+//! program without kernoid, which has no tenant keys, with the main key – in `privacy_subject_keys`, never in events; and
+//! the sealed payloads of erasable members in `privacy_payloads`. Destroying both is the erasure. And the instance's
+//! secret for keyed hashes of subjects, sealed with the main key.
 
 use std::{collections::HashMap, sync::Arc};
 
 use kernoid_crypt::{seal, secret};
+use kernoid_db::{
+    Changes, Db, Isolation, Object, Row, Tx, Value,
+    op::{is, one_of},
+    transaction,
+};
 use kernoid_privacy::erasable::SubjectKey;
 use kernoid_store::{MainKeys, TenantKeys};
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::privacy::{PrivacyError, Result};
+use crate::privacy::{
+    PrivacyError, Result,
+    tables::{Reader, payloads, secrets, subject_keys},
+};
+
+/// The number of the key that seals where it is the main key: there is one.
+const MAIN: u32 = 1;
+/// Subject keys sealed again in one go.
+const PAGE: u32 = 500;
 
 /// The context subject keys are sealed in: the label, the instance, the subject, the number.
 fn key_context(instance: Uuid, subject: &str, number: u32) -> Vec<u8> {
@@ -28,162 +42,176 @@ fn secret_context(instance: Uuid) -> Vec<u8> {
     context
 }
 
+/// What seals subject keys.
+#[derive(Debug, Clone)]
+enum Wrapping {
+    /// The key of the tenant that owns them (kernoid).
+    Tenants(Arc<TenantKeys>),
+    /// The main key.
+    Main,
+}
+
 /// The keys of subjects of one installation.
 #[derive(Debug, Clone)]
 pub struct SubjectKeys {
-    pool: PgPool,
-    tenants: Arc<TenantKeys>,
+    db: Db,
+    wrapping: Wrapping,
     main: MainKeys,
 }
 
 impl SubjectKeys {
+    /// In kernoid's database: sealed with the keys of the tenants.
     pub fn new(pool: PgPool, main: MainKeys) -> Self {
         let tenants = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
-        Self { pool, tenants, main }
+        Self { db: pool.into(), wrapping: Wrapping::Tenants(tenants), main }
     }
 
-    pub fn pool(&self) -> &PgPool {
-        &self.pool
+    /// In a program without kernoid: sealed with the main key.
+    pub fn alone(db: impl Into<Db>, main: MainKeys) -> Self {
+        Self { db: db.into(), wrapping: Wrapping::Main, main }
     }
 
-    /// The subject's newest key and its number, made (sealed with `owner`'s tenant key) if the subject has none – on
-    /// `connection`, so that it commits with what it seals.
+    pub(super) fn db(&self) -> &Db {
+        &self.db
+    }
+
+    pub(super) fn main(&self) -> &MainKeys {
+        &self.main
+    }
+
+    /// The subject's newest key and its number, made – sealed for `owner` – if the subject has none, in `tx`, so that it
+    /// commits with what it seals.
     pub async fn current(
         &self,
-        connection: &mut PgConnection,
+        tx: &mut Tx<'_>,
         instance: Uuid,
         owner: Uuid,
         subject: &str,
     ) -> Result<(u32, SubjectKey)> {
-        if let Some(row) = sqlx::query!(
-            "SELECT number, owner, tenant_key, sealed FROM privacy_subject_keys
-             WHERE instance_id = $1 AND subject = $2 ORDER BY number DESC LIMIT 1",
-            instance,
-            subject,
-        )
-        .fetch_optional(&mut *connection)
-        .await?
-        {
-            let number = row.number as u32;
-            return Ok((
-                number,
-                self.unseal(instance, subject, number, row.owner, row.tenant_key as u32, &row.sealed).await?,
-            ));
-        }
-        let key = SubjectKey::generate();
-        let (tenant_key, sealing) = self.tenants.current(owner).await?;
-        let sealed = seal::seal(&sealing, &key_context(instance, subject, 1), key.as_bytes())?;
-        let inserted = sqlx::query!(
-            "INSERT INTO privacy_subject_keys (instance_id, subject, number, owner, tenant_key, sealed)
-             VALUES ($1, $2, 1, $3, $4, $5) ON CONFLICT DO NOTHING",
-            instance,
-            subject,
-            owner,
-            tenant_key as i32,
-            sealed,
-        )
-        .execute(&mut *connection)
-        .await?;
-        if inserted.rows_affected() == 0 {
+        loop {
+            let newest = subject_keys().all().when(is("instance_id", instance)).when(is("subject", subject));
+            if let Some(row) = tx.first(newest.backwards()).await? {
+                return Ok((row.get("number")?, self.unseal(instance, &row).await?));
+            }
+            let key = SubjectKey::generate();
+            let (tenant_key, sealed) = self.seal(instance, owner, subject, 1, &key).await?;
+            let made = Object::new()
+                .set("instance_id", instance)
+                .set("subject", subject)
+                .set("number", 1)
+                .set("owner", owner)
+                .set("tenant_key", tenant_key)
+                .set("sealed", sealed)
+                .set("created_at", kernoid_db::op::now());
+            if tx.insert(subject_keys(), made).await? {
+                return Ok((1, key));
+            }
             // Another writer was faster: take its key.
-            return Box::pin(self.current(connection, instance, owner, subject)).await;
         }
-        Ok((1, key))
     }
 
-    async fn unseal(
+    async fn seal(
         &self,
         instance: Uuid,
+        owner: Uuid,
         subject: &str,
         number: u32,
-        owner: Uuid,
-        tenant_key: u32,
-        sealed: &[u8],
-    ) -> Result<SubjectKey> {
-        let wrapping = self.tenants.get(owner, tenant_key).await?;
-        let opened = seal::open(&wrapping, &key_context(instance, subject, number), sealed)?;
-        SubjectKey::from_slice(&opened).ok_or(PrivacyError::Corrupt("a subject key of the wrong length"))
+        key: &SubjectKey,
+    ) -> Result<(u32, Vec<u8>)> {
+        let context = key_context(instance, subject, number);
+        Ok(match &self.wrapping {
+            Wrapping::Tenants(tenants) => {
+                let (tenant_key, sealing) = tenants.current(owner).await?;
+                (tenant_key, seal::seal(&sealing, &context, key.as_bytes())?)
+            }
+            Wrapping::Main => (MAIN, self.main.seal_secret(&context, key.as_bytes())?),
+        })
+    }
+
+    async fn unseal(&self, instance: Uuid, row: &Row) -> Result<SubjectKey> {
+        let subject: String = row.get("subject")?;
+        let sealed: Vec<u8> = row.get("sealed")?;
+        let context = key_context(instance, &subject, row.get("number")?);
+        let opened = match &self.wrapping {
+            Wrapping::Tenants(tenants) => {
+                let wrapping = tenants.get(row.get("owner")?, row.get("tenant_key")?).await?;
+                SubjectKey::from_slice(&seal::open(&wrapping, &context, &sealed)?)
+            }
+            Wrapping::Main => SubjectKey::from_slice(&self.main.open_secret(&context, &sealed)?.0),
+        };
+        opened.ok_or(PrivacyError::Corrupt("a subject key of the wrong length"))
     }
 
     /// The keys of `subjects` in `instance` that still exist: (subject, number) → key.
     pub async fn existing(&self, instance: Uuid, subjects: &[String]) -> Result<HashMap<(String, u32), SubjectKey>> {
-        let mut connection = self.pool.acquire().await?;
-        self.existing_on(&mut connection, instance, subjects).await
+        self.existing_in(&mut Reader::Db(&self.db), instance, subjects).await
     }
 
-    /// As [`existing`](Self::existing), on `connection`.
-    pub async fn existing_on(
+    pub(super) async fn existing_in(
         &self,
-        connection: &mut PgConnection,
+        reader: &mut Reader<'_, '_>,
         instance: Uuid,
         subjects: &[String],
     ) -> Result<HashMap<(String, u32), SubjectKey>> {
-        let rows = sqlx::query!(
-            "SELECT subject, number, owner, tenant_key, sealed FROM privacy_subject_keys
-             WHERE instance_id = $1 AND subject = ANY($2)",
-            instance,
-            subjects,
-        )
-        .fetch_all(&mut *connection)
-        .await?;
-        let mut keys = HashMap::with_capacity(rows.len());
-        for row in rows {
-            let number = row.number as u32;
-            let key =
-                self.unseal(instance, &row.subject, number, row.owner, row.tenant_key as u32, &row.sealed).await?;
-            keys.insert((row.subject, number), key);
+        let mut keys = HashMap::new();
+        for some in subjects.chunks(1000) {
+            let theirs = subject_keys().all().when(is("instance_id", instance)).when(one_of("subject", some));
+            for row in reader.find(theirs).await? {
+                keys.insert((row.get("subject")?, row.get("number")?), self.unseal(instance, &row).await?);
+            }
         }
         Ok(keys)
     }
 
     /// Destroys every key and sealed payload of `subject` in `instance`; returns how many keys there were.
-    pub async fn destroy(&self, connection: &mut PgConnection, instance: Uuid, subject: &str) -> Result<u64> {
-        sqlx::query!("DELETE FROM privacy_payloads WHERE instance_id = $1 AND subject = $2", instance, subject)
-            .execute(&mut *connection)
-            .await?;
-        let keys =
-            sqlx::query!("DELETE FROM privacy_subject_keys WHERE instance_id = $1 AND subject = $2", instance, subject)
-                .execute(&mut *connection)
-                .await?;
-        Ok(keys.rows_affected())
+    pub async fn destroy(&self, tx: &mut Tx<'_>, instance: Uuid, subject: &str) -> Result<u64> {
+        let of = |find: kernoid_db::Find| find.when(is("instance_id", instance)).when(is("subject", subject));
+        tx.remove_all(of(payloads().by("by_subject"))).await?;
+        Ok(tx.remove_all(of(subject_keys().all())).await?)
     }
 
     /// The instance's secret for keyed hashes; made on first use.
     pub async fn secret(&self, instance: Uuid) -> Result<Vec<u8>> {
-        let context = secret_context(instance);
-        if let Some(sealed) = sqlx::query_scalar!("SELECT sealed FROM privacy_secrets WHERE instance_id = $1", instance)
-            .fetch_optional(&self.pool)
-            .await?
-        {
-            let (secret, _) = self.main.open_secret(&context, &sealed)?;
-            return Ok(secret.to_vec());
+        if let Some(row) = self.db.get(secrets().at([instance])).await? {
+            return self.open(instance, &row.get::<Vec<u8>>("sealed")?);
         }
-        let secret = kernoid_privacy::erasable::SubjectKey::generate();
-        let sealed = self.main.seal_secret(&context, secret.as_bytes())?;
-        self.adopt_secret(instance, &sealed).await?;
-        Box::pin(self.secret(instance)).await
+        transaction!(self.db, Isolation::Locked, |tx| self.secret_on(tx, instance).await)
+    }
+
+    /// Whether the instance has a secret already.
+    pub(super) async fn has_secret(&self, instance: Uuid) -> Result<bool> {
+        Ok(self.db.get(secrets().at([instance])).await?.is_some())
+    }
+
+    /// As [`secret`](Self::secret), in `tx`.
+    pub(super) async fn secret_on(&self, tx: &mut Tx<'_>, instance: Uuid) -> Result<Vec<u8>> {
+        loop {
+            if let Some(row) = tx.get(secrets().at([instance])).await? {
+                return self.open(instance, &row.get::<Vec<u8>>("sealed")?);
+            }
+            let made = SubjectKey::generate();
+            let sealed = self.main.seal_secret(&secret_context(instance), made.as_bytes())?;
+            tx.insert(secrets(), secret_row(instance, &sealed)).await?;
+        }
+    }
+
+    fn open(&self, instance: Uuid, sealed: &[u8]) -> Result<Vec<u8>> {
+        Ok(self.main.open_secret(&secret_context(instance), sealed)?.0.to_vec())
     }
 
     /// The secret sealed as it is stored, to keep a copy beside the list of erased subjects.
     pub async fn sealed_secret(&self, instance: Uuid) -> Result<Vec<u8>> {
         self.secret(instance).await?;
-        Ok(sqlx::query_scalar!("SELECT sealed FROM privacy_secrets WHERE instance_id = $1", instance)
-            .fetch_one(&self.pool)
-            .await?)
+        let row = self.db.get(secrets().at([instance])).await?;
+        Ok(row.ok_or(PrivacyError::Corrupt("the secret of an instance is gone"))?.get("sealed")?)
     }
 
     /// Takes a sealed secret (from the copy beside the list of erased subjects) if the instance has none – after a
-    /// restore from a backup older than the secret. Refuses one the main keys do not open.
-    pub async fn adopt_secret(&self, instance: Uuid, sealed: &[u8]) -> Result<()> {
-        self.main.open_secret(&secret_context(instance), sealed)?;
-        sqlx::query!(
-            "INSERT INTO privacy_secrets (instance_id, sealed) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-            instance,
-            sealed,
-        )
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+    /// restore from a backup older than the secret. Refuses one the main keys do not open. Returns it opened.
+    pub async fn adopt_secret(&self, instance: Uuid, sealed: &[u8]) -> Result<Vec<u8>> {
+        let opened = self.open(instance, sealed)?;
+        self.db.insert(secrets(), secret_row(instance, sealed)).await?;
+        Ok(opened)
     }
 
     /// The keyed hash of `subject` in `instance` (HMAC-SHA256 with the instance's secret): it names an erased subject
@@ -192,6 +220,48 @@ impl SubjectKeys {
         let secret = self.secret(instance).await?;
         Ok(secret::keyed(&secret, subject.as_bytes()).to_vec())
     }
+
+    /// Seals what an earlier main key sealed with the current one; returns how many. Subject keys under a tenant's key stay
+    /// as they are: that key is sealed again.
+    pub(super) async fn rewrap(&self) -> Result<u64> {
+        let mut again = if matches!(self.wrapping, Wrapping::Main) { self.rewrap_keys().await? } else { 0 };
+        for row in self.db.find(secrets().all()).await? {
+            let (instance, sealed): (Uuid, Vec<u8>) = (row.get("instance_id")?, row.get("sealed")?);
+            if let (secret, true) = self.main.open_secret(&secret_context(instance), &sealed)? {
+                let new = self.main.seal_secret(&secret_context(instance), &secret)?;
+                self.db.change(secrets().at([instance]), Changes::new().set("sealed", new)).await?;
+                again += 1;
+            }
+        }
+        Ok(again)
+    }
+
+    async fn rewrap_keys(&self) -> Result<u64> {
+        let mut again = 0;
+        let mut after: Option<Vec<Value>> = None;
+        loop {
+            let mut page = subject_keys().all().limit(PAGE);
+            page.after = after.take();
+            let rows = self.db.find(page).await?;
+            let Some(last) = rows.last() else { return Ok(again) };
+            after = Some(last.key()?);
+            for row in &rows {
+                let (instance, subject): (Uuid, String) = (row.get("instance_id")?, row.get("subject")?);
+                let sealed: Vec<u8> = row.get("sealed")?;
+                let context = key_context(instance, &subject, row.get("number")?);
+                if let (key, true) = self.main.open_secret(&context, &sealed)? {
+                    let new = Changes::new().set("sealed", self.main.seal_secret(&context, &key)?);
+                    // Only as it was read: destroyed meanwhile, it stays so.
+                    let same = subject_keys().at(row.key()?).when(is("sealed", sealed));
+                    again += u64::from(self.db.change(same, new).await?.is_some());
+                }
+            }
+        }
+    }
+}
+
+fn secret_row(instance: Uuid, sealed: &[u8]) -> Object {
+    Object::new().set("instance_id", instance).set("sealed", sealed).set("created_at", kernoid_db::op::now())
 }
 
 #[cfg(test)]

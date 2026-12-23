@@ -2515,9 +2515,13 @@ type PrivacyHold {
 	"""
 	account: String
 	"""
-	… or the kind of data, in the whole tenant.
+	… or the kind of data, in the whole tenant …
 	"""
 	kind: String
+	"""
+	… or one object, by its id. Programs set these; what is of the same kind and account is kept with it.
+	"""
+	object: String
 	reason: String!
 	"""
 	None: until it is lifted.
@@ -2549,7 +2553,7 @@ type PrivacyKind {
 	purpose: String!
 	basis: String!
 	"""
-	`server`, `device` or `encrypted` – end to end, unreadable for the server.
+	`server`, `device` or `end_to_end` – on the server, but encrypted end to end and unreadable for it.
 	"""
 	location: String!
 	"""

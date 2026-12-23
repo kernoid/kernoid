@@ -151,4 +151,23 @@ class CalendarLocalizationsEn extends CalendarLocalizations {
 
   @override
   String get listView => 'List';
+
+  @override
+  String lockedCalendars(String names) {
+    return '$names: end-to-end encrypted. Its events show once your key is unlocked.';
+  }
+
+  @override
+  String notGivenCalendars(String names) {
+    return '$names: end-to-end encrypted, and you were not given the key yet.';
+  }
+
+  @override
+  String get noInvitations => 'No invitations from an encrypted calendar yet';
+
+  @override
+  String get deleteEncryptedConfirm => 'Delete this event?';
+
+  @override
+  String get deleteRecurringEncryptedConfirm => 'Delete this event with all its repetitions?';
 }

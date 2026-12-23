@@ -12,9 +12,11 @@
   import { sure } from "../ui/sure.svelte.js";
   import { toast } from "../ui/toasts.svelte.js";
   import ListDialog from "./ListDialog.svelte";
-  import ShareList from "./ShareList.svelte";
+  import ShareCollection from "../e2e/ShareCollection.svelte";
+  import { TASKS } from "../jmap.js";
   import TaskDialog from "./TaskDialog.svelte";
   import {
+    LEVELS,
     EMPTY,
     type Entry,
     type List,
@@ -40,6 +42,8 @@
     taskLists,
     tree,
     withheld,
+    level,
+    updateList,
   } from "./model.js";
   import { isLocked } from "./sealed.js";
 
@@ -302,7 +306,7 @@
       <span class="grow"></span>
       {#if current}
         {@const list = current}
-        {#if list.myRights.mayShare && !encrypted(list)}
+        {#if list.myRights.mayShare}
           <button type="button" class="icon quiet" aria-label={t("Share")} data-tip={t("Share")} onclick={() => (sharing = list)}><Icon icon={Share2} size={18} /></button>
         {/if}
         <button type="button" class="icon quiet" aria-label={t("Edit task list")} data-tip={t("Edit task list")} onclick={() => (editing = { list })}><Icon icon={Pencil} size={18} /></button>
@@ -378,8 +382,13 @@
   />
 {/if}
 {#if sharing}
-  <ShareList
-    list={sharing}
+  {@const list = sharing}
+  <ShareCollection
+    using={TASKS}
+    collection={list}
+    sealed={encrypted(list)}
+    levelOf={(id) => level(list.shareWith?.[id] ?? LEVELS.read)}
+    grant={(people) => updateList(jmap, list, { shareWith: Object.fromEntries(people.map((one) => [one.principal.id, LEVELS[one.level]])) })}
     onclose={(saved) => {
       sharing = undefined;
       if (saved) touch("TaskList");

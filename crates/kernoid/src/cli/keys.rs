@@ -8,6 +8,7 @@ use kernoid_config::{
     error::{self, Context},
 };
 use kernoid_passport::Oidc;
+use kernoid_platform::privacy::Privacy;
 use kernoid_store::{TenantKeys, events::EventStore};
 use uuid::Uuid;
 
@@ -97,6 +98,10 @@ pub(crate) async fn run(config: &Config, command: KeysCommand) -> error::Result<
                 "sealed {} webhooks' secrets again with the current main key",
                 identity.webhooks()?.seal_again().await?
             );
+            let keys = std::sync::Arc::new(TenantKeys::with_main_keys(owner.clone(), main_keys.clone()));
+            let blobs = kernoid_store::BlobStore::open(&config.blob, keys, owner.clone())?;
+            let privacy = Privacy::new(EventStore::new(owner.clone()), main_keys.clone()).with_blobs(blobs);
+            println!("sealed {} secrets of privacy again with the current main key", privacy.rewrap().await?);
             let oidc = Oidc::new(EventStore::new(owner), main_keys, config.http.public_scheme.as_str())
                 .public_port(config.http.public_port);
             println!("sealed {} signing keys again with the current main key", oidc.rewrap_signing_keys().await?);

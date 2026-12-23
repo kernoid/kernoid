@@ -4,6 +4,7 @@
   import { loaded, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
+  import { modal } from "../ui/modal.js";
   import { type FileNode, downloadPath, formatSize, restore, versions } from "./model.js";
 
   let {
@@ -17,9 +18,11 @@
   const list = loaded(() => versions(jmap, account, node));
   let error = $state<unknown>();
   const when = (date: string) => new Date(date).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
+
+  const keyboard = modal(() => onclose(false));
 </script>
 
-<div class="overlay" role="dialog" aria-modal="true" aria-label={t("Versions")}>
+<div {@attach keyboard} class="overlay" role="dialog" aria-modal="true" aria-label={t("Versions")}>
   <div class="dialog">
     <h2>{t("Versions")} „{node.name}“</h2>
     <table class="nodes">

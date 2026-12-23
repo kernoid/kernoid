@@ -5,6 +5,7 @@ import 'package:kernoid_bridge/kernoid_bridge.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_shell/app/events.dart';
 import 'package:kernoid_shell/app/format.dart';
+import 'package:kernoid_shell/widgets/e2e.dart';
 import 'package:kernoid_shell/widgets/states.dart';
 import 'package:kernoid_ui/ui.dart';
 
@@ -12,7 +13,7 @@ import 'l10n/tasks_text.dart';
 import 'model.dart';
 import 'task_form.dart';
 
-enum _ListAction { create, rename, delete }
+enum _ListAction { create, createEncrypted, rename, delete }
 
 enum _TaskAction { edit, subtask, move, delete }
 
@@ -33,11 +34,10 @@ class TasksPage extends StatefulWidget {
 class _TasksPageState extends State<TasksPage> {
   final _quick = TextEditingController();
   final _quickFocus = FocusNode();
-  late final StreamSubscription<AccountEvent> _events;
+  late final ChangeListener _changes;
 
   /// What is overdue and which day it is change without anybody doing something.
   late final Timer _minute;
-  Timer? _reload;
 
   List<TaskList>? _lists;
   String? _selected;
@@ -47,6 +47,9 @@ class _TasksPageState extends State<TasksPage> {
   List<Task>? _tasks;
   Object? _error;
   int _asked = 0;
+
+  /// Encrypted lists can be made here: the server has them, the tenant allows them, and the key is unlocked.
+  bool _encrypts = false;
 
   /// Tasks ticked off or opened again that the server has not confirmed yet, by id.
   final _ticked = <String, bool>{};
@@ -67,20 +70,15 @@ class _TasksPageState extends State<TasksPage> {
   @override
   void initState() {
     super.initState();
-    _events = AccountEvents.of(widget.account).listen((event) {
-      if (!event.concerns(const {'Task', 'TaskList'})) return;
-      _reload?.cancel();
-      _reload = Timer(const Duration(milliseconds: 300), () => _load(silent: true));
-    });
+    _changes = ChangeListener(widget.account, const {'Task', 'TaskList'}, () => _load(silent: true));
     _minute = Timer.periodic(const Duration(minutes: 1), (_) => setState(() {}));
     _load();
   }
 
   @override
   void dispose() {
-    _events.cancel();
+    _changes.dispose();
     _minute.cancel();
-    _reload?.cancel();
     _quick.dispose();
     _quickFocus.dispose();
     super.dispose();
@@ -114,6 +112,7 @@ class _TasksPageState extends State<TasksPage> {
     if (!silent) setState(() => _error = null);
     try {
       final lists = orderedLists(await widget.account.taskLists());
+      final key = await widget.account.keyStatus();
       if (!mounted || ask != _asked) return;
       await _find(lists);
       if (!mounted || ask != _asked) return;
@@ -127,9 +126,10 @@ class _TasksPageState extends State<TasksPage> {
       }
       setState(() {
         _lists = lists;
+        _encrypts = key.unlocked && key.collectionsAllowed;
         _selected = list == null ? null : _key(list);
       });
-      final tasks = list == null || list.encrypted
+      final tasks = list == null || list.shut != null
           ? const <Task>[]
           : await widget.account.tasks(accountId: list.accountId, listId: list.id);
       if (!mounted || ask != _asked) return;
@@ -153,6 +153,10 @@ class _TasksPageState extends State<TasksPage> {
     _load();
   }
 
+  Future<void> _unlock() async {
+    if (await unlockKey(context, widget.account)) await _load();
+  }
+
   /// Does something on the server and loads again; says so if it fails.
   Future<bool> _run(Future<void> Function() work) async {
     final messenger = KToast.of(context);
@@ -170,12 +174,18 @@ class _TasksPageState extends State<TasksPage> {
   // --------------------------------------------------------------------------------------------------------- lists
 
   /// Asks for a list's name until it is saved or given up: what was typed stays after a failure.
-  Future<void> _nameList(String title, String confirm, String initial, Future<void> Function(String) save) async {
+  Future<void> _nameList(
+    String title,
+    String confirm,
+    String initial,
+    Future<void> Function(String) save, {
+    String? note,
+  }) async {
     var name = initial;
     final label = AppLocalizations.of(context).name;
     while (true) {
       if (!mounted) return;
-      final typed = await askText(context, title: title, confirm: confirm, initial: name, label: label);
+      final typed = await askText(context, title: title, confirm: confirm, initial: name, label: label, note: note);
       if (typed == null || !mounted) return;
       if (await _run(() => save(typed))) return;
       name = typed;
@@ -187,8 +197,12 @@ class _TasksPageState extends State<TasksPage> {
     switch (action) {
       case _ListAction.create:
         await _nameList(l.tasksText.newTaskList, l.create, '', (name) async {
-          _made = await widget.account.createTaskList(name: name);
+          _made = await widget.account.createTaskList(name: name, encrypted: false);
         });
+      case _ListAction.createEncrypted:
+        await _nameList(l.tasksText.newEncryptedList, l.create, '', (name) async {
+          _made = await widget.account.createTaskList(name: name, encrypted: true);
+        }, note: l.tasksText.newEncryptedListNote);
       case _ListAction.rename:
         await _nameList(
           l.tasksText.renameTaskList,
@@ -204,16 +218,12 @@ class _TasksPageState extends State<TasksPage> {
   Future<void> _deleteList(AppLocalizations l, TaskList list) async {
     final messenger = KToast.of(context);
     final String question;
-    if (list.encrypted) {
-      question = l.tasksText.deleteEncryptedConfirm(list.name);
-    } else {
-      try {
-        final count = await widget.account.countTasks(accountId: list.accountId, listId: list.id);
-        question = l.tasksText.deleteTaskListConfirm(count, list.name);
-      } catch (error) {
-        messenger.show(l.error(errorText(error)));
-        return;
-      }
+    try {
+      final count = await widget.account.countTasks(accountId: list.accountId, listId: list.id);
+      question = l.tasksText.deleteTaskListConfirm(count, list.name);
+    } catch (error) {
+      messenger.show(l.error(errorText(error)));
+      return;
     }
     if (!mounted || !await confirmAction(context, text: question, confirm: l.delete, danger: true)) return;
     await _run(() => widget.account.deleteTaskList(accountId: list.accountId, listId: list.id, withTasks: true));
@@ -226,7 +236,14 @@ class _TasksPageState extends State<TasksPage> {
       icon: KIcons.plus,
       label: l.tasksText.newTaskList,
     ),
-    if (list != null && !list.encrypted)
+    if (_encrypts)
+      KMenuItem(
+        key: const ValueKey('new-encrypted-list'),
+        value: _ListAction.createEncrypted,
+        icon: KIcons.lock,
+        label: l.tasksText.newEncryptedList,
+      ),
+    if (list != null)
       KMenuItem(
         key: const ValueKey('rename-task-list'),
         value: _ListAction.rename,
@@ -293,7 +310,7 @@ class _TasksPageState extends State<TasksPage> {
     final saved = await _openForm(
       TaskFormPage(
         account: widget.account,
-        lists: [..._lists!.where((list) => list.writable && !list.encrypted)],
+        lists: [..._lists!.where((list) => list.writable)],
         list: list,
         parentUid: _parent?.uid,
         draft: TaskFormPage.fresh(typed.trim()),
@@ -513,7 +530,17 @@ class _TasksPageState extends State<TasksPage> {
     final list = _list;
     if (lists == null) return const Center(child: KSpinner());
     if (list == null) return EmptyView(l.tasksText.noTaskLists, icon: KIcons.listTodo);
-    if (list.encrypted) return EmptyView(l.tasksText.encryptedList, icon: KIcons.lock);
+    switch (list.shut) {
+      case Shut.locked:
+        return EmptyView(
+          l.tasksText.encryptedList,
+          icon: KIcons.lock,
+          action: KButton(key: const ValueKey('unlock-tasks'), onPressed: _unlock, label: l.unlock),
+        );
+      case Shut.notGiven:
+        return EmptyView(l.tasksText.encryptedNotGiven, icon: KIcons.lock);
+      case null:
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -672,7 +699,9 @@ class _TasksPageState extends State<TasksPage> {
               items: () => [
                 KMenuItem(value: _TaskAction.edit, icon: KIcons.pencil, label: l.edit),
                 if (!done) KMenuItem(value: _TaskAction.subtask, icon: KIcons.plus, label: l.tasksText.addSubtask),
-                if (_lists!.any((other) => other.writable && !other.encrypted && _key(other) != _selected))
+                // What is encrypted stays where only its members read it, and nothing moves in unnoticed.
+                if (!list.encrypted &&
+                    _lists!.any((other) => other.writable && !other.encrypted && _key(other) != _selected))
                   KMenuItem(value: _TaskAction.move, icon: KIcons.listTodo, label: l.tasksText.moveTask),
                 KMenuItem(value: _TaskAction.delete, icon: KIcons.trash2, label: l.delete, danger: true),
               ],

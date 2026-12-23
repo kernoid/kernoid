@@ -11,6 +11,9 @@ use uuid::Uuid;
 
 use super::OPERATOR;
 
+/// Blocks read at once.
+const PAGE: u32 = 500;
+
 kernoid_base::commands! {
     pub(crate) enum LimitsCommand {
         /// A tenant's limits and how they stand.
@@ -69,10 +72,22 @@ pub(crate) async fn run(config: &Arc<Config>, command: LimitsCommand) -> error::
             set(&identity, &limits, tenant, &meter, &scope, None).await?;
         }
         LimitsCommand::Blocks { tenant } => {
-            for block in limits.limits.blocks(&LimitScope::Tenant.key(tenant)).await? {
-                let until = block.until.map_or_else(|| "lifted".to_owned(), |until| until.to_string());
-                let account = block.scope.trim_start_matches("account:");
-                println!("{account}\t{}\tsince {}\tuntil {until}\t{}", block.meter, block.set_at, block.reason);
+            let within = LimitScope::Tenant.key(tenant);
+            let mut last: Option<(String, String)> = None;
+            loop {
+                let after = last.as_ref().map(|(meter, scope)| (meter.as_str(), scope.as_str()));
+                let blocks = limits.limits.blocks(&within, after, PAGE).await?;
+                for block in &blocks {
+                    let until = block.until.map_or_else(|| "lifted".to_owned(), |until| until.to_string());
+                    let account = block.scope.trim_start_matches("account:");
+                    println!("{account}\t{}\tsince {}\tuntil {until}\t{}", block.meter, block.set_at, block.reason);
+                }
+                match blocks.last() {
+                    Some(block) if blocks.len() == PAGE as usize => {
+                        last = Some((block.meter.clone(), block.scope.clone()));
+                    }
+                    _ => break,
+                }
             }
         }
         LimitsCommand::Block { account, until } => identity.block_sending(account, until, OPERATOR).await?,

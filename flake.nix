@@ -49,7 +49,7 @@
         built // { default = built.kernoid; }
       );
 
-      overlays.default = final: _prev: { inherit (packagesFor final) kernoid; };
+      overlays.default = final: _prev: { inherit (packagesFor final) kernoid kernoid-relay; };
 
       # services.kernoid; the package defaults to this flake's.
       nixosModules.kernoid =
@@ -57,6 +57,15 @@
         {
           imports = [ ./nix/module.nix ];
           services.kernoid.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.kernoid;
+        };
+      # services.kernoid-relay: the relay by itself.
+      nixosModules.kernoid-relay =
+        { pkgs, lib, ... }:
+        {
+          imports = [ ./nix/relay.nix ];
+          services.kernoid-relay.package =
+            lib.mkDefault
+              self.packages.${pkgs.stdenv.hostPlatform.system}.kernoid-relay;
         };
       nixosModules.default = self.nixosModules.kernoid;
 

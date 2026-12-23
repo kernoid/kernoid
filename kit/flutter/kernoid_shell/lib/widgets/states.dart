@@ -31,24 +31,33 @@ class ErrorView extends StatelessWidget {
   }
 }
 
-/// A quiet line where nothing is to show.
+/// A quiet line where nothing is to show, with what can be done about it.
 class EmptyView extends StatelessWidget {
-  const EmptyView(this.text, {super.key, this.icon});
+  const EmptyView(this.text, {super.key, this.icon, this.action});
 
   final String text;
   final IconData? icon;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
     final color = context.k.muted;
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) Icon(icon, size: 40, color: color),
-          if (icon != null) const SizedBox(height: 8),
-          Text(text, style: TextStyle(color: color)),
-        ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) Icon(icon, size: 40, color: color),
+            if (icon != null) const SizedBox(height: 8),
+            Text(
+              text,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: color),
+            ),
+            if (action != null) ...[const SizedBox(height: 12), action!],
+          ],
+        ),
       ),
     );
   }

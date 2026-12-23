@@ -2,10 +2,12 @@
 
 import 'package:intl/intl.dart';
 
+import 'package:kernoid_shell/app/events.dart';
 import 'package:kernoid_shell/app/format.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
 import 'package:kernoid_ui/ui.dart';
+import 'package:kernoid_shell/widgets/e2e.dart';
 import 'package:kernoid_shell/widgets/states.dart';
 
 import 'event_form.dart';
@@ -13,7 +15,7 @@ import 'l10n/calendar_text.dart';
 
 /// The calendars the account reaches, two weeks at a time as a list of days or a month at a time as a grid; events are
 /// made, changed and deleted – one instance of a recurring event alone or the whole series –, and an invitation is
-/// answered from the event.
+/// answered from the event. Changes made elsewhere show by themselves.
 class CalendarPage extends StatefulWidget {
   const CalendarPage({super.key, required this.account});
 
@@ -50,18 +52,32 @@ class _CalendarPageState extends State<CalendarPage> {
   List<Calendar> _calendars = const [];
   List<Event>? _events;
   Object? _error;
+  int _asked = 0;
+  late final ChangeListener _changes;
 
   @override
   void initState() {
     super.initState();
+    _changes = ChangeListener(widget.account, const {'CalendarEvent', 'Calendar'}, () => _load(silent: true));
     _load();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _events = null;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    _changes.dispose();
+    super.dispose();
+  }
+
+  /// Loads the days shown; only the latest answer counts. With `silent` what is shown stays until the answer comes, and
+  /// when it fails: the next change, or pulling, asks again.
+  Future<void> _load({bool silent = false}) async {
+    final ask = ++_asked;
+    if (!silent) {
+      setState(() {
+        _events = null;
+        _error = null;
+      });
+    }
     final month = _month;
     final from = month == null ? _from : _gridStart(month, _firstWeekday);
     final to = from.add(Duration(days: month == null ? _span : _gridDays));
@@ -71,14 +87,30 @@ class _CalendarPageState extends State<CalendarPage> {
         from: from.toUtc().toIso8601String(),
         to: to.toUtc().toIso8601String(),
       );
-      if (mounted) {
-        setState(() {
-          _calendars = calendars;
-          _events = events;
-        });
-      }
+      if (!mounted || ask != _asked) return;
+      setState(() {
+        _error = null;
+        _calendars = calendars;
+        _events = events;
+      });
     } catch (error) {
-      if (mounted) setState(() => _error = error);
+      if (mounted && ask == _asked && !(silent && _events != null)) setState(() => _error = error);
+    }
+  }
+
+  Future<void> _unlock() async {
+    if (await unlockKey(context, widget.account)) await _load();
+  }
+
+  /// Which encrypted calendars are not among the events, and why.
+  Iterable<Widget> _shut(AppLocalizations l) sync* {
+    String names(Shut why) => _calendars.where((c) => c.shut == why).map((c) => c.name).join(', ');
+    final (locked, notGiven) = (names(Shut.locked), names(Shut.notGiven));
+    if (locked.isNotEmpty) {
+      yield LockedNote(name: 'calendars', text: l.calendarText.lockedCalendars(locked), onUnlock: _unlock);
+    }
+    if (notGiven.isNotEmpty) {
+      yield LockedNote(name: 'calendars-not-given', text: l.calendarText.notGivenCalendars(notGiven));
     }
   }
 
@@ -140,7 +172,13 @@ class _CalendarPageState extends State<CalendarPage> {
           KIconButton(tooltip: l.calendarText.later, onPressed: () => _move(1), icon: KIcons.chevronRight),
         ],
       ),
-      body: _body(l, locale),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error == null) ..._shut(l),
+          Expanded(child: _body(l, locale)),
+        ],
+      ),
       floating: _writable.isEmpty
           ? null
           : KFloatingButton(
@@ -415,7 +453,7 @@ class _DayCell extends StatelessWidget {
       onTap: onTap,
       child: Container(
         decoration: BoxDecoration(
-          color: chosen ? context.k.accentSoft.withValues(alpha: 0.5) : null,
+          color: chosen ? context.k.accentSoft : null,
           border: Border.all(color: context.k.line.withValues(alpha: 0.3), width: 0.5),
         ),
         padding: const EdgeInsets.all(2),
@@ -532,6 +570,11 @@ class _EventPageState extends State<EventPage> {
   bool _busy = false;
   bool _answered = false;
 
+  /// The event is in an encrypted calendar: nobody was invited.
+  bool get _encrypted => widget.calendars.any(
+    (c) => c.encrypted && c.accountId == widget.event.accountId && widget.event.calendarIds.contains(c.id),
+  );
+
   Future<void> _answer(String status) async {
     final e = widget.event;
     setState(() => _busy = true);
@@ -593,7 +636,7 @@ class _EventPageState extends State<EventPage> {
           : await widget.account.eventDraft(accountId: e.accountId, eventId: e.eventId);
       if (!mounted) return;
       final calendars = widget.calendars.isEmpty
-          ? [Calendar(id: draft.calendarId, accountId: draft.accountId, name: '', writable: true)]
+          ? [Calendar(id: draft.calendarId, accountId: draft.accountId, name: '', writable: true, encrypted: false)]
           : widget.calendars;
       final saved = await Navigator.of(context).push<bool>(
         KPageRoute(
@@ -627,7 +670,12 @@ class _EventPageState extends State<EventPage> {
       final sure = await showKDialog<bool>(
         context,
         builder: (context) => KDialog(
-          content: Text(e.recurring ? l.calendarText.deleteRecurringConfirm : l.calendarText.deleteEventConfirm),
+          content: Text(switch ((_encrypted, e.recurring)) {
+            (true, true) => l.calendarText.deleteRecurringEncryptedConfirm,
+            (true, false) => l.calendarText.deleteEncryptedConfirm,
+            (false, true) => l.calendarText.deleteRecurringConfirm,
+            (false, false) => l.calendarText.deleteEventConfirm,
+          }),
           actions: [
             KButton(tone: KTone.quiet, onPressed: () => Navigator.of(context).pop(false), label: l.cancel),
             KButton(

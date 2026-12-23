@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # A release, from a tag `vX.Y.Z` on a commit of main. Nothing is built or checked again: the commit passed main's run
-# of ci.yml, whose image `sha-<commit>` says so. `release` gives that image the version's tags, `chart` pushes the
-# operator's Helm chart, `upgrade` checks the upgrade from the release before to the version's image. Then `approve` waits
+# of ci.yml, whose images `sha-<commit>` say so. `release` gives those images – kernoid, and the relay by itself – the
+# version's tags, `chart` pushes the operator's Helm chart, `upgrade` checks the upgrade from the release before to the version's image. Then `approve` waits
 # for a maintainer, once for all that cannot be taken back – the environment `release`, the only one with reviewers –,
 # and after it `crates` publishes on crates.io, `npm` stages the TypeScript SDK on npm, where a maintainer's 2FA makes it
 # public, and `pub` publishes the Flutter SDK on pub.dev. Their environments `crates-io`, `npm` and `pub-dev` are what the
@@ -45,19 +45,25 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: The image main's run checked, under the version
+      - name: The images main's run checked, under the version
         run: |
-          checked="ghcr.io/kernoid/kernoid:sha-$GITHUB_SHA"
+          images="ghcr.io/kernoid/kernoid ghcr.io/kernoid/kernoid-relay"
+          there() {
+            for image in $images; do
+              docker buildx imagetools inspect "$image:sha-$GITHUB_SHA" >/dev/null 2>&1 || return 1
+            done
+          }
           for _ in $(seq 1 90); do
-            docker buildx imagetools inspect "$checked" >/dev/null 2>&1 && break
-            echo "waiting for main's run to push $checked"
+            there && break
+            echo "waiting for main's run to push the images sha-$GITHUB_SHA"
             sleep 60
           done
-          docker buildx imagetools inspect "$checked" >/dev/null \
-            || { echo "::error::no $checked: push the commit to main and let its run pass first"; exit 1; }
+          there || { echo "::error::no images sha-$GITHUB_SHA: push the commit to main and let its run pass first"; exit 1; }
           version="${GITHUB_REF_NAME#v}"
-          docker buildx imagetools create -t "ghcr.io/kernoid/kernoid:$version" -t "ghcr.io/kernoid/kernoid:${version%.*}" "$checked"
-          docker buildx imagetools inspect "ghcr.io/kernoid/kernoid:$version"
+          for image in $images; do
+            docker buildx imagetools create -t "$image:$version" -t "$image:${version%.*}" "$image:sha-$GITHUB_SHA"
+            docker buildx imagetools inspect "$image:$version"
+          done
 
   # The operator's Helm chart, on a release: its version must be the tag's; pushed next to the image as an OCI chart,
   # oci://ghcr.io/kernoid/charts/kernoid-operator (with the runner's Helm).

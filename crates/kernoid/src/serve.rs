@@ -118,7 +118,7 @@ pub(crate) async fn run(config: Arc<Config>) -> error::Result<()> {
     tokio::spawn({
         let shutdown = process.shutdown.clone();
         async move {
-            shutdown_signal().await;
+            kernoid_config::serve::shutdown_signal().await;
             shutdown.cancel();
         }
     });
@@ -376,24 +376,4 @@ async fn ldap(process: &mut Process, certificates: &Certificates) -> error::Resu
         process.spawn(async move { server.serve(listener, max_connections, stop).await });
     }
     Ok(())
-}
-
-async fn shutdown_signal() {
-    let interrupt = async {
-        tokio::signal::ctrl_c().await.expect("listening for SIGINT");
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("listening for SIGTERM")
-            .recv()
-            .await;
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-    tokio::select! {
-        () = interrupt => {}
-        () = terminate => {}
-    }
-    tracing::info!("shutting down");
 }

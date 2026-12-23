@@ -14,22 +14,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
-use super::{E2e, OPENPGP, decode, list};
+use super::{E2e, OPENPGP, decode, list, random_uuid};
 use crate::{
     Client, Error, FILENODE, Result,
     files::{FileNode, Principal, media_type},
 };
 
 const USING: [&str; 2] = [FILENODE, OPENPGP];
-
-/// A random UUID (version 4), as the web app's `crypto.randomUUID()`.
-pub(crate) fn random_uuid() -> String {
-    let mut bytes: [u8; 16] = kernoid_crypt::secret::random().expect("the system's random numbers");
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
-}
 
 /// A name for a node inside a vault: an id, unique among its siblings.
 fn opaque_name() -> String {

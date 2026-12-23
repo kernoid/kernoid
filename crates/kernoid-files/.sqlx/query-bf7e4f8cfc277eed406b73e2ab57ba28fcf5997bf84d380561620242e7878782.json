@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE held AS (\n                 SELECT h.owner, h.covers_type, h.covers_id,\n                        CASE WHEN h.covers_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN h.covers_id::uuid END AS id\n                 FROM privacy_holds h WHERE h.lifted_at IS NULL AND (h.ends_at IS NULL OR h.ends_at > now())\n             ),\n             kept AS (\n                 (SELECT n.id, n.parent_id, n.account_id FROM held JOIN file_nodes n ON n.id = held.id\n                    JOIN accounts a ON a.id = n.account_id AND a.tenant_id = held.owner\n                  WHERE held.covers_type = 'object'\n                  UNION\n                  SELECT n.id, n.parent_id, n.account_id FROM held JOIN file_nodes n ON n.space_id = held.covers_id\n                    JOIN accounts a ON a.id = n.account_id AND a.tenant_id = held.owner\n                  WHERE held.covers_type = 'object')\n                 UNION\n                 SELECT n.id, n.parent_id, n.account_id FROM kept JOIN file_nodes n ON n.id = kept.parent_id\n             )\n             SELECT n.id, n.account_id FROM file_nodes n\n             JOIN file_nodes trash ON trash.id = n.parent_id AND trash.role = 'trash'\n             JOIN accounts a ON a.id = n.account_id\n             JOIN tenants t ON t.id = a.tenant_id\n             WHERE n.changed < now() - make_interval(days => t.files_trash_retention_days)\n               AND NOT EXISTS (SELECT 1 FROM held\n                               WHERE held.owner = a.tenant_id\n                                 AND ((held.covers_type = 'kind' AND held.covers_id = 'files')\n                                   OR (held.covers_type = 'subject' AND held.covers_id = n.account_id::text)))\n               AND NOT EXISTS (SELECT 1 FROM kept WHERE kept.id = n.id)\n             ORDER BY n.changed LIMIT $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_nodes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_nodes",
+            "name": "account_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "bf7e4f8cfc277eed406b73e2ab57ba28fcf5997bf84d380561620242e7878782"
+}

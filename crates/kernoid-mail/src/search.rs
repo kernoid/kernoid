@@ -65,6 +65,7 @@ impl Mail {
                JOIN accounts a ON a.id = m.account_id
                JOIN tenants t ON t.id = a.tenant_id
                JOIN mail_accounts ma ON ma.account_id = m.account_id
+               JOIN emails e ON e.id = em.email_id
                WHERE ((m.role = 'trash'
                       AND em.added_at < now() - make_interval(days => COALESCE(ma.trash_retention_days, t.trash_retention_days)))
                   OR (m.role = 'junk' AND em.added_at < now() - make_interval(days => t.junk_retention_days)))
@@ -72,7 +73,9 @@ impl Mail {
                                   WHERE h.owner = a.tenant_id AND h.lifted_at IS NULL
                                     AND (h.ends_at IS NULL OR h.ends_at > now())
                                     AND ((h.covers_type = 'kind' AND h.covers_id = 'mail')
-                                      OR (h.covers_type = 'subject' AND h.covers_id = m.account_id::text)))
+                                      OR (h.covers_type = 'subject' AND h.covers_id = m.account_id::text)
+                                      OR (h.covers_type = 'object'
+                                          AND h.covers_id IN (e.id::text, e.thread_id::text, m.id::text))))
                ORDER BY m.account_id, em.mailbox_id
                LIMIT $1"#,
             limit,

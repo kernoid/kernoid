@@ -223,6 +223,19 @@ impl Holder for RelayHolder {
         }]
     }
 
+    /// Spaces the person founded.
+    fn objects<'a>(
+        &'a self,
+        subject: &'a Subject,
+        ids: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<(String, String)>, HolderError>> {
+        Box::pin(async move {
+            let person = self.relay.around.person(subject).await?;
+            let founded = self.founded(person).await?;
+            Ok(founded.into_iter().filter(|space| ids.contains(space)).map(|id| (id, KIND.to_owned())).collect())
+        })
+    }
+
     fn export<'a>(
         &'a self,
         subject: &'a Subject,

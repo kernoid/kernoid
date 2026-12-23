@@ -5,7 +5,8 @@
 // files are uploaded encrypted to the vault's key and names are an id with the real name encrypted beside it
 // (`kernoid:encryptedName`). Everything here needs the account's own key unlocked (`e2e.svelte.ts`).
 
-import { base64, e2e, lookup, OPENPGP, unlockedRing } from "../e2e/e2e.svelte.js";
+import { base64, e2e, OPENPGP, unlockedRing } from "../e2e/e2e.svelte.js";
+import { wrap } from "../e2e/hand.js";
 import { FILENODE, type Jmap, JmapError } from "../jmap.js";
 import { type FileNode, type Principal, principals } from "./model.js";
 
@@ -66,16 +67,16 @@ export async function openNames(jmap: Jmap, accountId: string, nodes: FileNode[]
 
 /** The fingerprint of an unlocked vault's key, or an error saying why there is none. */
 async function needKey(jmap: Jmap, accountId: string, vault: string): Promise<string> {
-  if (!e2e.unlocked) throw new JmapError("locked", "unlock your key first (account page)");
+  if (!e2e.unlocked) throw new JmapError("locked");
   const fingerprint = await vaultKey(jmap, accountId, vault);
-  if (!fingerprint) throw new JmapError("locked", "no member gave you this vault's key yet");
+  if (!fingerprint) throw new JmapError("noKey");
   return fingerprint;
 }
 
 /** The encrypted name of a node in a vault, base64. */
 async function sealName(vaultFingerprint: string, name: string): Promise<string> {
   const ring = await unlockedRing();
-  if (!ring) throw new JmapError("locked", "unlock your key first");
+  if (!ring) throw new JmapError("locked");
   return base64(ring.encrypt(new TextEncoder().encode(name), [vaultFingerprint], undefined, false));
 }
 
@@ -100,7 +101,7 @@ export async function uploadInto(
 ): Promise<void> {
   const fingerprint = await needKey(jmap, accountId, vault);
   const ring = await unlockedRing();
-  if (!ring) throw new JmapError("locked", "unlock your key first");
+  if (!ring) throw new JmapError("locked");
   const sealed = ring.encrypt(new Uint8Array(await file.arrayBuffer()), [fingerprint], e2e.unlocked, false);
   const { blobId } = await jmap.uploadInPieces(accountId, new Blob([sealed.slice().buffer], { type: "application/octet-stream" }), progress);
   const modified = new Date(file.lastModified).toISOString();
@@ -130,7 +131,7 @@ export async function openContent(jmap: Jmap, accountId: string, node: FileNode)
   if (!vault || !node.blobId) throw new JmapError("invalidArguments", "not a file of a vault");
   await needKey(jmap, accountId, vault);
   const ring = await unlockedRing();
-  if (!ring) throw new JmapError("locked", "unlock your key first");
+  if (!ring) throw new JmapError("locked");
   const response = await fetch(jmap.downloadPath(accountId, node.blobId, "encrypted", "application/octet-stream"), { credentials: "same-origin" });
   if (!response.ok) throw new JmapError("downloadFailed", String(response.status));
   return ring.decrypt(new Uint8Array(await response.arrayBuffer()), []).data;
@@ -142,7 +143,7 @@ export async function saveFrom(jmap: Jmap, accountId: string, node: FileNode, pa
   if (!vault) return;
   await needKey(jmap, accountId, vault);
   const ring = await unlockedRing();
-  if (!ring) throw new JmapError("locked", "unlock your key first");
+  if (!ring) throw new JmapError("locked");
   const response = await fetch(path, { credentials: "same-origin" });
   if (!response.ok) throw new JmapError("downloadFailed", String(response.status));
   const plain = ring.decrypt(new Uint8Array(await response.arrayBuffer()), []).data;
@@ -157,24 +158,10 @@ export async function saveFrom(jmap: Jmap, accountId: string, node: FileNode, pa
 export async function giveKeys(jmap: Jmap, accountId: string, vault: string, people: Principal[]): Promise<Principal[]> {
   const fingerprint = await needKey(jmap, accountId, vault);
   const ring = await unlockedRing();
-  if (!ring) throw new JmapError("locked", "unlock your key first");
+  if (!ring) throw new JmapError("locked");
   const state = await jmap.call<{ list: { members: string[] }[] }>(USING, "VaultKey/get", { accountId, ids: [vault] });
   const members = new Set(state.list[0]?.members ?? []);
-  const waiting: Principal[] = [];
-  const secret = new TextEncoder().encode(ring.exportSecret(fingerprint));
-  const update: Record<string, string> = {};
-  const groups = people.filter((person) => person.type === "group");
-  const inGroups = await principals(jmap, [...new Set(groups.flatMap((group) => group["kernoid:members"] ?? []))]);
-  const persons = new Map([...people.filter((person) => person.type !== "group"), ...inGroups].map((person) => [person.id, person]));
-  for (const person of persons.values()) {
-    if (members.has(person.id)) continue;
-    const keys = person.type === "individual" && person.email ? ((await lookup(jmap, [person.email])).get(person.email.toLowerCase()) ?? []) : [];
-    if (keys.length === 0) {
-      waiting.push(person);
-      continue;
-    }
-    update[`members/${person.id}`] = base64(ring.encrypt(secret, keys, undefined, false));
-  }
+  const { update, waiting } = await wrap(jmap, people, members, async () => ({ ring, key: new TextEncoder().encode(ring.exportSecret(fingerprint)) }));
   if (Object.keys(update).length > 0) {
     const result = await jmap.call<{ notUpdated?: Record<string, { type: string; description?: string }> | null }>(USING, "VaultKey/set", {
       accountId,

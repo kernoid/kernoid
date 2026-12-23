@@ -278,6 +278,11 @@ the object storage would refer to content that is missing – avoid it by the or
    shows the configuration.
 5. Start the processes; `GET /readyz` answers `200` once PostgreSQL and object storage are reachable.
 
+**Who was erased since the backup is erased again**, and deleted tenants are deleted again: a sealed list in object storage
+(`tenants/<instance>/privacy/erased-subjects.json`) tells `kernoid migrate` and the worker ([Privacy]({{ '/privacy/' |
+relative_url }})). Keep the current list when an older copy of the bucket is restored. A deleted tenant stays away as long as
+the list names it.
+
 Sessions, codes and tokens in the backup are restored with it – end them if the backup may have fallen into other
 hands: `kernoid signing-key add` and `activate` for each instance (old ID tokens stop verifying once the old key is
 removed), and new client secrets for confidential applications.

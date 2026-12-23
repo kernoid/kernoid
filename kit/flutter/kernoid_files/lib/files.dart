@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import 'file_provider.dart';
 
+import 'package:kernoid_shell/app/events.dart';
 import 'package:kernoid_shell/app/format.dart';
 import 'package:kernoid_shell/app/save.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
@@ -88,9 +89,15 @@ class _FilesPageState extends State<FilesPage> {
     _ => true,
   };
 
+  late final ChangeListener _changes;
+
   @override
   void initState() {
     super.initState();
+    _changes = ChangeListener(widget.account, const {'FileNode'}, () {
+      _load(silent: true);
+      _loadTrash();
+    });
     _load();
     _loadTrash();
     _loadKey();
@@ -135,32 +142,47 @@ class _FilesPageState extends State<FilesPage> {
 
   @override
   void dispose() {
+    _changes.dispose();
     _search.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
+  /// Loads what is shown – a directory, or what was found. With `silent` that stays when it fails: the next change, or
+  /// pulling, asks again.
+  Future<void> _load({bool silent = false}) async {
     final store = _store;
     if (store == null) return;
+    final (query, directory) = (_query, _path.lastOrNull?.id);
+    bool current() => mounted && _store == store && _query == query && _path.lastOrNull?.id == directory;
     // What the app changed, or found changed, reaches Finder and the Files app too.
     unawaited(FileProvider.signal());
-    setState(() {
-      _error = null;
-      if (_query.isEmpty) _found = null;
-    });
+    if (!silent) {
+      setState(() {
+        _error = null;
+        if (query.isEmpty) _found = null;
+      });
+    }
     try {
-      if (_query.isNotEmpty) {
-        final found = await widget.account.searchFiles(accountId: store.accountId, text: _query);
-        if (mounted && _store == store) setState(() => _found = found);
+      if (query.isNotEmpty) {
+        final found = await widget.account.searchFiles(accountId: store.accountId, text: query);
+        if (!current()) return;
+        setState(() {
+          _error = null;
+          _found = found;
+        });
       } else {
-        final nodes = await widget.account.files(accountId: store.accountId, parentId: _path.lastOrNull?.id);
+        final nodes = await widget.account.files(accountId: store.accountId, parentId: directory);
         // The trash at the end, after what the user made.
         final ordered = [...nodes.where((n) => n.role != 'trash'), ...nodes.where((n) => n.role == 'trash')];
-        if (mounted && _store == store) setState(() => _nodes = ordered);
+        if (!current()) return;
+        setState(() {
+          _error = null;
+          _nodes = ordered;
+        });
         unawaited(_loadSpaceNames(ordered));
       }
     } catch (error) {
-      if (mounted) setState(() => _error = error);
+      if (current() && !(silent && (_nodes ?? _found) != null)) setState(() => _error = error);
     }
   }
 
@@ -623,7 +645,7 @@ class _FilesPageState extends State<FilesPage> {
               ),
               if (_uploads.isNotEmpty) _Uploads(uploads: _uploads),
               if (!(_e2e?.unlocked ?? false) && (_vaultHere != null || (_nodes ?? const []).any((n) => n.locked)))
-                _LockedNote(text: l.filesText.vaultLocked, action: l.unlock, onPressed: _unlock),
+                LockedNote(name: 'vault', text: l.filesText.vaultLocked, onUnlock: _unlock),
               Expanded(
                 child: DropTarget(
                   enable: here.add && !_inTrash && _query.isEmpty,
@@ -949,51 +971,26 @@ class _Trail extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: ListView(
-              key: const ValueKey('trail'),
-              scrollDirection: Axis.horizontal,
-              reverse: true,
-              children: [
-                // Reversed, so that the end – the directory shown – stays in sight.
-                for (final (i, d) in path.indexed.toList().reversed) ...[
-                  crumb(d.id == trash?.id ? l.trash : d.name, path.sublist(0, i + 1), i == path.length - 1),
-                  Center(child: Icon(KIcons.chevronRight, size: 14, color: k.faint)),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ListView(
+                key: const ValueKey('trail'),
+                scrollDirection: Axis.horizontal,
+                // As wide as it is, at the start; a longer one shows its end.
+                shrinkWrap: true,
+                reverse: true,
+                children: [
+                  // Reversed, so that the end – the directory shown – stays in sight.
+                  for (final (i, d) in path.indexed.toList().reversed) ...[
+                    crumb(d.id == trash?.id ? l.trash : d.name, path.sublist(0, i + 1), i == path.length - 1),
+                    Center(child: Icon(KIcons.chevronRight, size: 14, color: k.faint)),
+                  ],
+                  crumb(storeName(l, store), const [], path.isEmpty),
                 ],
-                crumb(storeName(l, store), const [], path.isEmpty),
-              ],
+              ),
             ),
           ),
           ...actions.expand((a) => [const SizedBox(width: 4), a]),
-        ],
-      ),
-    );
-  }
-}
-
-/// Above the list while a vault's names cannot be read: the way to unlock the account's key.
-class _LockedNote extends StatelessWidget {
-  const _LockedNote({required this.text, required this.action, required this.onPressed});
-
-  final String text;
-  final String action;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final k = context.k;
-    return Container(
-      key: const ValueKey('vault-locked'),
-      padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
-      decoration: BoxDecoration(
-        color: k.raised,
-        border: Border(bottom: BorderSide(color: k.line)),
-      ),
-      child: Row(
-        children: [
-          Icon(KIcons.lock, size: 16, color: k.muted),
-          const SizedBox(width: 10),
-          Expanded(child: Text(text, style: KText.small(k))),
-          KButton(key: const ValueKey('vault-unlock'), label: action, tone: KTone.quiet, onPressed: onPressed),
         ],
       ),
     );

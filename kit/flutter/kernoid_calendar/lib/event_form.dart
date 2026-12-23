@@ -70,6 +70,9 @@ class _EventFormPageState extends State<EventFormPage> {
   late DateTime _end = DateTime.parse(widget.draft.end);
   late String? _repeat = widget.draft.repeat;
   bool _busy = false;
+
+  /// Nobody is invited from an encrypted calendar.
+  bool get _encrypted => widget.calendars.any((c) => c.encrypted && '${c.accountId}/${c.id}' == _calendar);
   String? _error;
 
   @override
@@ -136,7 +139,9 @@ class _EventFormPageState extends State<EventFormPage> {
         end: localTime(end),
         location: _location.text,
         description: _description.text,
-        participants: _invite.text.split(RegExp(r'[,;\s]+')).where((a) => a.contains('@')).toList(),
+        participants: _encrypted
+            ? const []
+            : _invite.text.split(RegExp(r'[,;\s]+')).where((a) => a.contains('@')).toList(),
         repeat: _repeat,
       );
       final instance = widget.recurrenceId;
@@ -265,13 +270,16 @@ class _EventFormPageState extends State<EventFormPage> {
             ),
             if (!one) ...[
               const SizedBox(height: 8),
-              KTextFormField(
-                key: const ValueKey('event-invite'),
-                controller: _invite,
-                keyboardType: TextInputType.emailAddress,
-                label: l.calendarText.invite,
-                helper: l.calendarText.inviteHint,
-              ),
+              if (_encrypted)
+                Text(l.calendarText.noInvitations, style: KText.small(context.k))
+              else
+                KTextFormField(
+                  key: const ValueKey('event-invite'),
+                  controller: _invite,
+                  keyboardType: TextInputType.emailAddress,
+                  label: l.calendarText.invite,
+                  helper: l.calendarText.inviteHint,
+                ),
             ],
             const SizedBox(height: 8),
             KTextFormField(

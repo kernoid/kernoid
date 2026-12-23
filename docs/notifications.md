@@ -53,11 +53,24 @@ a secret, and gives it the role. The program takes a token with the client crede
 TOKEN=$(curl -s -u "$SERVICE_ACCOUNT:$SECRET" https://login.example.org/oauth/v2/token \
   -d grant_type=client_credentials -d "scope=urn:kernoid:project:id:$PROJECT" | jq -r .access_token)
 curl -H "authorization: Bearer $TOKEN" https://login.example.org/v1/notify/kinds -H 'content-type: application/json' \
-  -d '{"kinds": [{"name": "ticket.assigned", "channels": ["push"], "group": {"en": "{n} tickets"}}]}'
+  -d '{"kinds": [{"name": "ticket.assigned", "title": {"en": "Tickets assigned to you", "de": "Ihnen zugewiesene Tickets"},
+                  "channels": ["push"], "group": {"en": "{n} tickets", "de": "{n} Tickets"}}]}'
 curl -H "authorization: Bearer $TOKEN" https://login.example.org/v1/notify/notices -H 'content-type: application/json' \
   -d '{"recipient": "<account id>", "kind": "ticket.assigned", "subject": "ticket:42",
        "texts": {"en": {"title": "Ticket 42 is yours"}}, "link": "https://tickets.example.org/t/42"}'
 ```
+
+A kind says:
+
+| Field | Meaning |
+|---|---|
+| `name` | its technical name: lowercase letters, digits, `.`, `_`, `-` |
+| `title` | optional: what people choose it by in their preferences, by language, at least `en`; one line of up to 200 bytes. Without it they see the program's name and `name` |
+| `channels`, `delivery`, `urgency` | what holds unless the tenant or the person says otherwise |
+| `mayBeMandatory` | whether a tenant may make it mandatory |
+| `group` | the text for several of them in one mail, by language, at least `en`; `{n}` is their number |
+
+Servers before 0.10.0 refuse a kind with a `title`.
 
 Recipients are accounts of the project's tenant or of tenants that granted the project; links are https on the hosts
 of the project's applications. A notice with the same kind and subject as one not yet delivered replaces it. A device

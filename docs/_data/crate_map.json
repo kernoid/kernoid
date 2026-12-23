@@ -683,17 +683,38 @@
      "name": "log",
      "enables": [],
      "note": "The logs of kernoid's programs: kernoid's own `tracing` subscriber (`log`)."
+    },
+    {
+     "name": "serve",
+     "enables": [],
+     "note": "Serving HTTP, plain or over TLS (`serve`): the listener, clients behind proxies, certificates from files."
     }
    ],
    "depends": [],
    "optional": [],
    "external": [
     {
+     "name": "axum",
+     "optional": true
+    },
+    {
+     "name": "hyper-util",
+     "optional": true
+    },
+    {
      "name": "ipnet",
      "optional": false
     },
     {
      "name": "log",
+     "optional": true
+    },
+    {
+     "name": "rustls",
+     "optional": true
+    },
+    {
+     "name": "rustls-pki-types",
      "optional": true
     },
     {
@@ -705,8 +726,28 @@
      "optional": false
     },
     {
+     "name": "tokio",
+     "optional": true
+    },
+    {
+     "name": "tokio-rustls",
+     "optional": true
+    },
+    {
+     "name": "tokio-util",
+     "optional": true
+    },
+    {
      "name": "toml",
      "optional": false
+    },
+    {
+     "name": "tower-http",
+     "optional": true
+    },
+    {
+     "name": "tracing",
+     "optional": true
     },
     {
      "name": "tracing-core",
@@ -1924,7 +1965,7 @@
    "layer": "server",
    "area": "blocks",
    "licence": "AGPL-3.0-or-later",
-   "description": "kernoid's server building blocks in PostgreSQL: access grants, a job queue with runners, notifications, privacy and retention",
+   "description": "kernoid's server building blocks in PostgreSQL and SQLite: access grants, a job queue with runners, notifications, privacy and retention",
    "path": "crates/kernoid-platform",
    "default": [],
    "features": [
@@ -1984,7 +2025,7 @@
      "enables": [
       "kernoid-db?/sqlite"
      ],
-     "note": "The parts that are on kernoid-db (`access`, `jobs`, `limits`, `notify`, `webhooks`) in SQLite, too: a server on one machine."
+     "note": "Every part in SQLite, too: a server on one machine."
     },
     {
      "name": "webhooks",
@@ -2160,8 +2201,15 @@
    "licence": "AGPL-3.0-or-later",
    "description": "kernoid as the relay of end-to-end encrypted spaces",
    "path": "crates/kernoid-relay",
-   "default": [],
+   "default": [
+    "installation"
+   ],
    "features": [
+    {
+     "name": "installation",
+     "enables": [],
+     "note": "The relay inside an installation of kernoid (`Relay::new`, `holder`): its accounts, quotas, vaults and object storage."
+    },
     {
      "name": "node",
      "enables": [
@@ -2169,6 +2217,21 @@
       "kernoid-crypt/seal"
      ],
      "note": "The server as one more node of spaces of streams (`node`, KPR 0012, 15): their state in the server's database, PostgreSQL or – with `sqlite` – SQLite."
+    },
+    {
+     "name": "program",
+     "enables": [
+      "sqlite",
+      "kernoid-base/cli",
+      "kernoid-crypt/secret",
+      "sqlx/tls-rustls-aws-lc-rs",
+      "tokio/macros",
+      "tokio/net",
+      "tokio/rt-multi-thread",
+      "tokio/sync",
+      "tokio/time"
+     ],
+     "note": "A relay by itself as a program (`program`), on one file of SQLite or PostgreSQL: the binary `kernoid-relay`, whose commands `kernoid relay-alone` has, too. It needs nothing of an installation: cargo install kernoid-relay --locked --no-default-features --features program"
     },
     {
      "name": "sqlite",
@@ -2181,17 +2244,26 @@
    "depends": [
     "kernoid-base",
     "kernoid-crypt",
-    "kernoid-db",
-    "kernoid-privacy",
-    "kernoid-store"
+    "kernoid-db"
    ],
    "optional": [
-    "kernoid-spaces"
+    "kernoid-config",
+    "kernoid-privacy",
+    "kernoid-spaces",
+    "kernoid-store"
    ],
    "external": [
     {
      "name": "axum",
      "optional": false
+    },
+    {
+     "name": "http-body-util",
+     "optional": true
+    },
+    {
+     "name": "ipnet",
+     "optional": true
     },
     {
      "name": "jiff",
@@ -2207,10 +2279,22 @@
     },
     {
      "name": "sqlx",
-     "optional": false
+     "optional": true
+    },
+    {
+     "name": "thiserror",
+     "optional": true
     },
     {
      "name": "tokio",
+     "optional": true
+    },
+    {
+     "name": "tokio-rustls",
+     "optional": true
+    },
+    {
+     "name": "tokio-util",
      "optional": true
     },
     {
@@ -2444,14 +2528,6 @@
     },
     {
      "name": "futures-util",
-     "optional": false
-    },
-    {
-     "name": "hyper-util",
-     "optional": false
-    },
-    {
-     "name": "ipnet",
      "optional": false
     },
     {

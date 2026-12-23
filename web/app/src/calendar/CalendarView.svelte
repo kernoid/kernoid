@@ -3,7 +3,7 @@
      changed and answered here send their invitations and answers. Colours and positions are set as style properties
      (style:), which the Content-Security-Policy allows – not as style attributes. -->
 <script lang="ts">
-  import { CalendarPlus, ChevronLeft, ChevronRight, Lock } from "../ui/icons.js";
+  import { CalendarPlus, ChevronLeft, ChevronRight, Lock, Share2 } from "../ui/icons.js";
   import Icon from "../ui/Icon.svelte";
 
   import { changed, loaded, resource, touch, useJmap } from "../app.svelte.js";
@@ -13,11 +13,14 @@
   import { identities } from "../mail/model.js";
   import EventDialog, { type EventStart } from "./EventDialog.svelte";
   import PrivateEvent from "./PrivateEvent.svelte";
-  import { type CalendarEvent, calendars, encrypted, instances, withheld } from "./model.js";
+  import { type Calendar, type CalendarEvent, LEVELS, calendars, encrypted, instances, level, shareCalendar, withheld } from "./model.js";
   import { current, e2e, refresh as refreshE2e } from "../e2e/e2e.svelte.js";
   import { createSealedCollection } from "../e2e/sealed.js";
   import Unlock from "../e2e/Unlock.svelte";
   import { CALENDARS } from "../jmap.js";
+  import ShareCollection from "../e2e/ShareCollection.svelte";
+
+  let sharing = $state<Calendar>();
 
   function startOfMonth(date: Date): Date {
     return new Date(date.getFullYear(), date.getMonth(), 1);
@@ -197,6 +200,8 @@
     const hour = Math.max(0, Math.min(23, Math.floor(((click.clientY - box.top) / box.height) * 24)));
     dialog = { day: new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour), timed: true };
   }
+  // Known once their events were asked for (`instances`).
+  const withoutKey = $derived(events.value ? (list.value ?? []).filter((calendar) => calendar.locked) : []);
 </script>
 
 {#snippet eventButton(day: Date, event: CalendarEvent, place?: { from: number; to: number; lane: number; of: number })}
@@ -248,6 +253,12 @@
       <Unlock onunlock={() => touch("CalendarEvent")} />
     </div>
   {/if}
+  {#if e2e.unlocked && withoutKey.length > 0}
+    <p class="muted small pad">
+      {t("End-to-end encrypted, and nobody has given you the key yet: whoever shared it does so by sharing it again.")}
+      {withoutKey.map((calendar) => calendar.name).join(", ")}
+    </p>
+  {/if}
   <div class="legend">
     {#each list.value ?? [] as calendar (`${calendar.accountId}/${calendar.id}`)}
       <span class="chip">
@@ -256,6 +267,15 @@
         {calendar.name}
         {#if calendar.shared}
           <small class="muted"> · {calendar.shared}</small>
+        {/if}
+        {#if calendar.myRights.mayAdmin}
+          <button
+            type="button"
+            class="icon quiet"
+            aria-label={`${t("Share")}: ${calendar.name}`}
+            data-tip={t("Share")}
+            onclick={() => (sharing = calendar)}><Icon icon={Share2} size={13} /></button
+          >
         {/if}
       </span>
     {/each}
@@ -344,3 +364,19 @@
     />
   {/if}
 </div>
+
+{#if sharing}
+  {@const calendar = sharing}
+  <ShareCollection
+    using={CALENDARS}
+    collection={calendar}
+    sealed={encrypted(calendar)}
+    levels={encrypted(calendar) ? ["read", "edit", "full"] : ["freebusy", "read", "rsvp", "edit", "full"]}
+    levelOf={(id) => level(calendar.shareWith?.[id] ?? LEVELS.read)}
+    grant={(people) => shareCalendar(jmap, calendar, Object.fromEntries(people.map((one) => [one.principal.id, LEVELS[one.level]])))}
+    onclose={(saved) => {
+      sharing = undefined;
+      if (saved) touch("Calendar");
+    }}
+  />
+{/if}

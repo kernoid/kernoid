@@ -31,13 +31,13 @@ The server's crates (`crates/`, AGPL-3.0-or-later; one Cargo workspace):
 
 | Crate | Content |
 |---|---|
-| `kernoid` | the program: `serve`, `migrate`, `check-config`, `openapi`, `graphql-schema` and the operator's commands (`keys`, `instance`, `tenant`, `account`, `project`, `app`, `signing-key`, `saml-key`, `acme`, `mail`, `collections`, `files`, `relay`, `jobs`) – [CLI reference](https://kernoid.dev/cli/) |
+| `kernoid` | the program: `serve`, `migrate`, `check-config`, `openapi`, `graphql-schema` and the operator's commands (`keys`, `instance`, `tenant`, `account`, `project`, `app`, `signing-key`, `saml-key`, `acme`, `mail`, `collections`, `files`, `relay`, `relay-alone`, `jobs`) – [CLI reference](https://kernoid.dev/cli/) |
 | `kernoid-config` | configuration from a TOML file and `KERNOID__…` environment variables; roles and services |
 | `kernoid-store` | PostgreSQL (pool, migrations, owner and runtime role), the event store that identity and administration are kept in with the projections that derive state from it (`events`), and object storage, sealed with a key per tenant |
 | `kernoid-accounts` | identity: instances, tenants, accounts, domains, logins, passwords, sessions, second factors, passkeys, groups, roles, projects, service accounts, administration with permission checks |
 | `kernoid-passport` | how kernoid and other software trust each other about people: the OpenID Connect provider (applications, signing keys, tokens, logout, client credentials of service accounts), logging in with other OpenID Connect providers and – feature `saml` – SAML 2.0 providers; feature `ldap`: the read-only directory over LDAP |
 | `kernoid-auth` | logging in with kernoid – or any OpenID provider – for the servers of other programs (on crates.io) |
-| `kernoid-platform` | server building blocks in PostgreSQL – all but `privacy` in SQLite, too – that programs share, each a feature: `access` (the server side of the kit's `kernoid-access`), `jobs` (the server side of `kernoid-jobs`; `service-accounts`: runners as service accounts), `limits` (counts, bounds and blocks), `notify` (notifications), `privacy` (privacy and retention), `webhooks` (signed events for services outside) |
+| `kernoid-platform` | server building blocks in PostgreSQL and SQLite that programs share, each a feature: `access` (the server side of the kit's `kernoid-access`), `jobs` (the server side of `kernoid-jobs`; `service-accounts`: runners as service accounts), `limits` (counts, bounds and blocks), `notify` (notifications), `privacy` (privacy and retention), `webhooks` (signed events for services outside) |
 | `kernoid-runner` | a program that runs jobs of a queue on another machine – processes and containers |
 | `kernoid-sieve` | the Sieve interpreter (RFC 5228 and extensions) |
 | `kernoid-mail` | the mail store of each account: mailboxes, emails, threads, keywords, quotas, the journal of changes, shared mailboxes and grants, search, mbox |
@@ -47,7 +47,7 @@ The server's crates (`crates/`, AGPL-3.0-or-later; one Cargo workspace):
 | `kernoid-files` | the file store of each account and of the tenant's drives: directories, files of any size in sealed parts, versions, sharing, vaults, WebDAV locks |
 | `kernoid-dav` | CalDAV and CardDAV, and the WebDAV protocol the files use too |
 | `kernoid-jmap` | JMAP Core, Mail, Calendars, Tasks, Contacts, FileNode, principals, notifications and push subscriptions |
-| `kernoid-relay` | the relay of end-to-end encrypted spaces, in kernoid or alone (PostgreSQL, SQLite); feature `node`: a server as one more node of spaces |
+| `kernoid-relay` | the relay of end-to-end encrypted spaces, in kernoid or alone (PostgreSQL, SQLite); feature `program`: the program `kernoid-relay`, [a relay by itself](https://kernoid.dev/relay/); feature `node`: a server as one more node of spaces |
 | `kernoid-modules` | the interface of modules – connections to one particular outside service, off unless switched on – and the modules as features: `clamav` (virus scanning), `jitsi` (video meetings) |
 | `kernoid-web` | the login UI and web app, built, for kernoid-server to serve |
 | `kernoid-server` | the HTTP server: REST (OpenAPI at `/openapi.json`), GraphQL (`/graphql`), the administration API, SCIM 2.0, JMAP, WebDAV, ACME; without its default features identity alone, also built into other programs |
@@ -85,7 +85,7 @@ Programs and other folders:
 | `web/` | the login UI served at `/login`, the web app at `/app` (mail, calendar, contacts, files, account, administration), and the WebAssembly packages `@kernoid/e2e` and `@kernoid/vault` – AGPL like the server |
 | `kpr/` | kernoid's specifications, KPR 0001–0021 ([index](kpr/README.md)) |
 | `docs/` | the documentation site (GitHub Pages, Jekyll); `docs/_data/openapi.json` and `docs/api/schema.graphql` are generated |
-| `deploy/` | Docker Compose (`compose/`: kernoid, PostgreSQL, [Garage](https://garagehq.deuxfleurs.fr) as object storage; `relay.yaml`: a relay alone), Kubernetes and the operator's Helm chart, devenv, a public test machine |
+| `deploy/` | Docker Compose (`compose/`: kernoid, PostgreSQL, [Garage](https://garagehq.deuxfleurs.fr) as object storage; `relay.yaml`: a relay alone, `relay-alone.yaml`: one without accounts, in SQLite), the image of `kernoid-relay` (`relay/`), Kubernetes and the operator's Helm chart, devenv, a public test machine |
 | `flake.nix`, `nix/` | packages, a NixOS module and devenv ([NixOS and devenv](https://kernoid.dev/nixos/)) |
 | `fuzz/` | libFuzzer targets for kernoid's own parsers ([README](fuzz/README.md)); a Cargo workspace of its own |
 | `scripts/` | checks beyond `cargo test` – the SDK against a real kernoid, identity alone, upgrades, fuzzing, the kit's licences, the query caches of each crate – and the release's publishing |

@@ -26,6 +26,13 @@ reactivates the account.
   they go with it (`with_mail`), also when `mail` is granted or revoked; with a rule of their own the two are apart. Without
   mail there are no invitations: JMAP refuses a change that would send one with `noSupportedScheduleMethods`. Emails for
   reminders and notices reach people without a mailbox here at the address they confirmed.
+- **A relay by itself, ready to run** (KPR 0012, 14; KPR 0025, 2): the program `kernoid-relay` keeps the end-to-end
+  encrypted spaces of the programs one names in one file of SQLite – or in PostgreSQL –, without accounts and object
+  storage. Holders of a founding key found spaces, or anyone, or nobody; with limits of storage and requests, backups
+  while it runs, and TLS. `cargo install kernoid-relay --locked --no-default-features --features program`, the image
+  `ghcr.io/kernoid/kernoid-relay`, a Nix package and NixOS module, or `kernoid relay-alone` with the same commands. New page
+  [A relay by itself](https://kernoid.dev/relay/). For programs with a relay of their own: `Relay::with_space_quota`,
+  `with_max_spaces` and `remove_expired_requests`, `Founders::refusal`, and `SqliteDb::backup` in `kernoid-db`.
 - **Deleting accounts and tenants for good** (KPR 0024, 4; migration 0150): `DELETE /v1/accounts/{id}`,
   `/v1/service-accounts/{id}` and `/v1/instance/tenants/{id}`, GraphQL `removeAccount`, `removeServiceAccount`,
   `removeTenant`, `kernoid account remove` and `kernoid tenant remove`. Only what is deactivated can be deleted, and not
@@ -56,6 +63,15 @@ reactivates the account.
   end-to-end encrypted lists among it; reminders on the page, through the browser and by email.
 - **Notifications in the web app** (KPR 0019, 5): the inbox behind a bell, and on the account page how one hears of each
   kind. The service worker shows notices and reminders too; subscriptions made earlier are extended at the next visit.
+- **Kinds of notices have a readable title** (KPR 0019, 1.1): a program may declare `title` by language (`POST
+  /v1/notify/kinds`, GraphQL, `KindSpec`), which people choose the kind by; kernoid's own kinds have one. In Rust,
+  `KindSpec` has the new field `title`, and `kernoid_client::notifications::Kind` has `titles` and `title(language)`.
+- The web app **shares calendars**, and hands over the key of an encrypted calendar or task list when it shares one (KPR 0006,
+  7), to the members of a group too; taking someone out removes their key.
+- Dialogs of the web app keep the keyboard: it starts in the dialog and goes round in it, Escape closes it, and
+  afterwards it is where it was. The messages of a webhook's deliveries fit a phone.
+- The web app tells what the server refused in the person's language, by the type of the problem (KPR 0024, 10.5) or JMAP
+  error, with the server's own words beside it where they say more.
 - The web app shows private events in shared calendars as busy instead of as events without a subject.
 - **One's own data in the web app** (KPR 0020), on the account page: a copy of it as an archive, erasing the account where
   the tenant allows it, one's requests with their state, and consents.
@@ -70,7 +86,7 @@ reactivates the account.
   yes, a button that says what it does, and the keyboard on Cancel.
 - **Tasks in the app kit:** the Flutter package `kernoid_tasks` (`TasksFeature`) – task lists, shared ones too, tasks added in
   one line, ticked off with what is below them, subtasks, due dates, priorities, repetitions, moving to another list, and
-  reminders while the app is open. Encrypted lists are named, their tasks not shown yet. Below it `Kernoid.taskLists`,
+  reminders while the app is open. Below it `Kernoid.taskLists`,
   `tasks` … in `kernoid_bridge`, `AccountEvents` in `kernoid_shell` (one connection for what the server tells, to all
   pages; `Kernoid.watch` also tells of a connection that is back and of reminders), and in `kernoid_client::tasks` the
   form of a task (`TaskForm`), `current` – of a series the instance to do and the one done last –, `move_to` and the
@@ -79,9 +95,20 @@ reactivates the account.
   shared and end-to-end encrypted ones; adding, ticking off, subtasks, moving, series, privacy, and managing lists;
   reminders while the app is open. `!` lists notices (KPR 0019). The help shows the area one is in first.
 - The terminal app forwards the attachments of end-to-end encrypted emails, and opens drafts to go on writing them
-  (`e`), encrypted ones too.
-- The Rust SDK reads and writes the tasks of end-to-end encrypted lists (`kernoid_client::tasks::sealed`), as the web
-  app stores them, and opens a draft for changing (`mail::draft`).
+  (`e`), encrypted ones too. What is of an encrypted email – the text quoted, the attachments – leaves unencrypted only
+  after a question of its own, which `Enter` answers with no.
+- **Encrypted calendars and address books in the terminal app** (KPR 0006, 7): read, written and made with the account's
+  key unlocked (`K`), one event of a series on its own too – which the web app does not show yet. The Rust SDK:
+  `contacts::sealed`, and in `calendars::sealed` `update_instance`, `destroy_instance` and `raw_event`; all-day events of
+  encrypted calendars start on their day in every time zone.
+- The Rust SDK opens a draft for changing (`mail::draft`).
+- **Encrypted task lists and calendars in the app kit** (KPR 0006, 7): read and written with the account's key unlocked;
+  without it the page says why, and unlocks. Encrypted lists are made, renamed and deleted there; encrypted calendars
+  are made in the web app, and a series in one changes only as a whole. What the web app stores, the app reads, and the
+  other way round. `Kernoid.createTaskList` takes `encrypted`; `TaskList` and `Calendar` have `encrypted` and `shut`; in
+  the Rust SDK `tasks::sealed`, `calendars::sealed` and `E2e::sealed_entries`, `add_sealed` ….
+- The mail, calendar, contacts and files pages of the app kit show new mail and changes made elsewhere by themselves, as
+  the tasks page does (`ChangeListener` in `kernoid_shell`).
 - **Notifications in the app kit:** `kernoid_shell` has the inbox of notices behind a bell with the number of unread
   ones – on a phone behind the account –, where they are marked read or unread, deleted and opened: a feature answers
   `KFeature.pageFor` with its page for what a notice is about (tasks and files do), otherwise the notice's link opens in
@@ -112,6 +139,11 @@ reactivates the account.
   `jobs::MIGRATOR` made and adds an index. `kernoid migrate` does it for kernoid.
 - **Notifications in SQLite** (KPR 0019): the feature `notify` of `kernoid-platform` works in PostgreSQL and, with `sqlite`, in SQLite.
   `Notify::send_now` sends in a transaction of its own, `Notify::listen` hears whose inbox changed.
+- **Privacy and retention in SQLite, and without kernoid** (KPR 0020, 4.5): the feature `privacy` of `kernoid-platform` works in
+  PostgreSQL and, with `sqlite`, in SQLite. `Privacy::alone` gives a program without kernoid the same requests, holds, rules,
+  consents and exports, with a log of its own in place of the event store and any object storage of `kernoid-blob`.
+- **Holds on single objects** – as programs set them – are respected by kernoid's stores: an erasure holds back the kind the
+  object is of, and the retention of trash and junk passes over it. The API shows such a hold with `object`.
 - **Devices without a server** (KPR 0012, 16 to 22): the devices of a space exchange it directly, at configured
   addresses – in a local network or a VPN – over mutual TLS 1.3 with the post-quantum key exchange, each proving a key of the
   roster; `kernoid_spaces::peer` (the feature `peer`). New among them: a roster that may fork and is resolved by rule,
@@ -223,6 +255,10 @@ reactivates the account.
 
 ### Changed
 
+- `kernoid-relay`: what only a relay inside kernoid needs – `Relay::new`, `holder`, `remove_destroyed_vaults` – is in the
+  feature `installation`, on by default.
+- Certificates from files (`mail.tls`, and `http.tls` beside ACME) are refused, with a message, when the key is another's; a changed pair
+  that does not fit yet keeps the one in use.
 - The TypeScript SDK moved from `web/sdk` to `kit/ts` and from AGPL to MIT. `OidcClient` fetches discovery and keys
   anew after a failure instead of remembering it. `progressOf`: a participant who said nothing about their progress has
   not done the task.
@@ -359,6 +395,15 @@ reactivates the account.
     either; `Notify::pool` (now `db`) and `with_mail_events` are gone – changes are announced always, on the channel
     `kernoid_notices_<schema>`, which kernoid's feed hears. `NotifyError::Database` holds `kernoid_db::Error`; `is_database` says
     whether the transaction is lost. `Mailer` and `Pusher` may be asked twice for one notice.
+- **`kernoid_platform::privacy` is on `kernoid-db`.** `kernoid migrate` adds indexes; tables and data stay. For programs that use
+  it: `privacy::migrate(&Db::from(pool))` as the owner after kernoid's migrations; `PrivacyError::Database` holds
+  `kernoid_db::Error`, and there is a variant `Objects`; `Privacy::events` is an `Option`; `SubjectKeys` takes a transaction of
+  either database and has no `pool`; `read_export` gives a stream whose errors are `PrivacyError`s. **`Holder` has the new
+  method `objects`** every holder has to answer: which of the ids a hold names are the subject's, and of which kind.
+- **An erasure is done once the list of erased subjects is stored**, which is now written for many at once: deleting a tenant with
+  thousands of accounts wrote it once for each.
+- `Limits::blocks` reads in pages: it takes the last block seen and a limit. The lists of blocks in REST, GraphQL and
+  `kernoid limits` go on past 1,000.
 - **The relay is on `kernoid-db`.** Protocol, tables and data stay, nothing is migrated. For programs that use `kernoid-relay`:
   `Relay::new` is called as before; `used`, `spaces`, `remove_space` and `remove_destroyed_vaults` fail with a `kernoid_db::Error`
   instead of sqlx's; `RelayError` no longer shows its status and text as fields. When writers keep getting in each other's way, the relay answers
@@ -389,6 +434,10 @@ reactivates the account.
   finds it deleted says so in the log and is open for no one.
 - Deleting an account, a service account or a tenant where the installation has no privacy answers 403 to whoever may not
   delete, not that the service is off.
+- **App kit on phones and tablets:** the bar on top of a page had to share its height with the system's status bar – on an
+  iPhone hardly anything was left of it. It grows by it now; beside the side bar, mail and files no longer lie below the
+  status bar. The trail of a directory begins at the left, and people in mail have the initials and the colour the web
+  app gives them (`KAvatar.address`).
 - **Notices could not be deleted, nor expired ones cleaned up, where kernoid runs as a role of its own** (Compose, Helm, the
   operator): the statement needed a right on `notify_destroyed` the role never had.
 - **The relay could lose a large original**: of two uploads of the same one at the same time, the second left the object marked for
@@ -396,9 +445,19 @@ reactivates the account.
   removal was accepted though its object was about to go. The mark is taken back now, or the upload refused with 503.
 - Withdrawing an erasure no longer lifts a restriction that was asked for on its own, nor the reverse; the last
   administrator of a tenant or the instance, and accounts that are no person's, are not erased.
+- **A deleted tenant came back with an older backup**, with its names and settings: it is on the list of erased subjects now,
+  and the worker deletes it again (KPR 0020, 4.4). Tenants deleted before this release are not on it.
+- `kernoid keys rewrap` left the secret of the list of erased subjects, and the list itself, under the old main key: once that
+  was removed from the configuration, neither could be read.
+- A hold on a single object was shown as one on a kind.
+- A request about privacy moved one step every five minutes, so that a person to be erased stayed logged in for up to ten:
+  the worker now begins at once, logs the person out first and goes on as long as there is something to do.
 - A hold now keeps the trash and junk of whom it covers from being emptied by their retention.
 - A stream purged while the relay could not be reached is removed there even if another device gave it a new key
   meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
+- The web app moves an event to a calendar of another account or an encrypted one: it asked the wrong account to change it,
+  which failed. It is made there and removed here now; calendars that cannot take it as it is – with participants, or
+  private – are not offered. A repeating event keeps its interval and end when something else of it is changed.
 - An OpenPGP vault shared with a group gives its key to the group's members, as vaults on spaces do.
 - The relay refuses the devices of a deactivated account, or of an account of a deactivated tenant, in a vault (`401`)
   – until now they read and wrote on until a member's app removed the person.

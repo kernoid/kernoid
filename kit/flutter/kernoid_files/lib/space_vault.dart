@@ -526,22 +526,26 @@ class _VaultTrail extends StatelessWidget {
           Icon(KIcons.folderLock, size: 17, color: k.accent),
           const SizedBox(width: 6),
           Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              reverse: true,
-              child: Row(
-                children: [
-                  for (var i = 0; i < steps.length; i++) ...[
-                    if (i > 0) Icon(KIcons.chevronRight, size: 14, color: k.muted),
-                    GestureDetector(
-                      onTap: () => onOpen(i),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Text(steps[i], style: i == steps.length - 1 ? KText.label(k) : KText.small(k)),
+            // At the start as long as it fits, else scrolled to its end.
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                reverse: true,
+                child: Row(
+                  children: [
+                    for (var i = 0; i < steps.length; i++) ...[
+                      if (i > 0) Icon(KIcons.chevronRight, size: 14, color: k.muted),
+                      GestureDetector(
+                        onTap: () => onOpen(i),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Text(steps[i], style: i == steps.length - 1 ? KText.label(k) : KText.small(k)),
+                        ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

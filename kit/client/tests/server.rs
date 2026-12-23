@@ -87,7 +87,7 @@ async fn a_file_up_down_changed_and_seen_by_push() {
 
 /// Tasks in an encrypted list (KPR 0004, 17): the server counts them and knows nothing else.
 async fn encrypted_tasks(client: &Client, e2e: &mut kernoid_client::e2e::E2e, code: &str) {
-    use kernoid_client::tasks::sealed;
+    use kernoid_client::{e2e::Shut, tasks::sealed};
     let zone = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
     assert!(e2e.collections_allowed());
     let id = sealed::create_list(client, e2e, "Geheimes", Some("#3ddc97")).await.unwrap();
@@ -125,13 +125,77 @@ async fn encrypted_tasks(client: &Client, e2e: &mut kernoid_client::e2e::E2e, co
 
     // Locked, nothing is read or written; with the recovery code again.
     e2e.lock();
-    assert!(sealed::tasks(client, e2e, &list).await.unwrap().is_none());
+    assert_eq!(sealed::tasks(client, e2e, &list).await.unwrap().err(), Some(Shut::Locked));
     assert!(sealed::create(client, e2e, &list, form.properties()).await.is_err());
     e2e.unlock(code).unwrap();
     sealed::destroy_all(client, e2e, &list, std::slice::from_ref(&cake)).await.unwrap();
     assert_eq!(sealed::tasks(client, e2e, &list).await.unwrap().unwrap().len(), 1);
     assert!(tasks::destroy_list(client, &list, false).await.is_err());
     tasks::destroy_list(client, &list, true).await.unwrap();
+}
+
+/// Events and contacts of encrypted collections (KPR 0006, 7): read, made, changed – one of a series too –, removed.
+async fn encrypted_events_and_contacts(client: &Client, e2e: &mut kernoid_client::e2e::E2e, code: &str) {
+    use kernoid_client::{calendars, e2e::Shut};
+    let id = calendars::sealed::create_calendar(client, e2e, "Vertraulich").await.unwrap();
+    let calendar = calendars::calendars(client).await.unwrap().into_iter().find(|c| c.id == id).unwrap();
+    assert!(calendar.is_encrypted() && calendar.writable());
+    let mut form = calendars::EventForm {
+        title: "Arzt".into(),
+        all_day: false,
+        start: "2027-02-01T09:00".parse().unwrap(),
+        end: "2027-02-01T10:00".parse().unwrap(),
+        time_zone: Some("Europe/Berlin".into()),
+        location: String::new(),
+        description: String::new(),
+        participants: Vec::new(),
+        repeat: Some("weekly".into()),
+        answers: Vec::new(),
+        was: None,
+    };
+    let event = calendars::sealed::create(client, e2e, &calendar, &form).await.unwrap();
+    let (after, before) = ("2027-02-01T00:00:00Z".parse().unwrap(), "2027-02-22T00:00:00Z".parse().unwrap());
+    let open = calendars::instances(client, std::slice::from_ref(&calendar), after, before).await.unwrap();
+    assert!(open.is_empty(), "the server knows of no event");
+    let found = calendars::sealed::instances(client, e2e, &calendar, after, before).await.unwrap().unwrap();
+    assert_eq!(found.len(), 3);
+
+    // The second one later and called something else, the third not at all.
+    let series = calendars::sealed::event(client, e2e, &calendar, &event).await.unwrap().unwrap();
+    let [_, second, third] = [0, 1, 2].map(|n| found[n].recurrence_id.clone().unwrap());
+    form.repeat = None;
+    form.title = "Zahnarzt".into();
+    (form.start, form.end) = ("2027-02-08T11:00".parse().unwrap(), "2027-02-08T12:00".parse().unwrap());
+    calendars::sealed::update_instance(client, e2e, &calendar, &series, &second, &form).await.unwrap();
+    calendars::sealed::destroy_instance(client, e2e, &calendar, &event, &third).await.unwrap();
+    let found = calendars::sealed::instances(client, e2e, &calendar, after, before).await.unwrap().unwrap();
+    let told: Vec<_> = found.iter().map(|e| (e.title.as_deref().unwrap(), e.starts().unwrap().to_string())).collect();
+    assert_eq!(told, [("Arzt", "2027-02-01T08:00:00Z".into()), ("Zahnarzt", "2027-02-08T10:00:00Z".into())]);
+    let raw = calendars::sealed::raw_event(client, e2e, &calendar, &event).await.unwrap();
+    assert!(kernoid_client::transfer::ics_from_events(&[raw]).unwrap().contains("SUMMARY:Zahnarzt"));
+
+    let id = contacts::sealed::create_book(client, e2e, "Vertrauliche").await.unwrap();
+    let book = contacts::address_books(client).await.unwrap().into_iter().find(|b| b.id == id).unwrap();
+    assert!(book.is_encrypted() && book.writable());
+    let mut form = contacts::CardForm { name: "Quelle".into(), note: "Nur am Telefon".into(), ..Default::default() };
+    let card = contacts::sealed::create(client, e2e, &book, &form).await.unwrap();
+    form.phones.push(contacts::Labelled { value: "+49 30 1".into(), labels: Vec::new() });
+    contacts::sealed::update(client, e2e, &book, &card, &form).await.unwrap();
+    assert!(contacts::cards(client, "").await.unwrap().iter().all(|other| other.id != card));
+    let found = contacts::sealed::cards(client, e2e, &book, "telefon").await.unwrap().unwrap();
+    assert_eq!((found.len(), found[0].phones(), contacts::CardForm::of(&found[0])), (1, vec!["+49 30 1".into()], form));
+    let raw = contacts::sealed::raw_cards(client, e2e, &book, std::slice::from_ref(&card)).await.unwrap();
+    assert!(kernoid_client::transfer::vcf_from_cards(&raw).unwrap().contains("Quelle"));
+
+    e2e.lock();
+    let shut = calendars::sealed::instances(client, e2e, &calendar, after, before).await.unwrap().err();
+    assert_eq!(shut, Some(Shut::Locked));
+    assert_eq!(contacts::sealed::cards(client, e2e, &book, "").await.unwrap().err(), Some(Shut::Locked));
+    e2e.unlock(code).unwrap();
+    contacts::sealed::destroy(client, &book, &card).await.unwrap();
+    assert!(contacts::sealed::cards(client, e2e, &book, "").await.unwrap().unwrap().is_empty());
+    calendars::sealed::destroy(client, &calendar, &event).await.unwrap();
+    assert!(calendars::sealed::event(client, e2e, &calendar, &event).await.unwrap().is_none());
 }
 
 /// What the browser does in a login: kernoid's login page logs in (here: `/v1/sessions` with the password) and
@@ -341,6 +405,7 @@ async fn a_vault_keeps_names_and_contents_from_the_server() {
     assert!(made.await.is_err());
 
     encrypted_tasks(&client, &mut e2e, &code).await;
+    encrypted_events_and_contacts(&client, &mut e2e, &code).await;
 
     // Nothing moves out of a vault.
     let moved = files::move_to(&client, &account, &file.id, None).await;

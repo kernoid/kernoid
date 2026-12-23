@@ -11,18 +11,25 @@ import 'package:kernoid_tasks/reminders.dart';
 import 'package:kernoid_tasks/tasks.dart';
 import 'package:kernoid_ui/ui.dart';
 
-TaskList _list(String id, {String? sharedBy, bool writable = true, bool encrypted = false, bool isDefault = false}) =>
-    TaskList(
-      id: id,
-      accountId: sharedBy == null ? 'A' : 'S',
-      name: 'List $id',
-      isDefault: isDefault,
-      writable: writable,
-      deletable: sharedBy == null,
-      sharedBy: sharedBy,
-      encrypted: encrypted,
-      subscribed: sharedBy == null,
-    );
+TaskList _list(
+  String id, {
+  String? sharedBy,
+  bool writable = true,
+  bool encrypted = false,
+  bool isDefault = false,
+  Shut? shut,
+}) => TaskList(
+  id: id,
+  accountId: sharedBy == null ? 'A' : 'S',
+  name: 'List $id',
+  isDefault: isDefault,
+  writable: writable,
+  deletable: sharedBy == null,
+  sharedBy: sharedBy,
+  encrypted: encrypted,
+  shut: shut,
+  subscribed: sharedBy == null,
+);
 
 Task _task(
   String id, {
@@ -60,6 +67,7 @@ class _Fake implements Kernoid {
   List<Task> found;
   bool refuse = false;
   final log = <String>[];
+  bool unlocked = false;
   final pushes = StreamController<AccountEvent>.broadcast();
   TaskDraft? saved;
 
@@ -67,6 +75,27 @@ class _Fake implements Kernoid {
     if (refuse) throw const KernoidError(unauthorized: false, message: 'no way');
     log.add(what);
     return result;
+  }
+
+  @override
+  Future<E2eStatus> keyStatus() async => E2eStatus(
+    available: true,
+    hasKey: true,
+    unlocked: unlocked,
+    mailOnArrival: false,
+    tenantRecovers: false,
+    vaultsAllowed: true,
+    collectionsAllowed: true,
+  );
+  @override
+  Future<E2eStatus> unlockKey({required String code}) async {
+    if (code != 'the code') throw const KernoidError(unauthorized: false, message: 'wrong code');
+    unlocked = true;
+    lists = [
+      for (final list in lists)
+        list.encrypted ? _list(list.id, encrypted: true, shut: list.shut == Shut.locked ? null : list.shut) : list,
+    ];
+    return keyStatus();
   }
 
   @override
@@ -90,9 +119,9 @@ class _Fake implements Kernoid {
     reminderOther: false,
   );
   @override
-  Future<String> createTaskList({required String name}) {
-    if (!refuse) lists = [...lists, _list('new')];
-    return _do('new list $name', 'new');
+  Future<String> createTaskList({required String name, required bool encrypted}) {
+    if (!refuse) lists = [...lists, _list('new', encrypted: encrypted)];
+    return _do('new ${encrypted ? 'encrypted ' : ''}list $name', 'new');
   }
 
   @override
@@ -280,11 +309,60 @@ void main() {
     await _settle(tester);
   });
 
-  testWidgets('an encrypted list says why it shows nothing, a list to read offers no changes', (tester) async {
+  testWidgets('an encrypted list shows once the key is unlocked; it reminds of nothing and keeps its tasks', (
+    tester,
+  ) async {
     final account = _Fake(
       lists: [
         _list('home', isDefault: true),
-        _list('sealed', encrypted: true),
+        _list('sealed', encrypted: true, shut: Shut.locked, writable: false),
+      ],
+      tasks: [_task('t1')],
+    );
+    await _show(tester, account);
+    await tester.tap(_k('task-list-menu'));
+    await tester.pumpAndSettle();
+    expect(_k('new-encrypted-list'), findsNothing);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+
+    await tester.tap(_k('task-list-sealed'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('once your key is unlocked'), findsOneWidget);
+    expect(_k('add-task'), findsNothing);
+    await tester.tap(_k('unlock-tasks'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.descendant(of: _k('recovery-code'), matching: find.byType(EditableText)), 'the code');
+    await tester.tap(_k('unlock'));
+    await tester.pumpAndSettle();
+    expect(_k('task-t1'), findsOneWidget);
+    await _typeQuick(tester, 'Hidden');
+    expect(account.log.last, 'create Hidden in sealed below null');
+
+    await tester.tap(_k('task-menu-t1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Move to another list'), findsNothing);
+    await tester.tap(find.text('Change'));
+    await tester.pumpAndSettle();
+    expect(_k('task-reminder'), findsNothing);
+    expect(find.textContaining('No reminders from an encrypted list'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    await _menu(tester, 'task-list-menu', 'New encrypted list');
+    expect(find.textContaining('Only you can read its tasks'), findsOneWidget);
+    await tester.enterText(find.byType(EditableText).last, 'Secret');
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    expect(account.log.last, 'new encrypted list Secret');
+    await _settle(tester);
+  });
+
+  testWidgets('a list whose key was not given says so, a list to read offers no changes', (tester) async {
+    final account = _Fake(
+      lists: [
+        _list('home', isDefault: true),
+        _list('sealed', encrypted: true, shut: Shut.notGiven, writable: false),
         _list('theirs', sharedBy: 'Bob', writable: false),
       ],
       tasks: [_task('t1'), _task('hidden', private: true)],
@@ -292,7 +370,8 @@ void main() {
     await _show(tester, account);
     await tester.tap(_k('task-list-sealed'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('The app does not show its tasks yet'), findsOneWidget);
+    expect(find.textContaining('you were not given its key yet'), findsOneWidget);
+    expect(_k('unlock-tasks'), findsNothing);
     expect(_k('add-task'), findsNothing);
 
     await tester.tap(_k('task-list-theirs'));

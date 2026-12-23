@@ -12,6 +12,7 @@ use ratatui::{
 
 use kernoid_tui::{
     jmap::{
+        e2e::Shut,
         files::{LinkMode, StoreKind},
         mail::{Conversation, Sealed, format_addresses},
     },
@@ -125,9 +126,11 @@ fn hint(app: &App) -> &'static str {
             "Enter open  ← up  / search  d download  u upload  v versions  i info  S share  L links  m copy/move  n folder  R rename  D delete"
         }
         Tab::Calendar => {
-            "Enter details  n new  e edit  E edit this one  D delete  a accept  m maybe  x decline  [ ] week  t today"
+            "Enter details  n new  e edit  E edit this one  D delete  a/m/x answer  N encrypted calendar  [ ] week  t today  ? help"
         }
-        Tab::Contacts => "/ search  n new  e edit  D delete  c write to  X save .vcf  I import  ? help",
+        Tab::Contacts => {
+            "/ search  n new  e edit  D delete  c write to  N encrypted book  X save .vcf  I import  ? help"
+        }
         Tab::Tasks => match app.tasks_focus {
             TasksFocus::Lists => "Enter to the tasks  a add  n new list  N encrypted list  R rename  D delete  ? help",
             TasksFocus::Tasks => {
@@ -362,6 +365,17 @@ fn draw_files(frame: &mut Frame, app: &mut App, area: Rect) {
     reachable(app, rest, Pane::Nodes, offset);
 }
 
+/// A pane that says below why something encrypted is not in it, and what helps.
+fn shut_pane<'a>(app: &App, block: Block<'a>, shut: Option<Shut>, what: &str) -> Block<'a> {
+    let why = match shut {
+        None => return block,
+        Some(Shut::NotGiven) => "you were not given its key yet",
+        Some(Shut::Locked) if app.e2e.has_key() => "K unlocks your key",
+        Some(Shut::Locked) => "your account has no key",
+    };
+    block.title_bottom(Line::from(format!(" {what}: {why} ")).fg(Color::Yellow))
+}
+
 fn draw_calendar(frame: &mut Frame, app: &mut App, area: Rect) {
     let (start, end) = app.calendar_window();
     let title = format!(
@@ -401,6 +415,9 @@ fn draw_calendar(frame: &mut Frame, app: &mut App, area: Rect) {
         if event.is_cancelled() {
             line.push_span(Span::from("  cancelled").fg(Color::Red));
         }
+        if app.calendar_of(event).is_some_and(|calendar| calendar.is_encrypted()) {
+            line.push_span(Span::from(" 🔒"));
+        }
         if let Some(location) = event.location() {
             line.push_span(Span::from(format!("  @ {location}")).fg(DIM));
         }
@@ -409,7 +426,8 @@ fn draw_calendar(frame: &mut Frame, app: &mut App, area: Rect) {
     if items.is_empty() {
         items.push(ListItem::new(Line::from("no events in these two weeks").fg(DIM)));
     }
-    let list = List::new(items).block(pane(&title, true)).highlight_style(highlight());
+    let block = shut_pane(app, pane(&title, true), app.calendar.shut, "an encrypted calendar is left out");
+    let list = List::new(items).block(block).highlight_style(highlight());
     frame.render_stateful_widget(list, area, &mut app.calendar.list);
     let offset = app.calendar.list.offset();
     reachable(app, area, Pane::Events, offset);
@@ -417,12 +435,17 @@ fn draw_calendar(frame: &mut Frame, app: &mut App, area: Rect) {
 
 fn draw_contacts(frame: &mut Frame, app: &mut App, area: Rect) {
     let [left, right] = Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)]).areas(area);
-    let items: Vec<ListItem> = app.contacts.cards.iter().map(|card| ListItem::new(card.full_name())).collect();
+    let items = app.contacts.cards.iter().map(|card| {
+        let lock = if app.book_of(card).is_some_and(|book| book.is_encrypted()) { " 🔒" } else { "" };
+        ListItem::new(format!("{}{lock}", card.full_name()))
+    });
+    let items: Vec<ListItem> = items.collect();
     let mut title = format!("Contacts – {}", app.contacts.cards.len());
     if !app.contacts.search.is_empty() {
         title.push_str(&format!(" – “{}”", app.contacts.search));
     }
-    let list = List::new(items).block(pane(&title, true)).highlight_style(highlight());
+    let block = shut_pane(app, pane(&title, true), app.contacts.shut, "encrypted ones left out");
+    let list = List::new(items).block(block).highlight_style(highlight());
     frame.render_stateful_widget(list, left, &mut app.contacts.list);
     let offset = app.contacts.list.offset();
     reachable(app, left, Pane::Cards, offset);
@@ -469,23 +492,15 @@ fn draw_tasks(frame: &mut Frame, app: &mut App, area: Rect) {
     if items.is_empty() {
         let empty = if today { "nothing is due today" } else { "nothing to do here" };
         // What could not be read is not nothing.
-        let text = match (app.tasks.unread, today) {
+        let text = match (app.tasks.shut.is_some(), today) {
             (true, false) => "",
             _ => empty,
         };
         items.push(ListItem::new(Line::from(text).fg(DIM)));
     }
     let name = app.task_list().map_or_else(|| now.strftime("Today, %a %d %b").to_string(), list_name);
-    let mut block = pane(&name, app.tasks_focus == TasksFocus::Tasks);
-    if app.tasks.unread {
-        let what = if today { "an encrypted list is left out" } else { "this list is end-to-end encrypted" };
-        let why = match (app.e2e.has_key(), app.e2e.is_unlocked()) {
-            (_, true) => "you were not given its key yet",
-            (true, false) => "K unlocks your key",
-            (false, false) => "your account has no key",
-        };
-        block = block.title_bottom(Line::from(format!(" {what}: {why} ")).fg(Color::Yellow));
-    }
+    let what = if today { "an encrypted list is left out" } else { "this list is end-to-end encrypted" };
+    let block = shut_pane(app, pane(&name, app.tasks_focus == TasksFocus::Tasks), app.tasks.shut, what);
     let list = List::new(items).block(block).highlight_style(highlight());
     frame.render_stateful_widget(list, right, &mut app.tasks.list);
     let offset = app.tasks.list.offset();
@@ -574,9 +589,27 @@ fn list_popup(
     *region = Some(PopupRegion { area, list: true, offset: state.offset(), heights, first: 0 });
 }
 
+/// How many rows a line takes when it is wrapped between words.
+fn wrapped(line: &Line, width: usize) -> usize {
+    if line.width() <= width {
+        return 1;
+    }
+    let (mut rows, mut used) = (1, 0);
+    for word in line.to_string().split_inclusive(' ') {
+        let (whole, bare) = (Span::from(word).width(), Span::from(word.trim_end()).width());
+        if used > 0 && used + bare > width {
+            (rows, used) = (rows + 1, 0);
+        }
+        rows += bare.saturating_sub(1) / width;
+        used = if bare > width { bare % width } else { used + whole };
+    }
+    rows
+}
+
 fn text_popup(frame: &mut Frame, region: &mut Option<PopupRegion>, title: &str, text: Text, footer: &str) {
-    let height = text.lines.len() as u16 + 2;
-    let area = centered(frame.area(), 76, height.clamp(5, 45));
+    let width = frame.area().width.min(76);
+    let rows: usize = text.lines.iter().map(|line| wrapped(line, width.saturating_sub(2).max(1) as usize)).sum();
+    let area = centered(frame.area(), width, (rows + 2).clamp(5, 45) as u16);
     *region = Some(PopupRegion { area, ..PopupRegion::default() });
     frame.render_widget(Clear, area);
     let block = pane(title, true).title_bottom(Line::from(format!(" {footer} ")).fg(DIM));
@@ -673,6 +706,10 @@ fn draw_popup(frame: &mut Frame, app: &App, popup: &Popup, region: &mut Option<P
                 let line = Line::from(format!("{}  {encryption}", if sealed { "🔒" } else { "  " }));
                 lines.push(if sealed { line.fg(ACCENT) } else { line.fg(DIM) });
             }
+            if message.was_sealed() && !encryption.as_ref().is_some_and(|text| text.starts_with("end-to-end")) {
+                let text = "    It has text or files of an end-to-end encrypted message, readable if sent like this.";
+                lines.push(Line::from(text).fg(Color::Red));
+            }
             if let Some(error) = error {
                 lines.push(Line::default());
                 lines.push(Line::from(error.clone()).fg(Color::Red));
@@ -684,6 +721,23 @@ fn draw_popup(frame: &mut Frame, app: &App, popup: &Popup, region: &mut Option<P
                 Text::from(lines),
                 "s send  d keep as draft  e edit  c drop",
             );
+        }
+        Popup::Unencrypted { message, keep, reason } => {
+            let what = if *keep { "This draft" } else { "This message" };
+            let mut lines = vec![
+                Line::from(format!("{what} would not be encrypted: {reason}.")).fg(Color::Red),
+                Line::from("The server and everyone it passes could read what was end-to-end encrypted:"),
+            ];
+            if message.from_sealed {
+                lines.push(Line::from("  the text and the subject taken from the encrypted message").bold());
+            }
+            let files: Vec<&str> = message.inline.iter().map(|file| file.name.as_str()).collect();
+            if !files.is_empty() {
+                lines.push(Line::from(format!("  the files attached to it: {}", files.join(", "))).bold());
+            }
+            let keys =
+                if *keep { "Enter not like this  u keep unencrypted" } else { "Enter do not send  u send unencrypted" };
+            text_popup(frame, region, "Unencrypted?", Text::from(lines), keys);
         }
         Popup::Confirm { text, .. } => text_popup(frame, region, "Sure?", Text::raw(text.clone()), "y yes  n no"),
         Popup::Unsaved { edit, error } => {
@@ -833,8 +887,12 @@ Files        Enter open folder / versions of a file   ← or Backspace up
 
 Calendar     [ ] or ←/→ a week back/on   t today   Enter details
              n new   e edit   E edit one of a series   D delete   a accept   m maybe   x decline
+             N new calendar, encrypted   K unlock your key (encrypted calendars)
+             X save as .ics   I import an .ics file
 
 Contacts     / search   n new   e or Enter edit   D delete   c write to
+             N new address book, encrypted   K unlock your key (encrypted ones)
+             X save as .vcf   I import a .vcf file
 
 Tasks        Space or x done/open (with what is open below)   Enter details
              a add in one line   s add a subtask   n new, in the editor
@@ -843,3 +901,17 @@ Tasks        Space or x done/open (with what is open below)   Enter details
 Task lists   ← or h to them   n new   N new, encrypted   R rename   D delete
 
 Events, contacts and tasks are written in the editor like messages.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_has_a_row_for_each_wrapped_line() {
+        let rows = |text: &str| wrapped(&Line::from(text.to_owned()), 10);
+        assert_eq!((rows(""), rows("ten chars."), rows("eleven char")), (1, 1, 2));
+        assert_eq!(rows("one two three four"), 2);
+        assert_eq!(rows("a-very-long-word-of-29-chars-"), 3);
+        assert_eq!(rows("so a-very-long-word-of-29-chars-"), 4);
+    }
+}
