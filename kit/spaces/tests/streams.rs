@@ -1390,6 +1390,8 @@ fn a_device_that_comes_in_again_sends_what_waited() {
     house.laptop.write(&space, &folder, &note("two")).unwrap();
     wire.passes();
     assert!(kernoid_spaces::streams::is_removed(&carol.sync(&space).unwrap_err()));
+    #[cfg(feature = "vault")]
+    assert!(!kernoid_spaces::vault::sync(&mut carol, &space).unwrap());
     assert_eq!(carol.queued(&space).unwrap(), 1, "kept");
     let report = carol.recover(&url, &space, &code, None).unwrap();
     assert_eq!((report.queued, report.rejected.len()), (0, 0), "{report:?}");

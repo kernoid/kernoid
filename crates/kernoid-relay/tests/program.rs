@@ -441,9 +441,7 @@ fn limits_are_told() {
     let (space, _) = first.found(&relay.url(), None, None, None).unwrap();
     let stream = first.space_stream(&space).unwrap();
     first.put_original(&space, &stream, &[1; 100_000]).unwrap();
-    // What there is no room for waits on the device, which says why.
-    first.put_original(&space, &stream, &[2; 100_000]).unwrap();
-    let refusal = &first.delayed(&space).unwrap()[0].reason;
+    let refusal = first.put_original(&space, &stream, &[2; 100_000]).unwrap_err().to_string();
     assert!(refusal.contains("413") && refusal.contains("the space holds as much as it may"), "{refusal}");
     // Somebody can still be taken in: the roster has a little more room.
     second(&mut first, &space);
