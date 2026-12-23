@@ -31,17 +31,18 @@ async function collectionKey(jmap: Jmap, using: string, accountId: string, colle
   }
 }
 
-/** The decrypted entries of an encrypted collection; `locked` if they cannot be read here. */
+/** The decrypted entries of an encrypted collection, or those of `ids`; `locked` if they cannot be read here. */
 export async function sealedEntries<T>(
   jmap: Jmap,
   using: string,
   accountId: string,
   collection: string,
+  ids?: string[],
 ): Promise<{ locked: boolean; entries: { id: string; value: T }[] }> {
   const fingerprint = await collectionKey(jmap, using, accountId, collection);
   const ring = await unlockedRing();
   if (!fingerprint || !ring) return { locked: true, entries: [] };
-  const result = await jmap.call<{ list: { id: string; data: string }[] }>([using, OPENPGP], "SealedItem/get", { accountId, collectionId: collection });
+  const result = await jmap.call<{ list: { id: string; data: string }[] }>([using, OPENPGP], "SealedItem/get", { accountId, collectionId: collection, ...(ids && { ids }) });
   const entries: { id: string; value: T }[] = [];
   for (const item of result.list) {
     try {

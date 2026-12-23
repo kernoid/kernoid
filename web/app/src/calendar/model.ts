@@ -2,11 +2,13 @@
 // Calendars over JMAP (draft-ietf-jmap-calendars): calendars, the instances of a time window, events as JSCalendar
 // 2.0 as kernoid writes them, invitations and answers (`sendSchedulingMessages`).
 
-import { putSealed, removeSealed, sealedEntries } from "../e2e/sealed.js";
+import { changeSealed, putSealed, removeSealed, sealedEntries } from "../e2e/sealed.js";
 import { problemOf } from "../errors.js";
 import { t } from "../i18n.js";
 import { CALENDARS, type Jmap, JmapError, MAIL } from "../jmap.js";
 import type { Seen } from "./seen.js";
+import { between, changedOverride, daysOf, followed, movedAlong, timed } from "./series.js";
+import { localIn } from "../tasks/model.js";
 
 /** What one may do in a calendar (draft-ietf-jmap-calendars, 4): kernoid takes the sets of `LEVELS` and no others. */
 export interface Rights {
@@ -120,45 +122,17 @@ export async function calendars(jmap: Jmap): Promise<Calendar[]> {
   return out;
 }
 
-/** A duration in ISO 8601 (`PT1H30M`, `P2D`) in milliseconds. */
-function millis(value: string | undefined): number {
-  const match = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(value ?? "");
-  if (!match) return 3_600_000;
-  const [, w, d, h, m, sec] = match.map((part) => Number(part ?? 0));
-  return ((((w ?? 0) * 7 + (d ?? 0)) * 24 + (h ?? 0)) * 60 + (m ?? 0)) * 60_000 + (sec ?? 0) * 1000;
-}
+type Entry = Omit<CalendarEvent, "id" | "accountId" | "calendarIds">;
 
-/** The instances of an encrypted calendar's events in a window, computed here: the server cannot. A start is read in
- * the browser's time zone – the one the app wrote it in; a repeating event repeats by its frequency (**OPEN**:
- * intervals, counts, ends and changed instances, which the app does not write either). */
+const entryOf = (calendar: Calendar, id: string, value: Entry): CalendarEvent => ({
+  ...value, id, calendarIds: { [calendar.id]: true }, accountId: calendar.accountId,
+});
+
+/** The instances of an encrypted calendar's events in a window, computed here: the server cannot. */
 async function sealedInstances(jmap: Jmap, calendar: Calendar, after: Date, before: Date): Promise<CalendarEvent[]> {
-  const { locked, entries } = await sealedEntries<Omit<CalendarEvent, "id" | "accountId">>(jmap, CALENDARS, calendar.accountId, calendar.id);
+  const { locked, entries } = await sealedEntries<Entry>(jmap, CALENDARS, calendar.accountId, calendar.id);
   calendar.locked = locked;
-  const out: CalendarEvent[] = [];
-  for (const { id, value } of entries) {
-    const first = new Date(value.start);
-    if (Number.isNaN(first.getTime())) continue;
-    const length = millis(value.duration);
-    const step = (date: Date, n: number): Date => {
-      const next = new Date(date);
-      const frequency = value.recurrenceRule?.frequency;
-      if (frequency === "daily") next.setDate(date.getDate() + n);
-      else if (frequency === "weekly") next.setDate(date.getDate() + 7 * n);
-      else if (frequency === "monthly") next.setMonth(date.getMonth() + n);
-      else if (frequency === "yearly") next.setFullYear(date.getFullYear() + n);
-      return next;
-    };
-    for (let n = 0; n < 1000; n++) {
-      const start = value.recurrenceRule ? step(first, n) : first;
-      if (start >= before) break;
-      const end = new Date(start.getTime() + length);
-      if (end > after) {
-        out.push({ ...value, id, calendarIds: { [calendar.id]: true }, accountId: calendar.accountId, utcStart: start.toISOString(), utcEnd: end.toISOString() });
-      }
-      if (!value.recurrenceRule) break;
-    }
-  }
-  return out;
+  return entries.flatMap(({ id, value }) => between(entryOf(calendar, id, value), after, before));
 }
 
 /** The instances of the visible calendars between `after` and `before`. */
@@ -180,7 +154,12 @@ export async function instances(jmap: Jmap, list: Calendar[], after: Date, befor
   return out.sort((a, b) => (a.utcStart ?? "").localeCompare(b.utcStart ?? ""));
 }
 
-export async function event(jmap: Jmap, accountId: string, id: string): Promise<CalendarEvent | undefined> {
+/** One event as a whole; of an encrypted calendar, read here. */
+export async function event(jmap: Jmap, accountId: string, id: string, calendar?: Calendar): Promise<CalendarEvent | undefined> {
+  if (calendar && encrypted(calendar)) {
+    const [entry] = (await sealedEntries<Entry>(jmap, CALENDARS, accountId, calendar.id, [id])).entries;
+    return entry && timed(entryOf(calendar, id, entry.value));
+  }
   const result = await jmap.call<{ list: Omit<CalendarEvent, "accountId">[] }>([CALENDARS], "CalendarEvent/get", { accountId, ids: [id] });
   const found = result.list[0];
   return found ? { ...found, accountId } : undefined;
@@ -260,6 +239,48 @@ function sealedObject(form: EventForm, own: string): Record<string, unknown> {
   return value;
 }
 
+/** What a form says of an existing event as `EventForm.start` and `end`. */
+export function times(event: CalendarEvent): [string, string] {
+  if (event.showWithoutTime) {
+    const start = event.start.slice(0, 10);
+    const end = new Date(`${start}T00:00:00`);
+    end.setDate(end.getDate() + daysOf(event) - 1);
+    return [start, localInput(end).slice(0, 10)];
+  }
+  const start = new Date(event.utcStart ?? event.start);
+  return [localInput(start), localInput(new Date(event.utcEnd ?? start))];
+}
+
+/** What the form changes in an event of an encrypted calendar, or in one instance: nothing else is written, so what another
+ * program made of the rest stays. An event keeps the time zone it was made in. */
+export function changes(shown: CalendarEvent, form: EventForm, own: string): Record<string, unknown> {
+  const value = sealedObject(form, own);
+  const drop = (...names: string[]) => names.forEach((name) => delete value[name]);
+  const [start, end] = times(shown);
+  const allDay = shown.showWithoutTime ?? false;
+  if (form.allDay === allDay && form.start === start && form.end === end) drop("start", "duration", "showWithoutTime", "timeZone");
+  else if (!form.allDay && !allDay && shown.timeZone) {
+    value.start = localIn(new Date(form.start), shown.timeZone);
+    value.timeZone = shown.timeZone;
+  }
+  if (form.title === (shown.title ?? "")) drop("title");
+  if (form.description === (shown.description ?? "")) drop("description");
+  if (form.location === (Object.values(shown.locations ?? {})[0]?.name ?? "")) drop("locations");
+  if (form.meeting === (Object.values(shown.virtualLocations ?? {})[0]?.uri ?? "")) drop("virtualLocations");
+  if (form.repeat === (shown.recurrenceRule?.frequency ?? "")) drop("recurrenceRule");
+  drop("@type");
+  return value;
+}
+
+/** The event with these changes. What single instances had goes along to another time; a series that repeats otherwise has
+ * other instances. */
+export function withChanges<T extends Pick<CalendarEvent, "start" | "recurrenceOverrides">>(event: T, patch: Record<string, unknown>): T {
+  const out: Record<string, unknown> = { ...event, ...patch };
+  if ("recurrenceRule" in patch) out.recurrenceOverrides = null;
+  else if (event.recurrenceOverrides && typeof patch.start === "string") out.recurrenceOverrides = movedAlong(event.recurrenceOverrides, event.start, patch.start);
+  return Object.fromEntries(Object.entries(out).filter(([, value]) => value !== null)) as T;
+}
+
 /** Whether invitations and answers can be sent from an account's calendars: they are email, and the user's own account may
  * be without mail. Of one that shares a calendar the session does not say it; the server refuses then. */
 function canInvite(jmap: Jmap, accountId: string): boolean {
@@ -301,9 +322,12 @@ export async function create(jmap: Jmap, form: EventForm, own: string): Promise<
   await change(jmap, form.calendar.accountId, { create: { e: { ...object(form, own), calendarIds: { [form.calendar.id]: true } } } });
 }
 
-export async function update(jmap: Jmap, id: string, form: EventForm, own: string): Promise<void> {
+/** Changes an event as a whole; `shown` is what the form was filled with. */
+export async function update(jmap: Jmap, shown: CalendarEvent, form: EventForm, own: string): Promise<void> {
+  const { id } = shown;
   if (encrypted(form.calendar)) {
-    await putSealed(jmap, CALENDARS, form.calendar.accountId, form.calendar.id, id, sealedObject(form, own));
+    const patch = changes(shown, form, own);
+    await changeSealed<Entry>(jmap, CALENDARS, form.calendar.accountId, form.calendar.id, id, (event) => withChanges(event, patch));
     return;
   }
   await change(jmap, form.calendar.accountId, { update: { [id]: { ...object(form, own), calendarIds: { [form.calendar.id]: true } } } });
@@ -314,11 +338,10 @@ const key = (calendar: Calendar): string => `${calendar.accountId}/${calendar.id
 /**
  * The calendars an event can go to. Within an account all; anywhere else it is made anew, which goes for what the page
  * can carry over: an event with participants stays in its account, where their answers arrive, one that is not public
- * with its owner (KPR 0004, 9.1), and into an encrypted calendar go only series the page can repeat.
+ * with its owner (KPR 0004, 9.1), and into an encrypted calendar go only series the page can repeat (`series.ts`).
  */
 export function places(event: CalendarEvent, from: Calendar, writable: Calendar[]): Calendar[] {
-  const { frequency: _frequency, "@type": _type, ...more } = event.recurrenceRule ?? { frequency: "" };
-  const rich = Object.keys(more).length > 0 || Object.keys(event.recurrenceOverrides ?? {}).length > 0;
+  const rich = Boolean(event.recurrenceRule) && !followed(event.recurrenceRule);
   const meeting = Object.keys(event.participants ?? {}).length > 0;
   const open = (event.privacy ?? "public") === "public";
   return writable.filter((to) => {
@@ -333,7 +356,9 @@ export function carried(event: CalendarEvent, form: EventForm, own: string): Rec
   const { id: _id, accountId: _account, baseEventId: _base, recurrenceId: _recurrence, calendarIds: _calendars, ...rest } = event;
   const { utcStart: _start, utcEnd: _end, isOrigin: _origin, ...all } = rest as typeof rest & { isDraft?: boolean };
   delete all.isDraft;
-  return { ...all, ...(encrypted(form.calendar) ? sealedObject(form, own) : object(form, own)) };
+  const { participants, organizerCalendarAddress } = object(form, own);
+  const others = encrypted(form.calendar) ? {} : { participants, organizerCalendarAddress, ...form.seen };
+  return { "@type": "Event", ...withChanges({ ...all, ...others }, changes(event, form, own)) };
 }
 
 /** Changes an event and moves it, where it is stored elsewhere then – in another account or as an encrypted entry –:
@@ -369,20 +394,37 @@ export const elsewhere = (from: Calendar, to: Calendar): boolean =>
 /** What an instance of a series may differ in from its series. */
 const OVERRIDDEN = ["title", "start", "duration", "showWithoutTime", "description", "locations", "virtualLocations"];
 
-/** Changes one instance of a series: its override in the event's `recurrenceOverrides` (RFC 8984, 4.3.5). */
-export async function updateInstance(jmap: Jmap, series: CalendarEvent, recurrenceId: string, form: EventForm, own: string): Promise<void> {
+/** Changes one instance of a series, `shown` in the form: its override in the event's `recurrenceOverrides` (RFC 8984,
+ * 4.3.5). */
+export async function updateInstance(jmap: Jmap, series: CalendarEvent, shown: CalendarEvent, form: EventForm, own: string): Promise<void> {
+  const id = shown.recurrenceId ?? "";
+  if (encrypted(form.calendar)) {
+    const { recurrenceRule: _rule, ...patch } = changes({ ...shown, recurrenceRule: series.recurrenceRule ?? null }, form, own);
+    await sealedOverride(jmap, form.calendar, series.id, id, (before) => changedOverride(before, patch));
+    return;
+  }
   const whole = object(form, own);
   const patch: Record<string, unknown> = Object.fromEntries(OVERRIDDEN.map((key) => [key, whole[key]]));
   if (whole.timeZone !== series.timeZone) patch.timeZone = whole.timeZone;
-  await overrideInstance(jmap, series, recurrenceId, patch);
+  await overrideInstance(jmap, series, id, patch);
 }
 
 /** Leaves one instance of a series out. */
-export async function removeInstance(jmap: Jmap, series: CalendarEvent, recurrenceId: string): Promise<void> {
-  await overrideInstance(jmap, series, recurrenceId, { excluded: true });
+export async function removeInstance(jmap: Jmap, series: CalendarEvent, recurrenceId: string, calendar?: Calendar): Promise<void> {
+  if (calendar && encrypted(calendar)) await sealedOverride(jmap, calendar, series.id, recurrenceId, () => ({ excluded: true }));
+  else await overrideInstance(jmap, series, recurrenceId, { excluded: true });
 }
 
-async function overrideInstance(jmap: Jmap, series: CalendarEvent, recurrenceId: string, patch: Record<string, unknown>): Promise<void> {
+type Override = Record<string, unknown>;
+
+async function sealedOverride(jmap: Jmap, calendar: Calendar, series: string, id: string, how: (before?: Override) => Override): Promise<void> {
+  await changeSealed<Entry>(jmap, CALENDARS, calendar.accountId, calendar.id, series, (event) => ({
+    ...event,
+    recurrenceOverrides: { ...event.recurrenceOverrides, [id]: how(event.recurrenceOverrides?.[id]) },
+  }));
+}
+
+async function overrideInstance(jmap: Jmap, series: CalendarEvent, recurrenceId: string, patch: Override): Promise<void> {
   const overrides = { ...(series.recurrenceOverrides ?? {}), [recurrenceId]: patch };
   await change(jmap, series.accountId, { update: { [series.id]: { recurrenceOverrides: overrides } } });
 }

@@ -102,8 +102,9 @@ collection's own key; kernoid keeps its public key, its secret key wrapped for e
 OpenPGP message it cannot read.
 
 - **What it costs:** CalDAV and CardDAV do not show such collections; the server cannot search them, tell free/busy
-  times, send invitations or remind of a task – the app hides participants and reminders for them. A repeating event
-  repeats by its frequency only.
+  times, send invitations or remind of a task – the app hides participants and reminders for them. Of a
+  repeating event, the web app finds the instances of a rule that says how often, until when or how many times, and those
+  changed, removed or added one by one.
 - **JMAP** (`https://kernoid.dev/jmap/openpgp`): `kernoid:collectionKey` on calendars, task lists and address books;
   `kernoid:newEncrypted` (`publicKey`, `sealed`) on a new one; `SealedItem/get` and `SealedItem/set` (`collectionId`,
   entries with `data`) for its entries, `CollectionKey/get` and `/set` (`members/<account id>`) for its key. A plain
@@ -116,7 +117,7 @@ OpenPGP message it cannot read.
 
 {: .note }
 OPEN: a new key for an encrypted collection once someone is taken out, sharing address books in the web app, invitations
-sent by the app, changed instances of a series.
+sent by the app, rules such as "the first Monday" in the web app.
 
 ## Calendars, contacts and tasks without a server
 

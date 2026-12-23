@@ -14,6 +14,7 @@
   import EventDialog, { type EventStart } from "./EventDialog.svelte";
   import PrivateEvent from "./PrivateEvent.svelte";
   import { type Calendar, type CalendarEvent, LEVELS, calendars, encrypted, instances, level, shareCalendar, withheld } from "./model.js";
+  import { daysOf } from "./series.js";
   import { current, e2e, refresh as refreshE2e } from "../e2e/e2e.svelte.js";
   import { createSealedCollection } from "../e2e/sealed.js";
   import Unlock from "../e2e/Unlock.svelte";
@@ -98,7 +99,7 @@
   function onDay(event: CalendarEvent, day: Date): boolean {
     if (event.showWithoutTime) {
       const start = event.start.slice(0, 10);
-      const days = Number(/P(\d+)D/.exec(event.duration ?? "")?.[1] ?? "1");
+      const days = daysOf(event);
       const key = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
       const startDate = new Date(`${start}T00:00:00`);
       for (let index = 0; index < days; index++) {

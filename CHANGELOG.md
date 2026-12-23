@@ -426,6 +426,10 @@ reactivates the account.
 - A hold now keeps the trash and junk of whom it covers from being emptied by their retention.
 - A stream purged while the relay could not be reached is removed there even if another device gave it a new key
   meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
+- The web app shows changed and removed instances of a series in an encrypted calendar, and changes or removes one itself.
+  It left them out, and saving the series **deleted them**, with all else another program had written of the event. Events
+  there are shown in their own time zone.
+- An all-day event has no time of day in the web app's dialog, which showed the day before west of UTC.
 - The web app moves an event to a calendar of another account or an encrypted one: it asked the wrong account to change it,
   which failed. It is made there and removed here now; calendars that cannot take it as it is – with participants, or
   private – are not offered. A repeating event keeps its interval and end when something else of it is changed.
