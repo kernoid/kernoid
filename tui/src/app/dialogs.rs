@@ -110,6 +110,8 @@ pub struct Input {
 pub enum Destroy {
     Emails {
         ids: Vec<String>,
+        /// The mailbox they are shown in: only from there they go, where they are in others too.
+        mailbox: Option<String>,
     },
     Node {
         id: String,
@@ -729,9 +731,13 @@ impl App {
                         self.delete_tasks(&list, &ids, format!("{title} deleted"))
                     }
                     Destroy::TaskList { list, tasks } => self.delete_task_list(&list, tasks),
-                    Destroy::Emails { ids } => {
+                    Destroy::Emails { ids, mailbox } => {
                         let Some(account) = self.mail_account().map(str::to_owned) else { return };
-                        if self.attempt(|app| block(mail::destroy_all(&app.client, &account, &ids))).is_some() {
+                        let removed = self.attempt(|app| match &mailbox {
+                            Some(mailbox) => block(mail::remove_from(&app.client, &account, &ids, mailbox)),
+                            None => block(mail::destroy_all(&app.client, &account, &ids)),
+                        });
+                        if removed.is_some() {
                             self.info("deleted");
                             self.after_email_left(&ids);
                         }
