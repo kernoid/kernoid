@@ -36,9 +36,9 @@ pub struct Cron {
     nth_weekdays: Vec<(u8, u8)>,
     /// `xL`: the last weekday `x` of the month, bit as `weekdays`.
     last_weekdays: u8,
-    /// The days field begins with `*`: only the weekdays restrict the day.
+    /// The days field begins with `*` – all days, or a step over them: a day matches both fields, not either.
     any_day: bool,
-    /// The weekdays field begins with `*`: only the days of the month restrict the day.
+    /// The same of the weekdays field.
     any_weekday: bool,
     /// The hours field begins with `*`: runs in both passes of a fold.
     absolute: bool,
@@ -194,7 +194,9 @@ fn field(kind: Kind, text: &str) -> Result<Field, CronError> {
         let mut at = from;
         while at <= to {
             field.bits |= 1 << at;
-            at += step.unwrap_or(1);
+            // A step beyond the field leaves its first value.
+            let Some(next) = at.checked_add(step.unwrap_or(1)) else { break };
+            at = next;
         }
     }
     if matches!(kind, Kind::Weekdays) && field.bits & (1 << 7) != 0 {
@@ -370,13 +372,13 @@ impl Cron {
         self.months & (1 << date.month()) != 0
     }
 
-    /// Days and weekdays: both restricted, either matches (POSIX); a field beginning with `*` restricts nothing.
+    /// Days and weekdays: both named, either matches (POSIX). Where one begins with `*`, both must – `*` itself holds
+    /// every day, `*/2` every other.
     fn day_matches(&self, date: Date) -> bool {
-        match (self.any_day, self.any_weekday) {
-            (true, true) => true,
-            (true, false) => self.weekday_matches(date),
-            (false, true) => self.month_day_matches(date),
-            (false, false) => self.month_day_matches(date) || self.weekday_matches(date),
+        if self.any_day || self.any_weekday {
+            self.month_day_matches(date) && self.weekday_matches(date)
+        } else {
+            self.month_day_matches(date) || self.weekday_matches(date)
         }
     }
 
@@ -549,9 +551,46 @@ mod tests {
                 "2026-02-27T00:00:00+00:00"
             ]
         );
-        // A field beginning with `*` restricts nothing: only Fridays that are odd days.
-        assert_eq!(runs("0 0 */2 * fri", "2026-02-01T00:00:00Z", "UTC", 1), ["2026-02-06T00:00:00+00:00"]);
+        // The same with ranges and lists: the 1st to 3rd, or a Monday.
+        assert_eq!(
+            runs("0 0 1-3 * mon", "2026-02-01T00:00:00Z", "UTC", 3),
+            ["2026-02-02T00:00:00+00:00", "2026-02-03T00:00:00+00:00", "2026-02-09T00:00:00+00:00"]
+        );
         assert_eq!(runs("0 0 * * fri", "2026-02-07T00:00:00Z", "UTC", 1), ["2026-02-13T00:00:00+00:00"]);
+    }
+
+    #[test]
+    fn steps_over_all_days_restrict_them() {
+        // Every other day of the month, whatever the weekday.
+        assert_eq!(
+            runs("0 0 */2 * *", "2026-02-01T00:00:00Z", "UTC", 3),
+            ["2026-02-03T00:00:00+00:00", "2026-02-05T00:00:00+00:00", "2026-02-07T00:00:00+00:00"]
+        );
+        // Sundays, Tuesdays, Thursdays and Saturdays; 2026-02-01 is a Sunday.
+        assert_eq!(
+            runs("0 0 * * */2", "2026-02-01T00:00:00Z", "UTC", 4),
+            [
+                "2026-02-03T00:00:00+00:00",
+                "2026-02-05T00:00:00+00:00",
+                "2026-02-07T00:00:00+00:00",
+                "2026-02-08T00:00:00+00:00"
+            ]
+        );
+        // With a step over all days, both fields must match: Fridays that are odd days.
+        assert_eq!(
+            runs("0 0 */2 * fri", "2026-02-01T00:00:00Z", "UTC", 2),
+            ["2026-02-13T00:00:00+00:00", "2026-02-27T00:00:00+00:00"]
+        );
+        assert_eq!(runs("0 0 13 * */5", "2026-02-01T00:00:00Z", "UTC", 1), ["2026-02-13T00:00:00+00:00"]);
+    }
+
+    #[test]
+    fn a_step_beyond_the_field_takes_its_first_value() {
+        assert_eq!(
+            runs("5/4294967295 * * * *", "2026-01-01T00:00:00Z", "UTC", 2),
+            ["2026-01-01T00:05:00+00:00", "2026-01-01T01:05:00+00:00"]
+        );
+        assert_eq!(runs("*/100 0 * * *", "2026-01-01T00:00:00Z", "UTC", 1), ["2026-01-02T00:00:00+00:00"]);
     }
 
     #[test]
