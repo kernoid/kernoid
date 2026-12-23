@@ -262,6 +262,22 @@ pub async fn refresh(tokens: &Tokens, options: &Options) -> Result<Tokens> {
     Ok(new)
 }
 
+/// The body of an OAuth answer – or its error (RFC 6749, 5.2): one without a code is not about the login but about the
+/// server or a proxy, and is its status.
+async fn answer(response: kernoid_http::Response) -> Result<Value> {
+    let status = response.status().as_u16();
+    let body: std::result::Result<Value, _> = response.json(MAX_ANSWER).await;
+    if status == 200 {
+        return body.map_err(|error| Error::Protocol(error.to_string()));
+    }
+    let body = body.unwrap_or_default();
+    let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_owned);
+    Err(match text("error") {
+        Some(kind) => Error::Method { kind, description: text("error_description") },
+        None => Error::Status(status, text("detail")),
+    })
+}
+
 async fn tokens(
     endpoint: &str,
     client_id: &str,
@@ -277,16 +293,11 @@ async fn tokens(
         .body(body)
         .send()
         .await?;
-    let status = response.status().as_u16();
-    let body: Value = response.json(MAX_ANSWER).await.map_err(|error| Error::Protocol(error.to_string()))?;
-    if status != 200 {
-        let kind = body.get("error").and_then(Value::as_str).unwrap_or("invalid_grant").to_owned();
-        if kind == "invalid_grant" {
-            return Err(Error::Unauthorized);
-        }
-        let description = body.get("error_description").and_then(Value::as_str).map(str::to_owned);
-        return Err(Error::Method { kind, description });
-    }
+    let body = answer(response).await.map_err(|error| match error {
+        // Said in so many words: whatever else went wrong, the login may still be good.
+        Error::Method { kind, .. } if kind == "invalid_grant" => Error::Unauthorized,
+        error => error,
+    })?;
     let answer: TokenAnswer = serde_json::from_value(body).map_err(|error| Error::Protocol(error.to_string()))?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
     Ok(Tokens {
@@ -344,14 +355,8 @@ pub async fn begin_device(server: &str, options: &Options) -> Result<DeviceLogin
         .body(body)
         .send()
         .await?;
-    let status = response.status().as_u16();
-    let body: Value = response.json(MAX_ANSWER).await.map_err(|error| Error::Protocol(error.to_string()))?;
-    if status != 200 {
-        let kind = body.get("error").and_then(Value::as_str).unwrap_or("invalid_request").to_owned();
-        let description = body.get("error_description").and_then(Value::as_str).map(str::to_owned);
-        return Err(Error::Method { kind, description });
-    }
-    let answer: DeviceAnswer = serde_json::from_value(body).map_err(|error| Error::Protocol(error.to_string()))?;
+    let answer: DeviceAnswer =
+        serde_json::from_value(answer(response).await?).map_err(|error| Error::Protocol(error.to_string()))?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
     Ok(DeviceLogin {
         user_code: answer.user_code,
