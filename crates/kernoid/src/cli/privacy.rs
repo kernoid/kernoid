@@ -167,6 +167,7 @@ pub(crate) async fn run(config: &Arc<Config>, command: PrivacyCommand) -> error:
             let account = person(account).await?;
             let subject = account.id.to_string();
             let id = privacy.request(account.instance, account.tenant, &subject, kind, OPERATOR, now).await?;
+            kernoid_server::removal::carry_on(&stores.db).await;
             println!("{id}");
             if kind == Kind::Erase {
                 let periods = privacy.periods(account.instance, account.tenant).await?;
@@ -242,6 +243,7 @@ pub(crate) async fn run(config: &Arc<Config>, command: PrivacyCommand) -> error:
             let holds = privacy.holds(instance, tenant, now).await?;
             ensure!(holds.iter().any(|held| held.id == hold), "no such hold in this tenant");
             privacy.lift_hold(instance, tenant, hold, OPERATOR).await?;
+            kernoid_server::removal::carry_on(&stores.db).await;
         }
         PrivacyCommand::Retention { tenant, kind, minimum, maximum } => {
             let instance = identity.tenant_instance(tenant).await?;

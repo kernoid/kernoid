@@ -332,10 +332,13 @@ signatures stay valid), retention periods and holds, requests with their due dat
 (inventory, export, erase, restrict) every service and program implements, and export archives (ZIP with a manifest of
 every entry). The feature `privacy` of `kernoid-platform` carries them out on a server: subject keys, the event
 store's erasure, requests and their flows through the registered holders, records of erasures without personal data,
-and the list of erased subjects applied again after a backup is restored. Every store of kernoid is
+and the list of erased subjects applied again after a backup is restored. A program without kernoid uses the same in
+PostgreSQL or SQLite: `privacy::migrate_alone(&Db::from(pool))` once as the owner, `Privacy::alone(pool, main_keys)`
+with its holders and any object storage of `kernoid-blob`, `run_due` on a schedule, `apply_erased_list` before it
+serves. Every store of kernoid is
 such a holder; the API for it is on the page [Privacy]({{ '/privacy/' | relative_url }}).
 
-### Limits (proposed)
+### Limits
 
-[KPR 0021](https://github.com/kernoid/kernoid/blob/main/kpr/0021-limits.md) proposes meters, quotas and rate limits
-shared by all processes, as a feature `limits` of `kernoid-platform`. It is not built yet.
+[KPR 0021](https://github.com/kernoid/kernoid/blob/main/kpr/0021-limits.md): meters, quotas and rate limits shared by all
+processes, the feature `limits` of `kernoid-platform`, in PostgreSQL or SQLite.

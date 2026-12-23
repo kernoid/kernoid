@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"id!\" FROM emails WHERE account_id = $1 AND id = ANY($2)\n                   UNION SELECT id FROM threads WHERE account_id = $1 AND id = ANY($2)\n                   UNION SELECT id FROM email_submissions WHERE account_id = $1 AND id = ANY($2)\n                   UNION SELECT id FROM mailboxes WHERE account_id = $1 AND id = ANY($2)\n                   UNION SELECT id FROM sieve_scripts WHERE account_id = $1 AND id = ANY($2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "98a4d0666aef4e4166b924adfb597529726ad66c5966371bbc91f652baea5e3e"
+}

@@ -7,6 +7,8 @@
 //! A deletion is accepted in one transaction, with the job that carries it out. What a crash interrupts goes on with the
 //! next run of the schedule, since everything still to do can be read from the database.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use jiff::Timestamp;
 use kernoid_accounts::{
     Identity, IdentityError,
@@ -29,13 +31,14 @@ use crate::{AppState, errors::Answer, jobs::stores::PRIVACY_REQUESTS, stores::St
 const WORKER: &str = "system";
 /// Accounts of a deleted tenant whose erasure begins in one round.
 const ACCOUNTS: i64 = 500;
+/// Tenants looked at in one go.
+const TENANTS: i64 = 1000;
 
 /// A refusal of privacy as the command it is part of tells it.
 fn passed(error: PrivacyError) -> Error {
     match error {
         PrivacyError::Refused(reason) => Error::Refused(Box::new(IdentityError::Refused(reason))),
         PrivacyError::Events(error) => error,
-        PrivacyError::Database(error) => Error::Database(error),
         other => Error::Database(sqlx::Error::Protocol(other.to_string())),
     }
 }
@@ -50,46 +53,65 @@ async fn wake_worker(connection: &mut PgConnection, db: &PgPool) -> Result<(), E
     Ok(())
 }
 
+/// Has the worker look at the privacy requests now, after one was made or a hold lifted. If it cannot be asked, the
+/// schedule does it a few minutes later.
+pub async fn carry_on(db: &PgPool) {
+    let woken = async { wake_worker(&mut *db.acquire().await?, db).await };
+    if let Err(error) = woken.await {
+        tracing::warn!(%error, "the worker was not woken for a privacy request");
+    }
+}
+
 /// What runs last in the transaction that deletes an account: refused while a hold covers something of it, and its
 /// erasure begins.
 fn erasing(
+    identity: &Identity,
     privacy: &Privacy,
     (instance, tenant): (Uuid, Uuid),
     account: Uuid,
     by: &str,
 ) -> impl for<'c> Fn(&'c mut PgConnection) -> InlineFuture<'c> + Clone + Send + Sync + 'static {
-    let (privacy, by) = (privacy.clone(), by.to_owned());
+    let (db, privacy, by) = (identity.events().pool().clone(), privacy.clone(), by.to_owned());
     move |connection| {
-        let (privacy, by) = (privacy.clone(), by.clone());
+        let (db, privacy, by) = (db.clone(), privacy.clone(), by.clone());
         Box::pin(async move {
             let subject = account.to_string();
-            privacy.refuse_held(connection, instance, tenant, Some(&subject)).await.map_err(passed)?;
-            privacy.begin_erasure(connection, instance, tenant, &subject, &by).await.map_err(passed)?;
-            wake_worker(connection, privacy.events().pool()).await
+            privacy.refuse_held(&mut *connection, instance, tenant, Some(&subject)).await.map_err(passed)?;
+            privacy.begin_erasure(&mut *connection, instance, tenant, &subject, &by).await.map_err(passed)?;
+            wake_worker(connection, &db).await
         })
     }
+}
+
+/// Refuses to delete the tenant the relay is open for.
+fn refuse_open(tenant: Uuid, open_for: Option<Uuid>) -> Result<(), IdentityError> {
+    if open_for != Some(tenant) {
+        return Ok(());
+    }
+    let reason = "the relay is open for this tenant: change relay.open_for_tenant in the configuration and restart \
+                  kernoid first";
+    Err(IdentityError::Refused(reason.into()))
 }
 
 /// The same for a tenant: any hold in it refuses, and so does a relay that keeps the spaces anyone founds for it
 /// (`open_for`) – they would go on being founded for a tenant that is gone. The erasures of its accounts begin with the
 /// worker's next round.
 fn clearing(
+    identity: &Identity,
     privacy: &Privacy,
     instance: Uuid,
     tenant: Uuid,
     open_for: Option<Uuid>,
 ) -> impl for<'c> Fn(&'c mut PgConnection) -> InlineFuture<'c> + Clone + Send + Sync + 'static {
-    let privacy = privacy.clone();
+    let (db, privacy) = (identity.events().pool().clone(), privacy.clone());
     move |connection| {
-        let privacy = privacy.clone();
+        let (db, privacy) = (db.clone(), privacy.clone());
         Box::pin(async move {
-            if open_for == Some(tenant) {
-                let reason = "the relay is open for this tenant: change relay.open_for_tenant in the configuration and \
-                              restart kernoid first";
-                return Err(Error::Refused(Box::new(IdentityError::Refused(reason.into()))));
-            }
-            privacy.refuse_held(connection, instance, tenant, None).await.map_err(passed)?;
-            wake_worker(connection, privacy.events().pool()).await
+            refuse_open(tenant, open_for).map_err(|refused| Error::Refused(Box::new(refused)))?;
+            privacy.refuse_held(&mut *connection, instance, tenant, None).await.map_err(passed)?;
+            // Restored from an older backup, it is known as deleted.
+            privacy.note_deleted_tenant(&mut *connection, instance, tenant).await.map_err(passed)?;
+            wake_worker(connection, &db).await
         })
     }
 }
@@ -97,7 +119,7 @@ fn clearing(
 /// Deletes an account of the tenant administered – with `service`, only a service account.
 pub(crate) async fn admin_remove_account(state: &AppState, admin: &Admin, account: Uuid, service: bool) -> Answer<()> {
     let (identity, privacy) = (&state.identity, crate::privacy::needed(state, admin, Permission::AccountsManage)?);
-    let begin = erasing(privacy, (admin.instance(), admin.tenant()), account, &admin.creator());
+    let begin = erasing(identity, privacy, (admin.instance(), admin.tenant()), account, &admin.creator());
     if service {
         identity.admin_remove_service_account(admin, account, begin).await?;
     } else {
@@ -113,13 +135,14 @@ pub(crate) async fn admin_remove_tenant(
     tenant: Uuid,
     with_content: bool,
 ) -> Answer<()> {
-    let privacy = crate::privacy::needed(state, admin, Permission::TenantsManage)?;
+    let (identity, privacy) = (&state.identity, crate::privacy::needed(state, admin, Permission::TenantsManage)?);
     #[cfg(feature = "relay")]
     let open_for = state.relay.as_ref().and_then(kernoid_relay::Relay::open_for);
     #[cfg(not(feature = "relay"))]
     let open_for = None;
-    let begin = clearing(privacy, admin.instance(), tenant, open_for);
-    Ok(state.identity.admin_remove_tenant(admin, tenant, with_content, begin).await?)
+    privacy.prepare(admin.instance()).await.map_err(|error| IdentityError::from(passed(error)))?;
+    let begin = clearing(identity, privacy, admin.instance(), tenant, open_for);
+    Ok(identity.admin_remove_tenant(admin, tenant, with_content, begin).await?)
 }
 
 /// Deletes an account, for the operator.
@@ -131,7 +154,7 @@ pub async fn remove_account(
 ) -> Result<(), IdentityError> {
     let tenant = identity.account(account).await?.tenant;
     let instance = identity.tenant_instance(tenant).await?;
-    identity.remove_account(account, by, erasing(privacy, (instance, tenant), account, by)).await
+    identity.remove_account(account, by, erasing(identity, privacy, (instance, tenant), account, by)).await
 }
 
 /// Deletes a tenant, for the operator. `open_for` is the one the relay is open for ([`Stores::open_tenant`]).
@@ -144,7 +167,9 @@ pub async fn remove_tenant(
     by: &str,
 ) -> Result<(), IdentityError> {
     let instance = identity.tenant_instance(tenant).await?;
-    identity.remove_tenant(instance, tenant, with_content, by, clearing(privacy, instance, tenant, open_for)).await
+    privacy.prepare(instance).await.map_err(passed)?;
+    let begin = clearing(identity, privacy, instance, tenant, open_for);
+    identity.remove_tenant(instance, tenant, with_content, by, begin).await
 }
 
 /// Why the worker could not clear a deleted tenant; it tries again.
@@ -164,10 +189,11 @@ pub enum ClearError {
 /// One run of the worker: the accounts of deleted tenants are given to privacy, every request that is due goes on, and
 /// tenants of which nothing is left to erase are cleared.
 pub async fn run(stores: &Stores, privacy: &Privacy) -> Result<Progress, ClearError> {
+    remove_restored(stores, privacy).await?;
     while erase_accounts(stores, privacy).await? == ACCOUNTS as usize {}
     let progress = privacy.run_due(Timestamp::now()).await?;
-    let ready = sqlx::query_scalar!(
-        "SELECT t.id FROM tenants t
+    let ready = sqlx::query!(
+        "SELECT t.id, t.instance_id FROM tenants t
          WHERE t.removed_at IS NOT NULL AND t.cleared_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.tenant_id = t.id
                              AND NOT EXISTS (SELECT 1 FROM privacy_requests r
@@ -177,13 +203,77 @@ pub async fn run(stores: &Stores, privacy: &Privacy) -> Result<Progress, ClearEr
     )
     .fetch_all(&stores.db)
     .await?;
+    // Whom only the database knows as deleted would be back after a restore.
+    let instances: BTreeSet<Uuid> = ready.iter().map(|tenant| tenant.instance_id).collect();
+    for instance in instances {
+        privacy.store_erased_list(instance).await?;
+    }
     for tenant in ready {
+        let (instance, tenant) = (tenant.instance_id, tenant.id);
         // The others are not to wait for one that fails.
-        if let Err(error) = clear_tenant(stores, tenant).await {
+        if let Err(error) = clear_tenant(stores, privacy, instance, tenant).await {
             tracing::warn!(%tenant, %error, "clearing a deleted tenant failed; it is tried again");
         }
     }
     Ok(progress)
+}
+
+/// After a restore, before the installation serves (`kernoid migrate`) and before the worker works: what the lists of
+/// erased subjects know is entered in the database, and who is on them is erased again. Returns how many were; tenants
+/// that were deleted follow with the worker's first round.
+pub async fn after_restore(stores: &Stores, privacy: &Privacy) -> Result<usize, ClearError> {
+    for instance in sqlx::query_scalar!("SELECT id FROM instances").fetch_all(&stores.db).await? {
+        privacy.adopt_erased_list(instance).await?;
+    }
+    Ok(privacy.apply_erased_list(Timestamp::now()).await?)
+}
+
+/// Deletes the tenants again that were deleted since the backup that was restored (KPR 0020, 4.4).
+async fn remove_restored(stores: &Stores, privacy: &Privacy) -> Result<(), ClearError> {
+    let mut last = Uuid::nil();
+    loop {
+        let tenants = sqlx::query!(
+            "SELECT id, instance_id FROM tenants WHERE removed_at IS NULL AND id > $1 ORDER BY id LIMIT $2",
+            last,
+            TENANTS,
+        )
+        .fetch_all(&stores.db)
+        .await?;
+        let mut of: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+        for tenant in &tenants {
+            of.entry(tenant.instance_id).or_default().push(tenant.id);
+        }
+        for (instance, tenants) in of {
+            for tenant in privacy.deleted_tenants(instance, &tenants).await? {
+                match remove_again(stores, privacy, instance, tenant).await {
+                    Ok(()) => tracing::warn!(%tenant, "a tenant deleted after the backup was taken is deleted again"),
+                    // By a hold the restore brought back, or as the last that can be administered.
+                    Err(error) => {
+                        tracing::warn!(%tenant, %error, "a tenant deleted before is back and stays; it is tried again");
+                    }
+                }
+            }
+        }
+        match tenants.last() {
+            Some(tenant) if tenants.len() == TENANTS as usize => last = tenant.id,
+            _ => return Ok(()),
+        }
+    }
+}
+
+async fn remove_again(stores: &Stores, privacy: &Privacy, instance: Uuid, tenant: Uuid) -> Result<(), IdentityError> {
+    let identity = stores.identity();
+    // Asked first: a tenant that is kept is to stay as it is.
+    let open_for = stores.open_tenant().ok().flatten();
+    refuse_open(tenant, open_for)?;
+    let mut tx = stores.db.begin().await?;
+    privacy.refuse_held(&mut tx, instance, tenant, None).await.map_err(passed)?;
+    tx.rollback().await?;
+    if identity.instance_registration_tenant(instance).await? == Some(tenant) {
+        identity.set_registration_tenant(instance, None, WORKER).await?;
+    }
+    identity.set_tenant_active(instance, tenant, false, WORKER).await?;
+    remove_tenant(&identity, privacy, open_for, tenant, true, WORKER).await
 }
 
 /// Begins to erase accounts of deleted tenants, of whatever kind; returns how many.
@@ -209,7 +299,7 @@ async fn erase_accounts(stores: &Stores, privacy: &Privacy) -> Result<usize, Cle
 
 /// Removes what a deleted tenant still has once its accounts are erased, its keys last: with them goes whatever a backup
 /// of the object storage alone still holds.
-async fn clear_tenant(stores: &Stores, tenant: Uuid) -> Result<(), ClearError> {
+async fn clear_tenant(stores: &Stores, privacy: &Privacy, instance: Uuid, tenant: Uuid) -> Result<(), ClearError> {
     let db = &stores.db;
     #[cfg(feature = "relay")]
     {
@@ -223,9 +313,7 @@ async fn clear_tenant(stores: &Stores, tenant: Uuid) -> Result<(), ClearError> {
     let mut tx = db.begin().await?;
     sqlx::query!("DELETE FROM dkim_keys WHERE tenant_id = $1", tenant).execute(&mut *tx).await?;
     sqlx::query!("DELETE FROM jitsi_rooms WHERE tenant_id = $1", tenant).execute(&mut *tx).await?;
-    sqlx::query!("DELETE FROM privacy_consent_texts WHERE owner = $1", tenant).execute(&mut *tx).await?;
-    sqlx::query!("DELETE FROM privacy_retention WHERE owner = $1", tenant).execute(&mut *tx).await?;
-    sqlx::query!("DELETE FROM privacy_settings WHERE owner = $1", tenant).execute(&mut *tx).await?;
+    privacy.forget_owner(&mut tx, instance, tenant).await?;
     garbage::sooner(&mut tx, tenant, "").await?;
     tx.commit().await?;
     while garbage::collect(db, &stores.blobs, 500).await? > 0 {}

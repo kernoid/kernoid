@@ -1924,7 +1924,7 @@
    "layer": "server",
    "area": "blocks",
    "licence": "AGPL-3.0-or-later",
-   "description": "kernoid's server building blocks in PostgreSQL: access grants, a job queue with runners, notifications, privacy and retention",
+   "description": "kernoid's server building blocks in PostgreSQL and SQLite: access grants, a job queue with runners, notifications, privacy and retention",
    "path": "crates/kernoid-platform",
    "default": [],
    "features": [
@@ -1984,7 +1984,7 @@
      "enables": [
       "kernoid-db?/sqlite"
      ],
-     "note": "The parts that are on kernoid-db (`access`, `jobs`, `limits`, `notify`, `webhooks`) in SQLite, too: a server on one machine."
+     "note": "Every part in SQLite, too: a server on one machine."
     },
     {
      "name": "webhooks",
