@@ -8,6 +8,7 @@ import { type Following, type Series, following } from "../calendar/following.js
 import { type Seen, seenChange, seenOf } from "../calendar/seen.js";
 import { createSealedCollection } from "../e2e/sealed.js";
 import { type Jmap, JmapError, TASKS } from "../jmap.js";
+import { type Links, sameLinks } from "../ui/attachments.js";
 import { belowSealed, countSealed, createSealed, destroySealed, doneSealed, isSealed, openSealed, updateSealed } from "./sealed.js";
 
 export interface List extends TaskList {
@@ -434,10 +435,12 @@ export interface TaskForm {
   until: string;
   /** What others see of it in a list one shares. */
   seen: Seen;
+  /** What is attached, and links to somewhere (KPR 0004, 20). */
+  links: Links;
 }
 
 export const EMPTY: TaskForm = {
-  title: "", description: "", date: "", time: "", priority: 0, reminder: "", reminderEmail: false, repeat: "", interval: 1, until: "", seen: "public",
+  title: "", description: "", date: "", time: "", priority: 0, reminder: "", reminderEmail: false, repeat: "", interval: 1, until: "", seen: "public", links: {},
 };
 
 /** The reminders on offer: for a time, and for a whole day – at nine in the morning. */
@@ -495,6 +498,7 @@ export function formOf(entry: Entry): TaskForm {
     interval: rule?.interval ?? 1,
     until: rule?.until?.slice(0, 10) ?? "",
     seen: seenOf(entry.series ?? entry),
+    links: entry.links ?? {},
   };
 }
 
@@ -532,6 +536,7 @@ export function changes(before: TaskForm, after: TaskForm, task?: Entry, single 
   const differ = (...keys: (keyof TaskForm)[]): boolean => keys.some((key) => before[key] !== after[key]);
   if (differ("title")) patch.title = after.title.trim();
   if (differ("description")) patch.description = after.description.trim() ? after.description : null;
+  if (!sameLinks(before.links, after.links)) patch.links = Object.keys(after.links).length > 0 ? after.links : null;
   if (differ("priority")) patch.priority = after.priority;
   if (!single) Object.assign(patch, seenChange(before.seen, after.seen));
   const dates = differ("date", "time");

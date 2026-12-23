@@ -8,6 +8,15 @@ import { t } from "./i18n.js";
 /** How kernoid's words begin where a hold refuses a deletion (KPR 0020, 5.2): not a matter of permissions. */
 const HELD = "a hold is in force";
 
+/** What the server says of attachments and pictures (KPR 0004, 20), by its words: the types are those of anything else. */
+const ATTACHED: [RegExp, string][] = [
+  [/^links: an object has at most/, "At most 20 files can be attached."],
+  [/^attachments go with an invitation/, "Who is invited elsewhere gets the files with the invitation: at most 5 MB in all. Attach less, or a link."],
+  [/^media: .* is not a picture/, "This is not a picture a contact can have: take a PNG, JPEG, GIF, WebP, AVIF or HEIC."],
+  [/^the content contains malware/, "The virus scan found something in the file: it is not kept."],
+  [/^the content could not be checked for malware/, "The virus scan cannot be reached right now, and without it no file is taken. Try again later."],
+];
+
 /** An error of a JMAP call, or one of this app in the same form. */
 export class JmapError extends Error {
   constructor(
@@ -146,6 +155,8 @@ function said(meaning: Meaning | undefined, detail: string | undefined, otherwis
   if (meaning === NOT_ALLOWED && detail?.startsWith(HELD)) {
     return { text: t("Your organisation has to keep this for now: a hold is in force. It cannot be deleted for good.") };
   }
+  const known = ATTACHED.find(([words]) => detail && words.test(detail));
+  if (known) return { text: t(known[1]) };
   if (!meaning) return { text: otherwise };
   return meaning[1] && detail ? { text: t(meaning[0]), detail } : { text: t(meaning[0]) };
 }

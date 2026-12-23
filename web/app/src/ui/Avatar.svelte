@@ -23,14 +23,15 @@
     return hash % 360;
   });
 
-  let failed = $state(false);
+  /** The picture that could not be loaded: another one may. */
+  let failed = $state<string>();
   // Their picture, if they set one: given, or found by address among the tenant's.
   const picture = $derived(src ?? avatarOfAddress(address));
 </script>
 
 <span class="avatar" style:--size={`${size}px`} style:--hue={hue} aria-hidden="true">
-  {#if picture && !failed}
-    <img src={picture} alt="" onerror={() => (failed = true)} />
+  {#if picture && picture !== failed}
+    <img src={picture} alt="" onerror={() => (failed = picture)} />
   {:else}
     {initials}
   {/if}

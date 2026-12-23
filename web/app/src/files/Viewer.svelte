@@ -6,6 +6,7 @@
   import { loaded } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { t } from "../i18n.js";
+  import { modal } from "../ui/modal.js";
   import { kindOf, text } from "./kind.js";
 
   let {
@@ -34,18 +35,13 @@
     kind !== "text" ? Promise.resolve("") : body ? Promise.resolve(new TextDecoder().decode(body)) : text(inline, size),
   );
 
-  $effect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onclose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  const keyboard = modal(() => onclose());
 </script>
 
-<!-- A click beside the sheet closes it; the keyboard closes it with Escape (the listener above). -->
+<!-- A click beside the sheet closes it; the keyboard closes it with Escape (ui/modal.ts). -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <div
+  {@attach keyboard}
   class="overlay viewer"
   role="dialog"
   aria-modal="true"

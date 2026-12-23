@@ -2,13 +2,14 @@
 <!-- Tasks: the lists of the account and those shared with it, and what is to do in them. What is done is folded away; a
      task that repeats shows the instance that is next. -->
 <script lang="ts">
-  import { CalendarDays, ListTodo, Lock, Pencil, Plus, Repeat, Share2, Trash2, UsersRound } from "../ui/icons.js";
+  import { CalendarDays, ListTodo, Lock, Paperclip, Pencil, Plus, Repeat, Share2, Trash2, UsersRound } from "../ui/icons.js";
   import Icon from "../ui/Icon.svelte";
   import { changed, message, resource, touch, useJmap } from "../app.svelte.js";
   import { current as keyInUse, e2e, refresh as refreshE2e } from "../e2e/e2e.svelte.js";
   import Unlock from "../e2e/Unlock.svelte";
   import Failure from "../Failure.svelte";
   import { counted, locale, t } from "../i18n.js";
+  import { attached } from "../ui/attachments.js";
   import { sure } from "../ui/sure.svelte.js";
   import { toast } from "../ui/toasts.svelte.js";
   import ListDialog from "./ListDialog.svelte";
@@ -262,6 +263,7 @@
           </span>
         {/if}
         {#if entry.series || entry.recurrenceRule}<span role="img" aria-label={t("Repeats")} data-tip={t("Repeats")}><Icon icon={Repeat} size={13} /></span>{/if}
+        {#if attached(entry.links) > 0}<span role="img" aria-label={t("Attachments")} data-tip={t("Attachments")}><Icon icon={Paperclip} size={13} /></span>{/if}
         {#if priority(entry)}<span>{t("Priority")}: {priority(entry)}</span>{/if}
         {#if !current && list}<span>{list.name}</span>{/if}
         {#if isDone && parentTitle(entry)}<span>{t("in {name}", { name: parentTitle(entry) ?? "" })}</span>{/if}

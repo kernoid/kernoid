@@ -16,6 +16,8 @@
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
   import { modal } from "../ui/modal.js";
+  import Attachments from "../ui/Attachments.svelte";
+  import type { Links } from "../ui/attachments.js";
   import { sure } from "../ui/sure.svelte.js";
   import {
     type Calendar,
@@ -99,6 +101,8 @@
   let repeat = $state<EventForm["repeat"]>((instance?.recurrenceRule?.frequency as EventForm["repeat"]) ?? "");
   const seenBefore = seenOf(instance);
   let seen = $state(seenBefore);
+  let links = $state.raw<Links>(instance?.links ?? {});
+  let uploading = $state(0);
   let error = $state<unknown>();
   let busy = $state(false);
   // An instance of a series: this one alone, or the whole series – with the series' own start and end.
@@ -113,6 +117,7 @@
     if (!event || !series) return;
     [start, end] = scope === "all" ? times(event) : [startText, endText];
     repeat = (event.recurrenceRule?.frequency as EventForm["repeat"]) ?? "";
+    links = (scope === "all" ? event.links : instance?.links) ?? {};
     // An instance alone stays in the calendar of its series.
     if (scope === "one" && initialCalendar) calendarId = `${initialCalendar.accountId}/${initialCalendar.id}`;
   });
@@ -173,6 +178,7 @@
       location,
       meeting,
       description,
+      ...(sealedChoice ? {} : { links }),
       participants: participants.split(/[,;\s]+/).filter(Boolean),
       repeat,
       seen: seenChoice ? seenChange(seenBefore, seen) : {},
@@ -351,6 +357,17 @@
       <span>{t("Description")}</span>
       <textarea rows={4} bind:value={description} disabled={!canEdit}></textarea>
     </label>
+    {#if chosen}
+      <Attachments
+        bind:links
+        bind:uploading
+        accountId={chosen.accountId}
+        from={instance?.accountId ?? chosen.accountId}
+        {canEdit}
+        sealed={sealedChoice}
+        invites={participants.trim() !== ""}
+      />
+    {/if}
     {#if instance && !organizer && mine}
       <div class="answer">
         <span>
@@ -387,7 +404,7 @@
       <span class="grow"></span>
       <button type="button" class="quiet" onclick={() => onclose(false)}>{t("Cancel")}</button>
       {#if canEdit}
-        <button type="submit" class="primary" disabled={busy}>{t("Save")}</button>
+        <button type="submit" class="primary" disabled={busy || uploading > 0}>{t("Save")}</button>
       {/if}
     </div>
   </form>
