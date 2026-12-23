@@ -9,6 +9,7 @@ import '../app/format.dart';
 import '../app/notice_inbox.dart';
 import '../widgets/states.dart';
 import 'account.dart' show KSettingsState;
+import 'home.dart' show wideLayout;
 
 /// The inbox of notices from kernoid and from programs built on it: read, opened, deleted here (KPR 0019).
 class NoticesPage extends StatefulWidget {
@@ -89,12 +90,14 @@ class _NoticesPageState extends State<NoticesPage> {
         actions: [
           ListenableBuilder(
             listenable: widget.inbox,
-            builder: (context, _) => KButton(
-              key: const ValueKey('mark-all-read'),
-              tone: KTone.quiet,
-              label: l.markAllRead,
-              onPressed: widget.inbox.unread == 0 ? null : () => _run(_account.markAllNoticesRead),
-            ),
+            builder: (context, _) {
+              const key = ValueKey('mark-all-read');
+              final mark = widget.inbox.unread == 0 ? null : () => _run(_account.markAllNoticesRead);
+              // On a phone the words would leave no room for the title.
+              return MediaQuery.sizeOf(context).width >= wideLayout
+                  ? KButton(key: key, tone: KTone.quiet, label: l.markAllRead, onPressed: mark)
+                  : KIconButton(key: key, icon: KIcons.listChecks, tooltip: l.markAllRead, onPressed: mark);
+            },
           ),
         ],
       ),

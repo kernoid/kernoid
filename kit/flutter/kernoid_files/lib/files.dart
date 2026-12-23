@@ -971,18 +971,23 @@ class _Trail extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: ListView(
-              key: const ValueKey('trail'),
-              scrollDirection: Axis.horizontal,
-              reverse: true,
-              children: [
-                // Reversed, so that the end – the directory shown – stays in sight.
-                for (final (i, d) in path.indexed.toList().reversed) ...[
-                  crumb(d.id == trash?.id ? l.trash : d.name, path.sublist(0, i + 1), i == path.length - 1),
-                  Center(child: Icon(KIcons.chevronRight, size: 14, color: k.faint)),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ListView(
+                key: const ValueKey('trail'),
+                scrollDirection: Axis.horizontal,
+                // As wide as it is, at the start; a longer one shows its end.
+                shrinkWrap: true,
+                reverse: true,
+                children: [
+                  // Reversed, so that the end – the directory shown – stays in sight.
+                  for (final (i, d) in path.indexed.toList().reversed) ...[
+                    crumb(d.id == trash?.id ? l.trash : d.name, path.sublist(0, i + 1), i == path.length - 1),
+                    Center(child: Icon(KIcons.chevronRight, size: 14, color: k.faint)),
+                  ],
+                  crumb(storeName(l, store), const [], path.isEmpty),
                 ],
-                crumb(storeName(l, store), const [], path.isEmpty),
-              ],
+              ),
             ),
           ),
           ...actions.expand((a) => [const SizedBox(width: 4), a]),

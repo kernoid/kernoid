@@ -368,6 +368,10 @@ reactivates the account.
 
 ### Fixed
 
+- **App kit on phones and tablets:** the bar on top of a page had to share its height with the system's status bar – on an
+  iPhone hardly anything was left of it. It grows by it now; beside the side bar, mail and files no longer lie below the
+  status bar. The trail of a directory begins at the left, and people in mail have the initials and the colour the web
+  app gives them (`KAvatar.address`).
 - **Notices could not be deleted, nor expired ones cleaned up, where kernoid runs as a role of its own** (Compose, Helm, the
   operator): the statement needed a right on `notify_destroyed` the role never had.
 - **The relay could lose a large original**: of two uploads of the same one at the same time, the second left the object marked for

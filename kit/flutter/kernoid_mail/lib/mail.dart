@@ -949,7 +949,7 @@ class _EmailList extends StatelessWidget {
                         children: [
                           GestureDetector(
                             onTap: () => onChoose(i),
-                            child: KAvatar(name: e.from.firstOrNull?.email ?? who, size: 34),
+                            child: KAvatar(name: who, address: e.from.firstOrNull?.email, size: 34),
                           ),
                           if (unread)
                             Positioned(
@@ -1099,7 +1099,7 @@ class _EmailViewState extends State<EmailView> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  KAvatar(name: sender?.email ?? people(e.from), size: 40),
+                  KAvatar(name: people(e.from), address: sender?.email, size: 40),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
