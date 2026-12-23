@@ -8,7 +8,7 @@
 //! parameters may come without a name (`TEL;WORK;VOICE:`), and quoted-printable values (with their soft line breaks and
 //! `CHARSET`) are decoded into plain values.
 
-use std::fmt::{self, Write as _};
+use std::fmt;
 
 use crate::time::Time;
 
@@ -264,7 +264,7 @@ pub(crate) fn parse_blocks(text: &str) -> Result<Vec<Block>, Error> {
     let mut stack: Vec<Block> = Vec::new();
     let mut top = Vec::new();
     for line in logical_lines(text) {
-        let Some(property) = parse_line(&line) else { continue };
+        let Some(property) = parse_line(line) else { continue };
         if property.group.is_none() && property.is("BEGIN") {
             let name = property.value.trim().to_ascii_uppercase();
             if name.is_empty() {
@@ -352,7 +352,7 @@ fn logical_lines(text: &str) -> Vec<String> {
 }
 
 /// One logical line as a property; `None` for a line that is not one.
-fn parse_line(line: &str) -> Option<Property> {
+fn parse_line(mut line: String) -> Option<Property> {
     let bytes = line.as_bytes();
     let mut position = 0;
     // The name, with its group.
@@ -425,8 +425,10 @@ fn parse_line(line: &str) -> Option<Property> {
         }
         params.push(Param { name: param_name, values });
     }
-    let mut property =
-        Property { group, name: name.to_ascii_uppercase(), params, value: line[position + 1..].to_owned() };
+    let name = name.to_ascii_uppercase();
+    // What is left of the line is the value: it may be large, and is not copied.
+    line.drain(..=position);
+    let mut property = Property { group, name, params, value: line };
     decode_value(&mut property);
     Some(property)
 }
@@ -502,7 +504,7 @@ fn windows_1252(byte: u8) -> char {
 }
 
 /// Writes a property as a content line, folded at 75 octets, ending in CRLF.
-pub(crate) fn write_property(out: &mut String, property: &Property) {
+pub(crate) fn write_property(out: &mut impl fmt::Write, property: &Property) -> fmt::Result {
     let mut line = String::new();
     if let Some(group) = &property.group {
         line.push_str(group);
@@ -521,8 +523,7 @@ pub(crate) fn write_property(out: &mut String, property: &Property) {
         }
     }
     line.push(':');
-    line.push_str(&property.value);
-    fold(out, &line);
+    fold(out, line.chars().chain(property.value.chars()))
 }
 
 fn write_param_value(out: &mut String, value: &str) {
@@ -545,28 +546,33 @@ fn write_param_value(out: &mut String, value: &str) {
 }
 
 /// A line folded at 75 octets (RFC 5545, 3.1), never inside a character.
-fn fold(out: &mut String, line: &str) {
+fn fold(out: &mut impl fmt::Write, line: impl Iterator<Item = char>) -> fmt::Result {
     let mut width = 0;
-    for c in line.chars() {
+    for c in line {
         let len = c.len_utf8();
         if width + len > 75 {
-            out.push_str("\r\n ");
+            out.write_str("\r\n ")?;
             width = 1;
         }
-        out.push(c);
+        out.write_char(c)?;
         width += len;
     }
-    out.push_str("\r\n");
+    out.write_str("\r\n")
 }
 
 /// Writes a block and what it holds.
-pub(crate) fn write_block(out: &mut String, name: &str, properties: &[Property], inner: impl FnOnce(&mut String)) {
-    let _ = write!(out, "BEGIN:{name}\r\n");
+pub(crate) fn write_block<W: fmt::Write>(
+    out: &mut W,
+    name: &str,
+    properties: &[Property],
+    inner: impl FnOnce(&mut W) -> fmt::Result,
+) -> fmt::Result {
+    write!(out, "BEGIN:{name}\r\n")?;
     for property in properties {
-        write_property(out, property);
+        write_property(out, property)?;
     }
-    inner(out);
-    let _ = write!(out, "END:{name}\r\n");
+    inner(out)?;
+    write!(out, "END:{name}\r\n")
 }
 
 #[cfg(test)]
@@ -635,7 +641,7 @@ mod tests {
     fn long_lines_fold_between_characters() {
         let mut out = String::new();
         let property = Property::text("SUMMARY", &"ä".repeat(60)).with_param("X-NOTE", "a:b");
-        write_property(&mut out, &property);
+        write_property(&mut out, &property).unwrap();
         for line in out.split("\r\n").filter(|line| !line.is_empty()) {
             assert!(line.len() <= 75, "{line}");
         }

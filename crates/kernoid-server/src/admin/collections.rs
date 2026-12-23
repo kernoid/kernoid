@@ -4,8 +4,7 @@
 
 use axum::{
     Json,
-    body::Bytes,
-    extract::{Path, Query, State},
+    extract::{Path, Query, Request, State},
     http::header,
     response::{IntoResponse, Response},
 };
@@ -247,25 +246,39 @@ pub(crate) async fn export(
 }
 
 /// Stores the events of an iCalendar file in a calendar, or the contacts of a vCard file in an address book (the
-/// request body, up to 2 MiB); one with a UID that is there already is replaced (needs `accounts.manage`).
+/// request body, up to 128 MiB – what an export has; 2 MiB with an idempotency key); one with a UID that is there already
+/// is replaced (needs `accounts.manage`). A tenant has one import of more than 2 MiB at a time (429).
 #[utoipa::path(post, path = "/v1/accounts/{id}/collections/{collection}/import", tag = "calendars",
     params(TenantHeader), request_body(content = String, content_type = "text/calendar"),
-    responses((status = 200, body = ImportedView), (status = 400, body = Problem), (status = 404, body = Problem)))]
+    responses((status = 200, body = ImportedView), (status = 400, body = Problem), (status = 404, body = Problem),
+        (status = 413, body = Problem), (status = 429, body = Problem), (status = 503, body = Problem)))]
 pub(crate) async fn import(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path((account, collection)): Path<(String, String)>,
-    body: Bytes,
+    request: Request,
 ) -> Response {
-    let result = async {
+    let place = async {
         let owner = id(&account, "the account")?;
         let collection = id(&collection, "the calendar or address book").at("collection")?;
-        let text = std::str::from_utf8(&body)
+        groupware_admin::may_import(&state, &admin, owner, collection).await?;
+        Ok((owner, collection))
+    };
+    let (owner, collection) = match place.await {
+        Ok(place) => place,
+        Err(error) => return problem(error),
+    };
+    let (parts, body) = request.into_parts();
+    let mut file = match state.imports.take(admin.tenant(), &parts.headers, body).await {
+        Ok(file) => file,
+        Err(response) => return response,
+    };
+    let result = async {
+        let text = String::from_utf8(std::mem::take(&mut file.body))
             .map_err(|_| kernoid_groupware::GroupwareError::Invalid("the file is not UTF-8".into()))?;
         groupware_admin::import(&state, &admin, owner, collection, text).await
-    }
-    .await;
-    respond(result, |imported| Json(ImportedView::from(imported)).into_response())
+    };
+    respond(result.await, |imported| Json(ImportedView::from(imported)).into_response())
 }
 
 async fn own(

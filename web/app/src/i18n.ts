@@ -82,7 +82,7 @@ const de: Record<string, string> = {
   "Copy or move": "Kopieren oder verschieben",
   Notifications: "Benachrichtigungen",
   "Vacation response": "Abwesenheitsnotiz",
-  "Larger than 2 MiB: import it with the CLI (kernoid mail import-mbox).": "Größer als 2 MiB: bitte mit der CLI importieren (kernoid mail import-mbox).",
+  "Larger than 128 MiB: import it with the CLI (kernoid mail import-mbox).": "Größer als 128 MiB: bitte mit der CLI importieren (kernoid mail import-mbox).",
   "{imported} imported, {failed} not readable.": "{imported} importiert, {failed} nicht lesbar.",
   "{imported} imported.": "{imported} importiert.",
   "1 email": "1 E-Mail",

@@ -3,7 +3,7 @@
 //! calendar, one vCard file (`.vcf`) with every contact of an address book. An import splits the file by UID into
 //! objects and stores each as a client would; one that is there already is replaced.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use kernoid_mail::MailError;
 use kernoid_pim::{Component, Property, ical, vcard};
@@ -54,13 +54,15 @@ impl Groupware {
     }
 
     /// Stores the events of an iCalendar file in a calendar, one object per UID with the time zones it may need.
-    pub async fn import_calendar(&self, viewer: Viewer, calendar: Uuid, text: &str) -> Result<Imported> {
+    pub async fn import_calendar(&self, viewer: Viewer, calendar: Uuid, text: impl Into<String>) -> Result<Imported> {
         let account = viewer.account();
         self.calendar(account, calendar).await?;
         // What names contents of an account here did not come from outside.
-        let named = attachments::without(text);
-        let text = named.as_deref().unwrap_or(text);
-        let calendars = ical::parse_all(text).map_err(|_| GroupwareError::Invalid("not an iCalendar file".into()))?;
+        let text = text.into();
+        let text = attachments::without(&text).unwrap_or(text);
+        let calendars = ical::parse_all(&text).map_err(|_| GroupwareError::Invalid("not an iCalendar file".into()))?;
+        // A file may be large: it is not kept in more than one form.
+        drop(text);
         let mut zones: Vec<Component> = Vec::new();
         let mut by_uid: BTreeMap<String, Vec<Component>> = BTreeMap::new();
         let mut imported = Imported::default();
@@ -80,10 +82,12 @@ impl Groupware {
             return Err(GroupwareError::Invalid("no events in the file".into()));
         }
         for (uid, components) in by_uid {
-            let mut object = Component::calendar(crate::PROD_ID);
-            object.components.extend(zones.iter().cloned());
-            object.components.extend(components);
-            let object = object.to_string();
+            let object = {
+                let mut object = Component::calendar(crate::PROD_ID);
+                object.components.extend(zones.iter().cloned());
+                object.components.extend(components);
+                object.to_string()
+            };
             let existing = self.events_by_uid(viewer, &uid).await?.into_iter().find(|event| event.calendar == calendar);
             let object = self.imported(viewer, existing.as_ref().map(|event| event.id), object).await;
             let result = match (existing, object) {
@@ -129,15 +133,28 @@ impl Groupware {
     }
 
     /// Stores the vCards of a file in an address book; one without a UID gets one.
-    pub async fn import_addressbook(&self, account: Uuid, addressbook: Uuid, text: &str) -> Result<Imported> {
+    pub async fn import_addressbook(
+        &self,
+        account: Uuid,
+        addressbook: Uuid,
+        text: impl Into<String>,
+    ) -> Result<Imported> {
         self.addressbook(account, addressbook).await?;
         let mut imported = Imported::default();
-        let named = attachments::without(text);
-        let cards = vcard::parse_all(named.as_deref().unwrap_or(text))
-            .map_err(|_| GroupwareError::Invalid("not a vCard file".into()))?;
+        let text = text.into();
+        let text = attachments::without(&text).unwrap_or(text);
+        let cards = vcard::parse_all(&text).map_err(|_| GroupwareError::Invalid("not a vCard file".into()))?;
+        drop(text);
         if cards.is_empty() {
             return Err(GroupwareError::Invalid("no contacts in the file".into()));
         }
+        let mut there: HashMap<String, Uuid> = self
+            .contacts(account, Some(addressbook))
+            .await?
+            .into_iter()
+            .map(|contact| (contact.uid, contact.id))
+            .collect();
+        let viewer = Viewer::owner(account);
         for mut card in cards {
             let uid = match card.uid() {
                 Some(uid) => uid,
@@ -147,23 +164,23 @@ impl Groupware {
                     uid
                 }
             };
-            let card = card.to_string();
+            let object = card.to_string();
+            drop(card);
             let name = crate::resource_name(&uid, Uuid::now_v7(), "vcf");
-            let existing =
-                self.contacts(account, Some(addressbook)).await?.into_iter().find(|contact| contact.uid == uid);
-            let viewer = Viewer::owner(account);
-            let card = self.imported(viewer, existing.as_ref().map(|contact| contact.id), card).await;
+            let existing = there.get(&uid).copied();
+            let card = self.imported(viewer, existing, object).await;
             let result = match (existing, card) {
                 (_, Err(error)) => Err(error),
-                (Some(contact), Ok(card)) => {
-                    self.replace_contact(Viewer::owner(account), contact.id, &card).await.map(|_| ())
-                }
+                (Some(id), Ok(card)) => self.replace_contact(viewer, id, &card).await.map(|_| id),
                 (None, Ok(card)) => {
-                    self.put_contact(Viewer::owner(account), addressbook, &name, &card, Expect::New).await.map(|_| ())
+                    self.put_contact(viewer, addressbook, &name, &card, Expect::New).await.map(|(new, _)| new.id)
                 }
             };
             match result {
-                Ok(()) => imported.stored += 1,
+                Ok(id) => {
+                    imported.stored += 1;
+                    there.insert(uid, id);
+                }
                 Err(
                     error @ (GroupwareError::Invalid(_)
                     | GroupwareError::TooLarge { .. }
@@ -184,7 +201,8 @@ impl Groupware {
             Some(id) => self.object_text(viewer, id).await?,
             None => None,
         };
-        Ok(self.received(viewer, before.as_deref(), &object, |_| None).await?.unwrap_or(object))
+        let received = self.received_within(viewer, before.as_deref(), &object, |_| None, usize::MAX).await?;
+        Ok(received.unwrap_or(object))
     }
 
     /// The text of an event, a task or a contact the viewer reads.

@@ -279,6 +279,6 @@ kernoid mail import-mbox <ACCOUNT> Archive.mbox --mailbox archive
 ```
 
 The API does the same per mailbox: `GET` and `POST /v1/accounts/{id}/mail/mailboxes/{mailbox}/mbox` (by id or
-role; imports up to 2 MiB – larger files with the CLI). Moving whole accounts from another provider comes with the
+role; imports up to 128 MiB – larger files with the CLI). Moving whole accounts from another provider comes with the
 migration module.
 

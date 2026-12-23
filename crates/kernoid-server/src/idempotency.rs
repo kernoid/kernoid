@@ -78,7 +78,7 @@ pub(crate) async fn layer(State(state): State<AppState>, request: Request, next:
         return next.run(Request::from_parts(parts, body)).await;
     };
     let Ok(body) = axum::body::to_bytes(body, BODY_LIMIT).await else {
-        return Failure::new(Code::TooLarge, "the request is too large").into_response();
+        return Failure::new(Code::TooLarge, "a request with an idempotency key has at most 2 MiB").into_response();
     };
     let target = parts.uri.path_and_query().map_or("", |target| target.as_str());
     // The length says where the target ends.

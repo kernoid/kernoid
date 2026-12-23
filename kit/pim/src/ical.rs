@@ -117,20 +117,16 @@ impl Component {
         }
     }
 
-    fn write(&self, out: &mut String) {
+    fn write(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         content::write_block(out, &self.name, &self.properties, |out| {
-            for component in &self.components {
-                component.write(out);
-            }
-        });
+            self.components.iter().try_for_each(|component| component.write(out))
+        })
     }
 }
 
 impl fmt::Display for Component {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut out = String::new();
-        self.write(&mut out);
-        f.write_str(&out)
+        self.write(f)
     }
 }
 

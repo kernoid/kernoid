@@ -33,6 +33,10 @@ read either. Nothing else about services needs care while both run.
 - **`Blob/copy`** (RFC 8620, 6.3): blobs one may read in one account become uploads of another without passing through the
   client; the web app moves events with attachments with it. In Rust `Client::copy_blobs`, typed in `@kernoid/sdk`. A
   request with it or with `Blob/upload` has the time of a transfer, no longer 30 seconds.
+- **Imports as large as exports** (KPR 0024, 4): `POST …/collections/{collection}/import` and `…/mailboxes/{mailbox}/mbox`
+  take up to 128 MiB instead of 2, with contents above 8 MiB in an object; whether the caller may is settled before the
+  file is read. Over 2 MiB a tenant has one at a time (`429`) and the process works on one at a time; the memory for one is
+  about eight times its size. Large address books are imported without reading all contacts again for each.
 - **`calendars` is an account's service of its own** (KPR 0003, 4; migration 0152) beside `mail` and `files`: calendars, tasks
   and contacts, for people without a mailbox too – who registered with an address from elsewhere or came through a provider.
   A tenant gives it to everybody with the rule `calendars: all`. Who has or gets mail keeps calendars as before: by default

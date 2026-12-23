@@ -139,6 +139,11 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   it gives (section 5). A tenant the caller may not see answers `404`, as if it did not exist.
 - **Bodies** are JSON of at most 2 MiB; a request may take 30 seconds. Every response has
   an `x-request-id`, which the log carries too.
+- **Imports** (`POST …/collections/{collection}/import`, `POST …/mail/mailboxes/{mailbox}/mbox`) take a file of up to
+  128 MiB: what an export has at the most (KPR 0004, 20), written as text. That the caller may import there is settled
+  before any of the body is read. A file over 2 MiB is held in memory within bounds: those that arrive at once share
+  256 MiB, one at a time is worked on, a tenant has one under way (`429`), and one that finds no room within 30 seconds
+  gets `503`, both with `retry-after`. One that stops arriving for 30 seconds is given up (`408`).
 - **`PUT`** sets a state and MAY be repeated; `PATCH` changes only the members it names; `DELETE` of what is gone
   answers `404`.
 - **Deleting for good** takes two steps where people or a whole organisation hang on it. An account of a person, a shared
@@ -204,7 +209,8 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   - A group shows its members and addresses, so they are part of its version: a new name based on an older list of
     members is refused. Adding or removing a member takes no `If-Match`, so two of those never refuse each other.
 - **One request, one change.** A `PATCH` that names several members takes effect as a whole or not at all.
-- **Idempotency.** A `POST` that creates something MAY carry `idempotency-key`, up to 128 visible ASCII characters. The
+- **Idempotency.** A `POST` that creates something MAY carry `idempotency-key`, up to 128 visible ASCII characters, and
+  then has at most 2 MiB, an import too. The
   first answer is kept for 24 hours per caller, tenant acted on and key, and given again for the same request, with the
   header `idempotent-replayed: true`; the same key with another request answers `409`, and so does one whose first
   request is still being worked on. Only what succeeded is kept – a request that failed may be sent again with its key.
