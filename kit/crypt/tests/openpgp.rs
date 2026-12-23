@@ -4,9 +4,13 @@
 
 use kernoid_crypt::openpgp::{
     Error, Kind, PublicKey, SecretKey,
+    compose::{self, Mailbox},
     keys::{normalize_recovery_code, recovery_code},
-    message::{decrypt, encrypt},
-    mime::{OBSCURED_SUBJECT, decrypt_message, decrypt_summary, encrypt_message, encrypted_summary, is_encrypted},
+    message::{Decrypted, decrypt, encrypt},
+    mime::{
+        OBSCURED_SUBJECT, Sender, decrypt_message, decrypt_summary, encrypt_message, encrypted_summary, is_encrypted,
+        sender,
+    },
 };
 
 const MAIL: &[u8] = b"From: Ada <ada@example.org>\r\nTo: Bob <bob@example.org>\r\nSubject: The plan\r\n\
@@ -166,4 +170,116 @@ fn drafts_are_built_and_read_back() {
 
 fn base64_encode(data: &[u8]) -> String {
     kernoid_codec::base64::STANDARD.encode(data)
+}
+
+fn mailbox(name: &str, email: &str) -> Mailbox {
+    Mailbox { name: (!name.is_empty()).then(|| name.to_owned()), email: email.to_owned() }
+}
+
+/// A signature by a key of an address of the outer `From`.
+fn good() -> Decrypted {
+    Decrypted { data: Vec::new(), signed: true, verified_by: Some("0123".into()) }
+}
+
+/// Encrypts `inner` signed by bob, puts `outer` in place of the `From` outside, and opens it as an app does: the
+/// signature checked against bob's keys.
+fn delivered(inner: &str, outer: &str) -> (Vec<Mailbox>, Sender) {
+    let (ada, bob) = (key(Kind::Compatible, "ada@example.org"), key(Kind::Compatible, "bob@example.org"));
+    let mail = format!("{inner}To: ada@example.org\r\nSubject: Hi\r\n\r\nPay this.\r\n");
+    let sealed = String::from_utf8(encrypt_message(mail.as_bytes(), &[&ada.public()], Some(&bob)).unwrap()).unwrap();
+    let sealed = format!("{outer}{}", sealed.strip_prefix(inner).unwrap());
+    let outside = compose::parse(sealed.as_bytes()).unwrap().from;
+    let opened = decrypt_message(sealed.as_bytes(), &[&ada], &[&bob.public()]).unwrap();
+    assert!(opened.verified_by.is_some());
+    let inside = compose::parse(&opened.data).unwrap().from;
+    let shown = sender(&outside, &inside, &opened);
+    (outside, shown)
+}
+
+#[test]
+fn a_signature_does_not_vouch_for_another_sender_inside() {
+    let (outside, shown) = delivered("From: The Boss <boss@example.org>\r\n", "From: Bob <bob@example.org>\r\n");
+    assert_eq!(shown.from, outside, "the sender the mail was delivered from is shown");
+    assert_eq!(shown.from, [mailbox("Bob", "bob@example.org")]);
+    assert_eq!(shown.claimed, Some(vec![mailbox("The Boss", "boss@example.org")]));
+    assert!(shown.verified, "it is Bob's signature, and Bob is shown");
+}
+
+#[test]
+fn an_address_in_a_display_name_is_no_address() {
+    let (_, shown) = delivered("From: \"bob@example.org\" <boss@example.org>\r\n", "From: Bob <bob@example.org>\r\n");
+    assert_eq!(shown.from, [mailbox("Bob", "bob@example.org")]);
+    assert_eq!(shown.claimed, Some(vec![mailbox("bob@example.org", "boss@example.org")]));
+    // The other way round, the address outside is the one that counts.
+    let (_, shown) = delivered("From: boss@example.org\r\n", "From: \"boss@example.org\" <bob@example.org>\r\n");
+    assert_eq!(shown.from[0].email, "bob@example.org");
+    assert!(shown.claimed.is_some());
+}
+
+#[test]
+fn the_same_sender_inside_and_outside_is_verified() {
+    let (_, shown) = delivered("From: Bob B. <Bob@Example.org>\r\n", "From: bob@example.org\r\n");
+    assert_eq!(shown, Sender { from: vec![mailbox("Bob B.", "Bob@Example.org")], verified: true, claimed: None });
+    let (_, shown) = delivered("", "From: Bob <bob@example.org>\r\n");
+    assert_eq!(shown, Sender { from: vec![mailbox("Bob", "bob@example.org")], verified: true, claimed: None });
+}
+
+#[test]
+fn a_mail_without_a_sender_outside_has_none() {
+    let inner = [mailbox("The Boss", "boss@example.org")];
+    for outer in [&[][..], &[mailbox("The Boss", "")]] {
+        let shown = sender(outer, &inner, &good());
+        assert_eq!(shown.from, outer);
+        assert!(!shown.verified);
+        assert_eq!(shown.claimed.as_deref(), Some(&inner[..]));
+    }
+    assert_eq!(sender(&[], &[], &good()), Sender { from: Vec::new(), verified: false, claimed: None });
+}
+
+#[test]
+fn of_several_senders_none_is_verified() {
+    let (bob, boss) = (mailbox("Bob", "bob@example.org"), mailbox("Boss", "boss@example.org"));
+    let both = [boss.clone(), bob.clone()];
+    let shown = sender(&both, &[bob.clone(), boss.clone()], &good());
+    assert_eq!(shown, Sender { from: vec![bob.clone(), boss.clone()], verified: false, claimed: None });
+    assert!(!sender(&both, &[], &good()).verified);
+    // One more, or one less, is another sender.
+    assert!(sender(&both, std::slice::from_ref(&boss), &good()).claimed.is_some());
+    let shown = sender(std::slice::from_ref(&bob), &both, &good());
+    assert_eq!((shown.from, shown.verified), (vec![bob.clone()], true));
+    assert!(shown.claimed.is_some());
+    // The same address twice is one sender.
+    let shown = sender(&[bob.clone(), bob.clone()], &[bob], &good());
+    assert!(shown.verified && shown.claimed.is_none());
+}
+
+#[test]
+fn addresses_that_only_look_alike_differ() {
+    let outer = [mailbox("", "bob@example.org")];
+    // Cyrillic o, the Kelvin sign's kind of case folding, a subdomain, a tag, a trailing dot.
+    for other in [
+        "b\u{43e}b@example.org",
+        "bob@example.or\u{ff47}",
+        "bob@mail.example.org",
+        "bob+x@example.org",
+        "bob@example.org.",
+    ] {
+        let shown = sender(&outer, &[mailbox("Bob", other)], &good());
+        assert_eq!(shown.from, outer, "{other}");
+        assert!(shown.claimed.is_some(), "{other}");
+    }
+    let kelvin = sender(&[mailbox("", "k@example.org")], &[mailbox("", "\u{212a}@example.org")], &good());
+    assert!(kelvin.claimed.is_some());
+}
+
+#[test]
+fn without_a_signature_of_the_sender_nothing_is_verified() {
+    let bob = [mailbox("Bob", "bob@example.org")];
+    for opened in [
+        Decrypted { data: Vec::new(), signed: false, verified_by: None },
+        Decrypted { data: Vec::new(), signed: true, verified_by: None },
+        Decrypted { data: Vec::new(), signed: false, verified_by: Some("0123".into()) },
+    ] {
+        assert!(!sender(&bob, &bob, &opened).verified);
+    }
 }

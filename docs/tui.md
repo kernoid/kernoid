@@ -170,7 +170,8 @@ made in the web app), the app reads and sends encrypted mail as the web app does
 - **List:** encrypted emails show `🔒` and their subject and preview from the encrypted summary – while the key is
   locked, `🔒 encrypted`.
 - **Reading:** the message is downloaded, decrypted and read here; the server's `Email/parse` never sees it. The
-  `E2E` line says whether it is signed by a key of its sender. Attachments are saved decrypted (readable only by
+  `E2E` line says whether it is signed by a key of its sender. If the message names another sender inside the
+  encryption than the one it was delivered from, the latter is shown, and a `Warning` line names the other. Attachments are saved decrypted (readable only by
   you).
 - **Sending:** a message goes out end-to-end encrypted and signed when the key is unlocked, it is sent from your
   own account as an address of the key, and every recipient in `To` and `Cc` has a key (looked up through kernoid:

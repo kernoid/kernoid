@@ -348,7 +348,8 @@ random bytes and tokens, `lookup_hash` – the SHA-256 a secret is stored and fo
 – HMAC-SHA-256 –, `below` and `code` without bias; `kernoid_crypt::pkce`: RFC 7636's S256) – kernoid-accounts,
 -auth, -passport, -platform, -mail and the SDK use them; what a token looks like around its random part and what a
 hash is bound to stay the caller's, and the hashes of what is stored are pinned by tests (`*_stay_as_they_were`).
-The Web Key Directory's hash is `kernoid_crypt::openpgp::wkd_hash`.
+The Web Key Directory's hash is `kernoid_crypt::openpgp::wkd_hash`. Whom a client names as the sender of an encrypted message, and whether
+the signature is theirs, is `openpgp::mime::sender` alone (KPR 0006, 5.4; in the browser `Decrypted.sender`): never the `From` inside.
 The features `ece`, `password` and `otp` of `kit/crypt` are procedures not exclusively one protocol's: Web Push's
 message encryption (`kernoid_crypt::ece`, RFC 8291 with RFC 8188's `aes128gcm`, both directions – the server's
 `web_push.rs` encrypts, apps decrypt), Argon2id password hashes as PHC strings with kernoid's costs
