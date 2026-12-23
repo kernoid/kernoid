@@ -47,10 +47,29 @@ async fn setup(pool: PgPool) -> Setup {
         .unwrap()
         .insert(format!("{CHALLENGE_LABEL}.firma.example"), vec![format!("kernoid-verification={token}")]);
     identity.verify_tenant_domain(instance, tenant, &domain, &dns, WHO).await.unwrap();
+    Setup { identity, groupware: groupware(pool.clone()), tenant, pool }
+}
+
+fn groupware(pool: PgPool) -> Groupware {
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), MainKeys::new(Key::random().unwrap(), Vec::new())));
     let blobs = BlobStore::in_memory(keys.clone());
-    let mail = Mail::new(pool.clone(), blobs, Limits::default());
-    Setup { identity, groupware: Groupware::new(mail, keys), tenant, pool }
+    Groupware::new(Mail::new(pool, blobs, Limits::default()), keys)
+}
+
+/// A tenant with two people in the schema of an earlier release, written as rows: today's identity needs today's schema.
+#[allow(clippy::disallowed_methods)] // the state before a migration, which the checked macros do not know
+async fn people_before(pool: &PgPool) -> [Uuid; 3] {
+    let [instance, tenant, alice, bob] = std::array::from_fn(|_| Uuid::now_v7());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO instances (id, name) VALUES ('{instance}', 'Instance');
+         INSERT INTO tenants (id, instance_id, name) VALUES ('{tenant}', '{instance}', 'Firma');
+         INSERT INTO accounts (id, tenant_id, display_name, primary_address) VALUES
+             ('{alice}', '{tenant}', 'alice', 'alice@firma.example'), ('{bob}', '{tenant}', 'bob', 'bob@firma.example');"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+    [tenant, alice, bob]
 }
 
 impl Setup {
@@ -344,13 +363,12 @@ async fn calendar_programs_neither_change_nor_lose_what_programs_keep(pool: PgPo
 
 /// KPR 0004, 12: what was an event to JMAP is a task after the upgrade; CalDAV fetches nothing again.
 #[sqlx::test(migrations = false)]
+#[allow(clippy::disallowed_methods)] // the state before a migration, which the checked macros do not know
 async fn tasks_become_tasks_with_the_upgrade(pool: PgPool) {
     kernoid_store::MIGRATOR.run_to(119, &pool).await.unwrap();
-    let setup = setup(pool.clone()).await;
-    let (tenant, alice, bob) = (setup.tenant, setup.account("alice").await, setup.account("bob").await);
+    let [tenant, alice, bob] = people_before(&pool).await;
     let [todo, event, calendar, only, bobs] = std::array::from_fn(|_| Uuid::now_v7());
-    setup
-        .sql(format!(
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "INSERT INTO mail_accounts (account_id, tenant_id, modseq) VALUES ('{alice}', '{tenant}', 7), ('{bob}', '{tenant}', 3);
              INSERT INTO groupware_accounts (account_id) VALUES ('{alice}'), ('{bob}');
              INSERT INTO calendars (id, account_id, resource_name, name, components, is_default) VALUES
@@ -363,10 +381,12 @@ async fn tasks_become_tasks_with_the_upgrade(pool: PgPool) {
              INSERT INTO groupware_changes (account_id, modseq, object_type, object_id, collection_id, resource_name, change)
              VALUES ('{alice}', 6, 'event', '{todo}', '{calendar}', 't.ics', 'created'),
                     ('{alice}', 7, 'event', '{event}', '{calendar}', 'e.ics', 'created');"
-        ))
-        .await;
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
     kernoid_store::MIGRATOR.run(&pool).await.unwrap();
-    let (groupware, owner) = (&setup.groupware, Viewer::owner(alice));
+    let (groupware, owner) = (&groupware(pool.clone()), Viewer::owner(alice));
     assert_eq!((groupware.state(alice).await.unwrap(), groupware.state(bob).await.unwrap()), (8, 3));
     let changes = async |kind| groupware.changes(owner, kind, &[], 7, None).await.unwrap();
     assert_eq!(changes(ObjectType::Event).await.destroyed, [todo]);

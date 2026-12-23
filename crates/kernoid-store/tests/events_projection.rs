@@ -157,9 +157,34 @@ async fn run_wakes_on_new_events(pool: PgPool) {
     tokio::time::sleep(Duration::from_millis(200)).await;
     add(&store, "a").await;
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // Long enough for other tests' transactions, which hold events back, and the pauses between looks at them.
+    let deadline = Instant::now() + Duration::from_secs(60);
     while seen(&pool).await.is_empty() {
         assert!(Instant::now() < deadline, "the runner did not wake up");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+}
+
+/// An event written before the runner listened, held back by an older transaction, is not left until the next poll.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_event_held_back_at_the_start_is_looked_for_again(pool: PgPool) {
+    let store = setup(&pool).await;
+    let mut older = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_current_xact_id()").execute(&mut *older).await.unwrap();
+    add(&store, "a").await;
+    let runner = Runner::new(pool.clone(), Recorder::default()).poll(Duration::from_secs(3600));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(runner.run(async {
+        let _ = stopped.await;
+    }));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(seen(&pool).await.is_empty(), "it is held back");
+    older.rollback().await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while seen(&pool).await.is_empty() {
+        assert!(Instant::now() < deadline, "the event was forgotten");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     stop.send(()).unwrap();
