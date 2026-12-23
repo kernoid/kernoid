@@ -8,8 +8,9 @@ use crate::{
     Expect, Groupware, GroupwareError, Result,
     changes::{self, Change, Entry, Guests, ObjectType},
     check_resource_name, contact_path,
+    holder::CONTACTS,
     ical::{self, ParsedContact},
-    resource_name,
+    keep, resource_name,
 };
 
 /// A contact as listed: everything but its content.
@@ -354,6 +355,8 @@ impl Groupware {
         .fetch_optional(change.connection())
         .await?
         .ok_or(GroupwareError::NotFound("the contact"))?;
+        // Refused, the transaction is given up, and the contact stays.
+        keep(&change.held().await?, CONTACTS, &[id, row.addressbook_id])?;
         expect.check(Some((row.modseq, row.modseq)))?;
         let modseq = change.next_modseq().await?;
         let entry = Entry {
@@ -415,6 +418,7 @@ impl Groupware {
         if clash.is_some() {
             return Err(GroupwareError::PreconditionFailed);
         }
+        change.left(id, row.addressbook_id).await?;
         let left = change.next_modseq().await?;
         let gone = Entry {
             object_type: ObjectType::Contact,

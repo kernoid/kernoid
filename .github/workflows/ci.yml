@@ -116,6 +116,10 @@ jobs:
           # The runner's pg_dump is older than the server, which it refuses; the container's is the same.
           PG_DUMP: docker exec ${{ job.services.postgres.id }} pg_dump -U kernoid
         run: scripts/profile-check.sh target/debug/kernoid
+      - name: A backup from before an erasure is restored, and erased again (KPR 0020, 4.4)
+        env:
+          PG_DUMP: docker exec ${{ job.services.postgres.id }} pg_dump -U kernoid
+        run: scripts/restore-check.sh target/debug/kernoid
       - if: always()
         run: df -h .
 

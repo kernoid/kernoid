@@ -67,8 +67,14 @@ pub enum NotifyError {
     TooMany,
     #[error("not found")]
     NotFound,
+    /// A hold keeps the notice (KPR 0020, 5.3).
+    #[error("{}", kernoid_store::holds::REFUSAL)]
+    Held,
     #[error("sealing: {0}")]
     Seal(String),
+    /// Nobody could say what holds keep.
+    #[error("holds: {0}")]
+    Holds(String),
     #[error("the database: {0}")]
     Database(#[from] Error),
     #[cfg(feature = "jobs")]
@@ -121,6 +127,13 @@ pub struct RecipientInfo {
 /// Who recipients are: the program's (KPR 0019, 3 – the building block never resolves them itself).
 pub trait Recipients: Send + Sync {
     fn lookup<'a>(&'a self, recipient: &'a str) -> BoxFuture<'a, Result<Option<RecipientInfo>, String>>;
+
+    /// Which of these notices of `recipient` a hold keeps from being removed (KPR 0020, 5.3): none, unless the program
+    /// says otherwise.
+    fn held<'a>(&'a self, recipient: &'a str, notices: &'a [Uuid]) -> BoxFuture<'a, Result<Vec<Uuid>, String>> {
+        let _ = (recipient, notices);
+        Box::pin(std::future::ready(Ok(Vec::new())))
+    }
 }
 
 /// How content is sealed at rest: kernoid seals it with the tenant's key (`kernoid_store::crypto`).
@@ -890,8 +903,19 @@ impl Notify {
         })
     }
 
-    /// Removes notices from the inbox; which were found.
+    /// Removes notices from the inbox; which were found. Refused if a hold keeps one of them.
     pub async fn destroy(&self, recipient: &str, ids: &[Uuid]) -> Result<Vec<Uuid>> {
+        if !self.held(recipient, ids).await?.is_empty() {
+            return Err(NotifyError::Held);
+        }
+        self.remove(recipient, ids).await
+    }
+
+    async fn held(&self, recipient: &str, ids: &[Uuid]) -> Result<Vec<Uuid>> {
+        self.inner.recipients.held(recipient, ids).await.map_err(NotifyError::Holds)
+    }
+
+    async fn remove(&self, recipient: &str, ids: &[Uuid]) -> Result<Vec<Uuid>> {
         kernoid_db::transaction!(self.inner.db, Isolation::Locked, |tx| {
             let modseq = bump(tx, recipient).await?;
             let found = theirs(tx, recipient, ids).await?;
@@ -905,20 +929,40 @@ impl Notify {
         })
     }
 
-    /// Removes notices that expired or were archived long enough ago, and prunes the journal; how many.
+    /// Removes notices that expired or were archived long enough ago, unless a hold keeps them, and prunes the journal; how
+    /// many.
     pub async fn clean_up(&self, now: Timestamp) -> Result<u64> {
         let cut = now - KEEP_ARCHIVED;
         let expired = notices().by("expiring").when(below("expires", now));
         let archived = notices().by("archived").when(below("archived_at", cut)).when(is("is_archived", true));
-        let mut old: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
-        for find in [expired, archived] {
-            for row in self.inner.db.find(find.read(&["recipient", "id"]).limit(MOST)).await? {
-                old.entry(row.get("recipient")?).or_default().push(row.get("id")?);
-            }
-        }
         let mut removed = 0;
-        for (recipient, ids) in old {
-            removed += self.destroy(&recipient, &ids).await?.len() as u64;
+        for (find, by) in [(expired, "expires"), (archived, "archived_at")] {
+            // Page by page: what is held stays where it is, and must not hide the rest.
+            let mut after: Option<[Kept; 2]> = None;
+            loop {
+                let mut page = find.clone().read(&["recipient", "id", by]).limit(MOST);
+                if let Some(after) = after.take() {
+                    page = page.after(after);
+                }
+                let rows = self.inner.db.find(page).await?;
+                let mut old: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
+                for row in &rows {
+                    old.entry(row.get("recipient")?).or_default().push(row.get("id")?);
+                }
+                for (recipient, mut ids) in old {
+                    let held = self.held(&recipient, &ids).await?;
+                    ids.retain(|id| !held.contains(id));
+                    if !ids.is_empty() {
+                        removed += self.remove(&recipient, &ids).await?.len() as u64;
+                    }
+                }
+                match rows.last() {
+                    Some(last) if rows.len() == MOST as usize => {
+                        after = Some([last.value(by)?.clone(), last.value("id")?.clone()]);
+                    }
+                    _ => break,
+                }
+            }
         }
         // The journal of destroyed notices: changes before it can no longer be told.
         loop {

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM emails o JOIN accounts a ON a.id = o.account_id\n                                  WHERE o.id = $1 AND a.tenant_id = $2)\n                       OR EXISTS (SELECT 1 FROM threads o JOIN accounts a ON a.id = o.account_id\n                                  WHERE o.id = $1 AND a.tenant_id = $2)\n                       OR EXISTS (SELECT 1 FROM mailboxes o JOIN accounts a ON a.id = o.account_id\n                                  WHERE o.id = $1 AND a.tenant_id = $2) AS \"found!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "found!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c57c5958235be7efc74c733cfb4b04554800e33138e450d690c785c3e383ef2d"
+}

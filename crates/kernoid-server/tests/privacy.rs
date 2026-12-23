@@ -327,9 +327,12 @@ async fn a_tenant_switches_off_that_people_ask_for_their_erasure(owner: PgPool) 
     // Allowed, unless somebody says otherwise.
     let (status, unset, view) = w.at(&officer, "GET", setting, None, Value::Null).await;
     assert_eq!((status, unset.as_deref(), view), (200, Some("\"0\""), json!({ "erasure": true })));
-    assert_eq!(w.call(&alice, "GET", own, Value::Null).await, (200, json!({ "can_request_erasure": true })));
+    assert_eq!(
+        w.call(&alice, "GET", own, Value::Null).await,
+        (200, json!({ "can_request_erasure": true, "erasure_grace_days": 14 }))
+    );
     let (status, before) = w.call(&alice, "POST", requests, erase()).await;
-    assert_eq!(status, 201, "{before}");
+    assert_eq!((status, &before["can_withdraw"]), (201, &json!(true)), "{before}");
 
     // Who may not manage privacy changes nothing, and nobody over what someone else changed.
     let off = json!({ "erasure": false });
@@ -347,7 +350,10 @@ async fn a_tenant_switches_off_that_people_ask_for_their_erasure(owner: PgPool) 
 
     // What was asked for before is still there, and can be withdrawn; asking again is refused, saying whom to ask –
     // and not only after another login.
-    assert_eq!(w.call(&alice, "GET", own, Value::Null).await.1, json!({ "can_request_erasure": false }));
+    assert_eq!(
+        w.call(&alice, "GET", own, Value::Null).await.1,
+        json!({ "can_request_erasure": false, "erasure_grace_days": 14 })
+    );
     let withdraw = format!("{requests}/{}/withdraw", before["id"].as_str().unwrap());
     assert_eq!(w.call(&alice, "POST", &withdraw, json!({})).await.1["state"], "withdrawn");
     sqlx::query!("UPDATE sessions SET created_at = created_at - interval '1 hour' WHERE account_id = $1", w.alice)
@@ -372,7 +378,10 @@ async fn a_tenant_switches_off_that_people_ask_for_their_erasure(owner: PgPool) 
     w.work(0).await;
     let archive = format!("{requests}/{}/export", export["id"].as_str().unwrap());
     assert_eq!(w.raw(&alice, "GET", &archive, Value::Null).await.0, 200);
-    assert_eq!(w.call(&eve, "GET", own, Value::Null).await.1, json!({ "can_request_erasure": true }));
+    assert_eq!(
+        w.call(&eve, "GET", own, Value::Null).await.1,
+        json!({ "can_request_erasure": true, "erasure_grace_days": 14 })
+    );
     assert_eq!(w.call(&eve, "POST", requests, erase()).await.0, 201);
 
     // An administrator erases as before; and on again, people ask again.
@@ -411,6 +420,9 @@ async fn holds_retention_and_periods(owner: PgPool) {
         json!({ "account": w.eve, "reason": "a dispute" }),
         json!({ "account": w.alice, "kind": "mail", "reason": "a dispute" }),
         json!({ "reason": "a dispute" }),
+        json!({ "object": Uuid::now_v7(), "reason": "a dispute" }),
+        json!({ "object": "nothing", "reason": "a dispute" }),
+        json!({ "account": w.alice, "object": w.alice, "reason": "a dispute" }),
         json!({ "account": w.alice, "reason": " " }),
         json!({ "account": w.alice, "reason": "a dispute", "end": "2020-01-01T00:00:00Z" }),
     ] {
@@ -429,6 +441,11 @@ async fn holds_retention_and_periods(owner: PgPool) {
 
     let (_, asked) = w.ask(&officer, w.alice, "erase").await;
     assert_eq!(asked["standing"], "due_soon", "{asked}");
+    // Without a grace period it cannot be withdrawn, not even before the worker's first look.
+    assert_eq!(asked["can_withdraw"], false, "{asked}");
+    let withdraw = format!("/v1/privacy/requests/{}/withdraw", asked["id"].as_str().unwrap());
+    let (status, refused) = w.call(&officer, "POST", &withdraw, json!({})).await;
+    assert_eq!(status, 400, "{refused}");
     w.work(30).await;
     let path = format!("/v1/privacy/requests/{}", asked["id"].as_str().unwrap());
     assert_eq!(w.call(&officer, "GET", &path, Value::Null).await.1["state"], "restricted");
@@ -858,4 +875,41 @@ async fn who_may_delete_a_tenant_and_when(owner: PgPool) {
     assert_eq!(refused["errors"][0]["extensions"]["code"].as_str(), Some("BAD_REQUEST"), "{refused}");
     identity.set_tenant_active(w.instance, empty, false, WHO).await.unwrap();
     assert_eq!(w.graphql(&root, &mutation).await["data"]["removeTenant"], json!(true));
+}
+
+/// A hold on one object, named by the id JMAP names it with: there it must be, in the tenant; then nobody deletes it.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn holds_on_objects(owner: PgPool) {
+    let w = world(&owner).await;
+    let officer = w.login("officer@firma.de").await;
+    let holds = "/v1/privacy/holds";
+    let files = w.stores.files();
+    let directory = async |account: Uuid, name: &str| {
+        let new = NewNode::directory(None, name);
+        files.create(&FileAccess::own(account), new, &SetOptions::default()).await.unwrap().node.id
+    };
+    let (hers, others) = (directory(w.alice, "Case").await, directory(w.eve, "Case").await);
+    let mail = w.stores.mail();
+    mail.ensure_account(w.alice).await.unwrap();
+    let mailbox = mail.mailboxes(w.alice).await.unwrap()[0].id;
+    let groupware = w.stores.groupware();
+    let calendar = groupware.default_calendar(w.alice).await.unwrap().id;
+    let book = groupware.addressbooks(w.alice).await.unwrap()[0].id;
+
+    // Another tenant's is not there.
+    let (status, problem) = w.call(&officer, "POST", holds, json!({ "object": others, "reason": "a dispute" })).await;
+    assert_eq!((status, &problem["errors"][0]["pointer"]), (404, &json!("#/object")), "{problem}");
+    for object in [mailbox, calendar, book] {
+        let (status, set) = w.call(&officer, "POST", holds, json!({ "object": object, "reason": "a dispute" })).await;
+        assert_eq!((status, &set["object"]), (201, &json!(object)), "{set}");
+    }
+    let query =
+        format!(r#"mutation {{ addPrivacyHold(hold: {{ object: "{hers}", reason: "a dispute" }}) {{ id object }} }}"#);
+    let set = w.graphql(&officer, &query).await["data"]["addPrivacyHold"].clone();
+    assert_eq!(set["object"], json!(hers), "{set}");
+    let access = FileAccess::own(w.alice);
+    assert!(matches!(files.destroy(&access, hers, true).await, Err(kernoid_files::FilesError::Held)));
+    let hold = format!("{holds}/{}", set["id"].as_str().unwrap());
+    assert_eq!(w.call(&officer, "DELETE", &hold, Value::Null).await.0, 204);
+    files.destroy(&access, hers, true).await.unwrap();
 }

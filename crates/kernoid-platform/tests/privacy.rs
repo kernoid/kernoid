@@ -395,6 +395,62 @@ async fn a_restored_backup_forgets_again(db: Db) {
     assert_eq!(it.privacy.deleted_tenants(INSTANCE, &[deleted, kept]).await.unwrap(), [deleted]);
 }
 
+on_both!(privacy: a_restore_brings_back_on_purpose after kernoid_store::MIGRATOR);
+async fn a_restore_brings_back_on_purpose(db: Db) {
+    let it = program(db).await;
+    it.grace(0).await;
+    let back = async |subject: Option<&str>| it.privacy.bring_back(INSTANCE, TENANT, subject, WHO).await;
+    for subject in ["alice", "bob"] {
+        it.consent(subject).await;
+        it.ask(subject, Kind::Erase).await;
+    }
+    it.work(Timestamp::now()).await;
+    let forget = async || {
+        for table in ["privacy_erased", "privacy_secrets", "privacy_requests", "privacy_records"] {
+            it.db.remove_all(privacy::part().of(table).all()).await.unwrap();
+        }
+        for subject in ["alice", "bob", "carol"] {
+            it.consent(subject).await;
+        }
+    };
+    // One of two comes back and stays; the other is erased again, and so is she if she asks.
+    forget().await;
+    assert!(matches!(back(Some("carol")).await, Err(PrivacyError::Refused(_))));
+    assert_eq!(back(Some("alice")).await.unwrap(), 1);
+    assert!(matches!(back(Some("alice")).await, Err(PrivacyError::Refused(_))));
+    assert_eq!(it.privacy.apply_erased_list(Timestamp::now()).await.unwrap(), 1);
+    it.privacy.store_erased_list(INSTANCE).await.unwrap();
+    let by = async |subject: &str| it.privacy.consents(INSTANCE, subject).await.unwrap().last().unwrap().by.clone();
+    assert_eq!((by("alice").await.is_some(), by("bob").await), (true, None));
+
+    // A tenant, with those who were erased since it was deleted – not with whom it had erased before.
+    let mut tx = it.db.begin(Isolation::Locked).await.unwrap();
+    it.privacy.note_deleted_tenant(&mut tx, INSTANCE, TENANT).await.unwrap();
+    tx.commit().await.unwrap();
+    it.ask("alice", Kind::Erase).await;
+    it.work(Timestamp::now()).await;
+    forget().await;
+    assert!(matches!(back(Some("alice")).await, Err(PrivacyError::Refused(_))));
+    assert_eq!(back(None).await.unwrap(), 2);
+    assert!(it.privacy.deleted_tenants(INSTANCE, &[TENANT]).await.unwrap().is_empty());
+    assert_eq!(it.privacy.apply_erased_list(Timestamp::now()).await.unwrap(), 1);
+    assert_eq!((by("alice").await.is_some(), by("bob").await), (true, None));
+}
+
+on_both!(privacy: one_request_of_a_kind_at_a_time after kernoid_store::MIGRATOR);
+async fn one_request_of_a_kind_at_a_time(db: Db) {
+    let it = program(db).await;
+    for kind in [Kind::Erase, Kind::Export] {
+        let ask = || it.privacy.request(INSTANCE, TENANT, "alice", kind, WHO, Timestamp::now());
+        let asked = futures_util::future::join_all((0..8).map(|_| ask())).await;
+        assert_eq!(asked.iter().filter(|made| made.is_ok()).count(), 1, "{asked:?}");
+        for refused in asked.into_iter().filter_map(Result::err) {
+            assert!(refused.to_string().contains("already open"), "{refused:?}");
+        }
+    }
+    assert_eq!(it.privacy.requests(INSTANCE, TENANT).await.unwrap().len(), 2);
+}
+
 on_both!(privacy: an_export_larger_than_a_part after kernoid_store::MIGRATOR);
 async fn an_export_larger_than_a_part(db: Db) {
     let it = program(db).await;

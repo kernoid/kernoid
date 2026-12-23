@@ -129,6 +129,15 @@ impl AccountRecipients {
 }
 
 impl kernoid_platform::notify::Recipients for AccountRecipients {
+    fn held<'a>(&'a self, recipient: &'a str, notices: &'a [Uuid]) -> BoxFuture<'a, Result<Vec<Uuid>, String>> {
+        Box::pin(async move {
+            let Ok(account) = Uuid::parse_str(recipient) else { return Ok(Vec::new()) };
+            let held = kernoid_store::holds::Held::of(&self.pool, account).await.map_err(|error| error.to_string())?;
+            let all = held.all_of(kernoid_platform::notify::holder::KIND);
+            Ok(notices.iter().filter(|id| all || held.one_of(&[**id])).copied().collect())
+        })
+    }
+
     fn lookup<'a>(&'a self, recipient: &'a str) -> BoxFuture<'a, Result<Option<RecipientInfo>, String>> {
         Box::pin(async move {
             let Ok(account) = Uuid::parse_str(recipient) else { return Ok(None) };
@@ -343,10 +352,11 @@ impl From<NotifyError> for Failure {
             NotifyError::UnknownKind(_)
             | NotifyError::UnknownRecipient
             | NotifyError::Invalid(_)
+            | NotifyError::Held
             | NotifyError::Seal(_) => Code::BadRequest,
             NotifyError::TooMany => Code::TooManyAttempts,
             NotifyError::NotFound => Code::NotFound,
-            error @ (NotifyError::Database(_) | NotifyError::Queue(_)) => {
+            error @ (NotifyError::Database(_) | NotifyError::Queue(_) | NotifyError::Holds(_)) => {
                 return Self::internal("notifications", error);
             }
         };

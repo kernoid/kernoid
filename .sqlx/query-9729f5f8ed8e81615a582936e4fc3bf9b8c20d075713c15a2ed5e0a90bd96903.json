@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT covers_type AS \"covers_type!\", covers_id AS \"covers_id!\" FROM privacy_holds_in_force\n               WHERE owner = $1 AND (covers_type <> 'subject' OR covers_id = $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "covers_type!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "privacy_holds_in_force",
+            "name": "covers_type"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "covers_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "privacy_holds_in_force",
+            "name": "covers_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "9729f5f8ed8e81615a582936e4fc3bf9b8c20d075713c15a2ed5e0a90bd96903"
+}

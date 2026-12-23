@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO privacy_held_objects (hold_id, object_id)\n             SELECT hold_id, $2 FROM privacy_holds_in_force\n             WHERE owner = $1 AND covers_type = 'object' AND covers_id = ANY($3)\n             ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b2e1783662cb3696e7f287c0302234b5fbaf2ad4b2e972724e4e40b1b433450f"
+}

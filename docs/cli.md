@@ -203,7 +203,8 @@ Requests about what is kept of people, holds, retention and consents ([Privacy](
 | `kernoid privacy withdraw <REQUEST>` | withdraws one that has done nothing final yet |
 | `kernoid privacy export <REQUEST> <FILE>` | writes the archive of a finished export into a new file |
 | `kernoid privacy erasures <TENANT>` | the records of finished erasures |
-| `kernoid privacy holds <TENANT>`, `hold <TENANT> --account <ID>\|--kind <KIND> --reason <TEXT> [--end <TIME>]`, `lift <TENANT> <HOLD>` | holds: listed, set, lifted |
+| `kernoid privacy holds <TENANT>`, `hold <TENANT> --account <ID>\|--kind <KIND>\|--object <ID> --reason <TEXT> [--end <TIME>]`, `lift <TENANT> <HOLD>` | holds: listed, set, lifted |
+| `kernoid privacy bring-back <ACCOUNT or TENANT>` | after restoring a backup, before `kernoid migrate`: takes an erased person or a deleted tenant off the list, so that they stay ([Operations]({{ '/operations/' \| relative_url }})) |
 | `kernoid privacy retention <TENANT> [<KIND> --minimum <DAYS> --maximum <DAYS>]` | how long kinds of data are kept; `none` for no such rule |
 | `kernoid privacy periods <TENANT> [--grace <DAYS> --link <DAYS> --warn <DAYS> --export-due <DAYS> --erase-due <DAYS>]` | the periods of requests |
 | `kernoid privacy own-requests <TENANT> [--erasure true\|false]` | whether people may ask for their own erasure |

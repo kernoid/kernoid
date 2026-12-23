@@ -224,6 +224,24 @@ impl Holder for FilesHolder {
         })
     }
 
+    /// Files and folders by their ids, and vaults also by their space.
+    fn kind_of<'a>(&'a self, tenant: &'a str, id: &'a str) -> BoxFuture<'a, Result<Option<String>, HolderError>> {
+        Box::pin(async move {
+            let Ok(tenant) = Uuid::parse_str(tenant) else { return Ok(None) };
+            let found = sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT 1 FROM file_nodes n JOIN accounts a ON a.id = n.account_id
+                                  WHERE (n.id = $1 OR n.space_id = $2) AND a.tenant_id = $3) AS "found!""#,
+                Uuid::parse_str(id).ok(),
+                id,
+                tenant,
+            )
+            .fetch_one(self.files.pool())
+            .await
+            .map_err(HolderError::new)?;
+            Ok(found.then(|| KIND.to_owned()))
+        })
+    }
+
     fn export<'a>(
         &'a self,
         subject: &'a Subject,

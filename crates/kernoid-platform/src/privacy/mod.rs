@@ -135,6 +135,11 @@ impl Retry for PrivacyError {
 )]
 pub struct OwnErasureOff;
 
+/// A request of this kind is open for the subject: there is one at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a request to {0} is already open for this subject")]
+struct AlreadyOpen(Kind);
+
 pub type Result<T, E = PrivacyError> = std::result::Result<T, E>;
 
 impl From<CommandError<String>> for PrivacyError {
@@ -592,7 +597,7 @@ impl Privacy {
     ) -> Result<Uuid> {
         let open = of_subject(instance, tenant, subject).when(is("kind", kind.as_str())).when(one_of("state", OPEN));
         if self.db.count(open, 1).await? > 0 {
-            return Err(refused(format!("a request to {kind} is already open for this subject")));
+            return Err(refused(AlreadyOpen(kind).to_string()));
         }
         let hash = self.subject_hash(instance, subject).await?;
         let erased = self.db.get(erased().at([Value::from(instance), Value::from(hash)])).await?.is_some();
@@ -605,7 +610,16 @@ impl Privacy {
         {
             return Err(refused(objection.reason));
         }
-        self.add_request(instance, tenant, subject, kind, by, now).await
+        let made = self.add_request(instance, tenant, subject, kind, by, now).await;
+        match made {
+            // Somebody else asked for it at the same moment.
+            Err(PrivacyError::Events(kernoid_store::events::Error::Refused(refusal)))
+                if refusal.is::<AlreadyOpen>() =>
+            {
+                Err(refused(refusal.to_string()))
+            }
+            made => made,
+        }
     }
 
     /// A request of `account` for itself – the caller checked its fresh login. An erasure is refused with
@@ -650,7 +664,7 @@ impl Privacy {
             &id.to_string(),
             by,
             |_: &Request| Ok(vec![event.clone()]),
-            events::project_requests,
+            events::project_only_request,
         )
         .await?;
         Ok(id)
@@ -662,6 +676,11 @@ impl Privacy {
         let request = self.request_view(id).await?;
         if request.owner != tenant {
             return Err(PrivacyError::NotFound);
+        }
+        let periods = self.periods(instance, tenant).await?;
+        if request.kind == Kind::Erase && !request.state.is_final() && !request.can_withdraw(&periods, Timestamp::now())
+        {
+            return Err(refused("the erasure has begun: it cannot be withdrawn any more"));
         }
         self.move_request(instance, tenant, id, by, request.kind, State::Withdrawn, None, None).await?;
         if request.kind == Kind::Erase && request.state != State::Requested {
@@ -694,6 +713,18 @@ impl Privacy {
             last = last.max(Some(this));
         }
         Ok(last.is_some_and(|(_, _, restricts)| restricts))
+    }
+
+    /// The kind of the object `id` in `tenant`, if one of the holders keeps it and a hold can name it by itself.
+    pub async fn kind_of(&self, tenant: Uuid, id: &str) -> Result<Option<String>> {
+        let tenant = tenant.to_string();
+        for holder in self.holders.iter() {
+            let kind = holder.kind_of(&tenant, id).await;
+            if let Some(kind) = kind.map_err(|error| refused(format!("{}: {error}", holder.name())))? {
+                return Ok(Some(kind));
+            }
+        }
+        Ok(None)
     }
 
     /// The first holder's word that nothing of `subject` may be erased or taken out of use.
@@ -1010,6 +1041,38 @@ impl Privacy {
         Ok(held)
     }
 
+    /// Which of `objects` – of `kind`, kept of `subject` – a hold in force keeps (KPR 0020, 5.3). What deletes anything for
+    /// good asks before it does, whoever wants it: a person, a program, a retention rule. One look, however many there are.
+    pub async fn held_objects(
+        &self,
+        instance: Uuid,
+        tenant: Uuid,
+        subject: Option<&str>,
+        kind: &str,
+        objects: &[String],
+    ) -> Result<Vec<String>> {
+        let holds = self.holds(instance, tenant, Timestamp::now()).await?;
+        if holds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let all = holds.iter().any(|view| match &view.hold.covers {
+            Covers::Kind(held) => held == kind,
+            Covers::Subject(held) => Some(held.as_str()) == subject,
+            Covers::Object(_) => false,
+        });
+        if all {
+            return Ok(objects.to_vec());
+        }
+        let held: std::collections::HashSet<&str> = holds
+            .iter()
+            .filter_map(|view| match &view.hold.covers {
+                Covers::Object(id) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        Ok(objects.iter().filter(|id| held.contains(id.as_str())).cloned().collect())
+    }
+
     /// The kinds of the holders that `holds` on kinds and subjects cover for `subject`.
     fn held_by(&self, holds: &[HoldView], subject: &str, now: Timestamp) -> Vec<HeldBack> {
         let holds: Vec<Hold> = holds.iter().map(|view| view.hold.clone()).collect();
@@ -1149,13 +1212,79 @@ impl Privacy {
                 return Ok(());
             }
             again = false;
-            let secret = hex(&self.keys.sealed_secret(instance).await?);
-            let mut erased: Vec<ErasedEntry> = known.into_iter().map(|(hash, at)| ErasedEntry { hash, at }).collect();
-            erased.sort_by_key(|entry| entry.at);
-            let list = serde_json::to_vec(&ErasedList { secret, erased });
-            let list = list.map_err(|_| PrivacyError::Corrupt("the list of erased subjects"))?;
-            self.outside.write_list(instance, Bytes::from(list)).await?;
+            self.replace_list(instance, known).await?;
         }
+    }
+
+    async fn replace_list(&self, instance: Uuid, of: BTreeMap<String, Timestamp>) -> Result<()> {
+        let secret = hex(&self.keys.sealed_secret(instance).await?);
+        let mut erased: Vec<ErasedEntry> = of.into_iter().map(|(hash, at)| ErasedEntry { hash, at }).collect();
+        erased.sort_by_key(|entry| entry.at);
+        let list = serde_json::to_vec(&ErasedList { secret, erased });
+        let list = list.map_err(|_| PrivacyError::Corrupt("the list of erased subjects"))?;
+        self.outside.write_list(instance, Bytes::from(list)).await
+    }
+
+    /// Takes `subject` of `tenant` off the list of erased subjects, in the database and in object storage – or, without a
+    /// subject, `tenant` itself with those of its people who were erased since it was deleted. It is how a restored backup
+    /// brings somebody back on purpose (KPR 0020, 4.4): called after the restore, before anything applies the list, while
+    /// nothing else runs. The tenant's log keeps that it was done. Returns how many entries were taken off. In kernoid it
+    /// takes the role that owns the tables: the one it runs as adds to the list only.
+    pub async fn bring_back(&self, instance: Uuid, tenant: Uuid, subject: Option<&str>, by: &str) -> Result<usize> {
+        self.adopt_list(instance).await?;
+        let secret = self.secret(instance).await?;
+        let hash_of = |subject: &str| hex(&kernoid_crypt::secret::keyed(&secret, subject.as_bytes()));
+        let known = self.known_erased(instance).await?;
+        let deleted = hex(&tenant_hash(&secret, tenant));
+        let mut back = BTreeMap::new();
+        match (subject, known.get(&deleted)) {
+            (Some(_), Some(_)) => {
+                return Err(refused("the tenant itself is on the list: it has to come back, with its people"));
+            }
+            (Some(subject), None) => {
+                back.insert(hash_of(subject), Some(subject.to_owned()));
+            }
+            (None, since) => {
+                back.insert(deleted.clone(), None);
+                for (subject, owner) in self.subjects(instance).await? {
+                    let hash = hash_of(&subject);
+                    if owner == tenant && since.is_some_and(|since| known.get(&hash).is_some_and(|at| at >= since)) {
+                        back.insert(hash, Some(subject));
+                    }
+                }
+            }
+        }
+        if !back.keys().all(|hash| known.contains_key(hash)) {
+            return Err(refused("not on the list of erased subjects"));
+        }
+        for subject in back.values().flatten() {
+            let open = of_subject(instance, tenant, subject).when(is("kind", "erase")).when(one_of("state", OPEN));
+            if self.db.count(open, 1).await? > 0 {
+                return Err(refused(format!(
+                    "an erasure of {subject} is open here: withdraw it first – or, if it has begun, restore the backup again"
+                )));
+            }
+        }
+        let hashes: Vec<String> = back.into_keys().collect();
+        // The list first: what only it knows is entered in the database again.
+        if let Some(mut listed) = self.adopt_list(instance).await? {
+            listed.retain(|hash, _| !hashes.contains(hash));
+            self.replace_list(instance, listed).await?;
+        }
+        self.command(
+            (instance, tenant),
+            &tenant.to_string(),
+            by,
+            |_: &Policy| Ok(vec![PolicyEvent::BroughtBack { subject_hashes: hashes.clone() }]),
+            events::project_policy,
+        )
+        .await?;
+        let listed = self.adopt_list(instance).await?.unwrap_or_default();
+        if hashes.iter().any(|hash| listed.contains_key(hash)) {
+            return Err(refused("something else wrote the list meanwhile: stop kernoid, then try again"));
+        }
+        tracing::warn!(%instance, %tenant, entries = hashes.len(), by, "taken off the list of erased subjects");
+        Ok(hashes.len())
     }
 
     /// Everyone the database knows as erased, by the hash.
@@ -1412,6 +1541,18 @@ impl Privacy {
         let (id, events) = erasure_from(&mut tx, open, owned, subject, by).await?;
         self.append_in::<Request>(&mut tx, owned, &id.to_string(), by, &events, events::project_requests).await?;
         Ok(id)
+    }
+}
+
+impl RequestView {
+    /// Whether it can still be withdrawn. An erasure without a grace period begins at once: it never can.
+    pub fn can_withdraw(&self, periods: &Periods, now: Timestamp) -> bool {
+        let in_time = match (self.kind, self.grace_ends) {
+            (Kind::Erase, Some(ends)) => now < ends,
+            (Kind::Erase, None) => periods.grace_days > 0,
+            _ => true,
+        };
+        in_time && may_move(self.kind, self.state, State::Withdrawn)
     }
 }
 

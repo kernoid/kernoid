@@ -724,3 +724,56 @@ async fn submissions_stop_at_the_limit_of_sending(pool: PgPool) {
     let set = submit(&bob, &["alice@firma.example"], false).await;
     assert_eq!(set["notCreated"]["s"]["type"], "forbiddenToSend", "{set}");
 }
+
+/// A hold in the tenant of `account`, as an administrator sets it (KPR 0020, 5.3).
+async fn hold(pool: &PgPool, account: Uuid, covers: &str, id: &str) {
+    let set = sqlx::query!(
+        "INSERT INTO privacy_holds (id, instance_id, owner, covers_type, covers_id, reason, set_by, set_at)
+         SELECT gen_random_uuid(), t.instance_id, t.id, $2, $3, 'a dispute', 'test', now()
+         FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1",
+        account,
+        covers,
+        id,
+    );
+    assert_eq!(set.execute(pool).await.unwrap().rows_affected(), 1);
+}
+
+async fn lift(pool: &PgPool) {
+    sqlx::query!("UPDATE privacy_holds SET lifted_at = now()").execute(pool).await.unwrap();
+}
+
+/// The refusal of the one thing a `/set` was to destroy: its kind, and no more said than that a hold is in force.
+fn held(answer: &Value, id: &str) {
+    let refusal = &answer["notDestroyed"][id];
+    assert_eq!(refusal["type"], "forbidden", "{answer}");
+    let text = refusal["description"].as_str().unwrap();
+    assert!(text.contains("a hold is in force") && !text.contains("dispute"), "{text}");
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_hold_keeps_emails(pool: PgPool) {
+    let setup = setup(pool.clone()).await;
+    let alice = setup.caller("alice").await;
+    let account = alice.account.to_string();
+    let (_, made) =
+        setup.one(&alice, "Mailbox/set", json!({ "accountId": account, "create": { "m": { "name": "Case" } } })).await;
+    let mailbox = made["created"]["m"]["id"].as_str().unwrap().to_owned();
+    let email = json!({ "mailboxIds": { &mailbox: true }, "subject": "Case",
+        "bodyValues": { "t": { "value": "x" } }, "textBody": [{ "partId": "t", "type": "text/plain" }] });
+    let create = json!({ "accountId": account, "create": { "a": email, "b": email } });
+    let (_, made) = setup.one(&alice, "Email/set", create).await;
+    let of = |key: &str| made["created"][key]["id"].as_str().unwrap().to_owned();
+    let (a, b) = (of("a"), of("b"));
+    hold(&pool, alice.account, "object", &a).await;
+
+    // Of several only the held one stays.
+    let (_, gone) = setup.one(&alice, "Email/set", json!({ "accountId": account, "destroy": [a, b] })).await;
+    held(&gone, &a);
+    assert_eq!(gone["destroyed"], json!([b]));
+    let destroy = json!({ "accountId": account, "destroy": [mailbox], "onDestroyRemoveEmails": true });
+    let (_, gone) = setup.one(&alice, "Mailbox/set", destroy.clone()).await;
+    held(&gone, &mailbox);
+    lift(&pool).await;
+    let (_, gone) = setup.one(&alice, "Mailbox/set", destroy).await;
+    assert_eq!(gone["destroyed"], json!([mailbox]));
+}

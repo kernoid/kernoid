@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.calendars AS \"calendars!\" FROM (\n                       SELECT account_id, true AS calendars FROM calendars WHERE id = $1\n                       UNION ALL SELECT account_id, true FROM calendar_events WHERE id = $1\n                       UNION ALL SELECT account_id, false FROM addressbooks WHERE id = $1\n                       UNION ALL SELECT account_id, false FROM contacts WHERE id = $1\n                       UNION ALL SELECT s.account_id, EXISTS (SELECT 1 FROM calendars c WHERE c.id = s.collection_id)\n                                 FROM sealed_items s WHERE s.id = $1) o\n                   JOIN accounts a ON a.id = o.account_id WHERE a.tenant_id = $2 LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "calendars!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "463eacbb043b4b6b059467e53e8aeb50212ead433951c90b896dc8e46161adda"
+}

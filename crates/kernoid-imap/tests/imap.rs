@@ -637,3 +637,59 @@ async fn a_load_balancer_may_stand_in_front(pool: PgPool) {
         }
     }
 }
+
+/// A hold in the tenant of `account`, as an administrator sets it (KPR 0020, 5.3).
+async fn hold(pool: &PgPool, account: Uuid, covers: &str, id: &str) {
+    let set = sqlx::query!(
+        "INSERT INTO privacy_holds (id, instance_id, owner, covers_type, covers_id, reason, set_by, set_at)
+         SELECT gen_random_uuid(), t.instance_id, t.id, $2, $3, 'a dispute', 'test', now()
+         FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1",
+        account,
+        covers,
+        id,
+    );
+    assert_eq!(set.execute(pool).await.unwrap().rows_affected(), 1);
+}
+
+async fn lift(pool: &PgPool) {
+    sqlx::query!("UPDATE privacy_holds SET lifted_at = now()").execute(pool).await.unwrap();
+}
+
+/// Over IMAP and POP3 what a hold keeps stays, and the client hears no more than that (KPR 0020, 5.3).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_hold_keeps_messages(pool: PgPool) {
+    let setup = setup(pool.clone()).await;
+    let first = setup.deliver("first", "Hello").await;
+    setup.deliver("second", "Lunch?").await;
+    hold(&pool, setup.alice, "object", &first.to_string()).await;
+
+    let mut client = setup.logged_in(Protocol::Imap).await;
+    client.run("a SELECT INBOX").await;
+    client.run("b STORE 1:2 +FLAGS (\\Deleted)").await;
+    let answer = client.run("c EXPUNGE").await;
+    assert!(answer.contains("* 2 EXPUNGE") && !answer.contains("* 1 EXPUNGE"), "{answer}");
+    assert!(answer.contains("c NO [NOPERM] A hold is in force"), "{answer}");
+    assert!(!answer.contains("dispute"), "{answer}");
+    assert!(client.run("d UID EXPUNGE 1").await.contains("d NO"));
+    // Closing never says what it removed.
+    assert!(client.run("e CLOSE").await.contains("e OK"));
+    assert!(client.run("f STATUS INBOX (MESSAGES)").await.contains("MESSAGES 1"));
+    // Into the trash it may go, and there it stays; so does a mailbox it is in.
+    client.run("g CREATE Case").await;
+    client.run("h SELECT INBOX").await;
+    assert!(client.run("i MOVE 1 Case").await.contains("i OK"));
+    assert!(client.run("j DELETE Case").await.contains("j NO [NOPERM]"));
+    client.run("k SELECT Case").await;
+    assert!(client.run("l MOVE 1 INBOX").await.contains("l OK"));
+
+    let mut client = setup.logged_in(Protocol::Pop3).await;
+    assert!(client.command("DELE 1").await.starts_with("+OK"));
+    let bye = client.command("QUIT").await;
+    assert!(bye.starts_with("-ERR") && bye.contains("0 messages deleted") && bye.contains("hold"), "{bye}");
+
+    lift(&pool).await;
+    let mut client = setup.logged_in(Protocol::Pop3).await;
+    assert!(client.command("STAT").await.starts_with("+OK 1 "));
+    client.command("DELE 1").await;
+    assert!(client.command("QUIT").await.starts_with("+OK"));
+}

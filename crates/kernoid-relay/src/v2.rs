@@ -865,6 +865,7 @@ async fn remove_stream(
     if of_person(domain, &space, &roster, &stream) || roster.space_stream() == Some(&stream) {
         return Err(forbidden("the streams of the roster stay as long as the space"));
     }
+    relay.refuse_held(tenant, space.as_str()).await?;
     relay.latest_token(&space, &stream, &headers).await?;
     transaction!(relay.db, Isolation::Locked, |tx| {
         let held = tx.lock(tables::space(space.as_str()).read(&["bytes"])).await?.ok_or_else(not_found)?;

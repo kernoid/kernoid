@@ -6,7 +6,11 @@ use std::sync::{Arc, LazyLock};
 
 use kernoid_base::SpaceId;
 use kernoid_crypt::stream::StreamId;
+#[cfg(feature = "installation")]
+use kernoid_db::op::{all, any};
 use kernoid_db::{Collection, Db, Error, Field, Find, Index, Migrated, One, Part, Step, op::is};
+#[cfg(feature = "installation")]
+use uuid::Uuid;
 
 /// The relay's part: its collections and their versions.
 pub fn part() -> &'static Part {
@@ -45,6 +49,21 @@ fn shared() -> &'static Part {
     &PART
 }
 
+/// What holds keep, of every tenant (KPR 0020, 5.3): a view of kernoid's migrations, only ever read.
+#[cfg(feature = "installation")]
+fn holds() -> &'static Part {
+    static PART: LazyLock<Part> = LazyLock::new(|| {
+        let view = Collection::new("privacy_holds_in_force")
+            .field(Field::id("hold_id"))
+            .field(Field::id("owner"))
+            .field(Field::text("covers_type"))
+            .field(Field::text("covers_id"))
+            .key(&["hold_id", "covers_id"]);
+        Part::declare("relay_holds", vec![vec![Step::Create(view)]]).expect("the declaration is sound")
+    });
+    &PART
+}
+
 /// A collection of the relay.
 pub(crate) fn of(name: &str) -> &'static Arc<Collection> {
     part().of(name)
@@ -53,6 +72,19 @@ pub(crate) fn of(name: &str) -> &'static Arc<Collection> {
 #[cfg(feature = "installation")]
 pub(crate) fn removals() -> &'static Arc<Collection> {
     shared().of("relay_space_removals")
+}
+
+/// The holds in force of a tenant that keep `space`: on it, on the spaces of everybody, or on who founded it.
+#[cfg(feature = "installation")]
+pub(crate) fn holds_on(tenant: Uuid, space: &str, founder: Option<Uuid>) -> Find {
+    let mut keep = vec![
+        all([is("covers_type", "kind"), is("covers_id", crate::holder::KIND)]),
+        all([is("covers_type", "object"), is("covers_id", space)]),
+    ];
+    if let Some(founder) = founder {
+        keep.push(all([is("covers_type", "subject"), is("covers_id", founder.to_string())]));
+    }
+    holds().of("privacy_holds_in_force").all().when(is("owner", tenant)).when(any(keep)).read(&["hold_id"])
 }
 
 #[cfg(feature = "installation")]

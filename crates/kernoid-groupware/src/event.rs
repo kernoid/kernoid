@@ -10,7 +10,9 @@ use crate::{
     Expect, Groupware, GroupwareError, Result, Viewer, alerts,
     changes::{self, Change, Entry, Guests, ObjectType},
     check_resource_name, event_path,
+    holder::CALENDARS,
     ical::{self, ParsedEvent},
+    keep,
     personal::{self, Stored},
     privacy::{self, Class, Shown},
     resource_name,
@@ -776,6 +778,7 @@ impl Groupware {
         .ok_or(GroupwareError::NotFound("the event"))?;
         // Refused, the transaction is given up, and the event stays.
         let old = self.check_stored(viewer, change.tenant(), id, &row.data.take().unwrap_or_default()).await?;
+        keep(&change.held().await?, CALENDARS, &[id, row.calendar_id])?;
         expect.check(Some((row.modseq.max(own.unwrap_or(0)), row.schedule_tag)))?;
         let modseq = change.next_modseq().await?;
         let entry = Entry {
@@ -844,6 +847,7 @@ impl Groupware {
         if clash.is_some() {
             return Err(GroupwareError::PreconditionFailed);
         }
+        change.left(id, row.calendar_id).await?;
         // DAV sees a removal from one collection and a new resource in the other – two modification sequences, since
         // the journal has one row per object and sequence; JMAP sees an update.
         let left = change.next_modseq().await?;

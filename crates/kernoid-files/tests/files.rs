@@ -496,3 +496,78 @@ async fn a_copy_made_during_an_erasure_is_whole_or_not_there(pool: PgPool) {
     }
     assert_eq!(copied + refused, 12);
 }
+
+/// A hold in the tenant of `account`, as an administrator sets it (KPR 0020, 5.3).
+async fn hold(pool: &PgPool, account: Uuid, covers: &str, id: &str) {
+    let set = sqlx::query!(
+        "INSERT INTO privacy_holds (id, instance_id, owner, covers_type, covers_id, reason, set_by, set_at)
+         SELECT gen_random_uuid(), t.instance_id, t.id, $2, $3, 'a dispute', 'test', now()
+         FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1",
+        account,
+        covers,
+        id,
+    );
+    assert_eq!(set.execute(pool).await.unwrap().rows_affected(), 1);
+}
+
+async fn lift(pool: &PgPool) {
+    sqlx::query!("UPDATE privacy_holds SET lifted_at = now()").execute(pool).await.unwrap();
+}
+
+/// What a hold keeps goes nowhere for good (KPR 0020, 5.3): files, what is in a directory, and every version.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_hold_keeps_files_and_their_versions(pool: PgPool) {
+    let setup = setup(pool.clone(), Limits { versions_kept: 1, ..Limits::default() }).await;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let files = &setup.files;
+    let (me, him) = (own(alice), own(bob));
+    let directory = async |parent: Option<Uuid>, name: &str| {
+        files.create(&me, NewNode::directory(parent, name), &options()).await.unwrap().node.id
+    };
+    let write = async |access: &FileAccess, parent: Option<Uuid>, name: &str, bytes: &'static [u8]| {
+        let content = setup.content(access.owner, bytes).await;
+        files.create(access, NewNode::file(parent, name, content, None), &options()).await.unwrap().node.id
+    };
+    let held =
+        |result: kernoid_files::Result<Vec<Uuid>>| assert!(matches!(result, Err(FilesError::Held)), "{result:?}");
+    let case = directory(None, "Case").await;
+    let inner = directory(Some(case), "Inner").await;
+    let report = write(&me, Some(inner), "report", b"1").await;
+    let free = write(&me, None, "free", b"1").await;
+    let theirs = write(&him, None, "theirs", b"1").await;
+    let trash = files.nodes(alice).await.unwrap().into_iter().find(|node| node.role == Some(Role::Trash)).unwrap().id;
+
+    // A directory: with all below it, into the trash but not out of it.
+    hold(&pool, alice, "object", &case.to_string()).await;
+    for node in [report, inner, case] {
+        held(files.destroy(&me, node, true).await);
+    }
+    files.destroy(&me, free, true).await.unwrap();
+    let away = NodeUpdate { parent: Some(Some(trash)), ..NodeUpdate::default() };
+    files.update(&me, report, away, &options()).await.unwrap();
+    held(files.destroy(&me, report, true).await);
+    assert!(matches!(files.refuse_held(alice, report).await, Err(FilesError::Held)));
+    // Its versions stay, more than are kept otherwise.
+    for bytes in [b"22".as_slice(), b"333", b"4444"] {
+        let content = setup.content(alice, bytes).await;
+        let written = NodeUpdate { content: Some(content), ..NodeUpdate::default() };
+        files.update(&me, report, written, &options()).await.unwrap();
+    }
+    assert_eq!(files.versions(&me, report).await.unwrap().len(), 4);
+    lift(&pool).await;
+    let content = setup.content(alice, b"55555").await;
+    let written = NodeUpdate { content: Some(content), ..NodeUpdate::default() };
+    files.update(&me, report, written, &options()).await.unwrap();
+    assert_eq!(files.versions(&me, report).await.unwrap().len(), 2);
+
+    // A person: not the neighbour, and not what is empty.
+    hold(&pool, alice, "subject", &alice.to_string()).await;
+    held(files.destroy(&me, report, true).await);
+    files.destroy(&me, case, true).await.unwrap();
+    files.destroy(&him, theirs, true).await.unwrap();
+    lift(&pool).await;
+    hold(&pool, alice, "kind", "files").await;
+    held(files.destroy(&me, report, true).await);
+    lift(&pool).await;
+    files.destroy(&me, report, true).await.unwrap();
+}

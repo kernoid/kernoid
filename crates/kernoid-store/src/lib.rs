@@ -13,6 +13,7 @@ pub mod crypto;
 pub mod events;
 pub mod feed;
 pub mod garbage;
+pub mod holds;
 pub mod journal;
 mod keys;
 pub mod lock;

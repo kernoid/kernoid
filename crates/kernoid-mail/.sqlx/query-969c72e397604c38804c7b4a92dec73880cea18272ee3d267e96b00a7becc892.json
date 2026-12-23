@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.tenant_id, m.modseq, m.used_bytes, coalesce(a.mail_quota, t.default_mail_quota) AS mail_quota\n             FROM mail_accounts m JOIN accounts a ON a.id = m.account_id JOIN tenants t ON t.id = a.tenant_id\n             WHERE m.account_id = $1 FOR UPDATE OF m",
+  "query": "SELECT m.tenant_id, m.modseq, m.used_bytes, coalesce(a.mail_quota, t.default_mail_quota) AS mail_quota,\n                    EXISTS (SELECT 1 FROM privacy_holds h WHERE h.owner = m.tenant_id AND h.lifted_at IS NULL) AS \"holds!\"\n             FROM mail_accounts m JOIN accounts a ON a.id = m.account_id JOIN tenants t ON t.id = a.tenant_id\n             WHERE m.account_id = $1 FOR UPDATE OF m",
   "describe": {
     "columns": [
       {
@@ -41,6 +41,12 @@
         "name": "mail_quota",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "holds!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -52,8 +58,9 @@
       false,
       false,
       false,
+      null,
       null
     ]
   },
-  "hash": "f62b87871060b078acee6830a0364dd9254d43ed3d2dd9948ae393dddb1ba077"
+  "hash": "969c72e397604c38804c7b4a92dec73880cea18272ee3d267e96b00a7becc892"
 }

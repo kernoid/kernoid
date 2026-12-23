@@ -2,6 +2,7 @@
 //! The account's store for what lives beside mail in it – calendars and contacts (KPR 0004, 2): a change takes the
 //! same row, the same modification sequence and the same quota as a change to mail.
 
+use kernoid_store::holds::Held;
 use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -53,6 +54,17 @@ impl StoreChange {
 
     pub fn connection(&mut self) -> &mut PgConnection {
         &mut self.tx
+    }
+
+    /// What holds keep of the account (KPR 0020, 5.3) – asked only if the tenant has any.
+    pub async fn held(&mut self) -> Result<Held> {
+        self.locked.held(&mut self.tx).await
+    }
+
+    /// Notes that `object` leaves the collection `from`: held there, it stays held (KPR 0020, 5.3).
+    pub async fn left(&mut self, object: Uuid, from: Uuid) -> Result<()> {
+        let held = self.held().await?;
+        Ok(held.left(&mut self.tx, self.locked.tenant, object, &[from]).await?)
     }
 
     /// Takes the next modification sequence and announces the change at the commit (JMAP push, IMAP `IDLE`).

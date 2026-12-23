@@ -326,23 +326,63 @@ impl Relay {
         self.rosters.lock().expect("no panic while held").remove(space);
     }
 
+    /// Refuses what would remove something of a space that a hold keeps.
+    #[cfg(feature = "installation")]
+    pub(crate) async fn refuse_held(&self, tenant: Uuid, space: &str) -> Result<(), RelayError> {
+        if self.keeps(tenant, space).await? { Err(forbidden(kernoid_store::holds::REFUSAL)) } else { Ok(()) }
+    }
+
+    #[cfg(not(feature = "installation"))]
+    pub(crate) async fn refuse_held(&self, _: Uuid, _: &str) -> Result<(), RelayError> {
+        Ok(())
+    }
+
+    /// Whether a hold keeps a space of `tenant` (KPR 0020, 5.3). A relay of its own knows of no holds.
+    #[cfg(feature = "installation")]
+    pub(crate) async fn keeps(&self, tenant: Uuid, space: &str) -> Result<bool, kernoid_db::Error> {
+        if matches!(self.around, Around::Nothing { .. }) {
+            return Ok(false);
+        }
+        let founder = self.db.get(tables::space(space).read(&["account_id"])).await?;
+        let founder = founder.map(|row| row.get("account_id")).transpose()?.flatten();
+        Ok(self.db.first(tables::holds_on(tenant, space, founder)).await?.is_some())
+    }
+
     /// Removes the spaces of vaults destroyed in kernoid's file store (KPR 0006, 10), at most `batch` of them; returns
-    /// how many were done.
+    /// how many were done. A space that a hold keeps waits until the hold ends (KPR 0020, 5.3).
     #[cfg(feature = "installation")]
     pub async fn remove_destroyed_vaults(&self, batch: i64) -> Result<usize, kernoid_db::Error> {
         if matches!(self.around, Around::Nothing { .. }) {
             return Ok(0);
         }
-        let due = tables::removals().all().limit(batch.clamp(0, i64::from(u32::MAX)) as u32);
-        let due = self.db.find(due.read(&["space"])).await?;
-        for row in &due {
-            let space: String = row.get("space")?;
-            if let Some(held) = self.db.get(tables::space(&space).read(&["tenant_id"])).await? {
-                self.remove_space(held.get("tenant_id")?, &space).await?;
+        let batch = batch.clamp(1, 1000) as usize;
+        let mut done = 0;
+        // Page by page: what a hold keeps stays in the list, and must not hide the rest.
+        let mut after: Option<String> = None;
+        while done < batch {
+            let mut page = tables::removals().all().read(&["space"]).limit(100);
+            if let Some(after) = after.take() {
+                page = page.after([after]);
             }
-            self.db.remove(tables::removals().at([space])).await?;
+            let due = self.db.find(page).await?;
+            if due.is_empty() {
+                break;
+            }
+            for row in &due {
+                let space: String = row.get("space")?;
+                after = Some(space.clone());
+                if let Some(row) = self.db.get(tables::space(&space).read(&["tenant_id"])).await? {
+                    let tenant = row.get("tenant_id")?;
+                    if self.keeps(tenant, &space).await? {
+                        continue;
+                    }
+                    self.remove_space(tenant, &space).await?;
+                }
+                self.db.remove(tables::removals().at([space])).await?;
+                done += 1;
+            }
         }
-        Ok(due.len())
+        Ok(done)
     }
 }
 

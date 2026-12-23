@@ -32,6 +32,12 @@ const PROGRAM: &str = "approvals";
 struct People;
 
 impl Recipients for People {
+    /// A hold keeps all of Carol's.
+    fn held<'a>(&'a self, recipient: &'a str, notices: &'a [Uuid]) -> BoxFuture<'a, Result<Vec<Uuid>, String>> {
+        let held = if recipient == "carol" { notices.to_vec() } else { Vec::new() };
+        Box::pin(std::future::ready(Ok(held)))
+    }
+
     fn lookup<'a>(&'a self, recipient: &'a str) -> BoxFuture<'a, Result<Option<RecipientInfo>, String>> {
         Box::pin(async move {
             Ok(match recipient {
@@ -544,6 +550,21 @@ async fn the_inbox_and_its_changes(db: Db) {
     assert!(s.notify.changes("alice", 1_000_000, Some(10)).await.is_err());
     // Archived long ago, it leaves.
     assert_eq!(s.notify.clean_up(Timestamp::now() + SignedDuration::from_hours(91 * 24)).await.unwrap(), 1);
+}
+
+on_both!(notify: a_hold_keeps_notices after kernoid_store::MIGRATOR);
+async fn a_hold_keeps_notices(db: Db) {
+    let s = setup(db, Limits::default()).await;
+    for person in ["carol", "alice"] {
+        let id = s.send(notice(person, "report.ready", "report:1", "One")).await.unwrap();
+        s.notify.mark(person, &[id], Mark { read: None, archived: Some(true) }).await.unwrap();
+        let destroyed = s.notify.destroy(person, &[Uuid::nil()]).await;
+        assert_eq!(matches!(destroyed, Err(NotifyError::Held)), person == "carol");
+    }
+    // Nor do hers go with age.
+    let old = Timestamp::now() + SignedDuration::from_hours(91 * 24);
+    assert_eq!(s.notify.clean_up(old).await.unwrap(), 1);
+    assert_eq!(s.notify.get("carol", None).await.unwrap().len(), 1);
 }
 
 on_both!(notify: no_change_of_the_inbox_is_lost after kernoid_store::MIGRATOR);

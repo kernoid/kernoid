@@ -40,7 +40,9 @@ Operators do the same with `kernoid privacy`. The worker begins with a request a
 is logged out within seconds – and looks every five minutes for grace periods and holds that have ended.
 
 **An erasure cannot be undone** once its grace period is over. Until then, administrators withdraw it with
-`POST /v1/privacy/requests/<id>/withdraw`, and the account is as it was.
+`POST /v1/privacy/requests/<id>/withdraw`, and the account is as it was. A request says whether that is still possible
+(`can_withdraw`). **Without a grace period (`grace_days` 0) an erasure begins at once and cannot be withdrawn**;
+`GET /v1/account/privacy` tells people how many days there are (`erasure_grace_days`).
 
 ### What an erasure takes, and what it leaves
 
@@ -63,18 +65,26 @@ backups themselves are gone when the backups are.
 
 ## Periods
 
-`GET` and `PUT /v1/privacy/periods`: how long an erasure can be withdrawn (`grace_days`; 0 erases within minutes), how
+`GET` and `PUT /v1/privacy/periods`: how long an erasure can be withdrawn (`grace_days`; with 0 it begins at once and cannot be), how
 long an export can be fetched (`link_days`), and by when each kind of request is to be done (`erase_due_days` …) – requests
 that near their date are listed as `due_soon`, those past it as `overdue`.
 
 ## Holds
 
-A hold keeps an account, or a kind of data in the whole tenant, from being erased until it ends or is lifted
-(`POST /v1/privacy/holds` with `account` or `kind`, a `reason` and perhaps an `end`; `GET /v1/privacy/kinds` lists the
-kinds, with where each lies: `server`, or `end_to_end` for what the server cannot read). `DELETE /v1/privacy/holds/<id>` lifts it. A program built on
-kernoid can hold a single object, too; the list then names it as `object`. An erasure takes what is not held; the rest stays, out of use, and is
-erased when the hold ends. The trash is not
-emptied by its retention meanwhile. A hold does not keep people from deleting single messages or files themselves.
+A hold keeps an account, a kind of data in the whole tenant, or one object from being deleted for good until it ends or
+is lifted: `POST /v1/privacy/holds` with `account`, `kind` or `object`, a `reason` and perhaps an `end`.
+`GET /v1/privacy/kinds` lists the kinds, with where each lies: `server`, or `end_to_end` for what the server cannot read.
+An `object` is an email, a thread, a mailbox, a file, a folder, a vault, a calendar, a task list, an address book, an
+entry of one, or a space, by the id JMAP shows for it; a hold on one of those that contain others covers what is in it.
+`DELETE /v1/privacy/holds/<id>` lifts a hold.
+
+- **An erasure** takes what is not held; the rest stays, out of use, and is erased when the hold ends. The trash is not
+  emptied by its retention meanwhile.
+- **People and programs** can still move what is held to the trash, but not delete it: apps, mail programs and DAV
+  clients are told that a hold is in force, and no more. In a mail program, deleted messages seem to come back.
+- **Files** can be overwritten; every version there was stays, and counts towards the quota.
+- **Events, tasks and contacts** can be changed, and what they were before is not kept: export them when you set the hold
+  if you need their state.
 
 ## Retention
 

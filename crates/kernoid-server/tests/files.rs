@@ -646,3 +646,50 @@ async fn directories_of_a_drive_are_made_to_be_shared(pool: PgPool) {
     let query = format!("{{ driveDirectories(drive: \"{}\") {{ items {{ name }} }} }}", drive["id"].as_str().unwrap());
     assert_eq!(alice.graphql(&query).await["data"]["driveDirectories"]["items"].as_array().unwrap().len(), 4);
 }
+
+/// A hold in the tenant of `account`, as an administrator sets it (KPR 0020, 5.3).
+async fn hold(pool: &PgPool, account: Uuid, covers: &str, id: &str) {
+    let set = sqlx::query!(
+        "INSERT INTO privacy_holds (id, instance_id, owner, covers_type, covers_id, reason, set_by, set_at)
+         SELECT gen_random_uuid(), t.instance_id, t.id, $2, $3, 'a dispute', 'test', now()
+         FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1",
+        account,
+        covers,
+        id,
+    );
+    assert_eq!(set.execute(pool).await.unwrap().rows_affected(), 1);
+}
+
+async fn lift(pool: &PgPool) {
+    sqlx::query!("UPDATE privacy_holds SET lifted_at = now()").execute(pool).await.unwrap();
+}
+
+/// Over WebDAV nothing goes that a hold keeps, by none of the ways that delete (KPR 0020, 5.3).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_hold_keeps_files_over_webdav(pool: PgPool) {
+    let (app, _, bob) = setup(&pool).await;
+    let own = "/webdav/bob@firma.de";
+    for name in ["held", "free"] {
+        let put = dav("PUT", &format!("{own}/{name}.txt"), "bob@firma.de", &[("content-type", "text/plain")], name);
+        assert_eq!(text(&app, put).await.0, StatusCode::CREATED);
+    }
+    let node = sqlx::query_scalar!("SELECT id FROM file_nodes WHERE name = 'held.txt'").fetch_one(&pool).await.unwrap();
+    hold(&pool, bob, "object", &node.to_string()).await;
+    let (status, _, body) = text(&app, dav("DELETE", &format!("{own}/held.txt"), "bob@firma.de", &[], "")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(body.contains("a hold is in force") && !body.contains("dispute"), "{body}");
+    // Another file moved over it would delete it.
+    let over = format!("http://{HOST}{own}/held.txt");
+    let moved = dav("MOVE", &format!("{own}/free.txt"), "bob@firma.de", &[("destination", &over)], "");
+    assert_eq!(text(&app, moved).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(text(&app, dav("GET", &format!("{own}/held.txt"), "bob@firma.de", &[], "")).await.2, "held");
+    assert_eq!(
+        text(&app, dav("DELETE", &format!("{own}/free.txt"), "bob@firma.de", &[], "")).await.0,
+        StatusCode::NO_CONTENT
+    );
+    lift(&pool).await;
+    assert_eq!(
+        text(&app, dav("DELETE", &format!("{own}/held.txt"), "bob@firma.de", &[], "")).await.0,
+        StatusCode::NO_CONTENT
+    );
+}

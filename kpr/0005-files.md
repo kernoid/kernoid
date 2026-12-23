@@ -108,7 +108,7 @@ goes into the trash; destroying a node is final.
 ## 6. Versions
 
 A file that gets new content keeps the old content as a **version**: its row in `file_contents` stays, with the file's
-modification time of then. The newest `files.versions_kept` (default 10) are kept. Versions count towards the quota.
+modification time of then. The newest `files.versions_kept` (default 10) are kept, and all while a hold covers the file (KPR 0020, 5.3). Versions count towards the quota.
 Restoring a version makes it the file's content and the content it had a version.
 
 ## 7. Changes and states

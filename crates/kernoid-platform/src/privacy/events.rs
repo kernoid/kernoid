@@ -3,7 +3,10 @@
 //! consents – each in the tenant's audit log, each with a read model in its `privacy_` table, kept current inline.
 
 use jiff::Timestamp;
-use kernoid_db::{BoxFuture, Changes, Object, Tx, Value};
+use kernoid_db::{
+    BoxFuture, Changes, Object, Tx, Value,
+    op::{is, one_of},
+};
 use kernoid_privacy::{
     request::{Kind, Periods, State},
     retention::Covers,
@@ -15,8 +18,9 @@ use kernoid_store::events::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    PrivacyError,
-    tables::{consent_texts, consents, holds, lock_policy, requests, retention, settings},
+    AlreadyOpen, PrivacyError, of_subject,
+    tables::{OPEN, consent_texts, consents, erased, holds, lock_policy, requests, retention, settings},
+    unhex,
 };
 
 /// Brings the read models up to date with events, in the transaction that writes them.
@@ -88,6 +92,27 @@ impl Aggregate for Request {
             RequestEvent::Exported { .. } | RequestEvent::Collected => {}
         }
     }
+}
+
+/// As [`project_requests`], for a request somebody makes: refused if one of its kind is open for the subject. Whoever else
+/// asks at the same moment waits for the tenant's policy, and then sees this one.
+pub(super) fn project_only_request<'c>(
+    tx: &'c mut Tx<'_>,
+    events: &'c [Event],
+) -> BoxFuture<'c, Result<(), PrivacyError>> {
+    Box::pin(async move {
+        for event in events {
+            if let RequestEvent::Requested { subject, kind, .. } = decode::<RequestEvent>(event)? {
+                let (instance, owner) = (event.aggregate.instance_id, event.owner);
+                lock_policy(tx, instance, owner).await?;
+                let open = of_subject(instance, owner, &subject).when(is("kind", kind.as_str()));
+                if tx.first(open.when(one_of("state", OPEN))).await?.is_some() {
+                    return Err(PrivacyError::Events(Error::Refused(Box::new(AlreadyOpen(kind)))));
+                }
+            }
+        }
+        project_requests(tx, events).await
+    })
 }
 
 pub(super) fn project_requests<'c>(tx: &'c mut Tx<'_>, events: &'c [Event]) -> BoxFuture<'c, Result<(), PrivacyError>> {
@@ -221,6 +246,10 @@ pub enum PolicyEvent {
     /// Whether accounts may ask for their own erasure.
     #[serde(rename = "privacy.own_erasure_set")]
     OwnErasureSet { allowed: bool },
+    /// Somebody erased, or the tenant itself, was taken off the list of erased subjects (KPR 0020, 4.4): a restored backup
+    /// has them back on purpose.
+    #[serde(rename = "privacy.brought_back")]
+    BroughtBack { subject_hashes: Vec<String> },
 }
 
 impl DomainEvent for PolicyEvent {}
@@ -264,6 +293,12 @@ pub(super) fn project_policy<'c>(tx: &'c mut Tx<'_>, events: &'c [Event]) -> Box
                     lock_policy(tx, instance, owner).await?;
                     let (one, changes) = set(Changes::new().set("own_erasure", allowed));
                     tx.change(one, changes).await?;
+                }
+                PolicyEvent::BroughtBack { subject_hashes } => {
+                    for hash in subject_hashes {
+                        let hash = unhex(&hash).ok_or(PrivacyError::Corrupt("the hash of an erased subject"))?;
+                        tx.remove(erased().at([Value::from(instance), Value::from(hash)])).await?;
+                    }
                 }
             }
         }

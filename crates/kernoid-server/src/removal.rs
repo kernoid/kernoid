@@ -191,6 +191,7 @@ pub enum ClearError {
 pub async fn run(stores: &Stores, privacy: &Privacy) -> Result<Progress, ClearError> {
     remove_restored(stores, privacy).await?;
     while erase_accounts(stores, privacy).await? == ACCOUNTS as usize {}
+    kernoid_store::holds::forget_ended(&stores.db).await?;
     let progress = privacy.run_due(Timestamp::now()).await?;
     let ready = sqlx::query!(
         "SELECT t.id, t.instance_id FROM tenants t
@@ -225,7 +226,10 @@ pub async fn after_restore(stores: &Stores, privacy: &Privacy) -> Result<usize, 
     for instance in sqlx::query_scalar!("SELECT id FROM instances").fetch_all(&stores.db).await? {
         privacy.adopt_erased_list(instance).await?;
     }
-    Ok(privacy.apply_erased_list(Timestamp::now()).await?)
+    let again = privacy.apply_erased_list(Timestamp::now()).await?;
+    // Deleted tenants are not to be served until the schedule comes round.
+    carry_on(&stores.db).await;
+    Ok(again)
 }
 
 /// Deletes the tenants again that were deleted since the backup that was restored (KPR 0020, 4.4).
