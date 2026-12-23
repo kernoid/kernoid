@@ -107,9 +107,16 @@ kernoid's apps copies one into a new vault beside it and keeps the old one until
   (plain text, Markdown, CSV, JSON, XML, source code, …) – by their content; JMAP's `FileNode/query` takes `body`
   (content only) and `text` (name, media type and content). The worker indexes contents in PostgreSQL's full-text
   search (`simple`, as mail) within ten minutes of their upload.
-- **The trash:** what is deleted in the web app goes to the trash first. What is deleted in a shared folder or a drive
-  over WebDAV goes to that store's trash too, also where whoever deletes it cannot see that trash; in one's own store
-  WebDAV deletes for good. A tenant may have it emptied after a number of days – the administration's settings,
+- **The trash:** what is deleted in the web app or over WebDAV goes to the trash first – of the store it lies in, also
+  where whoever deletes it cannot see that trash. Deleting it there, in the folder **Trash**, is for good.
+  - **Room:** what lies in the trash still counts against the quota. Deleting files to make room helps only once the
+    trash is emptied.
+  - What a file manager's hidden files (`.DS_Store`, `._…`), lock files (`~$…`) and the old copies of programs that save by
+    deleting and renaming leave behind lands there too.
+  - A file or folder that another **replaces** by being moved or copied onto it over WebDAV does not go to the trash: it is
+    gone, with its versions. Saving new content into a file keeps the old as a version.
+
+  A tenant may have it emptied after a number of days – the administration's settings,
   `kernoid tenant files-retention`, `PUT /v1/tenant/files-retention`, GraphQL `setFilesRetention`; the days count from
   when something went into the trash.
 

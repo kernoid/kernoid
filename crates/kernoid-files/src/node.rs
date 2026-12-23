@@ -1104,6 +1104,24 @@ impl Files {
         Ok(self.update(access, id, update, &SetOptions::default()).await?.node)
     }
 
+    /// Moves a node into its store's trash, and destroys what lies there already, with all it holds – what WebDAV's
+    /// `DELETE` does (KPR 0005, 9). Where the node lies is read under the store's lock: one that has just been taken out of
+    /// the trash is not destroyed.
+    pub async fn discard(&self, access: &FileAccess, id: Uuid) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let mut locked = self.lock_store(&mut tx, access.owner).await?;
+        let trash = trash_of(&mut tx, access.owner).await?;
+        if ancestors(&mut tx, id).await?.contains(&trash) {
+            let modseq = locked.next_modseq(&mut tx).await?;
+            destroy_in(&mut tx, &mut locked, access, modseq, id, true).await?;
+            tx.commit().await?;
+        } else {
+            tx.rollback().await?;
+            self.trash(access, id).await?;
+        }
+        Ok(())
+    }
+
     /// Gives a file new content and media type, and sets its modification time to now (the draft's direct write).
     pub async fn write(
         &self,

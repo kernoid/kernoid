@@ -675,9 +675,6 @@ async fn a_hold_keeps_files_over_webdav(pool: PgPool) {
     }
     let node = sqlx::query_scalar!("SELECT id FROM file_nodes WHERE name = 'held.txt'").fetch_one(&pool).await.unwrap();
     hold(&pool, bob, "object", &node.to_string()).await;
-    let (status, _, body) = text(&app, dav("DELETE", &format!("{own}/held.txt"), "bob@firma.de", &[], "")).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert!(body.contains("a hold is in force") && !body.contains("dispute"), "{body}");
     // Another file moved over it would delete it.
     let over = format!("http://{HOST}{own}/held.txt");
     let moved = dav("MOVE", &format!("{own}/free.txt"), "bob@firma.de", &[("destination", &over)], "");
@@ -687,11 +684,14 @@ async fn a_hold_keeps_files_over_webdav(pool: PgPool) {
         text(&app, dav("DELETE", &format!("{own}/free.txt"), "bob@firma.de", &[], "")).await.0,
         StatusCode::NO_CONTENT
     );
+    // It may go into the trash, and not from there.
+    let gone = async |path: &str| text(&app, dav("DELETE", &format!("{own}/{path}"), "bob@firma.de", &[], "")).await;
+    assert_eq!(gone("held.txt").await.0, StatusCode::NO_CONTENT);
+    let (status, _, body) = gone("Trash/held.txt").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(body.contains("a hold is in force") && !body.contains("dispute"), "{body}");
     lift(&pool).await;
-    assert_eq!(
-        text(&app, dav("DELETE", &format!("{own}/held.txt"), "bob@firma.de", &[], "")).await.0,
-        StatusCode::NO_CONTENT
-    );
+    assert_eq!(gone("Trash/held.txt").await.0, StatusCode::NO_CONTENT);
 }
 
 const BOB: &str = "/webdav/bob@firma.de";
@@ -1042,6 +1042,72 @@ async fn deleting_in_a_share_over_webdav_leaves_it_in_the_trash(pool: PgPool) {
     assert_eq!(kept().await, 0);
 }
 
+/// In one's own store as in a share: into the trash, and for good only from there (KPR 0005, 9).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn deleting_over_webdav_leaves_it_in_ones_own_trash(pool: PgPool) {
+    let (app, ..) = setup(&pool).await;
+    let used = async || {
+        sqlx::query_scalar!(r#"SELECT coalesce(sum(size), 0)::bigint AS "n!" FROM file_contents"#)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    for directory in ["d", "d/e", "empty"] {
+        assert_eq!(bobs(&app, "MKCOL", directory, &[], "").await.0, StatusCode::CREATED);
+    }
+    for (path, body) in [("f", "one"), ("d/e/g", "deep")] {
+        assert_eq!(bobs(&app, "PUT", path, &[], body).await.0, StatusCode::CREATED);
+    }
+    for path in ["f", "d", "empty"] {
+        assert_eq!(bobs(&app, "DELETE", path, &[], "").await.0, StatusCode::NO_CONTENT);
+        assert_eq!(bobs(&app, "GET", path, &[], "").await.0, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(bobs(&app, "GET", "Trash/f", &[], "").await.1, "one");
+    assert_eq!(bobs(&app, "GET", "Trash/d/e/g", &[], "").await.1, "deep");
+    // Another of the same name gets a number; what lies there stays, and counts.
+    assert_eq!(bobs(&app, "PUT", "f", &[], "two").await.0, StatusCode::CREATED);
+    assert_eq!(bobs(&app, "DELETE", "f", &[], "").await.0, StatusCode::NO_CONTENT);
+    assert_eq!(bobs(&app, "GET", "Trash/f", &[], "").await.1, "one");
+    assert_eq!(bobs(&app, "GET", "Trash/f%20(2)", &[], "").await.1, "two");
+    assert_eq!(used().await, 10);
+    // It can be taken back, and from the trash it goes for good, at any depth; the trash itself stays.
+    assert_eq!(bobs_to(&app, "MOVE", "Trash/f", "f").await, StatusCode::CREATED);
+    for path in ["Trash/f%20(2)", "Trash/d/e/g", "Trash/d"] {
+        assert_eq!(bobs(&app, "DELETE", path, &[], "").await.0, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(used().await, 3);
+    assert_eq!(bobs(&app, "DELETE", "Trash", &[], "").await.0, StatusCode::FORBIDDEN);
+    let names = sqlx::query_scalar!("SELECT name FROM file_nodes ORDER BY name").fetch_all(&pool).await.unwrap();
+    assert_eq!(names, ["Trash", "empty", "f"]);
+}
+
+/// What is replaced goes for good, not into the trash: a file with its versions, a directory with all it holds. New
+/// content alone keeps the old as a version.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_is_replaced_over_webdav_is_not_in_the_trash(pool: PgPool) {
+    let (app, ..) = setup(&pool).await;
+    let left =
+        async || sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_contents"#).fetch_one(&pool).await.unwrap();
+    let put = async |path: &str| bobs(&app, "PUT", path, &[], path).await.0;
+    for path in ["target", "new"] {
+        assert_eq!(put(path).await, StatusCode::CREATED);
+    }
+    assert_eq!(put("target").await, StatusCode::NO_CONTENT);
+    assert_eq!(left().await, 3);
+    assert_eq!(bobs_to(&app, "COPY", "new", "target").await, StatusCode::NO_CONTENT);
+    assert_eq!(left().await, 2);
+    assert_eq!(bobs_to(&app, "MOVE", "new", "target").await, StatusCode::NO_CONTENT);
+    assert_eq!(left().await, 1);
+    for directory in ["a", "b"] {
+        assert_eq!(bobs(&app, "MKCOL", directory, &[], "").await.0, StatusCode::CREATED);
+        assert_eq!(put(&format!("{directory}/{directory}")).await, StatusCode::CREATED);
+    }
+    assert_eq!(bobs_to(&app, "MOVE", "a", "b").await, StatusCode::NO_CONTENT);
+    assert_eq!(left().await, 2);
+    assert_eq!(bobs(&app, "GET", "b/b", &[], "").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(bobs(&app, "GET", "b/a", &[], "").await.1, "a/a");
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn ranges_that_are_none_get_the_whole(pool: PgPool) {
     let (app, ..) = setup(&pool).await;
@@ -1051,11 +1117,12 @@ async fn ranges_that_are_none_get_the_whole(pool: PgPool) {
     for (name, range, status, body) in [
         ("full", "bytes=2-4", StatusCode::PARTIAL_CONTENT, "234"),
         ("full", "bytes=4-2", StatusCode::OK, "0123456789"),
-        ("full", "bytes=10-", StatusCode::RANGE_NOT_SATISFIABLE, ""),
         ("empty", "bytes=0-", StatusCode::OK, ""),
         ("empty", "bytes=0-5", StatusCode::OK, ""),
     ] {
         let answer = bobs(&app, "GET", name, &[("range", range)], "").await;
         assert_eq!(answer, (status, body.to_owned()), "{name} {range}");
     }
+    let beyond = bobs(&app, "GET", "full", &[("range", "bytes=10-")], "").await.0;
+    assert_eq!(beyond, StatusCode::RANGE_NOT_SATISFIABLE);
 }

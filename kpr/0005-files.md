@@ -65,7 +65,7 @@ One table, `file_nodes`:
 
 The first use of a store creates one top-level directory **Trash** with the role `trash` (named `Trash (2)` where a
 directory of that name exists). A directory with a role cannot be renamed, moved or destroyed. Clients choose what
-goes into the trash; destroying a node is final.
+goes into the trash – WebDAV's `DELETE` always does (section 9) –; destroying a node is final.
 
 - Moving a node into its store's trash needs only `mayDelete` on the node – no right on the trash.
 - The node records where it lay (`trashed_from`, none for the top). While it lies in the trash its rights come from
@@ -212,8 +212,12 @@ WebDAV (RFC 4918, classes 1 and 2) at `/webdav/` of every instance host. Login a
   directory with `Depth: 0` makes the directory alone. A resource copied or moved onto itself, onto a directory it lies in
   or below itself is refused (403). A directory that holds a vault is not copied, moved to another store or deleted over
   WebDAV, which does not show the vault (403).
-- **`DELETE`** in a store that is not the caller's own – a share or a drive – moves into that store's trash (section 4); what
-  lies in the trash is destroyed. In the caller's own store it destroys at once.
+- **`DELETE`** moves into the store's trash (section 4), in the caller's own store as in a share or a drive; what lies in the
+  trash is destroyed, and the trash itself stays (403). What lies in the trash counts against the quota until then. There are
+  no exceptions by name: the hidden files and lock files of programs go there too.
+- **What `COPY` and `MOVE` replace** (`Overwrite: T`, the default) is destroyed, not moved into the trash: a file with its
+  versions, a directory with all it holds; the two are not merged. A vault in it, a hold and more than 10,000 nodes
+  refuse it. `PUT` on a file keeps the old content as a version (section 6).
 - **Conditions:** `If-Match`, `If-None-Match` and the ETags of `If` hold for `PUT`, `DELETE`, `MOVE`, `COPY`, `MKCOL` and
   `LOCK`, for the resource and for what `If` names. They are checked in the transaction that changes it; one that does not
   hold answers 412.
