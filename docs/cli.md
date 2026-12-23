@@ -106,6 +106,7 @@ one of them is, it refuses.
 | `kernoid tenant list <INSTANCE>` | |
 | `kernoid tenant rename <TENANT> <NAME>` | |
 | `kernoid tenant deactivate <TENANT>` / `reactivate` | nobody of a deactivated tenant can log in |
+| `kernoid tenant remove <TENANT> [--with-content]` | deletes a deactivated tenant for good, with everything it owns; **cannot be undone**. `--with-content` also one with active accounts, drives or projects |
 | `kernoid tenant domains <TENANT>` | the tenant's mail domains, whether they are verified, and the TXT record of each |
 | `kernoid tenant add-domain <TENANT> <DOMAIN>` | claims a mail domain; prints the TXT record that proves it |
 | `kernoid tenant verify-domain <TENANT> <DOMAIN> [--trust]` | looks the record up; `--trust` marks the domain verified without DNS |
@@ -147,6 +148,7 @@ one of them is, it refuses.
 | `kernoid account add-alias <ACCOUNT> <ADDRESS>` / `remove-alias` | |
 | `kernoid account set-primary <ACCOUNT> <ADDRESS>` | makes an alias the login name |
 | `kernoid account deactivate <ACCOUNT>` / `reactivate` | |
+| `kernoid account remove <ACCOUNT>` | deletes a deactivated account for good – a person's, a shared mailbox, a service account; **cannot be undone** |
 | `kernoid account check-login <INSTANCE> <ADDRESS>` | checks a password read from standard input |
 | `kernoid account reset-second-factors <ACCOUNT>` | removes all TOTP, passkeys, recovery codes and app passwords |
 | `kernoid account mail-quota <ACCOUNT> <BYTES>` | how many bytes the account's emails may take; `none` for the tenant's default |
@@ -203,6 +205,7 @@ Requests about what is kept of people, holds, retention and consents ([Privacy](
 | `kernoid privacy holds <TENANT>`, `hold <TENANT> --account <ID>\|--kind <KIND> --reason <TEXT> [--end <TIME>]`, `lift <TENANT> <HOLD>` | holds: listed, set, lifted |
 | `kernoid privacy retention <TENANT> [<KIND> --minimum <DAYS> --maximum <DAYS>]` | how long kinds of data are kept; `none` for no such rule |
 | `kernoid privacy periods <TENANT> [--grace <DAYS> --link <DAYS> --warn <DAYS> --export-due <DAYS> --erase-due <DAYS>]` | the periods of requests |
+| `kernoid privacy own-requests <TENANT> [--erasure true\|false]` | whether people may ask for their own erasure |
 | `kernoid privacy texts <TENANT>`, `publish <TENANT> <TEXT> --file <LANGUAGE>=<FILE> [--covers <WORD>]` | consent texts and their versions |
 | `kernoid privacy consents <ACCOUNT>`, `consent <ACCOUNT> <TEXT> <VERSION> [--withdrawn] [--by <NAME>]` | what an account agreed to; records a decision |
 

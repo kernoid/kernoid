@@ -85,6 +85,12 @@ kernoid_base::commands! {
             #[arg(long)]
             erase_due: Option<Days>,
         },
+        /// What people may ask for themselves: shown, or with --erasure set whether they may ask for their own erasure.
+        OwnRequests {
+            tenant: Uuid,
+            #[arg(long)]
+            erasure: Option<bool>,
+        },
         /// The versions of a tenant's consent texts.
         Texts { tenant: Uuid },
         /// Publish a consent text, or its next version, from a file per language.
@@ -290,6 +296,14 @@ pub(crate) async fn run(config: &Arc<Config>, command: PrivacyCommand) -> error:
             for (kind, days) in &periods.due_days {
                 println!("{kind} due after {days} days");
             }
+        }
+        PrivacyCommand::OwnRequests { tenant, erasure } => {
+            let instance = identity.tenant_instance(tenant).await?;
+            if let Some(allowed) = erasure {
+                privacy.set_own_erasure(instance, tenant, allowed, OPERATOR).await?;
+            }
+            let allowed = privacy.own_erasure(instance, tenant).await?;
+            println!("export allowed, erasure {}", if allowed { "allowed" } else { "off" });
         }
         PrivacyCommand::Texts { tenant } => {
             let instance = identity.tenant_instance(tenant).await?;

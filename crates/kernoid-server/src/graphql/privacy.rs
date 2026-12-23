@@ -5,20 +5,15 @@
 use async_graphql::{Context, Object};
 use kernoid_platform::privacy::kernoid_privacy::retention::Rule;
 
-use super::{admin::admin, instance, paged, token};
+use super::{admin::admin, instance, paged, state, token};
 use crate::{
-    AppState,
     admin::List,
     privacy::{
         self, ConsentDecisionView, ConsentTextView, ErasureRecordView, NewConsentDecision, NewConsentText,
-        NewPrivacyHold, NewPrivacyRequest, OwnConsentTextView, PrivacyHoldView, PrivacyKindView, PrivacyPeriodsView,
-        PrivacyRequestView, PrivacyRetentionView,
+        NewPrivacyHold, NewPrivacyRequest, OwnConsentTextView, OwnPrivacyView, PrivacyHoldView, PrivacyKindView,
+        PrivacyOwnRequestsView, PrivacyPeriodsView, PrivacyRequestView, PrivacyRetentionView,
     },
 };
-
-fn state<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a AppState> {
-    context.data::<AppState>()
-}
 
 #[derive(Default)]
 pub struct PrivacyQuery;
@@ -75,10 +70,26 @@ impl PrivacyQuery {
         Ok(List::part(&page, privacy::retention(state(context)?, &admin).await?, PrivacyRetentionView::key))
     }
 
+    /// How long a kind of data is kept (needs `privacy.manage`); an error without a rule.
+    async fn privacy_retention_rule(
+        &self,
+        context: &Context<'_>,
+        kind: String,
+    ) -> async_graphql::Result<PrivacyRetentionView> {
+        let (_, admin) = admin(context).await?;
+        Ok(privacy::retention_of(state(context)?, &admin, &kind).await?)
+    }
+
     /// The periods of requests in the tenant (needs `privacy.manage`).
     async fn privacy_periods(&self, context: &Context<'_>) -> async_graphql::Result<PrivacyPeriodsView> {
         let (_, admin) = admin(context).await?;
         Ok(privacy::periods(state(context)?, &admin).await?)
+    }
+
+    /// What the people of the tenant may ask for themselves (needs `privacy.manage`).
+    async fn privacy_own_requests(&self, context: &Context<'_>) -> async_graphql::Result<PrivacyOwnRequestsView> {
+        let (_, admin) = admin(context).await?;
+        Ok(privacy::allowed_requests(state(context)?, &admin).await?)
     }
 
     /// Every version of the tenant's consent texts (needs `privacy.manage`).
@@ -93,14 +104,29 @@ impl PrivacyQuery {
         Ok(List::part(&page, privacy::consent_texts(state(context)?, &admin).await?, ConsentTextView::key))
     }
 
+    /// One version of a consent text (needs `privacy.manage`).
+    async fn consent_text(
+        &self,
+        context: &Context<'_>,
+        id: String,
+        version: u32,
+    ) -> async_graphql::Result<ConsentTextView> {
+        let (_, admin) = admin(context).await?;
+        Ok(privacy::consent_text(state(context)?, &admin, &id, version).await?)
+    }
+
     /// What an account agreed to and withdrew, oldest first (needs `privacy.manage`).
     async fn consent_decisions(
         &self,
         context: &Context<'_>,
         account: String,
-    ) -> async_graphql::Result<Vec<ConsentDecisionView>> {
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> async_graphql::Result<List<ConsentDecisionView>> {
         let (_, admin) = admin(context).await?;
-        Ok(privacy::decisions(state(context)?, &admin, &account).await?)
+        let page = paged(limit, cursor.as_deref())?;
+        let list = privacy::decisions(state(context)?, &admin, &account).await?;
+        Ok(List::part(&page, list, ConsentDecisionView::key))
     }
 
     /// The records of finished erasures (needs `privacy.manage`): when what was erased and held back, not whose it was.
@@ -116,9 +142,32 @@ impl PrivacyQuery {
     }
 
     /// The kinds of data kernoid keeps about people (needs `privacy.manage`).
-    async fn privacy_kinds(&self, context: &Context<'_>) -> async_graphql::Result<Vec<PrivacyKindView>> {
+    async fn privacy_kinds(
+        &self,
+        context: &Context<'_>,
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> async_graphql::Result<List<PrivacyKindView>> {
         let (_, admin) = admin(context).await?;
-        Ok(privacy::inventory(state(context)?, &admin)?)
+        let page = paged(limit, cursor.as_deref())?;
+        Ok(List::part(&page, privacy::inventory(state(context)?, &admin)?, PrivacyKindView::key))
+    }
+
+    /// One kind of data kernoid keeps about people (needs `privacy.manage`).
+    async fn privacy_kind(&self, context: &Context<'_>, kind: String) -> async_graphql::Result<PrivacyKindView> {
+        let (_, admin) = admin(context).await?;
+        Ok(privacy::kind_of_data(state(context)?, &admin, &kind)?)
+    }
+
+    /// The record of one erasure, by the id of its request (needs `privacy.manage`).
+    async fn erasure_record(&self, context: &Context<'_>, id: String) -> async_graphql::Result<ErasureRecordView> {
+        let (_, admin) = admin(context).await?;
+        Ok(privacy::record(state(context)?, &admin, &id).await?)
+    }
+
+    /// What one may ask for oneself: whether the tenant lets its people ask for their own erasure.
+    async fn my_privacy(&self, context: &Context<'_>) -> async_graphql::Result<OwnPrivacyView> {
+        Ok(privacy::own_privacy(state(context)?, instance(context)?.id, token(context)?).await?)
     }
 
     /// One's own requests, newest first.
@@ -145,7 +194,9 @@ impl PrivacyMutation {
         request: NewPrivacyRequest,
     ) -> async_graphql::Result<PrivacyRequestView> {
         let (_, admin) = admin(context).await?;
-        Ok(privacy::make_request(state(context)?, &admin, request).await?)
+        Ok(privacy::make_request(state(context)?, &admin, request)
+            .await
+            .map_err(|failure| failure.within("request"))?)
     }
 
     /// Withdraws a request that has not begun to do anything final (needs `privacy.manage` and every permission the
@@ -166,7 +217,7 @@ impl PrivacyMutation {
         hold: NewPrivacyHold,
     ) -> async_graphql::Result<PrivacyHoldView> {
         let (_, admin) = admin(context).await?;
-        Ok(privacy::set_hold(state(context)?, &admin, hold).await?)
+        Ok(privacy::set_hold(state(context)?, &admin, hold).await.map_err(|failure| failure.within("hold"))?)
     }
 
     /// Lifts a hold (needs `privacy.manage`). Erasures it kept back go on within minutes.
@@ -176,17 +227,21 @@ impl PrivacyMutation {
         Ok(true)
     }
 
-    /// Sets how long a kind of data is kept (needs `privacy.manage`); without days there is no rule any more.
+    /// Sets how long a kind of data is kept (needs `privacy.manage`); without days the rule is removed.
     async fn set_privacy_retention(
         &self,
         context: &Context<'_>,
         kind: String,
         minimum_days: Option<u32>,
         maximum_days: Option<u32>,
-    ) -> async_graphql::Result<bool> {
+    ) -> async_graphql::Result<Option<PrivacyRetentionView>> {
         let (_, admin) = admin(context).await?;
-        privacy::set_retention(state(context)?, &admin, Rule { kind, minimum_days, maximum_days }).await?;
-        Ok(true)
+        let state = state(context)?;
+        if minimum_days.is_none() && maximum_days.is_none() {
+            privacy::end_retention(state, &admin, &kind).await?;
+            return Ok(None);
+        }
+        Ok(Some(privacy::set_retention(state, &admin, Rule { kind, minimum_days, maximum_days }).await?))
     }
 
     /// Sets the periods of requests in the tenant (needs `privacy.manage`).
@@ -196,7 +251,18 @@ impl PrivacyMutation {
         periods: PrivacyPeriodsView,
     ) -> async_graphql::Result<PrivacyPeriodsView> {
         let (_, admin) = admin(context).await?;
-        Ok(privacy::set_periods(state(context)?, &admin, periods).await?)
+        Ok(privacy::set_periods(state(context)?, &admin, periods).await.map_err(|failure| failure.within("periods"))?)
+    }
+
+    /// Sets what the people of the tenant may ask for themselves (needs `privacy.manage`). Requests already made go on
+    /// and can still be withdrawn.
+    async fn set_privacy_own_requests(
+        &self,
+        context: &Context<'_>,
+        own_requests: PrivacyOwnRequestsView,
+    ) -> async_graphql::Result<PrivacyOwnRequestsView> {
+        let (_, admin) = admin(context).await?;
+        Ok(privacy::allow_requests(state(context)?, &admin, own_requests).await?)
     }
 
     /// Publishes a consent text, or the next version of one (needs `privacy.manage`).
@@ -206,7 +272,7 @@ impl PrivacyMutation {
         text: NewConsentText,
     ) -> async_graphql::Result<ConsentTextView> {
         let (_, admin) = admin(context).await?;
-        Ok(privacy::publish_text(state(context)?, &admin, text).await?)
+        Ok(privacy::publish_text(state(context)?, &admin, text).await.map_err(|failure| failure.within("text"))?)
     }
 
     /// Records that an account agreed to a version of a text, or withdrew (needs `privacy.manage` and every permission
@@ -218,12 +284,15 @@ impl PrivacyMutation {
         decision: NewConsentDecision,
     ) -> async_graphql::Result<bool> {
         let (_, admin) = admin(context).await?;
-        privacy::decide(state(context)?, &admin, &account, decision).await?;
+        privacy::decide(state(context)?, &admin, &account, decision)
+            .await
+            .map_err(|failure| failure.within("decision"))?;
         Ok(true)
     }
 
     /// Asks for an archive of everything kept about oneself (`export`), or for its erasure (`erase`); needs a login not
-    /// older than 15 minutes. An erasure cannot be undone after its grace period.
+    /// older than 15 minutes. An erasure cannot be undone after its grace period; a tenant can switch off that its people
+    /// ask for theirs (`myPrivacy`).
     async fn request_my_privacy(
         &self,
         context: &Context<'_>,
@@ -247,7 +316,9 @@ impl PrivacyMutation {
         context: &Context<'_>,
         decision: NewConsentDecision,
     ) -> async_graphql::Result<bool> {
-        privacy::decide_own(state(context)?, instance(context)?.id, token(context)?, decision).await?;
+        privacy::decide_own(state(context)?, instance(context)?.id, token(context)?, decision)
+            .await
+            .map_err(|failure| failure.within("decision"))?;
         Ok(true)
     }
 }

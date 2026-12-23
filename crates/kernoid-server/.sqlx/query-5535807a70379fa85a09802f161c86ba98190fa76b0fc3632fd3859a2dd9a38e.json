@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tenant_keys WHERE tenant_id = $1\n           AND EXISTS (SELECT 1 FROM tenants WHERE id = $1 AND removed_at IS NOT NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5535807a70379fa85a09802f161c86ba98190fa76b0fc3632fd3859a2dd9a38e"
+}

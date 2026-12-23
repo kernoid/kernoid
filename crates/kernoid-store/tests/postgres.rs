@@ -121,9 +121,27 @@ async fn runtime_role_keeps_cursors_and_keys_but_cannot_remove_them(pool: PgPool
     let remove_cursor =
         async |c: &mut sqlx::PgConnection| sqlx::query!("DELETE FROM projection_cursors").execute(c).await.map(drop);
     assert_eq!(as_runtime(&pool, remove_cursor).await.as_deref(), Some("42501"));
-    let remove_key =
-        async |c: &mut sqlx::PgConnection| sqlx::query!("DELETE FROM tenant_keys").execute(c).await.map(drop);
-    assert_eq!(as_runtime(&pool, remove_key).await.as_deref(), Some("42501"));
+    // A key goes with its tenant, once that is deleted, and not before.
+    for (removed, refused) in [(false, Some("42501")), (true, None)] {
+        let remove_key = async |c: &mut sqlx::PgConnection| {
+            let (instance, tenant) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+            sqlx::query!("INSERT INTO instances (id, name) VALUES ($1, 'i')", instance).execute(&mut *c).await?;
+            sqlx::query!(
+                "INSERT INTO tenants (id, instance_id, name, removed_at)
+                 VALUES ($1, $2, 't', CASE WHEN $3 THEN now() END)",
+                tenant,
+                instance,
+                removed,
+            )
+            .execute(&mut *c)
+            .await?;
+            sqlx::query!("INSERT INTO tenant_keys (tenant_id, number, wrapped) VALUES ($1, 1, '')", tenant)
+                .execute(&mut *c)
+                .await?;
+            sqlx::query!("DELETE FROM tenant_keys WHERE tenant_id = $1", tenant).execute(c).await.map(drop)
+        };
+        assert_eq!(as_runtime(&pool, remove_key).await.as_deref(), refused);
+    }
     let change_key = async |c: &mut sqlx::PgConnection| {
         sqlx::query!("UPDATE tenant_keys SET wrapped = ''").execute(c).await.map(drop)
     };

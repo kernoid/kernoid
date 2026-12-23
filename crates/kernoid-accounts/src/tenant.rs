@@ -35,6 +35,9 @@ pub enum TenantEvent {
     Deactivated,
     #[serde(rename = "tenant.reactivated")]
     Reactivated,
+    /// Deleted for good, with everything it owned (KPR 0024, 4). Its id is not used again.
+    #[serde(rename = "tenant.removed")]
+    Removed,
     /// Claimed; usable once verified through DNS.
     #[serde(rename = "tenant.domain_added")]
     DomainAdded { domain: DomainName, token: String },
@@ -190,6 +193,8 @@ pub struct TenantDomain {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Tenant {
     pub exists: bool,
+    /// Deleted: it no longer exists, and nothing is made under its id again.
+    pub removed: bool,
     pub instance: Uuid,
     pub name: String,
     pub active: bool,
@@ -254,6 +259,7 @@ impl Aggregate for Tenant {
             TenantEvent::Renamed { name } => self.name = name,
             TenantEvent::Deactivated => self.active = false,
             TenantEvent::Reactivated => self.active = true,
+            TenantEvent::Removed => *self = Self { removed: true, instance: self.instance, ..Self::default() },
             TenantEvent::DomainAdded { domain, token } => {
                 self.domains.insert(domain, TenantDomain { token, verified: false });
             }
@@ -353,6 +359,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
             TenantEvent::Reactivated => {
                 sqlx::query!("UPDATE tenants SET active = true WHERE id = $1", id).execute(&mut *connection).await?;
             }
+            TenantEvent::Removed => crate::removal::clear_tenant(&mut *connection, id).await?,
             TenantEvent::DomainAdded { domain, token } => {
                 sqlx::query!(
                     "INSERT INTO tenant_domains (tenant_id, domain, token) VALUES ($1, $2, $3)",

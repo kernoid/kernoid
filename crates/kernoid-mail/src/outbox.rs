@@ -231,6 +231,18 @@ impl Mail {
         Ok(true)
     }
 
+    /// Drops what a tenant that was deleted still had to send.
+    pub async fn remove_queue(&self, tenant: Uuid) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let messages = sqlx::query_scalar!("DELETE FROM outbound_messages WHERE tenant_id = $1 RETURNING id", tenant)
+            .fetch_all(&mut *tx)
+            .await?;
+        for message in messages {
+            garbage::mark_now(&mut tx, tenant, &blob_key(message)).await?;
+        }
+        Ok(tx.commit().await?)
+    }
+
     /// The queue of the tenants of one instance, newest message first, after the recipient `after` of a message (the
     /// administration API, KPR 0002, 12.3).
     pub async fn instance_queue(

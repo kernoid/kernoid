@@ -101,6 +101,11 @@ fn instance(context: &Context<'_>) -> async_graphql::Result<InstanceInfo> {
         .ok_or_else(|| Failure::new(Code::UnknownInstance, "no instance is reached under this host").graphql())
 }
 
+/// The server behind the schema, for operations that need more than the identity.
+fn state<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a AppState> {
+    context.data::<AppState>()
+}
+
 /// The part of a list a field asks for.
 fn paged(limit: Option<u32>, cursor: Option<&str>) -> async_graphql::Result<Page> {
     Page::new(limit, cursor).map_err(error)

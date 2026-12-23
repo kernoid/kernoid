@@ -17,7 +17,8 @@ use kernoid_config::Secret;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AdminSession, List, PageParams, PageQuery, id, listed, no_content, part, respond, show, tenant::TenantHeader,
+    AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, id, listed, no_content, part, respond, show,
+    tenant::TenantHeader,
 };
 use crate::{AppState, Problem, errors::Answer, graphql::DateTime, idempotency::once};
 
@@ -131,6 +132,24 @@ pub(crate) async fn get(
     let account = id(&account, "the service account")?;
     let load = state.identity.admin_service_account(&admin, account);
     show::<ServiceAccountView, _, _>(&state, &admin, Versioned::account(account), StatusCode::OK, load).await
+}
+
+/// Deletes a service account for good, with its secrets and roles (needs `accounts.manage` and every permission it
+/// holds). Like any account it has to be deactivated first.
+#[utoipa::path(delete, path = "/v1/service-accounts/{id}", tag = "accounts", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 400, description = "still active, or held", body = Problem),
+        (status = 403, body = Problem), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
+pub(crate) async fn remove(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    known: IfMatch,
+    Path(account): Path<String>,
+) -> Answer<Response> {
+    let account = id(&account, "the service account")?;
+    let state = known.on(&state, &admin, Versioned::account(account));
+    crate::removal::admin_remove_account(&state.identity, crate::privacy::of(&state)?, &admin, account, true).await?;
+    Ok(no_content(()))
 }
 
 /// Creates a service account: software acting on its own, with project roles and secrets (needs `accounts.manage`).

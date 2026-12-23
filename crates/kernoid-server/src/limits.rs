@@ -19,18 +19,22 @@ use axum::{
 };
 use jiff::Timestamp;
 use kernoid_accounts::{
-    Identity, IdentityError,
+    AtMember, Identity, IdentityError,
     limits::{LimitDefaults, LimitScope, MAIL_REFUSED, MAIL_SENT},
     role::{Admin, Permission},
+    version::Versioned,
 };
-use kernoid_platform::limits::{Count, Fails, LimitError, Limits, Meter, address_scope, calc::Rate};
+use kernoid_platform::limits::{Block, Count, Fails, LimitError, Limits, Meter, address_scope, calc::Rate};
 use serde::{Deserialize, Serialize};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use crate::{
     AppState, Problem,
-    admin::{AdminSession, List, PageParams, PageQuery, id, no_content, part, tenant::TenantHeader},
+    admin::{
+        AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, id, no_content, part, show,
+        tenant::TenantHeader,
+    },
     cookie,
     errors::{Answer, Code, Failure},
     forwarded::Client,
@@ -210,6 +214,19 @@ pub(crate) struct NewLimit {
     unlimited: bool,
 }
 
+impl NewLimit {
+    fn most(&self) -> Result<Option<u64>, IdentityError> {
+        match (self.most, self.unlimited) {
+            (Some(most), false) => Ok(Some(most)),
+            (None, true) => Ok(None),
+            (_, unlimited) => {
+                let member = if unlimited { "unlimited" } else { "most" };
+                Err(IdentityError::Refused("a limit is either `most` or `unlimited`".into()).at(member))
+            }
+        }
+    }
+}
+
 /// An account that may not send.
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "SendingBlock")]
@@ -220,6 +237,17 @@ pub(crate) struct SendingBlockView {
     /// `administrator`, or the meter of the limit it crossed.
     reason: String,
     since: DateTime,
+}
+
+impl From<Block> for SendingBlockView {
+    fn from(block: Block) -> Self {
+        Self {
+            account: block.scope.trim_start_matches("account:").to_owned(),
+            until: block.until.map(Into::into),
+            reason: block.reason,
+            since: block.set_at.into(),
+        }
+    }
 }
 
 impl SendingBlockView {
@@ -343,69 +371,91 @@ pub(crate) async fn list(state: &AppState, admin: &Admin) -> Answer<Vec<LimitVie
     Ok(list)
 }
 
-pub(crate) async fn one(state: &AppState, admin: &Admin, name: &str, scope: &str) -> Answer<LimitView> {
-    admin.require(Permission::DirectoryRead)?;
+/// A limit as a request names it; `needs` comes before the name.
+fn named(state: &AppState, admin: &Admin, needs: Permission, name: &str, scope: &str) -> Answer<LimitScope> {
+    admin.require(needs)?;
     meter(name)?;
-    let scope: LimitScope = scope.parse()?;
-    if let LimitScope::Account(account) = scope {
-        state.identity.admin_account(admin, account).await?;
-    }
+    let scope: LimitScope = scope.parse::<LimitScope>().at("scope")?;
+    of(state)?.defaults.of(name, scope).at("scope")?;
+    Ok(scope)
+}
+
+async fn stands_now(state: &AppState, admin: &Admin, name: &str, scope: LimitScope) -> Answer<LimitView> {
     let set = state.identity.limits_set(admin.tenant()).await?;
     Ok(stands(of(state)?, &set, admin.tenant(), name, scope).await?.into())
 }
 
-/// `None` removes the limit.
-pub(crate) async fn set(
-    state: &AppState,
-    admin: &Admin,
-    name: &str,
-    scope: &str,
-    new: Option<NewLimit>,
-) -> Answer<LimitView> {
-    let most = match new {
-        None => None,
-        Some(NewLimit { most: Some(most), unlimited: false }) => Some(Some(most)),
-        Some(NewLimit { most: None, unlimited: true }) => Some(None),
-        Some(_) => {
-            return Err(IdentityError::Refused("a limit is either `most` or `unlimited`".into()).into());
-        }
-    };
-    meter(name)?;
-    state.identity.admin_set_limit(admin, name, scope.parse()?, most, of(state)?.defaults).await?;
+pub(crate) async fn one(state: &AppState, admin: &Admin, name: &str, scope: &str) -> Answer<LimitView> {
+    let scope = named(state, admin, Permission::DirectoryRead, name, scope)?;
+    if let LimitScope::Account(account) = scope {
+        state.identity.admin_account(admin, account).await?;
+    }
+    stands_now(state, admin, name, scope).await
+}
+
+pub(crate) async fn set(state: &AppState, admin: &Admin, name: &str, scope: &str, new: &NewLimit) -> Answer<LimitView> {
+    let scope = named(state, admin, Permission::PoliciesManage, name, scope)?;
+    let most = new.most()?;
+    state.identity.admin_set_limit(admin, name, scope, Some(most), of(state)?.defaults).await?;
     // Whoever may set it may see it.
-    let set = state.identity.limits_set(admin.tenant()).await?;
-    Ok(stands(of(state)?, &set, admin.tenant(), name, scope.parse()?).await?.into())
+    stands_now(state, admin, name, scope).await
+}
+
+/// Removes a limit; what then holds.
+pub(crate) async fn remove(state: &AppState, admin: &Admin, name: &str, scope: &str) -> Answer<LimitView> {
+    let scope = named(state, admin, Permission::PoliciesManage, name, scope)?;
+    if !state.identity.limits_set(admin.tenant()).await?.contains_key(&(name.to_owned(), scope)) {
+        return Err(IdentityError::NotFound("the limit").into());
+    }
+    state.identity.admin_set_limit(admin, name, scope, None, of(state)?.defaults).await?;
+    stands_now(state, admin, name, scope).await
 }
 
 pub(crate) async fn blocks(state: &AppState, admin: &Admin) -> Answer<Vec<SendingBlockView>> {
     admin.require(Permission::DirectoryRead)?;
     let blocks = of(state)?.limits.blocks(&LimitScope::Tenant.key(admin.tenant())).await?;
-    let mut blocks: Vec<SendingBlockView> = blocks
-        .into_iter()
-        .filter(|block| block.meter == MAIL_SENT)
-        .filter_map(|block| {
-            Some(SendingBlockView {
-                account: block.scope.strip_prefix("account:")?.to_owned(),
-                until: block.until.map(Into::into),
-                reason: block.reason,
-                since: block.set_at.into(),
-            })
-        })
-        .collect();
+    let of_accounts = |block: &Block| block.meter == MAIL_SENT && block.scope.starts_with("account:");
+    let mut blocks: Vec<SendingBlockView> = blocks.into_iter().filter(of_accounts).map(Into::into).collect();
     blocks.sort_by_key(SendingBlockView::key);
     Ok(blocks)
 }
 
-pub(crate) async fn block(state: &AppState, admin: &Admin, account: &str, until: Option<&str>) -> Answer<()> {
+/// The block of an account of the tenant administered, if there is one.
+async fn block_of(state: &AppState, admin: &Admin, account: Uuid) -> Answer<SendingBlockView> {
+    let scope = LimitScope::Account(account).key(admin.tenant());
+    let block = of(state)?.limits.block(MAIL_SENT, &scope).await?;
+    Ok(block.ok_or(IdentityError::NotFound("the block"))?.into())
+}
+
+pub(crate) async fn sending_block(state: &AppState, admin: &Admin, account: &str) -> Answer<SendingBlockView> {
+    admin.require(Permission::DirectoryRead)?;
+    let account = id(account, "the account")?;
+    state.identity.admin_account(admin, account).await?;
+    block_of(state, admin, account).await
+}
+
+pub(crate) async fn block(
+    state: &AppState,
+    admin: &Admin,
+    account: &str,
+    until: Option<&str>,
+) -> Answer<SendingBlockView> {
+    admin.require(Permission::AccountsManage)?;
     of(state)?;
+    let account = id(account, "the account")?;
     let until = until.map(str::parse::<Timestamp>).transpose();
-    let until = until.map_err(|_| IdentityError::Refused("the end is a time in RFC 3339".into()))?;
-    Ok(state.identity.admin_block_sending(admin, id(account, "the account")?, until).await?)
+    let until = until.map_err(|_| IdentityError::Refused("the end is a time in RFC 3339".into()).at("until"))?;
+    state.identity.admin_block_sending(admin, account, until).await?;
+    block_of(state, admin, account).await
 }
 
 pub(crate) async fn unblock(state: &AppState, admin: &Admin, account: &str) -> Answer<()> {
+    admin.require(Permission::AccountsManage)?;
     of(state)?;
-    Ok(state.identity.admin_unblock_sending(admin, id(account, "the account")?).await?)
+    let account = id(account, "the account")?;
+    state.identity.weaker_account(admin, account).await?;
+    block_of(state, admin, account).await?;
+    Ok(state.identity.admin_unblock_sending(admin, account).await?)
 }
 
 // --- REST -----------------------------------------------------------------------------------------------------------
@@ -415,7 +465,7 @@ pub(crate) fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(list_limits))
         .routes(routes!(get_limit, put_limit, remove_limit))
         .routes(routes!(list_blocks))
-        .routes(routes!(put_block, remove_block))
+        .routes(routes!(get_block, put_block, remove_block))
 }
 
 /// The tenant's limits and how they stand: of the tenant, of each account, and of accounts with one of their own
@@ -432,37 +482,52 @@ pub(crate) async fn list_limits(
 
 /// One limit and how it stands, for `tenant`, `accounts` or any account's id (needs `directory.read`).
 #[utoipa::path(get, path = "/v1/limits/{meter}/{scope}", tag = "limits", params(TenantHeader),
-    responses((status = 200, body = LimitView), (status = 404, body = Problem)))]
+    responses((status = 200, body = LimitView), (status = 400, body = Problem), (status = 403, body = Problem),
+        (status = 404, body = Problem)))]
 pub(crate) async fn get_limit(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path((meter, scope)): Path<(String, String)>,
 ) -> Answer<Response> {
-    Ok(Json(one(&state, &admin, &meter, &scope).await?).into_response())
+    let thing =
+        Versioned::limit(admin.tenant(), &meter, named(&state, &admin, Permission::DirectoryRead, &meter, &scope)?);
+    show::<LimitView, _, _>(&state, &admin, thing, StatusCode::OK, one(&state, &admin, &meter, &scope)).await
 }
 
 /// Sets a limit (needs `policies.manage`; `tenants.manage` to allow more than the next wider limit does, or to change
 /// one the installation set).
-#[utoipa::path(put, path = "/v1/limits/{meter}/{scope}", tag = "limits", params(TenantHeader), request_body = NewLimit,
-    responses((status = 200, body = LimitView), (status = 400, body = Problem), (status = 403, body = Problem)))]
+#[utoipa::path(put, path = "/v1/limits/{meter}/{scope}", tag = "limits", params(TenantHeader, IfMatchHeader),
+    request_body = NewLimit,
+    responses((status = 200, body = LimitView), (status = 400, body = Problem), (status = 403, body = Problem),
+        (status = 404, body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn put_limit(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path((meter, scope)): Path<(String, String)>,
     Json(body): Json<NewLimit>,
 ) -> Answer<Response> {
-    Ok(Json(set(&state, &admin, &meter, &scope, Some(body)).await?).into_response())
+    let named = named(&state, &admin, Permission::PoliciesManage, &meter, &scope)?;
+    let thing = Versioned::limit(admin.tenant(), &meter, named);
+    set(&known.on(&state, &admin, thing.clone()), &admin, &meter, &scope, &body).await?;
+    let now = stands_now(&state, &admin, &meter, named);
+    show::<LimitView, _, _>(&state, &admin, thing, StatusCode::OK, now).await
 }
 
 /// Removes a limit: the next wider one holds again (needs what setting it needs).
-#[utoipa::path(delete, path = "/v1/limits/{meter}/{scope}", tag = "limits", params(TenantHeader),
-    responses((status = 204), (status = 403, body = Problem)))]
+#[utoipa::path(delete, path = "/v1/limits/{meter}/{scope}", tag = "limits", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 403, body = Problem), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn remove_limit(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path((meter, scope)): Path<(String, String)>,
 ) -> Answer<Response> {
-    Ok(no_content(set(&state, &admin, &meter, &scope, None).await?))
+    let named = named(&state, &admin, Permission::PoliciesManage, &meter, &scope)?;
+    let state = known.on(&state, &admin, Versioned::limit(admin.tenant(), &meter, named));
+    remove(&state, &admin, &meter, &scope).await?;
+    Ok(no_content(()))
 }
 
 /// The accounts that may not send for now: stopped by an administrator, or because too many recipients were refused
@@ -477,29 +542,56 @@ pub(crate) async fn list_blocks(
     part(&page, blocks(&state, &admin).await, SendingBlockView::key)
 }
 
+/// That an account may not send for now, and why (needs `directory.read`); `404` if it may.
+#[utoipa::path(get, path = "/v1/limits/blocks/{account}", tag = "limits", params(TenantHeader),
+    responses((status = 200, body = SendingBlockView), (status = 403, body = Problem), (status = 404, body = Problem)))]
+pub(crate) async fn get_block(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(account): Path<String>,
+) -> Answer<Response> {
+    let thing = block_version(&admin, Permission::DirectoryRead, &account)?;
+    let load = sending_block(&state, &admin, &account);
+    show::<SendingBlockView, _, _>(&state, &admin, thing, StatusCode::OK, load).await
+}
+
+/// The version of a block as a request names it; `needs` comes before the name.
+fn block_version(admin: &Admin, needs: Permission, account: &str) -> Answer<Versioned> {
+    admin.require(needs)?;
+    Ok(Versioned::sending_block(admin.tenant(), id(account, "the account")?))
+}
+
 /// Stops an account's sending (needs `accounts.manage` and every permission the account holds). Mail that waits in the
 /// queue still goes out.
-#[utoipa::path(put, path = "/v1/limits/blocks/{account}", tag = "limits", params(TenantHeader),
+#[utoipa::path(put, path = "/v1/limits/blocks/{account}", tag = "limits", params(TenantHeader, IfMatchHeader),
     request_body = NewSendingBlock,
-    responses((status = 204), (status = 400, body = Problem), (status = 403, body = Problem)))]
+    responses((status = 200, body = SendingBlockView), (status = 400, body = Problem), (status = 403, body = Problem),
+        (status = 404, body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn put_block(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(account): Path<String>,
     Json(body): Json<NewSendingBlock>,
 ) -> Answer<Response> {
-    Ok(no_content(block(&state, &admin, &account, body.until.as_deref()).await?))
+    let thing = block_version(&admin, Permission::AccountsManage, &account)?;
+    block(&known.on(&state, &admin, thing.clone()), &admin, &account, body.until.as_deref()).await?;
+    let now = async { block_of(&state, &admin, id(&account, "the account")?).await };
+    show::<SendingBlockView, _, _>(&state, &admin, thing, StatusCode::OK, now).await
 }
 
 /// Lets an account send again, whoever or whatever stopped it (needs what stopping it needs).
-#[utoipa::path(delete, path = "/v1/limits/blocks/{account}", tag = "limits", params(TenantHeader),
-    responses((status = 204), (status = 403, body = Problem)))]
+#[utoipa::path(delete, path = "/v1/limits/blocks/{account}", tag = "limits", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 403, body = Problem), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn remove_block(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(account): Path<String>,
 ) -> Answer<Response> {
-    Ok(no_content(unblock(&state, &admin, &account).await?))
+    let thing = block_version(&admin, Permission::AccountsManage, &account)?;
+    Ok(no_content(unblock(&known.on(&state, &admin, thing), &admin, &account).await?))
 }
 
 #[cfg(test)]

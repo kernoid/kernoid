@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tenants SET name = '', active = false, removed_at = now(), registration_allowed = false,\n                registration_domains = '{}', language = NULL WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e80c7d9a2e0eddf3fec4aa17f20cf08b780fab9a337de754a653474d6596c9f9"
+}

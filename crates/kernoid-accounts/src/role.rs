@@ -548,7 +548,7 @@ pub(crate) async fn rights_of(
     };
     let tenant = tenant.unwrap_or(owner.tenant_id);
     if tenant != owner.tenant_id {
-        let same = sqlx::query_scalar!("SELECT instance_id FROM tenants WHERE id = $1", tenant)
+        let same = sqlx::query_scalar!("SELECT instance_id FROM tenants WHERE id = $1 AND removed_at IS NULL", tenant)
             .fetch_optional(&mut *connection)
             .await?;
         if same != Some(owner.instance_id) {

@@ -30,6 +30,11 @@ curl -X POST https://login.example.org/v1/privacy/requests -H "Authorization: Be
 curl -o export.zip https://login.example.org/v1/privacy/requests/<id>/export -H "Authorization: Bearer $TOKEN"
 ```
 
+A tenant can leave erasing to its administrators: `PUT /v1/privacy/own-requests` with `{ "erasure": false }`
+(`setPrivacyOwnRequests`, `kernoid privacy own-requests <TENANT> --erasure false`). People then cannot ask for their own
+erasure and are told to ask an administrator; what they asked for before goes on, and their export they can always ask
+for. `GET /v1/account/privacy` (`myPrivacy`) says whether an account may ask, so that an app need not offer it.
+
 Operators do the same with `kernoid privacy`. The worker carries requests on every five minutes.
 
 **An erasure cannot be undone** once its grace period is over. Until then, administrators withdraw it with
@@ -46,7 +51,9 @@ anybody else is in it.
 else: services outside that keep something about the person have to erase it themselves.
 
 Refused are the last administrator of a tenant or of the instance, and accounts that are no person's: drives, shared
-mailboxes and service accounts are removed as such.
+mailboxes and service accounts are [deleted]({{ '/administration/' | relative_url }}#deleting-accounts-and-tenants) as such. An account an
+administrator deletes is erased the same way, but without a grace period, since it had to be deactivated before; its
+request is in the list like the others and cannot be withdrawn.
 
 What remains is a record without the person's name (`GET /v1/privacy/erasures`), and a list by which `kernoid migrate`
 erases them again after an old backup was restored ([Operations]({{ '/operations/' | relative_url }})). Copies in the
@@ -62,14 +69,18 @@ that near their date are listed as `due_soon`, those past it as `overdue`.
 
 A hold keeps an account, or a kind of data in the whole tenant, from being erased until it ends or is lifted
 (`POST /v1/privacy/holds` with `account` or `kind`, a `reason` and perhaps an `end`; `GET /v1/privacy/kinds` lists the
-kinds). An erasure takes what is not held; the rest stays, out of use, and is erased when the hold ends. The trash is not
+kinds). `DELETE /v1/privacy/holds/<id>` lifts it. An erasure takes what is not held; the rest stays, out of use, and is
+erased when the hold ends. The trash is not
 emptied by its retention meanwhile. A hold does not keep people from deleting single messages or files themselves.
 
 ## Retention
 
 `PUT /v1/privacy/retention/<kind>` with `maximum_days` empties `mail.trash`, `mail.junk` and `files.trash` – the same
 settings as under [Mail]({{ '/mail/' | relative_url }}) and [Files]({{ '/files/' | relative_url }}). Rules of other kinds
-are for programs, which read and apply them themselves.
+are for programs, which read and apply them themselves. `DELETE` removes a rule.
+
+Requests, holds, rules, periods and what people may ask for answer with an `ETag`; sent back as `If-Match`, a change is refused if someone else was
+faster ([Administration API]({{ '/api/' | relative_url }})).
 
 ## Consents
 

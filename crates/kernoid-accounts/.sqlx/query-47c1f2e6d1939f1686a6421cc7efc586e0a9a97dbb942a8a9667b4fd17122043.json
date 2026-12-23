@@ -1,0 +1,45 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sequence, event_type FROM events\n             WHERE instance_id = $1 AND aggregate_type = $2 AND aggregate_id = $3\n               AND (cardinality($4::text[]) = 0 OR event_type = ANY($4)) AND event_type <> ALL($5::text[])\n               AND ($6 = '{}'::jsonb OR payload @> $6)\n             ORDER BY sequence DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sequence",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "sequence"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "event_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "event_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "47c1f2e6d1939f1686a6421cc7efc586e0a9a97dbb942a8a9667b4fd17122043"
+}

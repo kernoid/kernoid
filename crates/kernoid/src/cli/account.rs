@@ -3,6 +3,8 @@
 
 use kernoid_accounts::{service::SECRET_PREFIX, token::Token};
 use kernoid_config::{Config, error, format_err};
+use kernoid_server::{removal, stores::Stores};
+use std::sync::Arc;
 use uuid::Uuid;
 
 use super::{OPERATOR, Quota, address, identity, read_password};
@@ -103,6 +105,11 @@ kernoid_base::commands! {
             account: Uuid,
         },
         Reactivate {
+            account: Uuid,
+        },
+        /// Delete a deactivated account for good – of a person, a shared mailbox or a service. Its addresses and names
+        /// are free at once; the worker erases what it kept.
+        Remove {
             account: Uuid,
         },
         /// Check an address and a password (read from standard input) at INSTANCE.
@@ -272,6 +279,10 @@ pub(crate) async fn run(config: &Config, command: AccountCommand) -> error::Resu
             if !identity.account(account).await?.active {
                 println!("The account stays inactive while it is restricted.");
             }
+        }
+        AccountCommand::Remove { account } => {
+            let stores = Stores::open(Arc::new(config.clone())).await?;
+            removal::remove_account(&stores.identity(), &stores.privacy()?, account, OPERATOR).await?;
         }
         AccountCommand::MailQuota { account, bytes } => identity.set_mail_quota(account, bytes.0, OPERATOR).await?,
         AccountCommand::FilesQuota { account, bytes } => identity.set_files_quota(account, bytes.0, OPERATOR).await?,

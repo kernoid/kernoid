@@ -32,6 +32,8 @@ pub(crate) enum Code {
     KeyReused,
     /// The first request with the idempotency key is still being worked on.
     InProgress,
+    /// The tenant does not let its people ask for their own erasure.
+    OwnErasureOff,
     /// The object is not at the version named with `If-Match`.
     Changed,
     /// The request is not acceptable: `invalid` where a member of it is at fault, `refused` where it is what the
@@ -59,6 +61,7 @@ impl Code {
             Self::ConsentRequired => (StatusCode::FORBIDDEN, "CONSENT_REQUIRED", "consent-required"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "FORBIDDEN", "forbidden"),
             Self::Deactivated => (StatusCode::FORBIDDEN, "FORBIDDEN", "account-deactivated"),
+            Self::OwnErasureOff => (StatusCode::FORBIDDEN, "FORBIDDEN", "own-erasure-off"),
             Self::NotFound => (StatusCode::NOT_FOUND, "NOT_FOUND", "not-found"),
             Self::UnknownInstance => (StatusCode::NOT_FOUND, "NOT_FOUND", "unknown-instance"),
             Self::Conflict => (StatusCode::CONFLICT, "CONFLICT", "exists"),

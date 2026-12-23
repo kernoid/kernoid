@@ -226,6 +226,9 @@ pub enum PolicyEvent {
     RetentionRemoved { kind: String },
     #[serde(rename = "privacy.periods_set")]
     PeriodsSet { periods: Periods },
+    /// Whether accounts may ask for their own erasure.
+    #[serde(rename = "privacy.own_erasure_set")]
+    OwnErasureSet { allowed: bool },
 }
 
 impl DomainEvent for PolicyEvent {}
@@ -278,6 +281,17 @@ pub(crate) fn project_policy<'c>(connection: &'c mut PgConnection, events: &'c [
                         instance,
                         owner,
                         periods,
+                    )
+                    .execute(&mut *connection)
+                    .await?;
+                }
+                PolicyEvent::OwnErasureSet { allowed } => {
+                    sqlx::query!(
+                        "INSERT INTO privacy_settings (instance_id, owner, own_erasure) VALUES ($1, $2, $3)
+                         ON CONFLICT (instance_id, owner) DO UPDATE SET own_erasure = EXCLUDED.own_erasure",
+                        instance,
+                        owner,
+                        allowed,
                     )
                     .execute(&mut *connection)
                     .await?;

@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0140). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0150). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 **Behind a reverse proxy, name it in `http.trusted_proxies`:** requests without a login are now bounded per client address
@@ -18,14 +18,21 @@ reactivates the account.
 
 ### Added
 
+- **Deleting accounts and tenants for good** (KPR 0024, 4; migration 0150): `DELETE /v1/accounts/{id}`,
+  `/v1/service-accounts/{id}` and `/v1/instance/tenants/{id}`, GraphQL `removeAccount`, `removeServiceAccount`,
+  `removeTenant`, `kernoid account remove` and `kernoid tenant remove`. Only what is deactivated can be deleted, and not
+  while a hold covers it; addresses, names and domains are free at once, and what was kept is erased right after through
+  every store. Webhooks of the instance hear `tenant.removed`.
 - **Erasing a person reaches everything** (KPR 0020; migration 0130): mail, calendars, tasks and contacts, files, encrypted
   spaces, notifications and push subscriptions as well as the account, with their objects in object storage – and again
   after an old backup was restored. What lies in the stores of others stays: drives, shared mailboxes, other people's
   mail, files and calendars. Exports have all of it in open formats and are written piece by piece.
 - **Privacy over the API** in REST (`/v1/privacy/…`, `/v1/account/privacy/…`), GraphQL and `kernoid privacy`: requests
   to export, erase, restrict and release, holds, retention, periods and consents, with the new permission
-  `privacy.manage` (`tenant_admin` has it), for service accounts too; people ask for their own export and erasure. New page
-  [Privacy](https://kernoid.dev/privacy/).
+  `privacy.manage` (`tenant_admin` has it), for service accounts too; people ask for their own export and erasure – the
+  latter unless their tenant switches it off (`/v1/privacy/own-requests`, migration 0151). New page
+  [Privacy](https://kernoid.dev/privacy/). Like limits, all of it follows the conventions of the administration API:
+  everything listed can be read by itself, changes take `If-Match`, and problems name the member at fault.
 - **Limits** (KPR 0021), counted correctly over all processes, with the defaults of the new section `[limits]`: an account
   sends to at most 2,000 recipients a day (SMTP `451 4.7.1`, JMAP `rateLimit`); after 50 refused recipients in an hour its
   sending is blocked for an hour, doubling up to a day; a public link takes 500 files an hour; a client address asks 10

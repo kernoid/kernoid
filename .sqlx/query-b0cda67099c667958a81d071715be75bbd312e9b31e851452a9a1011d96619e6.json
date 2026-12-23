@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO privacy_settings (instance_id, owner, own_erasure) VALUES ($1, $2, $3)\n                         ON CONFLICT (instance_id, owner) DO UPDATE SET own_erasure = EXCLUDED.own_erasure",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b0cda67099c667958a81d071715be75bbd312e9b31e851452a9a1011d96619e6"
+}

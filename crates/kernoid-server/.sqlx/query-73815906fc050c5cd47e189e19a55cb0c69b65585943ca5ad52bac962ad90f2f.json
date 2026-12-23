@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id, a.tenant_id, t.instance_id FROM accounts a JOIN tenants t ON t.id = a.tenant_id\n         WHERE t.removed_at IS NOT NULL AND t.cleared_at IS NULL\n           AND NOT EXISTS (SELECT 1 FROM privacy_requests r\n                           WHERE r.owner = t.id AND r.subject = a.id::text AND r.kind = 'erase'\n                             AND r.state IN ('erasing', 'restricted', 'done'))\n         ORDER BY a.id LIMIT $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "instance_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "instance_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "73815906fc050c5cd47e189e19a55cb0c69b65585943ca5ad52bac962ad90f2f"
+}

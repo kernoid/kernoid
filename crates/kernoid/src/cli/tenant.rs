@@ -7,6 +7,8 @@ use kernoid_config::{
     error::{self, Context},
 };
 use kernoid_config::{bail, format_err};
+use kernoid_server::{removal, stores::Stores};
+use std::sync::Arc;
 use uuid::Uuid;
 
 use super::{Days, OPERATOR, PrincipalArgs, Quota, domain, identity, main_keys};
@@ -32,6 +34,14 @@ kernoid_base::commands! {
         },
         Reactivate {
             tenant: Uuid,
+        },
+        /// Delete a deactivated tenant for good, with everything it owns. Its domains are free at once; the worker
+        /// erases what its accounts kept.
+        Remove {
+            tenant: Uuid,
+            /// Also one that holds active accounts, drives or projects; they go with it.
+            #[arg(long)]
+            with_content: bool,
         },
         /// The tenant's mail domains, whether they are verified, and the DNS record of each.
         Domains {
@@ -218,6 +228,10 @@ pub(crate) async fn run(config: &Config, command: TenantCommand) -> error::Resul
         }
         TenantCommand::Reactivate { tenant } => {
             identity.set_tenant_active(instance_of(tenant).await?, tenant, true, OPERATOR).await?;
+        }
+        TenantCommand::Remove { tenant, with_content } => {
+            let stores = Stores::open(Arc::new(config.clone())).await?;
+            removal::remove_tenant(&stores.identity(), &stores.privacy()?, tenant, with_content, OPERATOR).await?;
         }
         TenantCommand::Domains { tenant } => {
             for claim in identity.tenant_domains(tenant).await? {

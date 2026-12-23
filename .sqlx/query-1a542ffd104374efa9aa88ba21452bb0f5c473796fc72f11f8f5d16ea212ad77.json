@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tenants (id, instance_id, name, removed_at)\n                 VALUES ($1, $2, 't', CASE WHEN $3 THEN now() END)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1a542ffd104374efa9aa88ba21452bb0f5c473796fc72f11f8f5d16ea212ad77"
+}

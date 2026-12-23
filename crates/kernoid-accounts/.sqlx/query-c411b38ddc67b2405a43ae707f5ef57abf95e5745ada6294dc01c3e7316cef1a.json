@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sessions SET terminated_at = coalesce(terminated_at, now()) WHERE tenant_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c411b38ddc67b2405a43ae707f5ef57abf95e5745ada6294dc01c3e7316cef1a"
+}

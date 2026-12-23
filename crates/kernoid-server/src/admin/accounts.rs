@@ -246,6 +246,25 @@ pub(crate) async fn change(
     changed::<AccountDetails, _, _>(&state, &admin, Versioned::account(account), load).await
 }
 
+/// Deletes an account for good (needs `accounts.manage` and every permission the account holds): only a deactivated one,
+/// nobody their own, and not while a hold keeps something of it. Its addresses and names are free at once; what it kept
+/// is erased right after, which `/v1/privacy/requests` shows.
+#[utoipa::path(delete, path = "/v1/accounts/{id}", tag = "accounts", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 400, description = "still active, or held", body = Problem),
+        (status = 403, body = Problem), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
+pub(crate) async fn remove(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    known: IfMatch,
+    Path(account): Path<String>,
+) -> Answer<Response> {
+    let account = id(&account, "the account")?;
+    let state = known.on(&state, &admin, Versioned::account(account));
+    crate::removal::admin_remove_account(&state.identity, crate::privacy::of(&state)?, &admin, account, false).await?;
+    Ok(no_content(()))
+}
+
 /// Adds an alias on a verified domain of the tenant (needs `accounts.manage`).
 #[utoipa::path(put, path = "/v1/accounts/{id}/aliases/{address}", tag = "accounts", params(TenantHeader),
     responses((status = 204), (status = 409, description = "the address is taken", body = Problem)))]

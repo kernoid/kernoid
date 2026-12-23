@@ -372,6 +372,12 @@ impl Webhooks {
         if tx.remove(endpoints().at([endpoint])).await? { Ok(()) } else { Err(WebhookError::NotFound("webhook")) }
     }
 
+    /// Removes every endpoint of an owner that is gone itself, with what waits for them.
+    pub async fn remove_all<'a>(&self, transaction: impl Into<Tx<'a>>, owner: Uuid) -> Result<u64> {
+        let mut tx = self.db.lend(transaction)?;
+        Ok(tx.remove_all(endpoints().by("owner").when(is("owner", owner))).await?)
+    }
+
     pub async fn endpoint(&self, endpoint: Uuid) -> Result<Option<Endpoint>> {
         Ok(self.db.get(endpoints().at([endpoint])).await?.as_ref().map(Endpoint::of).transpose()?)
     }

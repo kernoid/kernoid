@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM idempotent_requests\n         WHERE instance_id = $1 AND position(convert_to($2::text, 'UTF8') IN body) > 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4aa642ab15a897a9d1f84d11b016c37cb449ec1e206b34c7d70cb8ffa8911602"
+}

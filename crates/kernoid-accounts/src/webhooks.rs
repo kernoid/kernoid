@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// The public event types (KPR 0024, 10.6), in the order of the document.
-pub const TYPES: [&str; 35] = [
+pub const TYPES: [&str; 36] = [
     "account.added",
     "account.changed",
     "account.deactivated",
@@ -67,6 +67,7 @@ pub const TYPES: [&str; 35] = [
     "tenant.changed",
     "tenant.deactivated",
     "tenant.reactivated",
+    "tenant.removed",
     "instance.changed",
     TEST,
 ];
@@ -170,6 +171,7 @@ fn public(event_type: &str) -> Option<(&'static str, &'static [Related])> {
         "tenant.added" => plain("tenant.added"),
         "tenant.deactivated" => plain("tenant.deactivated"),
         "tenant.reactivated" => plain("tenant.reactivated"),
+        "tenant.removed" => plain("tenant.removed"),
         "tenant.renamed"
         | "tenant.module_enabled"
         | "tenant.module_disabled"
