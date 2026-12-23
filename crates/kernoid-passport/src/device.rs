@@ -212,11 +212,11 @@ impl Oidc {
         if found.denied_at.is_some() {
             return Err(OidcError::DeviceDenied);
         }
+        if !found.fresh {
+            return Err(OidcError::ExpiredToken);
+        }
         // One finished between the two looks is told to ask again.
         let Some((session, grant, access_token)) = ready else {
-            if !found.fresh {
-                return Err(OidcError::ExpiredToken);
-            }
             let (interval, error) = if found.early {
                 ((found.poll_interval + SLOW_DOWN).min(MAX_INTERVAL), OidcError::SlowDown)
             } else {

@@ -595,6 +595,19 @@ async fn a_deactivated_applications_tokens_open_nothing(pool: PgPool) {
     assert!(matches!(setup.oidc.userinfo(&setup.instance, &token).await, Err(OidcError::InvalidToken)));
 }
 
+/// A device code ends when it said it would, also if the person confirmed it and the device did not come back in time.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_confirmed_device_code_expires(pool: PgPool) {
+    let setup = setup(&pool, Key::random().unwrap()).await;
+    let (app, secret) = (setup.app.to_string(), Some(setup.secret.as_str()));
+    let device = setup.oidc.device_authorization(&setup.instance, Some(&app), secret, Some("openid")).await.unwrap();
+    let id = setup.oidc.device_request(&setup.instance, &setup.session, &device.user_code).await.unwrap();
+    setup.oidc.finish(&setup.instance, &id, &setup.session, true).await.unwrap();
+    sqlx::query!("UPDATE auth_requests SET expires_at = now() - interval '1 second'").execute(&pool).await.unwrap();
+    let late = setup.oidc.token(&setup.instance, &device_token_request(&setup, &device.device_code)).await;
+    assert!(matches!(late, Err(OidcError::ExpiredToken)), "{late:?}");
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_reused_refresh_token_revokes_the_login(pool: PgPool) {
     let setup = setup(&pool, Key::random().unwrap()).await;
