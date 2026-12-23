@@ -549,7 +549,7 @@ jobs:
 
   # An installation of the last release, with mail and a file in it, upgraded to the image main's run just pushed
   # (`sha-<commit>`): the schema migrated to the newest migration, the data still there (scripts/upgrade-check.sh).
-  # release.yml runs the same check against the version's image.
+  # release.yml runs the same check against the image it is about to release.
   upgrade:
     needs: manifest
     runs-on: ubuntu-latest
