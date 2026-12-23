@@ -37,10 +37,10 @@ use windows::Win32::Storage::CloudFilters::{
     CF_PLACEHOLDER_STATE_IN_SYNC, CF_PLACEHOLDER_STATE_PARTIAL, CF_PLACEHOLDER_STATE_PLACEHOLDER, CF_POPULATION_POLICY,
     CF_POPULATION_POLICY_ALWAYS_FULL, CF_POPULATION_POLICY_MODIFIER_NONE,
     CF_REGISTER_FLAG_DISABLE_ON_DEMAND_POPULATION_ON_ROOT, CF_REGISTER_FLAG_MARK_IN_SYNC_ON_ROOT,
-    CF_REGISTER_FLAG_UPDATE, CF_SYNC_POLICIES, CF_SYNC_REGISTRATION, CF_UPDATE_FLAG_DEHYDRATE,
+    CF_REGISTER_FLAG_UPDATE, CF_REVERT_FLAG_NONE, CF_SYNC_POLICIES, CF_SYNC_REGISTRATION, CF_UPDATE_FLAG_DEHYDRATE,
     CF_UPDATE_FLAG_MARK_IN_SYNC, CF_UPDATE_FLAG_VERIFY_IN_SYNC, CfConnectSyncRoot, CfConvertToPlaceholder,
     CfCreatePlaceholders, CfDisconnectSyncRoot, CfExecute, CfGetPlaceholderStateFromAttributeTag, CfRegisterSyncRoot,
-    CfReportProviderProgress, CfSetInSyncState, CfUnregisterSyncRoot, CfUpdatePlaceholder,
+    CfRevertPlaceholder, CfReportProviderProgress, CfSetInSyncState, CfUnregisterSyncRoot, CfUpdatePlaceholder,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_TEMPORARY,
@@ -49,7 +49,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::core::{GUID, HSTRING, PCWSTR, w};
 
-use super::{Disk, Item, LOGIN_FILE, Root, STATUS, folder_names, ignored, join, normal, within};
+use super::{Disk, Found, Item, LOGIN_FILE, Root, STATUS, folder_names, ignored, join, normal, within};
 
 /// How often kernoid is asked what changed, and Explorer's folders are looked through.
 const ROUND: Duration = Duration::from_secs(60);
@@ -572,9 +572,65 @@ impl Disk for Placeholders<'_> {
             .map_err(|e| e.message())
     }
 
-    fn delete(&mut self, path: &str, directory: bool) -> Result<(), String> {
-        guarding(self.guard, &[path], || if directory { fs::remove_dir_all(path) } else { fs::remove_file(path) })
+    fn find(&mut self, path: &str, directory: bool) -> Result<Vec<Found>, String> {
+        let mut found = Vec::new();
+        match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(found),
+            Err(error) => return Err(error.to_string()),
+            Ok(_) => below(path, directory, &mut found)?,
+        }
+        Ok(found)
     }
+
+    fn delete(&mut self, path: &str, directory: bool) -> Result<(), String> {
+        // A program may have written it since it was looked at.
+        if !directory && changed(path)? {
+            return Err("changed meanwhile".into());
+        }
+        guarding(self.guard, &[path], || if directory { fs::remove_dir(path) } else { fs::remove_file(path) })
+    }
+
+    fn keep(&mut self, found: &Found) -> Result<(), String> {
+        let Some((_, state)) = look(&found.path) else { return Ok(()) };
+        if !state.contains(CF_PLACEHOLDER_STATE_PLACEHOLDER) {
+            return Ok(());
+        }
+        let handle = open(&found.path)?;
+        // SAFETY: an open handle that lives through the call.
+        unsafe { CfRevertPlaceholder(handle.0, CF_REVERT_FLAG_NONE, None) }.map_err(|e| e.message())
+    }
+}
+
+/// Collects what lies at a path, what lies in a folder before the folder. A folder that cannot be read is a problem:
+/// what is in it is not known to be nothing.
+fn below(path: &str, directory: bool, found: &mut Vec<Found>) -> Result<(), String> {
+    if directory {
+        for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            let path = join(path, &entry.file_name().to_string_lossy());
+            if kind.is_symlink() {
+                // Leads elsewhere: neither followed nor deleted.
+                found.push(Found { path, directory: false, changed: true });
+            } else {
+                below(&path, kind.is_dir(), found)?;
+            }
+        }
+    }
+    let changed = !directory && changed(path)?;
+    found.push(Found { path: path.to_owned(), directory, changed });
+    Ok(())
+}
+
+/// Whether a file holds what kernoid does not have – as [`scan`] would upload it. What it never uploads (programs'
+/// temporary files) is not worth keeping a deleted folder for.
+fn changed(path: &str) -> Result<bool, String> {
+    if ignored(path.rsplit('\\').next().unwrap_or(path)) {
+        return Ok(false);
+    }
+    let (_, state) = look(path).ok_or("its state cannot be read")?;
+    Ok(!state.contains(CF_PLACEHOLDER_STATE_PLACEHOLDER)
+        || (!state.contains(CF_PLACEHOLDER_STATE_IN_SYNC) && !state.contains(CF_PLACEHOLDER_STATE_PARTIAL)))
 }
 
 /// A handle closed when dropped.
