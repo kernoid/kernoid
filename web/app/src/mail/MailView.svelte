@@ -37,6 +37,7 @@
   import Folders, { EMAILS } from "./Folders.svelte";
   import { showHtml } from "./html.js";
   import {
+    PAGE,
     type BodyPart,
     type Email,
     type EmailSummary,
@@ -125,9 +126,11 @@
     }
   });
 
+  /** How many emails the list shows, if there are so many. */
+  let count = $state(PAGE);
   const list = resource(
-    () => (selected ? { account: store, box: selected, text: query, version: changed("Email") } : undefined),
-    ({ account, box, text }) => emails(jmap, account, box, text, 100),
+    () => (selected ? { account: store, box: selected, text: query, count, version: changed("Email") } : undefined),
+    ({ account, box, text, count }) => emails(jmap, account, box, text, count),
   );
   const message = resource(
     () => (open ? { account: store, id: open, version: changed("Email") } : undefined),
@@ -287,6 +290,7 @@
     error = undefined;
     store = account;
     selected = box;
+    count = PAGE;
     open = undefined;
     chosen = [];
   }
@@ -358,6 +362,7 @@
       onsubmit={(event) => {
         event.preventDefault();
         query = search;
+        count = PAGE;
       }}
     >
       <Icon icon={Search} size={16} />
@@ -428,6 +433,12 @@
         </li>
       {/each}
     </ul>
+    {#if list.value && list.value.total > list.value.list.length}
+      <div class="pad actions">
+        <span class="muted small">{t("{count} of {total} emails", { count: list.value.list.length, total: list.value.total })}</span>
+        <button type="button" disabled={list.loading} onclick={() => (count += PAGE)}>{t("Show more")}</button>
+      </div>
+    {/if}
   </section>
   <section class="read">
     <Failure error={error ?? message.error} />

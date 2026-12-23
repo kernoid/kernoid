@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Jmap } from "../src/jmap.js";
-import { type Mailbox, destroy, destroyMailbox, emptyMailbox, moveMany } from "../src/mail/model.js";
+import { type Mailbox, PAGE, destroy, destroyMailbox, emails, emptyMailbox, moveMany } from "../src/mail/model.js";
 import { patched } from "../src/patch.js";
 
 /** A server with emails, by the mailboxes each is in. */
@@ -44,5 +44,39 @@ describe("an email in several mailboxes", () => {
     const { jmap, now } = server({ both: ["inbox", "old"], one: ["old"] });
     await destroyMailbox(jmap, "a", box("old"), box("trash"));
     expect(now()).toEqual({ both: ["inbox", "trash"], one: ["trash"] });
+  });
+});
+
+describe("a mailbox with more emails than a page", () => {
+  const all = Array.from({ length: 250 }, (_, index) => `m${index}`);
+  const paged = (ids: () => string[]) => {
+    let asked = 0;
+    const request = async (_using: string[], [[, args]]: [[string, { position: number; limit: number }]]) => {
+      asked += 1;
+      const now = ids();
+      const page = now.slice(args.position, args.position + args.limit);
+      return new Map([["q", [{ ids: page, total: now.length }]], ["g", [{ list: page.map((id) => ({ id })) }]]]);
+    };
+    return { jmap: { request, session: {} } as unknown as Jmap, asked: () => asked };
+  };
+
+  it("shows them page by page, down to the last", async () => {
+    const { jmap, asked } = paged(() => all);
+    const first = await emails(jmap, "a", "inbox", "", PAGE);
+    expect([first.list.length, first.total, asked()]).toEqual([PAGE, 250, 1]);
+    expect((await emails(jmap, "a", "inbox", "", 3 * PAGE)).list.map((one) => one.id)).toEqual(all);
+    expect(asked()).toBe(4);
+    expect((await emails(jmap, "a", "inbox", "", 9 * PAGE)).list).toHaveLength(250);
+    expect(asked()).toBe(7);
+  });
+
+  it("shows none twice when one comes in meanwhile", async () => {
+    let more = all;
+    const { jmap } = paged(() => {
+      const now = more;
+      more = ["new", ...all];
+      return now;
+    });
+    expect((await emails(jmap, "a", "inbox", "", 2 * PAGE)).list.map((one) => one.id)).toEqual(all.slice(0, 199));
   });
 });

@@ -24,6 +24,8 @@ const de: Record<string, string> = {
   Junk: "Spam",
   Trash: "Papierkorb",
   "No messages": "Keine Nachrichten",
+  "{count} of {total} emails": "{count} von {total} E-Mails",
+  "Show more": "Mehr anzeigen",
   "Select a message": "Wählen Sie eine Nachricht",
   From: "Von",
   To: "An",

@@ -125,21 +125,33 @@ async function openSummaries(list: EmailSummary[]): Promise<void> {
   }
 }
 
-export async function emails(jmap: Jmap, accountId: string, mailbox: string, text: string, limit: number): Promise<{ list: EmailSummary[]; total: number }> {
+/** How many emails a list shows at first, and more each time. */
+export const PAGE = 100;
+
+/** The newest `count` emails of a mailbox – or of those in it that hold `text` –, and how many there are. */
+export async function emails(jmap: Jmap, accountId: string, mailbox: string, text: string, count: number): Promise<{ list: EmailSummary[]; total: number }> {
   const filter: Record<string, unknown> = { inMailbox: mailbox };
   if (text.trim()) filter.text = text.trim();
-  const responses = await jmap.request(
-    [MAIL],
-    [
-      ["Email/query", { accountId, filter, sort: [{ property: "receivedAt", isAscending: false }], limit, calculateTotal: true }, "q"],
-      ["Email/get", { accountId, "#ids": { resultOf: "q", name: "Email/query", path: "/ids" }, properties: summaryProperties(jmap) }, "g"],
-    ],
-  );
-  const query = responses.get("q")?.[0] as { total?: number } | undefined;
-  const get = responses.get("g")?.[0] as { list: EmailSummary[] } | undefined;
-  const list = get?.list ?? [];
+  // By id: an email that comes in between two pages moves the last one of the first into the second.
+  const found = new Map<string, EmailSummary>();
+  let total = 0;
+  for (let position = 0; position < count; position += PAGE) {
+    const responses = await jmap.request(
+      [MAIL],
+      [
+        ["Email/query", { accountId, filter, sort: [{ property: "receivedAt", isAscending: false }], position, limit: PAGE, calculateTotal: true }, "q"],
+        ["Email/get", { accountId, "#ids": { resultOf: "q", name: "Email/query", path: "/ids" }, properties: summaryProperties(jmap) }, "g"],
+      ],
+    );
+    const query = responses.get("q")?.[0] as { ids?: string[]; total?: number } | undefined;
+    const get = responses.get("g")?.[0] as { list: EmailSummary[] } | undefined;
+    total = query?.total ?? 0;
+    for (const summary of get?.list ?? []) found.set(summary.id, summary);
+    if (position + PAGE >= total) break;
+  }
+  const list = [...found.values()];
   await openSummaries(list);
-  return { list, total: query?.total ?? 0 };
+  return { list, total };
 }
 
 export async function email(jmap: Jmap, accountId: string, id: string): Promise<Email | undefined> {
