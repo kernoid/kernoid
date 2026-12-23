@@ -352,6 +352,9 @@ input[type="checkbox"], input[type="radio"] { min-height: 0; accent-color: var(-
 .dialog ul.folders { list-style: none; padding: 0; margin: 0 0 10px; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
 .dialog ul.folders li button { width: 100%; text-align: left; padding: 6px 10px; }
 .dialog fieldset.choice { border: 0; padding: 0; margin: 0 0 10px; display: flex; gap: 16px; flex-wrap: wrap; }
+.events { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.events fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.events legend { padding: 0; margin-bottom: 4px; font-size: 0.85rem; font-weight: 600; }
 .dialog fieldset.choice legend { padding: 0; margin-bottom: 4px; font-size: 0.85rem; }
 .dialog fieldset.choice label.inline { margin: 0; white-space: nowrap; }
 .dialog .field > span:first-child { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 3px; }

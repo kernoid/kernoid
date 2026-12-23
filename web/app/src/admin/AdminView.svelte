@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Administration, as a section of the app (#/admin/<page>/<id>): the tenant's settings, domains, accounts, groups,
-     team folders, roles, projects and applications, identity providers, provisioning, digital credentials and privacy – and,
-     for instance administrators, the instance, its tenants, roles, signing keys, keys and trust of digital
+     team folders, roles, projects and applications, identity providers, provisioning, webhooks, digital credentials and privacy – and,
+     for instance administrators, the instance, its tenants, roles, webhooks, signing keys, keys and trust of digital
      credentials and mail queue. Pages appear as the account's
      permissions allow; kernoid checks them again on every request. Instance administrators pick the tenant they
      work on. -->
@@ -28,6 +28,7 @@
     ShieldUser,
     Users,
     UsersRound,
+    Webhook,
   } from "../ui/icons.js";
   import Icon from "../ui/Icon.svelte";
 
@@ -56,6 +57,7 @@
   import ServiceAccounts from "./ServiceAccounts.svelte";
   import SigningKeys from "./SigningKeys.svelte";
   import Tenants from "./Tenants.svelte";
+  import Webhooks from "./Webhooks.svelte";
 
   type Page =
     | "settings"
@@ -69,12 +71,14 @@
     | "applications"
     | "providers"
     | "scim"
+    | "webhooks"
     | "credentials"
     | "privacy"
     | "audit"
     | "instance"
     | "tenants"
     | "instance-roles"
+    | "instance-webhooks"
     | "signing-keys"
     | "instance-credentials"
     | "mail-queue";
@@ -91,6 +95,7 @@
     ["applications", "Applications", "applications.manage"],
     ["providers", "Identity providers", "identity_providers.manage"],
     ["scim", "Provisioning (SCIM)", "provisioning.manage"],
+    ["webhooks", "Webhooks", "webhooks.manage"],
     ["credentials", "Digital credentials", "directory.read"],
     ["privacy", "Privacy", "privacy.manage"],
     ["audit", "Audit log", "directory.read"],
@@ -99,6 +104,7 @@
     ["instance", "Instance"],
     ["tenants", "Tenants"],
     ["instance-roles", "Instance roles"],
+    ["instance-webhooks", "Webhooks"],
     ["signing-keys", "Signing keys"],
     ["instance-credentials", "Digital credentials"],
     ["mail-queue", "Mail queue"],
@@ -115,12 +121,14 @@
     applications: AppWindow,
     providers: Fingerprint,
     scim: RefreshCw,
+    webhooks: Webhook,
     credentials: IdCard,
     privacy: ShieldUser,
     audit: ScrollText,
     instance: Server,
     tenants: Building,
     "instance-roles": ShieldCheck,
+    "instance-webhooks": Webhook,
     "signing-keys": FileKey,
     "instance-credentials": BadgeCheck,
     "mail-queue": Mails,
@@ -263,6 +271,8 @@
           <Providers />
         {:else if page === "scim"}
           <Scim />
+        {:else if page === "webhooks"}
+          <Webhooks id={hash.id} scope="tenant" />
         {:else if page === "credentials"}
           <TenantCredentials tab={hash.id} {may} />
         {:else if page === "privacy"}
@@ -275,6 +285,8 @@
           <Tenants />
         {:else if page === "instance-roles"}
           <Roles base="/v1/instance/roles" title={t("Instance roles")} instance />
+        {:else if page === "instance-webhooks"}
+          <Webhooks id={hash.id} scope="instance" />
         {:else if page === "signing-keys"}
           <SigningKeys />
           <SamlKeys />

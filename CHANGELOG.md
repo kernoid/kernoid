@@ -54,6 +54,8 @@ reactivates the account.
 - **Privacy in the web app's administration** (KPR 0020): requests with their periods, records of erasures, holds,
   retention, consent texts, and whether people may ask for their own erasure. Deactivated accounts, service accounts and
   tenants can be deleted for good there, and team folders – each after typing its name.
+- **Webhooks in the web app's administration** (KPR 0024, 3), of the tenant and of the instance: adding, changing and
+  pausing them, new secrets, a test, and the log of deliveries with sending again.
 - The web app asks before it deletes something in a dialog of its own instead of the browser's: with what follows from a
   yes, a button that says what it does, and the keyboard on Cancel.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
