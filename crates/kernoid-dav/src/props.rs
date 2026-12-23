@@ -4,6 +4,7 @@
 //! Contacts, Thunderbird, DAVx⁵) read.
 
 use http::StatusCode;
+use jiff::tz::TimeZone;
 use kernoid_groupware::{Level, PrincipalInfo, attachments::MAX_RECEIVED, ical};
 use kernoid_pim::{Component, vcard};
 
@@ -33,7 +34,8 @@ use crate::{
 #[derive(Debug, Default)]
 pub(crate) struct Content {
     pub text: Option<String>,
-    pub instances: Option<Vec<Instance>>,
+    /// The instances already found, and the zone they were expanded in.
+    pub instances: Option<(Vec<Instance>, TimeZone)>,
 }
 
 /// The properties `allprop` lists besides the dead ones (RFC 4918, 9.1).
@@ -251,18 +253,28 @@ fn dead_properties(node: &Node) -> Option<DeadProperties> {
     Some(DeadProperties::from_stored(value))
 }
 
-/// The calendar data of an event as asked for, or `None` for too many instances.
-fn calendar_data(text: &str, data: &CalendarData, content: &Content, instances_limit: &mut usize) -> Option<String> {
+/// The calendar data of an event as asked for, or `None` for too many instances. Dates and floating times are those of
+/// `zone`, the calendar's, unless the instances were expanded in another.
+fn calendar_data(
+    text: &str,
+    data: &CalendarData,
+    content: &Content,
+    zone: TimeZone,
+    instances_limit: &mut usize,
+) -> Option<String> {
     if data.properties.is_empty() && data.expand.is_none() && data.limit_recurrence.is_none() {
         return Some(text.to_owned());
     }
     let Ok(ical) = kernoid_pim::ical::parse(text) else { return Some(text.to_owned()) };
-    let mut instances = match (&content.instances, data.expand.or(data.limit_recurrence)) {
-        (Some(instances), _) => instances.clone(),
-        (None, Some(range)) => query::instances(&ical, jiff::tz::TimeZone::UTC, Some(range)),
-        (None, None) => Vec::new(),
+    let found;
+    let (instances, zone) = match (&content.instances, data.expand.or(data.limit_recurrence)) {
+        (Some((instances, zone)), _) => (instances, zone),
+        (None, range) => {
+            found = range.map(|range| query::instances(&ical, zone.clone(), Some(range))).unwrap_or_default();
+            (&found, &zone)
+        }
     };
-    query::serialize_ical(&ical, data, &mut instances, instances_limit)
+    query::serialize_ical(&ical, data, instances, zone, instances_limit)
 }
 
 impl Dav {
@@ -513,10 +525,16 @@ impl Dav {
                 _ => None,
             },
             DavProperty::CalDav(CalDavProperty::CalendarData(data)) => match (node, &content.text) {
-                (Node::Event(..), Some(text)) => match calendar_data(text, data, content, instances_limit) {
-                    Some(text) => Some(DavValue::Data(text)),
-                    None => return Err(Error::Condition(StatusCode::FORBIDDEN, Condition::MaxInstances)),
-                },
+                (Node::Event(collection, _), Some(text)) => {
+                    let zone = match collection {
+                        Collection::Calendar { info, .. } => ical::time_zone(info.timezone.as_deref()),
+                        _ => TimeZone::UTC,
+                    };
+                    match calendar_data(text, data, content, zone, instances_limit) {
+                        Some(text) => Some(DavValue::Data(text)),
+                        None => return Err(Error::Condition(StatusCode::FORBIDDEN, Condition::MaxInstances)),
+                    }
+                }
                 _ => None,
             },
             DavProperty::CardDav(CardDavProperty::Named(property)) => match (property, node) {

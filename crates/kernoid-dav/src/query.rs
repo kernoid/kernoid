@@ -203,21 +203,22 @@ fn property_text(property: &Property) -> String {
     property.as_text()
 }
 
-/// The time an instance had in its series, in UTC.
-fn utc_property(name: &str, time: Timestamp, all_day: bool) -> Property {
-    let civil = TimeZone::UTC.to_datetime(time);
+/// A time of an instance: in UTC, or of an all-day one the date in the zone it was expanded in.
+fn instance_property(name: &str, time: Timestamp, all_day: bool, zone: &TimeZone) -> Property {
     if all_day {
-        return Property::time(name, &Time::Date(civil.date()));
+        return Property::time(name, &Time::Date(zone.to_datetime(time).date()));
     }
-    Property::time(name, &Time::Utc(civil))
+    Property::time(name, &Time::Utc(TimeZone::UTC.to_datetime(time)))
 }
 
 /// The calendar data of an object as a `calendar-data` element asks for it (RFC 4791, 9.6): only some components
-/// and properties, recurrences expanded or limited. `None` when it would hold more instances than allowed.
+/// and properties, recurrences expanded or limited. `zone` is the one the instances were expanded in, for dates and
+/// floating times. `None` when it would hold more instances than allowed.
 pub fn serialize_ical(
     ical: &Component,
     data: &CalendarData,
-    instances: &mut [Instance],
+    instances: &[Instance],
+    zone: &TimeZone,
     instances_limit: &mut usize,
 ) -> Option<String> {
     let zones = Zones::of(ical);
@@ -240,16 +241,13 @@ pub fn serialize_ical(
             }
             let mut head = Vec::new();
             if let Some(id) = &instance.recurrence_id {
-                let id = id.resolve(&zones, &TimeZone::UTC);
-                head.push(utc_property("RECURRENCE-ID", id, instance.all_day));
+                let at = id.resolve(&zones, zone);
+                head.push(instance_property("RECURRENCE-ID", at, id.is_date(), zone));
             }
-            head.push(utc_property("DTSTART", instance.start, instance.all_day));
+            head.push(instance_property("DTSTART", instance.start, instance.all_day, zone));
             if instance.end > instance.start {
-                head.push(utc_property(
-                    if source.is("VTODO") { "DUE" } else { "DTEND" },
-                    instance.end,
-                    instance.all_day,
-                ));
+                let end = if source.is("VTODO") { "DUE" } else { "DTEND" };
+                head.push(instance_property(end, instance.end, instance.all_day, zone));
                 if source.is("VTODO") {
                     component.remove("DUE");
                 }
@@ -563,16 +561,39 @@ mod tests {
     }
 
     #[test]
+    fn all_day_events_keep_their_dates_when_expanded() {
+        let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART;VALUE=DATE:20261224\r\n\
+            DTEND;VALUE=DATE:20261225\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let ical = ical::parse(text).unwrap();
+        let range = TimeRange::new(
+            kernoid_pim::time::parse_utc("2026-12-01T00:00:00Z").unwrap().as_second(),
+            kernoid_pim::time::parse_utc("2027-01-20T00:00:00Z").unwrap().as_second(),
+        );
+        for name in ["UTC", "Europe/Berlin", "America/New_York", "Pacific/Kiritimati"] {
+            let zone = tz::iana(name).unwrap();
+            let found = instances(&ical, zone.clone(), Some(range));
+            let data = CalendarData { expand: Some(range), ..CalendarData::default() };
+            let text = serialize_ical(&ical, &data, &found, &zone, &mut 10).unwrap();
+            for (day, next) in [("20261224", "20261225"), ("20261231", "20270101")] {
+                let expected = format!(
+                    "RECURRENCE-ID;VALUE=DATE:{day}\r\nDTSTART;VALUE=DATE:{day}\r\nDTEND;VALUE=DATE:{next}\r\n"
+                );
+                assert!(text.contains(&expected), "{name}: {text}");
+            }
+        }
+    }
+
+    #[test]
     fn calendar_data_is_expanded_and_selected() {
         let ical = ical::parse(WEEKLY).unwrap();
         let range = TimeRange::new(
             kernoid_pim::time::parse_utc("2026-11-08T00:00:00Z").unwrap().as_second(),
             kernoid_pim::time::parse_utc("2026-11-20T00:00:00Z").unwrap().as_second(),
         );
-        let mut found = instances(&ical, TimeZone::UTC, Some(range));
+        let found = instances(&ical, TimeZone::UTC, Some(range));
         let data = CalendarData { expand: Some(range), ..CalendarData::default() };
         let mut limit = 10;
-        let text = serialize_ical(&ical, &data, &mut found, &mut limit).unwrap();
+        let text = serialize_ical(&ical, &data, &found, &TimeZone::UTC, &mut limit).unwrap();
         assert_eq!(text.matches("RECURRENCE-ID:").count(), 2, "{text}");
         assert!(
             text.contains("RECURRENCE-ID:20261109T090000Z\r\nDTSTART:20261109T090000Z\r\nDTEND:20261109T100000Z"),
@@ -581,7 +602,7 @@ mod tests {
         assert!(!text.contains("RRULE") && !text.contains("VTIMEZONE"), "{text}");
         assert_eq!(limit, 8);
         let mut small = 1;
-        assert!(serialize_ical(&ical, &data, &mut found, &mut small).is_none());
+        assert!(serialize_ical(&ical, &data, &found, &TimeZone::UTC, &mut small).is_none());
 
         let summary = CalendarData {
             properties: vec![
@@ -598,7 +619,7 @@ mod tests {
             ],
             ..CalendarData::default()
         };
-        let text = serialize_ical(&ical, &summary, &mut found, &mut limit).unwrap();
+        let text = serialize_ical(&ical, &summary, &found, &TimeZone::UTC, &mut limit).unwrap();
         assert!(
             text.contains("SUMMARY:Weekly")
                 && text.contains("UID:w")

@@ -199,6 +199,12 @@ HTTP Basic over HTTPS.
 - **Tags:** an ETag is the `modseq` of the resource's last change; a collection's sync token is
   `urn:kernoid:sync:<modseq>`, its `getctag` the same number. A sync reads `groupware_changes` from the token; a token
   older than the journal answers `valid-sync-token` and the client starts over.
+- **Conditions:** `If-Match` and `If-None-Match` take `*` and lists of tags, weak ones too; what held is checked again in
+  the transaction of the change.
+- **Properties:** `PROPPATCH` changes a collection's name, description, time zone and what kernoid does not know, all or
+  nothing: with one that is protected or cannot be removed (`cannot-modify-protected-property`), the others answer 424.
+- **Expanded** calendar data (`expand`) has dates for all-day events, those of the calendar's time zone, and UTC for the
+  rest.
 - **Rights** show as WebDAV ACL (RFC 3744) properties (`current-user-privilege-set`, `acl`), read-only: sharing is
   changed through JMAP, the web app or the administration API.
 - **Attachments** (section 20) go out by an address, `/dav/attachments/<account>/<id>/<file name>` at the instance's host,

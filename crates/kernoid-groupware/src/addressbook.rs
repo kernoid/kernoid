@@ -49,6 +49,8 @@ pub struct AddressBookUpdate {
     pub sort_order: Option<i64>,
     pub is_default: Option<bool>,
     pub is_subscribed: Option<bool>,
+    /// The properties clients set that kernoid does not know (WebDAV `PROPPATCH`), all of them.
+    pub dead_properties: Option<serde_json::Value>,
 }
 
 fn check_name(name: &str) -> Result<()> {
@@ -196,7 +198,8 @@ impl Groupware {
                  description = CASE WHEN $4 THEN $5 ELSE description END,
                  sort_order = coalesce($6, sort_order),
                  is_default = coalesce($7, is_default),
-                 is_subscribed = coalesce($8, is_subscribed)
+                 is_subscribed = coalesce($8, is_subscribed),
+                 dead_properties = coalesce($9, dead_properties)
              WHERE id = $1 AND account_id = $2",
             id,
             account,
@@ -206,43 +209,10 @@ impl Groupware {
             update.sort_order,
             update.is_default,
             update.is_subscribed,
+            update.dead_properties,
         )
         .execute(change.connection())
         .await?;
-        let entry = Entry {
-            object_type: ObjectType::AddressBook,
-            id,
-            collection: None,
-            resource_name: None,
-            change: Change::Updated,
-            guests: Guests::Same,
-            only_for: None,
-        };
-        changes::record(change.connection(), account, modseq, entry).await?;
-        change.commit().await?;
-        Ok(())
-    }
-
-    /// Replaces the properties clients set that kernoid does not know (WebDAV `PROPPATCH`).
-    pub async fn set_addressbook_dead_properties(
-        &self,
-        account: Uuid,
-        id: Uuid,
-        properties: serde_json::Value,
-    ) -> Result<()> {
-        let mut change = self.change(account).await?;
-        let modseq = change.next_modseq().await?;
-        let updated = sqlx::query!(
-            "UPDATE addressbooks SET dead_properties = $3 WHERE id = $1 AND account_id = $2",
-            id,
-            account,
-            properties
-        )
-        .execute(change.connection())
-        .await?;
-        if updated.rows_affected() == 0 {
-            return Err(GroupwareError::NotFound("the address book"));
-        }
         let entry = Entry {
             object_type: ObjectType::AddressBook,
             id,

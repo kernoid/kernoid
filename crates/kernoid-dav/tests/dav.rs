@@ -391,6 +391,113 @@ async fn an_override_of_an_endless_series_is_expanded(pool: PgPool) {
     assert!(body.contains("RECURRENCE-ID:20261121T080000Z"), "{body}");
 }
 
+/// Dates of all-day events are those of the calendar, whatever its zone is to UTC.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn all_day_events_are_expanded_on_their_days(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.account("alice").await;
+    for (name, zone) in [("berlin", "Europe/Berlin"), ("york", "America/New_York")] {
+        let path = format!("/dav/calendars/{alice}/{name}/");
+        assert_eq!(setup.request(alice, "MKCALENDAR", &path, &[], "").await.status(), StatusCode::CREATED);
+        let set = format!(
+            r#"<D:propertyupdate xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:set><D:prop>
+               <C:calendar-timezone-id>{zone}</C:calendar-timezone-id></D:prop></D:set></D:propertyupdate>"#
+        );
+        let set = setup.request(alice, "PROPPATCH", &path, &[], &set).await;
+        assert!(text(&set).contains("200 OK"), "{}", text(&set));
+        let day = event("day", "20261224T000000Z", "", "Eve").replace(
+            "DTSTART:20261224T000000Z\r\nDURATION:PT1H",
+            "DTSTART;VALUE=DATE:20261224\r\nDTEND;VALUE=DATE:20261225",
+        );
+        let put = setup.request(alice, "PUT", &format!("{path}day.ics"), &[], &day).await;
+        assert_eq!(put.status(), StatusCode::CREATED, "{}", text(&put));
+        let data = r#"<D:prop><C:calendar-data><C:expand start="20261201T000000Z" end="20270101T000000Z"/></C:calendar-data></D:prop>"#;
+        let query = format!(
+            r#"<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">{data}
+               <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT">
+               <C:time-range start="20261201T000000Z" end="20270101T000000Z"/></C:comp-filter></C:comp-filter></C:filter>
+               </C:calendar-query>"#
+        );
+        let get = format!(
+            r#"<C:calendar-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">{data}
+               <D:href>{path}day.ics</D:href></C:calendar-multiget>"#
+        );
+        for report in [query, get] {
+            let body = text(&setup.request(alice, "REPORT", &path, &[("depth", "1")], &report).await);
+            assert!(body.contains("DTSTART;VALUE=DATE:20261224"), "{zone}: {body}");
+            assert!(body.contains("DTEND;VALUE=DATE:20261225"), "{zone}: {body}");
+        }
+    }
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn conditions_name_any_of_several_versions(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.account("alice").await;
+    let calendar = format!("/dav/calendars/{alice}/work/");
+    setup.request(alice, "MKCALENDAR", &calendar, &[], "").await;
+    let at = format!("{calendar}e.ics");
+    let body = event("e", "20261224T090000Z", "", "One");
+    let put = async |name: &str, value: &str| {
+        let response = setup.request(alice, "PUT", &at, &[(name, value)], &body).await;
+        (response.status(), response.headers().get("etag").map(|tag| tag.to_str().unwrap().to_owned()))
+    };
+    // Nothing is there yet that could match.
+    assert_eq!(put("if-match", "*").await.0, StatusCode::PRECONDITION_FAILED);
+    let (status, tag) = put("if-none-match", "*").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let tag = tag.unwrap();
+    assert_eq!(put("if-none-match", &tag).await.0, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(put("if-none-match", &format!("\"x\", {tag}")).await.0, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(put("if-match", "\"999\", \"998\"").await.0, StatusCode::PRECONDITION_FAILED);
+    let (status, _) = put("if-match", &format!("\"999\", W/{tag}")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, tag) = put("if-none-match", "\"999\"").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(put("if-match", "*").await.0, StatusCode::NO_CONTENT);
+    let stale = tag.unwrap();
+    let gone = setup.request(alice, "DELETE", &at, &[("if-match", &stale)], "").await;
+    assert_eq!(gone.status(), StatusCode::PRECONDITION_FAILED);
+    let (_, tag) = put("if-match", "*").await;
+    let list = format!("{stale}, {}", tag.unwrap());
+    let gone = setup.request(alice, "DELETE", &at, &[("if-match", &list)], "").await;
+    assert_eq!(gone.status(), StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn protected_properties_are_refused_with_all_others(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.account("alice").await;
+    let calendar = format!("/dav/calendars/{alice}/work/");
+    let book = format!("/dav/addressbooks/{alice}/people/");
+    setup.request(alice, "MKCALENDAR", &calendar, &[], "").await;
+    let made = r#"<D:mkcol xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><D:set><D:prop>
+        <D:resourcetype><D:collection/><C:addressbook/></D:resourcetype></D:prop></D:set></D:mkcol>"#;
+    assert_eq!(setup.request(alice, "MKCOL", &book, &[], made).await.status(), StatusCode::CREATED);
+    for path in [&calendar, &book] {
+        let update = r#"<D:propertyupdate xmlns:D="DAV:" xmlns:X="urn:example:x"><D:set><D:prop>
+            <D:displayname>Renamed</D:displayname><X:note>kept</X:note><D:getetag>"1"</D:getetag></D:prop></D:set>
+            <D:remove><D:prop><D:resourcetype/></D:prop></D:remove></D:propertyupdate>"#;
+        let response = setup.request(alice, "PROPPATCH", path, &[], update).await;
+        assert_eq!(response.status(), StatusCode::MULTI_STATUS);
+        let body = text(&response);
+        let (refused, others) = body.split_once("</D:propstat>").unwrap();
+        assert!(refused.contains("<D:getetag/><D:resourcetype/>") && refused.contains("403 Forbidden"), "{body}");
+        assert!(refused.contains("<D:cannot-modify-protected-property/>"), "{body}");
+        assert!(others.contains("<D:displayname/>") && others.contains("424 Failed Dependency"), "{body}");
+        let get = r#"<D:propfind xmlns:D="DAV:" xmlns:X="urn:example:x"><D:prop><D:displayname/><X:note/></D:prop></D:propfind>"#;
+        let body = text(&setup.request(alice, "PROPFIND", path, &[("depth", "0")], get).await);
+        assert!(!body.contains("Renamed") && !body.contains("kept"), "{body}");
+        // Without them the others are set.
+        let update = r#"<D:propertyupdate xmlns:D="DAV:" xmlns:X="urn:example:x"><D:set><D:prop>
+            <D:displayname>Renamed</D:displayname><X:note>kept</X:note></D:prop></D:set></D:propertyupdate>"#;
+        let body = text(&setup.request(alice, "PROPPATCH", path, &[], update).await);
+        assert!(body.contains("200 OK") && !body.contains("403"), "{body}");
+        let body = text(&setup.request(alice, "PROPFIND", path, &[("depth", "0")], get).await);
+        assert!(body.contains("Renamed") && body.contains("kept"), "{body}");
+    }
+}
+
 /// An event with details in every place one can hide them, of the given `CLASS`.
 fn classified(uid: &str, start: &str, class: &str, summary: &str) -> String {
     event(uid, start, "", summary).replace(

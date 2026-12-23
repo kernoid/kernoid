@@ -223,6 +223,7 @@ impl Context<'_> {
             sort_order: patch.get("sortOrder").and_then(Value::as_i64),
             is_default: patch.get("isDefault").and_then(Value::as_bool).filter(|_| access.owned),
             is_subscribed: patch.get("isSubscribed").and_then(Value::as_bool),
+            ..AddressBookUpdate::default()
         };
         Ok(groupware.update_addressbook(owner, book, update).await?)
     }
