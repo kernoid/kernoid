@@ -8,7 +8,7 @@
 //! object names it; from then on it counts against the store's quota, once, and it goes with the last object that names
 //! it. Two accounts may share the parts of a content ([`Groupware::take_attachment`]), never the row.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bytes::Bytes;
 use futures_util::Stream;
@@ -19,6 +19,7 @@ use kernoid_store::{
     BlobError, garbage,
     parts::{self, Stored},
 };
+use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -29,6 +30,10 @@ pub const MAX_ATTACHMENTS: usize = 20;
 
 /// The most bytes of contents that go out in one invitation (KPR 0004, 20).
 const MAX_SENT: u64 = 5 * 1024 * 1024;
+
+/// The largest object that is taken with contents in it, which go into object storage where they are too large for its
+/// text ([`Groupware::received`]).
+pub const MAX_RECEIVED: usize = 8 * 1024 * 1024;
 
 /// The scheme of the URI that names a content in a stored object. It is never sent: each protocol above puts its own
 /// address in its place.
@@ -113,46 +118,149 @@ pub fn named(text: &str) -> BTreeSet<Uuid> {
     cards.iter().flat_map(|card| &card.properties).filter_map(named_by).collect()
 }
 
-/// An iCalendar object or a vCard with other properties in the place of those that name contents – as `change` leaves
-/// them, or without them where it answers `false`; `None` if it names none.
-pub(crate) fn rewritten(text: &str, mut change: impl FnMut(&mut Property, Uuid) -> bool) -> Option<String> {
-    if named(text).is_empty() {
-        return None;
-    }
-    let mut change = |property: &mut Property| match named_by(property) {
-        Some(id) => change(property, id),
-        None => true,
-    };
+/// How a property is written where it stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Format {
+    Calendar,
+    /// vCard 3.0, and what came before it.
+    Card3,
+    Card4,
+}
+
+/// Calls `change` with each property of an object that may name or hold a content – not those of alarms – and leaves out
+/// those it answers `false` for; `None` for a text that is neither iCalendar nor vCard.
+fn every(text: &str, mut change: impl FnMut(&mut Property, Format) -> bool) -> Option<String> {
+    let naming = |property: &Property| NAMING.iter().any(|name| property.is(name));
     if let Ok(mut object) = ical::parse(text) {
         for component in object.schedulable_mut() {
-            component.properties.retain_mut(&mut change);
+            component.properties.retain_mut(|property| !naming(property) || change(property, Format::Calendar));
         }
         return Some(object.to_string());
     }
     let mut cards = vcard::parse_all(text).ok()?;
     let mut out = String::new();
     for card in &mut cards {
-        card.properties.retain_mut(&mut change);
+        let format = if card.version == vcard::Version::V4_0 { Format::Card4 } else { Format::Card3 };
+        card.properties.retain_mut(|property| !naming(property) || change(property, format));
         out.push_str(&card.to_string());
     }
     Some(out)
 }
 
-/// An object without what names contents: a text from outside names none of ours.
-pub(crate) fn without(text: &str) -> Option<String> {
-    rewritten(text, |_, _| false)
+/// An iCalendar object or a vCard with other properties in the place of those that name contents – as `change` leaves
+/// them, or without them where it answers `false`; `None` if it names none.
+pub(crate) fn rewritten(text: &str, mut change: impl FnMut(&mut Property, Uuid, Format) -> bool) -> Option<String> {
+    if named(text).is_empty() {
+        return None;
+    }
+    every(text, |property, format| match named_by(property) {
+        Some(id) => change(property, id, format),
+        None => true,
+    })
 }
 
-/// A property with the content in it, as RFC 5545 (3.8.1.1) has it.
-fn embed(property: &mut Property, content: &[u8]) {
-    if !property.is("ATTACH") && !property.is("IMAGE") {
-        // A LINK holds no content.
-        property.name = "ATTACH".into();
-        property.remove_param("LINKREL");
+/// An object without what names contents: a text from outside names none of ours.
+pub(crate) fn without(text: &str) -> Option<String> {
+    rewritten(text, |_, _, _| false)
+}
+
+/// A property with the content in it, as its format has it (RFC 5545, 3.8.1.1; RFC 2426, 3.1.4; RFC 6350, 6.2.4).
+fn embed(property: &mut Property, content: &[u8], media_type: &str, format: Format) {
+    let data = kernoid_codec::base64::STANDARD.encode(content);
+    property.remove_param("VALUE");
+    match format {
+        Format::Calendar => {
+            if !property.is("ATTACH") && !property.is("IMAGE") {
+                // A LINK holds no content.
+                property.name = "ATTACH".into();
+                property.remove_param("LINKREL");
+            }
+            property.set_param("FMTTYPE", media_type);
+            property.set_param("ENCODING", "BASE64");
+            property.set_param("VALUE", "BINARY");
+            property.value = data;
+        }
+        Format::Card3 => {
+            property.remove_param("MEDIATYPE");
+            property.set_param("ENCODING", "b");
+            property.set_param("TYPE", media_type.rsplit('/').next().unwrap_or_default().to_ascii_uppercase());
+            property.value = data;
+        }
+        Format::Card4 => property.value = format!("data:{media_type};base64,{data}"),
     }
-    property.set_param("ENCODING", "BASE64");
-    property.set_param("VALUE", "BINARY");
-    property.value = kernoid_codec::base64::STANDARD.encode(content);
+}
+
+/// The type and the base64 of a content that is in a property.
+fn inline(property: &Property, format: Format) -> Option<(String, String)> {
+    if let Some((kind, data)) = property.value.trim().strip_prefix("data:").and_then(|rest| rest.split_once(";base64,"))
+    {
+        return Some((kind.to_owned(), data.to_owned()));
+    }
+    let encoded = ["b", "BASE64"].iter().any(|encoding| property.has_param_value("ENCODING", encoding));
+    if !encoded && !property.has_param_value("VALUE", "BINARY") {
+        return None;
+    }
+    let kind = match format {
+        Format::Calendar => property.param("FMTTYPE").map(str::to_owned),
+        _ => property.param("TYPE").map(|kind| match (kind.contains('/'), property.is("SOUND")) {
+            (true, _) => kind.to_ascii_lowercase(),
+            (false, true) => format!("audio/{}", kind.to_ascii_lowercase()),
+            (false, false) => format!("image/{}", kind.to_ascii_lowercase()),
+        }),
+    };
+    let data = property.value.chars().filter(|c| !c.is_whitespace()).collect();
+    Some((kind.unwrap_or_else(|| "application/octet-stream".into()), data))
+}
+
+/// Names a content in a property that held it, or its address.
+fn refer(property: &mut Property, attachment: &Attachment, format: Format) {
+    if property.param("ENCODING").is_some() && format == Format::Card3 {
+        property.remove_param("TYPE");
+    }
+    for param in ["ENCODING", "VALUE", "MANAGED-ID"] {
+        property.remove_param(param);
+    }
+    property.value = reference(attachment.id);
+    match format {
+        Format::Calendar if property.is("URL") => {}
+        Format::Calendar => {
+            property.set_param("FMTTYPE", attachment.media_type.as_str());
+            property.set_param("SIZE", attachment.size.to_string());
+        }
+        _ => property.set_param("MEDIATYPE", attachment.media_type.as_str()),
+    }
+}
+
+/// The type of a picture by its first bytes, whatever is said of it: those that people's programs show.
+pub fn picture_type(content: &[u8]) -> Option<&'static str> {
+    match content {
+        [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some("image/png"),
+        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        [_, _, _, _, b'f', b't', b'y', b'p', b'a', b'v', b'i', b'f' | b's', ..] => Some("image/avif"),
+        [_, _, _, _, b'f', b't', b'y', b'p', b'h', b'e', b'i', b'c' | b'x', ..]
+        | [_, _, _, _, b'f', b't', b'y', b'p', b'm', b'i', b'f', b'1', ..] => Some("image/heic"),
+        _ => None,
+    }
+}
+
+/// A media type as it is kept: `type/subtype`, without parameters.
+pub fn media_type(kind: &str) -> Option<String> {
+    let kind = kind.split(';').next()?.trim().to_ascii_lowercase();
+    let token =
+        |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b));
+    let (main, sub) = kind.split_once('/')?;
+    (kind.len() <= 127 && token(main) && token(sub)).then_some(kind)
+}
+
+/// What an export does with contents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Contents {
+    /// They are in the file, up to this many bytes in all; more is refused.
+    Within(u64),
+    /// They are left out.
+    LeftOut,
 }
 
 /// Holds, until the transaction ends, what decides whether parts are still named: the rows of several accounts may
@@ -382,29 +490,43 @@ impl Groupware {
     /// with it. An attachment is as closed as what it is attached to.
     pub async fn attachment(&self, user: Uuid, account: Uuid, id: Uuid, of: AttachedTo) -> Result<Attachment> {
         const MISSING: GroupwareError = GroupwareError::NoAttachment;
-        let row = sqlx::query!(
-            "SELECT b.media_type, b.size, b.parts, b.prefix, b.sha256, a.tenant_id
-             FROM groupware_blobs b JOIN accounts a ON a.id = b.account_id
-             WHERE b.id = $1 AND b.account_id = $2 AND b.staged_by IS NULL",
-            id,
-            account,
-        )
-        .fetch_optional(self.pool())
-        .await?
-        .ok_or(MISSING)?;
+        let found = self.held(account, &[id].into()).await?.remove(&id).ok_or(MISSING)?;
         if self.uses(user, account, id, of, true).await?.is_empty() {
             return Err(MISSING);
         }
-        let sha256 = row.sha256.as_slice().try_into().map_err(|_| GroupwareError::Unreadable)?;
-        Ok(Attachment {
-            id,
+        Ok(found)
+    }
+
+    /// The contents of `account` with these ids; whether they may be read is asked elsewhere.
+    async fn held(&self, account: Uuid, ids: &BTreeSet<Uuid>) -> Result<BTreeMap<Uuid, Attachment>> {
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let rows = sqlx::query!(
+            "SELECT b.id, b.media_type, b.size, b.parts, b.prefix, b.sha256, a.tenant_id
+             FROM groupware_blobs b JOIN accounts a ON a.id = b.account_id
+             WHERE b.id = ANY($1) AND b.account_id = $2 AND b.staged_by IS NULL",
+            &ids.iter().copied().collect::<Vec<_>>(),
             account,
-            media_type: row.media_type,
-            size: row.size as u64,
-            tenant: row.tenant_id,
-            prefix: row.prefix,
-            stored: Stored { parts: row.parts as u32, size: row.size as u64, sha256 },
-        })
+        )
+        .fetch_all(self.pool())
+        .await?;
+        let mut held = BTreeMap::new();
+        for row in rows {
+            let sha256 = row.sha256.as_slice().try_into().map_err(|_| GroupwareError::Unreadable)?;
+            let stored = Stored { parts: row.parts as u32, size: row.size as u64, sha256 };
+            let attachment = Attachment {
+                id: row.id,
+                account,
+                media_type: row.media_type,
+                size: row.size as u64,
+                tenant: row.tenant_id,
+                prefix: row.prefix,
+                stored,
+            };
+            held.insert(row.id, attachment);
+        }
+        Ok(held)
     }
 
     /// The objects of `account` that name a content and are shown to `user` with it, of the kinds in `of`, each with its
@@ -521,7 +643,7 @@ impl Groupware {
     /// An object `reader` reads in an account's store as `writer` writes it into another's: with the attachments as
     /// contents of that one. What `reader` may not read, or what is gone, is left out.
     pub async fn with_attachments_taken(&self, reader: Viewer, writer: Viewer, text: String) -> Result<String> {
-        let mut taken = std::collections::BTreeMap::new();
+        let mut taken = BTreeMap::new();
         for id in named(&text) {
             match self.attachment(reader.user(), reader.account(), id, AttachedTo::ANY).await {
                 Ok(attachment) => {
@@ -531,7 +653,7 @@ impl Groupware {
                 Err(error) => return Err(error),
             }
         }
-        let rewritten = rewritten(&text, |property, id| match taken.get(&id) {
+        let rewritten = rewritten(&text, |property, id, _| match taken.get(&id) {
             Some(id) => {
                 property.value = reference(*id);
                 true
@@ -575,24 +697,170 @@ impl Groupware {
         if ids.is_empty() {
             return Ok(text.to_owned());
         }
-        let mut contents = std::collections::BTreeMap::new();
-        if self.sizes(&ids).await? <= MAX_SENT {
-            for id in ids {
-                match self.attachment(account, account, id, AttachedTo::ANY).await {
-                    Ok(found) => drop(contents.insert(id, self.attachment_bytes(&found).await?)),
-                    Err(GroupwareError::NoAttachment) => {}
-                    Err(error) => return Err(error),
+        let mut most = if self.sizes(&ids).await? <= MAX_SENT { MAX_SENT } else { 0 };
+        let sent = self.given_out(account, text.to_owned(), &mut most, |_, _| {}).await?;
+        // What could not be put in is named still.
+        Ok(without(&sent).unwrap_or(sent))
+    }
+
+    /// An object of `account`, or several, as others read it: with the contents in it as long as they are no more than
+    /// `most` bytes, which gets less by each, and what `name` puts in the place of the others.
+    pub async fn given_out(
+        &self,
+        account: Uuid,
+        text: String,
+        most: &mut u64,
+        mut name: impl FnMut(&mut Property, &Attachment) + Send,
+    ) -> Result<String> {
+        let mut times: BTreeMap<Uuid, u64> = BTreeMap::new();
+        if !named(&text).is_empty() {
+            every(&text, |property, _| {
+                named_by(property).inspect(|id| *times.entry(*id).or_default() += 1);
+                true
+            });
+        }
+        if times.is_empty() {
+            return Ok(text);
+        }
+        let held = self.held(account, &times.keys().copied().collect()).await?;
+        let mut contents = BTreeMap::new();
+        for (id, attachment) in &held {
+            let bytes = attachment.size.saturating_mul(times[id]);
+            if bytes > *most {
+                continue;
+            }
+            match self.attachment_bytes(attachment).await {
+                Ok(content) => {
+                    *most -= bytes;
+                    contents.insert(*id, content);
                 }
+                Err(error) => tracing::warn!(%error, %account, attachment = %id, "an attachment cannot be read"),
             }
         }
-        let sent = rewritten(text, |property, id| match contents.get(&id) {
-            Some(content) => {
-                embed(property, content);
+        let given = rewritten(&text, |property, id, format| match (contents.get(&id), held.get(&id)) {
+            (Some(content), Some(attachment)) => {
+                embed(property, content, &attachment.media_type, format);
                 true
             }
-            None => false,
+            (None, Some(attachment)) => {
+                name(property, attachment);
+                true
+            }
+            _ => false,
         });
-        Ok(sent.unwrap_or_else(|| text.to_owned()))
+        Ok(given.unwrap_or(text))
+    }
+
+    /// Whole collections as a file has them.
+    pub(crate) async fn exported(&self, account: Uuid, text: String, contents: Contents) -> Result<String> {
+        let Contents::Within(limit) = contents else { return Ok(without(&text).unwrap_or(text)) };
+        let (mut most, mut left_out) = (limit, 0_u64);
+        let given = self.given_out(account, text, &mut most, |_, attachment| left_out += attachment.size).await?;
+        match left_out {
+            0 => Ok(given),
+            // It would have had room: it cannot be read.
+            size if size <= most => Err(GroupwareError::Unreadable),
+            _ => Err(GroupwareError::ExportTooLarge { limit }),
+        }
+    }
+
+    /// An object from outside that `viewer` stores, with names in the place of contents kernoid has already – by their
+    /// `address`, or as they are in the object it replaces (`before`) – and of those that make its text too large;
+    /// `None` if there are none.
+    pub async fn received(
+        &self,
+        viewer: Viewer,
+        before: Option<&str>,
+        text: &str,
+        address: impl Fn(&str) -> Option<(Uuid, Uuid)>,
+    ) -> Result<Option<String>> {
+        enum Found {
+            Address(Uuid, Uuid),
+            Content { kind: String, content: Bytes, picture: bool },
+        }
+        /// What is smaller stays in a text that is too large: it is not what makes it so.
+        const SMALL: usize = 16 * 1024;
+        if text.len() > MAX_RECEIVED {
+            return Ok(None);
+        }
+        let account = viewer.account();
+        let large = text.len() > crate::ical::MAX_OBJECT_SIZE;
+        let known = match before {
+            Some(before) => self.held(account, &named(before)).await?,
+            None => BTreeMap::new(),
+        };
+        let mut found = Vec::new();
+        every(text, |property, format| {
+            found.push(match address(&property.value) {
+                Some((account, id)) => Some(Found::Address(account, id)),
+                None if large || !known.is_empty() => inline(property, format).and_then(|(kind, data)| {
+                    let content = Bytes::from(kernoid_codec::base64::STANDARD.decode(data).ok()?);
+                    let same = known.values().any(|known| known.size == content.len() as u64);
+                    let picture = property.is("PHOTO") || property.is("LOGO");
+                    (same || large && content.len() > SMALL).then_some(Found::Content { kind, content, picture })
+                }),
+                None => None,
+            });
+            true
+        });
+        let mut taken: Vec<Option<Attachment>> = Vec::with_capacity(found.len());
+        for found in found {
+            taken.push(match found {
+                None => None,
+                Some(Found::Address(owner, id)) => match known.get(&id).filter(|_| owner == account) {
+                    Some(known) => Some(known.clone()),
+                    None => match self.attachment(viewer.user(), owner, id, AttachedTo::ANY).await {
+                        Ok(found) => Some(Attachment { id: self.take_attachment(viewer, &found).await?, ..found }),
+                        // Someone else's, or gone: a link like any other.
+                        Err(GroupwareError::NoAttachment | GroupwareError::NotFound(_)) => None,
+                        Err(error) => return Err(error),
+                    },
+                },
+                Some(Found::Content { kind, content, picture }) => {
+                    let digest: [u8; 32] = Sha256::digest(&content).into();
+                    let same = known.values().find(|known| known.stored.sha256 == digest);
+                    let kind = if picture { picture_type(&content).map(str::to_owned) } else { media_type(&kind) };
+                    match (same, kind) {
+                        (Some(same), _) => Some(same.clone()),
+                        (None, None) if picture => None,
+                        (None, kind) if large => {
+                            let kind = kind.unwrap_or_else(|| "application/octet-stream".into());
+                            let content = futures_util::stream::iter([Ok::<_, std::convert::Infallible>(content)]);
+                            let limit = MAX_RECEIVED as u64;
+                            Some(self.store_attachment(viewer.user(), account, &kind, content, limit).await?)
+                        }
+                        _ => None,
+                    }
+                }
+            });
+        }
+        if taken.iter().all(Option::is_none) {
+            return Ok(None);
+        }
+        // What the object had already is written as it was: a program sends back what it was given, not what is stored.
+        let mut stored: BTreeMap<Uuid, Property> = BTreeMap::new();
+        if let Some(before) = before {
+            every(before, |property, _| {
+                named_by(property).inspect(|id| drop(stored.insert(*id, property.clone())));
+                true
+            });
+        }
+        let mut taken = taken.into_iter();
+        Ok(every(text, |property, format| {
+            if let Some(attachment) = taken.next().flatten() {
+                match stored.get(&attachment.id).filter(|stored| stored.is(&property.name)) {
+                    Some(stored) => {
+                        let title = property.param("FILENAME").map(str::to_owned);
+                        *property = Property { group: property.group.clone(), ..stored.clone() };
+                        if let Some(title) = title {
+                            property.set_param("FILENAME", title);
+                        }
+                    }
+                    None => refer(property, &attachment, format),
+                }
+            }
+            true
+        }))
     }
 
     /// Counts again what objects name that a process of an earlier version changed, gives up what no object names, and
@@ -696,17 +964,61 @@ mod tests {
         );
         assert_eq!(named(&event), [id].into());
         let other = Uuid::from_u128(9);
-        let moved = rewritten(&event, |property, _| {
+        let moved = rewritten(&event, |property, _, _| {
             property.value = self::reference(other);
             true
         });
         assert_eq!(named(&moved.unwrap()), [other].into());
-        let without = rewritten(&event, |_, _| false).unwrap();
+        let without = rewritten(&event, |_, _, _| false).unwrap();
         assert!(without.contains("https://x.example/a") && !without.contains("FMTTYPE"), "{without}");
 
         let card = format!("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:a\r\nFN:A\r\nitem1.PHOTO:{reference}\r\nEND:VCARD\r\n");
         assert_eq!(named(&card), [id].into());
+        // In the text, as each format has it, and back.
+        let attachment = Attachment {
+            id,
+            account: other,
+            media_type: "image/png".into(),
+            size: 2,
+            tenant: other,
+            prefix: String::new(),
+            stored: Stored { parts: 1, size: 2, sha256: [0; 32] },
+        };
+        let card3 = card.replace("4.0", "3.0");
+        for (text, written, format) in [
+            (&card, "PHOTO:data:image/png;base64,aGk=", Format::Card4),
+            (&card3, "PHOTO;ENCODING=b;TYPE=PNG:aGk=", Format::Card3),
+            (&event, "ATTACH;FMTTYPE=image/png;ENCODING=BASE64;VALUE=BINARY:aGk=", Format::Calendar),
+        ] {
+            let held = rewritten(text, |property, _, found| {
+                assert_eq!(found, format);
+                embed(property, b"hi", "image/png", found);
+                true
+            });
+            let held = held.unwrap().replace("\r\n ", "");
+            assert!(held.contains(written), "{held}");
+            assert!(named(&held).is_empty());
+            let back = every(&held, |property, format| {
+                if let Some((kind, data)) = inline(property, format) {
+                    assert_eq!((kind.as_str(), data.as_str()), ("image/png", "aGk="));
+                    refer(property, &attachment, format);
+                }
+                true
+            });
+            let back = back.unwrap();
+            assert_eq!(named(&back), [id].into(), "{back}");
+            assert!(!back.contains("ENCODING") && !back.contains("BINARY"), "{back}");
+        }
         assert!(named("BEGIN:VCARD\r\nVERSION:4.0\r\nNOTE:kernoid-blob:x\r\nEND:VCARD\r\n").is_empty());
-        assert_eq!(rewritten("BEGIN:VCARD\r\nEND:VCARD\r\n", |_, _| false), None);
+        assert_eq!(rewritten("BEGIN:VCARD\r\nEND:VCARD\r\n", |_, _, _| false), None);
+    }
+
+    #[test]
+    fn types_are_looked_at() {
+        assert_eq!(picture_type(b"\x89PNG\r\n\x1a\n...."), Some("image/png"));
+        assert_eq!(picture_type(b"<svg xmlns='http://www.w3.org/2000/svg'/>"), None);
+        assert_eq!(media_type("Text/Plain; charset=utf-8").as_deref(), Some("text/plain"));
+        assert_eq!(media_type("text/plain\r\nX: y"), None);
+        assert_eq!(media_type("text"), None);
     }
 }

@@ -3182,9 +3182,10 @@ type QueryRoot {
 	"""
 	collectionAccess(account: String!, limit: Int, cursor: String): CollectionGrantList!
 	"""
-	A calendar as iCalendar or an address book as vCard (needs `accounts.manage`).
+	A calendar as iCalendar or an address book as vCard, with its attachments up to 64 MiB, or without them (needs
+	`accounts.manage`).
 	"""
-	exportCollection(account: String!, collection: String!): String!
+	exportCollection(account: String!, collection: String!, attachments: Boolean! = true): String!
 	"""
 	The session's calendars and address books, and those shared with it.
 	"""

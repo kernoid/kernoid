@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use kernoid_groupware::{
     Groupware, GroupwareError, Level, Viewer,
-    attachments::{AttachedTo, Attachment, MAX_ATTACHMENTS, reference, referenced},
+    attachments::{AttachedTo, Attachment, MAX_ATTACHMENTS, media_type, picture_type, reference, referenced},
 };
 use kernoid_pim::jmap::pointer_parts;
 use serde_json::{Value, json};
@@ -160,29 +160,6 @@ fn whole_entries(object: &mut Object, within: Within) {
             }
         }
     }
-}
-
-/// The type of a picture by its first bytes, whatever is said of it: those that people's programs show.
-fn picture_type(content: &[u8]) -> Option<&'static str> {
-    match content {
-        [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some("image/png"),
-        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
-        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some("image/gif"),
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
-        [_, _, _, _, b'f', b't', b'y', b'p', b'a', b'v', b'i', b'f' | b's', ..] => Some("image/avif"),
-        [_, _, _, _, b'f', b't', b'y', b'p', b'h', b'e', b'i', b'c' | b'x', ..]
-        | [_, _, _, _, b'f', b't', b'y', b'p', b'm', b'i', b'f', b'1', ..] => Some("image/heic"),
-        _ => None,
-    }
-}
-
-/// A media type as it is kept: `type/subtype`, without parameters.
-fn media_type(kind: &str) -> Option<String> {
-    let kind = kind.split(';').next()?.trim().to_ascii_lowercase();
-    let token =
-        |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b));
-    let (main, sub) = kind.split_once('/')?;
-    (kind.len() <= 127 && token(main) && token(sub)).then_some(kind)
 }
 
 fn blob_not_found(blob: &str) -> SetError {
@@ -445,14 +422,5 @@ mod tests {
         let patch = event["recurrenceOverrides"]["2026-11-02T10:00:00"].as_object().unwrap();
         assert_eq!(patch.len(), 1);
         assert_eq!(patch["links/a"], json!({ "blobId": "u-1", "title": "A" }));
-    }
-
-    #[test]
-    fn types_are_looked_at() {
-        assert_eq!(picture_type(b"\x89PNG\r\n\x1a\n...."), Some("image/png"));
-        assert_eq!(picture_type(b"<svg xmlns='http://www.w3.org/2000/svg'/>"), None);
-        assert_eq!(media_type("Text/Plain; charset=utf-8").as_deref(), Some("text/plain"));
-        assert_eq!(media_type("text/plain\r\nX: y"), None);
-        assert_eq!(media_type("text"), None);
     }
 }

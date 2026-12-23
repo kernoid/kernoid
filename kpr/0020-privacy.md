@@ -305,7 +305,8 @@ on a mailbox does not cover the mailboxes below it. Setting and lifting holds re
 - **Files that are overwritten** keep the version there was: while a file is held, no version is removed for being too old
   or too many. They count towards the quota, and those beyond `files.versions_kept` go with the first write after the
   hold.
-- **Events, tasks and contacts that are changed do not keep what they were**: a hold keeps the entry, not its earlier states. Who
+- **Events, tasks and contacts that are changed do not keep what they were**: a hold keeps the entry with what is
+  attached to it, not its earlier states. Who
   needs the state of a moment exports it when the hold is set. A draft of an email is replaced by a new one, so under a
   hold the old one stays, too.
 - Not covered are what stores make and remove themselves: notices of changes to calendars, alerts, Sieve scripts, the

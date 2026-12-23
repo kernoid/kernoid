@@ -7,10 +7,12 @@ use std::{collections::HashMap, sync::Arc, sync::Mutex};
 use bytes::Bytes;
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup, role::Principal};
 use kernoid_groupware::{
-    Expect, Groupware, GroupwareError, NewCalendar, Viewer,
+    Contents, Expect, Groupware, GroupwareError, NewAddressBook, NewCalendar, Viewer,
     attachments::{AttachedTo, MAX_ATTACHMENTS, named, reference},
+    holder::GroupwareHolder,
 };
 use kernoid_mail::{Limits, Mail};
+use kernoid_privacy::holder::{ArchiveWriter, Holder, Scope, Subject};
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key, garbage};
 use sqlx::PgPool;
@@ -150,7 +152,7 @@ async fn a_content_lives_as_long_as_something_names_it(pool: PgPool) {
     let photo = setup.store(alice, alice, DATA).await;
     let card = format!("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c\r\nFN:C\r\nPHOTO:{}\r\nEND:VCARD\r\n", reference(photo));
     let book = groupware
-        .create_addressbook(alice, kernoid_groupware::NewAddressBook { name: "Work".into(), ..Default::default() })
+        .create_addressbook(alice, NewAddressBook { name: "Work".into(), ..Default::default() })
         .await
         .unwrap();
     groupware.create_contact(me, book, &card).await.unwrap();
@@ -334,4 +336,163 @@ async fn the_runtime_role_may_keep_attachments(pool: PgPool) {
         }
     }
     tx.rollback().await.unwrap();
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn files_go_out_with_contents_and_come_in(pool: PgPool) {
+    let setup = Setup::new(pool).await;
+    let groupware = &setup.groupware;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let (me, him) = (Viewer::owner(alice), Viewer::owner(bob));
+    let calendar = groupware.default_calendar(alice).await.unwrap().id;
+    let file = setup.store(alice, alice, DATA).await;
+    let text =
+        object("VEVENT", "one", &format!("ATTACH;FMTTYPE=text/plain;FILENAME=minutes.txt:{}\r\n", reference(file)));
+    groupware.create_event(me, calendar, &text).await.unwrap();
+    let photo = setup.store(alice, alice, DATA).await;
+    let book = groupware.addressbooks(alice).await.unwrap()[0].id;
+    for (uid, version) in [("three", "3.0"), ("four", "4.0")] {
+        let photo = reference(photo);
+        let card = format!("BEGIN:VCARD\r\nVERSION:{version}\r\nUID:{uid}\r\nFN:C\r\nPHOTO:{photo}\r\nEND:VCARD\r\n");
+        groupware.create_contact(me, book, &card).await.unwrap();
+    }
+
+    // With everything in it, without, and refused – never with a name nobody else can read.
+    let most = Contents::Within(2 * DATA.len() as u64);
+    let events = groupware.export_calendar(me, calendar, most).await.unwrap();
+    let cards = groupware.export_addressbook(alice, book, most).await.unwrap();
+    let base64 = "dGhlIG1pbnV0ZXMgb2YgdGhlIG1lZXRpbmc=";
+    let unfolded = |text: &str| text.replace("\r\n ", "");
+    assert!(unfolded(&events).contains(&format!("BINARY:{base64}")), "{events}");
+    assert!(unfolded(&events).contains("FILENAME=minutes.txt"), "{events}");
+    assert!(unfolded(&cards).contains(&format!("PHOTO:data:text/plain;base64,{base64}")), "{cards}");
+    assert!(unfolded(&cards).contains(&format!("PHOTO;ENCODING=b;TYPE=PLAIN:{base64}")), "{cards}");
+    for (text, without) in [
+        (&events, groupware.export_calendar(me, calendar, Contents::LeftOut).await.unwrap()),
+        (&cards, groupware.export_addressbook(alice, book, Contents::LeftOut).await.unwrap()),
+    ] {
+        assert!(!text.contains("kernoid-blob"), "{text}");
+        assert!(!without.contains("kernoid-blob") && !without.contains("PHOTO") && !without.contains("ATTACH"));
+    }
+    let less = Contents::Within(DATA.len() as u64 - 1);
+    let refused = groupware.export_calendar(me, calendar, less).await;
+    assert!(matches!(refused, Err(GroupwareError::ExportTooLarge { .. })), "{refused:?}");
+
+    // Into another account, as it is; a name in a file from outside is none.
+    let his = groupware.default_calendar(bob).await.unwrap().id;
+    assert_eq!(groupware.import_calendar(him, his, &events).await.unwrap().stored, 1);
+    let stored = groupware.export_calendar(him, his, Contents::LeftOut).await.unwrap();
+    assert!(unfolded(&stored).contains(base64), "{stored}");
+    assert_eq!(groupware.import_calendar(him, his, &text).await.unwrap().stored, 1);
+    let stored = groupware.export_calendar(him, his, Contents::LeftOut).await.unwrap();
+    assert!(!stored.contains("ATTACH"), "{stored}");
+
+    // Back to where it came from: what is there already stays as it is.
+    assert_eq!(groupware.import_calendar(me, calendar, &events).await.unwrap().stored, 1);
+    assert_eq!(groupware.import_addressbook(alice, book, &cards).await.unwrap().stored, 2);
+    assert_eq!(setup.kept().await, (2, 0));
+    assert!(setup.reads(alice, alice, file).await && setup.reads(alice, alice, photo).await);
+
+    // What is too large for a text is stored beside it.
+    let large = vec![7_u8; 1_500_000];
+    let line = format!("ATTACH;ENCODING=BASE64;VALUE=BINARY:{}\r\n", base64_of(&large));
+    let imported = groupware.import_calendar(him, his, &object("VEVENT", "large", &line)).await.unwrap();
+    assert_eq!((imported.stored, imported.refused), (1, vec![]));
+    assert_eq!(setup.kept().await, (3, 0));
+    let words = object("VEVENT", "words", &format!("DESCRIPTION:{}\r\n", "x".repeat(1_500_000)));
+    assert_eq!(groupware.import_calendar(him, his, &words).await.unwrap().refused.len(), 1);
+}
+
+fn base64_of(content: &[u8]) -> String {
+    kernoid_codec::base64::STANDARD.encode(content)
+}
+
+/// An archive in memory: its entries.
+#[derive(Default)]
+struct Archive(Vec<(String, Vec<u8>)>);
+
+impl ArchiveWriter for Archive {
+    fn entry(&mut self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.push((path.to_owned(), bytes.to_vec()));
+        Ok(())
+    }
+
+    fn entry_from(&mut self, path: &str, reader: &mut dyn std::io::Read) -> std::io::Result<()> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes)?;
+        self.entry(path, &bytes)
+    }
+
+    fn start(&mut self, path: &str) -> std::io::Result<()> {
+        self.entry(path, &[])
+    }
+
+    fn push(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.last_mut().unwrap().1.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn end(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_persons_archive_has_files_and_an_erasure_leaves_none(pool: PgPool) {
+    let setup = Setup::new(pool).await;
+    let groupware = &setup.groupware;
+    let alice = setup.account("alice").await;
+    let me = Viewer::owner(alice);
+    let calendar =
+        groupware.create_calendar(alice, NewCalendar { name: "Work".into(), ..NewCalendar::default() }).await.unwrap();
+    let file = setup.store(alice, alice, DATA).await;
+    let line = format!("ATTACH;FMTTYPE=text/plain;FILENAME=The minutes.txt:{}\r\n", reference(file));
+    let event = groupware.create_event(me, calendar, &object("VEVENT", "one", &line)).await.unwrap();
+    let photo = setup.store(alice, alice, DATA).await;
+    let book = NewAddressBook { name: "Work".into(), ..NewAddressBook::default() };
+    let book = groupware.create_addressbook(alice, book).await.unwrap();
+    let card = format!("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c\r\nFN:C\r\nPHOTO:{}\r\nEND:VCARD\r\n", reference(photo));
+    groupware.create_contact(me, book, &card).await.unwrap();
+
+    let holder = GroupwareHolder::new(groupware.clone());
+    let subject = Subject { owner: setup.tenant.to_string(), id: alice.to_string() };
+    let mut archive = Archive::default();
+    holder.export(&subject, &mut archive).await.unwrap();
+    let entry = |path: &str| {
+        let found = archive.0.iter().find(|(known, _)| known == path);
+        &found.unwrap_or_else(|| panic!("{path}: {:?}", archive.0.iter().map(|(path, _)| path).collect::<Vec<_>>())).1
+    };
+    assert_eq!(entry("attachments/The minutes.txt"), DATA);
+    let text = |path: &str| String::from_utf8(entry(path).clone()).unwrap().replace("\r\n ", "");
+    let (events, cards) = (text("calendars/Work.ics"), text("contacts/Work.vcf"));
+    assert!(events.contains(":../attachments/The%20minutes.txt"), "{events}");
+    assert!(cards.contains("PHOTO:data:text/plain;base64,"), "{cards}");
+    assert!(archive.0.iter().all(|(_, bytes)| !String::from_utf8_lossy(bytes).contains("kernoid-blob")));
+    let listed: serde_json::Value = serde_json::from_slice(entry("collections.json")).unwrap();
+    let listed = listed.as_array().unwrap().iter().find(|entry| entry["type"] == "attachment").unwrap().clone();
+    assert_eq!((&listed["path"], &listed["error"]), (&"attachments/The minutes.txt".into(), &serde_json::Value::Null));
+
+    // A hold keeps the event, and the event what is attached to it.
+    hold(&setup.pool, alice, event.id).await;
+    let refused = groupware.destroy_event(me, event.id, Expect::Any).await;
+    assert!(matches!(refused, Err(GroupwareError::Held)), "{refused:?}");
+    assert!(matches!(groupware.destroy_calendar(me, calendar, true).await, Err(GroupwareError::Held)));
+    assert_eq!(setup.kept().await, (2, 0));
+    assert!(setup.reads(alice, alice, file).await);
+    sqlx::query!("UPDATE privacy_holds SET lifted_at = now()").execute(&setup.pool).await.unwrap();
+
+    holder.erase(&subject, &Scope::default()).await.unwrap();
+    assert_eq!(setup.kept().await, (0, 0));
+}
+
+/// A hold on an object of `account`, as an administrator sets it (KPR 0020, 5.3).
+async fn hold(pool: &PgPool, account: Uuid, object: Uuid) {
+    let set = sqlx::query!(
+        "INSERT INTO privacy_holds (id, instance_id, owner, covers_type, covers_id, reason, set_by, set_at)
+         SELECT gen_random_uuid(), t.instance_id, t.id, 'object', $2, 'a dispute', 'test', now()
+         FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1",
+        account,
+        object.to_string(),
+    );
+    assert_eq!(set.execute(pool).await.unwrap().rows_affected(), 1);
 }

@@ -15,7 +15,7 @@ and which periods and holds that means, is yours to decide; kernoid gives the fu
 
 | Kind | What happens |
 |---|---|
-| `export` | everything kept about the account in one ZIP file: mail as mbox, calendars, tasks and contacts as iCalendar and vCard, files as they are, the rest as JSON, with a manifest. It can be fetched for 7 days. |
+| `export` | everything kept about the account in one ZIP file: mail as mbox, calendars, tasks and contacts as iCalendar and vCard with their attachments, files as they are, the rest as JSON, with a manifest. It can be fetched for 7 days. |
 | `erase` | the account goes out of use at once; after a grace period of 14 days everything of it is erased for good |
 | `restrict` | the account and what it keeps are out of use until released |
 | `release` | ends a restriction |

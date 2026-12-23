@@ -562,6 +562,12 @@ copied, so that what becomes of the upload or the file does not matter to it.
 - **Contents in the text.** A content inside an object – a photo as a `data:` URI, an `ATTACH` with a binary value, as other
   programs write them – is answered as a blob as well, `i-<object>-<digest>`, never as a URI with everything in it. It
   stays where it is until it is changed.
+- **In files.** An export (section 9) has the contents in it: binary values in iCalendar, pictures as vCard has them; over
+  HTTP up to 64 MiB in all, more is refused, and `attachments=false` leaves them out. A person's archive (KPR 0020, 4.2)
+  has the attachments of events and tasks as files of their own, which the `.ics` names by their paths, and pictures in
+  the `.vcf` up to 16 MiB, the others as files. In an object that comes in – a file, an invitation – a content stays in
+  the text; when the text gets larger than 1 MiB with it, up to 8 MiB, the contents above 16 KiB are taken out and stored
+  as attachments.
 - **Bounds.** At most 20 contents per object, each up to `maxSizeUpload`; a picture or sound of a contact up to 5 MiB. A photo
   or logo must be a PNG, JPEG, GIF, WebP, AVIF or HEIC, which its first bytes say, not the client.
 - **Malware.** A content is scanned when it is stored, like every other (KPR 0005, 5), and not again later.

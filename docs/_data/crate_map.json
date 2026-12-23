@@ -1249,6 +1249,10 @@
      "optional": false
     },
     {
+     "name": "sha2",
+     "optional": false
+    },
+    {
      "name": "sqlx",
      "optional": false
     },

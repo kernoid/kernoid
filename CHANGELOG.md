@@ -25,7 +25,8 @@ reactivates the account.
   object, counts towards the quota of the account it is in, is open to whoever may read the object and to nobody else,
   and is gone with the last object that names it. At most 20 per object, each up to `maxSizeUpload`, pictures up to 5 MiB.
   Invitations to accounts of the installation bring them along; to people elsewhere they go in the message, up to 5 MiB in
-  all – more is refused. Encrypted collections take none yet.
+  all – more is refused. Encrypted collections take none yet. Exports have them in the file – over HTTP up to 64 MiB, or
+  `attachments=false` –, a person's archive as files; imports and invitations with contents that made them too large are taken.
 - **`calendars` is an account's service of its own** (KPR 0003, 4; migration 0152) beside `mail` and `files`: calendars, tasks
   and contacts, for people without a mailbox too – who registered with an address from elsewhere or came through a provider.
   A tenant gives it to everybody with the rule `calendars: all`. Who has or gets mail keeps calendars as before: by default

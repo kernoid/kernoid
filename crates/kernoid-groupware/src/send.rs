@@ -78,26 +78,25 @@ impl Groupware {
             let title = title(&message.message, &principal.language);
             let (subject, text) = wording(&message.summary, &title, &principal.display_name, &principal.language);
             let method = message.summary.method().to_owned();
+            let mut parts = vec![Part::multipart(
+                "alternative",
+                vec![
+                    Part::text("text/plain", text),
+                    Part::text("text/calendar", ics.clone())
+                        .parameter("method", method.clone())
+                        .parameter("charset", "utf-8"),
+                ],
+            )];
+            // With files in it once, not twice: the message has to fit elsewhere.
+            if ics.len() <= crate::ical::MAX_OBJECT_SIZE {
+                parts.push(Part::text("application/ics", ics.clone()).attachment("invite.ics"));
+            }
             let raw = MessageBuilder::new()
                 .from((principal.display_name.as_str(), message.from.as_str()))
                 .to(message.to.iter().map(String::as_str))
                 .header("Auto-Submitted", "auto-generated")
                 .subject(subject)
-                .body(Part::multipart(
-                    "mixed",
-                    vec![
-                        Part::multipart(
-                            "alternative",
-                            vec![
-                                Part::text("text/plain", text),
-                                Part::text("text/calendar", ics.clone())
-                                    .parameter("method", method.clone())
-                                    .parameter("charset", "utf-8"),
-                            ],
-                        ),
-                        Part::text("application/ics", ics.clone()).attachment("invite.ics"),
-                    ],
-                ))
+                .body(Part::multipart("mixed", parts))
                 .write();
             // Accounts of this installation get it at once – delivered and applied; the others through the queue.
             let mut remote = Vec::new();

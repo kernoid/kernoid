@@ -216,21 +216,31 @@ pub(crate) async fn remove_access(
     respond(result, no_content)
 }
 
-/// A calendar as iCalendar or an address book as vCard, everything in one file (needs `accounts.manage`).
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct ExportQuery {
+    /// `false` leaves attachments and pictures out; with them, an export has up to 64 MiB of them.
+    #[param(default = true)]
+    attachments: Option<bool>,
+}
+
+/// A calendar as iCalendar or an address book as vCard, in one file with its attachments (needs `accounts.manage`).
 #[utoipa::path(get, path = "/v1/accounts/{id}/collections/{collection}/export", tag = "calendars",
-    params(TenantHeader), responses(
+    params(TenantHeader, ExportQuery), responses(
         (status = 200, content_type = "text/calendar", body = String),
+        (status = 400, description = "more attachments than fit in one file", body = Problem),
         (status = 404, body = Problem),
     ))]
 pub(crate) async fn export(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path((account, collection)): Path<(String, String)>,
+    Query(query): Query<ExportQuery>,
 ) -> Response {
     let result = async {
         let owner = id(&account, "the account")?;
         let collection = id(&collection, "the calendar or address book").at("collection")?;
-        groupware_admin::export(&state, &admin, owner, collection).await
+        groupware_admin::export(&state, &admin, owner, collection, query.attachments.unwrap_or(true)).await
     }
     .await;
     respond(result, |(content_type, text)| ([(header::CONTENT_TYPE, content_type)], text).into_response())

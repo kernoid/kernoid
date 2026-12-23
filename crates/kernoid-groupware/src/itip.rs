@@ -179,7 +179,13 @@ impl Groupware {
     pub async fn receive_itip(&self, account: Uuid, sender: &str, text: &str) -> Result<usize> {
         // What names contents of an account here did not come by mail.
         let named = attachments::without(text);
-        self.receive_own_itip(account, sender, named.as_deref().unwrap_or(text)).await
+        let text = named.as_deref().unwrap_or(text);
+        if !self.has_calendars(account).await? {
+            return Ok(0);
+        }
+        // Files in an invitation may be more than an event's text takes.
+        let received = self.received(Viewer::owner(account), None, text, |_| None).await?;
+        self.receive_own_itip(account, sender, received.as_deref().unwrap_or(text)).await
     }
 
     /// [`Self::receive_itip`] of a message this installation made, which may name contents of the account.

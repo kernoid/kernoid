@@ -34,6 +34,7 @@ use std::sync::Arc;
 pub use access::{CollectionAccess, CollectionType, Level, SharedCollection};
 pub use addressbook::{AddressBookInfo, AddressBookUpdate, NewAddressBook};
 pub use alerts::{AlertText, DueAlerts, TaskAlert};
+pub use attachments::Contents;
 pub use calendar::{CalendarInfo, CalendarUpdate, NewCalendar, Side};
 pub use changes::{ObjectType, Sync, prune_changes, tasks_changed};
 pub use contact::ContactInfo;
@@ -93,6 +94,8 @@ pub enum GroupwareError {
     /// An invitation goes to somebody who cannot fetch what is attached here (KPR 0004, 20).
     #[error("attachments go with an invitation to people elsewhere, up to 5 MiB in all: attach less, or a link")]
     InvitationTooLarge,
+    #[error("attachments of more than {} MiB: export without them, or with `kernoid collections export`", limit / 1024 / 1024)]
+    ExportTooLarge { limit: u64 },
     /// Messages were asked for that can only go by mail (KPR 0004, 7).
     #[error("this account has no mail: it neither sends nor receives invitations")]
     NoMail,

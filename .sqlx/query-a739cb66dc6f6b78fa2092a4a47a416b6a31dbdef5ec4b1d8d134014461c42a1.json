@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO privacy_holds (id, instance_id, owner, covers_type, covers_id, reason, set_by, set_at)\n         SELECT gen_random_uuid(), t.instance_id, t.id, 'object', $2, 'a dispute', 'test', now()\n         FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a739cb66dc6f6b78fa2092a4a47a416b6a31dbdef5ec4b1d8d134014461c42a1"
+}
