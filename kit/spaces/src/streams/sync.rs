@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Synchronising: the roster, the person's key, and following every stream the device can open.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use kernoid_base::log::{Event, EventError};
 use kernoid_base::{Sha256Hash, SpaceId, from_root, to_root};
@@ -14,12 +14,16 @@ use kernoid_crypt::stream::{
 use kernoid_crypt::{EncryptionError, signed};
 use serde_json::{Value, json};
 
-use super::client::{Client, Tokens};
+use super::client::{Client, Tokens, WRONG_CLOCK};
 use super::groups::audience_of;
 use super::outbox::Rejected;
+use super::renewing::someone_left;
 use super::{AUDIENCE, Streams};
 use crate::store::streams::{Parent, StreamBackend};
 use crate::{SyncError, relay_error, state_error};
+
+/// How many streams a relay takes in one request to follow them.
+const MAX_FOLLOW: usize = 1000;
 
 /// What a synchronisation did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -43,7 +47,8 @@ pub struct StreamsReport {
     /// Entries of the outbox the relay refused for good – the device lost `write`, the stream was purged, someone else
     /// renewed it in a way this device cannot follow. What they wrote stays on this device; nobody else sees it.
     pub rejected: Vec<Rejected>,
-    /// Entries still waiting in the outbox: the relay could not be reached.
+    /// Entries still waiting in the outbox: the relay could not be reached, or does not take them for now
+    /// ([`Streams::delayed`]).
     pub queued: usize,
     /// The space is on this device alone – nothing was sent or received ([`Streams::publish`]).
     pub local: bool,
@@ -130,6 +135,13 @@ impl<B: StreamBackend> Streams<B> {
         Ok(roster)
     }
 
+    /// Keeps the records of `roster` beyond those of `before`. If someone left in them, every stream this device knows gets a
+    /// new generation before it is written to again: marked in the same step, whatever breaks off after it.
+    fn keep_roster(&mut self, space: &SpaceId, before: &Roster, roster: &Roster) -> Result<(), SyncError> {
+        let new = &roster.records()[before.records().len()..];
+        Ok(self.store.add_roster_records(self.domain, space, new, someone_left(new))?)
+    }
+
     /// Synchronises a space: the roster, requests to join made with invitations from here, and every stream this
     /// device can open – following links down to streams it did not know.
     ///
@@ -152,6 +164,10 @@ impl<B: StreamBackend> Streams<B> {
         let Some(relay) = state.relay.clone() else {
             return Ok(StreamsReport { local: true, queued: self.queued(space)?, ..StreamsReport::default() });
         };
+        if state.asking.is_some() && !state.joined {
+            self.ask(space)?;
+            state = self.state(space)?;
+        }
         let keys = self.device_keys(&state)?;
         let client = Client::new(&self.transport, &relay, self.domain, &keys);
         let mut report = StreamsReport::default();
@@ -168,18 +184,20 @@ impl<B: StreamBackend> Streams<B> {
         }
         let mut roster = match self.fetch_roster(&client, space, &before, state.founding.as_deref()) {
             // The relay hands the roster to the space's devices alone: one it no longer knows was removed.
-            // One whose account is deactivated there is still a device of it, and may be served again.
+            // One whose account is deactivated there is still a device of it, and may be served again; one whose clock is
+            // wrong signs what no relay takes.
             Err(SyncError::Relay(message))
-                if state.joined && message.starts_with("refused (401)") && !message.contains("deactivated") =>
+                if state.joined
+                    && message.starts_with("refused (401)")
+                    && !message.contains("deactivated")
+                    && !message.contains(WRONG_CLOCK) =>
             {
                 return Err(state_error("this device was removed from the space"));
             }
             roster => roster?,
         };
         let Some(me) = roster.device(&keys.verifying().id()).cloned() else {
-            for record in &roster.records()[before.records().len()..] {
-                self.store.add_roster_record(self.domain, record)?;
-            }
+            self.keep_roster(space, &before, &roster)?;
             if state.joined {
                 return Err(state_error("this device was removed from the space"));
             }
@@ -194,8 +212,10 @@ impl<B: StreamBackend> Streams<B> {
                 return Err(state_error("the roster gives this person a key this device did not make"));
             }
         }
-        for record in &roster.records()[before.records().len()..] {
-            self.store.add_roster_record(self.domain, record)?;
+        self.keep_roster(space, &before, &roster)?;
+        if !state.codes.is_empty() {
+            self.forget_codes(space, &roster)?;
+            state = self.state(space)?;
         }
         if !state.joined || state.person.as_ref() != Some(&me.person) || state.person_seed.is_some() {
             state.joined = true;
@@ -207,17 +227,6 @@ impl<B: StreamBackend> Streams<B> {
         // seed: move on to a seed of this person's own.
         if self.rekey(space, &client, &keys, &roster, &me)? {
             roster = self.roster(space)?;
-        }
-
-        // Someone left: every stream this device knows gets a new generation before it is written to again.
-        let left = before.devices().any(|d| roster.device(&d.id).is_none())
-            || before.persons().any(|p| roster.person(&p.id).is_none());
-        if left && !before.records().is_empty() {
-            for stream in self.store.streams(space)? {
-                if !stream.inbox {
-                    self.store.set_due(space, &stream.stream, true)?;
-                }
-            }
         }
 
         // The person's stream and the space stream.
@@ -315,127 +324,157 @@ impl<B: StreamBackend> Streams<B> {
         let mut roster = self.roster(space)?;
         let me = client.keys.verifying().id();
         let space_stream = roster.space_stream().cloned();
-        let mut asked = Vec::new();
+        // What to ask for: every stream after what was read of it, then those the relay has more of.
+        let mut wanted = VecDeque::new();
         let mut known = BTreeMap::new();
         for state in self.store.streams(space)? {
-            let keys = self.store.stream_keys(space, &state.stream)?;
-            let Some((generation, key)) = keys.iter().next_back() else { continue };
+            if self.store.stream_keys(space, &state.stream)?.is_empty() {
+                continue;
+            }
             let mut after = state.position;
             if let Some((position, canonical)) = self.store.last_stream_record(space, &state.stream)? {
                 // One this device wrote may lie beyond what it has read.
                 after = if position == after { after - 1 } else { after };
                 known.insert(state.stream.clone(), (state.position, position, canonical));
             }
+            wanted.push_back((state.stream, after));
+        }
+        let mut found = Vec::new();
+        // The roster is read again once a round at most, however many records name a position beyond it.
+        let mut refreshed = false;
+        while !wanted.is_empty() {
+            let page: Vec<(StreamId, i64)> = wanted.drain(..wanted.len().min(MAX_FOLLOW)).collect();
+            let answer = self.ask_for(space, client, &page)?;
+            let mut unfinished = Vec::new();
+            for (stream, result) in answer["streams"].as_object().into_iter().flatten() {
+                let Ok(stream) = stream.parse::<StreamId>() else { continue };
+                let Some(records) = result["records"].as_array() else { continue };
+                let mut records = records.as_slice();
+                let Some((_, after)) = page.iter().find(|(asked, _)| *asked == stream) else { continue };
+                let last = records.last().and_then(|item| item["position"].as_i64()).unwrap_or(*after);
+                if result["more"].as_bool() == Some(true) {
+                    unfinished.push((stream.clone(), last, last > *after));
+                }
+                if let Some((read, position, canonical)) = known.remove(&stream) {
+                    let at = |item: &Value| item["position"].as_i64().unwrap_or(0);
+                    // Beyond the answer's end when there is more; before what was read when that ended with a refused one.
+                    let reached =
+                        result["more"].as_bool() != Some(true) || records.last().is_some_and(|r| at(r) >= position);
+                    let same = |item: &Value| {
+                        from_root::<StreamRecord>(item["record"].to_string().as_bytes())
+                            .is_ok_and(|record| to_root(&record).is_ok_and(|record| record == canonical))
+                    };
+                    if position >= read && reached && !records.iter().any(|item| at(item) == position && same(item)) {
+                        behind.insert(stream.clone());
+                    }
+                    records = &records[records.partition_point(|item| at(item) <= read)..];
+                }
+                if records.is_empty() {
+                    continue;
+                }
+                // The audience before these records: whoever is not in it after them has left.
+                let before = self.audience(space, &stream)?;
+                // The space stream's keys are the roster's: its generation records bring none.
+                let chained = space_stream.as_ref() != Some(&stream);
+                if chained {
+                    self.unchain(space, &stream, &roster, records)?;
+                }
+                let mut seen: Option<Seen> = None;
+                let mut events = false;
+                for item in records {
+                    let position = item["position"].as_i64().unwrap_or(0);
+                    let Ok(record) = from_root::<StreamRecord>(item["record"].to_string().as_bytes()) else {
+                        report.refused += 1;
+                        self.store.set_position(space, &stream, position)?;
+                        continue;
+                    };
+                    // Written by a device that had seen more of the roster than this one has: read the roster again –
+                    // for this round alone; the next synchronisation takes its records in, with what follows from them.
+                    if record.at >= roster.records().len() as u64 && !refreshed {
+                        roster = self.fetch_roster(client, space, &roster, None)?;
+                        refreshed = true;
+                    }
+                    // Not its author's: passed over, and not kept.
+                    let Some(author) = self.author(space, &stream, &roster, &record) else {
+                        report.refused += 1;
+                        self.store.set_position(space, &stream, position)?;
+                        continue;
+                    };
+                    let seen = self.seen(space, &stream, &mut seen)?;
+                    // A generation that has ended in the relay's order: what is of it after that is written with a key
+                    // someone was to lose, and not taken.
+                    let ended = record.kind != RecordKind::Sealed
+                        && record.kind != RecordKind::Generation
+                        && seen.begun > record.generation;
+                    // The record its author wrote here before is the one this device saw last of it – or one is missing.
+                    let missing = author.id != me && seen.heads.get(&author.id) != record.previous.as_ref();
+                    let taken = if ended {
+                        Taken::Refused
+                    } else {
+                        match self.take(space, client, &stream, &roster, &author, person, seeds, &record, chained) {
+                            Ok(taken) => taken,
+                            // What does not open, or opens to what is not an event or a link, is passed over.
+                            Err(SyncError::Encryption(_) | SyncError::Event(_)) => Taken::Refused,
+                            Err(error) => return Err(error),
+                        }
+                    };
+                    let refused = matches!(taken, Taken::Refused);
+                    match taken {
+                        Taken::Event => {
+                            report.received += 1;
+                            events = true;
+                        }
+                        Taken::Stream(child) => found.push(child),
+                        Taken::Key => *more = true,
+                        Taken::Nothing => {}
+                        Taken::Refused => report.refused += 1,
+                        // A key this device does not have yet: read on from here once a link brings it.
+                        Taken::Later => {
+                            unfinished.retain(|(unfinished, ..)| *unfinished != stream);
+                            break;
+                        }
+                    }
+                    if missing {
+                        report.missing += 1;
+                    }
+                    seen.heads.insert(author.id, record.id);
+                    if record.kind == RecordKind::Generation && !refused {
+                        seen.begun = seen.begun.max(record.generation);
+                    }
+                    self.store.put_stream_record(space, &stream, position, &to_root(&record).expect("canonical"))?;
+                    self.store.set_position(space, &stream, position)?;
+                }
+                // A new audience: whoever left it is no longer linked, and what lies below gets new keys.
+                if events {
+                    self.reconcile(space, &stream, before.as_ref(), true)?;
+                }
+            }
+            // The relay gives a part of what is new at a time – of the streams it did not come to, nothing. One that says
+            // there is more and gives nothing of any stream is not asked for ever.
+            if unfinished.iter().any(|(.., grew)| *grew) || !wanted.is_empty() {
+                wanted.extend(unfinished.into_iter().map(|(stream, last, _)| (stream, last)));
+            }
+        }
+        Ok(found)
+    }
+
+    /// What the relay has of streams, each after a position, read with the newest key this device holds of it.
+    fn ask_for(&self, space: &SpaceId, client: &Client<'_>, streams: &[(StreamId, i64)]) -> Result<Value, SyncError> {
+        let mut asked = Vec::new();
+        for (stream, after) in streams {
+            let keys = self.store.stream_keys(space, stream)?;
+            let Some((generation, key)) = keys.iter().next_back() else { continue };
             asked.push(json!({
-                "stream": state.stream, "after": after,
-                "read": key.token_text(self.domain, Token::Read, &state.stream, *generation),
+                "stream": stream, "after": after,
+                "read": key.token_text(self.domain, Token::Read, stream, *generation),
             }));
         }
-        let answer: Value = client.json(
+        client.json(
             "POST",
             &format!("/v2/spaces/{space}/follow"),
             Tokens::default(),
             Some(serde_json::to_vec(&asked).expect("JSON")),
-        )?;
-        let mut found = Vec::new();
-        // The roster is read again once a round at most, however many records name a position beyond it.
-        let mut refreshed = false;
-        for (stream, result) in answer["streams"].as_object().into_iter().flatten() {
-            let Ok(stream) = stream.parse::<StreamId>() else { continue };
-            let Some(records) = result["records"].as_array() else { continue };
-            let mut records = records.as_slice();
-            if let Some((read, position, canonical)) = known.get(&stream) {
-                let at = |item: &Value| item["position"].as_i64().unwrap_or(0);
-                // Beyond the answer's end when there is more; before what was read when that ended with a refused one.
-                let reached =
-                    result["more"].as_bool() != Some(true) || records.last().is_some_and(|r| at(r) >= *position);
-                let same = |item: &Value| {
-                    from_root::<StreamRecord>(item["record"].to_string().as_bytes())
-                        .is_ok_and(|record| to_root(&record).is_ok_and(|record| record == *canonical))
-                };
-                if position >= read && reached && !records.iter().any(|item| at(item) == *position && same(item)) {
-                    behind.insert(stream.clone());
-                }
-                records = &records[records.partition_point(|item| at(item) <= *read)..];
-            }
-            if records.is_empty() {
-                continue;
-            }
-            // The audience before these records: whoever is not in it after them has left.
-            let before = self.audience(space, &stream)?;
-            // The space stream's keys are the roster's: its generation records bring none.
-            let chained = space_stream.as_ref() != Some(&stream);
-            if chained {
-                self.unchain(space, &stream, &roster, records)?;
-            }
-            let mut seen: Option<Seen> = None;
-            let mut events = false;
-            for item in records {
-                let position = item["position"].as_i64().unwrap_or(0);
-                let Ok(record) = from_root::<StreamRecord>(item["record"].to_string().as_bytes()) else {
-                    report.refused += 1;
-                    self.store.set_position(space, &stream, position)?;
-                    continue;
-                };
-                // Written by a device that had seen more of the roster than this one has: read the roster again –
-                // for this round alone; the next synchronisation takes its records in, with what follows from them.
-                if record.at >= roster.records().len() as u64 && !refreshed {
-                    roster = self.fetch_roster(client, space, &roster, None)?;
-                    refreshed = true;
-                }
-                // Not its author's: passed over, and not kept.
-                let Some(author) = self.author(space, &stream, &roster, &record) else {
-                    report.refused += 1;
-                    self.store.set_position(space, &stream, position)?;
-                    continue;
-                };
-                let seen = self.seen(space, &stream, &mut seen)?;
-                // A generation that has ended in the relay's order: what is of it after that is written with a key
-                // someone was to lose, and not taken.
-                let ended = record.kind != RecordKind::Sealed
-                    && record.kind != RecordKind::Generation
-                    && seen.begun > record.generation;
-                // The record its author wrote here before is the one this device saw last of it – or one is missing.
-                let missing = author.id != me && seen.heads.get(&author.id) != record.previous.as_ref();
-                let taken = if ended {
-                    Taken::Refused
-                } else {
-                    match self.take(space, client, &stream, &roster, &author, person, seeds, &record, chained) {
-                        Ok(taken) => taken,
-                        // What does not open, or opens to what is not an event or a link, is passed over.
-                        Err(SyncError::Encryption(_) | SyncError::Event(_)) => Taken::Refused,
-                        Err(error) => return Err(error),
-                    }
-                };
-                let refused = matches!(taken, Taken::Refused);
-                match taken {
-                    Taken::Event => {
-                        report.received += 1;
-                        events = true;
-                    }
-                    Taken::Stream(child) => found.push(child),
-                    Taken::Key => *more = true,
-                    Taken::Nothing => {}
-                    Taken::Refused => report.refused += 1,
-                    // A key this device does not have yet: read on from here once a link brings it.
-                    Taken::Later => break,
-                }
-                if missing {
-                    report.missing += 1;
-                }
-                seen.heads.insert(author.id, record.id);
-                if record.kind == RecordKind::Generation && !refused {
-                    seen.begun = seen.begun.max(record.generation);
-                }
-                self.store.put_stream_record(space, &stream, position, &to_root(&record).expect("canonical"))?;
-                self.store.set_position(space, &stream, position)?;
-            }
-            // A new audience: whoever left it is no longer linked, and what lies below gets new keys.
-            if events {
-                self.reconcile(space, &stream, before.as_ref(), true)?;
-            }
-        }
-        Ok(found)
+        )
     }
 
     /// What the records this node keeps of a stream say – read once a round.

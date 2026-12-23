@@ -60,7 +60,7 @@ both changes hold if they are to different properties; of two to the same one th
 
 `vault::wasm::WebVaults` is the same for a web page: the store is kept in memory and handed to the page as bytes after
 each change (the page keeps them, e.g. in IndexedDB); the relay is reached through a synchronous function of the page –
-`send(method, url, headers, body)` returning `{ status, body }` –, so it runs in a worker. `scripts/build-wasm-vault.sh`
+`send(method, url, headers, body)` returning `{ status, body, date }` –, so it runs in a worker. `scripts/build-wasm-vault.sh`
 builds it into `web/vault/dist` (`@kernoid/vault`); SQLite is compiled for the browser, which needs a clang that knows
 wasm32 and an `llvm-ar`.
 

@@ -9,11 +9,12 @@
 //!
 //! Both take `--max-size <MiB>` for packages larger than 256 MiB.
 //!
-//! `verify` exits with 0 when nothing failed and every event of the package was signed by a trusted key, with 1
+//! `verify` exits with 0 when nothing failed, the package has events and a trusted key signed every one of them, with 1
 //! otherwise, with 2 when it cannot run (arguments, files). The words are German when `LANG` (or `LC_ALL`) starts
 //! with `de`, English otherwise; `--lang de|en` decides.
 
 use std::{
+    io::Read as _,
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -21,6 +22,7 @@ use std::{
 use kernoid_base::log::checkpoint::Checkpoint;
 use kernoid_crypt::Domain;
 use kernoid_crypt::pki::{time::Time, x509::Certificate};
+use kernoid_proof::verify::{name, one_line, quoted};
 use kernoid_proof::{Lang, Package, Timestamp, Trust, verify};
 
 kernoid_base::commands! {
@@ -77,7 +79,11 @@ kernoid_base::commands! {
 impl Reading {
     fn package(&self, file: &Path) -> Result<Package, String> {
         let most = self.max_size.checked_mul(1 << 20).ok_or("--max-size is too large")?;
-        let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        // One byte more than is allowed says that it is too large; the rest is not read.
+        let mut bytes = Vec::new();
+        std::fs::File::open(file)
+            .and_then(|open| open.take((most as u64).saturating_add(1)).read_to_end(&mut bytes))
+            .map_err(|e| format!("{}: {e}", file.display()))?;
         Package::read_up_to(&bytes, most).map_err(|e| format!("{}: {e}", file.display()))
     }
 
@@ -141,7 +147,8 @@ fn check(
     };
     let report = verify(package, &trust, now);
     print!("{}", report.render(lang));
-    let all_trusted = package.events.iter().all(|e| report.signed_by_trusted(&e.id()));
+    // One without events says nothing anybody signed.
+    let all_trusted = !package.events.is_empty() && package.events.iter().all(|e| report.signed_by_trusted(&e.id()));
     Ok(if report.failures.is_empty() && all_trusted { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
@@ -152,9 +159,9 @@ fn show(package: &Package, lang: Lang) -> String {
         out.push_str(&text);
         out.push('\n');
     };
-    line(format!("{} {}", if de { "Domäne" } else { "domain" }, package.domain));
+    line(format!("{} {}", if de { "Domäne" } else { "domain" }, name(&package.domain)));
     for key in &package.keys {
-        let label = key.label.as_deref().map(|l| format!(" ({l})")).unwrap_or_default();
+        let label = key.label.as_deref().map(|l| format!(" ({})", quoted(l))).unwrap_or_default();
         line(format!("{} {}{label}", if de { "Schlüssel" } else { "key" }, key.id));
     }
     for signed in &package.events {
@@ -163,7 +170,7 @@ fn show(package: &Package, lang: Lang) -> String {
             "{} {} {} #{} {} {}",
             if de { "Ereignis" } else { "event" },
             signed.id(),
-            event.kind,
+            name(&event.kind),
             event.seq,
             if de { "von" } else { "by" },
             signed.key()
@@ -183,7 +190,7 @@ fn show(package: &Package, lang: Lang) -> String {
                         c.root
                     )
                 })
-                .unwrap_or_else(|e| e.to_string());
+                .unwrap_or_else(|e| one_line(&e.to_string()));
             line(format!("{} {} ({what})", if de { name_de } else { name_en }, signed.id()));
         }
     }
@@ -194,14 +201,14 @@ fn show(package: &Package, lang: Lang) -> String {
         let what = match Timestamp::read(&entry.token.0) {
             Ok(token) => {
                 let signer = token.certificates().first().map(|c| c.subject().to_string()).unwrap_or_default();
-                format!("{} {signer}", token.info().gen_time)
+                format!("{} {}", token.info().gen_time, one_line(&signer))
             }
-            Err(e) => e.to_string(),
+            Err(e) => one_line(&e.to_string()),
         };
         line(format!("{} {} ({what})", if de { "Zeitstempel" } else { "time stamp" }, entry.target));
     }
     for attachment in &package.attachments {
-        let name = attachment.name.as_deref().map(|n| format!(" {n}")).unwrap_or_default();
+        let name = attachment.name.as_deref().map(|n| format!(" {}", quoted(n))).unwrap_or_default();
         line(format!(
             "{} {}{name} ({} bytes)",
             if de { "Anhang" } else { "attachment" },
@@ -210,7 +217,13 @@ fn show(package: &Package, lang: Lang) -> String {
         ));
     }
     for claim in &package.claims {
-        line(format!("{} {} {}: {}", if de { "Aussage" } else { "claim" }, claim.kind, claim.about, claim.text));
+        line(format!(
+            "{} {} {}: {}",
+            if de { "Aussage" } else { "claim" },
+            name(&claim.kind),
+            claim.about,
+            quoted(&claim.text)
+        ));
     }
     out
 }

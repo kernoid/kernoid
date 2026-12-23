@@ -595,6 +595,7 @@ impl<B: StreamBackend> Streams<B> {
             founding: Some(founding.hex()),
             person_seed,
             among: Some(among),
+            ..State::default()
         };
         self.save_state(&space, &state)?;
         Ok(space)
@@ -702,8 +703,11 @@ impl<B: StreamBackend> Streams<B> {
             .ok_or_else(|| state_error("the request does not fit the space"))?;
         roster.clone().apply(record.clone()).map_err(|e| state_error(format!("the request: {e}")))?;
         state.invited[index].used = Some(joining.device.id.to_string());
-        self.save_state(space, &state)?;
-        self.append(space, record)
+        // Used and added in one: an invitation whose device was not added stays good.
+        self.whole(space, |streams| {
+            streams.save_state(space, &state)?;
+            streams.append(space, record)
+        })
     }
 
     /// The record that removes devices and persons: every person that loses a device gets a new key, and the space

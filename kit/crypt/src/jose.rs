@@ -110,7 +110,10 @@ pub fn candidates<'a>(jws: &'a Jws, set: &'a [Value]) -> impl Iterator<Item = Pu
     set.iter()
         .filter(move |key| kid.is_none() || key.get("kid").and_then(Value::as_str) == kid)
         .filter(|key| key.get("use").and_then(Value::as_str).is_none_or(|usage| usage == "sig"))
-        .filter(|key| key.get("alg").and_then(Value::as_str).is_none_or(|alg| alg == jws.algorithm().name()))
+        // By what the name means: `EdDSA` and `Ed25519` (RFC 9864) are the same one.
+        .filter(|key| {
+            key.get("alg").and_then(Value::as_str).is_none_or(|alg| Algorithm::from_name(alg) == Some(jws.algorithm()))
+        })
         .filter_map(|key| PublicKey::from_jwk(key).ok())
         .filter(|key| key.fits(jws.algorithm()))
 }
@@ -540,6 +543,24 @@ pub fn decrypt(key: &AgreementKey, token: &str, allowed: &[Encryption]) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_whose_alg_is_another_name_of_the_same_algorithm_verifies() {
+        let key = SigningKey::generate(Algorithm::EdDsa).unwrap();
+        let token = sign(&key, Map::new(), &json!({"a": 1}));
+        let jws = Jws::decode(&token).unwrap();
+        let named = |alg: &str| {
+            let mut jwk = key.public_key().to_jwk();
+            jwk["alg"] = alg.into();
+            vec![jwk]
+        };
+        for alg in ["Ed25519", "EdDSA"] {
+            assert_eq!(candidates(&jws, &named(alg)).count(), 1, "{alg}");
+        }
+        for alg in ["ES256", "none", ""] {
+            assert_eq!(candidates(&jws, &named(alg)).count(), 0, "{alg}");
+        }
+    }
 
     #[test]
     fn refuses_none_crit_and_algorithms_not_allowed_or_not_fitting() {

@@ -14,7 +14,8 @@ use kernoid_crypt::stream::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::client::{Client, Tokens, published};
+use super::client::{Client, Tokens, published, transient};
+use super::renewing::Renewal;
 use super::sync::StreamsReport;
 use super::{State, Streams};
 use crate::store::streams::StreamBackend;
@@ -40,6 +41,15 @@ pub(super) struct Invited {
 
 fn write_only() -> Vec<Permission> {
     vec![Permission::Write]
+}
+
+/// The recovery code of a person added from here.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Code {
+    person: PersonId,
+    /// Hexadecimal.
+    code: String,
+    made: u64,
 }
 
 /// An invitation to a space of streams as text: the relay, `#streams=`, the space, the secret, `p` for a new
@@ -84,6 +94,12 @@ pub(super) fn parse_invitation(text: &str) -> Result<Invitation, SyncError> {
         return Err(invalid());
     }
     Ok((relay.to_owned(), space, secret, new_person, Sha256Hash(founding)))
+}
+
+/// A request to join as a state keeps it.
+fn asked(request: &str) -> Result<Joining, SyncError> {
+    let bytes = from_base64url(request).ok_or_else(|| state_error("the kept request to join is not one"))?;
+    from_root(&bytes).map_err(|_| state_error("the kept request to join is not one"))
 }
 
 impl<B: StreamBackend> Streams<B> {
@@ -143,7 +159,9 @@ impl<B: StreamBackend> Streams<B> {
         Ok((secret, founding))
     }
 
-    /// Asks to join a space with an invitation; the space arrives once the inviting device has added this one.
+    /// Asks to join a space with an invitation; the space arrives once the inviting device has added this one. If the
+    /// relay cannot be reached, the request is kept: joining again with the invitation, or synchronising, sends the same
+    /// one again.
     pub fn join(
         &mut self,
         invitation: &str,
@@ -151,15 +169,50 @@ impl<B: StreamBackend> Streams<B> {
         person_name: Option<&str>,
     ) -> Result<SpaceId, SyncError> {
         let (relay, space, secret, new_person, founding) = parse_invitation(invitation)?;
-        if self.store.space_state(&space)?.is_some() {
-            return Err(state_error("this space is on this device already"));
+        if self.has_space(&space)? {
+            let state = self.state(&space)?;
+            // One that never reached the relay, as far as this device knows.
+            let Some(asking) = state.asking.as_deref().filter(|_| !state.joined).map(asked).transpose()? else {
+                return Err(state_error("this space is on this device already"));
+            };
+            if asking.proves(&secret) {
+                self.ask(&space)?;
+                return Ok(space);
+            }
         }
         if relay.starts_with("kernoid-peer:") {
             return Err(state_error("this invitation is to a space among peers, which is joined another way"));
         }
         let (keys, person, person_seed, request) =
             self.request_to_join(&space, &secret, new_person, device_name, person_name)?;
-        let client = Client::new(&self.transport, &relay, self.domain, &keys);
+        let state = State {
+            relay: Some(relay),
+            seed: kernoid_codec::hex::encode(keys.seed()),
+            person,
+            founding: Some(founding.hex()),
+            person_seed,
+            asking: Some(base64url(&to_root(&request).expect("canonical"))),
+            ..State::default()
+        };
+        // Before the relay has it: whoever invited adds the device of the first request, and none after it.
+        self.save_state(&space, &state)?;
+        self.store.persist()?;
+        if let Err(error) = self.ask(&space) {
+            if !transient(&error) {
+                self.store.remove_stream_space(&space)?;
+            }
+            return Err(error);
+        }
+        Ok(space)
+    }
+
+    /// Sends the request to join this device keeps, if the relay may not have it yet.
+    pub(super) fn ask(&mut self, space: &SpaceId) -> Result<(), SyncError> {
+        let mut state = self.state(space)?;
+        let Some(request) = &state.asking else { return Ok(()) };
+        let request = asked(request)?;
+        let keys = self.device_keys(&state)?;
+        let client = Client::new(&self.transport, published(&state)?, self.domain, &keys);
         client.expect(
             "POST",
             &format!("/v2/spaces/{space}/requests"),
@@ -167,18 +220,8 @@ impl<B: StreamBackend> Streams<B> {
             Some(to_root(&request).expect("canonical")),
             &[201],
         )?;
-        let state = State {
-            relay: Some(relay),
-            seed: kernoid_codec::hex::encode(keys.seed()),
-            person,
-            joined: false,
-            invited: vec![],
-            founding: Some(founding.hex()),
-            person_seed,
-            among: None,
-        };
-        self.save_state(&space, &state)?;
-        Ok(space)
+        state.asking = None;
+        self.save_state(space, &state)
     }
 
     /// The keys of a device that asks to join, its person and that person's seed (hexadecimal) if it is a new one, and
@@ -217,6 +260,10 @@ impl<B: StreamBackend> Streams<B> {
     /// Brings a person back on this device with a recovery code – the one made when the space was founded, or the one
     /// a person was added with. The roster the relay hands out must carry the code's proof ([`recovery_proof`]): a
     /// relay that makes a roster up, with the code's device copied into it, does not have it.
+    ///
+    /// A space this device was removed from may still be here ([`Streams::is_removed`]): it comes in again under a new
+    /// identity, and what waited in the outbox is sent under that one – but signed events, which are the old one's. A
+    /// device of the person that is in the space only synchronises.
     pub fn recover(
         &mut self,
         relay: &str,
@@ -234,6 +281,15 @@ impl<B: StreamBackend> Streams<B> {
         if !proves_recovery(&roster, &code.0) {
             return Err(state_error("the roster the relay hands out is not the one this recovery code was made for"));
         }
+        let before = if self.has_space(space)? { Some(self.state(space)?) } else { None };
+        if let Some(before) = &before
+            && before.joined
+            && roster
+                .device(&self.device_keys(before)?.verifying().id())
+                .is_some_and(|device| device.person == rdevice.person)
+        {
+            return self.sync(space);
+        }
         let founding = roster.founding().map(|hash| hash.hex());
         let seeds = roster.person_seeds(&recovery)?;
         let (generation, seed) =
@@ -246,32 +302,79 @@ impl<B: StreamBackend> Streams<B> {
         let record = roster
             .next(RosterRecord { add_devices: vec![device], person_keys: vec![seals], ..RosterRecord::blank(space) })
             .sign(&recovery);
-        client.expect(
+        let mut state = State {
+            relay: Some(relay.to_owned()),
+            seed: kernoid_codec::hex::encode(keys.seed()),
+            person: Some(rdevice.person),
+            joined: true,
+            founding,
+            ..State::default()
+        };
+        if let Some(before) = &before {
+            state.codes = before.codes.clone();
+            // What the device before had begun goes on under the new one; its records it signed itself.
+            state.renewals = before.renewals.clone();
+            state.renewals.values_mut().for_each(Renewal::sign_anew);
+            for entry in self.store.outbox(space)? {
+                self.store.set_outgoing_record(space, entry.seq, None)?;
+            }
+        }
+        // Before the relay has the device: a break leaves no device of the person nobody has the keys of.
+        self.save_state(space, &state)?;
+        self.store.persist()?;
+        self.heads.lock().expect("no panic while held").retain(|(of, _), _| of != space);
+        let added = client.expect(
             "POST",
             &format!("/v2/spaces/{space}/roster"),
             Tokens::default(),
             Some(to_root(&record).expect("canonical")),
             &[201],
-        )?;
-        let state = State {
-            relay: Some(relay.to_owned()),
-            seed: kernoid_codec::hex::encode(keys.seed()),
-            person: Some(rdevice.person),
-            joined: true,
-            invited: vec![],
-            founding,
-            person_seed: None,
-            among: None,
-        };
-        self.save_state(space, &state)?;
+        );
+        if let Err(error) = added {
+            if !transient(&error) {
+                match &before {
+                    Some(before) => self.save_state(space, before)?,
+                    None => self.store.remove_stream_space(space)?,
+                }
+            }
+            return Err(error);
+        }
         self.sync(space)
+    }
+
+    /// The recovery codes of the persons added from here ([`Streams::add_person`]) none of whose devices came in yet: to
+    /// hand one over again when its way was interrupted.
+    pub fn recovery_codes(&self, space: &SpaceId) -> Result<Vec<(PersonId, RecoveryCode)>, SyncError> {
+        let roster = self.roster(space)?;
+        let mut codes = Vec::new();
+        for kept in self.state(space)?.codes {
+            if roster.person(&kept.person).is_none() || roster.devices_of(&kept.person).count() > 1 {
+                continue;
+            }
+            let code = kernoid_codec::hex::decode(&kept.code).ok().and_then(|code| code.try_into().ok());
+            codes.push((kept.person, RecoveryCode(code.ok_or_else(|| state_error("a kept code that is not one"))?)));
+        }
+        Ok(codes)
+    }
+
+    /// Forgets the codes of persons who came in, who left, or who never were added.
+    pub(super) fn forget_codes(&self, space: &SpaceId, roster: &Roster) -> Result<(), SyncError> {
+        let mut state = self.state(space)?;
+        let kept = state.codes.len();
+        state.codes.retain(|code| match roster.person(&code.person) {
+            Some(_) => roster.devices_of(&code.person).count() < 2,
+            // The relay may just not have it yet.
+            None => now_s().saturating_sub(code.made) < INVITATION_LIFETIME,
+        });
+        if state.codes.len() < kept { self.save_state(space, &state) } else { Ok(()) }
     }
 
     /// Adds a person without asking them: the person, its key, the space stream linked to it, and a recovery code
     /// whose device brings the person's first device in ([`Streams::recover`]) with `permissions` – none: reading. For
     /// handing a space to someone over another channel – kernoid's vaults give the code to an account's OpenPGP key
     /// (KPR 0006, 10). Whoever adds the person knew the code: until the person's devices remove the recovery device,
-    /// its maker could act as the person. Needs `members`.
+    /// its maker could act as the person. This device keeps the code
+    /// until a device came in with it ([`Streams::recovery_codes`]). Needs `members`.
     pub fn add_person(
         &mut self,
         space: &SpaceId,
@@ -281,7 +384,7 @@ impl<B: StreamBackend> Streams<B> {
         self.at_a_relay(space)?;
         // A record follows the roster's newest one: read what is new first.
         self.read_on(space)?;
-        let (state, keys, roster) = self.context(space)?;
+        let (mut state, keys, roster) = self.context(space)?;
         if !roster.device(&keys.verifying().id()).is_some_and(|d| d.may(Permission::Members)) {
             return Err(state_error("only a device with `members` adds persons"));
         }
@@ -320,13 +423,25 @@ impl<B: StreamBackend> Streams<B> {
             })
             .sign(&keys);
         let client = Client::new(&self.transport, published(&state)?, self.domain, &keys);
-        client.expect(
+        // Kept before the relay has the person: without the code nobody comes in as them.
+        let kept = Code { person: person.clone(), code: kernoid_codec::hex::encode(code.0), made: now_s() };
+        state.codes.push(kept);
+        self.save_state(space, &state)?;
+        self.store.persist()?;
+        let added = client.expect(
             "POST",
             &format!("/v2/spaces/{space}/roster"),
             Tokens::default(),
             Some(to_root(&record).expect("canonical")),
             &[201],
-        )?;
+        );
+        if let Err(error) = added {
+            if !transient(&error) {
+                state.codes.pop();
+                self.save_state(space, &state)?;
+            }
+            return Err(error);
+        }
         self.store.add_roster_record(self.domain, &record)?;
         Ok((person, code))
     }
@@ -340,6 +455,15 @@ impl<B: StreamBackend> Streams<B> {
         me: &Device,
         state: &mut State,
     ) -> Result<Vec<DeviceKeyId>, SyncError> {
+        // An invitation is good for a day, whenever its request arrives: whoever finds it later does not come in.
+        let invited = state.invited.len();
+        state.invited.retain(|invited| now_s().saturating_sub(invited.made) < INVITATION_LIFETIME);
+        if state.invited.len() < invited {
+            self.save_state(space, state)?;
+        }
+        if state.invited.is_empty() {
+            return Ok(Vec::new());
+        }
         let requests: Vec<Value> =
             client.json("GET", &format!("/v2/spaces/{space}/requests"), Tokens::default(), None)?;
         let mut added = Vec::new();

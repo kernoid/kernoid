@@ -15,22 +15,35 @@ use super::joining::now_s;
 use crate::transport::Transport;
 use crate::{FOUNDER_HEADER, SyncError, relay_error, state_error};
 
-/// The status of a refusal of the relay.
-pub(super) fn refused_status(error: &SyncError) -> Option<u16> {
-    match error {
-        SyncError::Relay(message) => message.strip_prefix("refused (")?.split(')').next()?.parse().ok(),
-        _ => None,
-    }
+/// The status of a refusal of the relay, and what it said.
+pub(super) fn refusal(error: &SyncError) -> Option<(u16, &str)> {
+    let SyncError::Relay(message) = error else { return None };
+    let (status, text) = message.strip_prefix("refused (")?.split_once("): ")?;
+    Some((status.parse().ok()?, text))
 }
 
-/// Whether sending may go well later: the relay could not be reached, was busy, or answered with what is not an answer;
+/// The status of a refusal of the relay.
+pub(super) fn refused_status(error: &SyncError) -> Option<u16> {
+    refusal(error).map(|(status, _)| status)
+}
+
+/// How a refusal reads that is this device's clock's fault: nothing is concluded from it about the device.
+pub(super) const WRONG_CLOCK: &str = "this device's clock is wrong";
+
+/// How far a device's clock may be from the relay's, in seconds – a little less than the relay allows, as its answer
+/// was on its way.
+const MAX_SKEW: u64 = 290;
+
+/// Whether sending may go well later: the relay could not be reached, was busy, took too long, or answered with what is not an answer;
 /// or this device is not known to it (removed – the synchronisation says so).
 pub(super) fn transient(error: &SyncError) -> bool {
     match error {
         SyncError::Unreachable(_) => true,
         // Behind with the roster: what waits is not refused for good.
         SyncError::RelayBehind(streams) => streams.is_empty(),
-        SyncError::Relay(_) => refused_status(error).is_none_or(|status| status >= 500 || matches!(status, 401 | 429)),
+        SyncError::Relay(_) => {
+            refused_status(error).is_none_or(|status| status >= 500 || matches!(status, 401 | 408 | 429))
+        }
         _ => false,
     }
 }
@@ -99,9 +112,21 @@ impl<'a> Client<'a> {
         if body.is_some() {
             headers.push(("Content-Type", "application/json"));
         }
-        self.transport
-            .send(method, &url, &headers, body)
-            .map_err(|e| SyncError::Unreachable(format!("{}: {e}", self.base)))
+        let (status, answer, date) = self
+            .transport
+            .send_dated(method, &url, &headers, body)
+            .map_err(|e| SyncError::Unreachable(format!("{}: {e}", self.base)))?;
+        // The relay takes a request signed within five minutes of its own time; it refuses any other like one of a
+        // device it does not know.
+        if status == 401
+            && let Some(date) = date
+            && now_s().abs_diff(date) > MAX_SKEW
+        {
+            let (off, way) = if now_s() > date { (now_s() - date, "ahead of") } else { (date - now_s(), "behind") };
+            let error = json!({ "error": format!("{WRONG_CLOCK} by {off} seconds: {way} the relay's") });
+            return Ok((status, serde_json::to_vec(&error).expect("JSON")));
+        }
+        Ok((status, answer))
     }
 
     pub(super) fn refused(status: u16, body: &[u8]) -> SyncError {

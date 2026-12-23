@@ -238,3 +238,84 @@ fn real_dane_ta_chains_pass() {
     }
     assert_eq!(checked, 4);
 }
+
+/// A search for a chain among certificates that all issued each other ends after a bounded number of checks, in both
+/// profiles, and still finds the way where there is one.
+#[test]
+fn a_search_for_a_chain_is_bounded() {
+    let new_key = || KeyPair::generate(Algorithm::EcdsaP256).unwrap();
+    let elsewhere = Params::authority("elsewhere").self_signed(&new_key()).unwrap();
+    let search = |leaf: &[u8], pool: &[Vec<u8>], anchor: &[u8]| {
+        let began = std::time::Instant::now();
+        let read = |der: &Vec<u8>| tls::Certificate::read(der).unwrap();
+        let tls = tls::verify_server(
+            &tls::Certificate::read(leaf).unwrap(),
+            &pool.iter().map(read).collect::<Vec<_>>(),
+            &Anchor::certificate(anchor, true).unwrap(),
+            &[HOST],
+            Time::now(),
+        );
+        let read = |der: &Vec<u8>| x509::Certificate::read(der).unwrap();
+        let strict = x509::chain(
+            &x509::Certificate::read(leaf).unwrap(),
+            &pool.iter().map(read).collect::<Vec<_>>(),
+            &[x509::Certificate::read(anchor).unwrap()],
+            Time::now(),
+        );
+        assert!(began.elapsed() < std::time::Duration::from_secs(20), "{:?}", began.elapsed());
+        (tls.map(|chain| chain.len()), strict.map(|chain| chain.len()))
+    };
+
+    // Many certificates of one CA, which differ in their serial numbers alone.
+    let key = new_key();
+    let ca = Params::authority("one").self_signed(&key).unwrap();
+    let leaf = Params::new([HOST]).signed_by(&new_key(), &ca, &key).unwrap();
+    let one: Vec<Vec<u8>> =
+        (0..12).map(|_| Params::authority("one").self_signed(&key).unwrap().der().to_vec()).collect();
+    assert_eq!(search(leaf.der(), &one, elsewhere.der()), (Err(TlsError::NoPath), Err(x509::ChainError::NoPath)));
+    assert_eq!(search(leaf.der(), &one, ca.der()), (Ok(1), Ok(2)));
+
+    // Nine CAs, each with a certificate of every other one.
+    let keys: Vec<KeyPair> = (0..9).map(|_| new_key()).collect();
+    let name = |n: usize| format!("CA {n}");
+    let roots: Vec<_> = (0..9).map(|n| Params::authority(&name(n)).self_signed(&keys[n]).unwrap()).collect();
+    let mut all = Vec::new();
+    for subject in 0..9 {
+        for issuer in (0..9).filter(|issuer| *issuer != subject) {
+            let crossed = Params::authority(&name(subject)).signed_by(&keys[subject], &roots[issuer], &keys[issuer]);
+            all.push(crossed.unwrap().der().to_vec());
+        }
+    }
+    let leaf = Params::new([HOST]).signed_by(&new_key(), &roots[0], &keys[0]).unwrap();
+    assert_eq!(search(leaf.der(), &all, elsewhere.der()), (Err(TlsError::NoPath), Err(x509::ChainError::NoPath)));
+    assert_eq!(search(leaf.der(), &all, roots[0].der()), (Ok(1), Ok(2)));
+}
+
+/// The longest chain, its certificates in the wrong order and others among them; and a CA that changed its key, whose
+/// new key's certificate its old key signed.
+#[test]
+fn long_chains_and_changed_keys_pass() {
+    let new_key = || KeyPair::generate(Algorithm::EcdsaP256).unwrap();
+    let mut key = new_key();
+    let root = Params::authority("root").self_signed(&key).unwrap();
+    let mut above = Params::authority("root").self_signed(&key).unwrap();
+    let mut pool = Vec::new();
+    for n in 0..tls::MAX_CHAIN {
+        // Every second one keeps the name and changes the key.
+        let next = new_key();
+        let ca = Params::authority(&format!("CA {}", n / 2)).signed_by(&next, &above, &key).unwrap();
+        pool.push(ca.der().to_vec());
+        pool.insert(0, Params::authority(&format!("other {n}")).self_signed(&new_key()).unwrap().der().to_vec());
+        (above, key) = (ca, next);
+    }
+    let leaf = Params::new([HOST]).signed_by(&new_key(), &above, &key).unwrap();
+    let certificates: Vec<_> = pool.iter().map(|der| tls::Certificate::read(der).unwrap()).collect();
+    let anchor = Anchor::certificate(root.der(), true).unwrap();
+    let leaf_read = tls::Certificate::read(leaf.der()).unwrap();
+    let chain = tls::verify_server(&leaf_read, &certificates, &anchor, &[HOST], Time::now()).unwrap();
+    assert_eq!(chain.len(), tls::MAX_CHAIN + 1);
+    let certificates: Vec<_> = pool.iter().map(|der| x509::Certificate::read(der).unwrap()).collect();
+    let anchor = x509::Certificate::read(root.der()).unwrap();
+    let leaf = x509::Certificate::read(leaf.der()).unwrap();
+    assert_eq!(x509::chain(&leaf, &certificates, &[anchor], Time::now()).unwrap().len(), x509::MAX_CHAIN + 2);
+}

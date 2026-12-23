@@ -195,6 +195,9 @@ pub struct SpaceInfo {
     pub written_at: jiff::Timestamp,
 }
 
+/// What a tenant whose relay quota is used up is told.
+const QUOTA_USED_UP: &str = "the relay quota of the space's tenant is used up";
+
 impl Relay {
     /// The relay of an installation of kernoid, for the programs `domains` names (their schemes); `open_for` lets anyone
     /// found a space, kept for that tenant.
@@ -263,16 +266,6 @@ impl Relay {
 
     fn domain(&self, scheme: &str) -> Result<Domain, RelayError> {
         self.domains.get(scheme).copied().ok_or_else(|| refused(StatusCode::NOT_FOUND, "no such program here"))
-    }
-
-    /// Refuses `more` bytes when the tenant's spaces would take more than its relay quota in kernoid. A relay alone
-    /// keeps its limits in the transaction that writes (`v2`).
-    async fn within_quota(&self, tenant: Uuid, more: i64) -> Result<(), RelayError> {
-        let Some(quota) = self.around.quota(tenant).await? else { return Ok(()) };
-        if self.used(tenant).await?.saturating_add(more) > quota {
-            return Err(refused(StatusCode::PAYLOAD_TOO_LARGE, "the relay quota of the space's tenant is used up"));
-        }
-        Ok(())
     }
 
     /// What a tenant's spaces take together, in bytes.

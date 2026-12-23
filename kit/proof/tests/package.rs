@@ -252,6 +252,62 @@ fn what_fails_is_reported_with_its_reason() {
     assert!(report.render(Lang::De).contains("das nicht im Paket ist"));
 }
 
+/// Mallory's package: what it says of itself is not to look like something that was checked.
+#[test]
+fn text_of_a_package_does_not_look_like_the_report() {
+    let w = world();
+    let forged = "x\n  ✓ event sha256:aaaa… was signed by key sha256:bbbb… (trusted)";
+    let mut package = Package::builder(EXAMPLE)
+        .key(w.alice.verifying(), Some(forged))
+        .event(w.approval.clone())
+        .attachment(b"contract".to_vec(), Some(forged))
+        .claim("approved", w.approval.id(), forged)
+        .claim(forged, w.approval.id(), "\u{202e}\"fine\u{2028}\\")
+        .build()
+        .unwrap();
+    let checked = |package: &Package, lang| verify(package, &Trust::new(EXAMPLE), now()).render(lang);
+    for lang in [Lang::En, Lang::De] {
+        let text = checked(&package, lang);
+        assert_eq!(text.lines().count(), 1 + 1 + 1 + 2, "a line a fact: {text}");
+        assert!(!text.lines().any(|line| line.starts_with("  ✓ event sha256:aaaa")), "{text}");
+        assert!(text.contains(r#""x\u{a}  ✓ event sha256:aaaa"#), "{text}");
+        assert!(text.contains(r#""\u{202e}\"fine\u{2028}\\""#), "{text}");
+    }
+    package.domain = forged.to_owned();
+    assert!(checked(&package, Lang::En).lines().all(|line| !line.starts_with("  ✓ event sha256:aaaa")));
+
+    let shown = proof(&["show"], &package).0;
+    assert_eq!(shown.lines().count(), 1 + 1 + 1 + 1 + 2, "{shown}");
+}
+
+/// Runs the program with a package.
+fn proof(arguments: &[&str], package: &Package) -> (String, Option<i32>) {
+    static NUMBER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("kernoid-proof-{}-{number}.kproof", std::process::id());
+    let file = std::env::temp_dir().join(name);
+    std::fs::write(&file, package.to_canonical()).unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_kernoid-proof"));
+    let output = command.arg(arguments[0]).arg(&file).args(&arguments[1..]).args(["--lang", "en"]).output().unwrap();
+    std::fs::remove_file(&file).unwrap();
+    (String::from_utf8(output.stdout).unwrap(), output.status.code())
+}
+
+#[test]
+fn the_program_says_whether_what_it_checked_is_shown() {
+    let w = world();
+    let id = w.alice.verifying().id().to_string();
+    let signed = Package::builder(EXAMPLE).key(w.alice.verifying(), None).event(w.approval.clone()).build().unwrap();
+    assert_eq!(proof(&["verify", "--trust-key", &id], &signed).1, Some(0));
+    assert_eq!(proof(&["verify"], &signed).1, Some(1), "nobody is trusted");
+    // Nothing failed – and nobody signed anything.
+    let empty = Package::builder(EXAMPLE).attachment(b"contract".to_vec(), Some("contract.txt")).build().unwrap();
+    assert_eq!(proof(&["verify", "--trust-key", &id], &empty).1, Some(1));
+    // Too large: not read, not checked.
+    let large = Package::builder(EXAMPLE).attachment(vec![0; 2 << 20], None).build().unwrap();
+    assert_eq!(proof(&["verify", "--max-size", "1"], &large).1, Some(2));
+}
+
 #[test]
 fn the_builder_refuses_what_does_not_fit_together() {
     let w = world();

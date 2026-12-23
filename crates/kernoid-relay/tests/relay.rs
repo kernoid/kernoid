@@ -257,7 +257,7 @@ async fn large_originals_go_to_object_storage_and_leave_with_their_space(pool: P
     assert!(relay.relay.spaces(relay.founder.tenant).await.unwrap()[0].bytes > 200 * 1024);
 
     // The tenant's quota ends what its spaces may take; what is there stays readable.
-    sqlx::query!("UPDATE tenants SET relay_quota = 210000 WHERE id = $1", relay.founder.tenant)
+    sqlx::query!("UPDATE tenants SET relay_quota = 230000 WHERE id = $1", relay.founder.tenant)
         .execute(&pool)
         .await
         .unwrap();

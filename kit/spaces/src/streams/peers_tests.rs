@@ -224,6 +224,23 @@ fn a_removed_device_is_out_and_what_it_wrote_before_stays() {
 }
 
 #[test]
+fn an_invitation_is_used_only_with_the_device_added() {
+    let mut keeper = device("alice-laptop");
+    let space = keeper.found_among_peers(None, None).unwrap();
+    let invitation = keeper.invite_among_peers(&space, &["here:1".into()], false, ALL).unwrap();
+    let mut phone = device("alice-phone");
+    phone.accept_among_peers(&invitation, None, None).unwrap();
+    let (_, secret, request) = phone.joining_among_peers(&space).unwrap().unwrap();
+    // The database takes nothing more for a while.
+    let full = "CREATE TEMP TRIGGER full BEFORE INSERT ON peer_roster BEGIN SELECT RAISE(ABORT, 'full'); END";
+    keeper.store().connection().execute_batch(full).unwrap();
+    assert!(keeper.admit_peer(&space, &secret, &request).is_err());
+    keeper.store().connection().execute_batch("DROP TRIGGER full").unwrap();
+    keeper.admit_peer(&space, &secret, &request).unwrap();
+    assert_eq!(keeper.whole_roster(&space).unwrap().len(), 2);
+}
+
+#[test]
 fn removals_at_the_same_time_are_both_kept() {
     let (space, mut devices) = two();
     let root = devices[0].space_stream(&space).unwrap();

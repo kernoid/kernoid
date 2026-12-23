@@ -202,8 +202,10 @@ with `Report::requires`, taking `Need::Signed`, `Need::InLog`, `Need::ExistedBy`
 - `kernoid-proof verify <file> [--trust-key <id>]… [--trust-tsa <certificate>]… [--domain <d>] [--at <RFC 3339>]
   [--lang de|en] [--max-size <bytes>]` prints the report in plain words. `--domain` defaults to the package's,
   `--at` to the system clock.
-- Exit status: 0 when nothing failed and every event of `events` was signed by a trusted key; 1 otherwise; 2 when it
-  cannot run.
+- Exit status: 0 when nothing failed, `events` is not empty and every event of it was signed by a trusted key; 1
+  otherwise; 2 when it cannot run.
+- Text of the package – claims, labels, names – is printed in quotation marks, with control and other hidden characters
+  written as their numbers: nothing in a package can look like a line of the report.
 - `kernoid-proof show <file>` lists the content.
 
 The program is a binary of the crate and needs nothing else.

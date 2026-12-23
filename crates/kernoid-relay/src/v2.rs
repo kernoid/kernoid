@@ -21,7 +21,7 @@
 //! writes into a stream – a record, an original, its removal – shows the write token of its **latest** generation: a
 //! key someone was to lose writes nothing more. A request's signature covers its body and its tokens.
 
-use std::time::Instant;
+use std::{collections::BTreeMap, time::Instant};
 
 use axum::{
     Json, Router,
@@ -48,7 +48,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    MAX_BODY, MAX_REQUESTS, REQUEST_LIFETIME, Relay, RelayError,
+    MAX_BODY, MAX_REQUESTS, QUOTA_USED_UP, REQUEST_LIFETIME, Relay, RelayError,
     around::{self, Place},
     bad, forbidden, not_found, now, of_tenant, refused, space_id,
     tables::{self, of, of_space, of_stream},
@@ -60,10 +60,18 @@ const PAGE: u32 = 1000;
 /// How many streams one `follow` may name.
 const MAX_FOLLOW: usize = 1000;
 
-/// What a stream and a generation of one are counted as on a relay alone, where whatever is kept counts.
+/// What one answer holds of records, in bytes – the last of them may go beyond it: a relay does not build answers of any
+/// size in its memory, whatever is asked for. The rest is there with the next request (`more`).
+const MOST_READ: usize = 64 * 1024 * 1024;
+/// How many records are read from the database at once at first; more, while they are small.
+const FIRST_READ: u32 = 16;
+/// How large the records read at once are to be, in bytes.
+const READ_AT_ONCE: usize = 1024 * 1024;
+
+/// What a stream and a generation of one are counted as: whatever is kept counts.
 const STREAM_SIZE: i64 = 512;
 const GENERATION_SIZE: i64 = 256;
-/// What a relay alone still takes beyond its limits, of the roster and of keys: that somebody can be removed from a
+/// What a relay still takes beyond its limits, of the roster and of keys: that somebody can be removed from a
 /// space, and its keys changed, when the storage is used up.
 const SPARE: i64 = 16 * 1024 * 1024;
 
@@ -74,6 +82,13 @@ const ROSTERS: usize = 1024;
 
 fn stream_id(text: &str) -> Result<StreamId, RelayError> {
     text.parse().map_err(|_| bad("not the identity of a stream"))
+}
+
+/// What may still be written for a tenant: asked before a transaction, kept in it ([`Relay::room`]).
+struct Allowance {
+    tenant: Uuid,
+    /// The tenant's quota in kernoid.
+    quota: Option<i64>,
 }
 
 fn token_hash(headers: &HeaderMap, header: &str) -> Option<Vec<u8>> {
@@ -241,17 +256,42 @@ impl Relay {
         Ok(self.db.first(latest.read(&["generation"])).await?.map(|row| row.get("generation")).transpose()?)
     }
 
-    /// Refuses `more` bytes in a space where a relay alone has no room for them, in the transaction that adds them;
-    /// `spare` is what is taken beyond the limits. In kernoid the tenant's quota is asked before.
+    /// Checks again, once the space is locked, what was checked before the transaction: that the device is still in the
+    /// space and still has `permission`. Whoever removes it waits for the lock, or was before.
+    async fn still_may(
+        &self,
+        tx: &mut Tx<'_>,
+        domain: Domain,
+        space: &SpaceId,
+        device: &Device,
+        permission: Permission,
+    ) -> Result<Roster, RelayError> {
+        let roster = self.roster(Some(tx), domain, space).await?;
+        let known = roster
+            .device(&device.id)
+            .ok_or_else(|| refused(StatusCode::UNAUTHORIZED, "not signed by a device of this space"))?;
+        if !known.may(permission) {
+            return Err(forbidden("not allowed"));
+        }
+        Ok(roster)
+    }
+
+    /// What may still be written for a tenant.
+    async fn allowance(&self, tenant: Uuid) -> Result<Allowance, RelayError> {
+        Ok(Allowance { tenant, quota: self.around.quota(tenant).await? })
+    }
+
+    /// Refuses `more` bytes in a space without room for them, in the transaction that adds them; `spare` is what is
+    /// taken beyond the limits. What others write at the same moment into other spaces of the tenant is not seen.
     async fn room(
         &self,
         tx: &mut Tx<'_>,
-        tenant: Uuid,
+        allowance: &Allowance,
         space: &SpaceId,
         more: i64,
         spare: i64,
     ) -> Result<(), RelayError> {
-        let Some(limits) = self.around.limits() else { return Ok(()) };
+        let limits = self.around.limits().unwrap_or_default();
         let full = |message: &str| Err(refused(StatusCode::PAYLOAD_TOO_LARGE, message));
         if let Some(most) = limits.space {
             let held = tx.get(tables::space(space.as_str()).read(&["bytes"])).await?.ok_or_else(not_found)?;
@@ -259,29 +299,30 @@ impl Relay {
                 return full("the space holds as much as it may on this relay");
             }
         }
-        if let Some(most) = limits.tenant
-            && tx.sum(of_tenant(tenant), "bytes").await?.saturating_add(more) > most.saturating_add(spare)
-        {
+        if limits.tenant.is_none() && allowance.quota.is_none() {
+            return Ok(());
+        }
+        let used = tx.sum(of_tenant(allowance.tenant), "bytes").await?.saturating_add(more);
+        if limits.tenant.is_some_and(|most| used > most.saturating_add(spare)) {
             return full("the storage this relay has for spaces is used up");
+        }
+        if allowance.quota.is_some_and(|most| used > most.saturating_add(spare)) {
+            return full(QUOTA_USED_UP);
         }
         Ok(())
     }
 
-    /// Counts what is neither a record nor an original on a relay alone, where whatever is kept counts; the space is
-    /// locked.
+    /// Counts what is neither a record nor an original; the space is locked.
     async fn charge(
         &self,
         tx: &mut Tx<'_>,
+        allowance: &Allowance,
         space: &SpaceId,
         stream: Option<&StreamId>,
         size: i64,
         spare: i64,
     ) -> Result<(), RelayError> {
-        if self.around.limits().is_none() {
-            return Ok(());
-        }
-        let held = tx.get(tables::space(space.as_str()).read(&["tenant_id"])).await?.ok_or_else(not_found)?;
-        self.room(tx, held.get("tenant_id")?, space, size, spare).await?;
+        self.room(tx, allowance, space, size, spare).await?;
         match stream {
             Some(stream) => count_bytes(tx, space, stream, size).await,
             None => {
@@ -301,31 +342,47 @@ impl Relay {
     }
 
     /// Records of a stream after `after` that a reader of `generation` gets: those of its generation and before, and
-    /// the `generation` record of the next – it learns there is a newer key, nothing more.
+    /// the `generation` record of the next – it learns there is a newer key, nothing more. No more than `left` bytes of
+    /// them, which it counts down – but for the last, so that whoever asks goes on.
     async fn records_for(
         &self,
         space: &SpaceId,
         stream: &StreamId,
         generation: i32,
-        after: i64,
+        mut after: i64,
         limit: u32,
+        left: &mut usize,
     ) -> Result<(Vec<Value>, bool), RelayError> {
-        let readable = any([
-            op::at_most("generation", i64::from(generation)),
-            all([is("generation", i64::from(generation) + 1), is("kind", "generation")]),
-        ]);
-        let find = of_stream("relay_stream_records", space.as_str(), stream.as_str())
-            .when(op::above("position", after))
-            .when(readable)
-            .limit(limit + 1);
-        let rows = self.db.find(find.read(&["position", "canonical"])).await?;
-        let more = rows.len() > limit as usize;
-        let records = rows
-            .iter()
-            .take(limit as usize)
-            .map(|row| Ok(json!({ "position": row.get::<i64>("position")?, "record": stored(row)? })))
-            .collect::<Result<Vec<_>, RelayError>>()?;
-        Ok((records, more))
+        let mut records = Vec::new();
+        let mut at_once = FIRST_READ;
+        loop {
+            let wanted = (limit - records.len() as u32).min(at_once);
+            let readable = any([
+                op::at_most("generation", i64::from(generation)),
+                all([is("generation", i64::from(generation) + 1), is("kind", "generation")]),
+            ]);
+            let find = of_stream("relay_stream_records", space.as_str(), stream.as_str())
+                .when(op::above("position", after))
+                .when(readable)
+                .limit(wanted + 1);
+            let rows = self.db.find(find.read(&["position", "canonical"])).await?;
+            let more = rows.len() > wanted as usize;
+            let mut read = 0;
+            for row in rows.iter().take(wanted as usize) {
+                if *left == 0 {
+                    return Ok((records, true));
+                }
+                let size = row.get::<Vec<u8>>("canonical")?.len();
+                read += size;
+                *left = left.saturating_sub(size);
+                after = row.get::<i64>("position")?;
+                records.push(json!({ "position": after, "record": stored(row)? }));
+            }
+            if !more || records.len() >= limit as usize {
+                return Ok((records, more));
+            }
+            at_once = if read < READ_AT_ONCE { at_once.saturating_mul(4) } else { FIRST_READ };
+        }
     }
 }
 
@@ -409,26 +466,28 @@ async fn add_roster_record(
     let canonical = to_root(&record).map_err(|e| bad(e.to_string()))?;
     // What needs the pool – the founder's login, the space, the signing device – is asked before the transaction:
     // waiting for a second connection while holding one starves the pool when many write at once.
-    let founder = if seq == 0 {
+    let (founder, tenant) = if seq == 0 {
         // A space held already has its record 0 (and should two found it at once, one insert below wins).
         let held = relay.db.get(tables::space(space.as_str()).read(&["space"])).await?;
         if held.is_some() {
             return Err(refused(StatusCode::CONFLICT, "not the next record"));
         }
         // An account founds a space as its own, also on an open relay (a vault names the space it founded).
-        Some(match (relay.founders.founder(&extensions, &headers).await, relay.open_for) {
+        let founder = match (relay.founders.founder(&extensions, &headers).await, relay.open_for) {
             (Some(founder), _) => (founder.tenant, Some(founder.account)),
             (None, Some(tenant)) => (tenant, None),
             (None, None) => {
                 return Err(refused(StatusCode::UNAUTHORIZED, relay.founders.refusal()));
             }
-        })
+        };
+        (Some(founder), founder.0)
     } else {
-        relay.held(&scheme, &space).await?;
+        let (_, tenant) = relay.held(&scheme, &space).await?;
         // Signed by a device of the roster; what the record may do, the roster's rules decide below.
         relay.device(domain, &space, &headers, &method, &uri, &body, None).await?;
-        None
+        (None, tenant)
     };
+    let allowance = relay.allowance(tenant).await?;
     transaction!(relay.db, Isolation::Locked, |tx| {
         if let Some((tenant, account)) = founder {
             let founded = Object::new()
@@ -469,7 +528,7 @@ async fn add_roster_record(
         if !tx.insert(of("relay_roster"), next.set("canonical", canonical.clone())).await? {
             return Err(refused(StatusCode::CONFLICT, "not the next record"));
         }
-        relay.charge(tx, &space, None, canonical.len() as i64, if seq == 0 { 0 } else { SPARE }).await?;
+        relay.charge(tx, &allowance, &space, None, canonical.len() as i64, if seq == 0 { 0 } else { SPARE }).await?;
         for (stream, generation) in &inboxes {
             if generation.generation == 0 {
                 // Whatever was made under a new person's stream identity before the person was there is not the
@@ -499,12 +558,26 @@ fn new_stream(space: &SpaceId, stream: &StreamId, inbox: bool) -> Object {
 }
 
 /// Locks the row of a space for a writer. Every transaction that writes a space's row and rows of its streams takes
-/// the space's first, before any of the streams' – the roster, records, originals, removing a stream –, so that
-/// writers of one space wait for each other instead of ending as a deadlock. A new stream, which only refers to the
-/// space, need not wait. Nothing else is asked of the database while the transaction is held: a second connection may
+/// the space's first, before any of the streams' – the roster, streams, generations, records, originals, removing a
+/// stream –, so that writers of one space wait for each other instead of ending as a deadlock. What a writer may do is
+/// checked again once it has the lock ([`Relay::still_may`]). Nothing else is asked of the database while the transaction is held: a second connection may
 /// never come, when many write at once.
 async fn lock_space(tx: &mut Tx<'_>, space: &SpaceId) -> Result<(), RelayError> {
     tx.lock(tables::space(space.as_str()).read(&["space"])).await?.ok_or_else(not_found)?;
+    Ok(())
+}
+
+/// The latest generation of a stream, once the space is locked.
+async fn latest_generation(tx: &mut Tx<'_>, space: &SpaceId, stream: &StreamId) -> Result<Option<i32>, RelayError> {
+    let latest = of_stream("relay_stream_tokens", space.as_str(), stream.as_str()).backwards();
+    Ok(tx.first(latest.read(&["generation"])).await?.map(|row| row.get("generation")).transpose()?)
+}
+
+/// Refuses what was to be written with the token of `shown`, if the stream has moved on since that was checked.
+async fn still_latest(tx: &mut Tx<'_>, space: &SpaceId, stream: &StreamId, shown: i32) -> Result<(), RelayError> {
+    if latest_generation(tx, space, stream).await?.ok_or_else(not_found)? != shown {
+        return Err(forbidden("the write token of the latest generation is needed"));
+    }
     Ok(())
 }
 
@@ -562,7 +635,7 @@ async fn add_stream(
     signed: Bytes,
 ) -> Result<StatusCode, RelayError> {
     let (space, stream) = (space_id(&space)?, stream_id(&stream)?);
-    let (domain, _) = relay.held(&scheme, &space).await?;
+    let (domain, tenant) = relay.held(&scheme, &space).await?;
     let (roster, device) = relay.device(domain, &space, &headers, &method, &uri, &signed, None).await?;
     let body: Generation = serde_json::from_slice(&signed).map_err(|e| bad(e.to_string()))?;
     if !device.may(Permission::Write) {
@@ -581,14 +654,17 @@ async fn add_stream(
     if body.generation != 0 || body.read.0.len() != 32 || body.write.0.len() != 32 {
         return Err(bad("a stream starts with generation 0 and two token hashes of 32 bytes"));
     }
+    let allowance = relay.allowance(tenant).await?;
     transaction!(relay.db, Isolation::Locked, |tx| {
-        if relay.around.limits().is_some() {
-            lock_space(tx, &space).await?;
+        lock_space(tx, &space).await?;
+        let roster = relay.still_may(tx, domain, &space, &device, Permission::Write).await?;
+        if of_person(domain, &space, &roster, &stream) {
+            return Err(forbidden("a person's stream is made by the roster"));
         }
         if !tx.insert(of("relay_streams"), new_stream(&space, &stream, false)).await? {
             return Err(refused(StatusCode::CONFLICT, "the stream exists"));
         }
-        relay.charge(tx, &space, Some(&stream), STREAM_SIZE, 0).await?;
+        relay.charge(tx, &allowance, &space, Some(&stream), STREAM_SIZE, 0).await?;
         tx.insert(of("relay_stream_tokens"), body.object(&space, &stream)).await?;
         Ok(())
     })?;
@@ -604,7 +680,7 @@ async fn add_generation(
     signed: Bytes,
 ) -> Result<StatusCode, RelayError> {
     let (space, stream) = (space_id(&space)?, stream_id(&stream)?);
-    let (domain, _) = relay.held(&scheme, &space).await?;
+    let (domain, tenant) = relay.held(&scheme, &space).await?;
     let (roster, device) = relay.device(domain, &space, &headers, &method, &uri, &signed, None).await?;
     let body: Generation = serde_json::from_slice(&signed).map_err(|e| bad(e.to_string()))?;
     if !device.may(Permission::Write) {
@@ -616,7 +692,8 @@ async fn add_generation(
     if body.read.0.len() != 32 || body.write.0.len() != 32 {
         return Err(bad("two token hashes of 32 bytes"));
     }
-    if roster.space_stream() == Some(&stream) {
+    let of_space_stream = roster.space_stream() == Some(&stream);
+    if of_space_stream {
         // The space stream's generations are the roster's: the device that made one there registers it here, with
         // no token – so that a generation whose links opened for nobody can be followed by one that opens.
         let latest = relay.latest_generation(&space, &stream).await?.ok_or_else(not_found)?;
@@ -634,14 +711,19 @@ async fn add_generation(
             return Err(refused(StatusCode::CONFLICT, "not the next generation"));
         }
     }
+    let allowance = relay.allowance(tenant).await?;
     transaction!(relay.db, Isolation::Locked, |tx| {
-        if relay.around.limits().is_some() {
-            lock_space(tx, &space).await?;
+        lock_space(tx, &space).await?;
+        relay.still_may(tx, domain, &space, &device, Permission::Write).await?;
+        let latest = latest_generation(tx, &space, &stream).await?.ok_or_else(not_found)?;
+        if body.generation <= latest {
+            let newer = if of_space_stream { "not a newer generation" } else { "not the next generation" };
+            return Err(refused(StatusCode::CONFLICT, newer));
         }
         if !tx.insert(of("relay_stream_tokens"), body.object(&space, &stream)).await? {
             return Err(refused(StatusCode::CONFLICT, "not the next generation"));
         }
-        relay.charge(tx, &space, Some(&stream), GENERATION_SIZE, SPARE).await
+        relay.charge(tx, &allowance, &space, Some(&stream), GENERATION_SIZE, SPARE).await
     })?;
     Ok(StatusCode::CREATED)
 }
@@ -664,16 +746,18 @@ async fn add_record(
     let known = relay.db.get(tables::stream(&space, &stream).read(&["inbox"])).await?.ok_or_else(not_found)?;
     let inbox: bool = known.get("inbox")?;
     let sealed_into_inbox = inbox && record.kind == RecordKind::Sealed && token_hash(&headers, WRITE_HEADER).is_none();
+    let mut shown = None;
     if !sealed_into_inbox {
         let latest = relay.latest_token(&space, &stream, &headers).await?;
         if record.kind != RecordKind::Sealed && i64::from(record.generation) != i64::from(latest) {
             return Err(forbidden("a record is of the stream's latest generation"));
         }
+        shown = Some(latest);
     }
     let id = record.id.to_string();
     let canonical = to_root(&record).map_err(|e| bad(e.to_string()))?;
     let size = canonical.len() as i64;
-    relay.within_quota(tenant, size).await?;
+    let allowance = relay.allowance(tenant).await?;
     let kind = match record.kind {
         RecordKind::Event => "event",
         RecordKind::Generation => "generation",
@@ -684,7 +768,11 @@ async fn add_record(
         // The space first, as every writer of it: one writer at a time gives the positions, and the stream is still
         // there.
         lock_space(tx, &space).await?;
+        relay.still_may(tx, domain, &space, &device, Permission::Write).await?;
         tx.get(tables::stream(&space, &stream).read(&["stream"])).await?.ok_or_else(not_found)?;
+        if let Some(shown) = shown {
+            still_latest(tx, &space, &stream, shown).await?;
+        }
         let last = of_stream("relay_stream_records", space.as_str(), stream.as_str()).backwards();
         let last = tx.first(last.read(&["position"])).await?;
         let position = last.map_or(Ok(0), |row| row.get::<i64>("position"))? + 1;
@@ -701,7 +789,7 @@ async fn add_record(
             return Ok::<_, RelayError>(None);
         }
         // Keys are taken a little longer than events.
-        relay.room(tx, tenant, &space, size, if record.kind == RecordKind::Event { 0 } else { SPARE }).await?;
+        relay.room(tx, &allowance, &space, size, if record.kind == RecordKind::Event { 0 } else { SPARE }).await?;
         count_bytes(tx, &space, &stream, size).await?;
         Ok(Some(position))
     })?;
@@ -723,7 +811,9 @@ async fn records(
     relay.device(domain, &space, &headers, &method, &uri, &[], None).await?;
     let generation = relay.token(&space, &stream, &headers, READ_HEADER).await?;
     let limit = query.limit.unwrap_or(PAGE).clamp(1, PAGE);
-    let (records, more) = relay.records_for(&space, &stream, generation, query.after.unwrap_or(0), limit).await?;
+    let after = query.after.unwrap_or(0);
+    let mut left = MOST_READ;
+    let (records, more) = relay.records_for(&space, &stream, generation, after, limit, &mut left).await?;
     Ok(Json(json!({ "records": records, "more": more })))
 }
 
@@ -736,7 +826,8 @@ struct Followed {
 }
 
 /// For each stream a device follows: what is new after its position – `{"streams": {stream: {records, more}}}`;
-/// a stream whose token is not (or no longer) valid answers `{"error": …}`.
+/// a stream whose token is not (or no longer) valid answers `{"error": …}`. A stream named twice is answered once. All
+/// records together are no more than [`MOST_READ`]: the streams the answer does not come to have `more`, and none.
 async fn follow(
     State(relay): State<Relay>,
     Path((scheme, space)): Path<(String, String)>,
@@ -752,8 +843,10 @@ async fn follow(
     if followed.len() > MAX_FOLLOW {
         return Err(bad("too many streams at once"));
     }
+    let followed: BTreeMap<StreamId, Followed> = followed.into_iter().map(|item| (item.stream.clone(), item)).collect();
+    let mut left = MOST_READ;
     let mut streams = serde_json::Map::new();
-    for item in followed {
+    for item in followed.into_values() {
         let hash = from_base64url(&item.read).map(|token| Sha256Hash::of(&token).0.to_vec());
         let generation = match hash {
             Some(hash) => relay.generation_of(&space, &item.stream, "read_hash", hash).await?,
@@ -761,7 +854,8 @@ async fn follow(
         };
         let answer = match generation {
             Some(generation) => {
-                let (records, more) = relay.records_for(&space, &item.stream, generation, item.after, PAGE).await?;
+                let (records, more) =
+                    relay.records_for(&space, &item.stream, generation, item.after, PAGE, &mut left).await?;
                 json!({ "records": records, "more": more })
             }
             None => json!({ "error": "not a token of this stream" }),
@@ -781,8 +875,8 @@ async fn add_original(
 ) -> Result<StatusCode, RelayError> {
     let (space, stream) = (space_id(&space)?, stream_id(&stream)?);
     let (domain, tenant) = relay.held(&scheme, &space).await?;
-    relay.device(domain, &space, &headers, &method, &uri, &body, Some(Permission::Write)).await?;
-    relay.latest_token(&space, &stream, &headers).await?;
+    let (_, device) = relay.device(domain, &space, &headers, &method, &uri, &body, Some(Permission::Write)).await?;
+    let shown = relay.latest_token(&space, &stream, &headers).await?;
     let expected: Sha256Hash = hash.parse().map_err(|_| bad("not a hash"))?;
     if Sha256Hash::of(&body) != expected {
         return Err(bad("the bytes are not those of the hash"));
@@ -793,12 +887,20 @@ async fn add_original(
         return Ok(StatusCode::OK);
     }
     let size = body.len() as i64;
-    relay.within_quota(tenant, size).await?;
+    let allowance = relay.allowance(tenant).await?;
+    // Asked before the bytes go to object storage, and again in the transaction.
+    if let Some(quota) = allowance.quota
+        && relay.used(tenant).await?.saturating_add(size) > quota
+    {
+        return Err(refused(StatusCode::PAYLOAD_TOO_LARGE, QUOTA_USED_UP));
+    }
     let key = format!("relay/{}/{}/{}", space.as_str(), stream.as_str(), expected.hex());
     let place = relay.around.place(tenant, key, body).await?;
     let began = Instant::now();
     let added = transaction!(relay.db, Isolation::Locked, |tx| {
         lock_space(tx, &space).await?;
+        relay.still_may(tx, domain, &space, &device, Permission::Write).await?;
+        still_latest(tx, &space, &stream, shown).await?;
         let new = Object::new()
             .set("space", space.as_str())
             .set("stream", stream.as_str())
@@ -810,7 +912,7 @@ async fn add_original(
         };
         let added = tx.insert(of("relay_stream_originals"), new).await?;
         if added {
-            relay.room(tx, tenant, &space, size, 0).await?;
+            relay.room(tx, &allowance, &space, size, 0).await?;
             count_bytes(tx, &space, &stream, size).await?;
         }
         if let Place::Object(key) = &place {
@@ -861,14 +963,16 @@ async fn remove_stream(
 ) -> Result<StatusCode, RelayError> {
     let (space, stream) = (space_id(&space)?, stream_id(&stream)?);
     let (domain, tenant) = relay.held(&scheme, &space).await?;
-    let (roster, _) = relay.device(domain, &space, &headers, &method, &uri, &[], Some(Permission::Purge)).await?;
+    let (roster, device) = relay.device(domain, &space, &headers, &method, &uri, &[], Some(Permission::Purge)).await?;
     if of_person(domain, &space, &roster, &stream) || roster.space_stream() == Some(&stream) {
         return Err(forbidden("the streams of the roster stay as long as the space"));
     }
     relay.refuse_held(tenant, space.as_str()).await?;
-    relay.latest_token(&space, &stream, &headers).await?;
+    let shown = relay.latest_token(&space, &stream, &headers).await?;
     transaction!(relay.db, Isolation::Locked, |tx| {
         let held = tx.lock(tables::space(space.as_str()).read(&["bytes"])).await?.ok_or_else(not_found)?;
+        relay.still_may(tx, domain, &space, &device, Permission::Purge).await?;
+        still_latest(tx, &space, &stream, shown).await?;
         let one = tables::stream(&space, &stream);
         let bytes: i64 = tx.get(one.clone().read(&["bytes"])).await?.ok_or_else(not_found)?.get("bytes")?;
         let originals = of_stream("relay_stream_originals", space.as_str(), stream.as_str());

@@ -25,7 +25,7 @@ use kernoid_relay::kernoid_db::Db;
 use kernoid_relay::{BoxFuture, Founder, Founders, READ_HEADER, Relay, WRITE_HEADER, router};
 use kernoid_store::{BlobStore, TenantKeys, crypto::Key};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{Connection as _, PgConnection, PgPool};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -682,6 +682,260 @@ async fn a_rotation_and_a_sealed_link_do_not_deadlock(pool: PgPool) {
     assert_eq!(records, 1);
 }
 
+/// A space founded with one stream in it, and what writes into it.
+struct Written {
+    app: Router,
+    phone: Arc<HybridKeys>,
+    person_seed: [u8; 32],
+    roster: kernoid_crypt::stream::Roster,
+    stream: StreamId,
+    key: StreamKey,
+}
+
+impl Written {
+    async fn new(app: Router) -> Self {
+        let phone = Arc::new(HybridKeys::generate(D));
+        let founding = found(D, &space(), &phone, "alice-phone".parse().unwrap(), None, None).unwrap();
+        let mut roster = kernoid_crypt::stream::Roster::new(D, space());
+        roster.apply(founding.record.clone()).unwrap();
+        let founder = Call { founder: true, ..Call::default() };
+        let founded = send(&app, "POST", &path("roster"), founder, to_root(&founding.record).unwrap()).await;
+        assert_eq!(founded.0, StatusCode::CREATED);
+        let (stream, key) = (StreamId::generate(), StreamKey::generate());
+        let written = Written { app, phone, person_seed: founding.person_seed, roster, stream, key };
+        let made = written.make(&written.stream).await;
+        assert_eq!(made.0, StatusCode::CREATED);
+        written
+    }
+
+    async fn make(&self, stream: &StreamId) -> (StatusCode, Vec<u8>) {
+        let call = Call { keys: Some(&self.phone), ..Call::default() };
+        send(&self.app, "PUT", &path(&format!("streams/{stream}")), call, tokens(&self.key, stream, 0)).await
+    }
+
+    /// Writes into the stream with the write token of its first generation.
+    async fn write(&self, method: &str, what: &str, body: Vec<u8>) -> (StatusCode, Vec<u8>) {
+        let write = Some(self.key.token_text(D, Token::Write, &self.stream, 0));
+        let call = Call { keys: Some(&self.phone), write, ..Call::default() };
+        send(&self.app, method, &path(&format!("streams/{}{what}", self.stream)), call, body).await
+    }
+
+    fn record(&self, text: &str) -> Vec<u8> {
+        let writer = Writer { domain: D, space: &space(), keys: &self.phone, at: 0, previous: None };
+        let mut clock = Clock::new("alice-phone".parse().unwrap());
+        let event = Event::new(clock.now(1_800_000_000_000), 1, None, &json!({"kind": "note", "text": text})).unwrap();
+        to_root(&StreamRecord::event(&writer, &self.stream, 0, &self.key, &event)).unwrap()
+    }
+}
+
+on_each!(an_answer_holds_no_more_than_its_share);
+async fn an_answer_holds_no_more_than_its_share(app: Router) {
+    let written = Written::new(app).await;
+    let text = "x".repeat(1_400_000);
+    for number in 0..40 {
+        let added = written.write("POST", "/records", written.record(&format!("{number}{text}"))).await;
+        assert_eq!(added.0, StatusCode::CREATED, "{number}");
+    }
+    // Two streams, the first of them named twice: about 75 MiB of records, and a little more.
+    let other = StreamId::generate();
+    assert_eq!(written.make(&other).await.0, StatusCode::CREATED);
+    let mut after = 0;
+    let mut found = Vec::new();
+    let mut answers = 0;
+    loop {
+        let asked = |stream: &StreamId, after: i64| {
+            json!({ "stream": stream, "after": after,
+                "read": written.key.token_text(D, Token::Read, stream, 0) })
+        };
+        let body = json!([asked(&written.stream, 0), asked(&written.stream, after), asked(&other, 0)]);
+        let call = Call { keys: Some(&written.phone), ..Call::default() };
+        let answer = send(&written.app, "POST", &path("follow"), call, serde_json::to_vec(&body).unwrap()).await;
+        assert_eq!(answer.0, StatusCode::OK);
+        assert!(answer.1.len() < 70 * 1024 * 1024, "{}", answer.1.len());
+        let answer = json(&answer.1);
+        assert!(answer["streams"][other.as_str()]["error"].is_null());
+        let part = &answer["streams"][written.stream.as_str()];
+        for item in part["records"].as_array().unwrap() {
+            after = item["position"].as_i64().unwrap();
+            found.push(after);
+        }
+        answers += 1;
+        if part["more"] == false {
+            break;
+        }
+    }
+    assert_eq!(found, (1..=40).collect::<Vec<i64>>());
+    assert_eq!(answers, 2);
+    // The same for one stream.
+    let call = Call {
+        keys: Some(&written.phone),
+        read: Some(written.key.token_text(D, Token::Read, &written.stream, 0)),
+        ..Call::default()
+    };
+    let list = path(&format!("streams/{}/records?after=0", written.stream));
+    let answer = send(&written.app, "GET", &list, call, vec![]).await.1;
+    assert!(answer.len() < 70 * 1024 * 1024, "{}", answer.len());
+    assert_eq!(json(&answer)["more"], true);
+}
+
+/// What a tenant's spaces take counts whatever is kept, and is limited in the transaction that adds it.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_tenant_s_quota_is_for_all_that_is_kept(pool: PgPool) {
+    let (app, relay, founder) = relay(&pool, &pool).await;
+    let written = Written::new(app).await;
+    let used = async || relay.used(founder.tenant).await.unwrap();
+    let before = used().await;
+    assert!(before > 1000, "the roster and a stream: {before}");
+    assert_eq!(written.write("POST", "/generations", tokens(&written.key, &written.stream, 1)).await.0, 201);
+    assert!(used().await > before);
+    sqlx::query!("UPDATE tenants SET relay_quota = 230000 WHERE id = $1", founder.tenant).execute(&pool).await.unwrap();
+    let mut streams = 0;
+    let refused = loop {
+        let made = written.make(&StreamId::generate()).await;
+        if made.0 != StatusCode::CREATED {
+            break made;
+        }
+        streams += 1;
+        assert!(streams < 1000);
+    };
+    assert_eq!(refused.0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(String::from_utf8_lossy(&refused.1).contains("quota"), "{}", String::from_utf8_lossy(&refused.1));
+    assert!(used().await <= 230_000);
+    // The roster still goes on: somebody can be removed.
+    let record = written.roster.next(RosterRecord::blank(&space())).sign(&written.phone);
+    let call = Call { keys: Some(&written.phone), ..Call::default() };
+    let went_on = send(&written.app, "POST", &path("roster"), call, to_root(&record).unwrap()).await;
+    assert_eq!(went_on.0, StatusCode::CREATED, "{}", String::from_utf8_lossy(&went_on.1));
+}
+
+/// A writer waits for the space while another one moves the stream on: it is not taken for what it was when it asked.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_writer_is_checked_once_it_has_the_space(pool: PgPool) {
+    use std::time::{Duration, Instant};
+    let written = Arc::new(Written::new(setup(&pool).await).await);
+    let sealed = written.key.seal_original(D, &written.stream, b"an original");
+    let original = format!("/originals/{}", Sha256Hash::of(&sealed));
+
+    // Someone holds the space, and makes a new generation meanwhile.
+    let space = space();
+    let mut other = pool.begin().await.unwrap();
+    sqlx::query!("SELECT space FROM relay_spaces FOR UPDATE").fetch_all(&mut *other).await.unwrap();
+    // On a connection of its own: the writers take the pool's.
+    let mut watch = PgConnection::connect_with(&pool.connect_options()).await.unwrap();
+    let writers: Vec<_> = [
+        ("POST", "/records".to_owned(), written.record("too late")),
+        ("PUT", original, sealed),
+        ("POST", "/generations".to_owned(), tokens(&written.key, &written.stream, 1)),
+        ("DELETE", String::new(), vec![]),
+    ]
+    .into_iter()
+    .map(|(method, what, body)| {
+        let written = written.clone();
+        tokio::spawn(async move { written.write(method, &what, body).await })
+    })
+    .collect();
+    let started = Instant::now();
+    while sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!" FROM pg_stat_activity
+               WHERE datname = current_database() AND wait_event_type = 'Lock'"#
+    )
+    .fetch_one(&mut watch)
+    .await
+    .unwrap()
+        < 4
+    {
+        assert!(started.elapsed() < Duration::from_secs(20), "the writers never waited");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    sqlx::query!(
+        "INSERT INTO relay_stream_tokens (space, stream, generation, read_hash, write_hash) VALUES ($1, $2, 1, $3, $3)",
+        space.as_str(),
+        written.stream.as_str(),
+        &[0u8; 32][..],
+    )
+    .execute(&mut *other)
+    .await
+    .unwrap();
+    other.commit().await.unwrap();
+    let mut answers = Vec::new();
+    for writer in writers {
+        answers.push(tokio::time::timeout(Duration::from_secs(30), writer).await.unwrap().unwrap().0);
+    }
+    assert_eq!(answers, [403, 403, 409, 403]);
+}
+
+/// Whoever is removed while a request of theirs waits for the space writes nothing any more.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn who_was_removed_meanwhile_writes_nothing(pool: PgPool) {
+    use std::time::{Duration, Instant};
+    let written = Written::new(setup(&pool).await).await;
+    // Alice's tablet, of her person.
+    let tablet = Arc::new(HybridKeys::generate(D));
+    let person = written.roster.persons().next().unwrap().id.clone();
+    let device = Device::new(&tablet, person.clone(), "alice-tablet".parse().unwrap(), None).with(&[Permission::Write]);
+    let seals = person_key(D, &space(), &person, 0, &written.person_seed, None, &[&device]).unwrap();
+    let mut roster = written.roster.clone();
+    let added = roster
+        .next(RosterRecord {
+            add_devices: vec![device.clone()],
+            person_keys: vec![seals],
+            ..RosterRecord::blank(&space())
+        })
+        .sign(&written.phone);
+    roster.apply(added.clone()).unwrap();
+    let post = |record: RosterRecord| {
+        let call = Call { keys: Some(&written.phone), ..Call::default() };
+        let (app, body) = (written.app.clone(), to_root(&record).unwrap());
+        async move { send(&app, "POST", &path("roster"), call, body).await }
+    };
+    assert_eq!(post(added).await.0, StatusCode::CREATED);
+    let phone = roster.device(&written.phone.verifying().id()).unwrap();
+    let new_seed = kernoid_base::random::<32>();
+    let rotated = person_key(D, &space(), &person, 1, &new_seed, Some(&written.person_seed), &[phone]).unwrap();
+    let removed = roster
+        .next(RosterRecord {
+            remove_devices: vec![device.id],
+            person_keys: vec![rotated],
+            ..RosterRecord::blank(&space())
+        })
+        .sign(&written.phone);
+
+    let mut other = pool.begin().await.unwrap();
+    sqlx::query!("SELECT space FROM relay_spaces FOR UPDATE").fetch_all(&mut *other).await.unwrap();
+    let waiting = async |count: i64| {
+        let started = Instant::now();
+        while sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM pg_stat_activity
+               WHERE datname = current_database() AND wait_event_type = 'Lock'"#
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+            < count
+        {
+            assert!(started.elapsed() < Duration::from_secs(20), "{count} never waited");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    // The removal first, then the tablet's new stream: both were allowed when they asked, and wait in this order.
+    let stream = StreamId::generate();
+    let removing = post(removed);
+    let writing = async {
+        waiting(1).await;
+        let (app, tablet, body) = (written.app.clone(), tablet.clone(), tokens(&written.key, &stream, 0));
+        let target = path(&format!("streams/{stream}"));
+        let writing = tokio::spawn(async move {
+            send(&app, "PUT", &target, Call { keys: Some(&tablet), ..Call::default() }, body).await
+        });
+        waiting(2).await;
+        other.commit().await.unwrap();
+        writing.await.unwrap()
+    };
+    let (removed, wrote) = tokio::join!(removing, writing);
+    assert_eq!(removed.0, StatusCode::CREATED, "{}", String::from_utf8_lossy(&removed.1));
+    assert_eq!(wrote.0, StatusCode::UNAUTHORIZED, "{}", String::from_utf8_lossy(&wrote.1));
+}
+
 on_each!(a_purged_stream_is_gone_with_what_it_took);
 async fn a_purged_stream_is_gone_with_what_it_took(app: Router) {
     let phone = HybridKeys::generate(D);
@@ -742,7 +996,9 @@ async fn the_runtime_role_is_enough(pool: PgPool) {
     a_removed_device_gets_nothing_and_sealed_links_need_no_token(app.clone()).await;
     remove().await;
     a_purged_stream_is_gone_with_what_it_took(app.clone()).await;
-    assert_eq!(relay.spaces(founder.tenant).await.unwrap()[0].bytes, 0);
+    let roster = "SELECT sum(octet_length(canonical)) FROM relay_roster";
+    let roster: i64 = sqlx::query_scalar(roster).fetch_one(&pool).await.unwrap();
+    assert_eq!(relay.spaces(founder.tenant).await.unwrap()[0].bytes, roster, "nothing but the roster is left");
     remove().await;
     many_writers(app).await;
     run("INSERT INTO relay_space_removals (space) SELECT space FROM relay_spaces".into()).await.unwrap();

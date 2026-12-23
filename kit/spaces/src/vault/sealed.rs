@@ -4,8 +4,10 @@
 //! program keeps in the system's key store (the apps' secure storage, the terminal app's keyring). Without the key the
 //! file says nothing but its size. The file is `KVS1`, a nonce of 24 bytes and the sealed database; the magic is bound
 //! in as associated data. It is written to a file beside it first and then renamed over, so that a crash leaves the old one.
+//! It is written after each change, and before a request that needs what was just kept ([`Store::written_with`]).
 
 use std::{
+    io::Write as _,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -66,7 +68,9 @@ impl Sealed {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Store::in_memory()?,
             Err(error) => return Err(failed(format!("{}: {error}", path.display()))),
         };
-        let streams = super::open(store, name, transport)?;
+        let mut streams = super::open(store, name, transport)?;
+        let file = path.to_owned();
+        streams.store_mut().written_with(move |bytes| write(&file, &key, bytes));
         let written = changes(&streams);
         let sealed = Sealed { path: path.to_owned(), key, written };
         Ok((streams, sealed))
@@ -79,12 +83,30 @@ impl Sealed {
             return Ok(());
         }
         let bytes = streams.store_mut().to_bytes()?;
-        let partial = self.path.with_extension("sealing");
-        std::fs::write(&partial, seal(&self.key, &bytes)).map_err(|e| failed(format!("{}: {e}", partial.display())))?;
-        std::fs::rename(&partial, &self.path).map_err(|e| failed(format!("{}: {e}", self.path.display())))?;
+        write(&self.path, &self.key, &bytes).map_err(failed)?;
         self.written = now;
         Ok(())
     }
+}
+
+/// Seals a database into the file at `path`: written beside it and to the disk before it takes the file's place, so that
+/// also after a loss of power there is the old one or the new one.
+fn write(path: &Path, key: &[u8; 32], bytes: &[u8]) -> std::result::Result<(), String> {
+    let partial = path.with_extension("sealing");
+    let written = std::fs::File::create(&partial).and_then(|mut file| {
+        file.write_all(&seal(key, bytes))?;
+        file.sync_all()
+    });
+    written.map_err(|e| format!("{}: {e}", partial.display()))?;
+    std::fs::rename(&partial, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // The new name is on the disk once the folder is. Where a folder cannot be opened, the system sees to it.
+    #[cfg(unix)]
+    if let Some(folder) = path.parent() {
+        let folder = if folder.as_os_str().is_empty() { Path::new(".") } else { folder };
+        let synced = std::fs::File::open(folder).and_then(|folder| folder.sync_all());
+        synced.map_err(|e| format!("{}: {e}", folder.display()))?;
+    }
+    Ok(())
 }
 
 /// How many rows the store's connection changed so far: what tells that it needs writing.
@@ -134,6 +156,16 @@ mod tests {
         sealed.save(&mut streams).unwrap();
         let raw = std::fs::read(&path).unwrap();
         assert!(!raw.windows(6).any(|w| w == b"laptop"), "nothing readable in the file");
+        // Before a request that needs it, the engine has the store written itself.
+        let kept = "UPDATE settings SET value = 'kept' WHERE key = 'x'";
+        streams.store().connection().execute("INSERT INTO settings VALUES ('', 'x', '')", []).unwrap();
+        streams.store().connection().execute(kept, []).unwrap();
+        streams.store_mut().write_out().unwrap();
+        let (again, _) = Sealed::open(&path, key, "other", None).unwrap();
+        let x = again.store().connection().query_row("SELECT value FROM settings WHERE key = 'x'", [], |r| r.get(0));
+        assert_eq!(x, Ok("kept".to_owned()));
+        streams.store().connection().execute("DELETE FROM settings WHERE key = 'x'", []).unwrap();
+        sealed.save(&mut streams).unwrap();
         let (again, _) = Sealed::open(&path, key, "other", None).unwrap();
         let back = again.store().connection().query_row("SELECT value FROM settings", [], |r| r.get::<_, String>(0));
         assert_eq!(device.unwrap(), back.unwrap(), "the device keeps its name");

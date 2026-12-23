@@ -28,7 +28,7 @@ use kernoid_crypt::seal::{self, Key};
 #[cfg(feature = "sqlite")]
 pub use rusqlite;
 #[cfg(feature = "sqlite")]
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 /// Why the store failed.
 #[derive(Debug, thiserror::Error)]
@@ -108,6 +108,52 @@ pub struct Store {
     connection: Connection,
     /// What seals the secrets of the spaces, if the program gave a key.
     key: Option<Key>,
+    /// Where a store in memory is written to ([`Store::written_with`]).
+    #[cfg(feature = "serialize")]
+    writer: Option<Writer>,
+}
+
+/// Takes a store's bytes to where they are kept.
+#[cfg(feature = "serialize")]
+type Write = dyn Fn(&[u8]) -> Result<(), String> + Send;
+
+/// Writes a whole database somewhere.
+#[cfg(feature = "serialize")]
+struct Writer(Box<Write>);
+
+#[cfg(feature = "serialize")]
+impl std::fmt::Debug for Writer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Writer")
+    }
+}
+
+/// Opens the database file at `path`, creating it if needed, and keeps it from others: only its owner reads it. SQLite
+/// gives the files beside it (`-wal`, `-shm`) the same permissions.
+#[cfg(feature = "sqlite")]
+fn connect(path: &Path) -> Result<Connection, StoreError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        let named =
+            path.to_str().is_none_or(|text| !text.is_empty() && !text.starts_with(':') && !text.starts_with("file:"));
+        if named {
+            // Made here, so that it is never readable by others. What goes wrong SQLite says below.
+            let _ = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path);
+            // One of before, and what lies beside it.
+            for beside in ["", "-wal", "-shm"] {
+                let mut file = path.as_os_str().to_owned();
+                file.push(beside);
+                if let Ok(held) = std::fs::metadata(&file)
+                    && held.is_file()
+                    && held.permissions().mode() & 0o077 != 0
+                {
+                    let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600));
+                }
+            }
+        }
+    }
+    Ok(Connection::open(path)?)
 }
 
 /// The device's setting that marks a store as sealed: a known text, sealed with its key.
@@ -116,9 +162,9 @@ const SEALED: &str = "kernoid_sealed";
 
 #[cfg(feature = "sqlite")]
 impl Store {
-    /// Opens the database file at `path`, creating it if needed.
+    /// Opens the database file at `path`, creating it if needed – for its owner alone: it holds the keys of the spaces.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let connection = Connection::open(path)?;
+        let connection = connect(path)?;
         connection.execute_batch("PRAGMA journal_mode = WAL;")?;
         Self::prepare(connection, None)
     }
@@ -133,7 +179,7 @@ impl Store {
     /// A store that was open until now is sealed here, once. From then on it opens only so: [`Store::open`] refuses it
     /// ([`StoreError::Sealed`]), and another key is refused before anything is read ([`StoreError::Key`]).
     pub fn open_sealed(path: &Path, key: Key) -> Result<Self, StoreError> {
-        let connection = Connection::open(path)?;
+        let connection = connect(path)?;
         connection.execute_batch("PRAGMA journal_mode = WAL;")?;
         Self::prepare(connection, Some(key))
     }
@@ -143,7 +189,7 @@ impl Store {
     /// not a database") – before anything is read.
     #[cfg(feature = "sqlcipher")]
     pub fn open_encrypted(path: &Path, key: &[u8; 32]) -> Result<Self, StoreError> {
-        let connection = Connection::open(path)?;
+        let connection = connect(path)?;
         let hex: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
         // A raw key in hexadecimal: SQLCipher uses it as it is, without deriving it from a passphrase.
         connection.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))?;
@@ -172,29 +218,41 @@ impl Store {
         Ok(self.connection.serialize(rusqlite::MAIN_DB)?.to_vec())
     }
 
+    /// A store in memory writes itself with `write` – which gets the whole database, as [`Store::to_bytes`] – before the
+    /// engine sends what cannot be done over without what it just kept ([`streams::StreamBackend::persist`]). The program
+    /// goes on writing it after its own changes.
+    #[cfg(feature = "serialize")]
+    pub fn written_with(&mut self, write: impl Fn(&[u8]) -> Result<(), String> + Send + 'static) {
+        self.writer = Some(Writer(Box::new(write)));
+    }
+
+    /// Writes a store in memory where it is kept, if the program said how.
+    pub(crate) fn write_out(&mut self) -> Result<(), StoreError> {
+        #[cfg(feature = "serialize")]
+        if self.writer.is_some() {
+            let bytes = self.to_bytes()?;
+            if let Some(writer) = &self.writer {
+                (writer.0)(&bytes).map_err(StoreError::Backend)?;
+            }
+        }
+        Ok(())
+    }
+
     fn prepare(connection: Connection, key: Option<Key>) -> Result<Self, StoreError> {
         connection.execute_batch("PRAGMA foreign_keys = ON;")?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version > SCHEMA_VERSION {
             return Err(StoreError::Version(version));
         }
-        connection.execute_batch(SCHEMA)?;
-        // Version 2: the tables of streams (KPR 0012), added beside those of 1.
-        connection.execute_batch(streams::SCHEMA)?;
-        // Version 3: the outbox of streams – what waits for the relay.
-        connection.execute_batch(streams::OUTBOX)?;
-        // Version 4: streams that wait to be purged.
-        if connection.prepare("SELECT purging FROM streams").is_err() {
-            connection.execute_batch(streams::PURGING)?;
+        if version < SCHEMA_VERSION {
+            Self::upgrade(&connection)?;
         }
-        // Version 5: spaces among peers.
-        connection.execute_batch(peers::SCHEMA)?;
-        // Version 6: how large the parts of originals are that were fetched from others.
-        if connection.prepare("SELECT size FROM peer_originals").is_err() {
-            connection.execute_batch(peers::SIZES)?;
-        }
-        connection.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
-        let mut store = Store { connection, key };
+        let mut store = Store {
+            connection,
+            key,
+            #[cfg(feature = "serialize")]
+            writer: None,
+        };
         match (Backend::setting(&store, None, SEALED)?, &store.key) {
             (None, None) => {}
             (Some(_), None) => return Err(StoreError::Sealed),
@@ -204,6 +262,30 @@ impl Store {
             (None, Some(_)) => store.seal_all()?,
         }
         Ok(store)
+    }
+
+    /// Brings the schema to this version, all of it or nothing: a store is never left between two versions.
+    fn upgrade(connection: &Connection) -> Result<(), StoreError> {
+        // Writing from the start, so that of two programs opening one store the second waits and finds it done.
+        let step = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+        step.execute_batch(SCHEMA)?;
+        // Version 2: the tables of streams (KPR 0012), added beside those of 1.
+        step.execute_batch(streams::SCHEMA)?;
+        // Version 3: the outbox of streams – what waits for the relay.
+        step.execute_batch(streams::OUTBOX)?;
+        // Version 4: streams that wait to be purged.
+        if step.prepare("SELECT purging FROM streams").is_err() {
+            step.execute_batch(streams::PURGING)?;
+        }
+        // Version 5: spaces among peers.
+        step.execute_batch(peers::SCHEMA)?;
+        // Version 6: how large the parts of originals are that were fetched from others.
+        if step.prepare("SELECT size FROM peer_originals").is_err() {
+            step.execute_batch(peers::SIZES)?;
+        }
+        step.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
+        step.commit()?;
+        Ok(())
     }
 
     fn context(parts: &[&str]) -> Vec<u8> {
@@ -331,6 +413,74 @@ mod tests {
         assert_eq!(store.setting(Some(&space(2)), "name").unwrap(), None);
         assert_eq!(store.setting(None, "name").unwrap(), None);
         assert_eq!(store.setting(None, "device").unwrap().as_deref(), Some("laptop"));
+    }
+
+    #[test]
+    fn a_roster_grows_with_its_marks_or_not_at_all() {
+        use kernoid_crypt::stream::{RosterRecord, StreamId, found};
+        let (domain, space) = (kernoid_crypt::Domain::KERNOID, SpaceId::generate(1));
+        let keys = kernoid_crypt::pq::HybridKeys::generate(domain);
+        let founding = found(domain, &space, &keys, "one".parse().unwrap(), None, None).unwrap();
+        let mut store = Store::in_memory().unwrap();
+        store.add_roster_record(domain, &founding.record).unwrap();
+        let (stream, inbox) = (StreamId::generate(), StreamId::generate());
+        store.add_stream(&space, &stream, false).unwrap();
+        store.add_stream(&space, &inbox, true).unwrap();
+        let next = store.roster(domain, &space).unwrap().next(RosterRecord::blank(&space)).sign(&keys);
+        let due = |store: &Store| -> Vec<_> {
+            store.streams(&space).unwrap().into_iter().filter(|s| s.due).map(|s| s.stream).collect()
+        };
+        // The database breaks off at the marks.
+        let full = "CREATE TEMP TRIGGER full BEFORE UPDATE ON streams BEGIN SELECT RAISE(ABORT, 'full'); END";
+        store.connection().execute_batch(full).unwrap();
+        assert!(store.add_roster_records(domain, &space, std::slice::from_ref(&next), true).is_err());
+        store.connection().execute_batch("DROP TRIGGER full").unwrap();
+        assert_eq!((store.roster(domain, &space).unwrap().records().len(), due(&store).len()), (1, 0));
+        store.add_roster_records(domain, &space, &[next], true).unwrap();
+        assert_eq!(store.roster(domain, &space).unwrap().records().len(), 2);
+        assert_eq!(due(&store), [stream]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_store_is_its_owners_alone() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = Scratch::new("mode");
+        let file = scratch.0.join("spaces.sqlite");
+        let modes = || -> Vec<u32> {
+            let files = std::fs::read_dir(&scratch.0).unwrap();
+            files.map(|file| file.unwrap().metadata().unwrap().permissions().mode() & 0o777).collect()
+        };
+        {
+            let store = Store::open(&file).unwrap();
+            store.set_setting(None, "device", "laptop").unwrap();
+            assert!(modes().len() > 1 && modes().iter().all(|mode| *mode == 0o600), "{:?}", modes());
+        }
+        // One made before.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let store = Store::open(&file).unwrap();
+        assert!(modes().iter().all(|mode| *mode == 0o600), "{:?}", modes());
+        assert_eq!(store.setting(None, "device").unwrap().as_deref(), Some("laptop"));
+    }
+
+    /// An upgrade that fails halfway leaves the store as it was.
+    #[test]
+    fn a_store_is_upgraded_whole_or_not_at_all() {
+        let scratch = Scratch::new("halfway");
+        let file = scratch.0.join("spaces.sqlite");
+        let tables = |connection: &Connection| -> i64 {
+            connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0)).unwrap()
+        };
+        let connection = Connection::open(&file).unwrap();
+        connection.execute_batch(SCHEMA).unwrap();
+        // In the way of a step near the end.
+        connection.execute_batch("CREATE VIEW peer_originals AS SELECT 1 AS x; PRAGMA user_version = 1;").unwrap();
+        let before = tables(&connection);
+        assert!(Store::open(&file).is_err());
+        assert_eq!(tables(&connection), before);
+        connection.execute_batch("DROP VIEW peer_originals;").unwrap();
+        drop(connection);
+        Store::open(&file).unwrap();
     }
 
     #[test]

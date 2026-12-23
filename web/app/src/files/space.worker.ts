@@ -81,7 +81,7 @@ async function keep(): Promise<void> {
 }
 
 /** A request to the relay, synchronous: the cookie of the instance goes with it, marked as the app's own. */
-function send(method: string, url: string, headers: [string, string][], body: Uint8Array | null): { status: number; body: Uint8Array } {
+function send(method: string, url: string, headers: [string, string][], body: Uint8Array | null): { status: number; body: Uint8Array; date: string | null } {
   const request = new XMLHttpRequest();
   request.open(method, url, false);
   request.responseType = "arraybuffer";
@@ -89,7 +89,9 @@ function send(method: string, url: string, headers: [string, string][], body: Ui
   for (const [name, value] of headers) request.setRequestHeader(name, value);
   request.setRequestHeader("kernoid-csrf", "1");
   request.send(body ? body.slice().buffer : null);
-  return { status: request.status, body: new Uint8Array((request.response as ArrayBuffer | null) ?? new ArrayBuffer(0)) };
+  // With the relay's time, a wrong clock is told from having been removed.
+  const date = request.getResponseHeader("date");
+  return { status: request.status, body: new Uint8Array((request.response as ArrayBuffer | null) ?? new ArrayBuffer(0)), date };
 }
 
 type Args = unknown[];
@@ -123,14 +125,19 @@ async function run(method: string, args: Args): Promise<unknown> {
   const target = vaults as unknown as Record<string, (...a: Args) => unknown>;
   const fn = target[method];
   if (typeof fn !== "function") throw new Error(`no such method: ${method}`);
-  let result = fn.apply(vaults, args);
-  if (result && typeof result === "object" && "space" in result && "code" in result) {
-    const founded = result as { space: string; code: Uint8Array; free(): void };
-    result = { space: founded.space, code: founded.code };
-    founded.free();
+  try {
+    const result = fn.apply(vaults, args);
+    if (result && typeof result === "object" && "space" in result && "code" in result) {
+      const founded = result as { space: string; code: Uint8Array; free(): void };
+      const plain = { space: founded.space, code: founded.code };
+      founded.free();
+      return plain;
+    }
+    return result;
+  } finally {
+    // Also what broke off: what it kept until then it goes on with the next time.
+    if (CHANGES.has(method)) await keep();
   }
-  if (CHANGES.has(method)) await keep();
-  return result;
 }
 
 self.onmessage = async (event: MessageEvent<{ id: number; method: string; args: Args }>) => {

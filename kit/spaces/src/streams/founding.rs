@@ -89,14 +89,11 @@ impl<B: StreamBackend> Streams<B> {
         self.store.add_roster_record(self.domain, &founding.record)?;
         let first = founding.record.hash();
         let state = State {
-            relay: None,
             seed: kernoid_codec::hex::encode(keys.seed()),
             person: Some(founding.person.clone()),
             joined: true,
-            invited: vec![],
             founding: Some(first.hex()),
-            person_seed: None,
-            among: None,
+            ..State::default()
         };
         self.save_state(&space, &state)?;
         let stream = &founding.space_stream;

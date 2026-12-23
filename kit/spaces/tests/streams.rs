@@ -15,12 +15,15 @@ use kernoid_crypt::{
         StreamId, StreamKey, StreamRecord, Token, Writer, person_key, request_signature, token_hash,
     },
 };
-use kernoid_spaces::store::{Store, streams::Parent};
+use kernoid_spaces::store::{
+    Store,
+    streams::{Parent, StreamBackend},
+};
 use kernoid_spaces::streams::Streams;
 use kernoid_spaces::transport::{Transport, default_transport};
 use serde_json::json;
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, AtomicI64, Ordering},
 };
 
@@ -855,4 +858,575 @@ fn permissions_of_a_person_change() {
     bob.write(&space, &stream, &json!({"kind": "note", "title": "Again"})).unwrap();
     laptop.sync(&space).unwrap();
     assert_eq!(titles(&laptop, &space, &stream), ["Before", "Again"]);
+}
+
+/// What a [`Wire`] does with a request.
+enum Do {
+    Pass,
+    /// The relay gets it, this device never learns.
+    LoseAnswer,
+    /// The relay cannot be reached.
+    Fail,
+    Answer(u16, &'static str, Option<u64>),
+    /// The relay's answer to `follow`, with at most so many records of a stream; it has `more` then.
+    Shorten(usize),
+}
+
+type Rule = Box<dyn FnMut(&str, &str, &[u8]) -> Do + Send>;
+
+/// A transport that does with every request what a test says.
+struct Wire {
+    inner: Arc<dyn Transport>,
+    rule: Mutex<Option<Rule>>,
+}
+
+impl Wire {
+    fn new() -> Arc<Self> {
+        Arc::new(Wire { inner: default_transport(), rule: Mutex::new(None) })
+    }
+
+    fn does(&self, rule: impl FnMut(&str, &str, &[u8]) -> Do + Send + 'static) {
+        *self.rule.lock().unwrap() = Some(Box::new(rule));
+    }
+
+    fn passes(&self) {
+        *self.rule.lock().unwrap() = None;
+    }
+}
+
+impl Transport for Wire {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<Vec<u8>>,
+    ) -> Result<(u16, Vec<u8>), String> {
+        self.send_dated(method, url, headers, body).map(|(status, body, _)| (status, body))
+    }
+
+    fn send_dated(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<Vec<u8>>,
+    ) -> Result<(u16, Vec<u8>, Option<u64>), String> {
+        let rule = self
+            .rule
+            .lock()
+            .unwrap()
+            .as_mut()
+            .map_or(Do::Pass, |rule| rule(method, url, body.as_deref().unwrap_or_default()));
+        match rule {
+            Do::Pass => self.inner.send_dated(method, url, headers, body),
+            Do::LoseAnswer => {
+                self.inner.send(method, url, headers, body)?;
+                Err("the answer was lost".into())
+            }
+            Do::Fail => Err("offline".into()),
+            Do::Shorten(most) => {
+                let (status, bytes, date) = self.inner.send_dated(method, url, headers, body)?;
+                let mut answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                for stream in answer["streams"].as_object_mut().unwrap().values_mut() {
+                    let Some(records) = stream["records"].as_array_mut().filter(|r| r.len() > most) else { continue };
+                    records.truncate(most);
+                    stream["more"] = json!(true);
+                }
+                Ok((status, serde_json::to_vec(&answer).unwrap(), date))
+            }
+            Do::Answer(status, text, date) => Ok((status, json!({ "error": text }).to_string().into_bytes(), date)),
+        }
+    }
+}
+
+/// Alice's laptop and phone, Bob's tablet, and a folder for everyone with a note in it.
+struct House {
+    laptop: Streams,
+    laptop_wire: Arc<Wire>,
+    phone: Streams,
+    phone_wire: Arc<Wire>,
+    bob: Streams,
+    bob_wire: Arc<Wire>,
+    space: SpaceId,
+    folder: StreamId,
+}
+
+impl House {
+    fn new(url: &str) -> Self {
+        let on = |name: &str| {
+            let wire = Wire::new();
+            (Streams::with_transport(D, name.parse().unwrap(), Store::in_memory().unwrap(), wire.clone()), wire)
+        };
+        let (mut laptop, laptop_wire) = on("alice-laptop");
+        let (mut phone, phone_wire) = on("alice-phone");
+        let (mut bob, bob_wire) = on("bob-tablet");
+        let (space, _) = laptop.found(url, None, Some("Laptop"), Some("Alice")).unwrap();
+        let root = laptop.space_stream(&space).unwrap();
+        let folder = laptop.new_stream(&space, &Parent::Stream(root)).unwrap();
+        laptop.write(&space, &folder, &note("one")).unwrap();
+        for (streams, person) in [(&mut phone, None), (&mut bob, Some("Bob"))] {
+            let invitation = laptop.invite(&space, person.is_some()).unwrap();
+            streams.join(&invitation, None, person).unwrap();
+            laptop.sync(&space).unwrap();
+            streams.sync(&space).unwrap();
+        }
+        House { laptop, laptop_wire, phone, phone_wire, bob, bob_wire, space, folder }
+    }
+
+    fn remove_bob(&mut self) {
+        let bob = self.bob.person(&self.space).unwrap();
+        self.laptop.remove_person(&self.space, &bob).unwrap();
+    }
+
+    fn is_due(&self, streams: &Streams) -> bool {
+        streams.streams(&self.space).unwrap().into_iter().find(|s| s.stream == self.folder).unwrap().due
+    }
+}
+
+fn note(title: &str) -> serde_json::Value {
+    json!({"kind": "note", "title": title})
+}
+
+/// Changes what a device keeps of a space besides its records.
+fn change_state(streams: &Streams, space: &SpaceId, change: impl FnOnce(&mut serde_json::Value)) {
+    let mut state = serde_json::from_str(&streams.store().space_state(space).unwrap().unwrap()).unwrap();
+    change(&mut state);
+    streams.store().set_space_state(space, &state.to_string()).unwrap();
+}
+
+#[test]
+fn a_new_generation_that_breaks_off_goes_on() {
+    let Some(url) = relay() else { return };
+    // Wherever it breaks: before the generation is registered, before its record, before each link, before the write.
+    for lose in [false, true] {
+        for step in 0.. {
+            let mut house = House::new(&url);
+            house.remove_bob();
+            let (space, folder) = (house.space.clone(), house.folder.clone());
+            let mut posts = 0;
+            let done = Arc::new(AtomicBool::new(true));
+            let broke = done.clone();
+            house.laptop_wire.does(move |method, _, _| {
+                if !broke.load(Ordering::SeqCst) {
+                    return Do::Fail;
+                }
+                posts += usize::from(method == "POST");
+                if method == "POST" && posts > step {
+                    broke.store(false, Ordering::SeqCst);
+                    return if lose { Do::LoseAnswer } else { Do::Fail };
+                }
+                Do::Pass
+            });
+            house.laptop.write(&space, &folder, &note("two")).unwrap();
+            let done = done.load(Ordering::SeqCst);
+            assert_eq!(house.laptop.queued(&space).unwrap(), usize::from(!done));
+            house.laptop_wire.passes();
+
+            let report = house.laptop.sync(&space).unwrap();
+            assert_eq!((report.queued, report.rejected.len()), (0, 0), "{lose} {step}: {report:?}");
+            assert!(!house.is_due(&house.laptop), "{lose} {step}");
+            house.laptop.write(&space, &folder, &note("three")).unwrap();
+            house.phone.sync(&space).unwrap();
+            assert_eq!(titles(&house.phone, &space, &folder), ["one", "two", "three"], "{lose} {step}");
+            house.phone.write(&space, &folder, &note("four")).unwrap();
+            house.laptop.sync(&space).unwrap();
+            assert_eq!(titles(&house.laptop, &space, &folder), ["one", "two", "three", "four"], "{lose} {step}");
+            if done {
+                assert!(step > 3, "the write went after a renewal of several steps: {step}");
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn an_explicit_renewal_goes_on_too() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    let of_folder = format!("{folder}/generations");
+    let mut lost = false;
+    house.laptop_wire.does(move |_, target, _| match () {
+        () if lost => Do::Fail,
+        () if target.ends_with(&of_folder) => {
+            lost = true;
+            Do::LoseAnswer
+        }
+        () => Do::Pass,
+    });
+    assert!(house.laptop.renew(&space, &folder).is_err());
+    assert!(house.is_due(&house.laptop));
+    house.laptop_wire.passes();
+    house.laptop.sync(&space).unwrap();
+    assert!(!house.is_due(&house.laptop));
+    house.phone.sync(&space).unwrap();
+    house.phone.write(&space, &folder, &note("two")).unwrap();
+    house.laptop.sync(&space).unwrap();
+    assert_eq!(titles(&house.laptop, &space, &folder), ["one", "two"]);
+    let streams = house.laptop.store().stream_keys(&space, &folder).unwrap();
+    assert_eq!(streams.keys().copied().collect::<Vec<_>>(), [0, 1], "one new generation, not two");
+}
+
+#[test]
+fn someone_who_left_during_a_renewal_gets_nothing_of_the_next() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    // A renewal breaks before its links; then Bob is removed: the key made before is not good enough.
+    let of_folder = format!("{folder}/generations");
+    let mut after = None;
+    house.laptop_wire.does(move |_, target, _| {
+        if let Some(left) = &mut after {
+            if *left == 0 {
+                return Do::Fail;
+            }
+            *left -= 1;
+        } else if target.ends_with(&of_folder) {
+            after = Some(1);
+        }
+        Do::Pass
+    });
+    assert!(house.laptop.renew(&space, &folder).is_err());
+    house.laptop_wire.passes();
+    house.remove_bob();
+    house.laptop.write(&space, &folder, &note("two")).unwrap();
+    let generations = house.laptop.store().stream_keys(&space, &folder).unwrap();
+    assert_eq!(generations.keys().copied().collect::<Vec<_>>(), [0, 1, 2]);
+    assert!(!house.is_due(&house.laptop));
+    house.phone.sync(&space).unwrap();
+    assert_eq!(titles(&house.phone, &space, &folder), ["one", "two"]);
+}
+
+#[test]
+fn what_is_written_while_another_device_renews_is_sent_later() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    house.remove_bob();
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    // The laptop is off right after it registered a new generation of the folder.
+    let of_folder = format!("{folder}/generations");
+    let mut off = false;
+    house.laptop_wire.does(move |_, target, _| {
+        if off {
+            return Do::Fail;
+        }
+        off = target.ends_with(&of_folder);
+        Do::Pass
+    });
+    house.laptop.write(&space, &folder, &note("laptop")).unwrap();
+
+    house.phone.write(&space, &folder, &note("phone")).unwrap();
+    house.phone.write(&space, &folder, &note("phone again")).unwrap();
+    // Another stream is not held up.
+    let root = house.phone.space_stream(&space).unwrap();
+    house.phone.write(&space, &root, &note("elsewhere")).unwrap();
+    let report = house.phone.sync(&space).unwrap();
+    assert_eq!((report.queued, report.rejected.len()), (2, 0), "{report:?}");
+    let delayed = house.phone.delayed(&space).unwrap();
+    assert_eq!(delayed.len(), 1, "{delayed:?}");
+    assert_eq!((&delayed[0].stream, delayed[0].kind.as_str()), (&folder, "event"));
+    assert!(delayed[0].reason.contains("latest generation"), "{delayed:?}");
+
+    house.laptop_wire.passes();
+    house.laptop.sync(&space).unwrap();
+    assert_eq!(titles(&house.laptop, &space, &root), ["elsewhere"]);
+    let report = house.phone.sync(&space).unwrap();
+    assert_eq!((report.sent, report.queued, report.rejected.len()), (2, 0, 0), "{report:?}");
+    assert!(house.phone.delayed(&space).unwrap().is_empty());
+    house.laptop.sync(&space).unwrap();
+    let mut all = titles(&house.laptop, &space, &folder);
+    all.sort();
+    assert_eq!(all, ["laptop", "one", "phone", "phone again"]);
+}
+
+#[test]
+fn what_waits_for_another_device_does_not_wait_for_ever() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    house.phone_wire.does(|method, target, _| match method {
+        "POST" if target.ends_with("/records") => {
+            Do::Answer(403, "the write token of the latest generation is needed", None)
+        }
+        _ => Do::Pass,
+    });
+    house.phone.write(&space, &folder, &note("two")).unwrap();
+    for _ in 0..8 {
+        assert_eq!(house.phone.sync(&space).unwrap().queued, 1);
+    }
+    // More than a week later.
+    change_state(&house.phone, &space, |state| {
+        for held in state["held"].as_object_mut().unwrap().values_mut() {
+            held["since"] = json!(held["since"].as_u64().unwrap() - 8 * 86_400);
+        }
+    });
+    let report = house.phone.sync(&space).unwrap();
+    assert_eq!((report.queued, report.rejected.len()), (0, 1), "{report:?}");
+    assert!(house.phone.delayed(&space).unwrap().is_empty());
+}
+
+#[test]
+fn a_refusal_that_may_pass_is_not_final() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    for (n, (status, text, stays)) in [
+        (503, "busy", true),
+        (408, "too slow", true),
+        (429, "slow down", true),
+        (413, "the space holds as much as it may on this relay", true),
+        (413, "the storage this relay has for spaces is used up", true),
+        (413, "the relay quota of the space's tenant is used up", true),
+        (413, "request entity too large", true),
+        (409, "the space changed: ask again", true),
+        (413, "Failed to buffer the request body: length limit exceeded", false),
+        (403, "not allowed", false),
+        (400, "not a record", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        house.phone_wire.does(move |method, target, _| match method {
+            "POST" if target.ends_with("/records") => Do::Answer(status, text, None),
+            _ => Do::Pass,
+        });
+        let title = format!("note {n}");
+        assert_eq!(house.phone.write(&space, &folder, &note(&title)).is_ok(), stays, "{status} {text}");
+        assert_eq!(house.phone.queued(&space).unwrap(), usize::from(stays), "{status} {text}");
+        house.phone_wire.passes();
+        let report = house.phone.sync(&space).unwrap();
+        assert_eq!((report.sent, report.queued), (usize::from(stays), 0), "{status} {text}: {report:?}");
+        house.laptop.sync(&space).unwrap();
+        assert_eq!(titles(&house.laptop, &space, &folder).contains(&title), stays, "{status} {text}");
+    }
+}
+
+#[test]
+fn a_device_that_may_no_longer_write_is_told_so() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    let bob = house.bob.person(&space).unwrap();
+    house.bob_wire.does(|_, _, _| Do::Fail);
+    house.bob.write(&space, &folder, &note("too late")).unwrap();
+    house.laptop.set_permissions(&space, &bob, &[]).unwrap();
+    house.bob_wire.passes();
+    let report = house.bob.sync(&space).unwrap();
+    assert_eq!((report.queued, report.rejected.len()), (0, 1), "{report:?}");
+}
+
+#[test]
+fn streams_are_due_when_someone_left_whatever_breaks_off_then() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let space = house.space.clone();
+    // Bob's phone is removed by Alice: his tablet learns it, and makes a new key for him first – which breaks off.
+    let mut second = device("bob-phone");
+    let invitation = house.bob.invite(&space, false).unwrap();
+    second.join(&invitation, None, None).unwrap();
+    house.bob.sync(&space).unwrap();
+    second.sync(&space).unwrap();
+    house.laptop.sync(&space).unwrap();
+    house.laptop.remove_device(&space, &second.device_id(&space).unwrap()).unwrap();
+    assert!(house.is_due(&house.laptop));
+    house.bob_wire.does(|method, target, _| match method {
+        "POST" if target.ends_with("/roster") => Do::Fail,
+        _ => Do::Pass,
+    });
+    let _ = house.bob.sync(&space);
+    assert!(house.is_due(&house.bob));
+    house.bob_wire.passes();
+    house.bob.sync(&space).unwrap();
+    assert!(house.is_due(&house.bob), "until it is written to");
+    house.bob.write(&space, &house.folder, &note("two")).unwrap();
+    assert!(!house.is_due(&house.bob));
+}
+
+#[test]
+fn more_streams_than_a_relay_follows_at_once() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    // Most of them the relay does not know: it says so for each, and answers for the others.
+    for _ in 0..2100 {
+        let stream = StreamId::generate();
+        house.phone.store().add_stream(&space, &stream, false).unwrap();
+        house.phone.store().put_stream_key(&space, &stream, 0, &StreamKey::generate()).unwrap();
+    }
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    house.phone_wire.does(move |_, target, body| {
+        if target.ends_with("/follow") {
+            seen.lock().unwrap().push(serde_json::from_slice::<Vec<serde_json::Value>>(body).unwrap().len());
+        }
+        Do::Pass
+    });
+    house.laptop.write(&space, &folder, &note("two")).unwrap();
+    house.phone.sync(&space).unwrap();
+    let asked = asked.lock().unwrap();
+    assert!(asked.iter().all(|asked| *asked <= 1000) && asked.iter().sum::<usize>() > 2100, "{asked:?}");
+    assert_eq!(titles(&house.phone, &space, &folder), ["one", "two"]);
+}
+
+#[test]
+fn a_long_log_is_read_to_its_end() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    for number in 0..7 {
+        house.laptop.write(&space, &folder, &note(&number.to_string())).unwrap();
+    }
+    // A relay with little to say at once.
+    house.phone_wire.does(|_, url, _| if url.ends_with("/follow") { Do::Shorten(2) } else { Do::Pass });
+    let report = house.phone.sync(&space).unwrap();
+    assert_eq!(report.missing, 0, "{report:?}");
+    assert_eq!(titles(&house.phone, &space, &folder).len(), 8);
+}
+
+#[test]
+fn a_wrong_clock_is_not_a_removal() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let space = house.space.clone();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    for (date, removed) in [(now + 3600, false), (now - 3600, false), (now + 20, true)] {
+        house.phone_wire.does(move |_, _, _| Do::Answer(401, "not signed by a device of this space", Some(date)));
+        let error = house.phone.sync(&space).unwrap_err();
+        assert_eq!(kernoid_spaces::streams::is_removed(&error), removed, "{error}");
+        assert_eq!(error.to_string().contains("clock"), !removed, "{error}");
+    }
+    house.phone_wire.passes();
+    house.phone.sync(&space).unwrap();
+    // The relay as it is answers with its time.
+    house.remove_bob();
+    assert!(kernoid_spaces::streams::is_removed(&house.bob.sync(&space).unwrap_err()));
+}
+
+#[test]
+fn an_invitation_is_good_for_a_day() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let space = house.space.clone();
+    let mut carol = device("carol-phone");
+    let invitation = house.laptop.invite(&space, true).unwrap();
+    change_state(&house.laptop, &space, |state| {
+        for invited in state["invited"].as_array_mut().unwrap() {
+            invited["made"] = json!(invited["made"].as_u64().unwrap() - 2 * 86_400);
+        }
+    });
+    carol.join(&invitation, None, Some("Carol")).unwrap();
+    assert!(house.laptop.sync(&space).unwrap().added.is_empty());
+    assert!(carol.sync(&space).unwrap().waiting);
+}
+
+#[test]
+fn asking_to_join_goes_on_after_a_break() {
+    let Some(url) = relay() else { return };
+    for lose in [false, true] {
+        let mut house = House::new(&url);
+        let space = house.space.clone();
+        let invitation = house.laptop.invite(&space, true).unwrap();
+        let wire = Wire::new();
+        let mut carol =
+            Streams::with_transport(D, "carol-phone".parse().unwrap(), Store::in_memory().unwrap(), wire.clone());
+        wire.does(move |method, _, _| match method {
+            "POST" if lose => Do::LoseAnswer,
+            _ => Do::Fail,
+        });
+        assert!(carol.join(&invitation, None, Some("Carol")).is_err());
+        wire.passes();
+        if lose {
+            // The first request was taken: the same device again, not another one.
+            assert_eq!(house.laptop.sync(&space).unwrap().added.len(), 1);
+            carol.sync(&space).unwrap();
+        } else {
+            assert_eq!(carol.join(&invitation, None, Some("Carol")).unwrap(), space);
+            assert_eq!(house.laptop.sync(&space).unwrap().added.len(), 1);
+        }
+        assert!(!carol.sync(&space).unwrap().waiting, "{lose}");
+        assert_eq!(titles(&carol, &space, &house.folder), ["one"]);
+        assert!(carol.join(&invitation, None, Some("Carol")).is_err(), "here already");
+    }
+}
+
+#[test]
+fn a_recovery_that_breaks_off_goes_on_with_the_same_device() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let space = house.space.clone();
+    let (person, code) = house.laptop.add_person(&space, Some("Carol"), &[Permission::Write]).unwrap();
+    let wire = Wire::new();
+    let mut carol =
+        Streams::with_transport(D, "carol-phone".parse().unwrap(), Store::in_memory().unwrap(), wire.clone());
+    wire.does(|method, target, _| match method {
+        "POST" if target.ends_with("/roster") => Do::LoseAnswer,
+        _ => Do::Pass,
+    });
+    assert!(carol.recover(&url, &space, &code, None).is_err());
+    wire.passes();
+    carol.recover(&url, &space, &code, None).unwrap();
+    assert_eq!(titles(&carol, &space, &house.folder), ["one"]);
+    house.laptop.sync(&space).unwrap();
+    let roster = house.laptop.roster(&space).unwrap();
+    assert_eq!(roster.devices_of(&person).count(), 2, "the code's and hers");
+}
+
+#[test]
+fn a_device_that_comes_in_again_sends_what_waited() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    let (person, code) = house.laptop.add_person(&space, Some("Carol"), &[Permission::Write]).unwrap();
+    let wire = Wire::new();
+    let mut carol =
+        Streams::with_transport(D, "carol-phone".parse().unwrap(), Store::in_memory().unwrap(), wire.clone());
+    carol.recover(&url, &space, &code, None).unwrap();
+    wire.does(|_, _, _| Do::Fail);
+    carol.write(&space, &folder, &note("on the train")).unwrap();
+    // Meanwhile Carol is taken out and in again.
+    house.laptop.remove_person(&space, &person).unwrap();
+    let (_, code) = house.laptop.add_person(&space, Some("Carol"), &[Permission::Write]).unwrap();
+    house.laptop.write(&space, &folder, &note("two")).unwrap();
+    wire.passes();
+    assert!(kernoid_spaces::streams::is_removed(&carol.sync(&space).unwrap_err()));
+    #[cfg(feature = "vault")]
+    assert!(!kernoid_spaces::vault::sync(&mut carol, &space).unwrap());
+    assert_eq!(carol.queued(&space).unwrap(), 1, "kept");
+    let report = carol.recover(&url, &space, &code, None).unwrap();
+    assert_eq!((report.queued, report.rejected.len()), (0, 0), "{report:?}");
+    house.laptop.sync(&space).unwrap();
+    assert_eq!(titles(&house.laptop, &space, &folder), ["one", "on the train", "two"]);
+    assert_eq!(titles(&carol, &space, &folder), ["one", "on the train", "two"]);
+}
+
+#[test]
+fn a_code_is_kept_until_someone_came_in_with_it() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let space = house.space.clone();
+    // The relay adds Carol, and the answer never arrives: her code is not lost with it.
+    house.laptop_wire.does(|method, target, _| match method {
+        "POST" if target.ends_with("/roster") => Do::LoseAnswer,
+        _ => Do::Pass,
+    });
+    assert!(house.laptop.add_person(&space, Some("Carol"), &[]).is_err());
+    house.laptop_wire.passes();
+    house.laptop.sync(&space).unwrap();
+    let codes = house.laptop.recovery_codes(&space).unwrap();
+    assert_eq!(codes.len(), 1);
+    let mut carol = device("carol-phone");
+    carol.recover(&url, &space, &codes[0].1, None).unwrap();
+    assert_eq!(carol.person(&space).unwrap(), codes[0].0);
+    house.laptop.sync(&space).unwrap();
+    assert!(house.laptop.recovery_codes(&space).unwrap().is_empty());
+    let state = house.laptop.store().space_state(&space).unwrap().unwrap();
+    assert!(!state.contains("codes"), "not kept any longer than needed");
+    // One the relay refused was never of use.
+    house.laptop_wire.does(|method, _, _| match method {
+        "POST" => Do::Answer(403, "not allowed", None),
+        _ => Do::Pass,
+    });
+    assert!(house.laptop.add_person(&space, Some("Dora"), &[]).is_err());
+    assert!(!house.laptop.store().space_state(&space).unwrap().unwrap().contains("codes"));
 }

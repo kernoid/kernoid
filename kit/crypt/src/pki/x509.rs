@@ -557,9 +557,24 @@ pub enum ChainError {
 /// The longest chain looked for, anchor not counted.
 pub const MAX_CHAIN: usize = 8;
 
+/// How many certificates of a pool are looked at: the pool comes from whoever the chain is to vouch for.
+pub const MAX_POOL: usize = 64;
+
+/// How many signatures a search for a chain checks at most: among certificates that all issued each other, the ways
+/// are without number.
+pub const MAX_CHECKS: usize = 100;
+
+/// Takes one check of a signature from what is left; whether there was one.
+pub(super) fn one_more(checks: &mut usize) -> bool {
+    let left = *checks > 0;
+    *checks = checks.saturating_sub(1);
+    left
+}
+
 /// The chain from `leaf` to one of `anchors`, through certificates of `pool`, each valid at `at`: `leaf` first, the
 /// anchor last. An anchor is a certificate the verifier trusts – its key and name; it must be a CA valid at `at` too.
-/// Of several ways, the first that holds; when none does, the reason of the one that came furthest.
+/// Of several ways, the first that holds; when none does, the reason of the one that came furthest. The work is bounded
+/// whatever the pool holds: [`MAX_POOL`] certificates of it are looked at, [`MAX_CHECKS`] signatures checked.
 pub fn chain(
     leaf: &Certificate,
     pool: &[Certificate],
@@ -569,9 +584,10 @@ pub fn chain(
     if !leaf.valid_at(at) {
         return Err(ChainError::NotValid(leaf.subject().to_string(), at));
     }
-    let mut best = ChainError::NoPath;
+    let pool = &pool[..pool.len().min(MAX_POOL)];
+    let mut search = Search { checks: MAX_CHECKS, best: ChainError::NoPath };
     let mut path = vec![leaf.clone()];
-    if extend(&mut path, pool, anchors, at, &mut best) { Ok(path) } else { Err(best) }
+    if extend(&mut path, pool, anchors, at, &mut search) { Ok(path) } else { Err(search.best) }
 }
 
 fn check_ca(ca: &Certificate, below: usize, at: Time) -> Result<(), ChainError> {
@@ -590,12 +606,25 @@ fn check_ca(ca: &Certificate, below: usize, at: Time) -> Result<(), ChainError> 
     Ok(())
 }
 
+/// What a search for a chain has left to spend, and why it failed so far.
+struct Search {
+    /// How many signatures may still be checked.
+    checks: usize,
+    best: ChainError,
+}
+
+impl Search {
+    fn issued(&mut self, certificate: &Certificate, issuer: &Certificate) -> bool {
+        certificate.issuer() == issuer.subject() && one_more(&mut self.checks) && certificate.issued_by(issuer)
+    }
+}
+
 fn extend(
     path: &mut Vec<Certificate>,
     pool: &[Certificate],
     anchors: &[Certificate],
     at: Time,
-    best: &mut ChainError,
+    search: &mut Search,
 ) -> bool {
     let last = path.last().expect("the leaf at least").clone();
     let below = path.len() - 1;
@@ -603,13 +632,13 @@ fn extend(
         if last == *anchor && path.len() > 1 {
             return true;
         }
-        if last.issued_by(anchor) {
+        if search.issued(&last, anchor) {
             match check_ca(anchor, below, at) {
                 Ok(()) => {
                     path.push(anchor.clone());
                     return true;
                 }
-                Err(e) => *best = e,
+                Err(e) => search.best = e,
             }
         }
     }
@@ -617,15 +646,19 @@ fn extend(
         return false;
     }
     for candidate in pool {
-        if path.contains(candidate) || !last.issued_by(candidate) {
+        // A CA is on a way once, whichever of its certificates: a way through two of them has a shorter one.
+        let same_ca = |ca: &Certificate| {
+            ca.subject() == candidate.subject() && ca.public_key_info().as_der() == candidate.public_key_info().as_der()
+        };
+        if path.contains(candidate) || path[1..].iter().any(same_ca) || !search.issued(&last, candidate) {
             continue;
         }
         if let Err(e) = check_ca(candidate, below, at) {
-            *best = e;
+            search.best = e;
             continue;
         }
         path.push(candidate.clone());
-        if extend(path, pool, anchors, at, best) {
+        if extend(path, pool, anchors, at, search) {
             return true;
         }
         path.pop();
