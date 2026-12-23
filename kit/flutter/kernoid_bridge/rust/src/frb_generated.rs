@@ -1203,6 +1203,7 @@ fn wire__crate__api__kernoid__Kernoid_create_task_list_impl(
                     &mut deserializer,
                 );
             let api_name = <String>::sse_decode(&mut deserializer);
+            let api_encrypted = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::kernoid::KernoidError>(
@@ -1219,7 +1220,8 @@ fn wire__crate__api__kernoid__Kernoid_create_task_list_impl(
                         }
                         let api_that_guard = api_that_guard.unwrap();
                         let output_ok =
-                            crate::api::kernoid::Kernoid::create_task_list(&*api_that_guard, api_name).await?;
+                            crate::api::kernoid::Kernoid::create_task_list(&*api_that_guard, api_name, api_encrypted)
+                                .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -6928,6 +6930,8 @@ impl SseDecode for crate::api::kernoid::Calendar {
         let mut var_writable = <bool>::sse_decode(deserializer);
         let mut var_color = <Option<String>>::sse_decode(deserializer);
         let mut var_sharedBy = <Option<String>>::sse_decode(deserializer);
+        let mut var_encrypted = <bool>::sse_decode(deserializer);
+        let mut var_shut = <Option<crate::api::kernoid::Shut>>::sse_decode(deserializer);
         return crate::api::kernoid::Calendar {
             id: var_id,
             account_id: var_accountId,
@@ -6935,6 +6939,8 @@ impl SseDecode for crate::api::kernoid::Calendar {
             writable: var_writable,
             color: var_color,
             shared_by: var_sharedBy,
+            encrypted: var_encrypted,
+            shut: var_shut,
         };
     }
 }
@@ -7037,6 +7043,7 @@ impl SseDecode for crate::api::kernoid::E2eStatus {
         let mut var_mailOnArrival = <bool>::sse_decode(deserializer);
         let mut var_tenantRecovers = <bool>::sse_decode(deserializer);
         let mut var_vaultsAllowed = <bool>::sse_decode(deserializer);
+        let mut var_collectionsAllowed = <bool>::sse_decode(deserializer);
         return crate::api::kernoid::E2eStatus {
             available: var_available,
             has_key: var_hasKey,
@@ -7046,6 +7053,7 @@ impl SseDecode for crate::api::kernoid::E2eStatus {
             mail_on_arrival: var_mailOnArrival,
             tenant_recovers: var_tenantRecovers,
             vaults_allowed: var_vaultsAllowed,
+            collections_allowed: var_collectionsAllowed,
         };
     }
 }
@@ -7955,6 +7963,17 @@ impl SseDecode for Option<crate::api::notifications::NoticeChoice> {
     }
 }
 
+impl SseDecode for Option<crate::api::kernoid::Shut> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::kernoid::Shut>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::tasks::Task> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8098,6 +8117,18 @@ impl SseDecode for crate::api::kernoid::SendPlan {
     }
 }
 
+impl SseDecode for crate::api::kernoid::Shut {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::kernoid::Shut::Locked,
+            1 => crate::api::kernoid::Shut::NotGiven,
+            _ => unreachable!("Invalid variant for Shut: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::kernoid::SyncReport {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8209,6 +8240,7 @@ impl SseDecode for crate::api::tasks::TaskList {
         let mut var_deletable = <bool>::sse_decode(deserializer);
         let mut var_sharedBy = <Option<String>>::sse_decode(deserializer);
         let mut var_encrypted = <bool>::sse_decode(deserializer);
+        let mut var_shut = <Option<crate::api::kernoid::Shut>>::sse_decode(deserializer);
         let mut var_subscribed = <bool>::sse_decode(deserializer);
         return crate::api::tasks::TaskList {
             id: var_id,
@@ -8220,6 +8252,7 @@ impl SseDecode for crate::api::tasks::TaskList {
             deletable: var_deletable,
             shared_by: var_sharedBy,
             encrypted: var_encrypted,
+            shut: var_shut,
             subscribed: var_subscribed,
         };
     }
@@ -8612,6 +8645,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::kernoid::Calendar {
             self.writable.into_into_dart().into_dart(),
             self.color.into_into_dart().into_dart(),
             self.shared_by.into_into_dart().into_dart(),
+            self.encrypted.into_into_dart().into_dart(),
+            self.shut.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -8725,6 +8760,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::kernoid::E2eStatus {
             self.mail_on_arrival.into_into_dart().into_dart(),
             self.tenant_recovers.into_into_dart().into_dart(),
             self.vaults_allowed.into_into_dart().into_dart(),
+            self.collections_allowed.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -9295,6 +9331,22 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::kernoid::SendPlan> for crate:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::kernoid::Shut {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Locked => 0.into_dart(),
+            Self::NotGiven => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::kernoid::Shut {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::kernoid::Shut> for crate::api::kernoid::Shut {
+    fn into_into_dart(self) -> crate::api::kernoid::Shut {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::kernoid::SyncReport {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -9394,6 +9446,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::tasks::TaskList {
             self.deletable.into_into_dart().into_dart(),
             self.shared_by.into_into_dart().into_dart(),
             self.encrypted.into_into_dart().into_dart(),
+            self.shut.into_into_dart().into_dart(),
             self.subscribed.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -9646,6 +9699,8 @@ impl SseEncode for crate::api::kernoid::Calendar {
         <bool>::sse_encode(self.writable, serializer);
         <Option<String>>::sse_encode(self.color, serializer);
         <Option<String>>::sse_encode(self.shared_by, serializer);
+        <bool>::sse_encode(self.encrypted, serializer);
+        <Option<crate::api::kernoid::Shut>>::sse_encode(self.shut, serializer);
     }
 }
 
@@ -9715,6 +9770,7 @@ impl SseEncode for crate::api::kernoid::E2eStatus {
         <bool>::sse_encode(self.mail_on_arrival, serializer);
         <bool>::sse_encode(self.tenant_recovers, serializer);
         <bool>::sse_encode(self.vaults_allowed, serializer);
+        <bool>::sse_encode(self.collections_allowed, serializer);
     }
 }
 
@@ -10382,6 +10438,16 @@ impl SseEncode for Option<crate::api::notifications::NoticeChoice> {
     }
 }
 
+impl SseEncode for Option<crate::api::kernoid::Shut> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::kernoid::Shut>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::tasks::Task> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -10499,6 +10565,22 @@ impl SseEncode for crate::api::kernoid::SendPlan {
     }
 }
 
+impl SseEncode for crate::api::kernoid::Shut {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::kernoid::Shut::Locked => 0,
+                crate::api::kernoid::Shut::NotGiven => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for crate::api::kernoid::SyncReport {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -10570,6 +10652,7 @@ impl SseEncode for crate::api::tasks::TaskList {
         <bool>::sse_encode(self.deletable, serializer);
         <Option<String>>::sse_encode(self.shared_by, serializer);
         <bool>::sse_encode(self.encrypted, serializer);
+        <Option<crate::api::kernoid::Shut>>::sse_encode(self.shut, serializer);
         <bool>::sse_encode(self.subscribed, serializer);
     }
 }

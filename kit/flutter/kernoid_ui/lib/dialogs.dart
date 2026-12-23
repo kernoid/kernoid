@@ -109,29 +109,32 @@ class KDialog extends StatelessWidget {
   }
 }
 
-/// Asks for a line of text – a name – and returns it, or `null` when cancelled or left empty.
+/// Asks for a line of text – a name – and returns it, or `null` when cancelled or left empty. A `note` is said below
+/// the field.
 Future<String?> askText(
   BuildContext context, {
   required String title,
   required String confirm,
   String initial = '',
   String? label,
+  String? note,
 }) async {
   final result = await showKDialog<String>(
     context,
-    builder: (_) => _AskText(title: title, confirm: confirm, initial: initial, label: label),
+    builder: (_) => _AskText(title: title, confirm: confirm, initial: initial, label: label, note: note),
   );
   return result == null || result.isEmpty ? null : result;
 }
 
 /// The dialog of [askText]: it owns its field, which lives as long as the dialog – also while it fades out.
 class _AskText extends StatefulWidget {
-  const _AskText({required this.title, required this.confirm, required this.initial, this.label});
+  const _AskText({required this.title, required this.confirm, required this.initial, this.label, this.note});
 
   final String title;
   final String confirm;
   final String initial;
   final String? label;
+  final String? note;
 
   @override
   State<_AskText> createState() => _AskTextState();
@@ -154,12 +157,19 @@ class _AskTextState extends State<_AskText> {
     return KDialog(
       title: widget.title,
       width: 400,
-      content: KTextField(
-        key: const ValueKey('ask-text'),
-        controller: _controller,
-        autofocus: true,
-        label: widget.label,
-        onSubmitted: (_) => _done(),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          KTextField(
+            key: const ValueKey('ask-text'),
+            controller: _controller,
+            autofocus: true,
+            label: widget.label,
+            onSubmitted: (_) => _done(),
+          ),
+          if (widget.note case final note?) ...[const SizedBox(height: 10), Text(note, style: KText.small(context.k))],
+        ],
       ),
       actions: [
         KButton(

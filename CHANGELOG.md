@@ -82,7 +82,7 @@ reactivates the account.
   yes, a button that says what it does, and the keyboard on Cancel.
 - **Tasks in the app kit:** the Flutter package `kernoid_tasks` (`TasksFeature`) – task lists, shared ones too, tasks added in
   one line, ticked off with what is below them, subtasks, due dates, priorities, repetitions, moving to another list, and
-  reminders while the app is open. Encrypted lists are named, their tasks not shown yet. Below it `Kernoid.taskLists`,
+  reminders while the app is open. Below it `Kernoid.taskLists`,
   `tasks` … in `kernoid_bridge`, `AccountEvents` in `kernoid_shell` (one connection for what the server tells, to all
   pages; `Kernoid.watch` also tells of a connection that is back and of reminders), and in `kernoid_client::tasks` the
   form of a task (`TaskForm`), `current` – of a series the instance to do and the one done last –, `move_to` and the
@@ -91,9 +91,20 @@ reactivates the account.
   shared and end-to-end encrypted ones; adding, ticking off, subtasks, moving, series, privacy, and managing lists;
   reminders while the app is open. `!` lists notices (KPR 0019). The help shows the area one is in first.
 - The terminal app forwards the attachments of end-to-end encrypted emails, and opens drafts to go on writing them
-  (`e`), encrypted ones too.
-- The Rust SDK reads and writes the tasks of end-to-end encrypted lists (`kernoid_client::tasks::sealed`), as the web
-  app stores them, and opens a draft for changing (`mail::draft`).
+  (`e`), encrypted ones too. What is of an encrypted email – the text quoted, the attachments – leaves unencrypted only
+  after a question of its own, which `Enter` answers with no.
+- **Encrypted calendars and address books in the terminal app** (KPR 0006, 7): read, written and made with the account's
+  key unlocked (`K`), one event of a series on its own too. The Rust SDK:
+  `contacts::sealed`, and in `calendars::sealed` `update_instance`, `destroy_instance` and `raw_event`; all-day events of
+  encrypted calendars start on their day in every time zone.
+- The Rust SDK opens a draft for changing (`mail::draft`).
+- **Encrypted task lists and calendars in the app kit** (KPR 0006, 7): read and written with the account's key unlocked;
+  without it the page says why, and unlocks. Encrypted lists are made, renamed and deleted there; encrypted calendars
+  are made in the web app, and a series in one changes only as a whole. What the web app stores, the app reads, and the
+  other way round. `Kernoid.createTaskList` takes `encrypted`; `TaskList` and `Calendar` have `encrypted` and `shut`; in
+  the Rust SDK `tasks::sealed`, `calendars::sealed` and `E2e::sealed_entries`, `add_sealed` ….
+- The mail, calendar, contacts and files pages of the app kit show new mail and changes made elsewhere by themselves, as
+  the tasks page does (`ChangeListener` in `kernoid_shell`).
 - **Notifications in the app kit:** `kernoid_shell` has the inbox of notices behind a bell with the number of unread
   ones – on a phone behind the account –, where they are marked read or unread, deleted and opened: a feature answers
   `KFeature.pageFor` with its page for what a notice is about (tasks and files do), otherwise the notice's link opens in
@@ -409,6 +420,10 @@ reactivates the account.
   finds it deleted says so in the log and is open for no one.
 - Deleting an account, a service account or a tenant where the installation has no privacy answers 403 to whoever may not
   delete, not that the service is off.
+- **App kit on phones and tablets:** the bar on top of a page had to share its height with the system's status bar – on an
+  iPhone hardly anything was left of it. It grows by it now; beside the side bar, mail and files no longer lie below the
+  status bar. The trail of a directory begins at the left, and people in mail have the initials and the colour the web
+  app gives them (`KAvatar.address`).
 - **Notices could not be deleted, nor expired ones cleaned up, where kernoid runs as a role of its own** (Compose, Helm, the
   operator): the statement needed a right on `notify_destroyed` the role never had.
 - **The relay could lose a large original**: of two uploads of the same one at the same time, the second left the object marked for

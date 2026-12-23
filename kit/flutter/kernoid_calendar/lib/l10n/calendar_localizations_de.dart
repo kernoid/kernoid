@@ -152,4 +152,23 @@ class CalendarLocalizationsDe extends CalendarLocalizations {
 
   @override
   String get listView => 'Liste';
+
+  @override
+  String lockedCalendars(String names) {
+    return '$names: Ende-zu-Ende-verschlüsselt. Die Termine erscheinen, sobald dein Schlüssel entsperrt ist.';
+  }
+
+  @override
+  String notGivenCalendars(String names) {
+    return '$names: Ende-zu-Ende-verschlüsselt, und du hast den Schlüssel noch nicht bekommen.';
+  }
+
+  @override
+  String get noInvitations => 'Aus einem verschlüsselten Kalender gehen noch keine Einladungen hinaus';
+
+  @override
+  String get deleteEncryptedConfirm => 'Diesen Termin löschen?';
+
+  @override
+  String get deleteRecurringEncryptedConfirm => 'Diesen Termin mit allen Wiederholungen löschen?';
 }

@@ -120,6 +120,13 @@ precedence = "override"
 SPDX-FileCopyrightText = "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the kernoid contributors"
 SPDX-License-Identifier = "MIT"
 
+# An encrypted task list and calendar as the web app's code stores them, with a key of nobody (kit/client): test data.
+[[annotations]]
+path = "kit/client/tests/data/sealed-by-the-web-app.json"
+precedence = "override"
+SPDX-FileCopyrightText = "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the kernoid contributors"
+SPDX-License-Identifier = "MIT"
+
 # JOSE's and COSE's test data (kit/crypt): the examples of RFC 7515, 7517, 7638, 8037 and 9052, taken from the RFCs –
 # code components under the IETF Trust's Legal Provisions (the Revised BSD License); not part of the package. The PKCS #8
 # form of RFC 7515's RSA key is written from its JWK.

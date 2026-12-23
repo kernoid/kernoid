@@ -64,7 +64,8 @@ ones once the account's key is unlocked. So does the
 [terminal app]({{ '/tui/' | relative_url }}).
 
 kernoid's app for phones and computers shows them from 0.10.0: lists of one's own and shared ones, subtasks, tasks that
-repeat, priorities and reminders – these while the app is open. Tasks of an encrypted list it does not show yet.
+repeat, priorities and reminders – these while the app is open. Tasks of an encrypted list show there once the account's
+key is unlocked; kernoid cannot remind of them, and they do not move to another list.
 
 ## What is there
 
@@ -102,9 +103,14 @@ collection's own key; kernoid keeps its public key, its secret key wrapped for e
 OpenPGP message it cannot read.
 
 - **What it costs:** CalDAV and CardDAV do not show such collections; the server cannot search them, tell free/busy
-  times, send invitations or remind of a task – the app hides participants and reminders for them. Of a
-  repeating event, the web app finds the instances of a rule that says how often, until when or how many times, and those
-  changed, removed or added one by one.
+  times, send invitations or remind of a task – the apps hide participants and reminders for them. Of a repeating event,
+  the web app and the terminal app find the instances of a rule that says how often, until when or how many times, and
+  those changed, removed or added one by one.
+- **In kernoid's app** (from 0.10.0) encrypted calendars and task lists show once the key is unlocked, and the calendar
+  page says which are locked. A series in an encrypted calendar changes only as a whole. Encrypted address books it does
+  not show yet.
+- **In the [terminal app]({{ '/tui/' | relative_url }})** (from 0.10.0) all three are read, written and made. One event of
+  a series can be changed or deleted there, as in the web app.
 - **JMAP** (`https://kernoid.dev/jmap/openpgp`): `kernoid:collectionKey` on calendars, task lists and address books;
   `kernoid:newEncrypted` (`publicKey`, `sealed`) on a new one; `SealedItem/get` and `SealedItem/set` (`collectionId`,
   entries with `data`) for its entries, `CollectionKey/get` and `/set` (`members/<account id>`) for its key. A plain

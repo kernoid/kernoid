@@ -84,6 +84,43 @@ class _UnlockDialogState extends State<_UnlockDialog> {
   }
 }
 
+/// Above a list whose encrypted part cannot be read: why, and the way to unlock the account's key if that helps.
+class LockedNote extends StatelessWidget {
+  const LockedNote({super.key, required this.name, required this.text, this.onUnlock});
+
+  /// What is locked, for the keys `<name>-locked` and `<name>-unlock`.
+  final String name;
+  final String text;
+  final VoidCallback? onUnlock;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.k;
+    return Container(
+      key: ValueKey('$name-locked'),
+      padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: k.raised,
+        border: Border(bottom: BorderSide(color: k.line)),
+      ),
+      child: Row(
+        children: [
+          Icon(KIcons.lock, size: 16, color: k.muted),
+          const SizedBox(width: 10),
+          Expanded(child: Text(text, style: KText.small(k))),
+          if (onUnlock != null)
+            KButton(
+              key: ValueKey('$name-unlock'),
+              label: AppLocalizations.of(context).unlock,
+              tone: KTone.quiet,
+              onPressed: onUnlock,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Shows the recovery code of a new key once; closes only when the user says they kept it.
 Future<void> showRecoveryCode(BuildContext context, String code) {
   return showKDialog<void>(context, dismissible: false, builder: (_) => _RecoveryDialog(code: code));

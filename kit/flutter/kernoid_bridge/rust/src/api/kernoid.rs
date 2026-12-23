@@ -16,6 +16,8 @@ use kernoid_client::e2e::{E2e, Outgoing, Plan};
 use kernoid_client::push::{self, Heard, Push};
 use kernoid_client::{self as client, Client, calendars, contacts, files, mail, reply};
 
+use crate::sealed::{Here, Known};
+
 pub(crate) static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -66,6 +68,8 @@ pub struct Kernoid {
     login: Option<Arc<Login>>,
     /// Vaults on spaces (KPR 0006, 10), once the app opened their store on this device ([`Kernoid::open_vaults`]).
     vaults: Arc<std::sync::Mutex<Option<client::e2e::Vaults>>>,
+    /// Which task lists and calendars are encrypted, and what was read from them.
+    sealed: Arc<std::sync::Mutex<Known>>,
     /// Where the codes of vaults entered go for the shell, and their key ([`Kernoid::share_vaults_with_shell`]).
     shell_codes: Arc<std::sync::Mutex<Option<CodesFile>>>,
 }
@@ -466,6 +470,24 @@ pub struct TaskAlert {
     pub id: String,
 }
 
+/// Why an encrypted calendar or task list cannot be read on this device (KPR 0006, 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shut {
+    /// The account's key is locked: [`Kernoid::unlock_key`].
+    Locked,
+    /// No member has given the account the key of it.
+    NotGiven,
+}
+
+impl From<client::e2e::Shut> for Shut {
+    fn from(shut: client::e2e::Shut) -> Self {
+        match shut {
+            client::e2e::Shut::Locked => Self::Locked,
+            client::e2e::Shut::NotGiven => Self::NotGiven,
+        }
+    }
+}
+
 /// A calendar the account reaches: its own or one shared with it.
 #[derive(Debug, Clone)]
 pub struct Calendar {
@@ -478,6 +500,10 @@ pub struct Calendar {
     pub color: Option<String>,
     /// The owner's name, for a calendar shared with the account.
     pub shared_by: Option<String>,
+    /// End-to-end encrypted: nobody is invited from it, a series changes only as a whole, and its events stay in it.
+    pub encrypted: bool,
+    /// Why its events cannot be read here, for an encrypted calendar; none if they can.
+    pub shut: Option<Shut>,
 }
 
 #[derive(Debug, Clone)]
@@ -599,6 +625,8 @@ pub struct E2eStatus {
     pub tenant_recovers: bool,
     /// Vaults can be made: the server has them and the tenant does not forbid them (KPR 0006, 6).
     pub vaults_allowed: bool,
+    /// Encrypted task lists can be made: the server has them and the tenant does not forbid them (KPR 0006, 7).
+    pub collections_allowed: bool,
 }
 
 /// How a message to these recipients would go out.
@@ -800,6 +828,7 @@ fn status(e2e: &E2e) -> E2eStatus {
         mail_on_arrival: e2e.settings.mail,
         tenant_recovers: e2e.settings.policy.recovery,
         vaults_allowed: e2e.vaults_allowed(),
+        collections_allowed: e2e.collections_allowed(),
     }
 }
 
@@ -852,6 +881,7 @@ impl Kernoid {
             opened: Arc::default(),
             login: None,
             vaults: Arc::default(),
+            sealed: Arc::default(),
             shell_codes: Arc::default(),
         })
     }
@@ -955,6 +985,7 @@ impl Kernoid {
             opened: Arc::default(),
             login: Some(login),
             vaults: Arc::default(),
+            sealed: Arc::default(),
             shell_codes: Arc::default(),
         })
     }
@@ -2167,6 +2198,10 @@ fn event_form(draft: EventDraft, earlier: Option<calendars::EventForm>) -> clien
     Ok(form)
 }
 
+fn stays() -> client::Error {
+    client::Error::E2e("events do not move from or to an encrypted calendar".into())
+}
+
 fn event(e: calendars::Event, own: &[String]) -> Event {
     let invitation = if e.organized_by(own) { None } else { e.me(own).map(|(key, p)| (key.to_owned(), p.clone())) };
     let rfc3339 = |time: jiff::Timestamp| format!("{time:.0}");
@@ -2212,14 +2247,32 @@ fn event(e: calendars::Event, own: &[String]) -> Event {
 }
 
 impl Kernoid {
+    pub(crate) fn here(&self) -> Here {
+        Here { client: self.client.clone(), e2e: self.e2e.clone(), sealed: self.sealed.clone() }
+    }
+
     /// The calendars of every account with calendars – the own ones first.
     pub async fn calendars(&self) -> Result<Vec<Calendar>, KernoidError> {
-        let client = self.client.clone();
-        let list = run(async move { calendars::calendars(&client).await }).await?;
+        let this = self.here();
+        let list = run(async move {
+            let mut out = Vec::new();
+            for calendar in calendars::calendars(&this.client).await? {
+                let shut = if calendar.is_encrypted() {
+                    calendars::sealed::shut(&this.client, &mut *this.e2e.lock().await, &calendar).await?
+                } else {
+                    None
+                };
+                out.push((calendar, shut.map(Shut::from)));
+            }
+            Ok(out)
+        })
+        .await?;
         Ok(list
             .into_iter()
-            .map(|c| Calendar {
-                writable: c.writable(),
+            .map(|(c, shut)| Calendar {
+                writable: c.writable() && shut.is_none(),
+                encrypted: c.is_encrypted(),
+                shut,
                 id: c.id,
                 account_id: c.account,
                 name: c.name,
@@ -2230,18 +2283,32 @@ impl Kernoid {
     }
 
     /// The events of the visible calendars between `from` and `to` (RFC 3339) – recurring ones as their instances,
-    /// by start.
+    /// by start; of encrypted calendars those that can be read here.
     pub async fn events(&self, from: String, to: String) -> Result<Vec<Event>, KernoidError> {
-        let client = self.client.clone();
+        let this = self.here();
         run(async move {
             let parse = |text: &str| {
                 text.parse::<jiff::Timestamp>().map_err(|_| client::Error::Protocol(format!("not a time: {text}")))
             };
             let (after, before) = (parse(&from)?, parse(&to)?);
-            let list = calendars::calendars(&client).await?;
-            let mut found = calendars::instances(&client, &list, after, before).await?;
+            let client = &this.client;
+            let list = calendars::calendars(client).await?;
+            let mut found = calendars::instances(client, &list, after, before).await?;
+            for calendar in list.iter().filter(|c| c.is_encrypted() && c.is_visible.unwrap_or(true)) {
+                let mut e2e = this.e2e.lock().await;
+                let Ok(events) = calendars::sealed::instances(client, &mut e2e, calendar, after, before).await? else {
+                    continue;
+                };
+                let mut known = this.sealed.lock().unwrap();
+                for mut event in events {
+                    known.entry(&calendar.account, &event.id, &calendar.id);
+                    // One instance alone does not change in an encrypted calendar: the web app would not show it.
+                    event.recurrence_id = None;
+                    found.push(event);
+                }
+            }
             found.sort_by_key(|e| e.starts());
-            let own = own_addresses(&client).await;
+            let own = own_addresses(client).await;
             Ok(found.into_iter().map(|e| event(e, &own)).collect())
         })
         .await
@@ -2261,10 +2328,11 @@ impl Kernoid {
 
     /// An event as a draft, to change it: for an instance of a recurring event, the event as a whole.
     pub async fn event_draft(&self, account_id: String, event_id: String) -> Result<EventDraft, KernoidError> {
-        let client = self.client.clone();
+        let this = self.here();
         run(async move {
-            let own = own_addresses(&client).await;
-            let event = calendars::event(&client, &account_id, &event_id)
+            let own = own_addresses(&this.client).await;
+            let event = this
+                .one_event(&account_id, &event_id)
                 .await?
                 .ok_or_else(|| client::Error::Protocol("the event is gone".into()))?;
             let form = calendars::EventForm::of(&event, &own)
@@ -2287,19 +2355,39 @@ impl Kernoid {
     }
 
     /// Makes an event, or – with `event_id` – changes one; the people invited hear of it by email. The time zone is the
-    /// device's.
+    /// device's. Nobody is invited from an encrypted calendar, and an event does not move from or to one.
     pub async fn save_event(&self, event_id: Option<String>, draft: EventDraft) -> Result<(), KernoidError> {
-        let client = self.client.clone();
+        let this = self.here();
         run(async move {
-            let calendar = calendars::calendars(&client)
+            let client = &this.client;
+            let calendar = calendars::calendars(client)
                 .await?
                 .into_iter()
                 .find(|c| c.id == draft.calendar_id && c.account == draft.account_id)
                 .ok_or_else(|| client::Error::Protocol("the calendar is gone".into()))?;
-            let own = own_addresses(&client).await;
+            if calendar.is_encrypted() {
+                if !draft.participants.is_empty() {
+                    return Err(client::Error::E2e("nobody can be invited from an encrypted calendar".into()));
+                }
+                let form = event_form(draft, None)?;
+                let mut e2e = this.e2e.lock().await;
+                return match event_id {
+                    Some(id)
+                        if this.sealed_calendar_of(&calendar.account, &id).is_some_and(|c| c.id == calendar.id) =>
+                    {
+                        calendars::sealed::update(client, &mut e2e, &calendar, &id, &form).await
+                    }
+                    Some(_) => Err(stays()),
+                    None => calendars::sealed::create(client, &mut e2e, &calendar, &form).await.map(drop),
+                };
+            }
+            if event_id.as_ref().is_some_and(|id| this.sealed_calendar_of(&draft.account_id, id).is_some()) {
+                return Err(stays());
+            }
+            let own = own_addresses(client).await;
             // A change keeps the answers given, as long as the time stays (RFC 5546, 2.1.4).
             let earlier = match &event_id {
-                Some(id) => calendars::event(&client, &calendar.account, id)
+                Some(id) => calendars::event(client, &calendar.account, id)
                     .await?
                     .and_then(|event| calendars::EventForm::of(&event, &own)),
                 None => None,
@@ -2307,8 +2395,8 @@ impl Kernoid {
             let form = event_form(draft, earlier)?;
             let organizer = client.session.username.clone();
             match event_id {
-                Some(id) => calendars::update(&client, &calendar, &id, &form, &organizer).await,
-                None => calendars::create(&client, &calendar, &form, &organizer).await.map(|_| ()),
+                Some(id) => calendars::update(client, &calendar, &id, &form, &organizer).await,
+                None => calendars::create(client, &calendar, &form, &organizer).await.map(|_| ()),
             }
         })
         .await
@@ -2354,8 +2442,14 @@ impl Kernoid {
 
     /// Deletes an event – a recurring one as a whole; the people invited hear of it by email.
     pub async fn delete_event(&self, account_id: String, event_id: String) -> Result<(), KernoidError> {
-        let client = self.client.clone();
-        run(async move { calendars::destroy(&client, &account_id, &event_id).await }).await
+        let this = self.here();
+        run(async move {
+            match this.sealed_calendar_of(&account_id, &event_id) {
+                Some(calendar) => calendars::sealed::destroy(&this.client, &calendar, &event_id).await,
+                None => calendars::destroy(&this.client, &account_id, &event_id).await,
+            }
+        })
+        .await
     }
 
     /// Makes a contact in the account's default address book, or – with `account_id` and `contact_id` – changes one.

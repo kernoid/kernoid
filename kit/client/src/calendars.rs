@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Calendars over JMAP (draft-ietf-jmap-calendars): the calendars of every account the user reaches, the
 //! instances of their events in a window of time, as JSCalendar; events made, changed and removed, and invitations
-//! answered – with `sendSchedulingMessages`, so participants hear of it (iTIP), if the account has mail.
+//! answered – with `sendSchedulingMessages`, so participants hear of it (iTIP), if the account has mail. The events of
+//! encrypted calendars ([`Calendar::is_encrypted`]) are [`sealed`]'s.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,7 +12,9 @@ use serde_json::{Value, json};
 
 use crate::{CALENDARS, Client, Error, MAIL, Result};
 
-#[derive(Debug, Clone, Deserialize)]
+pub mod sealed;
+
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Calendar {
     pub id: String,
@@ -22,12 +25,23 @@ pub struct Calendar {
     pub is_visible: Option<bool>,
     #[serde(default)]
     pub my_rights: Option<CalendarRights>,
+    /// The public key of an encrypted calendar (KPR 0006, 7), whose events `CalendarEvent/get` does not tell.
+    #[serde(rename = "kernoid:collectionKey", default)]
+    pub collection_key: Option<String>,
     /// The account it belongs to (not from the server).
     #[serde(skip)]
     pub account: String,
     /// The name of the account, for calendars shared with the user (not from the server).
     #[serde(skip)]
     pub shared: Option<String>,
+}
+
+impl Calendar {
+    /// Whether the server holds the calendar's events end-to-end encrypted: [`instances`] finds none in it, whatever it
+    /// holds, and [`sealed`] reads them.
+    pub fn is_encrypted(&self) -> bool {
+        self.collection_key.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
@@ -555,13 +569,18 @@ pub async fn update_instance(
     form: &EventForm,
     own: &str,
 ) -> Result<()> {
+    override_instance(client, series, recurrence_id, Value::Object(instance_patch(form, own, &series.time_zone))).await
+}
+
+/// What a form says of one instance of a series in `zone`.
+fn instance_patch(form: &EventForm, own: &str, zone: &Option<String>) -> serde_json::Map<String, Value> {
     let whole = form.object(own);
     let mut patch: serde_json::Map<String, Value> =
         OVERRIDDEN.iter().map(|key| ((*key).to_owned(), whole[*key].clone())).collect();
-    if whole["timeZone"] != json!(series.time_zone) {
+    if whole["timeZone"] != json!(zone) {
         patch.insert("timeZone".into(), whole["timeZone"].clone());
     }
-    override_instance(client, series, recurrence_id, Value::Object(patch)).await
+    patch
 }
 
 /// Leaves one instance of `series` out.

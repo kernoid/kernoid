@@ -1909,6 +1909,8 @@ dependencies = [
  "jiff",
  "kernoid-base",
  "kernoid-client",
+ "kernoid-codec",
+ "kernoid-crypt",
  "libc",
  "ratatui",
  "serde",
