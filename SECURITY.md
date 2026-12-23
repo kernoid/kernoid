@@ -5,7 +5,7 @@
 
 Please do not open a public issue for a security problem. Report it privately through GitHub:
 [Report a vulnerability](https://github.com/kernoid/kernoid/security/advisories/new) (the repository's *Security*
-tab) – or by mail to [support@falkoss.org](mailto:support@falkoss.org).
+tab) – or by mail to [security@kernoid.org](mailto:security@kernoid.org).
 
 Say what is affected (version or commit, component), how to reproduce it, and what an attacker gains. We confirm the
 report within a week, keep you informed, and credit you in the advisory unless you prefer not to be named. Fixes are
