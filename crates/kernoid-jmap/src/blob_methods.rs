@@ -2,19 +2,21 @@
 //! JMAP Blob Management (RFC 9404; KPR 0005, 5): `Blob/upload` makes a blob of pieces – other blobs or ranges of
 //! them, and inline data – so that a client can upload a large file in pieces, send again only a piece that broke
 //! off, and join them; `Blob/get` reads a blob's size, digest and (small) data; `Blob/lookup` tells which emails,
-//! mailboxes, threads, files, events, tasks and contacts use a blob.
+//! mailboxes, threads, files, events, tasks and contacts use a blob. `Blob/copy` is the core's (RFC 8620, 6.3).
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt, stream};
 use kernoid_codec::base64::STANDARD;
+use kernoid_files::FilesError;
 use kernoid_store::scan::Refused;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 use crate::{
     MAX_SIZE_REQUEST,
     blob::{BlobError, BlobId},
-    method::{Found, Object, Set, SetError, account_id, strings, strings_or},
+    method::{Found, Object, Set, SetError, account_id, account_not_found, or_null, respond, strings, strings_or},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -41,7 +43,10 @@ impl From<BlobError> for SetError {
         match error {
             BlobError::NotFound | BlobError::Forbidden => Self::of("blobNotFound"),
             BlobError::TooLarge(description) => Self::new("tooLarge", description),
-            BlobError::Refused(refused @ Refused::Infected(_)) => Self::forbidden(refused.to_string()),
+            BlobError::Refused(refused @ Refused::Infected(_))
+            | BlobError::Files(FilesError::Refused(refused @ Refused::Infected(_))) => {
+                Self::forbidden(refused.to_string())
+            }
             BlobError::Refused(refused) => Self::new("serverFail", refused.to_string()),
             _ => Self::of("serverFail"),
         }
@@ -114,6 +119,71 @@ impl Context<'_> {
         let joined = stream::iter(self.pieces(account, data).await?).flatten();
         let answer = self.jmap.upload(self.caller, account, kind, joined).await?;
         Ok(json!({ "id": answer["blobId"], "type": answer["type"], "size": answer["size"] }))
+    }
+
+    /// `Blob/copy` (RFC 8620, 6.3): what the caller may read in one account, as uploads to another they may write in. The
+    /// contents go through the server, one part in memory at a time: each part is sealed for the place it is at
+    /// (KPR 0002, 7).
+    pub async fn blob_copy(&mut self, args: Object) -> MethodResult {
+        let account = account_id(&args)?;
+        let from = args
+            .get("fromAccountId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| MethodError::invalid("fromAccountId is required"))?;
+        let blobs = strings(&args, "blobIds")?;
+        let from_not_found = || MethodError::new("fromAccountNotFound", "no such account to copy from");
+        let from = Uuid::parse_str(from).map_err(|_| from_not_found())?;
+        let unread = |error: BlobError| {
+            tracing::warn!(%error, "copying blobs");
+            MethodError::new("serverFail", "the account could not be read")
+        };
+        match self.jmap.takes_uploads(self.caller, account).await {
+            Ok(true) => {}
+            Ok(false) => return Err(MethodError::new("accountReadOnly", "nothing may be written in this account")),
+            Err(BlobError::Forbidden) => return Err(account_not_found()),
+            Err(error) => return Err(unread(error)),
+        }
+        match self.jmap.takes_uploads(self.caller, from).await {
+            Ok(_) => {}
+            Err(BlobError::Forbidden) => return Err(from_not_found()),
+            Err(error) => return Err(unread(error)),
+        }
+        // Uploads count against no quota until they are used. A copy costs the client nothing, though, so one that could
+        // not be used there is not made.
+        let mut room = self.jmap.room(account).await.map_err(unread)?;
+        let (mut copied, mut not_copied) = (Map::new(), Map::new());
+        for blob in blobs {
+            if copied.contains_key(&blob) || not_copied.contains_key(&blob) {
+                continue;
+            }
+            match self.copy_blob(from, account, &self.created_or(&blob), &mut room).await {
+                Ok(copy) => copied.insert(blob, copy),
+                Err(error) => not_copied.insert(blob, error.into()),
+            };
+        }
+        let response = json!({
+            "fromAccountId": from.to_string(),
+            "accountId": account.to_string(),
+            "copied": or_null(copied),
+            "notCopied": or_null(not_copied),
+        });
+        respond("Blob/copy", response)
+    }
+
+    async fn copy_blob(&self, from: Uuid, to: Uuid, blob: &str, room: &mut u64) -> Result<Value, SetError> {
+        let original = match self.jmap.download(self.caller, &from.to_string(), blob, None).await {
+            Ok(original) => original,
+            // One that is there but not the caller's to read is answered as one that is not.
+            Err(BlobError::NotFound | BlobError::Forbidden) => return Err(SetError::of("notFound")),
+            Err(error) => return Err(error.into()),
+        };
+        if original.size > *room {
+            return Err(SetError::of("overQuota"));
+        }
+        let kind = original.kind.as_deref().unwrap_or("application/octet-stream").to_owned();
+        let mut copy = self.jmap.upload(self.caller, &to.to_string(), &kind, original.content).await?;
+        *room -= original.size;
+        Ok(copy["blobId"].take())
     }
 
     /// `Blob/get` (RFC 9404, 4.2): `size`, and of the range `offset` and `length` select `digest:sha-256` and the

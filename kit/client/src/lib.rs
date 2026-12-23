@@ -660,6 +660,23 @@ impl Client {
         })
     }
 
+    /// Copies blobs into another account without fetching them (`Blob/copy`, RFC 8620, 6.3): those one may read in
+    /// `from` are uploads in `to` then. For each id the new one; the first that was refused fails them all.
+    pub async fn copy_blobs(&self, from: &str, to: &str, blobs: &[String]) -> Result<BTreeMap<String, String>> {
+        let arguments = json!({ "fromAccountId": from, "accountId": to, "blobIds": blobs });
+        let mut result = self.call(&[], "Blob/copy", arguments).await?;
+        if let Some(refused) = result["notCopied"].as_object().and_then(|refused| refused.values().next()) {
+            return Err(Error::Set {
+                kind: refused["type"].as_str().unwrap_or("serverFail").to_owned(),
+                description: refused["description"].as_str().map(str::to_owned),
+            });
+        }
+        match result["copied"].take() {
+            Value::Null => Ok(BTreeMap::new()),
+            copied => serde_json::from_value(copied).map_err(|_| Error::Protocol("Blob/copy without ids".into())),
+        }
+    }
+
     /// Uploads content of `size` bytes (RFC 8620, 6.1); `progress` hears the bytes sent so far.
     pub async fn upload(
         &self,

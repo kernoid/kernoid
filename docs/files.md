@@ -157,6 +157,8 @@ revision 19 – a draft, which may still change – and JMAP Sharing's principal
   `Blob/upload`; a piece whose connection broke is uploaded again, not the whole file. The web app sends files over
   16 MiB this way, each piece tried up to four times. `Blob/get` gives a blob's size, SHA-256 and (small) data,
   `Blob/lookup` the emails, mailboxes, threads and files that use it.
+- **Into another account:** `Blob/copy` (RFC 8620, 6.3) copies blobs one may read into an account one may write in, without
+  downloading them; they are uploads there, kept a day until something names them.
 - `PUT /jmap/files/<account>/<node>` replaces a file's content directly; the `Content-Type` becomes its type.
 - Names: up to 255 bytes, none of `/ < > : " \ | ? *` or control characters, not `.` or `..`; unique in their folder.
   At most 64 levels.

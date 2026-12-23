@@ -142,6 +142,16 @@ export class Jmap {
     throw new NotDestroyed(kept[0][1].type, kept[0][1].description, kept.map(([id]) => id));
   }
 
+  /** Copies blobs into another account (`Blob/copy`, RFC 8620, 6.3), where they are uploads; the new id of each. */
+  async copyBlobs(from: string, to: string, blobIds: string[]): Promise<Record<string, string>> {
+    const { copied, notCopied } = await this.call<{ copied: Record<string, string> | null; notCopied: Record<string, { type: string; description?: string }> | null }>(
+      [CORE], "Blob/copy", { fromAccountId: from, accountId: to, blobIds });
+    const refused = Object.values(notCopied ?? {})[0];
+    // Gone, or no longer ours to read: said of what is attached, not of the object that has it.
+    if (refused) throw new JmapError(refused.type === "notFound" ? "blobNotFound" : refused.type, refused.description);
+    return copied ?? {};
+  }
+
   /** `*\/set` with one change; throws the SetError if it was refused. */
   async set(using: string[], type: string, accountId: string, change: { create?: Record<string, unknown>; update?: Record<string, unknown>; destroy?: string[] }, extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     const result = await this.call<Record<string, Record<string, { type: string; description?: string }> | undefined>>(using, `${type}/set`, {

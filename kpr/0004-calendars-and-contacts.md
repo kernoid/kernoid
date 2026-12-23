@@ -570,6 +570,8 @@ copied, so that what becomes of the upload or the file does not matter to it.
   objects are looked up, the id is not trusted. An attachment is as closed as what it is attached to: a private event
   shows others none (9.1), and gives them none; a token for tasks alone (13.6) reaches those of tasks. A guest names in an
   object what it had, what they stored for it, or what they may read; anything else is a blob that does not exist.
+- **In another account** a blob id names nothing: whoever moves an object there with `*/set` copies what is attached first
+  (`Blob/copy`, KPR 0005, 5).
 - **Contents in the text.** A content inside an object – a photo as a `data:` URI, an `ATTACH` with a binary value, as other
   programs write them – is answered as a blob as well, `i-<object>-<digest>`, never as a URI with everything in it. It
   stays where it is until it is changed.

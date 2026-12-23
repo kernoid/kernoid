@@ -73,28 +73,22 @@ export function withFile(links: Links, blobId: string, file: Pick<File, "name" |
  * and is in another account – `from`, unless it was uploaded here – is sent there first.
  */
 export async function brought(jmap: Jmap, properties: Record<string, unknown>, from: string, to: string): Promise<Record<string, unknown>> {
-  const moved = new Map<string, string>();
-  const bring = async (entry: Record<string, unknown>): Promise<string> => {
-    const blob = String(entry.blobId);
-    const home = homeOf(blob, from);
-    const known = home === to ? blob : moved.get(blob);
-    if (known) return known;
-    const type = String(entry.contentType ?? entry.mediaType ?? "application/octet-stream");
-    const response = await fetch(jmap.downloadPath(home, blob, "attachment", type), { credentials: "same-origin" });
-    if (!response.ok) throw new JmapError("downloadFailed");
-    const { blobId } = await jmap.upload(to, new Blob([await response.arrayBuffer()], { type }));
-    moved.set(blob, blobId);
-    return blobId;
-  };
-  const walk = async (value: unknown): Promise<unknown> => {
+  const blobs = new Set<string>();
+  const walk = (value: unknown, blob: (id: string) => string): unknown => {
     if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
-    const out: Record<string, unknown> = {};
-    for (const [key, one] of Object.entries(value)) out[key] = key === "blobId" ? await bring(value as Record<string, unknown>) : await walk(one);
+    return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, key === "blobId" ? blob(String(one)) : walk(one, blob)]));
+  };
+  const each = (blob: (id: string) => string): Record<string, unknown> => {
+    const out = { ...properties };
+    for (const key of ["links", "media", "recurrenceOverrides"]) if (out[key]) out[key] = walk(out[key], blob);
     return out;
   };
-  const out = { ...properties };
-  for (const key of ["links", "media", "recurrenceOverrides"]) if (out[key]) out[key] = await walk(out[key]);
-  return out;
+  each((id) => (blobs.add(id), id));
+  let there: Record<string, string> = {};
+  for (const home of new Set([...blobs].map((id) => homeOf(id, from)))) {
+    if (home !== to) there = { ...there, ...(await jmap.copyBlobs(home, to, [...blobs].filter((id) => homeOf(id, from) === home))) };
+  }
+  return each((id) => there[id] ?? id);
 }
 
 /** Whether something is attached to an event or to one of its instances. */

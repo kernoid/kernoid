@@ -336,8 +336,8 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   (RFC 9670); calendars, contacts and files are in KPR 0004 and KPR 0005.
 - **Methods:** `Core/echo`; `Mailbox/get`, `/changes`, `/query`, `/queryChanges`, `/set`; `Email/get`, `/changes`,
   `/query`, `/queryChanges`, `/set`, `/import`, `/parse`; `Thread/get`, `/changes`; `Identity/get`, `/changes`;
-  `EmailSubmission/set`, `/get`; `SearchSnippet/get`; `VacationResponse/get`, `/set`; `Blob/upload`, `/get`, `/lookup`;
-  `Principal/get`, `/query`. Result references follow RFC 8620, 3.7.
+  `EmailSubmission/set`, `/get`; `SearchSnippet/get`; `VacationResponse/get`, `/set`; `Blob/copy`,
+  `/upload`, `/get`, `/lookup`; `Principal/get`, `/query`. Result references follow RFC 8620, 3.7.
 - **Limits:** 500 objects in one `*/get`, and in one `*/set`, `*/copy` or `*/import` – created, changed and destroyed
   together, for every type (`requestTooLarge` before anything is written).
 - **States** are the account's `modseq` (section 6), one for all types. `*/queryChanges` and `Identity/changes` answer

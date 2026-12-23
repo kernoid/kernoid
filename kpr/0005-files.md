@@ -97,8 +97,14 @@ goes into the trash; destroying a node is final.
   up to 1024 sources: blobs the caller may read, ranges of them, and inline data. The joined content is streamed into a
   new upload (pieces are read, not referenced, and expire as uploads do). `Blob/get` (size, `digest:sha-256`, data up
   to the request limit) and `Blob/lookup` (`Email`, `Mailbox`, `Thread`, `FileNode`) complete the capability.
+- **Copies between accounts:** `Blob/copy` (RFC 8620, 6.3) makes uploads of an account of blobs the caller may read in
+  another. The caller must be able to read the blob where it is and to upload where it goes; a blob that is there but not
+  theirs to read is `notFound` like one that is not. The content is read, scanned and stored anew, a part at a time:
+  parts are sealed for the place they are at. The copy takes nothing from the quota until it is used, as any upload; one that
+  no quota of the account has room for is `overQuota` and not made. At most 500 in one call.
+- **Time:** a JMAP request with `Blob/copy` or `Blob/upload` may take as long as a transfer, not 30 seconds.
 - **Malware:** where the tenant switched on a scanning module (`clamav`), content is handed to the scanner while it is
-  stored – uploads, joined pieces, direct writes, WebDAV – up to the scanner's size limit. Refused content fails the
+  stored – uploads, joined pieces, copies, direct writes, WebDAV – up to the scanner's size limit. Refused content fails the
   request (HTTP 422 with the malware's name, WebDAV 403) and its parts are garbage at once. If the scanner cannot be
   reached, the request fails with 503: nothing is stored unscanned. A file made from an upload is not scanned again.
   The worker scans stored contents (`file_contents.scanned_at`, `malware`): never scanned ones first, then each again

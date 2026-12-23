@@ -216,7 +216,37 @@ struct Reach {
     groupware: Option<bool>,
 }
 
+/// Whether the caller may upload to the account: change its mail, add to or write its files, or write in one of its
+/// calendars, task lists or address books.
+fn takes_uploads(caller: &Caller, reach: &Reach) -> bool {
+    let writes_files = reach.files.as_ref().is_some_and(|access| {
+        let writing = |rights: kernoid_files::Rights| {
+            rights.contains(kernoid_files::Rights::ADD) || rights.contains(kernoid_files::Rights::WRITE)
+        };
+        access.owned || writing(access.store) || access.nodes.values().any(|rights| writing(*rights))
+    });
+    reach.owner == caller.account
+        || writes_files
+        || reach.groupware == Some(true)
+        || reach.mail.as_ref().is_some_and(Access::may_change)
+}
+
 impl Jmap {
+    /// Whether the caller may upload to an account they reach; [`BlobError::Forbidden`] if they do not reach it.
+    pub(crate) async fn takes_uploads(&self, caller: &Caller, account: Uuid) -> Result<bool, BlobError> {
+        Ok(takes_uploads(caller, &self.reach(caller, &account.to_string()).await?))
+    }
+
+    /// The bytes the quotas of an account leave: for its mail, events and contacts, or for its files, whichever is more.
+    pub(crate) async fn room(&self, account: Uuid) -> Result<u64, BlobError> {
+        let left = |(used, quota): (u64, Option<u64>)| quota.map_or(u64::MAX, |quota| quota.saturating_sub(used));
+        let room = left(self.mail().usage(account).await?);
+        match self.files() {
+            Some(files) => Ok(room.max(left(files.usage(account).await?))),
+            None => Ok(room),
+        }
+    }
+
     /// The account the caller names, if it is theirs or something in it is shared with them.
     async fn reach(&self, caller: &Caller, account: &str) -> Result<Reach, BlobError> {
         let owner = Uuid::parse_str(account).map_err(|_| BlobError::Forbidden)?;
@@ -323,24 +353,15 @@ impl Jmap {
         }
     }
 
-    /// Stores an upload (RFC 8620, 6.1) as it arrives; the answer names its blob. Uploads go to an account whose mail
-    /// the caller may change, whose files it may add to or write, or in whose calendars, task lists or address books it may
-    /// write.
+    /// Stores an upload (RFC 8620, 6.1) as it arrives; the answer names its blob. Uploads go to an account the caller may
+    /// write something in ([`takes_uploads`]).
     pub async fn upload<S, E>(&self, caller: &Caller, account: &str, kind: &str, content: S) -> Result<Value, BlobError>
     where
         S: Stream<Item = Result<Bytes, E>>,
         E: std::fmt::Display,
     {
         let reach = self.reach(caller, account).await?;
-        let writes_files = reach.files.as_ref().is_some_and(|access| {
-            let writing = |rights: kernoid_files::Rights| {
-                rights.contains(kernoid_files::Rights::ADD) || rights.contains(kernoid_files::Rights::WRITE)
-            };
-            access.owned || writing(access.store) || access.nodes.values().any(|rights| writing(*rights))
-        });
-        let own = reach.owner == caller.account;
-        let writes = writes_files || reach.groupware == Some(true);
-        if !own && !writes && !reach.mail.as_ref().is_some_and(Access::may_change) {
+        if !takes_uploads(caller, &reach) {
             return Err(BlobError::Forbidden);
         }
         let account = reach.owner;

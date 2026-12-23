@@ -28,6 +28,9 @@ read either. Nothing else about services needs care while both run.
   loses one when a program writes the object back; a `PUT` may be up to 8 MiB with a file in it, of which the text is 1 MiB.
   The SDKs have both typed; in Rust `kernoid_client::attachments` attaches, removes and sets a contact's photo, and what is
   written to a file or into another account has its attachments in it.
+- **`Blob/copy`** (RFC 8620, 6.3): blobs one may read in one account become uploads of another without passing through the
+  client; the web app moves events with attachments with it. In Rust `Client::copy_blobs`, typed in `@kernoid/sdk`. A
+  request with it or with `Blob/upload` has the time of a transfer, no longer 30 seconds.
 - **`calendars` is an account's service of its own** (KPR 0003, 4; migration 0152) beside `mail` and `files`: calendars, tasks
   and contacts, for people without a mailbox too – who registered with an address from elsewhere or came through a provider.
   A tenant gives it to everybody with the rule `calendars: all`. Who has or gets mail keeps calendars as before: by default

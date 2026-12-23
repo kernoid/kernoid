@@ -362,6 +362,83 @@ async fn a_copy_has_its_own(pool: PgPool) {
     assert!(setup.download(&alice, &alice, &blob_of(&task)).await.is_err());
 }
 
+/// `Blob/copy` (RFC 8620, 6.3).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn blobs_are_copied_between_accounts(pool: PgPool) {
+    let setup = setup(pool.clone()).await;
+    let (alice, bob, carol) = (setup.caller("alice").await, setup.caller("bob").await, setup.caller("carol").await);
+    let calendar = setup.groupware().default_calendar(alice.account).await.unwrap().id;
+    let mut made = Vec::new();
+    for privacy in ["public", "private"] {
+        let blob = setup.upload(&alice, &alice, "application/pdf", privacy.as_bytes()).await;
+        let mut event = meeting(json!({ "a": enclosure(&blob) }));
+        event["privacy"] = json!(privacy);
+        let event = setup.create(&alice, &alice, "CalendarEvent", event).await.unwrap();
+        made.push(event["links"]["a"]["blobId"].as_str().unwrap().to_owned());
+    }
+    let (open, closed) = (&made[0], &made[1]);
+    let copy = async |who: &Caller, from: &str, to: &str, blobs: Value| {
+        let args = json!({ "fromAccountId": from, "accountId": to, "blobIds": blobs });
+        let request = json!({ "using": USING, "methodCalls": [["Blob/copy", args, "0"]] });
+        let response = setup.jmap.api(who, request.to_string().as_bytes()).await.unwrap();
+        response["methodResponses"][0].clone()
+    };
+    let (of_alice, of_bob) = (alice.account.to_string(), bob.account.to_string());
+
+    // An account one does not reach is no account, to copy from or to; one that is only read takes nothing.
+    let refused = copy(&bob, &of_alice, &of_bob, json!([open])).await;
+    assert_eq!((&refused[0], &refused[1]["type"]), (&json!("error"), &json!("fromAccountNotFound")));
+    let refused = copy(&bob, "nobody", &of_bob, json!([open])).await;
+    assert_eq!(refused[1]["type"], "fromAccountNotFound");
+    let refused = copy(&alice, &of_alice, &of_bob, json!([open])).await;
+    assert_eq!(refused[1]["type"], "accountNotFound");
+    setup.share(&alice, calendar, &bob, "read").await;
+    let refused = copy(&bob, &of_bob, &of_alice, json!([])).await;
+    assert_eq!(refused[1]["type"], "accountReadOnly");
+
+    // What may be read is copied, once. What may not is answered exactly as what is not there.
+    let missing = format!("a-{}", Uuid::now_v7());
+    let answer = copy(&bob, &of_alice, &of_bob, json!([open, open, closed, missing, "nonsense"])).await;
+    assert_eq!((&answer[1]["fromAccountId"], &answer[1]["accountId"]), (&json!(of_alice), &json!(of_bob)));
+    let copied = answer[1]["copied"].as_object().unwrap();
+    assert_eq!(copied.len(), 1, "{answer}");
+    let not_found = json!({ "type": "notFound" });
+    let none = json!({ closed: not_found, &missing: not_found, "nonsense": not_found });
+    assert_eq!(answer[1]["notCopied"], none);
+    let new = copied[open].as_str().unwrap();
+    let (kind, content) = setup.download(&bob, &bob, new).await.unwrap();
+    assert_eq!((kind.as_deref(), &content[..]), (Some("application/pdf"), &b"public"[..]));
+    // It is bob's own, whatever becomes of the first.
+    let event = setup.create(&bob, &bob, "CalendarEvent", meeting(json!({ "a": enclosure(new) }))).await.unwrap();
+    assert!(event["links"]["a"]["blobId"].is_string());
+    assert!(setup.download(&alice, &bob, new).await.is_err());
+
+    // Nor does the quota of the other account take what it has no room for; nothing is stored for it.
+    sqlx::query!("UPDATE accounts SET mail_quota = 1 WHERE id = $1", bob.account).execute(&pool).await.unwrap();
+    let uploads = || async {
+        let count = sqlx::query_scalar!("SELECT count(*) FROM jmap_uploads WHERE account_id = $1", bob.account);
+        count.fetch_one(&pool).await.unwrap()
+    };
+    let before = uploads().await;
+    let answer = copy(&bob, &of_alice, &of_bob, json!([open])).await;
+    assert_eq!(answer[1]["notCopied"][open]["type"], "overQuota", "{answer}");
+    assert_eq!(answer[1]["copied"], Value::Null);
+    assert_eq!(uploads().await, before);
+
+    // A guest who may write brings something along; somebody without a share does not.
+    setup.share(&alice, calendar, &bob, "write").await;
+    let own = setup.upload(&bob, &bob, "text/plain", b"from bob").await;
+    let answer = copy(&bob, &of_bob, &of_alice, json!([own])).await;
+    let brought = answer[1]["copied"][&own].as_str().unwrap_or_else(|| panic!("{answer}"));
+    assert_eq!(&setup.download(&alice, &alice, brought).await.unwrap().1[..], b"from bob");
+    let refused = copy(&carol, &carol.account.to_string(), &of_alice, json!([own])).await;
+    assert_eq!(refused[1]["type"], "accountNotFound");
+
+    let many: Vec<String> = (0..=500).map(|n| format!("u-{n}")).collect();
+    assert_eq!(copy(&bob, &of_bob, &of_bob, json!(many)).await[1]["type"], "requestTooLarge");
+    assert_eq!(copy(&bob, &of_bob, &of_bob, json!("u-1")).await[1]["type"], "invalidArguments");
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_login_for_tasks_reaches_those_of_tasks(pool: PgPool) {
     let setup = setup(pool).await;

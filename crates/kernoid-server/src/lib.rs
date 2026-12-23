@@ -791,7 +791,6 @@ fn data_routes(state: &AppState, services: Services, rest_transfers: Router<AppS
         mail = mail
             .route("/.well-known/jmap", get(jmap::well_known))
             .route("/jmap/session", get(jmap::session))
-            .route("/jmap/api", post(jmap::api))
             .route("/jmap/download/{account}/{blob}/{name}", get(jmap::download))
             .route("/jmap/view/{account}/{blob}", get(jmap::view))
             .route("/jmap/eventsource", get(jmap::event_source))
@@ -809,18 +808,24 @@ fn data_routes(state: &AppState, services: Services, rest_transfers: Router<AppS
     });
     let mut uploads = Router::new();
     if services.jmap() {
-        uploads = uploads.route("/jmap/upload/{account}/", post(jmap::upload));
+        // Calls keep the time and the size of other requests, unless they move contents: `jmap::api` sees to it.
+        let api = post(jmap::api).layer(RequestBodyLimitLayer::new(MAIL_BODY_LIMIT));
+        uploads = uploads.route("/jmap/upload/{account}/", post(jmap::upload)).route("/jmap/api", api);
     }
     if services.files {
         uploads = uploads.route("/jmap/files/{account}/{node}", axum::routing::put(jmap::write_file));
     }
-    let mut transfers = uploads.layer(mail_cors);
+    let limited = |routes: Router<AppState>| {
+        routes
+            .layer(axum::extract::DefaultBodyLimit::max(transfer_limit))
+            .layer(RequestBodyLimitLayer::new(transfer_limit))
+    };
+    // CORS outside the limits, so that a page may read that something is too large.
+    let mut transfers = limited(uploads).layer(mail_cors);
     if services.files {
-        transfers = transfers.merge(webdav::routes()).merge(rest_transfers);
+        transfers = transfers.merge(limited(webdav::routes().merge(rest_transfers)));
     }
     let transfers = transfers
-        .layer(axum::extract::DefaultBodyLimit::max(transfer_limit))
-        .layer(RequestBodyLimitLayer::new(transfer_limit))
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, TRANSFER_TIMEOUT))
         .with_state(state.clone());
     // CalDAV and CardDAV (dav.rs): WebDAV's own methods, any of them; not called from browsers.
