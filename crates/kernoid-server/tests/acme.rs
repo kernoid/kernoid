@@ -125,6 +125,31 @@ async fn challenges_are_answered_and_the_rest_goes_to_https(pool: PgPool) {
     assert_eq!(elsewhere.status(), StatusCode::NOT_FOUND);
 }
 
+/// Domains no CA issues for do not keep those behind them from their turn.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn local_domains_take_nobodys_place(pool: PgPool) {
+    let identity = Identity::new(EventStore::new(pool.clone()));
+    let instance = identity.add_instance("Dev", &DomainName::parse("a.localhost").unwrap(), "test").await.unwrap();
+    for n in 0..kernoid_server::acme::ORDERS_PER_ROUND {
+        let domain = DomainName::parse(&format!("a{n}.localhost")).unwrap();
+        identity.add_instance_domain(instance, &domain, "test").await.unwrap();
+    }
+    let main = MainKeys::new(Key::random().unwrap(), Vec::new());
+    let config = kernoid_config::Acme {
+        // Nothing listens there: whether a round has something to order shows in that it asks.
+        directory: format!("https://{}/dir", free_port()),
+        contact: vec!["mailto:ops@firma.de".into()],
+        terms_agreed: true,
+        http_listen: free_port(),
+        renew_days: 30,
+        ca_root: None,
+    };
+    let orderer = kernoid_server::acme::Orderer::new(pool, main, config).unwrap();
+    assert!(orderer.renew().await.is_ok(), "nothing to order");
+    identity.add_instance("Firma", &DomainName::parse("login.firma.de").unwrap(), "test").await.unwrap();
+    assert!(orderer.renew().await.is_err(), "the CA is asked for login.firma.de");
+}
+
 /// Ordering against a test CA: Pebble, with its HTTP-01 requests reaching `http_router` on this host – run with
 /// `KERNOID_TEST_ACME_DIRECTORY` (e.g. `https://localhost:14000/dir`), `KERNOID_TEST_ACME_ROOT` (the CA's root for its
 /// own HTTPS, PEM) and `KERNOID_TEST_ACME_HTTP` (where the CA's requests arrive, e.g. `0.0.0.0:5002`); Pebble's DNS

@@ -288,13 +288,14 @@ impl Orderer {
              LEFT JOIN acme_orders o ON o.domain = d.domain
              WHERE (c.domain IS NULL OR c.not_after < now() + make_interval(days => $1))
                AND (o.domain IS NULL OR o.next_attempt_at <= now())
-             ORDER BY c.not_after NULLS FIRST, d.domain LIMIT $2",
+             ORDER BY c.not_after NULLS FIRST, d.domain",
             self.config.renew_days as i32,
-            ORDERS_PER_ROUND,
         )
         .fetch_all(&self.pool)
         .await?;
-        let due: Vec<String> = due.into_iter().filter(|domain| orderable(domain)).collect();
+        // Counted after the ones no CA issues for: those stay due, and would take everyone else's turn.
+        let due: Vec<String> =
+            due.into_iter().filter(|domain| orderable(domain)).take(ORDERS_PER_ROUND as usize).collect();
         let mut done = Renewed::default();
         if due.is_empty() {
             return Ok(done);
