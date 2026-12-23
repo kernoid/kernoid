@@ -8,6 +8,7 @@
 import { base64, e2e, OPENPGP, unlockedRing } from "../e2e/e2e.svelte.js";
 import { wrap } from "../e2e/hand.js";
 import { FILENODE, type Jmap, JmapError } from "../jmap.js";
+import { saveFile } from "../ui/save.js";
 import { type FileNode, type Principal, principals } from "./model.js";
 
 const USING = [FILENODE, OPENPGP];
@@ -147,10 +148,7 @@ export async function saveFrom(jmap: Jmap, accountId: string, node: FileNode, pa
   const response = await fetch(path, { credentials: "same-origin" });
   if (!response.ok) throw new JmapError("downloadFailed", String(response.status));
   const plain = ring.decrypt(new Uint8Array(await response.arrayBuffer()), []).data;
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([plain.slice().buffer], { type: node.mediaType ?? "application/octet-stream" }));
-  link.download = node.name;
-  link.click();
+  saveFile(node.name, new Blob([plain.slice().buffer], { type: node.mediaType ?? "application/octet-stream" }));
 }
 
 /** After sharing a vault: gives its key to every person shared with – a group's members among them – who has a key

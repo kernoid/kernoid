@@ -29,6 +29,7 @@
   import { formatSize } from "../files/model.js";
   import { NotDestroyed } from "../errors.js";
   import { counted, locale, t } from "../i18n.js";
+  import { saveFile } from "../ui/save.js";
   import { sure } from "../ui/sure.svelte.js";
   import Avatar from "../ui/Avatar.svelte";
   import FileIcon from "../ui/FileIcon.svelte";
@@ -37,6 +38,7 @@
   import Folders, { EMAILS } from "./Folders.svelte";
   import { showHtml } from "./html.js";
   import {
+    PAGE,
     type BodyPart,
     type Email,
     type EmailSummary,
@@ -125,9 +127,11 @@
     }
   });
 
+  /** How many emails the list shows, if there are so many. */
+  let count = $state(PAGE);
   const list = resource(
-    () => (selected ? { account: store, box: selected, text: query, version: changed("Email") } : undefined),
-    ({ account, box, text }) => emails(jmap, account, box, text, 100),
+    () => (selected ? { account: store, box: selected, text: query, count, version: changed("Email") } : undefined),
+    ({ account, box, text, count }) => emails(jmap, account, box, text, count),
   );
   const message = resource(
     () => (open ? { account: store, id: open, version: changed("Email") } : undefined),
@@ -183,12 +187,13 @@
   function remove(ids: string[]): void {
     act(async () => {
       // As it is now: the question leaves time for the page to change.
-      const account = store;
-      if (!trash || inTrash) {
+      const [account, from, target] = [store, selected, trash];
+      if (!from) return;
+      if (!target || target.id === from) {
         if (inTrash && !(await sure(counted(ids.length, "Delete this email for good?", "Delete {count} emails for good?"), t("Delete for good")))) return;
-        await destroy(jmap, account, ids);
+        await destroy(jmap, account, ids, from);
       } else {
-        await moveMany(jmap, store, ids, trash.id);
+        await moveMany(jmap, account, ids, from, target.id);
       }
       open = undefined;
       chosen = [];
@@ -196,8 +201,10 @@
   }
 
   function moveTo(ids: string[], to: string): void {
+    const from = selected;
+    if (!from) return;
     act(async () => {
-      await moveMany(jmap, store, ids, to);
+      await moveMany(jmap, store, ids, from, to);
       open = undefined;
       chosen = [];
     });
@@ -284,20 +291,18 @@
     error = undefined;
     store = account;
     selected = box;
+    count = PAGE;
     open = undefined;
     chosen = [];
   }
 
   function attachmentUrl(part: BodyPart): string {
-    return part.url ?? jmap.downloadPath(store, part.blobId ?? "", part.name ?? "attachment", part.type);
+    return jmap.downloadPath(store, part.blobId ?? "", part.name ?? "attachment", part.type);
   }
 
   /** A part decrypted here is saved, never opened: a `blob:` page would run as the app. */
   function saveDecrypted(part: BodyPart): void {
-    const link = document.createElement("a");
-    link.href = part.url ?? "";
-    link.download = part.name ?? "attachment";
-    link.click();
+    if (part.content) saveFile(part.name ?? "attachment", part.content);
   }
 
   const blank: ComposeStart = { to: "", cc: "", subject: "", body: "" };
@@ -355,6 +360,7 @@
       onsubmit={(event) => {
         event.preventDefault();
         query = search;
+        count = PAGE;
       }}
     >
       <Icon icon={Search} size={16} />
@@ -399,7 +405,7 @@
             draggable="true"
             ondragstart={(event) => {
               const ids = picked ? chosen : [summary.id];
-              event.dataTransfer?.setData(EMAILS, JSON.stringify({ account: store, ids }));
+              event.dataTransfer?.setData(EMAILS, JSON.stringify({ account: store, box: selected, ids }));
               event.dataTransfer?.setData("text/plain", ids.length === 1 ? summary.subject || "" : t("{count} emails", { count: ids.length }));
               if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
             }}
@@ -425,6 +431,12 @@
         </li>
       {/each}
     </ul>
+    {#if list.value && list.value.total > list.value.list.length}
+      <div class="pad actions">
+        <span class="muted small">{t("{count} of {total} emails", { count: list.value.list.length, total: list.value.total })}</span>
+        <button type="button" disabled={list.loading} onclick={() => (count += PAGE)}>{t("Show more")}</button>
+      </div>
+    {/if}
   </section>
   <section class="read">
     <Failure error={error ?? message.error} />
@@ -550,7 +562,7 @@
           <ul class="attachments">
             {#each current.attachments as part, index (index)}
               {@const name = part.name ?? part.type}
-              {@const viewable = !part.url && kindOf(name, part.type) !== "other"}
+              {@const viewable = !part.content && kindOf(name, part.type) !== "other"}
               <li class="attachment">
                 <button
                   type="button"
@@ -558,7 +570,7 @@
                   data-tip={viewable ? t("Show") : t("Download")}
                   onclick={() => {
                     if (viewable) viewing = part;
-                    else if (part.url) saveDecrypted(part);
+                    else if (part.content) saveDecrypted(part);
                     else window.location.assign(attachmentUrl(part));
                   }}
                 >

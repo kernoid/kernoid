@@ -4,6 +4,7 @@
 import { base64, e2e, lookup, OPENPGP, unlockedRing } from "../e2e/e2e.svelte.js";
 import { isHeld } from "../errors.js";
 import { type Jmap, JmapError, MAIL, SUBMISSION } from "../jmap.js";
+import { pointer } from "../patch.js";
 
 export interface Mailbox {
   id: string;
@@ -43,7 +44,7 @@ export interface BodyPart {
   name: string | null;
   size: number;
   /** A part decrypted here: its content as a `blob:` URL, never sent anywhere. */
-  url?: string;
+  content?: Blob;
 }
 
 export interface Email extends EmailSummary {
@@ -124,21 +125,33 @@ async function openSummaries(list: EmailSummary[]): Promise<void> {
   }
 }
 
-export async function emails(jmap: Jmap, accountId: string, mailbox: string, text: string, limit: number): Promise<{ list: EmailSummary[]; total: number }> {
+/** How many emails a list shows at first, and more each time. */
+export const PAGE = 100;
+
+/** The newest `count` emails of a mailbox – or of those in it that hold `text` –, and how many there are. */
+export async function emails(jmap: Jmap, accountId: string, mailbox: string, text: string, count: number): Promise<{ list: EmailSummary[]; total: number }> {
   const filter: Record<string, unknown> = { inMailbox: mailbox };
   if (text.trim()) filter.text = text.trim();
-  const responses = await jmap.request(
-    [MAIL],
-    [
-      ["Email/query", { accountId, filter, sort: [{ property: "receivedAt", isAscending: false }], limit, calculateTotal: true }, "q"],
-      ["Email/get", { accountId, "#ids": { resultOf: "q", name: "Email/query", path: "/ids" }, properties: summaryProperties(jmap) }, "g"],
-    ],
-  );
-  const query = responses.get("q")?.[0] as { total?: number } | undefined;
-  const get = responses.get("g")?.[0] as { list: EmailSummary[] } | undefined;
-  const list = get?.list ?? [];
+  // By id: an email that comes in between two pages moves the last one of the first into the second.
+  const found = new Map<string, EmailSummary>();
+  let total = 0;
+  for (let position = 0; position < count; position += PAGE) {
+    const responses = await jmap.request(
+      [MAIL],
+      [
+        ["Email/query", { accountId, filter, sort: [{ property: "receivedAt", isAscending: false }], position, limit: PAGE, calculateTotal: true }, "q"],
+        ["Email/get", { accountId, "#ids": { resultOf: "q", name: "Email/query", path: "/ids" }, properties: summaryProperties(jmap) }, "g"],
+      ],
+    );
+    const query = responses.get("q")?.[0] as { ids?: string[]; total?: number } | undefined;
+    const get = responses.get("g")?.[0] as { list: EmailSummary[] } | undefined;
+    total = query?.total ?? 0;
+    for (const summary of get?.list ?? []) found.set(summary.id, summary);
+    if (position + PAGE >= total) break;
+  }
+  const list = [...found.values()];
   await openSummaries(list);
-  return { list, total: query?.total ?? 0 };
+  return { list, total };
 }
 
 export async function email(jmap: Jmap, accountId: string, id: string): Promise<Email | undefined> {
@@ -204,8 +217,7 @@ async function decrypted(jmap: Jmap, accountId: string, found: Email): Promise<E
   }
   const attachments = parsed.attachments.map((part) => {
     const content = module.messagePart(inner, part.index);
-    const url = URL.createObjectURL(new Blob([content.slice().buffer], { type: part.type }));
-    return { partId: null, blobId: null, type: part.type, name: part.name, size: part.size, url } satisfies BodyPart;
+    return { partId: null, blobId: null, type: part.type, name: part.name, size: part.size, content: new Blob([content.slice().buffer], { type: part.type }) } satisfies BodyPart;
   });
   return {
     ...found,
@@ -265,13 +277,23 @@ export async function setKeyword(jmap: Jmap, accountId: string, id: string, keyw
   await jmap.set([MAIL], "Email", accountId, { update: { [id]: { [`keywords/${keyword}`]: on ? true : null } } });
 }
 
-export async function move(jmap: Jmap, accountId: string, id: string, to: string): Promise<void> {
-  await jmap.set([MAIL], "Email", accountId, { update: { [id]: { mailboxIds: { [to]: true } } } });
-}
-
-/** Destroys emails for good, all it can. */
-export async function destroy(jmap: Jmap, accountId: string, ids: string[]): Promise<void> {
-  await jmap.destroy([MAIL], "Email", accountId, ids);
+/** Deletes emails of a mailbox for good, all it can. One that is in another mailbox, too, only leaves this one. */
+export async function destroy(jmap: Jmap, accountId: string, ids: string[], mailbox: string): Promise<void> {
+  const last: string[] = [];
+  for (let start = 0; start < ids.length; start += 200) {
+    const { list } = await jmap.call<{ list: Pick<EmailSummary, "id" | "mailboxIds">[] }>([MAIL], "Email/get", {
+      accountId,
+      ids: ids.slice(start, start + 200),
+      properties: ["mailboxIds"],
+    });
+    const elsewhere = list.filter((entry) => Object.keys(entry.mailboxIds).some((id) => id !== mailbox)).map((entry) => entry.id);
+    last.push(...ids.slice(start, start + 200).filter((id) => !elsewhere.includes(id)));
+    if (elsewhere.length > 0) {
+      const update = Object.fromEntries(elsewhere.map((id) => [id, { [pointer("mailboxIds", mailbox)]: null }]));
+      await jmap.set([MAIL], "Email", accountId, { update });
+    }
+  }
+  if (last.length > 0) await jmap.destroy([MAIL], "Email", accountId, last);
 }
 
 export async function upload(jmap: Jmap, accountId: string, file: File): Promise<Attachment> {
@@ -293,20 +315,42 @@ export async function identities(jmap: Jmap, accountId?: string): Promise<Identi
   return lists.flat();
 }
 
+/** Reads a list of addresses as people type it: `Bob <bob@x>, "Smith, John" <john@x>; carol@x`. What is in quotation marks
+ * separates nothing. As `parse_addresses` in `kit/client/src/mail.rs`. */
 export function parseAddresses(text: string): Address[] {
-  return text
-    .split(/[,;]/)
+  const parts: string[] = [];
+  let current = "";
+  let quoted = false;
+  let angle = false;
+  for (const c of text) {
+    if (c === '"' && !angle) quoted = !quoted;
+    else if (c === "<" && !quoted) angle = true;
+    else if (c === ">" && !quoted) angle = false;
+    else if ((c === "," || c === ";") && !quoted && !angle) {
+      parts.push(current);
+      current = "";
+      continue;
+    }
+    current += c;
+  }
+  return [...parts, current]
     .map((part) => part.trim())
     .filter(Boolean)
     .map((part) => {
-      const match = /^(.*?)\s*<([^>]+)>$/.exec(part);
-      return match ? { name: match[1]?.replace(/^"|"$/g, "") || null, email: match[2] ?? "" } : { name: null, email: part };
+      const start = part.lastIndexOf("<");
+      if (start < 0 || !part.endsWith(">")) return { name: null, email: part };
+      const name = part.slice(0, start).trim().replace(/^"+|"+$/g, "").trim();
+      return { name: name || null, email: part.slice(start + 1, -1).trim() };
     });
 }
 
-export function formatAddresses(list: Address[] | null): string {
-  return (list ?? []).map((address) => (address.name ? `${address.name} <${address.email}>` : address.email)).join(", ");
-}
+const formatAddress = ({ name, email }: Address): string => {
+  if (!name) return email;
+  return `${/[,;<>"]/.test(name) ? `"${name.replaceAll('"', "")}"` : name} <${email}>`;
+};
+
+/** Addresses as `parseAddresses` reads them. */
+export const formatAddresses = (list: Address[] | null): string => (list ?? []).map(formatAddress).join(", ");
 
 export interface Attachment {
   blobId: string;
@@ -329,7 +373,12 @@ export interface Draft {
   html?: string;
   inReplyTo?: string[] | null;
   references?: string[] | null;
+  /** The window says it goes out end-to-end encrypted: then it does, or not at all (`NotSealed`). */
+  sealed?: boolean;
 }
+
+/** It cannot go out end-to-end encrypted, though the window said so; nothing was sent. */
+export class NotSealed extends Error {}
 
 /** What was sent: where, and the submission – to take it back while it is held. */
 export interface Sent {
@@ -344,11 +393,12 @@ export interface Sent {
  * (RFC 8621, 7: HOLDFOR), so that it can be taken back until then. */
 export async function send(jmap: Jmap, draft: Draft, holdSeconds = 0): Promise<Sent> {
   const accountId = draft.identity.accountId;
+  const recipients = await sealedTo(jmap, draft);
+  if (draft.sealed && !recipients) throw new NotSealed();
   const boxes = await mailboxes(jmap, accountId);
   const drafts = boxes.find((box) => box.role === "drafts");
   const sent = boxes.find((box) => box.role === "sent");
   if (!drafts) throw new Error("no Drafts mailbox");
-  const recipients = await sealedTo(jmap, draft);
   if (recipients) return sendSealed(jmap, draft, recipients, drafts, sent, holdSeconds);
   const attachments = await Promise.all((draft.files ?? []).map((entry) => entry.attachment ?? upload(jmap, accountId, entry.file)));
   const email: Record<string, unknown> = {
@@ -505,12 +555,12 @@ async function sendSealed(jmap: Jmap, draft: Draft, recipients: string[], drafts
 export async function unsend(jmap: Jmap, sent: Sent): Promise<void> {
   await jmap.set([MAIL, SUBMISSION], "EmailSubmission", sent.accountId, { update: { [sent.submissionId]: { undoStatus: "canceled" } } });
   try {
-    await destroy(jmap, sent.accountId, [sent.emailId]);
+    await jmap.destroy([MAIL], "Email", sent.accountId, [sent.emailId]);
   } catch (failure) {
     // Kept by a hold: it was not sent all the same, so it goes to the Trash instead.
     if (!isHeld(failure)) throw failure;
     const trash = (await mailboxes(jmap, sent.accountId)).find((box) => box.role === "trash");
-    if (trash) await moveMany(jmap, sent.accountId, [sent.emailId], trash.id);
+    if (trash) await jmap.set([MAIL], "Email", sent.accountId, { update: { [sent.emailId]: { mailboxIds: { [trash.id]: true } } } });
   }
 }
 
@@ -527,12 +577,12 @@ export async function updateMailbox(jmap: Jmap, accountId: string, id: string, c
 /** Destroys a mailbox; its emails go to the Trash first (they would be lost otherwise). */
 export async function destroyMailbox(jmap: Jmap, accountId: string, box: Mailbox, trash: Mailbox | undefined): Promise<void> {
   const ids = trash && box.totalEmails > 0 ? await idsIn(jmap, accountId, box.id) : [];
-  if (trash) await moveMany(jmap, accountId, ids, trash.id);
+  if (trash) await moveMany(jmap, accountId, ids, box.id, trash.id);
   try {
     await jmap.destroy([MAIL], "Mailbox", accountId, [box.id], { onDestroyRemoveEmails: !trash });
   } catch (failure) {
     // The folder stays – kept by a hold, say –, and so do its emails in it.
-    await moveMany(jmap, accountId, ids, box.id);
+    await moveMany(jmap, accountId, ids, trash?.id ?? box.id, box.id);
     throw failure;
   }
 }
@@ -547,17 +597,18 @@ async function idsIn(jmap: Jmap, accountId: string, mailbox: string): Promise<st
   }
 }
 
-/** Moves emails to another mailbox – out of every other. */
-export async function moveMany(jmap: Jmap, accountId: string, ids: string[], to: string): Promise<void> {
+/** Moves emails from one mailbox to another; other mailboxes they are in keep them. */
+export async function moveMany(jmap: Jmap, accountId: string, ids: string[], from: string, to: string): Promise<void> {
+  if (from === to) return;
   for (let start = 0; start < ids.length; start += 200) {
-    const update = Object.fromEntries(ids.slice(start, start + 200).map((id) => [id, { mailboxIds: { [to]: true } }]));
+    const update = Object.fromEntries(ids.slice(start, start + 200).map((id) => [id, { [pointer("mailboxIds", from)]: null, [pointer("mailboxIds", to)]: true }]));
     await jmap.set([MAIL], "Email", accountId, { update });
   }
 }
 
-/** Destroys every email in a mailbox (emptying the Trash), but what a hold keeps. */
+/** Empties a mailbox: what is in it goes for good, but what a hold keeps and what is in another mailbox, too. */
 export async function emptyMailbox(jmap: Jmap, accountId: string, mailbox: string): Promise<void> {
-  await destroy(jmap, accountId, await idsIn(jmap, accountId, mailbox));
+  await destroy(jmap, accountId, await idsIn(jmap, accountId, mailbox), mailbox);
 }
 
 export interface TreeEntry {

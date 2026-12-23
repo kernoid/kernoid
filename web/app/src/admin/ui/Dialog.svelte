@@ -3,6 +3,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
 
+  import { beside } from "../../ui/beside.js";
   import { modal } from "../../ui/modal.js";
 
   let { title, onClose, wide = false, children }: { title: string; onClose: () => void; wide?: boolean; children: Snippet } = $props();
@@ -10,8 +11,7 @@
   const keyboard = modal(() => onClose());
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<div {@attach keyboard} class="overlay" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" onclick={(event) => event.target === event.currentTarget && onClose()}>
+<div {@attach keyboard} class="overlay" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" {@attach beside(() => onClose())}>
   <div class="dialog" class:wide>
     <h2>{title}</h2>
     {@render children()}

@@ -5,6 +5,7 @@
 <script lang="ts">
   import { library } from "../e2e/e2e.svelte.js";
   import { t } from "../i18n.js";
+  import { saveFile } from "../ui/save.js";
   import { admin, need } from "./api.svelte.js";
   import { Action } from "./ui.svelte.js";
   import Outcome from "./ui/Outcome.svelte";
@@ -22,10 +23,7 @@
       const ring = new module.Keyring();
       ring.importSecret(new Uint8Array(await file.arrayBuffer()));
       const secret = ring.decrypt(binary(copy.protected), []).data;
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob([secret.slice().buffer], { type: "application/pgp-keys" }));
-      link.download = `kernoid-key-${copy.fingerprint.slice(0, 16)}.asc`;
-      link.click();
+      saveFile(`kernoid-key-${copy.fingerprint.slice(0, 16)}.asc`, new Blob([secret.slice().buffer], { type: "application/pgp-keys" }));
     }, t("The key of {name} was saved as a file. Hand it over in person; whoever has it can read their mail.", { name }));
   }
 </script>

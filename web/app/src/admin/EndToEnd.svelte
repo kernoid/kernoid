@@ -6,6 +6,7 @@
   import { loaded } from "../app.svelte.js";
   import { base64, library } from "../e2e/e2e.svelte.js";
   import { t } from "../i18n.js";
+  import { saveFile } from "../ui/save.js";
   import { admin, need } from "./api.svelte.js";
   import { Action } from "./ui.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
@@ -41,10 +42,7 @@
       const ring = new module.Keyring();
       const fingerprint = ring.generate("pqc", [`recovery@${location.hostname}`]);
       const secret = ring.exportSecret(fingerprint);
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob([secret], { type: "application/pgp-keys" }));
-      link.download = `kernoid-recovery-key-${fingerprint.slice(0, 16)}.asc`;
-      link.click();
+      saveFile(`kernoid-recovery-key-${fingerprint.slice(0, 16)}.asc`, new Blob([secret], { type: "application/pgp-keys" }));
       await need(admin.PUT("/v1/tenant/e2e/recovery-key", { body: { public_key: base64(ring.publicKey(fingerprint)) } }));
       await policy.refetch();
     }, t("The recovery key's secret was saved as a file. Keep it apart, offline – kernoid does not have it."));

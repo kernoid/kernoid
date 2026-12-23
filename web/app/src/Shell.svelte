@@ -11,6 +11,7 @@
   import { t } from "./i18n.js";
   import { CALENDARS, CONTACTS, FILENODE, type Jmap, MAIL, NOTIFICATIONS } from "./jmap.js";
   import MailNotifications from "./mail/MailNotifications.svelte";
+  import { syncPush } from "./mail/notify.svelte.js";
   import MailView from "./mail/MailView.svelte";
   import CalendarView from "./calendar/CalendarView.svelte";
   import TasksView from "./tasks/TasksView.svelte";
@@ -71,6 +72,8 @@
 
   const login = new LoginClient({ cookies: true });
   async function logout(): Promise<void> {
+    // While the session still counts: this browser is not to be woken for the account any more.
+    if (jmap) await syncPush(jmap, false).catch(() => undefined);
     const next = await login.logout().catch(() => null);
     window.location.assign(next ?? "/login/account");
   }

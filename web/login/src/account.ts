@@ -4,6 +4,7 @@
 
 import { showLogin, showSecondFactor, showSetup } from "./factors.js";
 import { t, when } from "./i18n.js";
+import { ownPage } from "./next.js";
 import { show } from "./screen.svelte.js";
 import Choice from "./screens/Choice.svelte";
 import { client, currentSession } from "./session.js";
@@ -17,7 +18,7 @@ const NEXT = "kernoid.next";
 export function rememberNext(): void {
   const next = new URLSearchParams(window.location.search).get("next");
   try {
-    if (next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\")) {
+    if (next && ownPage(next, window.location.origin)) {
       sessionStorage.setItem(NEXT, next);
     }
   } catch {
@@ -27,7 +28,7 @@ export function rememberNext(): void {
 
 function takeNext(): string | undefined {
   try {
-    const next = sessionStorage.getItem(NEXT) ?? undefined;
+    const next = ownPage(sessionStorage.getItem(NEXT), window.location.origin);
     sessionStorage.removeItem(NEXT);
     return next;
   } catch {

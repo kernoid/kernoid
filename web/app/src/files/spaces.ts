@@ -7,6 +7,7 @@
 
 import { base64, e2e, lookup, OPENPGP, unlockedRing } from "../e2e/e2e.svelte.js";
 import { FILENODE, type Jmap, JmapError } from "../jmap.js";
+import { saveFile } from "../ui/save.js";
 import { children, type FileNode, level as levelOf, type Principal, principals } from "./model.js";
 import { openContent, openNames } from "./vault.js";
 
@@ -41,6 +42,13 @@ function call<T>(method: string, ...args: unknown[]): Promise<T> {
       if (event.data.error !== undefined) handler.reject(new JmapError("vault", event.data.error));
       else handler.resolve(event.data.result);
     };
+    // It did not load, or broke: nobody answers any more, and the next call makes another.
+    made.onerror = (event) => {
+      if (worker === made) worker = opened = undefined;
+      made.terminate();
+      for (const { reject } of waiting.values()) reject(new JmapError("vault", event.message));
+      waiting.clear();
+    };
     return made;
   })();
   const id = ++next;
@@ -52,7 +60,11 @@ function call<T>(method: string, ...args: unknown[]): Promise<T> {
 
 /** The account's vaults in the worker, opened once per page. */
 async function vaults(jmap: Jmap): Promise<void> {
-  opened ??= call<void>("open", jmap.session.username, "web");
+  opened ??= call<void>("open", jmap.session.username, "web").catch((failure: unknown) => {
+    // Tried again the next time, not only after the page is loaded anew.
+    opened = undefined;
+    throw failure;
+  });
   return opened;
 }
 
@@ -158,10 +170,7 @@ export async function read(jmap: Jmap, node: FileNode, file: string): Promise<Ui
 /** A file of the vault, decrypted here and saved under its name. */
 export async function save(jmap: Jmap, node: FileNode, entry: Entry): Promise<void> {
   const data = await read(jmap, node, entry.id);
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([data.slice().buffer], { type: entry.mediaType ?? "application/octet-stream" }));
-  link.download = entry.name;
-  link.click();
+  saveFile(entry.name, new Blob([data.slice().buffer], { type: entry.mediaType ?? "application/octet-stream" }));
 }
 
 export async function rename(jmap: Jmap, node: FileNode, parent: string | null, entry: string, newName: string): Promise<void> {

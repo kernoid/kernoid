@@ -2,6 +2,7 @@
 // Files over JMAP (draft-ietf-jmap-filenode): the stores the user reaches – their own, those shared with them, the
 // tenant's drives –, directories and files with the rights on them, uploads, sharing, versions, the trash.
 
+import { t } from "../i18n.js";
 import { FILENODE, FILE_LINKS, FILE_VERSIONS, type Jmap, JmapError, PRINCIPALS } from "../jmap.js";
 import { openNames } from "./vault.js";
 
@@ -250,6 +251,24 @@ export async function principals(jmap: Jmap, ids: string[]): Promise<Principal[]
   if (ids.length === 0) return [];
   return (await jmap.call<{ list: Principal[] }>(USING, "Principal/get", { accountId: jmap.account(PRINCIPALS), ids })).list;
 }
+
+/** With whom something is shared now, each at `levelOf`. One the server does not tell of is listed, too: left out, saving
+ * would take it away. */
+export async function sharedWith<L>(jmap: Jmap, shareWith: object | null | undefined, levelOf: (principal: string) => L): Promise<{ principal: Principal; level: L }[]> {
+  const ids = Object.keys(shareWith ?? {});
+  const known = new Map((await principals(jmap, ids)).map((principal) => [principal.id, principal]));
+  return ids.map((id) => ({ principal: known.get(id) ?? { id, type: "other", name: t("Unknown ({id})", { id }), email: null }, level: levelOf(id) }));
+}
+
+/** The rights at these levels. Where the level is as before, so are the rights: another program may have given others than
+ * the app's. */
+export const rightsAt = (entries: { principal: Principal; level: keyof typeof LEVELS }[], before: Record<string, Rights> | null | undefined): Record<string, Rights> =>
+  Object.fromEntries(
+    entries.map(({ principal: { id }, level: wanted }) => {
+      const now = before?.[id];
+      return [id, now && level(now) === wanted ? now : LEVELS[wanted]];
+    }),
+  );
 
 /** Sets with whom a directory is shared, replacing what was. */
 export async function share(jmap: Jmap, accountId: string, node: FileNode, shareWith: Record<string, Rights>): Promise<void> {

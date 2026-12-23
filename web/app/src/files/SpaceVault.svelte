@@ -38,6 +38,12 @@
   let moving = $state<{ entry: spaces.Entry; targets: { id: string | null; path: string }[] }>();
   let viewing = $state<{ entry: spaces.Entry; url: string; body: Uint8Array }>();
 
+  // What was decrypted to be shown is let go of with the viewer, or the vault.
+  $effect(() => {
+    const url = viewing?.url;
+    return () => url && URL.revokeObjectURL(url);
+  });
+
   async function load(): Promise<void> {
     entries = await spaces.list(jmap, vault, here);
   }
@@ -80,13 +86,15 @@
     void load().catch((failure: unknown) => (error = failure));
   }
 
-  function upload(files: FileList | null | undefined): void {
-    if (!files?.length) return;
+  /** Files chosen, or dropped on the page while the vault is open. */
+  export function upload(files: FileList | null | undefined): void {
+    if (!files?.length || !entered || reader || showTrash || busy) return;
     const chosen = Array.from(files);
-    const parent = here;
+    // Where they were dropped, whatever the page shows by the time they are there.
+    const [parent, into] = [here, vault];
     uploads = chosen.map((file) => file.name);
     void run(async () => {
-      for (const file of chosen) await spaces.upload(jmap, vault, parent, file);
+      for (const file of chosen) await spaces.upload(jmap, into, parent, file);
     });
   }
 
@@ -245,7 +253,6 @@
     inline={shownFile.url}
     body={shownFile.body}
     onclose={() => {
-      URL.revokeObjectURL(shownFile.url);
       viewing = undefined;
       touch("FileNode");
     }}

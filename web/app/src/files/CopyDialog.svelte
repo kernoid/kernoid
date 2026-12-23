@@ -61,7 +61,7 @@
 
 <div {@attach keyboard} class="overlay" role="dialog" aria-modal="true" aria-label={t("Copy or move")}>
   <form class="dialog" onsubmit={(event) => void submit(event)}>
-    <h2>„{node.name}“</h2>
+    <h2>{t("“{name}”", { name: node.name })}</h2>
     <label>
       <span>{t("Copy to")}</span>
       <select bind:value={target} onchange={() => (trail = [])}>

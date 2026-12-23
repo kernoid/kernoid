@@ -43,7 +43,6 @@
     type Rights,
     type Store,
     children,
-    createDirectory,
     destroy,
     downloadPath,
     formatSize,
@@ -56,12 +55,12 @@
     sortNodes,
     stores,
     trash,
-    uploadFile,
   } from "./model.js";
   import ShareDialog from "./ShareDialog.svelte";
   import { current, e2e, refresh as refreshE2e } from "../e2e/e2e.svelte.js";
   import Unlock from "../e2e/Unlock.svelte";
-  import { createDirectoryIn, inVault, renameIn, saveFrom, uploadInto } from "./vault.js";
+  import { newDirectoryIn, uploadAll } from "./into.js";
+  import { inVault, renameIn, saveFrom } from "./vault.js";
   import * as spaces from "./spaces.js";
   import SpaceVault from "./SpaceVault.svelte";
   import VersionsDialog from "./VersionsDialog.svelte";
@@ -83,6 +82,7 @@
   }
 
   function open(account: string, directory: string | null): void {
+    spaceVault = undefined;
     window.location.hash = `#/files/${encodeURIComponent(account)}${directory ? `/${encodeURIComponent(directory)}` : ""}`;
   }
 
@@ -126,6 +126,12 @@
   let connecting = $state(false);
   /** A vault on a space opened (KPR 0006, 10): shown by SpaceVault instead of the list. */
   let spaceVault = $state<FileNode>();
+  let vaultView = $state<SpaceVault>();
+  // Another store or directory: the vault is left.
+  $effect(() => {
+    void [account, directory];
+    spaceVault = undefined;
+  });
   /** The names of vaults on spaces this page has opened, by their directory's id – the store knows only ids. */
   let spaceNames = $state<Record<string, string>>({});
   let note = $state<string>();
@@ -188,67 +194,66 @@
 
   function upload(files: FileList | null | undefined): void {
     if (!files?.length || !here.mayAddChildren) return;
-    const parent = directory;
+    // Where it was dropped, whatever the page shows by the time it is there.
+    const target = { account, directory };
     const chosen = Array.from(files);
     uploads = chosen.map((file) => ({ name: file.name, sent: 0, total: file.size }));
-    void run(async () => {
-      for (const [index, file] of chosen.entries()) {
-        const existing = (list.value ?? []).find((node) => node.name === file.name);
-        const progress = (sent: number, total: number) => {
-          const entry = uploads[index];
-          if (entry) uploads[index] = { ...entry, sent, total };
-        };
-        if (vaultHere && parent) await uploadInto(jmap, account, vaultHere, parent, file, progress, existing);
-        else await uploadFile(jmap, account, parent, file, progress, existing);
-      }
-    });
+    void run(() =>
+      uploadAll(jmap, target, chosen, (index, sent, total) => {
+        const entry = uploads[index];
+        if (entry) uploads[index] = { ...entry, sent, total };
+      }),
+    );
   }
 
   async function newDirectory(): Promise<void> {
+    const target = { account, directory };
     const name = await ask(t("Name of the new folder"));
-    if (!name?.trim()) return;
-    if (vaultHere && directory) void run(() => createDirectoryIn(jmap, account, vaultHere, directory, name.trim()));
-    else void run(() => createDirectory(jmap, account, directory, name.trim()));
+    if (name?.trim()) void run(() => newDirectoryIn(jmap, target, name.trim()));
   }
 
   async function newVault(): Promise<void> {
+    const target = { account, directory };
     const name = await ask(t("Name of the new vault"));
     if (!name?.trim()) return;
     // Every new vault is a space (KPR 0006, 10).
-    void run(async () => void (await spaces.create(jmap, account, directory, name.trim())));
+    void run(async () => void (await spaces.create(jmap, target.account, target.directory, name.trim())));
   }
 
   async function moveOnto(node: FileNode): Promise<void> {
+    const at = account;
     const question = t("Copy this vault into a new one beside it, kept end to end with post-quantum keys? The old vault stays until you remove it.");
     if (!(await sure(question, t("Copy into a new vault"), { danger: false }))) return;
     void run(async () => {
-      await spaces.moveVault(jmap, account, node);
+      await spaces.moveVault(jmap, at, node);
       note = t("Copied into a new vault. Check it, then remove the old one.");
     });
   }
 
   async function renameNode(node: FileNode): Promise<void> {
+    const at = account;
     if (node["kernoid:space"]) {
       const name = await ask(t("Rename the vault"), label(node));
       if (!name?.trim()) return;
       void run(async () => {
-        await spaces.renameVault(jmap, account, node, name.trim());
+        await spaces.renameVault(jmap, at, node, name.trim());
         spaceNames = { ...spaceNames, [node.id]: name.trim() };
       });
       return;
     }
     const name = await ask(t("New name"), node.name);
     if (!name?.trim() || name.trim() === node.name) return;
-    if (inVault(node)) void run(() => renameIn(jmap, account, node, name.trim()));
-    else void run(() => rename(jmap, account, node, name.trim()));
+    if (inVault(node)) void run(() => renameIn(jmap, at, node, name.trim()));
+    else void run(() => rename(jmap, at, node, name.trim()));
   }
 
   async function remove(node: FileNode): Promise<void> {
+    const at = account;
     const target = bin.value;
     if (inTrash || !target || node.role) {
-      if (await sure(t("Delete this for good?"), t("Delete for good"))) void run(() => destroy(jmap, account, node));
+      if (await sure(t("Delete this for good?"), t("Delete for good"))) void run(() => destroy(jmap, at, node));
     } else {
-      void run(() => move(jmap, account, node, target.id));
+      void run(() => move(jmap, at, node, target.id));
     }
   }
 
@@ -290,11 +295,14 @@
     ondrop={(event) => {
       event.preventDefault();
       dragging = false;
-      upload(event.dataTransfer?.files);
+      // An open vault takes them itself: what lies around it is not encrypted.
+      if (spaceVault) vaultView?.upload(event.dataTransfer?.files);
+      else upload(event.dataTransfer?.files);
     }}
   >
     {#if spaceVault}
       <SpaceVault
+        bind:this={vaultView}
         {account}
         vault={spaceVault}
         onclose={() => {

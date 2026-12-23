@@ -6,6 +6,7 @@
   import { loaded } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { t } from "../i18n.js";
+  import { beside } from "../ui/beside.js";
   import { modal } from "../ui/modal.js";
   import { kindOf, text } from "./kind.js";
 
@@ -39,7 +40,6 @@
 </script>
 
 <!-- A click beside the sheet closes it; the keyboard closes it with Escape (ui/modal.ts). -->
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <div
   {@attach keyboard}
   class="overlay viewer"
@@ -47,7 +47,7 @@
   aria-modal="true"
   aria-label={name}
   tabindex="-1"
-  onclick={(event) => event.target === event.currentTarget && onclose()}
+  {@attach beside(() => onclose())}
 >
   <div class="sheet">
     <header class="toolbar">

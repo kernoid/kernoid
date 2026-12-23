@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Contacts over JMAP (RFC 9610): address books and cards as JSContact.
 
-import { putSealed, removeSealed, sealedEntries } from "../e2e/sealed.js";
+import { changeSealed, putSealed, removeSealed, sealedEntries } from "../e2e/sealed.js";
 import { CONTACTS, type Jmap } from "../jmap.js";
+import { type Patch, firstChanged, patched } from "../patch.js";
 import { brought } from "../ui/attachments.js";
 
 /** What one may do in an address book (RFC 9610, 2.1): kernoid takes the sets of `LEVELS` and no others. */
@@ -78,7 +79,7 @@ export function withPhoto(media: Card["media"], photo: Pick<Medium, "blobId" | "
   return kept.length > 0 ? Object.fromEntries(kept) : null;
 }
 
-export function fullName(card: Card): string {
+export function fullName(card: Pick<Card, "name" | "emails">): string {
   if (card.name?.full) return card.name.full;
   const parts = card.name?.components?.map((part) => part.value).filter(Boolean) ?? [];
   return parts.join(" ") || Object.values(card.emails ?? {})[0]?.address || "";
@@ -120,6 +121,7 @@ export async function cards(jmap: Jmap, books: AddressBook[], text: string): Pro
   return out.sort((a, b) => fullName(a).localeCompare(fullName(b)));
 }
 
+/** What the app changes in a contact: its name, and of its addresses, phone numbers, organizations and notes the first. */
 export interface CardForm {
   book: AddressBook;
   name: string;
@@ -131,34 +133,59 @@ export interface CardForm {
   photo?: Pick<Medium, "blobId" | "mediaType"> | null;
 }
 
-function object(form: CardForm): Record<string, unknown> {
+const first = <T>(entries: Record<string, T> | null | undefined): T | undefined => Object.values(entries ?? {})[0];
+
+/** What the form shows of a contact. */
+export const formOf = (card: Card | undefined): Omit<CardForm, "book" | "photo"> => ({
+  name: card ? fullName(card) : "",
+  email: first(card?.emails)?.address ?? "",
+  phone: first(card?.phones)?.number ?? "",
+  organization: first(card?.organizations)?.name ?? "",
+  note: first(card?.notes)?.note ?? "",
+});
+
+/** What the form changes in a contact, and nothing else: further addresses and numbers, their labels, the parts of the name
+ * and what another program wrote stay. */
+export function changes(card: Partial<Card>, form: CardForm): Patch {
   return {
-    name: { full: form.name },
-    emails: form.email ? { e1: { "@type": "EmailAddress", address: form.email } } : null,
-    phones: form.phone ? { p1: { "@type": "Phone", number: form.phone } } : null,
-    organizations: form.organization ? { o1: { "@type": "Organization", name: form.organization } } : null,
-    notes: form.note ? { n1: { "@type": "Note", note: form.note } } : null,
+    // The parts of another name are not known.
+    ...(form.name === fullName(card) ? {} : { name: { full: form.name } }),
+    ...firstChanged("emails", card.emails, "address", form.email, ["e1", { "@type": "EmailAddress" }]),
+    ...firstChanged("phones", card.phones, "number", form.phone, ["p1", { "@type": "Phone" }]),
+    ...firstChanged("organizations", card.organizations, "name", form.organization, ["o1", { "@type": "Organization" }]),
+    ...firstChanged("notes", card.notes, "note", form.note, ["n1", { "@type": "Note" }]),
   };
 }
 
-/** Makes a contact; its id. */
-export async function create(jmap: Jmap, form: CardForm): Promise<string> {
-  if (encryptedBook(form.book)) {
-    return putSealed(jmap, CONTACTS, form.book.accountId, form.book.id, undefined, { "@type": "Card", version: "1.0", ...object(form) });
-  }
-  const { accountId } = form.book;
-  const media = form.photo ? await brought(jmap, { media: withPhoto(null, form.photo) }, accountId, accountId) : {};
-  const result = await jmap.set([CONTACTS], "ContactCard", accountId, {
-    create: { c: { "@type": "Card", version: "1.0", ...object(form), ...media, addressBookIds: { [form.book.id]: true } } },
-  });
+/** Stores a contact in an address book; its id. `from` is the account its pictures are in. */
+async function make(jmap: Jmap, book: AddressBook, value: Record<string, unknown>, from: string): Promise<string> {
+  const { accountId } = book;
+  if (encryptedBook(book)) return putSealed(jmap, CONTACTS, accountId, book.id, undefined, value);
+  const there = await brought(jmap, value, from, accountId);
+  const result = await jmap.set([CONTACTS], "ContactCard", accountId, { create: { c: { ...there, addressBookIds: { [book.id]: true } } } });
   return (result.created as Record<string, { id: string }>).c?.id ?? "";
 }
 
+/** Makes a contact; its id. */
+export function create(jmap: Jmap, form: CardForm): Promise<string> {
+  const media = form.photo && !encryptedBook(form.book) ? { media: withPhoto(null, form.photo) } : {};
+  return make(jmap, form.book, { "@type": "Card", version: "1.0", ...patched({}, changes({}, form)), ...media }, form.book.accountId);
+}
+
+/** What is made in the other address book: the contact with all it has, changed as the form says. The pictures kernoid keeps
+ * do not go into an encrypted one. */
+export function carried(card: Card, form: CardForm): Record<string, unknown> {
+  const { id: _id, accountId: _account, addressBookIds: _books, media, ...rest } = patched(card, changes(card, form));
+  const all = form.photo === undefined ? (media ?? {}) : (withPhoto(media, form.photo) ?? {});
+  const kept = Object.entries(all).filter(([, medium]) => !encryptedBook(form.book) || !medium.blobId);
+  return { "@type": "Card", version: "1.0", ...rest, ...(kept.length > 0 ? { media: Object.fromEntries(kept) } : {}) };
+}
+
 export async function update(jmap: Jmap, card: Card, form: CardForm, books: AddressBook[] = []): Promise<void> {
-  // Into or out of an encrypted address book: made anew there, removed here.
+  // Into another account, into or out of an encrypted address book: made anew there, removed here.
   const from = books.find((entry) => entry.accountId === card.accountId && card.addressBookIds[entry.id]);
-  if (from && from.id !== form.book.id && (encryptedBook(from) || encryptedBook(form.book))) {
-    const id = await create(jmap, form);
+  if (card.accountId !== form.book.accountId || (from && from.id !== form.book.id && (encryptedBook(from) || encryptedBook(form.book)))) {
+    const id = await make(jmap, form.book, carried(card, form), card.accountId);
     try {
       await remove(jmap, card, books);
     } catch (failure) {
@@ -168,12 +195,13 @@ export async function update(jmap: Jmap, card: Card, form: CardForm, books: Addr
     }
     return;
   }
+  const patch = changes(card, form);
   if (encryptedBook(form.book)) {
-    await putSealed(jmap, CONTACTS, form.book.accountId, form.book.id, card.id, { "@type": "Card", version: "1.0", ...object(form) });
+    await changeSealed<object>(jmap, CONTACTS, form.book.accountId, form.book.id, card.id, (value) => patched(value, patch));
     return;
   }
   await jmap.set([CONTACTS], "ContactCard", form.book.accountId, {
-    update: { [card.id]: { ...object(form), ...(form.photo === undefined ? {} : { media: withPhoto(card.media, form.photo) }), addressBookIds: { [form.book.id]: true } } },
+    update: { [card.id]: { ...patch, ...(form.photo === undefined ? {} : { media: withPhoto(card.media, form.photo) }), addressBookIds: { [form.book.id]: true } } },
   });
 }
 

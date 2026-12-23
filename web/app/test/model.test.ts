@@ -1,12 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 
-import { address, answer, type CalendarEvent, create, type EventForm, localInput, me, update, withheld } from "../src/calendar/model.js";
+import { answer, type CalendarEvent, create, type EventForm, localInput, me, update, withheld } from "../src/calendar/model.js";
+import { address } from "../src/calendar/participants.js";
 import { LEVELS, formatSize, level, sortNodes } from "../src/files/model.js";
 import { type Jmap, JmapError, MAIL } from "../src/jmap.js";
 import { formatAddresses, parseAddresses } from "../src/mail/model.js";
 
 describe("addresses", () => {
+  it("keep a name with a comma, a semicolon or brackets in one piece", () => {
+    const list = [
+      { name: "Smith, John", email: "john@example.org" },
+      { name: "Sales; Berlin", email: "sales@example.org" },
+      { name: "eve@evil.example>, x <y", email: "bob@example.org" },
+      { name: null, email: "carol@example.org" },
+    ];
+    expect(formatAddresses(list)).toBe('"Smith, John" <john@example.org>, "Sales; Berlin" <sales@example.org>, "eve@evil.example>, x <y" <bob@example.org>, carol@example.org');
+    expect(parseAddresses(formatAddresses(list))).toEqual(list);
+    expect(parseAddresses(formatAddresses([{ name: 'The "Boss", Ann', email: "ann@example.org" }]))).toEqual([{ name: "The Boss, Ann", email: "ann@example.org" }]);
+    expect(parseAddresses("; ,")).toEqual([]);
+  });
+
   it("are read and written back", () => {
     const list = parseAddresses('Bob <bob@firma.example>, carol@example.org; "Dave D." <dave@example.org>');
     expect(list).toEqual([

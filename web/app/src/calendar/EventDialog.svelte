@@ -22,7 +22,6 @@
   import {
     type Calendar,
     type EventForm,
-    address,
     answer,
     canInvite,
     create,
@@ -34,7 +33,10 @@
     newMeeting,
     remove,
     removeInstance,
-    times,
+    type Shown,
+    backwards,
+    shownOf,
+    switched,
     update,
     updateInstance,
     elsewhere,
@@ -42,6 +44,7 @@
     move,
     places,
   } from "./model.js";
+  import { address } from "./participants.js";
   import Seen from "./Seen.svelte";
   import { repeats } from "./series.js";
   import { seenChange, seenOf } from "./seen.js";
@@ -83,25 +86,18 @@
   // svelte-ignore state_referenced_locally
   if (!begin.timed) defaultStart.setHours(new Date().getHours() + 1, 0, 0, 0);
   const defaultEnd = new Date(defaultStart.getTime() + 3_600_000);
-  const [startText, endText] = instance ? times(instance) : [localInput(defaultStart), localInput(defaultEnd)];
+  // svelte-ignore state_referenced_locally
+  const own = addresses[0] ?? jmap.session.username;
+  const shownFirst: Shown = instance
+    ? shownOf(instance, own)
+    : { title: "", allDay: false, start: localInput(defaultStart), end: localInput(defaultEnd), location: "", meeting: "", description: "", participants: "", links: {} };
 
   let calendarId = $state(initialCalendar ? `${initialCalendar.accountId}/${initialCalendar.id}` : "");
-  let title = $state(instance?.title ?? "");
-  let allDay = $state(instance?.showWithoutTime ?? false);
-  let start = $state(startText);
-  let end = $state(endText);
-  let location = $state(Object.values(instance?.locations ?? {})[0]?.name ?? "");
-  let meeting = $state(Object.values(instance?.virtualLocations ?? {})[0]?.uri ?? "");
-  let description = $state(instance?.description ?? "");
-  const others = Object.values(instance?.participants ?? {})
-    .map(address)
-    // svelte-ignore state_referenced_locally
-    .filter((entry) => entry && !addresses.includes(entry.toLowerCase()));
-  let participants = $state(others.join(", "));
+  let { title, allDay, start, end, location, meeting, description, participants } = $state(shownFirst);
+  let links = $state.raw<Links>(shownFirst.links);
   let repeat = $state<EventForm["repeat"]>((instance?.recurrenceRule?.frequency as EventForm["repeat"]) ?? "");
   const seenBefore = seenOf(instance);
   let seen = $state(seenBefore);
-  let links = $state.raw<Links>(instance?.links ?? {});
   let uploading = $state(0);
   let error = $state<unknown>();
   let busy = $state(false);
@@ -112,15 +108,27 @@
   const single = $derived(series && scope === "one");
   const offered = loaded(meetingsOffered);
 
+  /** How it repeats is said by the series alone. */
+  const repeatOf = (event: CalendarEvent | undefined) => (event?.recurrenceRule?.frequency as EventForm["repeat"]) ?? "";
   $effect(() => {
-    const event = base.value;
-    if (!event || !series) return;
-    [start, end] = scope === "all" ? times(event) : [startText, endText];
-    repeat = (event.recurrenceRule?.frequency as EventForm["repeat"]) ?? "";
-    links = (scope === "all" ? event.links : instance?.links) ?? {};
-    // An instance alone stays in the calendar of its series.
-    if (scope === "one" && initialCalendar) calendarId = `${initialCalendar.accountId}/${initialCalendar.id}`;
+    if (series) repeat = repeatOf(base.value);
   });
+
+  /** From one event of the series to all of it, or back: the other's values, but for what was typed. */
+  function choose(next: "one" | "all"): void {
+    const event = base.value;
+    if (!instance || !event || next === scope) return;
+    const [one, all] = [shownOf(instance, own), shownOf(event, own)];
+    const now = { title, allDay, start, end, location, meeting, description, participants, links };
+    ({ title, allDay, start, end, location, meeting, description, participants, links } = next === "all" ? switched(now, one, all) : switched(now, all, one));
+    scope = next;
+    if (next === "all") return;
+    // One event alone repeats and stays with its series.
+    repeat = repeatOf(event);
+    if (initialCalendar) calendarId = `${initialCalendar.accountId}/${initialCalendar.id}`;
+  }
+  /** What the form is about. */
+  const about = $derived(series && scope === "all" ? base.value : instance);
 
   // The link goes into the description too: not every calendar program shows a conference (RFC 7986).
   const meetingLine = (url: string) => `${t("Video meeting")}: ${url}`;
@@ -133,8 +141,6 @@
     meeting = "";
   }
 
-  // svelte-ignore state_referenced_locally
-  const own = addresses[0] ?? jmap.session.username;
   const mine = $derived(instance ? me(instance, addresses) : undefined);
   // The organizer edits; an invited person answers. Without participants anyone who may write edits.
   const organizer = $derived(
@@ -189,7 +195,7 @@
   /** Asks before what single events of the series have of their own is lost. */
   async function mayLose(): Promise<boolean> {
     const event = base.value;
-    const count = instance && !single && event && chosen ? loses(event, form(), own) : 0;
+    const count = instance && !single && event && chosen ? loses(event, form()) : 0;
     if (count === 0) return true;
     const text =
       count === 1
@@ -199,11 +205,15 @@
   }
 
   const save = async () => {
+    if (backwards({ allDay, start, end })) {
+      error = new Error(t("The end is before the start"));
+      return;
+    }
     if (!(await mayLose())) return;
     await run(async () => {
       const event = base.value;
       if (instance && single && event && instance.recurrenceId)
-        await updateInstance(jmap, event, instance, form(), own);
+        await updateInstance(jmap, event, instance, form());
       else if (instance && initialCalendar && chosen && elsewhere(initialCalendar, chosen)) {
         // What is stored now, not what this page saw.
         if (!event) throw new Error(t("The event is not there any more."));
@@ -245,11 +255,11 @@
       <fieldset class="choice">
         <legend class="muted">{t("Part of a series")}</legend>
         <label class="inline">
-          <input type="radio" name="scope" value="one" bind:group={scope} />
+          <input type="radio" name="scope" value="one" checked={scope === "one"} onchange={() => choose("one")} />
           <span>{t("This event")}</span>
         </label>
         <label class="inline">
-          <input type="radio" name="scope" value="all" bind:group={scope} />
+          <input type="radio" name="scope" value="all" checked={scope === "all"} onchange={() => choose("all")} />
           <span>{t("All events of the series")}</span>
         </label>
       </fieldset>
@@ -337,15 +347,15 @@
     {:else}
       <label>
         <span>{t("Participants")}</span>
-        <input type="text" placeholder={t("Addresses, separated by commas")} bind:value={participants} disabled={!canEdit} />
+        <input type="text" placeholder={t("Addresses, separated by commas")} bind:value={participants} disabled={!canEdit || single} />
       </label>
     {/if}
-    {#if instance?.participants}
+    {#if about?.participants}
       <ul class="participants">
-        {#if instance.organizerCalendarAddress}
-          <li>{t("Organizer")}: {address({ calendarAddress: instance.organizerCalendarAddress })}</li>
+        {#if about.organizerCalendarAddress}
+          <li>{t("Organizer")}: {address({ calendarAddress: about.organizerCalendarAddress })}</li>
         {/if}
-        {#each Object.values(instance.participants).filter((entry) => !entry.roles?.owner) as entry, index (index)}
+        {#each Object.values(about.participants).filter((entry) => !entry.roles?.owner) as entry, index (index)}
           <li>
             {entry.name ?? address(entry)} –
             <span class="muted">{t(STATUS[entry.participationStatus ?? "needs-action"] ?? "No answer yet")}</span>

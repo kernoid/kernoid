@@ -74,8 +74,7 @@ describe("a series the server keeps", () => {
     } as unknown as EventForm;
     await update(jmap, shown, form, "a@x");
     expect(sent?.update.e).toEqual({
-      start: "2026-11-03T00:00:00", duration: "P1D", showWithoutTime: true, timeZone: null, recurrenceOverrides: { "2026-11-05T00:00:00": { excluded: true } },
-      participants: null, organizerCalendarAddress: null, calendarIds: { c: true },
+      start: "2026-11-03T00:00:00", duration: "P1D", showWithoutTime: true, timeZone: null, recurrenceOverrides: { "2026-11-05T00:00:00": { excluded: true } }, calendarIds: { c: true },
     });
     await update(jmap, shown, { ...form, start: "2026-11-02", end: "2026-11-02", repeat: "weekly" }, "a@x");
     expect(sent?.update.e).toMatchObject({ recurrenceRule: { frequency: "weekly" }, recurrenceOverrides: null });
@@ -126,13 +125,13 @@ describe("an event of an encrypted calendar, saved", () => {
   it("changes one instance, and keeps what else it says", async () => {
     store.value = lunch;
     const one = shown(whole())[0]!;
-    await updateInstance(jmap, whole(), one, form(one, { repeat: "weekly", description: "Bring bread" }), "a@x");
+    await updateInstance(jmap, whole(), one, form(one, { repeat: "weekly", description: "Bring bread" }));
     expect(store.value).toEqual({
       ...lunch,
       recurrenceOverrides: { ...(lunch.recurrenceOverrides as object), "2026-10-26T12:00:00": { title: "Late lunch", start: "2026-10-27T14:00:00", description: "Bring bread" } },
     });
     const garden = shown(event(store.value))[1]!;
-    await updateInstance(jmap, whole(), garden, form(garden, { repeat: "weekly", location: "Roof" }), "a@x");
+    await updateInstance(jmap, whole(), garden, form(garden, { repeat: "weekly", location: "Roof" }));
     expect((store.value.recurrenceOverrides as Record<string, object>)["2026-11-09T12:00:00"]).toEqual({ locations: { l1: { "@type": "Location", name: "Roof" } } });
   });
 

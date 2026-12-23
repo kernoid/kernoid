@@ -56,7 +56,7 @@
 
 <div {@attach keyboard} class="overlay" role="dialog" aria-modal="true" aria-label={t("Links")}>
   <div class="dialog">
-    <h2>{t("Links")} „{node.name}“</h2>
+    <h2>{t("Links")} {t("“{name}”", { name: node.name })}</h2>
     <p class="muted small">
       {adds
         ? t("Anyone with a link can view and download what it leads to, or add files to it – without an account.")

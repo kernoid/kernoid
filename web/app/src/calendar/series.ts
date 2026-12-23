@@ -3,6 +3,7 @@
 // Changed, removed and added instances are its `recurrenceOverrides` (RFC 8984, 4.3.5). Of a rule that says more than how
 // often, until when or how many times, only the first instance and those overrides are known.
 
+import { patched } from "../patch.js";
 import { compact, instant, localIn } from "../tasks/model.js";
 import { step } from "../tasks/repeat.js";
 import type { CalendarEvent } from "./model.js";
@@ -17,6 +18,15 @@ export function lengthOf(value: string | undefined): { days: number; rest: numbe
   if (!match) return { days: 0, rest: value ? HOUR : 0 };
   const [w = 0, d = 0, h = 0, m = 0, s = 0] = match.slice(1).map((part) => Number(part ?? 0));
   return { days: w * 7 + d, rest: ((h * 60 + m) * 60 + s) * 1000 };
+}
+
+/** Where a timed event lies on a day, in minutes from midnight as the clock says – a day has 23 or 25 hours when it is
+ * changed –: its start and end, cut to the day, at least 20 minutes apart. */
+export function minutesOn(event: Pick<CalendarEvent, "start" | "utcStart" | "utcEnd">, day: Date): [number, number] {
+  const midnight = (days: number): Date => new Date(day.getFullYear(), day.getMonth(), day.getDate() + days);
+  const at = (time: Date): number => (time < midnight(0) ? 0 : time >= midnight(1) ? 1440 : time.getHours() * 60 + time.getMinutes());
+  const from = at(new Date(event.utcStart ?? event.start));
+  return [from, Math.max(at(new Date(event.utcEnd ?? event.utcStart ?? event.start)), from + 20)];
 }
 
 /** On how many days an all-day event is. */
@@ -66,20 +76,6 @@ function recurrences(event: CalendarEvent, from: string, to: string): string[] {
     if (id >= from) out.push(id);
   }
   return out;
-}
-
-/** Applies an override: its keys are properties, or paths to what is in them. */
-function patched(event: CalendarEvent, patch: Record<string, unknown>): CalendarEvent {
-  const out = structuredClone(event) as unknown as Record<string, unknown>;
-  for (const [path, value] of Object.entries(patch)) {
-    const keys = path.split("/").map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
-    const last = keys.pop() ?? "";
-    let at: unknown = out;
-    for (const key of keys) at = at && typeof at === "object" && Object.hasOwn(at, key) ? (at as Record<string, unknown>)[key] : undefined;
-    // What an override changes is there, or the override does not count.
-    if (at && typeof at === "object") Object.defineProperty(at, last, { value, writable: true, enumerable: true, configurable: true });
-  }
-  return Object.fromEntries(Object.entries(out).filter(([, value]) => value !== null)) as unknown as CalendarEvent;
 }
 
 export const repeats = (event: CalendarEvent): boolean =>
