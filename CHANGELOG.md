@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-## [0.10.0] – DATE
+## [0.10.0] – 2026-12-23
 
 **Upgrading:** run `kernoid migrate` (migrations 0114 to 0170; from 0.9.0 also 0113, see 0.9.1). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
