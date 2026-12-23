@@ -258,6 +258,61 @@ pub async fn trash(client: &Client, account: &str) -> Result<Option<FileNode>> {
     Ok(list(responses.get("g"))?.into_iter().next())
 }
 
+/// kernoid's own (KPR 0005, 4): in the capability of a store and in an update of a node.
+const TRASH: &str = "kernoid:trash";
+
+/// What became of a node that was to go into its store's trash ([`to_trash`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use = "it may not have been deleted"]
+pub enum Trashed {
+    /// It lies in the trash, under this name: the store numbers it or adds the time, which is nobody's renaming.
+    Moved { parent: Option<String>, name: Option<String> },
+    /// It is gone for this account, which cannot see that trash – or was gone already, as when an answer was lost.
+    OutOfSight,
+    /// This account may not delete it: it stays.
+    NotAllowed,
+    /// This account sees no trash, and the server is one that cannot put it there unseen: it stays. Nothing but
+    /// [`destroy`] deletes it, for good – only for who was asked.
+    NoTrash,
+}
+
+/// Whether what is deleted in a store goes into its trash even where this account does not see it.
+pub fn trashes_unseen(client: &Client, account: &str) -> bool {
+    let store = client.session.accounts.get(account).and_then(|a| a.account_capabilities.get(FILENODE));
+    store.and_then(|store| store.get(TRASH)).and_then(Value::as_bool) == Some(true)
+}
+
+/// Puts a node, a directory with all it holds, into the trash of its store, whether this account sees that or not. Never
+/// deletes for good: [`Trashed`] says what happened.
+pub async fn to_trash(client: &Client, account: &str, id: &str) -> Result<Trashed> {
+    let seen = if trashes_unseen(client, account) { None } else { trash(client, account).await?.map(|node| node.id) };
+    to_trash_seen(client, account, id, seen.as_deref()).await
+}
+
+/// [`to_trash`] with the trash that is seen (`seen`), which only a server that cannot do without needs.
+pub(crate) async fn to_trash_seen(client: &Client, account: &str, id: &str, seen: Option<&str>) -> Result<Trashed> {
+    let (patch, extra) = if trashes_unseen(client, account) {
+        (json!({ TRASH: true }), json!({}))
+    } else if let Some(trash) = seen {
+        (json!({ "parentId": trash }), json!({ "onExists": "rename" }))
+    } else {
+        return Ok(Trashed::NoTrash);
+    };
+    match client.set(&USING, "FileNode", account, json!({ "update": { id: patch } }), extra).await {
+        Ok(result) => {
+            let gone = result["destroyed"].as_array().is_some_and(|gone| gone.iter().any(|other| other == id));
+            if gone {
+                return Ok(Trashed::OutOfSight);
+            }
+            let text = |key: &str| result["updated"][id][key].as_str().map(str::to_owned);
+            Ok(Trashed::Moved { parent: text("parentId").or(seen.map(str::to_owned)), name: text("name") })
+        }
+        Err(Error::Set { kind, .. }) if kind == "notFound" => Ok(Trashed::OutOfSight),
+        Err(Error::Set { kind, .. }) if kind == "forbidden" => Ok(Trashed::NotAllowed),
+        Err(error) => Err(error),
+    }
+}
+
 pub async fn create_directory(client: &Client, account: &str, parent: Option<&str>, name: &str) -> Result<()> {
     let create = json!({ "create": { "d": { "@type": "Directory", "parentId": parent, "name": name } } });
     client.set(&USING, "FileNode", account, create, json!({})).await?;

@@ -82,8 +82,9 @@ if let Err(Error::Refused(why)) = folder.sync(&client).await {               // 
   Contents are compared first: files that are the same on both sides, as after an interrupted round, make no copy. What
   is saved here while a round runs is looked at again right before anything takes its place.
 - **Deletions** carry over – on the server into the store's trash –, but never take a change of the other side along.
-  Where the account sees no trash, as in a folder shared with it, the server's file stays and the report says so
-  (`Report::failed`); nothing is destroyed.
+  That is so in a folder shared with the account too, whose trash it does not see. Without the right to delete, or where an
+  older server cannot do that, the server's file stays and the report says so (`Report::failed`); nothing is destroyed.
+  What lies in a trash is never fetched, nor taken for moved or renamed there.
 - **Links** in the folder are left out, and nothing is written through one.
 - **The folder itself** is known by its id on the file system and by a mark in it (`.kernoid-folder`). Gone, another one
   or empty – a disk that is not mounted looks like that –, the round is refused (`Error::Refused`) and nothing is

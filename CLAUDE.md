@@ -142,7 +142,7 @@ time) and decides in `plan` – a pure function with the tests of every case –
 keeps the local version as a copy beside the server's; moves stay moves (node ids on the server, inodes here), downloads
 go on from where they broke off and large uploads go in pieces (`Blob/upload`), vaults are kept in step with the
 account's key (`Folder::sync_with`), and names the file system cannot hold are left out (`Names`). Whatever takes the place of a local file goes through
-`place`, which looks again whether it changed; a deletion on the server is a move into a trash the account sees, or none at all; what touches the disk is `disk`,
+`place`, which looks again whether it changed; a deletion on the server goes into the trash of the store, seen or not (`files::to_trash`), or it stays – never for good; what touches the disk is `disk`,
 shared with `SpaceFolder`. A folder that is gone, another one or empty is refused, never
 taken for one whose files were deleted (`home`: its id, its mark `.kernoid-folder`), until the person says so
 (`Folder::confirm`). Its state is SQLite

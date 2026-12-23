@@ -53,7 +53,7 @@ use std::{
 use crate::{
     Client, FILENODE,
     e2e::{E2e, Vaults},
-    files::{self, FileNode},
+    files::{self, FileNode, Trashed},
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -578,13 +578,16 @@ impl Folder {
             }
             Action::DeleteRemote { path, id } => {
                 self.still_gone(round, path)?;
-                if round.trash.is_none() {
+                if round.trash.is_none() && !files::trashes_unseen(client, &self.store) {
                     round.trash = Some(files::trash(client, &self.store).await?.map(|node| node.id));
                 }
-                match round.trash.as_ref().and_then(Option::as_ref) {
-                    Some(trash) => files::move_to(client, &self.store, id, Some(trash)).await?,
+                let seen = round.trash.as_ref().and_then(Option::as_deref);
+                match files::to_trash_seen(client, &self.store, id, seen).await? {
+                    // Where it lies now, and under what name, is no concern of the folder: the tree leaves the trash out.
+                    Trashed::Moved { .. } | Trashed::OutOfSight => {}
+                    Trashed::NotAllowed => return Err(Error::State(NOT_ALLOWED.into())),
                     // Never for good: no one could bring it back.
-                    None => return Err(Error::State(NO_TRASH.into())),
+                    Trashed::NoTrash => return Err(Error::State(NO_TRASH.into())),
                 }
                 forget(base, path);
             }
@@ -875,6 +878,7 @@ impl Folder {
 }
 
 /// Why a deletion is not carried over.
+const NOT_ALLOWED: &str = "it stays in the store: this account may not delete it there";
 const NO_TRASH: &str = "it stays in the store: the trash of these files is not at hand, and without it, it would be \
                         deleted for good";
 

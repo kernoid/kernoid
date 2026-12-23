@@ -36,6 +36,92 @@ async fn mail_of_the_account() {
     }
 }
 
+/// Who deletes and what they may see decides what they hear of it; nobody but the owner's trash gets anything, and
+/// nothing goes for good.
+#[tokio::test]
+async fn into_the_trash_of_somebody_elses_store() {
+    let Some(alice) = client().await else { return };
+    let store = alice.primary(FILENODE).unwrap();
+    let dir = std::env::temp_dir().join(format!("kernoid-client-trash-{}", std::process::id()));
+    tokio::fs::create_dir_all(&dir).await.unwrap();
+    let make = async |parent: &str, name: &str| {
+        let path = dir.join(name);
+        tokio::fs::write(&path, name).await.unwrap();
+        files::upload_file(&alice, &store, Some(parent), &path, None, |_, _| {}).await.unwrap();
+        named(&alice, &store, Some(parent), name).await
+    };
+    files::create_directory(&alice, &store, None, "Trash test").await.unwrap();
+    let top = named(&alice, &store, None, "Trash test").await;
+    files::create_directory(&alice, &store, Some(&top), "Folder").await.unwrap();
+    let folder = named(&alice, &store, Some(&top), "Folder").await;
+    let inside = make(&folder, "inside.txt").await;
+    let (seen, unseen, own) =
+        (make(&top, "seen.txt").await, make(&top, "unseen.txt").await, make(&top, "own.txt").await);
+    let kept = make(&top, "kept.txt").await;
+
+    // Carol reads and deletes, Dave deletes what he cannot read, Bob only reads.
+    let mut with = serde_json::Map::new();
+    let whom = [
+        ("KERNOID_TEST_SPACE_ADDRESS", serde_json::json!({ "mayRead": true, "mayDelete": true })),
+        ("KERNOID_TEST_GROUP_ADDRESS", serde_json::json!({ "mayDelete": true })),
+        ("KERNOID_TEST_VAULT_ADDRESS", serde_json::json!({ "mayRead": true })),
+    ];
+    for (address, rights) in whom {
+        let address = std::env::var(address).unwrap();
+        with.insert(files::find_principals(&alice, &address).await.unwrap().remove(0).id, rights);
+    }
+    let update = serde_json::json!({ "update": { &top: { "shareWith": with } } });
+    alice.set(&[FILENODE], "FileNode", &store, update, serde_json::json!({})).await.unwrap();
+    let [carol, dave, bob] = [
+        by_token(&std::env::var("KERNOID_TEST_SPACE_ADDRESS").unwrap()).await,
+        by_token(&std::env::var("KERNOID_TEST_GROUP_ADDRESS").unwrap()).await,
+        by_token(&std::env::var("KERNOID_TEST_VAULT_ADDRESS").unwrap()).await,
+    ];
+
+    let moved = |trashed: files::Trashed| match trashed {
+        files::Trashed::Moved { parent, name } => (parent.unwrap(), name),
+        other => panic!("not moved: {other:?}"),
+    };
+    // The owner, on any server.
+    let (trash, _) = moved(files::to_trash(&alice, &store, &own).await.unwrap());
+    assert_eq!(files::trash(&alice, &store).await.unwrap().unwrap().id, trash);
+    let mut gone = vec![&own];
+    if files::trashes_unseen(&carol, &store) {
+        let (parent, name) = moved(files::to_trash(&carol, &store, &seen).await.unwrap());
+        assert_eq!(parent, trash);
+        assert!(name.as_ref().is_some_and(|name| name.starts_with("seen (20")), "{name:?}");
+        assert_eq!(moved(files::to_trash(&carol, &store, &seen).await.unwrap()), (parent, name), "sent again");
+        // A directory with what it holds.
+        assert_eq!(moved(files::to_trash(&carol, &store, &folder).await.unwrap()).0, trash);
+        for _ in 0..2 {
+            assert_eq!(files::to_trash(&dave, &store, &unseen).await.unwrap(), files::Trashed::OutOfSight);
+        }
+        assert_eq!(files::to_trash(&bob, &store, &kept).await.unwrap(), files::Trashed::NotAllowed);
+        gone.extend([&seen, &folder, &unseen]);
+    } else {
+        for (client, id) in [(&carol, &seen), (&carol, &folder), (&dave, &unseen), (&bob, &kept)] {
+            assert_eq!(files::to_trash(client, &store, id).await.unwrap(), files::Trashed::NoTrash);
+        }
+    }
+    let nodes = files::snapshot(&alice, &store).await.unwrap().nodes;
+    let parent = |id: &str| nodes.iter().find(|node| node.id == id).unwrap().parent_id.clone().unwrap();
+    for id in [&own, &seen, &folder, &unseen, &kept] {
+        assert_eq!(parent(id), if gone.contains(&id) { trash.clone() } else { top.clone() });
+    }
+    assert_eq!(parent(&inside), folder);
+
+    for id in gone.into_iter().chain([&top]) {
+        files::destroy(&alice, &store, id).await.unwrap();
+    }
+    tokio::fs::remove_dir_all(&dir).await.unwrap();
+}
+
+/// The id of a node by its name in a directory.
+async fn named(client: &Client, store: &str, parent: Option<&str>, name: &str) -> String {
+    let nodes = files::children(client, store, parent).await.unwrap();
+    nodes.into_iter().find(|node| node.name == name).unwrap().id
+}
+
 #[tokio::test]
 async fn a_file_up_down_changed_and_seen_by_push() {
     let Some(client) = client().await else { return };

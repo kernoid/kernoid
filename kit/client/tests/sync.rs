@@ -226,43 +226,110 @@ async fn names_that_are_one_here_keep_both_files() {
     std::fs::remove_dir_all(&work).unwrap();
 }
 
+/// What is deleted in a folder shared with somebody goes into the owner's trash, which does not show there – or it
+/// stays, and is said to in every round: without the right to delete, and on a server that does not know how.
 #[tokio::test(flavor = "multi_thread")]
-async fn without_the_trash_at_hand_a_deletion_stays_here() {
+async fn a_deletion_in_a_share_goes_into_the_owners_trash_or_stays() {
     let Some(alice) = client().await else { return };
     let Some(bob) = login("KERNOID_TEST_VAULT_ADDRESS", "KERNOID_TEST_VAULT_PASSWORD").await else { return };
     let store = alice.primary(FILENODE).unwrap();
     let work: PathBuf = std::env::temp_dir().join(format!("kernoid-sync-shared-{}", std::process::id()));
     let (a, b) = (work.join("a"), work.join("b"));
     let mut one = Folder::open(&a, &store, &work.join("a.db")).unwrap();
-    std::fs::create_dir_all(a.join("Geteilt")).unwrap();
-    std::fs::write(a.join("Geteilt/wichtig.txt"), "wichtig").unwrap();
-    std::fs::write(a.join("Geteilt/noch.txt"), "noch").unwrap();
+    std::fs::create_dir_all(a.join("Geteilt/Ordner")).unwrap();
+    std::fs::create_dir_all(a.join("Nur lesen")).unwrap();
+    for name in ["Geteilt/wichtig.txt", "Geteilt/noch.txt", "Geteilt/Ordner/darin.txt", "Nur lesen/fest.txt"] {
+        std::fs::write(a.join(name), name).unwrap();
+    }
     one.sync(&alice).await.unwrap();
-    let shared = ids(&alice, &store).await;
+    // One of the same name is in the trash already.
+    std::fs::write(a.join("wichtig.txt"), "meine").unwrap();
+    one.sync(&alice).await.unwrap();
+    std::fs::remove_file(a.join("wichtig.txt")).unwrap();
+    one.sync(&alice).await.unwrap();
+    let trash = files::trash(&alice, &store).await.unwrap().unwrap().id;
+    let nodes = nodes_of(&alice, &store).await;
+    let id = |parent: &str, name: &str| {
+        let parent = nodes.iter().find(|node| node.name == parent).unwrap();
+        let found = nodes.iter().find(|node| node.name == name && node.parent_id.as_ref() == Some(&parent.id));
+        found.unwrap().id.clone()
+    };
+    let (important, folder) = (id("Geteilt", "wichtig.txt"), id("Geteilt", "Ordner"));
+    let (inside, fixed) = (id("Ordner", "darin.txt"), id("Nur lesen", "fest.txt"));
     let address = std::env::var("KERNOID_TEST_VAULT_ADDRESS").unwrap();
     let principal = files::find_principals(&alice, &address).await.unwrap().remove(0);
-    files::share(&alice, &store, &shared["Geteilt"], &[(principal.id, files::Level::Full)]).await.unwrap();
+    for (name, level) in [("Geteilt", files::Level::Full), ("Nur lesen", files::Level::Read)] {
+        let node = nodes.iter().find(|node| node.name == name).unwrap();
+        files::share(&alice, &store, &node.id, &[(principal.id.clone(), level)]).await.unwrap();
+    }
 
     // The store is there for the one shared with from their next session on.
     let bob = match bob.session.accounts.contains_key(&store) {
         true => bob,
         false => login("KERNOID_TEST_VAULT_ADDRESS", "KERNOID_TEST_VAULT_PASSWORD").await.unwrap(),
     };
+    assert!(files::trash(&bob, &store).await.unwrap().is_none(), "nothing in it is for him");
     let mut two = Folder::open(&b, &store, &work.join("b.db")).unwrap();
     two.sync(&bob).await.unwrap();
-    assert_eq!(read(&b.join("Geteilt/wichtig.txt")), "wichtig");
+    assert_eq!(read(&b.join("Geteilt/wichtig.txt")), "Geteilt/wichtig.txt");
     std::fs::remove_file(b.join("Geteilt/wichtig.txt")).unwrap();
-    // Either into the owner's trash, or not at all – and then it is said, in every round.
-    for _ in 0..2 {
+    std::fs::remove_dir_all(b.join("Geteilt/Ordner")).unwrap();
+    std::fs::remove_file(b.join("Nur lesen/fest.txt")).unwrap();
+    let known = files::trashes_unseen(&bob, &store);
+    for round in 0..3 {
         let report = two.sync(&bob).await.unwrap();
-        assert_eq!(report.deleted_there, 0, "{report:?}");
-        assert_eq!(report.failed.len(), 1, "{report:?}");
-        assert_eq!(report.failed[0].0, "Geteilt/wichtig.txt");
+        let failed: std::collections::BTreeSet<&str> = report.failed.iter().map(|(path, _)| path.as_str()).collect();
+        assert!(failed.contains("Nur lesen/fest.txt"), "{report:?}");
+        assert_eq!((report.downloaded, report.uploaded, report.deleted_here), (0, 0, 0), "{report:?}");
+        if known {
+            assert_eq!(failed.len(), 1, "{report:?}");
+            assert_eq!(report.deleted_there > 0, round == 0, "{report:?}");
+        } else {
+            assert!(failed.contains("Geteilt/wichtig.txt") && report.deleted_there == 0, "{report:?}");
+        }
     }
-    assert_eq!(ids(&alice, &store).await["wichtig.txt"], shared["wichtig.txt"]);
-    nothing(one.sync(&alice).await.unwrap());
+    // The trash he sees by now, with what he could read, is not fetched, nor what lies there taken for moved.
+    let mut there: Vec<String> = Vec::new();
+    for dir in [b.clone(), b.join("Geteilt"), b.join("Nur lesen")] {
+        there.extend(std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()));
+    }
+    there.retain(|name| !name.starts_with('.'));
+    there.sort();
+    assert_eq!(there, ["Geteilt", "Nur lesen", "noch.txt"]);
+
+    // For Alice nothing is lost: what went lies in her trash, the folder with what it held.
+    let after = nodes_of(&alice, &store).await;
+    let parent = |id: &str| after.iter().find(|node| node.id == id).unwrap().parent_id.clone();
+    assert_eq!(parent(&inside).as_ref(), Some(&folder));
+    assert_ne!(parent(&fixed).as_ref(), Some(&trash));
+    for id in [&important, &folder] {
+        assert_eq!(parent(id).as_ref() == Some(&trash), known);
+    }
+    let report = one.sync(&alice).await.unwrap();
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert_eq!(a.join("Geteilt/wichtig.txt").exists(), !known);
+    assert_eq!(a.join("Geteilt/Ordner/darin.txt").exists(), !known);
+    assert!(a.join("Nur lesen/fest.txt").exists() && a.join("Geteilt/noch.txt").exists());
+
+    if known {
+        // Taken back by Alice, it is back for both.
+        let back = nodes.iter().find(|node| node.name == "Geteilt").unwrap();
+        files::move_to(&alice, &store, &folder, Some(&back.id)).await.unwrap();
+        one.sync(&alice).await.unwrap();
+        two.sync(&bob).await.unwrap();
+        for dir in [&a, &b] {
+            assert!(std::fs::read_dir(dir.join("Geteilt")).unwrap().any(|entry| {
+                let inside = entry.unwrap().path().join("darin.txt");
+                inside.exists() && read(&inside) == "Geteilt/Ordner/darin.txt"
+            }));
+        }
+    }
     empty(&mut one, &a, &alice).await;
     std::fs::remove_dir_all(&work).unwrap();
+}
+
+async fn nodes_of(client: &Client, store: &str) -> Vec<files::FileNode> {
+    files::snapshot(client, store).await.unwrap().nodes
 }
 
 /// The ids of the store's nodes by name, for what keeps its node.
