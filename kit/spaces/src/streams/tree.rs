@@ -135,7 +135,7 @@ impl<B: StreamBackend> Streams<B> {
         // The space stream's generation is a record of the roster, which follows its newest one: read what is new
         // first (all of it, so that who left since marks the streams due).
         if self.store.roster(self.domain, space)?.space_stream() == Some(stream) {
-            self.sync(space)?;
+            self.read_on(space)?;
         }
         let (state, keys, roster) = self.context(space)?;
         let client = Client::new(&self.transport, published(&state)?, self.domain, &keys);

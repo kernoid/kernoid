@@ -32,7 +32,7 @@ reactivates the account.
   too, as over JMAP; service accounts are no longer among JMAP's principals.
 - **A relay by itself, ready to run** (KPR 0012, 14; KPR 0025, 2): the program `kernoid-relay` keeps the end-to-end
   encrypted spaces of the programs one names in one file of SQLite – or in PostgreSQL –, without accounts and object
-  storage. Holders of a founding key found spaces, or anyone, or nobody; with limits of storage and requests, backups
+  storage. Holders of a founding key found spaces, or anyone, or nobody; with limits of storage, requests, connections and memory, backups
   while it runs, and TLS. `cargo install kernoid-relay --locked --no-default-features --features program`, the image
   `ghcr.io/kernoid/kernoid-relay`, a Nix package and NixOS module, or `kernoid relay-alone` with the same commands. New page
   [A relay by itself](https://kernoid.dev/relay/). For programs with a relay of their own: `Relay::with_space_quota`,
@@ -275,7 +275,13 @@ reactivates the account.
 - `kernoid-relay`: what only a relay inside kernoid needs – `Relay::new`, `holder`, `remove_destroyed_vaults` – is in the
   feature `installation`, on by default.
 - Certificates from files (`mail.tls`, and `http.tls` beside ACME) are refused, with a message, when the key is another's; a changed pair
-  that does not fit yet keeps the one in use.
+  that does not fit yet keeps the one in use. Refused, too, are certificates whose key writes out the parameters of its elliptic curve
+  instead of naming it (which RFC 5480 forbids) – LibreSSL, the `openssl` of macOS, makes such by default. A
+  fitting one: `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve …`.
+- `kernoid-spaces`: synchronising with a relay that no longer has what a device read from it or wrote to it – it was
+  restored from a backup – ends with the new error `SyncError::RelayBehind` instead of going on in silence. Whoever matches
+  `SyncError` exhaustively has one more case; `StreamBackend::last_stream_record` has a default.
+  `Streams::read_on` reads what is new without that end, for changes that follow; vaults and collections use it.
 - The TypeScript SDK moved from `web/sdk` to `kit/ts` and from AGPL to MIT. `OidcClient` fetches discovery and keys
   anew after a failure instead of remembering it. `progressOf`: a participant who said nothing about their progress has
   not done the task.

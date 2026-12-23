@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Synchronising: the roster, the person's key, and following every stream the device can open.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kernoid_base::log::{Event, EventError};
 use kernoid_base::{Sha256Hash, SpaceId, from_root, to_root};
@@ -97,7 +97,8 @@ impl<B: StreamBackend> Streams<B> {
         Ok(seeds)
     }
 
-    /// Reads the roster's new records from the relay, checks them on top of `roster` and returns the result. With
+    /// Reads the roster's new records from the relay, checks them on top of `roster` and returns the result. The last
+    /// one known is asked for again: a relay without it is behind this device ([`SyncError::RelayBehind`]). With
     /// `founding`, the roster must begin with the record of that hash: what this device knows the space by.
     pub(super) fn fetch_roster(
         &self,
@@ -106,10 +107,17 @@ impl<B: StreamBackend> Streams<B> {
         roster: &Roster,
         founding: Option<&str>,
     ) -> Result<Roster, SyncError> {
-        let after = roster.records().len() as i64 - 1;
+        let after = (roster.records().len() as i64 - 2).max(-1);
         let records: Vec<Value> =
             client.json("GET", &format!("/v2/spaces/{space}/roster?after={after}"), Tokens::default(), None)?;
         let mut roster = roster.clone();
+        let mut records = records.into_iter();
+        if let Some(last) = roster.records().last() {
+            let again = records.next().and_then(|record| from_root::<RosterRecord>(record.to_string().as_bytes()).ok());
+            if again.as_ref().map(RosterRecord::hash) != Some(last.hash()) {
+                return Err(SyncError::RelayBehind(Vec::new()));
+            }
+        }
         for record in records {
             let record: RosterRecord = from_root(record.to_string().as_bytes()).map_err(relay_error)?;
             roster.apply(record).map_err(|e| relay_error(format!("the roster is not valid: {e}")))?;
@@ -128,7 +136,8 @@ impl<B: StreamBackend> Streams<B> {
     /// What waits in the outbox is sent first – once the roster is read, so that it is sealed with every stream's newest
     /// generation; what the relay refuses for good is named in [`StreamsReport::rejected`], and what cannot be sent now
     /// waits ([`StreamsReport::queued`]). A space on this device alone has nothing to synchronise
-    /// ([`StreamsReport::local`]).
+    /// ([`StreamsReport::local`]). A relay that lost what this device had from it is told of when everything else is done
+    /// ([`SyncError::RelayBehind`]).
     pub fn sync(&mut self, space: &SpaceId) -> Result<StreamsReport, SyncError> {
         let mut state = self.state(space)?;
         #[cfg(feature = "peer")]
@@ -225,16 +234,29 @@ impl<B: StreamBackend> Streams<B> {
         }
 
         // Every stream this device can open, until no new one turns up.
+        let mut behind = BTreeSet::new();
         loop {
             let mut more = false;
-            let found = self.follow(space, &client, &me.person, &seeds, &mut report, &mut more)?;
+            let found = self.follow(space, &client, &me.person, &seeds, &mut report, &mut more, &mut behind)?;
             if found.is_empty() && !more {
                 break;
             }
             report.new_streams.extend(found);
         }
+        if !behind.is_empty() {
+            return Err(SyncError::RelayBehind(behind.into_iter().collect()));
+        }
         report.queued = self.queued(space)?;
         Ok(report)
+    }
+
+    /// Reads what is new, before a change that follows from it: as [`Streams::sync`], but streams the relay lost
+    /// records of are no obstacle – what is there was read, and the next synchronisation tells of them.
+    pub fn read_on(&mut self, space: &SpaceId) -> Result<(), SyncError> {
+        match self.sync(space) {
+            Err(SyncError::RelayBehind(streams)) if !streams.is_empty() => Ok(()),
+            result => result.map(drop),
+        }
     }
 
     /// Moves this device's person on to a key of its own making when the current one was made by another person's
@@ -276,7 +298,10 @@ impl<B: StreamBackend> Streams<B> {
         Ok(true)
     }
 
-    /// One round of following: what is new in every stream this device can open; the streams newly found.
+    /// One round of following: what is new in every stream this device can open; the streams newly found. The last
+    /// record kept of a stream is asked for again; streams the relay does not have it of are `behind`. A stream the
+    /// relay does not know at all may have been purged, so nothing is said of it.
+    #[allow(clippy::too_many_arguments)]
     fn follow(
         &mut self,
         space: &SpaceId,
@@ -285,16 +310,24 @@ impl<B: StreamBackend> Streams<B> {
         seeds: &BTreeMap<u32, [u8; 32]>,
         report: &mut StreamsReport,
         more: &mut bool,
+        behind: &mut BTreeSet<StreamId>,
     ) -> Result<Vec<StreamId>, SyncError> {
         let mut roster = self.roster(space)?;
         let me = client.keys.verifying().id();
         let space_stream = roster.space_stream().cloned();
         let mut asked = Vec::new();
+        let mut known = BTreeMap::new();
         for state in self.store.streams(space)? {
             let keys = self.store.stream_keys(space, &state.stream)?;
             let Some((generation, key)) = keys.iter().next_back() else { continue };
+            let mut after = state.position;
+            if let Some((position, canonical)) = self.store.last_stream_record(space, &state.stream)? {
+                // One this device wrote may lie beyond what it has read.
+                after = if position == after { after - 1 } else { after };
+                known.insert(state.stream.clone(), (state.position, position, canonical));
+            }
             asked.push(json!({
-                "stream": state.stream, "after": state.position,
+                "stream": state.stream, "after": after,
                 "read": key.token_text(self.domain, Token::Read, &state.stream, *generation),
             }));
         }
@@ -310,6 +343,21 @@ impl<B: StreamBackend> Streams<B> {
         for (stream, result) in answer["streams"].as_object().into_iter().flatten() {
             let Ok(stream) = stream.parse::<StreamId>() else { continue };
             let Some(records) = result["records"].as_array() else { continue };
+            let mut records = records.as_slice();
+            if let Some((read, position, canonical)) = known.get(&stream) {
+                let at = |item: &Value| item["position"].as_i64().unwrap_or(0);
+                // Beyond the answer's end when there is more; before what was read when that ended with a refused one.
+                let reached =
+                    result["more"].as_bool() != Some(true) || records.last().is_some_and(|r| at(r) >= *position);
+                let same = |item: &Value| {
+                    from_root::<StreamRecord>(item["record"].to_string().as_bytes())
+                        .is_ok_and(|record| to_root(&record).is_ok_and(|record| record == *canonical))
+                };
+                if position >= read && reached && !records.iter().any(|item| at(item) == *position && same(item)) {
+                    behind.insert(stream.clone());
+                }
+                records = &records[records.partition_point(|item| at(item) <= *read)..];
+            }
             if records.is_empty() {
                 continue;
             }

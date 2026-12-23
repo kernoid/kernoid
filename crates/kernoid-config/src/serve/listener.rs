@@ -6,16 +6,25 @@
 //! - A TLS handshake has [`HANDSHAKE`] to finish; one that fails ends that connection only.
 //! - When `shutdown` completes, no connection is accepted any more, open ones are asked to close after their running
 //!   requests (HTTP/1.1: after the response, HTTP/2: GOAWAY), and those still open after `grace` are dropped.
+//! - [`serve_within`] keeps no more connections than its [`Connections`] allow, and none that ask for nothing.
 //! - An error of `accept` (too many open files) is waited out, as the listener stays usable.
 
-use std::{future::Future, io, net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    future::Future,
+    io,
+    net::{IpAddr, Ipv6Addr, SocketAddr},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use axum::{Router, extract::ConnectInfo};
 use hyper_util::{
-    rt::{TokioExecutor, TokioIo},
+    rt::{TokioExecutor, TokioIo, TokioTimer},
     server::conn::auto::Builder,
     service::TowerToHyperService,
 };
+use ipnet::IpNet;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -23,6 +32,68 @@ use tower_http::add_extension::AddExtension;
 
 /// Longest a TLS handshake may take.
 pub const HANDSHAKE: Duration = Duration::from_secs(10);
+
+/// How long a limited connection may wait for a request, and for the answer to a ping of HTTP/2.
+pub const IDLE: Duration = Duration::from_secs(30);
+
+/// How many connections are open at once; 0 is no limit. One more is closed at once.
+#[derive(Debug, Clone, Default)]
+pub struct Connections {
+    pub total: usize,
+    /// Of one address, see [`scope`].
+    pub per_address: usize,
+    /// Proxies, whose connections are many clients': the total alone counts for them.
+    pub proxies: Vec<IpNet>,
+}
+
+/// What counts as one address: of IPv6 the network of one connection, a /64.
+pub fn scope(address: IpAddr) -> IpAddr {
+    match address.to_canonical() {
+        IpAddr::V6(address) => Ipv6Addr::from_bits(address.to_bits() & !u128::from(u64::MAX)).into(),
+        v4 => v4,
+    }
+}
+
+/// The connections open now, by address.
+#[derive(Debug, Default)]
+struct Open(Mutex<(usize, HashMap<IpAddr, usize>)>);
+
+/// One open connection; gone from the count when dropped.
+#[derive(Debug)]
+struct Place(Arc<Open>, IpAddr);
+
+impl Open {
+    fn enter(self: &Arc<Self>, address: IpAddr, limits: &Connections) -> Result<Place, &'static str> {
+        let address = address.to_canonical();
+        let proxy = limits.proxies.iter().any(|network| network.contains(&address));
+        let address = scope(address);
+        let mut open = self.0.lock().expect("no panic while held");
+        let (total, by_address) = &mut *open;
+        if limits.total > 0 && *total >= limits.total {
+            return Err("as many connections as may be open are");
+        }
+        let of_address = by_address.get(&address).copied().unwrap_or(0);
+        if limits.per_address > 0 && !proxy && of_address >= limits.per_address {
+            return Err("an address has as many connections open as it may");
+        }
+        *total += 1;
+        by_address.insert(address, of_address + 1);
+        Ok(Place(self.clone(), address))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut open = self.0.0.lock().expect("no panic while held");
+        open.0 -= 1;
+        if let Some(count) = open.1.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                open.1.remove(&self.1);
+            }
+        }
+    }
+}
 
 /// Serves `router` on `listener` until `shutdown` completes; then waits up to `grace` for open connections.
 pub async fn serve(
@@ -32,7 +103,43 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
     grace: Duration,
 ) -> io::Result<()> {
-    let builder = Arc::new(Builder::new(TokioExecutor::new()));
+    run_loop(listener, tls, router, None, shutdown, grace).await
+}
+
+/// The same with no more connections than `limits`; one that asks for nothing for [`IDLE`] is closed.
+pub async fn serve_within(
+    listener: TcpListener,
+    tls: Option<TlsAcceptor>,
+    router: Router,
+    limits: Connections,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    grace: Duration,
+) -> io::Result<()> {
+    run_loop(listener, tls, router, Some(limits), shutdown, grace).await
+}
+
+async fn run_loop(
+    listener: TcpListener,
+    tls: Option<TlsAcceptor>,
+    router: Router,
+    limits: Option<Connections>,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    grace: Duration,
+) -> io::Result<()> {
+    let mut builder = Builder::new(TokioExecutor::new());
+    if limits.is_some() {
+        builder.http1().timer(TokioTimer::new()).header_read_timeout(IDLE);
+        builder
+            .http2()
+            .timer(TokioTimer::new())
+            .keep_alive_interval(IDLE)
+            .keep_alive_timeout(IDLE)
+            .max_header_list_size(64 * 1024);
+    }
+    let builder = Arc::new(builder);
+    let limits = limits.unwrap_or_default();
+    let open = Arc::new(Open::default());
+    let mut told: Option<Instant> = None;
     let stopping = CancellationToken::new();
     let dropping = CancellationToken::new();
     let connections = TaskTracker::new();
@@ -50,17 +157,25 @@ pub async fn serve(
                 }
             },
         };
+        let place = match open.enter(peer.ip(), &limits) {
+            Ok(place) => place,
+            Err(reason) => {
+                // Once a minute: whoever opens too many opens many more.
+                if told.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
+                    told = Some(Instant::now());
+                    tracing::warn!(%peer, "a connection was closed at once: {reason}");
+                }
+                continue;
+            }
+        };
         let _ = stream.set_nodelay(true);
         let service = AddExtension::new(router.clone(), ConnectInfo(peer));
-        connections.spawn(connection(
-            stream,
-            peer,
-            tls.clone(),
-            service,
-            builder.clone(),
-            stopping.clone(),
-            dropping.clone(),
-        ));
+        let connection =
+            connection(stream, peer, tls.clone(), service, builder.clone(), stopping.clone(), dropping.clone());
+        connections.spawn(async move {
+            connection.await;
+            drop(place);
+        });
     }
     // Refuse new connections at once rather than leave them waiting in the backlog.
     drop(listener);
@@ -171,6 +286,48 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_millis(150), "the running request was waited for");
         assert!(slow.await.unwrap().ends_with("done"));
         assert!(TcpStream::connect(address).await.is_err(), "no new connections after shutdown");
+    }
+
+    #[test]
+    fn an_address_has_its_share() {
+        let limits = Connections { total: 4, per_address: 2, proxies: vec!["192.0.2.9/32".parse().unwrap()] };
+        let open = Arc::new(Open::default());
+        let enter = |address: &str| open.enter(address.parse().unwrap(), &limits);
+        let first = enter("192.0.2.1").unwrap();
+        let _second = enter("::ffff:192.0.2.1").unwrap();
+        assert!(enter("192.0.2.1").is_err(), "two of one address");
+        drop(first);
+        let _again = enter("192.0.2.1").unwrap();
+        let network = enter("2001:db8::1").unwrap();
+        let _same = enter("2001:db8::2").unwrap();
+        assert!(enter("192.0.2.2").is_err(), "four in all");
+        drop(network);
+        drop(_same);
+        assert_eq!(open.0.lock().unwrap().1.len(), 1, "nothing is kept of who left");
+        let _proxied = [enter("192.0.2.9").unwrap(), enter("192.0.2.9").unwrap()];
+        assert!(enter("192.0.2.9").is_err(), "the total holds for a proxy, too");
+    }
+
+    #[tokio::test]
+    async fn one_connection_too_many_is_closed() {
+        let router = Router::new().route("/", get(|| async { "here" }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let limits = Connections { per_address: 1, ..Connections::default() };
+        let stop = CancellationToken::new();
+        let stopped = stop.clone().cancelled_owned();
+        let server = tokio::spawn(serve_within(listener, None, router, limits, stopped, Duration::from_secs(1)));
+        let mut held = TcpStream::connect(address).await.unwrap();
+        held.write_all(b"GET / HTTP/1.1\r\nhost: test\r\n\r\n").await.unwrap();
+        assert!(held.read(&mut [0; 1024]).await.unwrap() > 0);
+        let mut refused = TcpStream::connect(address).await.unwrap();
+        // Closed without an answer: an end, or a reset.
+        assert_eq!(refused.read(&mut [0; 1024]).await.unwrap_or(0), 0);
+        drop(held);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(get_once(address, "/").await.ends_with("here"), "there is room again");
+        stop.cancel();
+        server.await.unwrap().unwrap();
     }
 
     #[tokio::test]
