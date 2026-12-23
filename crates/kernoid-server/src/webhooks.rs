@@ -218,8 +218,7 @@ async fn tell(identity: &Identity, notify: Option<&Notify>, paused: Paused) -> R
             content: NewContent::Texts { texts: texts.clone(), link: None },
             expires: None,
         };
-        let mut connection = notify.pool().acquire().await?;
-        if let Err(error) = notify.send(&mut connection, notice).await {
+        if let Err(error) = notify.send_now(notice).await {
             tracing::warn!(%error, %account, "a notice of a paused webhook");
         }
     }

@@ -193,8 +193,7 @@ async fn tell(state: &AppState, account: Uuid, host: &str) -> Result<(), Identit
                 content: NewContent::Texts { texts: texts.into(), link: None },
                 expires: None,
             };
-            let sent = async { notify.send(&mut *notify.pool().acquire().await?, notice).await }.await;
-            if let Err(error) = sent {
+            if let Err(error) = notify.send_now(notice).await {
                 tracing::error!(%error, %account, "the notice of a new password");
             }
         }

@@ -9,7 +9,8 @@
 //!   transaction. Notices are data, not events (KPR 0019, 1).
 //! - What happens to a notice is decided by the pure functions of [`policy`] from the kind's defaults, the tenant's
 //!   and the recipient's preferences; the deliveries it plans are stored and sent by jobs ([`Notify::with_jobs`]) or by
-//!   [`Notify::deliver_due`].
+//!   [`Notify::deliver_due`], each at least once.
+//! - It works in PostgreSQL and in SQLite alike (KPR 0025); [`migrate`] makes or takes over its tables.
 //! - The inbox has a journal of changes (`modseq`) for JMAP's `Notification/changes`.
 
 mod deliver;
@@ -17,6 +18,7 @@ mod deliver;
 pub mod holder;
 mod mail;
 pub mod policy;
+mod tables;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -25,18 +27,21 @@ use std::{
 
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
-use jiff_sqlx::ToSqlx;
+pub use kernoid_db;
+use kernoid_db::op::{above, any, at_most, below, empty, is, now, one_of};
+use kernoid_db::{Db, Error, Find, Isolation, Object, Row, Tx, Value as Kept};
 pub use kernoid_store::journal::Changes;
-use kernoid_store::journal::{Change, Page as JournalPage, Row};
+use kernoid_store::journal::{Change, Page as JournalPage, Row as Entry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 #[cfg(feature = "jobs")]
 pub use deliver::DELIVER;
-pub use deliver::Round;
+pub use deliver::{ATTEMPTS, LEASE, Round, SEND_FOR};
 pub use policy::{Cadence, Channel, Day, Effective, KindSpec, Quiet, Setting, Urgency};
+use tables::{deliveries, destroyed, kinds, notices, preferences, recipients, unsubscribes};
+pub use tables::{migrate, part};
 
 /// The program name of kernoid's own notices.
 pub const KERNOID: &str = "kernoid";
@@ -65,13 +70,37 @@ pub enum NotifyError {
     #[error("sealing: {0}")]
     Seal(String),
     #[error("the database: {0}")]
-    Database(#[from] sqlx::Error),
+    Database(#[from] Error),
     #[cfg(feature = "jobs")]
     #[error("the queue: {0}")]
     Queue(#[from] crate::jobs::QueueError),
 }
 
 pub type Result<T, E = NotifyError> = std::result::Result<T, E>;
+
+impl NotifyError {
+    /// The database failed, so the transaction the notice was sent in can only be rolled back. After any other error
+    /// there is no notice, and it can go on.
+    pub fn is_database(&self) -> bool {
+        match self {
+            Self::Database(_) => true,
+            #[cfg(feature = "jobs")]
+            Self::Queue(_) => true,
+            _ => false,
+        }
+    }
+}
+
+impl kernoid_db::Retry for NotifyError {
+    fn is_again(&self) -> bool {
+        match self {
+            Self::Database(error) => error.is_again(),
+            #[cfg(feature = "jobs")]
+            Self::Queue(error) => error.is_again(),
+            _ => false,
+        }
+    }
+}
 
 /// What a recipient is, as the program knows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -132,6 +161,8 @@ pub struct MailFailure {
 }
 
 /// Sends a mail: in kernoid through the queue of the mail store or the operator's relay (`mail.notification_relay`).
+/// It is asked outside any transaction, and given up after [`SEND_FOR`]. The same mail may come twice, after a crash:
+/// with the same `Message-ID`.
 pub trait Mailer: Send + Sync {
     fn send<'a>(
         &'a self,
@@ -142,7 +173,8 @@ pub trait Mailer: Send + Sync {
     ) -> BoxFuture<'a, Result<(), MailFailure>>;
 }
 
-/// Wakes a recipient's devices: a `StateChange` of the type `Notification` (KPR 0019, 2) with the inbox's state.
+/// Wakes a recipient's devices: a `StateChange` of the type `Notification` (KPR 0019, 2) with the inbox's state. Like
+/// [`Mailer`], it may be asked twice for one notice; where the way out can replace what was not taken yet, it should.
 pub trait Pusher: Send + Sync {
     fn push<'a>(&'a self, recipient: &'a str, state: &'a str, urgency: Urgency) -> BoxFuture<'a, Result<(), String>>;
 }
@@ -321,7 +353,7 @@ pub struct Notify {
 }
 
 struct Inner {
-    pool: PgPool,
+    db: Db,
     recipients: Arc<dyn Recipients>,
     sealer: Arc<dyn Sealer>,
     mailer: Option<Arc<dyn Mailer>>,
@@ -329,8 +361,6 @@ struct Inner {
     /// The sender of mail.
     from: Option<String>,
     limits: Limits,
-    /// Whether changes are announced on `kernoid_mail` (kernoid: recipients are account ids, and JMAP's push follows).
-    mail_events: bool,
     /// Where deliveries become jobs.
     #[cfg(feature = "jobs")]
     queue: Option<crate::jobs::Queue>,
@@ -348,17 +378,17 @@ pub fn state_string(modseq: i64) -> String {
 }
 
 impl Notify {
-    pub fn new(pool: PgPool, recipients: Arc<dyn Recipients>, sealer: Arc<dyn Sealer>) -> Self {
+    /// `db` has the tables [`migrate`] makes.
+    pub fn new(db: impl Into<Db>, recipients: Arc<dyn Recipients>, sealer: Arc<dyn Sealer>) -> Self {
         Self {
             inner: Arc::new(Inner {
-                pool,
+                db: db.into(),
                 recipients,
                 sealer,
                 mailer: None,
                 pusher: None,
                 from: None,
                 limits: Limits::default(),
-                mail_events: false,
                 #[cfg(feature = "jobs")]
                 queue: None,
             }),
@@ -387,11 +417,6 @@ impl Notify {
         self.change(|inner| inner.limits = limits)
     }
 
-    /// Announces every change of an inbox on PostgreSQL's `kernoid_mail`, as kernoid's other data does.
-    pub fn with_mail_events(self) -> Self {
-        self.change(|inner| inner.mail_events = true)
-    }
-
     /// Deliveries become jobs of `queue`, which must be in the database of the transactions `send` is given: a worker
     /// handles [`DELIVER`] with [`Notify::deliver_job`].
     #[cfg(feature = "jobs")]
@@ -399,8 +424,14 @@ impl Notify {
         self.change(|inner| inner.queue = Some(queue))
     }
 
-    pub fn pool(&self) -> &PgPool {
-        &self.inner.pool
+    pub fn db(&self) -> &Db {
+        &self.inner.db
+    }
+
+    /// Someone who waits for changes of the inboxes, whosever they are. In kernoid its feed hears them
+    /// (`kernoid_store::feed`), with the recipient.
+    pub async fn listen(&self) -> Result<kernoid_db::Listener> {
+        Ok(self.inner.db.listen(recipients()).await?)
     }
 
     /// Whether mail can go out at all.
@@ -435,50 +466,47 @@ impl Notify {
                 return Err(NotifyError::Invalid(format!("{} cannot be a security kind", kind.name)));
             }
         }
-        let mut tx = self.inner.pool.begin().await?;
-        for kind in kinds {
-            let spec = serde_json::to_value(kind).map_err(|error| NotifyError::Invalid(error.to_string()))?;
-            sqlx::query!(
-                "INSERT INTO notify_kinds (program, kind, program_name, spec) VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (program, kind) DO UPDATE SET program_name = $3, spec = $4, declared_at = now()",
-                program,
-                kind.name,
-                program_name,
-                spec,
-            )
-            .execute(&mut *tx)
-            .await?;
-        }
-        tx.commit().await?;
-        Ok(())
+        let kinds = kinds
+            .iter()
+            .map(|kind| Ok((&kind.name, serde_json::to_value(kind)?)))
+            .collect::<Result<Vec<_>, serde_json::Error>>()
+            .map_err(|error| NotifyError::Invalid(error.to_string()))?;
+        kernoid_db::transaction!(self.inner.db, Isolation::Locked, |tx| {
+            for (kind, spec) in &kinds {
+                let object = Object::new()
+                    .set("program", program)
+                    .set("kind", *kind)
+                    .set("program_name", program_name)
+                    .set("spec", spec.clone())
+                    .set("declared_at", now());
+                tx.put(tables::kinds(), object).await?;
+            }
+            Ok(())
+        })
     }
 
     /// The kinds of `program`, or of every program.
     pub async fn kinds(&self, program: Option<&str>) -> Result<Vec<DeclaredKind>> {
-        let rows = sqlx::query!(
-            "SELECT program, program_name, spec FROM notify_kinds WHERE $1::text IS NULL OR program = $1
-             ORDER BY program, kind",
-            program,
-        )
-        .fetch_all(&self.inner.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| {
-                let spec = serde_json::from_value(row.spec).ok()?;
-                Some(DeclaredKind { program: row.program, program_name: row.program_name, spec })
-            })
-            .collect())
+        let mut find = kinds().all();
+        if let Some(program) = program {
+            find = find.when(is("program", program));
+        }
+        let rows = self.inner.db.find(find).await?;
+        let mut found = Vec::with_capacity(rows.len());
+        for row in rows {
+            // One that a later version wrote and this one cannot read is left out.
+            if let Ok(spec) = serde_json::from_value(row.get("spec")?) {
+                found.push(DeclaredKind { program: row.get("program")?, program_name: row.get("program_name")?, spec });
+            }
+        }
+        Ok(found)
     }
 
-    async fn kind(&self, connection: &mut PgConnection, program: &str, kind: &str) -> Result<DeclaredKind> {
-        let row =
-            sqlx::query!("SELECT program_name, spec FROM notify_kinds WHERE program = $1 AND kind = $2", program, kind)
-                .fetch_optional(connection)
-                .await?
-                .ok_or_else(|| NotifyError::UnknownKind(format!("{program}/{kind}")))?;
-        let spec = serde_json::from_value(row.spec).map_err(|error| NotifyError::Invalid(error.to_string()))?;
-        Ok(DeclaredKind { program: program.to_owned(), program_name: row.program_name, spec })
+    async fn kind(&self, tx: &mut Tx<'_>, program: &str, kind: &str) -> Result<DeclaredKind> {
+        let row = tx.get(kinds().at([program, kind])).await?;
+        let row = row.ok_or_else(|| NotifyError::UnknownKind(format!("{program}/{kind}")))?;
+        let spec = serde_json::from_value(row.get("spec")?).map_err(|error| NotifyError::Invalid(error.to_string()))?;
+        Ok(DeclaredKind { program: program.to_owned(), program_name: row.get("program_name")?, spec })
     }
 
     // Sending
@@ -486,14 +514,27 @@ impl Notify {
     /// Sends a notice in the caller's transaction: it exists with its cause or not at all, and so do its deliveries.
     /// One with the same recipient, program, kind and subject as an undelivered one replaces that one (newer content,
     /// the higher urgency) and keeps its id.
-    pub async fn send(&self, tx: &mut PgConnection, notice: NewNotice) -> Result<Uuid> {
-        let now = Timestamp::now();
+    ///
+    /// `transaction` is one of the program's own – of sqlx, or a [`Tx`] – on the same database. Without a cause to go with,
+    /// see [`Notify::send_now`].
+    pub async fn send<'a>(&self, transaction: impl Into<Tx<'a>>, notice: NewNotice) -> Result<Uuid> {
+        let tx = &mut self.inner.db.lend(transaction)?;
+        self.put(tx, notice).await
+    }
+
+    /// Sends a notice in a transaction of its own.
+    pub async fn send_now(&self, notice: NewNotice) -> Result<Uuid> {
+        kernoid_db::transaction!(self.inner.db, Isolation::Locked, |tx| self.put(tx, notice.clone()).await)
+    }
+
+    async fn put(&self, tx: &mut Tx<'_>, notice: NewNotice) -> Result<Uuid> {
+        let at = Timestamp::now();
         let declared = self.kind(tx, &notice.program, &notice.kind).await?;
         let kind = declared.spec;
         if notice.subject.is_empty() || notice.subject.len() > 500 || !notice.subject.contains(':') {
             return Err(NotifyError::Invalid("the subject is type:id".into()));
         }
-        if notice.expires.is_some_and(|expires| expires <= now) {
+        if notice.expires.is_some_and(|expires| expires <= at) {
             return Err(NotifyError::Invalid("the notice has expired".into()));
         }
         let info = self
@@ -504,16 +545,13 @@ impl Notify {
             .map_err(NotifyError::Invalid)?
             .ok_or(NotifyError::UnknownRecipient)?;
         if !kind.security {
-            let today = sqlx::query_scalar!(
-                r#"SELECT count(*) AS "count!" FROM notify_notices
-                   WHERE program = $1 AND recipient = $2 AND created > $3"#,
-                notice.program,
-                notice.recipient,
-                (now - SignedDuration::from_hours(24)).to_sqlx(),
-            )
-            .fetch_one(&mut *tx)
-            .await?;
-            if today >= self.inner.limits.notices_per_day {
+            let most = u32::try_from(self.inner.limits.notices_per_day).unwrap_or(0);
+            let today = notices()
+                .by("by_program")
+                .when(is("program", &notice.program))
+                .when(is("recipient", &notice.recipient))
+                .when(above("created", at - SignedDuration::from_hours(24)));
+            if tx.count(today, most).await? >= u64::from(most) {
                 return Err(NotifyError::TooMany);
             }
         }
@@ -546,7 +584,7 @@ impl Notify {
         let language =
             if language.is_empty() { info.languages.first().cloned().unwrap_or_else(|| "en".into()) } else { language };
         let prefs = self.effective_with(tx, &info, &notice.recipient, &notice.program, &kind).await?;
-        let mut plan = policy::decide(&policy::NoticeHead { urgency, expires: notice.expires }, &prefs, now);
+        let mut plan = policy::decide(&policy::NoticeHead { urgency, expires: notice.expires }, &prefs, at);
         if info.address.is_none() || !self.sends_mail() {
             plan.mail = None;
         }
@@ -554,34 +592,42 @@ impl Notify {
             plan.push = None;
         }
         if plan.mail == Some(policy::When::Now) && !kind.security && urgency != Urgency::Urgent {
-            let sent = sqlx::query_scalar!(
-                r#"SELECT count(*) AS "count!" FROM notify_deliveries d JOIN notify_notices n ON n.id = d.notice_id
-                   WHERE n.recipient = $1 AND d.channel = 'mail' AND d.state = 'sent' AND NOT d.security
-                     AND d.updated > $2"#,
-                notice.recipient,
-                (now - SignedDuration::from_hours(1)).to_sqlx(),
-            )
-            .fetch_one(&mut *tx)
-            .await?;
-            if sent >= self.inner.limits.mails_per_hour {
-                plan.mail = policy::next_collection(Cadence::Hourly, &prefs.zone, now).map(policy::When::Collect);
+            let most = u32::try_from(self.inner.limits.mails_per_hour).unwrap_or(0);
+            let sent = deliveries()
+                .by("mailed")
+                .when(is("recipient", &notice.recipient))
+                .when(is("security", false))
+                .when(above("updated", at - SignedDuration::from_hours(1)));
+            if tx.count(sent, most).await? >= u64::from(most) {
+                plan.mail = policy::next_collection(Cadence::Hourly, &prefs.zone, at).map(policy::When::Collect);
             }
         }
         let modseq = bump(tx, &notice.recipient).await?;
-        let previous = sqlx::query!(
-            "SELECT n.id, n.urgency FROM notify_notices n
-             WHERE n.recipient = $1 AND n.program = $2 AND n.kind = $3 AND n.subject = $4
-               AND EXISTS (SELECT 1 FROM notify_deliveries d WHERE d.notice_id = n.id AND d.state IN ('waiting', 'collected'))
-             ORDER BY n.created DESC LIMIT 1 FOR UPDATE",
-            notice.recipient,
-            notice.program,
-            notice.kind,
-            notice.subject,
-        )
-        .fetch_optional(&mut *tx)
-        .await?;
-        let (id, urgency) = match previous {
-            Some(row) => (row.id, Urgency::parse(&row.urgency).map_or(urgency, |old| old.max(urgency))),
+        // While one of its subject is on its way, no other is made: it is the newest – or among the newest, where the
+        // clocks of several processes differ.
+        let newest = notices()
+            .by("subject")
+            .when(is("recipient", &notice.recipient))
+            .when(is("program", &notice.program))
+            .when(is("kind", &notice.kind))
+            .when(is("subject", &notice.subject))
+            .backwards()
+            .limit(8);
+        let newest = tx.find(newest.read(&["id", "urgency"])).await?;
+        let ids = newest.iter().map(|row| row.get("id")).collect::<Result<Vec<Uuid>, _>>()?;
+        let mut previous = None;
+        if !ids.is_empty() {
+            let waiting = deliveries().all().when(one_of("notice_id", ids)).when(one_of("state", OPEN));
+            if let Some(waiting) = tx.first(waiting.read(&["notice_id"])).await? {
+                let id: Uuid = waiting.get("notice_id")?;
+                previous = newest.into_iter().find(|row| row.get::<Uuid>("id").is_ok_and(|found| found == id));
+            }
+        }
+        let (id, urgency) = match &previous {
+            Some(row) => {
+                let old = Urgency::parse(&row.get::<String>("urgency")?);
+                (row.get("id")?, old.map_or(urgency, |old| old.max(urgency)))
+            }
             None => (id, urgency),
         };
         let (content, sealed_form) = match (plain, sealed) {
@@ -591,291 +637,298 @@ impl Notify {
             (None, Some((form, bytes))) => (bytes, Some(form.name())),
             (None, None) => unreachable!("content is either"),
         };
-        let replaced = sqlx::query!(
-            "UPDATE notify_notices SET urgency = $2, content = $3, sealed = $4, sealed_to = $5, language = $6,
-                    created = $7, expires = $8, is_read = false, is_archived = false, archived_at = NULL, modseq = $9
-             WHERE id = $1",
-            id,
-            urgency.as_str(),
-            content,
-            sealed_form,
-            sealed_to,
-            language,
-            now.to_sqlx(),
-            notice.expires.map(|t| t.to_sqlx()),
-            modseq,
-        )
-        .execute(&mut *tx)
-        .await?
-        .rows_affected()
-            == 1;
-        if replaced {
-            sqlx::query!(
-                "DELETE FROM notify_deliveries WHERE notice_id = $1 AND state IN ('waiting', 'collected')",
-                id
-            )
-            .execute(&mut *tx)
-            .await?;
+        if previous.is_some() {
+            let changes = kernoid_db::Changes::new()
+                .set("urgency", urgency.as_str())
+                .set("content", content)
+                .set("sealed", sealed_form)
+                .set("sealed_to", sealed_to)
+                .set("language", language)
+                .set("created", at)
+                .set("expires", notice.expires)
+                .set("is_read", false)
+                .set("is_archived", false)
+                .clear("archived_at")
+                .set("modseq", modseq);
+            tx.change(notices().at([id]), changes).await?;
+            // One that is being sent right now loses its lease with this: what it sent was the older content.
+            tx.remove_all(open(id)).await?;
         } else {
-            sqlx::query!(
-                "INSERT INTO notify_notices (id, recipient, tenant_id, program, kind, subject, urgency, content, sealed,
-                                             sealed_to, language, created, expires, created_modseq, modseq)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)",
-                id,
-                notice.recipient,
-                info.tenant,
-                notice.program,
-                notice.kind,
-                notice.subject,
-                urgency.as_str(),
-                content,
-                sealed_form,
-                sealed_to,
-                language,
-                now.to_sqlx(),
-                notice.expires.map(|t| t.to_sqlx()),
-                modseq,
-            )
-            .execute(&mut *tx)
-            .await?;
+            let object = Object::new()
+                .set("id", id)
+                .set("recipient", &notice.recipient)
+                .set("tenant_id", info.tenant)
+                .set("program", &notice.program)
+                .set("kind", &notice.kind)
+                .set("subject", &notice.subject)
+                .set("urgency", urgency.as_str())
+                .set("content", content)
+                .set("sealed", sealed_form)
+                .set("sealed_to", sealed_to)
+                .set("language", language)
+                .set("created", at)
+                .set("expires", notice.expires)
+                .set("created_modseq", modseq)
+                .set("modseq", modseq);
+            if !tx.insert(notices(), object).await? {
+                return Err(Error::Taken.into());
+            }
         }
         let mut woken = Vec::new();
         for (channel, when) in [("push", plan.push), ("mail", plan.mail)] {
             let Some(when) = when else { continue };
             let state = if matches!(when, policy::When::Collect(_)) { "collected" } else { "waiting" };
-            sqlx::query!(
-                "INSERT INTO notify_deliveries (notice_id, channel, state, due, security) VALUES ($1, $2, $3, $4, $5)
-                 ON CONFLICT (notice_id, channel) DO UPDATE SET state = $3, due = $4, security = $5, attempts = 0,
-                                                                updated = now()",
-                id,
-                channel,
-                state,
-                when.due(now).to_sqlx(),
-                kind.security && channel == "mail",
-            )
-            .execute(&mut *tx)
-            .await?;
-            let due = when.due(now);
+            let due = when.due(at);
+            let object = Object::new()
+                .set("notice_id", id)
+                .set("channel", channel)
+                .set("recipient", &notice.recipient)
+                .set("state", state)
+                .set("due", due)
+                .set("security", kind.security && channel == "mail")
+                .set("updated", now());
+            tx.put(deliveries(), object).await?;
             if !woken.contains(&(due, state)) {
                 self.wake(tx, &notice.recipient, due, state == "collected").await?;
                 woken.push((due, state));
             }
         }
-        self.announce(tx, &notice.recipient).await?;
+        announce(tx, &notice.recipient).await?;
         Ok(id)
-    }
-
-    async fn announce(&self, connection: &mut PgConnection, recipient: &str) -> Result<()> {
-        if self.inner.mail_events {
-            kernoid_store::feed::publish(connection, recipient).await?;
-        }
-        Ok(())
     }
 
     // The inbox
 
     /// The inbox's state.
     pub async fn state(&self, recipient: &str) -> Result<i64> {
-        Ok(sqlx::query_scalar!("SELECT modseq FROM notify_recipients WHERE recipient = $1", recipient)
-            .fetch_optional(&self.inner.pool)
-            .await?
-            .unwrap_or(0))
+        let row = self.inner.db.get(recipients().at([recipient]).read(&["modseq"])).await?;
+        Ok(row.map(|row| row.get("modseq")).transpose()?.unwrap_or(0))
     }
 
     /// A page of the inbox, newest first.
     pub async fn inbox(&self, recipient: &str, query: InboxQuery) -> Result<Page> {
         let limit = if query.limit <= 0 { 100 } else { query.limit.min(500) };
         let position = query.position.max(0);
-        let now = Timestamp::now().to_sqlx();
-        let ids = sqlx::query_scalar!(
-            "SELECT id FROM notify_notices
-             WHERE recipient = $1 AND ($2 OR NOT is_archived) AND (NOT $3 OR NOT is_read)
-               AND (expires IS NULL OR expires > $4)
-             ORDER BY created DESC, id DESC OFFSET $5 LIMIT $6",
-            recipient,
-            query.with_archived,
-            query.unread_only,
-            now,
-            position,
-            limit,
-        )
-        .fetch_all(&self.inner.pool)
-        .await?;
-        let total = sqlx::query_scalar!(
-            r#"SELECT count(*) AS "count!" FROM notify_notices
-               WHERE recipient = $1 AND ($2 OR NOT is_archived) AND (NOT $3 OR NOT is_read)
-                 AND (expires IS NULL OR expires > $4)"#,
-            recipient,
-            query.with_archived,
-            query.unread_only,
-            now,
-        )
-        .fetch_one(&self.inner.pool)
-        .await?;
+        let here = Timestamp::now();
+        let mut inbox = newest(recipient).when(any([empty("expires"), above("expires", here)]));
+        if !query.with_archived {
+            inbox = inbox.when(is("is_archived", false));
+        }
+        if query.unread_only {
+            inbox = inbox.when(is("is_read", false));
+        }
+        let total = i64::try_from(self.inner.db.count(inbox.clone(), u32::MAX).await?).unwrap_or(i64::MAX);
+        // A position is what JMAP and the REST API ask by (RFC 8620, 5.5); it is reached from key to key.
+        let mut ids = Vec::new();
+        let (mut skip, mut last) = (position, None::<(Timestamp, Uuid)>);
+        while position < total && (ids.len() as i64) < limit {
+            let wanted = (skip + limit - ids.len() as i64).min(PAGE);
+            let mut page = inbox.clone().read(&["created", "id"]).limit(wanted as u32);
+            if let Some((created, id)) = last {
+                page = page.after([Kept::from(created), Kept::from(id)]);
+            }
+            let rows = self.inner.db.find(page).await?;
+            for row in &rows {
+                let id = row.get("id")?;
+                last = Some((row.get("created")?, id));
+                if skip > 0 { skip -= 1 } else { ids.push(id) }
+            }
+            if (rows.len() as i64) < wanted {
+                break;
+            }
+        }
         Ok(Page { ids, total, position })
     }
 
     /// Notices of the inbox by id; ids of others are left out.
     pub async fn get(&self, recipient: &str, ids: Option<&[Uuid]>) -> Result<Vec<Notice>> {
-        let rows = sqlx::query!(
-            "SELECT id, tenant_id, program, kind, subject, urgency, content, sealed, sealed_to, language, created, expires,
-                    is_read, is_archived
-             FROM notify_notices WHERE recipient = $1 AND ($2::uuid[] IS NULL OR id = ANY($2))
-             ORDER BY created DESC, id DESC LIMIT 1000",
-            recipient,
-            ids as Option<&[Uuid]>,
-        )
-        .fetch_all(&self.inner.pool)
-        .await?;
-        let found: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-        let deliveries =
-            sqlx::query!("SELECT notice_id, channel, state FROM notify_deliveries WHERE notice_id = ANY($1)", &found)
-                .fetch_all(&self.inner.pool)
-                .await?;
-        let mut notices = Vec::with_capacity(rows.len());
-        for row in rows {
-            let content = match row.sealed.as_deref() {
-                Some(form) => Content::Sealed {
-                    form: match (form, row.sealed_to) {
-                        ("stream", Some(to)) => SealedForm::Stream {
-                            space: to["space"].as_str().unwrap_or_default().to_owned(),
-                            person: to["person"].as_str().unwrap_or_default().to_owned(),
-                        },
-                        _ => SealedForm::OpenPgp,
-                    },
-                    bytes: row.content,
-                },
-                None => {
-                    let plain =
-                        self.inner.sealer.open(row.tenant_id, row.id, &row.content).await.map_err(NotifyError::Seal)?;
-                    plain_content(&plain)?
+        let mut rows = match ids {
+            None => self.inner.db.find(newest(recipient).limit(MOST)).await?,
+            Some(ids) => {
+                let mut rows = Vec::new();
+                for ids in ids.chunks(MOST as usize) {
+                    let some = notices().all().when(one_of("id", ids.iter().copied()));
+                    rows.extend(self.inner.db.find(some.when(is("recipient", recipient))).await?);
                 }
-            };
-            let delivery = deliveries
-                .iter()
-                .filter(|d| d.notice_id == row.id)
-                .map(|d| {
-                    let channel = if d.channel == "push" { Channel::Push } else { Channel::Mail };
-                    (channel, DeliveryState::parse(&d.state))
-                })
-                .collect();
+                rows
+            }
+        };
+        let mut found = Vec::with_capacity(rows.len());
+        for row in &rows {
+            found.push((row.get::<Timestamp>("created")?, row.get::<Uuid>("id")?));
+        }
+        let mut states: BTreeMap<Uuid, BTreeMap<Channel, DeliveryState>> = BTreeMap::new();
+        for ids in found.chunks(MOST as usize) {
+            let find = deliveries().all().when(one_of("notice_id", ids.iter().map(|(_, id)| *id)));
+            for row in self.inner.db.find(find.read(&["notice_id", "channel", "state"])).await? {
+                let channel = if row.get::<String>("channel")? == "push" { Channel::Push } else { Channel::Mail };
+                let state = DeliveryState::parse(&row.get::<String>("state")?);
+                states.entry(row.get("notice_id")?).or_default().insert(channel, state);
+            }
+        }
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        order.sort_by(|a, b| found[*b].cmp(&found[*a]));
+        order.dedup_by_key(|place| found[*place].1);
+        let mut notices = Vec::with_capacity(rows.len().min(MOST as usize));
+        for place in order.into_iter().take(MOST as usize) {
+            let (row, (created, id)) = (&mut rows[place], found[place]);
             notices.push(Notice {
-                id: row.id,
+                id,
                 recipient: recipient.to_owned(),
-                program: row.program,
-                kind: row.kind,
-                subject: row.subject,
-                urgency: Urgency::parse(&row.urgency).unwrap_or(Urgency::Normal),
-                content,
-                language: row.language,
-                created: row.created.to_jiff(),
-                expires: row.expires.map(|t| t.to_jiff()),
-                is_read: row.is_read,
-                is_archived: row.is_archived,
-                delivery,
+                content: self.content(row).await?,
+                program: row.take("program")?,
+                kind: row.take("kind")?,
+                subject: row.take("subject")?,
+                urgency: Urgency::parse(&row.get::<String>("urgency")?).unwrap_or(Urgency::Normal),
+                language: row.take("language")?,
+                created,
+                expires: row.get("expires")?,
+                is_read: row.get("is_read")?,
+                is_archived: row.get("is_archived")?,
+                delivery: states.remove(&id).unwrap_or_default(),
             });
         }
         Ok(notices)
+    }
+
+    /// The content of a stored notice, opened unless its sender sealed it.
+    async fn content(&self, row: &Row) -> Result<Content> {
+        let kept: Vec<u8> = row.get("content")?;
+        let Some(form) = row.get::<Option<String>>("sealed")? else {
+            let plain = self.inner.sealer.open(row.get("tenant_id")?, row.get("id")?, &kept).await;
+            return plain_content(&plain.map_err(NotifyError::Seal)?);
+        };
+        let form = match (form.as_str(), row.get::<Option<Value>>("sealed_to")?) {
+            ("stream", Some(to)) => SealedForm::Stream {
+                space: to["space"].as_str().unwrap_or_default().to_owned(),
+                person: to["person"].as_str().unwrap_or_default().to_owned(),
+            },
+            _ => SealedForm::OpenPgp,
+        };
+        Ok(Content::Sealed { form, bytes: kept })
     }
 
     /// What changed since `since`, at most `max` notices (RFC 8620, 5.2): a change of more at once is
     /// `cannotCalculateChanges`.
     pub async fn changes(&self, recipient: &str, since: i64, max: Option<usize>) -> Result<Changes> {
         let cannot = || NotifyError::Invalid("cannotCalculateChanges".into());
-        let row = sqlx::query!("SELECT modseq, floor FROM notify_recipients WHERE recipient = $1", recipient)
-            .fetch_optional(&self.inner.pool)
-            .await?;
-        let (state, floor) = row.map_or((0, 0), |row| (row.modseq, row.floor));
+        // Read first: what happens from here on is later than the state told, and told the next time.
+        let row = self.inner.db.get(recipients().at([recipient])).await?;
+        let (state, floor) = match row {
+            Some(row) => (row.get("modseq")?, row.get("floor")?),
+            None => (0, 0),
+        };
         let page = JournalPage::new(since, floor, state, max).ok_or_else(cannot)?;
-        // The inbox is its own journal: a notice knows when it was made and when it changed last.
-        let rows = sqlx::query!(
-            r#"SELECT modseq AS "modseq!", id AS "id!", change AS "change!" FROM (
-                   SELECT created_modseq AS modseq, id, 'created' AS change FROM notify_notices WHERE recipient = $1
-                   UNION ALL
-                   SELECT modseq, id, 'updated' FROM notify_notices WHERE recipient = $1 AND modseq > created_modseq
-                   UNION ALL
-                   SELECT modseq, id, 'destroyed' FROM notify_destroyed WHERE recipient = $1) changes
-               WHERE modseq > $2 AND modseq <= $3 ORDER BY modseq, id LIMIT $4"#,
-            recipient,
-            since,
-            state,
-            page.rows(),
-        )
-        .fetch_all(&self.inner.pool)
-        .await?;
-        let rows = rows
-            .into_iter()
-            .filter_map(|row| Some(Row { modseq: row.modseq, id: row.id, change: Change::parse(&row.change)? }))
-            .collect();
+        // The inbox is its own journal: a notice knows when it was made and when it changed last. The first of each
+        // kind of change, together, hold the first of all.
+        let most = page.rows();
+        let within = |find: Find, field: &'static str| {
+            let find = find.when(is("recipient", recipient)).when(above(field, since)).when(at_most(field, state));
+            find.limit(u32::try_from(most).unwrap_or(u32::MAX))
+        };
+        let mut rows = Vec::new();
+        let made = within(notices().by("made"), "created_modseq").read(&["id", "created_modseq"]);
+        for row in self.inner.db.find(made).await? {
+            rows.push(Entry { modseq: row.get("created_modseq")?, id: row.get("id")?, change: Change::Created });
+        }
+        let changed = within(notices().by("changed"), "modseq").read(&["id", "created_modseq", "modseq"]);
+        for row in self.inner.db.find(changed).await? {
+            let modseq = row.get("modseq")?;
+            // Not changed since it was made: told as created already.
+            if modseq > row.get::<i64>("created_modseq")? {
+                rows.push(Entry { modseq, id: row.get("id")?, change: Change::Updated });
+            }
+        }
+        for row in self.inner.db.find(within(destroyed().by("changed"), "modseq")).await? {
+            rows.push(Entry { modseq: row.get("modseq")?, id: row.get("id")?, change: Change::Destroyed });
+        }
+        rows.sort_by_key(|row| (row.modseq, row.id));
+        rows.truncate(usize::try_from(most).unwrap_or(usize::MAX));
         page.fold(rows).ok_or_else(cannot)
     }
 
     /// Marks notices read or archived; which were found.
     pub async fn mark(&self, recipient: &str, ids: &[Uuid], mark: Mark) -> Result<Vec<Uuid>> {
-        let mut tx = self.inner.pool.begin().await?;
-        let modseq = bump(&mut tx, recipient).await?;
-        let found = sqlx::query_scalar!(
-            "UPDATE notify_notices SET is_read = coalesce($3, is_read), is_archived = coalesce($4, is_archived),
-                    archived_at = CASE WHEN $4 IS NULL THEN archived_at WHEN $4 THEN coalesce(archived_at, now()) ELSE NULL END,
-                    modseq = $5
-             WHERE recipient = $1 AND id = ANY($2) RETURNING id",
-            recipient,
-            ids,
-            mark.read,
-            mark.archived,
-            modseq,
-        )
-        .fetch_all(&mut *tx)
-        .await?;
-        self.announce(&mut tx, recipient).await?;
-        tx.commit().await?;
-        Ok(found)
+        kernoid_db::transaction!(self.inner.db, Isolation::Locked, |tx| {
+            let modseq = bump(tx, recipient).await?;
+            let found = theirs(tx, recipient, ids).await?;
+            let mut changes = kernoid_db::Changes::new().set("modseq", modseq);
+            if let Some(read) = mark.read {
+                changes = changes.set("is_read", read);
+            }
+            if let Some(archived) = mark.archived {
+                changes = changes.set("is_archived", archived);
+                if !archived {
+                    changes = changes.clear("archived_at");
+                }
+            }
+            for ids in found.chunks(MOST as usize) {
+                let some = notices().all().when(one_of("id", ids.iter().copied()));
+                tx.change_all(some.clone(), changes.clone()).await?;
+                if mark.archived == Some(true) {
+                    // Archived before, it keeps its time.
+                    let at = kernoid_db::Changes::new().set("archived_at", now());
+                    tx.change_all(some.when(empty("archived_at")), at).await?;
+                }
+            }
+            announce(tx, recipient).await?;
+            Ok(found)
+        })
     }
 
     /// Removes notices from the inbox; which were found.
     pub async fn destroy(&self, recipient: &str, ids: &[Uuid]) -> Result<Vec<Uuid>> {
-        let mut tx = self.inner.pool.begin().await?;
-        let found = remove(&mut tx, recipient, ids).await?;
-        self.announce(&mut tx, recipient).await?;
-        tx.commit().await?;
-        Ok(found)
+        kernoid_db::transaction!(self.inner.db, Isolation::Locked, |tx| {
+            let modseq = bump(tx, recipient).await?;
+            let found = theirs(tx, recipient, ids).await?;
+            for id in &found {
+                tx.remove(notices().at([*id])).await?;
+                let gone = Object::new().set("recipient", recipient).set("id", *id).set("modseq", modseq);
+                tx.insert(destroyed(), gone.set("at", now())).await?;
+            }
+            announce(tx, recipient).await?;
+            Ok(found)
+        })
     }
 
     /// Removes notices that expired or were archived long enough ago, and prunes the journal; how many.
     pub async fn clean_up(&self, now: Timestamp) -> Result<u64> {
-        let old = sqlx::query!(
-            "SELECT recipient, id FROM notify_notices
-             WHERE expires < $1 OR (is_archived AND archived_at < $2) LIMIT 1000",
-            now.to_sqlx(),
-            (now - KEEP_ARCHIVED).to_sqlx(),
-        )
-        .fetch_all(&self.inner.pool)
-        .await?;
-        let mut by_recipient: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
-        for row in old {
-            by_recipient.entry(row.recipient).or_default().push(row.id);
+        let cut = now - KEEP_ARCHIVED;
+        let expired = notices().by("expiring").when(below("expires", now));
+        let archived = notices().by("archived").when(below("archived_at", cut)).when(is("is_archived", true));
+        let mut old: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
+        for find in [expired, archived] {
+            for row in self.inner.db.find(find.read(&["recipient", "id"]).limit(MOST)).await? {
+                old.entry(row.get("recipient")?).or_default().push(row.get("id")?);
+            }
         }
         let mut removed = 0;
-        for (recipient, ids) in by_recipient {
-            let mut tx = self.inner.pool.begin().await?;
-            removed += remove(&mut tx, &recipient, &ids).await?.len() as u64;
-            self.announce(&mut tx, &recipient).await?;
-            tx.commit().await?;
+        for (recipient, ids) in old {
+            removed += self.destroy(&recipient, &ids).await?.len() as u64;
         }
         // The journal of destroyed notices: changes before it can no longer be told.
-        let cut = (now - KEEP_ARCHIVED).to_sqlx();
-        let mut tx = self.inner.pool.begin().await?;
-        sqlx::query!(
-            "UPDATE notify_recipients r SET floor = d.top FROM
-               (SELECT recipient, max(modseq) AS top FROM notify_destroyed WHERE at < $1 GROUP BY recipient) d
-             WHERE r.recipient = d.recipient AND r.floor < d.top",
-            cut,
-        )
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query!("DELETE FROM notify_destroyed WHERE at < $1", cut).execute(&mut *tx).await?;
-        sqlx::query!("DELETE FROM notify_unsubscribe WHERE created < $1", cut).execute(&mut *tx).await?;
-        tx.commit().await?;
+        loop {
+            let rows = self.inner.db.find(destroyed().by("old").when(below("at", cut)).limit(MOST)).await?;
+            let mut gone: BTreeMap<String, (i64, Vec<Uuid>)> = BTreeMap::new();
+            for row in &rows {
+                let (top, ids) = gone.entry(row.get("recipient")?).or_default();
+                *top = (*top).max(row.get("modseq")?);
+                ids.push(row.get("id")?);
+            }
+            for (recipient, (top, ids)) in &gone {
+                kernoid_db::transaction!(self.inner.db, Isolation::Locked, |tx| {
+                    let whose = recipients().at([recipient]).when(below("floor", *top));
+                    tx.change(whose, kernoid_db::Changes::new().set("floor", *top)).await?;
+                    let some = destroyed().all().when(is("recipient", recipient));
+                    tx.remove_all(some.when(one_of("id", ids.iter().copied()))).await?;
+                    Ok::<_, NotifyError>(())
+                })?;
+            }
+            if rows.len() < MOST as usize {
+                break;
+            }
+        }
+        self.inner.db.remove_all(unsubscribes().by("created").when(below("created", cut))).await?;
         Ok(removed)
     }
 
@@ -892,24 +945,13 @@ impl Notify {
     }
 
     async fn layer(&self, scope: &str, id: &str) -> Result<Vec<Preference>> {
-        let rows = sqlx::query!(
-            "SELECT program, kind, setting FROM notify_preferences WHERE scope = $1 AND scope_id = $2
-             ORDER BY program, kind",
-            scope,
-            id,
-        )
-        .fetch_all(&self.inner.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| {
-                Some(Preference {
-                    program: row.program,
-                    kind: row.kind,
-                    setting: serde_json::from_value(row.setting).ok()?,
-                })
-            })
-            .collect())
+        let mut found = Vec::new();
+        for row in self.inner.db.find(preferences_of(scope, id)).await? {
+            if let Ok(setting) = serde_json::from_value(row.get("setting")?) {
+                found.push(Preference { program: row.get("program")?, kind: row.get("kind")?, setting });
+            }
+        }
+        Ok(found)
     }
 
     /// Sets the recipient's own preference for a program and kind (empty: every one); `None` removes it. A
@@ -927,10 +969,7 @@ impl Notify {
             return Err(NotifyError::Invalid("mandatory and mailText are the tenant's".into()));
         }
         check_scope(program, kind, setting.as_ref())?;
-        let mut tx = self.inner.pool.begin().await?;
-        write_preference(&mut tx, "recipient", recipient, program, kind, setting.as_ref()).await?;
-        tx.commit().await?;
-        Ok(())
+        self.set_layer("recipient", recipient, program, kind, setting.as_ref()).await
     }
 
     /// Sets a tenant's default (the tenant's administrators; in kernoid through the tenant's events, which write the
@@ -943,39 +982,43 @@ impl Notify {
         setting: Option<Setting>,
     ) -> Result<()> {
         check_scope(program, kind, setting.as_ref())?;
-        let mut tx = self.inner.pool.begin().await?;
-        write_preference(&mut tx, "tenant", &tenant.to_string(), program, kind, setting.as_ref()).await?;
-        tx.commit().await?;
-        Ok(())
+        self.set_layer("tenant", &tenant.to_string(), program, kind, setting.as_ref()).await
+    }
+
+    async fn set_layer(
+        &self,
+        scope: &str,
+        id: &str,
+        program: &str,
+        kind: &str,
+        setting: Option<&Setting>,
+    ) -> Result<()> {
+        kernoid_db::transaction!(self.inner.db, Isolation::Locked, |tx| {
+            write_preference(tx, scope, id, program, kind, setting).await
+        })
     }
 
     async fn effective_with(
         &self,
-        connection: &mut PgConnection,
+        tx: &mut Tx<'_>,
         info: &RecipientInfo,
         recipient: &str,
         program: &str,
         kind: &KindSpec,
     ) -> Result<Effective> {
         let tenant = info.tenant.map(|tenant| tenant.to_string()).unwrap_or_default();
-        let rows = sqlx::query!(
-            "SELECT scope, program, kind, setting FROM notify_preferences
-             WHERE ((scope = 'tenant' AND scope_id = $1) OR (scope = 'recipient' AND scope_id = $2))
-               AND program IN ('', $3) AND kind IN ('', $4)",
-            tenant,
-            recipient,
-            program,
-            kind.name,
-        )
-        .fetch_all(connection)
-        .await?;
-        let mut tenant_layers: Vec<(u8, Setting)> = Vec::new();
-        let mut own_layers: Vec<(u8, Setting)> = Vec::new();
-        for row in rows {
-            let Ok(setting) = serde_json::from_value::<Setting>(row.setting) else { continue };
-            let rank = u8::from(!row.program.is_empty()) + u8::from(!row.kind.is_empty());
-            if row.scope == "tenant" { tenant_layers.push((rank, setting)) } else { own_layers.push((rank, setting)) }
+        let mut layers = [Vec::new(), Vec::new()];
+        for (scope, id, layer) in [("tenant", tenant.as_str(), 0), ("recipient", recipient, 1)] {
+            let find = preferences_of(scope, id)
+                .when(one_of("program", ["", program]))
+                .when(one_of("kind", ["", kind.name.as_str()]));
+            for row in tx.find(find).await? {
+                let Ok(setting) = serde_json::from_value::<Setting>(row.get("setting")?) else { continue };
+                let given = |name: &str| Ok::<_, Error>(u8::from(!row.get::<String>(name)?.is_empty()));
+                layers[layer].push((given("program")? + given("kind")?, setting));
+            }
         }
+        let [mut tenant_layers, mut own_layers] = layers;
         tenant_layers.sort_by_key(|(rank, _)| *rank);
         own_layers.sort_by_key(|(rank, _)| *rank);
         let tenant: Vec<&Setting> = tenant_layers.iter().map(|(_, s)| s).collect();
@@ -992,79 +1035,70 @@ impl Notify {
             .await
             .map_err(NotifyError::Invalid)?
             .ok_or(NotifyError::UnknownRecipient)?;
-        let mut connection = self.inner.pool.acquire().await?;
-        let declared = self.kind(&mut connection, program, kind).await?;
-        self.effective_with(&mut connection, &info, recipient, program, &declared.spec).await
+        kernoid_db::transaction!(self.inner.db, Isolation::Locked, |tx| {
+            let declared = self.kind(tx, program, kind).await?;
+            self.effective_with(tx, &info, recipient, program, &declared.spec).await
+        })
     }
 
     /// One-click unsubscribe (RFC 8058): switches off mail of the token's kind for its recipient; false for a token
     /// that is unknown. Security kinds carry no token.
     pub async fn unsubscribe(&self, token: &str) -> Result<bool> {
-        let hash = token_hash(token);
-        let Some(row) =
-            sqlx::query!("SELECT recipient, program, kind FROM notify_unsubscribe WHERE token_hash = $1", &hash[..])
-                .fetch_optional(&self.inner.pool)
-                .await?
-        else {
+        let Some(row) = self.inner.db.get(unsubscribes().at([&token_hash(token)[..]])).await? else {
             return Ok(false);
         };
-        let effective = match self.effective(&row.recipient, &row.program, &row.kind).await {
+        let (recipient, program, kind): (String, String, String) =
+            (row.get("recipient")?, row.get("program")?, row.get("kind")?);
+        let effective = match self.effective(&recipient, &program, &kind).await {
             Ok(effective) => effective,
             Err(NotifyError::UnknownKind(_) | NotifyError::UnknownRecipient) => return Ok(false),
             Err(error) => return Err(error),
         };
         let mut setting = self
-            .preferences(&row.recipient)
+            .preferences(&recipient)
             .await?
             .into_iter()
-            .find(|p| p.program == row.program && p.kind == row.kind)
+            .find(|p| p.program == program && p.kind == kind)
             .map(|p| p.setting)
             .unwrap_or_default();
         let mut channels = effective.channels;
         channels.remove(&Channel::Mail);
         setting.channels = Some(channels);
-        self.set_preference(&row.recipient, &row.program, &row.kind, Some(setting)).await?;
+        self.set_preference(&recipient, &program, &kind, Some(setting)).await?;
         Ok(true)
     }
 }
 
-/// Writes a preference row (or removes it): [`Notify`]'s functions and kernoid's projection of tenant events.
-pub async fn write_preference(
-    connection: &mut PgConnection,
+/// Writes a preference (or removes it) in a transaction of the program's own: for a tenant's defaults that follow from
+/// its events.
+pub async fn write_preference<'a>(
+    transaction: impl Into<Tx<'a>>,
     scope: &str,
     id: &str,
     program: &str,
     kind: &str,
     setting: Option<&Setting>,
-) -> sqlx::Result<()> {
+) -> Result<()> {
+    let tx = &mut transaction.into();
     match setting {
         Some(setting) => {
-            let value = serde_json::to_value(setting).unwrap_or(Value::Null);
-            sqlx::query!(
-                "INSERT INTO notify_preferences (scope, scope_id, program, kind, setting) VALUES ($1, $2, $3, $4, $5)
-                 ON CONFLICT (scope, scope_id, program, kind) DO UPDATE SET setting = $5",
-                scope,
-                id,
-                program,
-                kind,
-                value,
-            )
-            .execute(connection)
-            .await?;
+            tx.put(preferences(), preference(scope, id, program, kind, setting)).await?;
         }
         None => {
-            sqlx::query!(
-                "DELETE FROM notify_preferences WHERE scope = $1 AND scope_id = $2 AND program = $3 AND kind = $4",
-                scope,
-                id,
-                program,
-                kind,
-            )
-            .execute(connection)
-            .await?;
+            tx.remove(preferences().at([scope, id, program, kind])).await?;
         }
     }
     Ok(())
+}
+
+fn preference(scope: &str, id: &str, program: &str, kind: &str, setting: &Setting) -> Object {
+    let value = serde_json::to_value(setting).unwrap_or(Value::Null);
+    Object::new()
+        .set("scope", scope)
+        .set("scope_id", id)
+        .set("program", program)
+        .set("kind", kind)
+        .set("setting", value)
 }
 
 /// Checks a preference's program, kind and time zone – what [`Notify::set_tenant_default`] checks, for a program
@@ -1085,36 +1119,57 @@ pub fn check_scope(program: &str, kind: &str, setting: Option<&Setting>) -> Resu
     Ok(())
 }
 
-/// The next modseq of an inbox.
-async fn bump(connection: &mut PgConnection, recipient: &str) -> Result<i64> {
-    Ok(sqlx::query_scalar!(
-        "INSERT INTO notify_recipients (recipient, modseq) VALUES ($1, 1)
-         ON CONFLICT (recipient) DO UPDATE SET modseq = notify_recipients.modseq + 1 RETURNING modseq",
-        recipient,
-    )
-    .fetch_one(connection)
-    .await?)
+/// The most notices read or changed at once.
+const MOST: u32 = 1000;
+/// The most keys of an inbox read at once on the way to a position.
+const PAGE: i64 = 1000;
+
+/// An inbox, newest first.
+fn newest(recipient: &str) -> Find {
+    notices().by("newest").when(is("recipient", recipient))
 }
 
-async fn remove(connection: &mut PgConnection, recipient: &str, ids: &[Uuid]) -> Result<Vec<Uuid>> {
-    let modseq = bump(connection, recipient).await?;
-    let found = sqlx::query_scalar!(
-        "DELETE FROM notify_notices WHERE recipient = $1 AND id = ANY($2) RETURNING id",
-        recipient,
-        ids
-    )
-    .fetch_all(&mut *connection)
-    .await?;
-    for id in &found {
-        sqlx::query!(
-            "INSERT INTO notify_destroyed (recipient, id, modseq) VALUES ($1, $2, $3)
-             ON CONFLICT (recipient, id) DO UPDATE SET modseq = $3, at = now()",
-            recipient,
-            id,
-            modseq,
-        )
-        .execute(&mut *connection)
-        .await?;
+/// The states of a delivery that is not over.
+const OPEN: [&str; 2] = ["waiting", "collected"];
+
+/// The deliveries of a notice that are not over.
+fn open(notice: Uuid) -> Find {
+    deliveries().all().when(is("notice_id", notice)).when(one_of("state", OPEN))
+}
+
+fn preferences_of(scope: &str, id: &str) -> Find {
+    preferences().all().when(is("scope", scope)).when(is("scope_id", id))
+}
+
+/// Tells those who wait that an inbox changed, once the transaction is committed.
+async fn announce(tx: &mut Tx<'_>, recipient: &str) -> Result<()> {
+    Ok(tx.wake(recipients(), recipient).await?)
+}
+
+/// The next modseq of an inbox. Holds the inbox until the transaction ends: whoever changes one comes through here, or
+/// locks it.
+async fn bump(tx: &mut Tx<'_>, recipient: &str) -> Result<i64> {
+    for _ in 0..2 {
+        let next = kernoid_db::Changes::new().add("modseq", 1);
+        if let Some(row) = tx.change(recipients().at([recipient]), next).await? {
+            return Ok(row.get("modseq")?);
+        }
+        if tx.insert(recipients(), Object::new().set("recipient", recipient).set("modseq", 1)).await? {
+            return Ok(1);
+        }
+        // Somebody else's first notice came in between.
+    }
+    Err(Error::Again.into())
+}
+
+/// Which of `ids` are notices of `recipient`.
+async fn theirs(tx: &mut Tx<'_>, recipient: &str, ids: &[Uuid]) -> Result<Vec<Uuid>> {
+    let mut found = Vec::new();
+    for ids in ids.chunks(MOST as usize) {
+        let find = notices().all().when(one_of("id", ids.iter().copied())).when(is("recipient", recipient));
+        for row in tx.find(find.read(&["id"])).await? {
+            found.push(row.get("id")?);
+        }
     }
     Ok(found)
 }

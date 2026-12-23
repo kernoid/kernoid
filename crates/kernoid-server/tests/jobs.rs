@@ -228,6 +228,7 @@ async fn the_alert_of_a_task_is_set_off(pool: PgPool) {
     tokio::time::sleep(Duration::from_secs(3)).await;
 
     let queue = Queue::new(pool.clone());
+    kernoid_platform::notify::migrate(&pool.clone().into()).await.unwrap();
     let notify = stores.notify().await.unwrap();
     queue.add_now(NewJob::new(TASK_ALERTS, serde_json::Value::Null).max_attempts(1)).await.unwrap();
     let work = || jobs::stores::task_alerts(&stores, Some(&notify));

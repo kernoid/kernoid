@@ -46,6 +46,7 @@ struct Setup {
 /// Alice administers Firma, Bob is an account of it, Dave one of Other; Firma's project “Tickets” has an application
 /// at tickets.firma.de and a service account with the role `notify`, which Alice makes over REST.
 async fn setup(pool: &PgPool) -> Setup {
+    kernoid_platform::notify::migrate(&pool.clone().into()).await.unwrap();
     let events = EventStore::new(pool.clone());
     let main = MainKeys::new(Key::random().unwrap(), Vec::new());
     let identity = Identity::with_secrets(events.clone(), main.clone());

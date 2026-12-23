@@ -46,8 +46,8 @@ space are not built yet.
 
 Everything else MUST work with both PostgreSQL and SQLite: access, jobs with the runner protocol, notices, limits,
 retention and erasure, webhooks, login sessions of programs, the relay, and a server as a node of a space. **OPEN:** of the parts on servers, access,
-jobs with the runner protocol, webhooks, login sessions, the node and the relay are on the interface of section 3 and work in SQLite; notices, limits,
-and retention and erasure are still PostgreSQL's.
+jobs with the runner protocol, webhooks, notices, limits, login sessions, the node and the relay are on the interface of section 3
+and work in SQLite; retention and erasure are still PostgreSQL's.
 
 **A relay on SQLite** (`kernoid_relay::Relay::alone`, KPR 0012, 14) is a relay in a program of its own, without an installation of kernoid
 around it: one file, one machine.
