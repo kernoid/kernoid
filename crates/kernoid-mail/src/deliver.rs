@@ -424,11 +424,19 @@ impl Mail {
                 Target::Keep => keep,
                 Target::Folder { name, create } => match paths.get(&name) {
                     Some(id) => *id,
-                    None if create => {
-                        let id = self.create_path(account, &name, &mut paths).await?;
-                        paths.insert(name, id);
-                        id
-                    }
+                    None if create => match self.create_path(account, &name, &mut paths).await {
+                        Ok(id) => {
+                            paths.insert(name, id);
+                            id
+                        }
+                        Err(error) if error.is_temporary() => return Err(error),
+                        // A name no mailbox may have – perhaps made of the message's subject – is an error of the
+                        // script as well.
+                        Err(error) => {
+                            tracing::info!(%error, %account, "a Sieve script's mailbox could not be made; keeping");
+                            keep
+                        }
+                    },
                     // A missing mailbox is an error of the script: the message is kept (RFC 5228, 4.1).
                     None => keep,
                 },

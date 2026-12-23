@@ -248,6 +248,13 @@ pub(crate) async fn destroy_in(
     Ok(())
 }
 
+/// Whether PostgreSQL refused a value for what it is – a data exception (class 22) or a limit exceeded (class 54): the
+/// same again fails again.
+pub(crate) fn refuses_content<T>(result: &Result<T>) -> bool {
+    let Err(MailError::Store(sqlx::Error::Database(error))) = result else { return false };
+    error.code().is_some_and(|code| code.starts_with("22") || code.starts_with("54"))
+}
+
 impl Mail {
     /// Checks a message for malware before it is accepted – for the accounts it goes to and the tenants it passes
     /// through – if one of their tenants switched the scanning module on (`kernoid_store::scan`).
@@ -340,7 +347,25 @@ impl Mail {
         self.blobs.put(tenant, &key, raw).await?;
         // Whatever fails now, the object stays: a commit whose answer got lost may have happened, and the email then
         // needs it. If it did not, the mark is still there and collects the object.
-        self.store_imported(account, id, size, &mailboxes, &new, &summary, replaces, delivery).await
+        let store = async |summary: &Summary| {
+            self.store_imported(account, id, size, &mailboxes, &new, summary, replaces, delivery).await
+        };
+        // What a message contains never keeps it from being stored: what PostgreSQL does not take is left out, first
+        // most of the search text (its words are too many for an index), then all kernoid read of it.
+        let mut result = store(&summary).await;
+        if refuses_content(&result)
+            && let Some(text) = parse::shorter(&summary.search_text)
+        {
+            summary.search_text = text;
+            result = store(&summary).await;
+        }
+        if refuses_content(&result) {
+            if let Err(error) = &result {
+                tracing::warn!(%error, email = %id, "PostgreSQL refuses what was read of a message; storing it without");
+            }
+            result = store(&summary.least()).await;
+        }
+        result
     }
 
     #[allow(clippy::too_many_arguments, reason = "the parts of one import")]
@@ -517,6 +542,7 @@ impl Mail {
         account: Uuid,
         email: Uuid,
         mailbox: Option<Uuid>,
+        unchanged_since: Option<u64>,
         change: impl FnOnce(&mut BTreeSet<String>),
     ) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
@@ -534,6 +560,11 @@ impl Mail {
         .await?
         .filter(|row| mailbox.is_none() || row.deleted.is_some())
         .ok_or(MailError::NotFound("the email"))?;
+        if let (Some(since), Some(modseq)) = (unchanged_since, row.modseq)
+            && modseq as u64 > since
+        {
+            return Ok(false);
+        }
         let before: BTreeSet<String> = row.keywords.into_iter().collect();
         let mut after = before.clone();
         let was_marked = row.deleted == Some(true);
@@ -543,7 +574,6 @@ impl Mail {
         change(&mut after);
         let marked = after.remove(Keyword::DELETED);
         if after == before && marked == was_marked {
-        unchanged_since: Option<u64>,
             return Ok(true);
         }
         let modseq = locked.next_modseq(&mut tx).await?;
@@ -560,11 +590,6 @@ impl Mail {
             )
             .execute(&mut *tx)
             .await?;
-        if let (Some(since), Some(modseq)) = (unchanged_since, row.modseq)
-            && modseq as u64 > since
-        {
-            return Ok(false);
-        }
         }
         if after != before {
             let keywords: Vec<String> = after.iter().cloned().collect();

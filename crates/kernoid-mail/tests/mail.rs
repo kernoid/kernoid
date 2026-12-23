@@ -784,7 +784,7 @@ async fn deleted_is_no_keyword_of_the_email(pool: PgPool) {
         assert!(matches!(refused, Err(MailError::Invalid(_))));
     }
     let state = mail.state(alice).await.unwrap();
-    mail.update_flags(alice, inbox, email, &[keyword("$deleted"), keyword("$flagged")], &[]).await.unwrap();
+    mail.update_flags(alice, inbox, email, &[keyword("$deleted"), keyword("$flagged")], &[], None).await.unwrap();
     assert_eq!(mail.email(alice, email).await.unwrap().keywords, ["$flagged"]);
     assert_eq!(mail.mailbox_entries(alice, inbox).await.unwrap()[0].keywords, ["$deleted", "$flagged"]);
     assert_eq!(mail.mailbox_entries(alice, archive).await.unwrap()[0].keywords, ["$flagged"]);
@@ -792,12 +792,12 @@ async fn deleted_is_no_keyword_of_the_email(pool: PgPool) {
     let changes = mail.changes(alice, ObjectType::Email, state, None).await.unwrap();
     assert_eq!(changes.updated, [email]);
     let state = mail.state(alice).await.unwrap();
-    mail.update_flags(alice, inbox, email, &[], &deleted).await.unwrap();
+    mail.update_flags(alice, inbox, email, &[], &deleted, None).await.unwrap();
     assert!(mail.changes(alice, ObjectType::Email, state, None).await.unwrap().updated.is_empty());
     assert!(mail.mailbox_entries(alice, inbox).await.unwrap()[0].modseq > state);
     assert!(mail.mailbox_entries(alice, archive).await.unwrap()[0].modseq <= state);
     // Replacing the keywords, as JMAP does, leaves the mark.
-    mail.update_flags(alice, inbox, email, &deleted, &[]).await.unwrap();
+    mail.update_flags(alice, inbox, email, &deleted, &[], None).await.unwrap();
     mail.set_keywords(alice, email, &[]).await.unwrap();
     assert_eq!(mail.mailbox_entries(alice, inbox).await.unwrap()[0].keywords, ["$deleted"]);
     let gone = mail.expunge(alice, archive, None).await.unwrap();
@@ -805,7 +805,7 @@ async fn deleted_is_no_keyword_of_the_email(pool: PgPool) {
     assert_eq!(mail.expunge(alice, inbox, None).await.unwrap().uids, [1]);
     assert!(mail.email(alice, email).await.is_ok(), "the copy in the archive stays");
     assert!(matches!(
-        mail.update_flags(alice, inbox, email, &deleted, &[]).await,
+        mail.update_flags(alice, inbox, email, &deleted, &[], None).await,
         Err(MailError::NotFound("the email"))
     ));
 }
@@ -830,7 +830,7 @@ async fn old_marks_stay_only_where_they_were_certain(pool: PgPool) {
     // Read: its mailbox's counts changed, no other's.
     mail.update_keywords(alice, alone, &[keyword("$seen")], &[]).await.unwrap();
     mail.copy_to_mailbox(alice, &[both, moved], archive).await.unwrap();
-    mail.update_flags(alice, inbox, moved, &[keyword("$deleted")], &[]).await.unwrap();
+    mail.update_flags(alice, inbox, moved, &[keyword("$deleted")], &[], None).await.unwrap();
     mail.expunge(alice, inbox, None).await.unwrap();
 
     // As the version before kept them.
@@ -1046,4 +1046,73 @@ async fn a_held_email_that_fails_holds_up_no_other(pool: PgPool) {
     alter(&pool, "emails DROP CONSTRAINT broken").await;
     assert_eq!(mail.release_held(10).await.unwrap(), 1);
     assert_eq!(in_inbox(mail, bob).await, 1);
+}
+
+/// Nothing a message contains keeps it from being stored: too many words for the index, NUL, ids of any length and
+/// number.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_a_message_contains_never_keeps_it_out(pool: PgPool) {
+    let setup = setup(pool.clone(), Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let mail = &setup.mail;
+    let delivery = kernoid_mail::Delivery { from: "carol@other.example", to: "alice@firma.example", junk: false };
+    let words: String =
+        (0..40_000u64).map(|n| format!("{:016x}.{n:x}.example\r\n", n.wrapping_mul(0x9e37_79b9_7f4a_7c15))).collect();
+    let long: String = (0..600u64).map(|n| format!("{:016x}", n.wrapping_mul(0x9e37_79b9_7f4a_7c15))).collect();
+    let many: String = (0..5000).map(|n| format!(" <{n}@other.example>\r\n")).collect();
+    let messages = [
+        ("words", message("Report", "w1@other.example", None, &format!("firstword\r\n{words}"))),
+        ("nul", message("a\0b =?utf-8?q?c=00d?=", "n1@other.example", None, "zero\0byte")),
+        ("long", message("Long", &format!("{long}@other.example"), Some(&format!("{long}1@other.example")), "Hi")),
+        (
+            "many",
+            Bytes::from(format!(
+                "From: c@other.example\r\nMessage-ID: <m1@other.example>\r\nReferences:{many}\r\nHi\r\n"
+            )),
+        ),
+    ];
+    for (what, raw) in messages {
+        let delivered = mail.deliver(alice, raw.clone(), delivery).await;
+        let Ok(kernoid_mail::Delivered::Stored(stored)) = delivered else { panic!("{what}: {delivered:?}") };
+        assert_eq!(mail.raw_email(alice, stored.id).await.unwrap(), raw, "{what}");
+        assert_eq!(mail.deliver(alice, raw, delivery).await.unwrap(), kernoid_mail::Delivered::Duplicate, "{what}");
+    }
+    assert_eq!(in_inbox(mail, alice).await, 4);
+    assert_eq!(mail.search_text(alice, "firstword").await.unwrap().len(), 1, "found by the words that had room");
+    let subjects = sqlx::query_scalar!(r#"SELECT subject AS "subject!" FROM emails WHERE subject LIKE 'a%'"#);
+    assert_eq!(subjects.fetch_one(&pool).await.unwrap(), "ab c d");
+
+    // The same for what was stored before there was an index.
+    sqlx::query!("UPDATE emails SET body_search = NULL").execute(&pool).await.unwrap();
+    assert_eq!(mail.index_pending(100).await.unwrap(), 4);
+    assert_eq!(mail.search_text(alice, "firstword").await.unwrap().len(), 1);
+    assert_eq!(mail.index_pending(100).await.unwrap(), 0);
+
+    // And for whatever else the database refuses for what it is: the message is kept, without what was read of it.
+    alter(&pool, "emails ADD COLUMN odd int GENERATED ALWAYS AS (CASE WHEN subject = 'Odd' THEN length(subject) / (length(subject) - 3) END) STORED").await;
+    let raw = message("Odd", "o1@other.example", None, "Hi");
+    let kernoid_mail::Delivered::Stored(stored) = mail.deliver(alice, raw.clone(), delivery).await.unwrap() else {
+        panic!("not stored")
+    };
+    assert_eq!(mail.raw_email(alice, stored.id).await.unwrap(), raw);
+}
+
+/// A name no mailbox may have, made of what the message says, is an error of the script: the message is kept.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_script_that_names_an_impossible_mailbox_keeps_the_message(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let mail = &setup.mail;
+    let delivery = kernoid_mail::Delivery { from: "carol@other.example", to: "alice@firma.example", junk: false };
+    let script = r#"require ["fileinto", "mailbox", "variables"];
+if header :matches "Subject" "*" { fileinto :create "Lists/${1}"; }"#;
+    mail.put_sieve_script(alice, "lists", script, true).await.unwrap();
+    for (n, subject) in ["/x", &"y".repeat(300), "a//b"].into_iter().enumerate() {
+        let raw = message(subject, &format!("s{n}@other.example"), None, "Hi");
+        assert!(
+            matches!(mail.deliver(alice, raw, delivery).await, Ok(kernoid_mail::Delivered::Stored(_))),
+            "{subject}"
+        );
+        assert_eq!(in_inbox(mail, alice).await, n + 1);
+    }
 }

@@ -61,6 +61,16 @@ async fn call(jmap: &Jmap, caller: &Caller, name: &str, args: Value) -> Value {
     entry[1].clone()
 }
 
+/// An email whose content the object storage lost.
+async fn lost_email(mail: &Mail, blobs: &BlobStore, tenant: uuid::Uuid, account: uuid::Uuid) -> uuid::Uuid {
+    let raw = String::from_utf8_lossy(MAIL).replace("<plan@", "<lost@");
+    let inbox = mail.mailbox_with_role(account, kernoid_mail::Role::Inbox).await.unwrap();
+    let new = kernoid_mail::NewEmail { mailbox_ids: vec![inbox], ..Default::default() };
+    let lost = mail.import_email(account, Bytes::from(raw), new).await.unwrap().id;
+    blobs.delete(tenant, &format!("mail/{account}/{lost}")).await.unwrap();
+    lost
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn mail_arrives_encrypted_to_the_key_the_client_made(pool: PgPool) {
     let identity = Identity::new(EventStore::new(pool.clone()));
@@ -76,7 +86,8 @@ async fn mail_arrives_encrypted_to_the_key_the_client_made(pool: PgPool) {
         .insert(format!("{CHALLENGE_LABEL}.firma.example"), vec![format!("kernoid-verification={token}")]);
     identity.verify_tenant_domain(instance, tenant, &domain, &dns, WHO).await.unwrap();
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), MainKeys::new(Key::random().unwrap(), Vec::new())));
-    let mail = Mail::new(pool.clone(), BlobStore::in_memory(keys), Limits::default());
+    let blobs = BlobStore::in_memory(keys);
+    let mail = Mail::new(pool.clone(), blobs.clone(), Limits::default());
     let jmap = Jmap::new(mail.clone(), 1_000_000, jiff::SignedDuration::from_hours(24 * 5))
         .with_identity(identity.clone())
         .with_key_directory(Arc::new(Directory));
@@ -99,7 +110,8 @@ async fn mail_arrives_encrypted_to_the_key_the_client_made(pool: PgPool) {
     let session = jmap.session(&alice, "https://login.firma.example").await.unwrap();
     assert_eq!(session["primaryAccounts"]["https://kernoid.dev/jmap/openpgp"], json!(id));
 
-    // Mail stored before the switch, in plain text.
+    // Mail stored before the switch, in plain text – the oldest one can no longer be read.
+    let lost = Box::pin(lost_email(&mail, &blobs, tenant, account)).await;
     let earlier = String::from_utf8_lossy(MAIL).replace("<plan@", "<earlier@");
     let delivery = Delivery { from: "eve@elsewhere.example", to: address, junk: false };
     let Delivered::Stored(before) = mail.deliver(account, Bytes::from(earlier), delivery).await.unwrap() else {
@@ -186,10 +198,13 @@ async fn mail_arrives_encrypted_to_the_key_the_client_made(pool: PgPool) {
     let summary = mime::decrypt_summary(&summary, &[&secret]).unwrap();
     assert_eq!((summary.subject.as_deref(), summary.preview.as_str()), (Some("The plan"), "Meet at noon."));
 
-    // The worker encrypts what was stored before: a new email in its place, with its keywords.
-    assert_eq!(mail.encrypt_stored(10).await.unwrap(), 1);
-    assert_eq!(mail.encrypt_stored(10).await.unwrap(), 0);
+    // The worker encrypts what was stored before: a new email in its place, with its keywords. One that it cannot
+    // read holds up no other, even one at a time.
+    for (limit, encrypted) in [(1, 0), (1, 1), (10, 0)] {
+        assert_eq!(Box::pin(mail.encrypt_stored(limit)).await.unwrap(), encrypted);
+    }
     assert!(mail.email(account, before.id).await.is_err());
+    Box::pin(mail.destroy_email(account, lost)).await.unwrap();
     let query = call(&jmap, &alice, "Email/query", json!({ "accountId": id })).await;
     let ids: Vec<&str> = query["ids"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     assert_eq!(ids.len(), 2);

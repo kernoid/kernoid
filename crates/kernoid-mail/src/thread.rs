@@ -24,17 +24,35 @@ const HASH_LENGTH: usize = 16;
 /// The value is the one kernoid stored since its first release – changing it would split existing threads.
 const EMPTY_SUBJECT: &str = "!";
 
-/// The message ids an email names: its own, and those it refers to – each once, empty ones left out.
+/// How many ids of an email are kept: its own, the newest it refers to – the last of `References` (RFC 5322, 3.6.4) –
+/// and no more, whatever a header says.
+const REFERENCES: usize = 100;
+
+/// The longest id kept as it is, in bytes: PostgreSQL indexes no more than some 2700. A longer one is known by its hash.
+const ID_LENGTH: usize = 2000;
+
+/// The message ids an email names: its own, and those it refers to – each once, empty ones left out, at most
+/// [`REFERENCES`].
 pub(crate) fn references(summary: &Summary) -> Vec<String> {
     let named = summary
         .message_id
         .iter()
         .chain(&summary.in_reply_to)
-        .chain(&summary.references)
+        .chain(summary.references.iter().rev())
         .chain(&summary.resent_message_ids)
-        .filter(|id| !id.is_empty())
-        .cloned();
-    named.collect::<BTreeSet<String>>().into_iter().collect()
+        .filter(|id| !id.is_empty());
+    let mut ids = BTreeSet::new();
+    for id in named {
+        ids.insert(if id.len() > ID_LENGTH {
+            format!("sha256:{}", kernoid_codec::hex::encode(Sha256::digest(id.as_bytes())))
+        } else {
+            id.clone()
+        });
+        if ids.len() == REFERENCES {
+            break;
+        }
+    }
+    ids.into_iter().collect()
 }
 
 /// The first [`HASH_LENGTH`] bytes of the SHA-256 of the base subject; emails are compared by it.
@@ -110,6 +128,23 @@ mod tests {
         ids.sort();
         assert_eq!(ids, ["own@example.org", "parent@example.org", "resent@example.org", "root@example.org"]);
         assert!(references(&Summary::default()).is_empty());
+    }
+
+    #[test]
+    fn long_ids_are_hashed_and_many_are_cut() {
+        let long = format!("{}@example.org", "x".repeat(5000));
+        let summary = Summary {
+            message_id: Some(long.clone()),
+            references: (0..5000).map(|n| format!("{n}@example.org")).collect(),
+            ..Summary::default()
+        };
+        let ids = references(&summary);
+        assert_eq!(ids.len(), REFERENCES);
+        assert!(ids.iter().all(|id| id.len() <= ID_LENGTH));
+        // The newest reference is the message answered.
+        assert!(ids.contains(&"4999@example.org".to_owned()) && !ids.contains(&"0@example.org".to_owned()));
+        let answer = Summary { in_reply_to: vec![long], ..Summary::default() };
+        assert!(ids.contains(&references(&answer)[0]));
     }
 
     #[test]

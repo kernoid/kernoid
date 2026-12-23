@@ -76,7 +76,7 @@ account in its own transaction.
 | `size` | bytes of the raw message |
 | `received_at` | when kernoid received it, or the date an import gives |
 | `sent_at` | the `Date` header, if any |
-| `message_id`, `in_reply_to`, `references` | from the headers |
+| `message_id`, `in_reply_to`, `references` | from the headers; the newest 100 of `references`, and an id of more than 2000 bytes as `sha256:<hex>` for threads (section 5) |
 | `subject`, `from`, `to`, `cc`, `bcc`, `reply_to`, `sender` | addresses as JSON lists of `{name, email}` |
 | `preview` | at most 256 characters of the text, as JMAP `preview` – of HTML its readable text only, without link targets, list markers or quotation prefixes, white space collapsed |
 | `has_attachment` | |
@@ -89,6 +89,10 @@ does not exist: removing it from the last one destroys it. IMAP's `\Deleted` is 
 
 - **Import** parses the message, refuses what exceeds `mail.max_message_size` or the quota, writes the sealed object,
   then the rows. Delivery and JMAP `Email/import` both import.
+- **Nothing a message contains keeps it out.** What is stored beside the object is a summary, and it yields: NUL, which
+  PostgreSQL's text does not have, is left out or becomes a space or U+FFFD; and if PostgreSQL refuses the rest for
+  its content, the email is stored with less of its text in the index (13.1), and in the end with nothing but its
+  size, dates and mailboxes. The message itself stays as it came.
 - **Keywords** follow IMAP's flag syntax (RFC 9051, `atom`): 1–255 printable ASCII characters without
   `( ) { ] % * " \` and space. `$deleted` is not one of them: the mark belongs to a mailbox, not to the email.
 - **Destroying** an email removes its rows and hands its object to garbage collection (section 7).
@@ -230,7 +234,8 @@ DNS is resolved with caches; signatures are verified with AWS-LC.
   `variables`, `vacation` with `vacation-seconds`, `relational` with `comparator-i;ascii-numeric`, `body`, `copy`,
   `date` and `index`, `mailbox`, `subaddress`, `enotify` and `duplicate`. A run's work, actions, redirects (5) and
   variables are bounded. Scripts requiring another extension do not compile; a stored script that no longer compiles
-  keeps every message.
+  keeps every message, and so does an action that cannot be carried out (`fileinto` with `:create` and a name no mailbox
+  can have): the message goes to the inbox.
 - **Duplicates:** a delivery whose `Message-ID` the account received in the last seven days is skipped. This makes
   retries safe: recipients that have it already skip it. What counts is what was delivered (`mail_deliveries`, a hash of
   the `Message-ID`, recorded in the transaction that stores the email), not what the account has: a mail to oneself

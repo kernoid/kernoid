@@ -8,6 +8,7 @@
 
 use bytes::Bytes;
 use kernoid_crypt::openpgp::{Kind, PublicKey, mime};
+use kernoid_store::BlobError;
 use uuid::Uuid;
 
 use crate::{Keyword, Mail, MailError, NewEmail, Result};
@@ -62,7 +63,7 @@ impl Mail {
                       array(SELECT mailbox_id FROM email_mailboxes WHERE email_id = e.id) AS "mailboxes!"
                FROM emails e
                JOIN accounts a ON a.id = e.account_id AND a.mail_e2e
-               WHERE NOT e.encrypted
+               WHERE NOT e.encrypted AND (e.encrypt_after IS NULL OR e.encrypt_after < now())
                  AND EXISTS (SELECT 1 FROM openpgp_keys k WHERE k.account_id = a.id AND k.retired_at IS NULL)
                  AND NOT EXISTS (SELECT 1 FROM email_mailboxes em JOIN mailboxes m ON m.id = em.mailbox_id
                                  WHERE em.email_id = e.id AND m.role = 'drafts')
@@ -83,20 +84,34 @@ impl Mail {
         .await?;
         let mut done = 0;
         for row in due {
-            let raw = self.raw_email(row.account_id, row.id).await?;
-            let arrival = self.encrypt_on_arrival(row.account_id, raw.clone()).await?;
             let new = NewEmail {
                 mailbox_ids: row.mailboxes,
                 keywords: row.keywords.iter().filter_map(|k| Keyword::parse(k).ok()).collect(),
                 received_at: Some(row.received_at.to_jiff()),
             };
-            match self.import(row.account_id, arrival.raw, new, arrival.encrypted_summary, Some(row.id), None).await {
-                Ok(_) => done += 1,
-                // Gone meanwhile, or the account is over its quota with both copies: tried again next round.
-                Err(error) => tracing::info!(%error, email = %row.id, "an email was not encrypted yet"),
+            match self.encrypt_one(row.account_id, row.id, new).await {
+                Ok(()) => done += 1,
+                // Gone meanwhile, not readable, or no room for both copies: tried again tomorrow, after all others.
+                Err(error) => {
+                    tracing::info!(%error, email = %row.id, "an email was not encrypted yet");
+                    sqlx::query!("UPDATE emails SET encrypt_after = now() + interval '1 day' WHERE id = $1", row.id)
+                        .execute(&self.pool)
+                        .await?;
+                    // The storage does not answer: no use in asking for the others now.
+                    if matches!(error, MailError::Blob(BlobError::Store(_) | BlobError::Database(_))) {
+                        return Err(error);
+                    }
+                }
             }
         }
         Ok(done)
+    }
+
+    async fn encrypt_one(&self, account: Uuid, email: Uuid, new: NewEmail) -> Result<()> {
+        let raw = self.raw_email(account, email).await?;
+        let arrival = self.encrypt_on_arrival(account, raw).await?;
+        self.import(account, arrival.raw, new, arrival.encrypted_summary, Some(email), None).await?;
+        Ok(())
     }
 
     /// The `Autocrypt:` header (Autocrypt Level 1, 2.1) for a message `account` sends: when its From address is the
