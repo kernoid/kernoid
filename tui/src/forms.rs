@@ -217,7 +217,7 @@ pub fn render_task(task: &TaskText, list: &str, lists: &[String]) -> String {
         out.push_str(&format!("Repeat: {}\n", form.repeat.clone().unwrap_or_else(|| "none".into())));
         out.push_str(&format!("# Repeat: none, {}\n", FREQUENCIES.join(", ")));
         if form.repeat.is_some() {
-            out.push_str("# With another date or time, tasks changed, ticked off or removed go along; with another repetition that is lost.\n");
+            out.push_str("# With another date or time, tasks changed, ticked off or removed go along where they can; with another repetition that is lost.\n");
         }
         if let Some(privacy) = &task.privacy {
             out.push_str(&format!("Privacy: {privacy}\n"));
