@@ -22,6 +22,25 @@ segments, each with its own tag (`seal::chunks`: segment by segment, or a messag
 spaces (`spaces`) their records, originals and seals to hybrid keys. The formats around the sealed bytes are theirs; tests pin
 what they sealed before. Tested with XChaCha20-Poly1305's vector of draft-irtf-cfrg-xchacha-03 and with what it refuses.
 
+## The system's key store (feature `keystore`)
+
+`kernoid_crypt::keystore::{get, set, delete}` keep secrets by a service and an account in the system's key store – the
+Keychain on macOS and iOS, the Credential Manager on Windows, the Secret Service over D-Bus elsewhere (kernoid's own
+client). For a program that wants nothing else:
+
+```toml
+kernoid-crypt = { version = "0.10", default-features = false, features = ["keystore"] }
+```
+
+```rust
+kernoid_crypt::keystore::set("my-app", "login", token.as_bytes())?;
+let kept = kernoid_crypt::keystore::get("my-app", "login")?; // None when nothing is kept
+kernoid_crypt::keystore::delete("my-app", "login")?;
+```
+
+The calls block, and the system may ask the person first. Android's Keystore is reached from Java, not from here: there
+the functions answer with an error. The Windows part is the crate's only unsafe code; without the feature it is forbidden.
+
 ## OpenPGP (feature `openpgp`)
 
 The end-to-end encryption of kernoid's apps ([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md))

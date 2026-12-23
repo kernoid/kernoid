@@ -70,9 +70,21 @@ secret = ["dep:getrandom", "dep:hmac"]
 pkce = ["secret"]
 # Signatures of webhooks (`webhook`): Standard Webhooks 1.0.0, both sides – kernoid sends, programs check.
 webhook = ["secret"]
+# The system's key store (`keystore`): secrets kept by a service and an account in the Keychain, the Credential Manager or
+# the Secret Service. A program that wants nothing else takes the crate with `default-features = false`.
+keystore = ["kernoid-codec/percent", "dep:security-framework", "dep:windows-sys"]
 
-[lints]
-workspace = true
+# The kit's lints, but `unsafe_code` denied instead of forbidden: the Credential Manager of the key store
+# (`src/keystore/mod.rs`, Windows only) is a C interface, and that module alone allows it. Without the feature `keystore`
+# `src/lib.rs` forbids it.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+# `cargo fuzz` builds with `--cfg fuzzing` (`../fuzz/`).
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
 
 [[test]]
 name = "pq"
@@ -153,3 +165,12 @@ sha3 = { version = "0.10.9", optional = true }
 x25519-dalek = { version = "3.0.0", optional = true }
 # The web page's bindings (`openpgp-wasm`).
 wasm-bindgen = { version = "0.2.129", optional = true }
+
+# The system's key store (`keystore`): the Keychain through security-framework (MIT OR Apache-2.0) – already in the kit through
+# rustls-platform-verifier –, the Credential Manager through windows-sys (MIT OR Apache-2.0); the Secret Service is
+# kernoid's own D-Bus client (`src/keystore/dbus.rs`), Android's Keystore is reached from Java (kernoid_native).
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+security-framework = { version = "3.7.0", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Security_Credentials"] }

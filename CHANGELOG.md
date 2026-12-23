@@ -199,6 +199,9 @@ reactivates the account.
 - **A relay without kernoid** (KPR 0025, 2): `kernoid_relay::Relay::alone` serves the relay's protocol from a program of its own, in
   PostgreSQL or, with the feature `sqlite`, from one file of SQLite; `kernoid_relay::migrate` makes its tables. The program `kernoid`
   itself needs PostgreSQL as before.
+- **The system's key store on its own:** `kernoid-crypt` with `default-features = false` and the feature `keystore` keeps a
+  program's secrets in the Keychain, the Credential Manager or the Secret Service, without OpenPGP and the SDK around it. In
+  `kernoid-client` the feature `keystore` and `kernoid_client::keystore` stay as they are.
 
 ### Changed
 
