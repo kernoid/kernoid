@@ -107,8 +107,9 @@ impl<P: Projection> Runner<P> {
         listener.listen(NOTIFY_CHANNEL).await?;
         tokio::pin!(shutdown);
         // After a notification that found nothing, the event is held back by a transaction still running somewhere
-        // in the cluster; no second notification will come for it. Look again soon, then less and less often.
-        let mut retry: Option<Duration> = None;
+        // in the cluster; no second notification will come for it. Look again soon, then less and less often – at the
+        // start, too: an event written before `listen` may be held back, and its notification went to nobody.
+        let mut retry: Option<Duration> = Some(FIRST_RETRY);
         loop {
             let mut applied = 0;
             loop {
@@ -144,6 +145,7 @@ impl<P: Projection> Runner<P> {
                     Err(error) => {
                         tracing::warn!(projection = name, %error, "lost the notification channel");
                         tokio::time::sleep(self.poll).await;
+                        retry = Some(FIRST_RETRY);
                     }
                 },
                 () = tokio::time::sleep(wait) => {}

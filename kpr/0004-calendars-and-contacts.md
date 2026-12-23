@@ -11,6 +11,7 @@ invitations travel (iTIP over iMIP), how programs reach them (CalDAV, CardDAV, J
 Lists), and how they are shared and administered. iCalendar and vCard objects are kept as clients wrote them, sealed
 with the tenant's key; PostgreSQL holds only what finding them needs. A task list is a collection that takes `VTODO`;
 sections 10 to 21 add what tasks need and separate them from events in JMAP. Section 18 says what of it is not built.
+Section 23 defines the same objects without a server's store: as collections of an end-to-end encrypted space.
 
 ## Terminology
 
@@ -579,8 +580,123 @@ itself says: to find what depends on A, ask for `depends-on` A and read the type
 - Calendars are shared through JMAP and WebDAV ACL; the extension `calendarserver-sharing` is not offered.
 - Browsers reach calendars and tasks over JMAP; CalDAV has no CORS.
 
+## 23. Collections of a space
+
+Without a server's store, calendars, task lists and address books are kept in a **space** (KPR 0012): end to end
+encrypted, and in every mode of KPR 0025 but *server* – over a relay, among peers, on one device, offline. The objects
+are those of the sections before: JSCalendar `Event` and `Task`, JSContact `Card`, checked and converted by
+`kernoid-pim`. Nothing of KPR 0012 changes: collections are events of a program in its streams, and the space may hold
+a vault (KPR 0006, 10) as well. `kernoid_spaces::collections` implements this section, `kernoid_client::collections`
+offers it to apps with the types and names of the calls to a server. A server's encrypted calendars and address books are
+something else: they are KPR 0006, 7.
+
+**A collection is one stream.** It is linked below the space stream, for everyone in the space, or shown to persons one
+by one (KPR 0012, 3). It says itself what it is; no list names it; only its removal is noted beside it. A stream per object was rejected: thousands of
+contacts would be thousands of streams to follow and to give new keys, and a relay would see each object's size and
+times. The price: one object cannot be removed from the devices and the relay by itself, only with its collection.
+
+### 23.1 Events
+
+| Kind | Members |
+|---|---|
+| `collection` | `key` with the first; `seen`, `set` – the collection's own properties: `name`, `takes` (a set of `Event`, `Task`, `Card`), `color`, `description`, `timeZone` |
+| `collection_removed` | in the space stream: `stream`, `key` |
+| `collection_change` | `objects`: a list of changes, each `uid`, `seen`, and `set` or `gone`; `new` with the first |
+
+- A stream with a `collection` event is a collection. `takes` is given when it is made; an object of another `@type` is
+  not shown.
+- **Removing** a collection writes `collection_removed` into the space stream, then purges the collection's stream: a relay
+  forgets a purged stream without telling the devices that have it. `key` is a random value that is in the collection's
+  first event. A `collection_removed` counts only with it, so nobody hides a collection they do not see.
+- **An object is known by its `uid`** within its collection, so that the same file read on two devices makes one object.
+  Its id towards programs is the first 128 bits, in hexadecimal, of the SHA-256 of the collection's stream, a line feed
+  and the uid: the same on every device, another one in another collection. That of an instance is as in section 8.2.
+- **`set`** maps places in the object to values, `null` for none. A place is a property, `title`, or an entry of a property
+  that is a map, `participants/p1` – never deeper –, written like the keys of a `PatchObject` (RFC 8620, 5.3), without a
+  leading `/`. A value with a number that canonical JSON of a space does not have (a fraction) goes into `text`
+  instead, as JSON text.
+- **`seen`** names the events with the last changes to this object its author had before it: those no other change it had
+  names. It orders changes by cause, which no clock does.
+- **`new`** says that `set` is the whole object: what its author had seen of an object with this uid, a deleted one, no
+  longer counts.
+- An event has at most one change of an object, a change at most 64 `seen`, a uid at most 1024 bytes. A change that does not keep
+  to this is passed over by itself and counted; the others of the event, and of the stream, are taken.
+- `id`, `updated`, the collections' properties (`calendarIds`, …) and what a server computes are not written. `updated` is
+  the time of the last change taken, `created`, if the object has none, that of the first.
+
+### 23.2 Merging
+
+The state of an object follows from the set of its changes alone, so that every device comes to the same, whatever the
+order of arrival.
+
+1. A write to a place is **followed** by a later one – one whose author had seen it – to the same place or to the whole
+   property. Of the writes to a place that none follows, the **last** in the order of the log (KPR 0012, 12) counts.
+   Entries lie over a property written as a whole.
+2. The other unfollowed writes with another value are **conflicts**. They are shown with the object – place, value, device,
+   time – until a change that has seen them writes the place, or confirms what is there (`settle`). So of two simultaneous
+   changes to different properties both hold, and of two to the same one, one holds and the other is shown.
+3. **A change beats a deletion.** An object is gone if each last change of it is a deletion. Changed on another device by
+   someone who had not seen the deletion, it stays, whole, and the deletion is shown as a conflict.
+
+What belongs together is written together: a change to one of `start`, `due`, `timeZone`, `duration`, `showWithoutTime`,
+`recurrenceRule` or `excludedRecurrenceRules` writes all of them, so that a time is never put together from two
+people's. The maps written entry by entry are those in which JSCalendar and JSContact key independent things –
+participants, locations, links, alerts, relations, keywords, overrides, email addresses, phone numbers and the like. Which these
+are is the writer's matter: a change names its places, so readers of different versions agree.
+
+A program changes **what it showed**: a form is held against the object it was opened with, only what the user changed is
+written, and `seen` is that object's. Something that arrived while the form was open is thereby neither undone nor
+overwritten without notice.
+
+**Recurrence.** A series is one object, and the override of one instance is one entry. So two instances can be changed at the same time,
+or one instance and the title of the series. Two changes to the same instance are a conflict, a leaving out
+and a change too. Whoever moves a series while another changes one of its instances finds that instance beside the series, at its
+old time: nothing is lost, and it is left to them.
+
+**Moving** to another collection writes the object there and deletes it here, in this order. Changed here by someone who did
+not know, it is in both.
+
+### 23.3 Rights
+
+- Rights are the space's (KPR 0012, 6): who has `write` changes every collection they see, who has not reads. Nobody
+  can be given one collection to read and another to write. Removing a collection needs `purge` and wins
+  over changes made meanwhile. Who has only `write` and sees the collection can hide it, too, with an event made up for
+  that – as they can delete each object in it.
+- **There are no private objects.** Who sees a collection sees all of it. `privacy` is kept as data, and says nothing about who
+  may read; sections 9.1 and 14 do not apply. What is for some only belongs in a collection shown only to them. Nor are there
+  levels like `freebusy`, or values of one's own for keywords, colours and alerts.
+- A person is taken out of one collection only by leaving the space, or with a new collection. A person removed keeps what
+  their devices have, and reads nothing written later.
+
+### 23.4 Limits, and what others learn
+
+An object is at most 1 MiB, as on the server; larger ones are refused when written. Simultaneous additions can bring one
+above it: it is shown, and refused when it is next changed without getting smaller. An event of several changes is at most about 1 MiB. At most 3 000
+instances are expanded for one query.
+
+**A relay** learns that there is a stream, its size, when which device writes how much, and which devices follow it –
+not that it is a calendar, how many objects it has, or which one changed. **A peer** is a member: it reads the
+collections shown to it, and of others learns that something was sealed to a person (KPR 0012, 22). Every device keeps every change, and with them
+what was deleted, until the collection is purged. Peers then drop it; a device that followed it over a relay no longer
+shows it, but still has it in its store.
+
+A member can write what it likes with a `seen` it made up: at worst it overwrites without a conflict being shown, or
+brings a deleted object back. The changes stay in the log with their author.
+
+### 23.5 To and from a server
+
+There is no synchronisation between a server's collection and one of a space, and no CalDAV or CardDAV for the latter. Objects are
+copied: read from the server as JSCalendar and JSContact, or from an iCalendar or vCard file, and made in the other. The uid
+stays; what is there already, by uid, is refused and named. Invitations (section 7) are not sent or received for a space:
+participants are data. Nobody but the program sets off alerts.
+
+**OPEN:** kernoid's apps do not show collections of a space yet; removing one object's history for good; shortening a collection's
+log (KPR 0013, 2.1) once it is long; clearing a removed collection from the stores of devices behind a relay.
+
 ## Security considerations
 
+- **In a space nobody is kept from anything by the program:** a member who sees a collection reads all of it, `private`
+  events included, and may claim to have seen changes it did not (section 23.4). Rights are the space's keys and roster.
 - Invitations change a recipient's calendar only when the sender is authenticated as the organizer or attendee the
   iTIP message names (DMARC pass or a local account); otherwise the email is only mail.
 - Content is sealed with the tenant's key; only the index fields of section 3 are in the clear in the database.
@@ -625,6 +741,6 @@ itself says: to find what depends on A, ask for `depends-on` A and read the type
 - draft-ietf-jmap-tasks-07 – JMAP for Task Lists (19 November 2026)
 - draft-ietf-calext-jscalendarbis-23 – JSCalendar 2.0, the last version that defines `Task`
 - draft-ietf-calext-jscalendar-icalendar-30 – JSCalendar: Converting from and to iCalendar
-- KPR 0001, KPR 0002, KPR 0003, KPR 0006, KPR 0008, KPR 0018, KPR 0019, KPR 0023
+- KPR 0001, KPR 0002, KPR 0003, KPR 0006, KPR 0008, KPR 0012, KPR 0013, KPR 0018, KPR 0019, KPR 0023, KPR 0025
 - RFC 9253 – iCalendar relationships
 - RFC 8785 – JSON Canonicalization Scheme

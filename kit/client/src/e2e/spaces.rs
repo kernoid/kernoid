@@ -131,6 +131,12 @@ impl Vaults {
         Ok(Self { streams: Arc::new(Mutex::new(streams)), sealed: None })
     }
 
+    /// The calendars, task lists and address books in the same spaces and the same store (KPR 0004, 23).
+    #[cfg(feature = "collections")]
+    pub fn collections(&self) -> crate::collections::Collections {
+        crate::collections::Collections::kept(self.streams.clone(), self.sealed.clone())
+    }
+
     /// Runs `work` on the spaces, off the async runtime (the relay's requests and the store block).
     async fn run<T: Send + 'static>(
         &self,

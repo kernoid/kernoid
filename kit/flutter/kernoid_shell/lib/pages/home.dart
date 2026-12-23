@@ -4,10 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_ui/ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../app/notice_inbox.dart';
 import '../feature.dart';
 import 'account.dart';
 import 'login.dart';
+import 'notices.dart';
 
 /// Where the wide layout begins: a side bar and panes side by side instead of a bar and pages on top of each other.
 const wideLayout = 840.0;
@@ -45,7 +48,17 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  /// Which section shows: the features by their number, then the account; [_inboxSection] the inbox of notices, which
+  /// has a place of its own in the side bar only.
   int _section = 0;
+  static const _inboxSection = -1;
+
+  /// The page of the chosen feature a notice opened, instead of its usual one; each is a new one.
+  Widget? _opened;
+  int _openedCount = 0;
+
+  /// The notices, where the server keeps them.
+  NoticeInbox? _inbox;
 
   /// The features the server offers, with what each keeps while the account is signed in.
   late final List<(KFeature, KFeatureSession)> _features;
@@ -67,8 +80,57 @@ class _HomePageState extends State<HomePage> {
             for (final feature in widget.features)
               if (feature.offeredBy(account)) (feature, feature.start(context, account)),
           ];
+    if (account != null && NoticeInbox.offeredBy(account)) _inbox = NoticeInbox(account);
     _loadPicture();
   }
+
+  void _go(int section) => setState(() {
+    _section = section;
+    _opened = null;
+  });
+
+  /// Shows what a notice is about: the page of the feature that knows it, the account for its password, else the
+  /// notice's link.
+  void _openNotice(Notice notice) {
+    final account = widget.account!;
+    for (final (i, (feature, _)) in _features.indexed) {
+      final page = feature.pageFor(account, notice);
+      if (page == null) continue;
+      _leaveInbox();
+      setState(() {
+        _section = i;
+        _opened = page;
+        _openedCount++;
+      });
+      return;
+    }
+    if (notice.program == 'kernoid' && notice.subject.startsWith('password:')) {
+      _leaveInbox();
+      _go(_features.length);
+    } else if (notice.link case final link?) {
+      _openLink(link);
+    }
+  }
+
+  /// On a phone the inbox lies on top of the home.
+  void _leaveInbox() => Navigator.of(context).popUntil((route) => route.isFirst);
+
+  /// Opens a link of a notice in the browser: of the account's own server, or anyone's over HTTPS – no other.
+  Future<void> _openLink(String link) async {
+    final messenger = KToast.of(context);
+    final l = AppLocalizations.of(context);
+    final uri = Uri.tryParse(link);
+    final server = Uri.tryParse(widget.account!.server);
+    final web = uri != null && (uri.isScheme('https') || uri.isScheme('http')) && uri.host.isNotEmpty;
+    final own = web && server != null && uri.origin == server.origin;
+    if (!web || !(own || uri.isScheme('https')) || !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      messenger.show(l.noticeGone);
+    }
+  }
+
+  void _showInbox() => Navigator.of(context).push(KPageRoute<void>(builder: (_) => _inboxPage()));
+
+  Widget _inboxPage() => NoticesPage(inbox: _inbox!, onOpen: _openNotice, onOpenLink: _openLink);
 
   Future<void> _loadPicture() async {
     final account = widget.account;
@@ -86,6 +148,7 @@ class _HomePageState extends State<HomePage> {
     for (final (_, session) in _features) {
       session.dispose();
     }
+    _inbox?.dispose();
     _picture.dispose();
     super.dispose();
   }
@@ -96,20 +159,30 @@ class _HomePageState extends State<HomePage> {
     final k = context.k;
     final account = widget.account;
     final sections = [for (final (feature, _) in _features) (feature.id, feature.icon, feature.label(l))];
+    final wide = MediaQuery.sizeOf(context).width >= wideLayout;
     final Widget page;
-    if (_section < _features.length) {
+    if (_section == _inboxSection) {
+      page = KeyedSubtree(key: const ValueKey('notifications'), child: _inboxPage());
+    } else if (_section < _features.length) {
       final feature = _features[_section].$1;
       page = KeyedSubtree(
-        key: ValueKey(feature.id),
-        child: account == null ? feature.pageOnDevice() : feature.page(account),
+        key: ValueKey(_opened == null ? feature.id : '${feature.id}-$_openedCount'),
+        child: account == null ? feature.pageOnDevice() : _opened ?? feature.page(account),
       );
     } else if (account == null) {
       page = LoginPage(key: const ValueKey('login'), onSignedIn: widget.onSignedIn ?? (_) {}, notice: widget.notice);
     } else {
-      page = AccountPage(account: account, onSignOut: widget.onSignOut, features: _features, picture: _picture);
+      page = AccountPage(
+        account: account,
+        onSignOut: widget.onSignOut,
+        features: _features,
+        picture: _picture,
+        inbox: _inbox,
+        onOpenInbox: wide ? null : _showInbox,
+      );
     }
     final name = account?.username;
-    if (MediaQuery.sizeOf(context).width >= wideLayout) {
+    if (wide) {
       return KScaffold(
         background: k.bg,
         body: Row(
@@ -134,9 +207,25 @@ class _HomePageState extends State<HomePage> {
                           icon: icon,
                           label: label,
                           selected: _section == i,
-                          onTap: () => setState(() => _section = i),
+                          onTap: () => _go(i),
                         ),
                       const Spacer(),
+                      if (_inbox case final inbox?)
+                        ListenableBuilder(
+                          listenable: inbox,
+                          builder: (context, _) => Semantics(
+                            value: inbox.unread == 0 ? null : l.unreadNotifications(inbox.unread),
+                            child: KSideItem(
+                              key: const ValueKey('nav-notifications'),
+                              icon: KIcons.bell,
+                              label: l.notifications,
+                              count: inbox.unread,
+                              countUpTo: NoticeInbox.shownUpTo,
+                              selected: _section == _inboxSection,
+                              onTap: () => _go(_inboxSection),
+                            ),
+                          ),
+                        ),
                       const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: KDivider()),
                       _AccountItem(
                         key: const ValueKey('nav-account'),
@@ -144,7 +233,7 @@ class _HomePageState extends State<HomePage> {
                         picture: account == null ? null : _picture,
                         label: account == null ? l.signIn : l.account,
                         selected: _section == sections.length,
-                        onTap: () => setState(() => _section = sections.length),
+                        onTap: () => _go(sections.length),
                       ),
                     ],
                   ),
@@ -174,12 +263,17 @@ class _HomePageState extends State<HomePage> {
                   account == null ? ('account', KIcons.logIn, l.signIn) : ('account', KIcons.user, l.account),
                 ].indexed)
                   Expanded(
-                    child: _BottomItem(
-                      key: ValueKey('nav-$id'),
-                      icon: icon,
-                      label: label,
-                      selected: _section == i,
-                      onTap: () => setState(() => _section = i),
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([_inbox]),
+                      builder: (context, _) => _BottomItem(
+                        key: ValueKey('nav-$id'),
+                        icon: icon,
+                        label: label,
+                        // The inbox is on the account page: its number is there.
+                        count: i == sections.length ? _inbox?.unread ?? 0 : 0,
+                        selected: _section == i || (i == sections.length && _section == _inboxSection),
+                        onTap: () => _go(i),
+                      ),
                     ),
                   ),
               ],
@@ -274,10 +368,20 @@ class _AccountItemState extends State<_AccountItem> {
 
 /// A section in the bottom bar: its icon over its name, the chosen one in the accent with a mark above.
 class _BottomItem extends StatelessWidget {
-  const _BottomItem({super.key, required this.icon, required this.label, required this.selected, required this.onTap});
+  const _BottomItem({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.count = 0,
+    required this.selected,
+    required this.onTap,
+  });
 
   final IconData icon;
   final String label;
+
+  /// Unread notices behind it.
+  final int count;
   final bool selected;
   final VoidCallback onTap;
 
@@ -289,6 +393,7 @@ class _BottomItem extends StatelessWidget {
       button: true,
       selected: selected,
       label: label,
+      value: count == 0 ? null : AppLocalizations.of(context).unreadNotifications(count),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
@@ -305,7 +410,26 @@ class _BottomItem extends StatelessWidget {
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
-            Icon(icon, size: 20, color: color),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(icon, size: 20, color: color),
+                if (count > 0)
+                  Positioned(
+                    left: 12,
+                    top: -5,
+                    child: Container(
+                      key: const ValueKey('unread-badge'),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      decoration: BoxDecoration(color: k.accent, borderRadius: BorderRadius.circular(8)),
+                      child: Text(
+                        count > NoticeInbox.shownUpTo ? '${NoticeInbox.shownUpTo}+' : '$count',
+                        style: KText.small(k).copyWith(fontSize: 10, color: k.accentText, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
             const SizedBox(height: 3),
             Text(
               label,

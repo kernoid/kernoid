@@ -48,13 +48,33 @@ async fn setup_with(pool: PgPool, sending: Option<kernoid_mail::sending::Sending
         .unwrap()
         .insert(format!("{CHALLENGE_LABEL}.firma.example"), vec![format!("kernoid-verification={token}")]);
     identity.verify_tenant_domain(instance, tenant, &domain, &dns, WHO).await.unwrap();
+    Setup { identity, groupware: groupware_with(pool, sending), tenant }
+}
+
+fn groupware_with(pool: PgPool, sending: Option<kernoid_mail::sending::Sending>) -> Groupware {
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), MainKeys::new(Key::random().unwrap(), Vec::new())));
     let blobs = BlobStore::in_memory(keys.clone());
     let mut mail = Mail::new(pool, blobs, Limits::default());
     if let Some(sending) = sending {
         mail = mail.with_sending(sending);
     }
-    Setup { identity, groupware: Groupware::new(mail, keys), tenant }
+    Groupware::new(mail, keys)
+}
+
+/// A tenant with two people in the schema of an earlier release, written as rows: today's identity needs today's schema.
+#[allow(clippy::disallowed_methods)] // the state before a migration, which the checked macros do not know
+async fn people_before(pool: &PgPool) -> [Uuid; 3] {
+    let [instance, tenant, alice, bob] = std::array::from_fn(|_| Uuid::now_v7());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO instances (id, name) VALUES ('{instance}', 'Instance');
+         INSERT INTO tenants (id, instance_id, name) VALUES ('{tenant}', '{instance}', 'Firma');
+         INSERT INTO accounts (id, tenant_id, display_name, primary_address) VALUES
+             ('{alice}', '{tenant}', 'alice', 'alice@firma.example'), ('{bob}', '{tenant}', 'bob', 'bob@firma.example');"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+    [tenant, alice, bob]
 }
 
 impl Setup {
@@ -449,8 +469,7 @@ async fn answers_at_the_same_moment_are_all_kept(pool: PgPool) {
 #[allow(clippy::disallowed_methods)] // the state before a migration, which the checked macros do not know
 async fn guests_read_a_calendar_anew_after_the_upgrade(pool: PgPool) {
     kernoid_store::MIGRATOR.run_to(112, &pool).await.unwrap();
-    let setup = setup(pool.clone()).await;
-    let (tenant, alice, bob) = (setup.tenant, setup.account("alice").await, setup.account("bob").await);
+    let [tenant, alice, bob] = people_before(&pool).await;
     let (event, calendar) = (Uuid::now_v7(), Uuid::now_v7());
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO mail_accounts (account_id, tenant_id, modseq) VALUES ('{alice}', '{tenant}', 7), ('{bob}', '{tenant}', 3);
@@ -466,7 +485,7 @@ async fn guests_read_a_calendar_anew_after_the_upgrade(pool: PgPool) {
     .await
     .unwrap();
     kernoid_store::MIGRATOR.run(&pool).await.unwrap();
-    let groupware = setup.groupware;
+    let groupware = groupware_with(pool, None);
     let state = groupware.state(alice).await.unwrap();
     assert_eq!((state, groupware.state(bob).await.unwrap()), (8, 3));
     // A guest that was up to date is sent to read everything again, once; the owner is not.

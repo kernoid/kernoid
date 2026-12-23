@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use flutter_rust_bridge::frb;
@@ -12,6 +13,7 @@ use crate::frb_generated::StreamSink;
 use tokio::sync::Mutex;
 
 use kernoid_client::e2e::{E2e, Outgoing, Plan};
+use kernoid_client::push::{self, Heard, Push};
 use kernoid_client::{self as client, Client, calendars, contacts, files, mail, reply};
 
 pub(crate) static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
@@ -56,7 +58,7 @@ pub fn init_app() {
 #[frb(opaque)]
 #[derive(Debug)]
 pub struct Kernoid {
-    client: Client,
+    pub(crate) client: Client,
     e2e: Arc<Mutex<E2e>>,
     /// Decrypted messages by email id, for saving their attachments; forgotten when the key is locked.
     opened: Arc<Mutex<HashMap<String, Vec<u8>>>>,
@@ -443,6 +445,25 @@ pub struct ReplyPhrases {
     pub to: String,
     /// The format of a date (strftime, as Jiff reads it), e.g. `%d.%m.%Y %H:%M`.
     pub date_format: String,
+}
+
+/// What kernoid tells a connected app as it happens ([`Kernoid::watch`]).
+#[derive(Debug, Clone)]
+pub struct AccountEvent {
+    /// The types that changed (`Task`, `Notification` …).
+    pub types: Vec<String>,
+    /// The connection is back after a break: anything may have changed.
+    pub reconnected: bool,
+    /// A reminder of a task that is due now.
+    pub task_alert: Option<TaskAlert>,
+}
+
+/// A reminder of a task: which one, for [`Kernoid::task`].
+#[derive(Debug, Clone)]
+pub struct TaskAlert {
+    pub account_id: String,
+    /// Of one instance, for a task that repeats.
+    pub id: String,
 }
 
 /// A calendar the account reaches: its own or one shared with it.
@@ -1745,9 +1766,37 @@ impl Kernoid {
     pub fn watch_changes(&self, sink: StreamSink<Vec<String>>) {
         let client = self.client.clone();
         let _guard = RUNTIME.enter();
-        kernoid_client::push::listen(client, move |push| match push {
-            kernoid_client::push::Push::Changed(types) => sink.add(types.into_iter().collect()).is_ok(),
+        push::listen(client, move |push| match push {
+            Push::Changed(types) => sink.add(types.into_iter().collect()).is_ok(),
             _ => true,
+        });
+    }
+
+    /// Like [`Kernoid::watch_changes`], and tells more: the reminders of tasks as they are due, and when the connection
+    /// is back after a break – what changed meanwhile was not heard, so whoever shows something looks again.
+    pub fn watch(&self, sink: StreamSink<AccountEvent>) {
+        let client = self.client.clone();
+        let _guard = RUNTIME.enter();
+        let broken = AtomicBool::new(false);
+        push::listen_with_alerts(client, move |heard| {
+            let event = match heard {
+                Heard::Push(Push::Changed(types)) => {
+                    AccountEvent { types: types.into_iter().collect(), reconnected: false, task_alert: None }
+                }
+                Heard::Push(Push::Connected) if broken.swap(false, Ordering::Relaxed) => {
+                    AccountEvent { types: Vec::new(), reconnected: true, task_alert: None }
+                }
+                Heard::Push(Push::Connected) => return true,
+                Heard::Push(Push::Lost(_)) => {
+                    broken.store(true, Ordering::Relaxed);
+                    return true;
+                }
+                Heard::TaskAlert(alert) => {
+                    let alert = TaskAlert { id: alert.id(), account_id: alert.account_id };
+                    AccountEvent { types: Vec::new(), reconnected: false, task_alert: Some(alert) }
+                }
+            };
+            sink.add(event).is_ok()
         });
     }
 

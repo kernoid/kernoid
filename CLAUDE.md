@@ -100,6 +100,15 @@ order of arrival: `streams/peers_tests.rs` tries random ones (`KERNOID_TEST_SEED
 rule there has a test for what must stay), which `kernoid-tui sync` (`tui/src/sync.rs`, before any login)
 drives; `scripts/peer-check.sh` runs that with real processes, one killed on the way.
 
+The feature `collections` of `kernoid-spaces` (`kernoid_spaces::collections`, KPR 0004, 23) is calendars, task lists and
+address books in a space, each a stream: `merge.rs` (the state of an object from the set of its changes alone – changes name what
+their author had seen; its random test states the rules a second time, plainly), `object.rs` (which places a change writes;
+the times always together), `instances.rs` (recurrences through kernoid-pim). What a reader derives from an event must never
+depend on validation that could change between versions: checks are the writer's. `kernoid_client::collections` (feature
+`collections`) offers it with the types and names of `calendars`, `tasks` and `contacts`; a change there is due here too.
+Tests: `collections/tests.rs` (random devices among peers), `kit/spaces/tests/collections.rs` (the relay, in
+`client-check.sh`), `kit/client/tests/collections.rs`.
+
 The feature `vault` of `kernoid-spaces` (`kernoid_spaces::vault`) is kernoid's vaults on spaces (KPR 0006, 10) on the foundation's streams: the model
 (directories and files as streams, `entry`/`gone`/`version` events) and its operations, synchronous. The SDK runs it
 off its runtime; with `--features wasm` (and `--no-default-features`: no HTTP client) it is the web app's `WebVaults`, which
@@ -580,7 +589,7 @@ pinned by commit, CI on Linux and macOS. Where kernoid deviates, it has a reason
 
 ```sh
 cargo fmt --check && cargo clippy --all-targets && cargo test   # tests need DATABASE_URL, see README
-(cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/peer,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && cargo clippy --locked -p kernoid-db --all-features --all-targets && KERNOID_TEST_DATABASE_URL=$DATABASE_URL cargo test --locked -p kernoid-db --all-features && cargo test --locked --features kernoid-client/peer,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && crypt/scripts/build-wasm-e2e.sh)
+(cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/peer,kernoid-client/collections,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && cargo clippy --locked -p kernoid-db --all-features --all-targets && KERNOID_TEST_DATABASE_URL=$DATABASE_URL cargo test --locked -p kernoid-db --all-features && cargo test --locked --features kernoid-client/peer,kernoid-client/collections,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && crypt/scripts/build-wasm-e2e.sh)
 cargo clippy -p kernoid-platform --all-features --all-targets && cargo test -p kernoid-platform --all-features   # jobs in SQLite, too
 (cd kit/ts && pnpm install && pnpm run check && pnpm test && pnpm run check-package)  # the TypeScript SDK and its example
 (cd kit/flutter/kernoid_sdk && flutter pub get && flutter analyze && flutter test && tool/check_package.sh && cd example && flutter test)   # the Flutter SDK

@@ -57,6 +57,9 @@ find it over CalDAV; programs that speak JMAP use the capability
 The [web app]({{ '/app/' | relative_url }}) shows all lists, [encrypted](#encrypted-calendars-task-lists-and-address-books)
 ones once the account's key is unlocked.
 
+kernoid's app for phones and computers shows them from 0.10.0: lists of one's own and shared ones, subtasks, tasks that
+repeat, priorities and reminders – these while the app is open. Tasks of an encrypted list it does not show yet.
+
 ## What is there
 
 - **CalDAV** ([RFC 4791](https://www.rfc-editor.org/rfc/rfc4791)) and **CardDAV**
@@ -102,6 +105,15 @@ OpenPGP message it cannot read.
 {: .note }
 OPEN: sharing an encrypted collection hands over its key only through the API so far (the web app
 does not offer to share one), invitations sent by the app, changed instances of a series.
+
+## Calendars, contacts and tasks without a server
+
+Programs can keep the same events, tasks and contacts in an end-to-end encrypted **space** – over a relay, among devices
+that reach each other, or on one device ([Building on kernoid]({{ '/building-on-kernoid/#calendars-contacts-and-tasks-in-a-space' | relative_url }})).
+Everyone who sees such a collection sees all of it, private events included, and it sends no invitations.
+
+{: .note }
+OPEN: kernoid's web app, terminal app and apps do not show these collections yet.
 
 ## Invitations
 

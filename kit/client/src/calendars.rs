@@ -518,7 +518,7 @@ fn made_and_refused(result: &Value) -> (usize, Vec<String>) {
 }
 
 /// What an instance of a series may differ in from its series.
-const OVERRIDDEN: [&str; 6] = ["title", "start", "duration", "showWithoutTime", "description", "locations"];
+pub(crate) const OVERRIDDEN: [&str; 6] = ["title", "start", "duration", "showWithoutTime", "description", "locations"];
 
 /// Changes one instance of `series`: its override in the event's `recurrenceOverrides`.
 pub async fn update_instance(

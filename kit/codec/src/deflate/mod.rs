@@ -329,6 +329,7 @@ impl<W: Write> Deflater<W> {
     }
 }
 
+#[cfg(feature = "zip")]
 impl Deflater<Vec<u8>> {
     /// The output so far, taken out: for a writer that passes it on itself.
     pub(crate) fn take(&mut self) -> Vec<u8> {

@@ -10,6 +10,7 @@ use kernoid_client::{
     Client, Error, Options, calendars, contacts, files,
     mail::{self, Draft, Identity, parse_addresses},
     push::{Events, changed_types},
+    tasks,
 };
 use serde_json::{Value, json};
 use support::{Answer, Request, Server};
@@ -22,6 +23,7 @@ fn session() -> Value {
         "urn:ietf:params:jmap:filenode": {}, "urn:ietf:params:jmap:calendars": {},
         "urn:ietf:params:jmap:contacts": {}, "urn:ietf:params:jmap:principals": {},
         "urn:ietf:params:jmap:vacationresponse": {}, "https://kernoid.dev/jmap/notifications": {},
+        "urn:ietf:params:jmap:tasks": {},
     });
     // The URLs name the instance's public host, as kernoid builds them; the client keeps to the origin it used.
     json!({
@@ -39,6 +41,7 @@ fn session() -> Value {
             "urn:ietf:params:jmap:filenode": "A", "urn:ietf:params:jmap:calendars": "A",
             "urn:ietf:params:jmap:contacts": "A", "urn:ietf:params:jmap:principals": "A",
             "urn:ietf:params:jmap:vacationresponse": "A", "https://kernoid.dev/jmap/notifications": "A",
+            "urn:ietf:params:jmap:tasks": "A",
         },
         "username": "alice@firma.example",
         "apiUrl": "http://login.firma.example/jmap/api",
@@ -175,6 +178,37 @@ fn method(name: &str, arguments: &Value) -> Value {
         "ContactCard/set" | "CalendarEvent/set" => {
             json!({ "accountId": account, "newState": "2", "updated": {}, "destroyed": [] })
         }
+        "TaskList/get" => json!({ "accountId": account, "list": [
+            { "id": "tl1", "name": "Tasks", "isDefault": true, "kernoid:collectionKey": null,
+              "myRights": { "mayReadItems": true, "mayWrite": true, "mayShare": true, "mayDelete": true } },
+            { "id": "tl2", "name": "Secret", "kernoid:collectionKey": "AAEC",
+              "myRights": { "mayReadItems": true, "mayWrite": true, "mayShare": true, "mayDelete": true } },
+        ] }),
+        "TaskList/set" if arguments.get("create").is_some() => {
+            json!({ "accountId": account, "newState": "2", "created": { "l": { "id": "tl9" } } })
+        }
+        "TaskList/set" if arguments.get("destroy").is_some() && arguments["onDestroyRemoveTasks"] != true => {
+            json!({ "accountId": account, "newState": "1", "notDestroyed": { "tl1": { "type": "taskListHasTask" } } })
+        }
+        "TaskList/set" => json!({ "accountId": account, "newState": "2" }),
+        "Task/query" => json!({ "accountId": account, "ids": ["t1"], "limit": arguments["limit"], "position": 0 }),
+        "Task/get" => {
+            let instance = |day: &str, progress: &str| json!({ "id": format!("t1_{day}"), "baseTaskId": "t1", "uid": "u1", "title": "Water", "progress": progress });
+            let list = match arguments["#ids"]["resultOf"].as_str().map(|call| call.trim_end_matches(char::is_numeric))
+            {
+                Some("came") => json!([instance("20270107T090000", "completed")]),
+                Some("next") => json!([instance("20270108T090000", "needs-action")]),
+                None if arguments["ids"] == json!(["t1_20270107T090000"]) => {
+                    json!([instance("20270107T090000", "completed")])
+                }
+                _ => json!([{ "id": "t1", "uid": "u1", "title": "Water", "start": "2027-01-04T09:00:00",
+                              "recurrenceRule": { "frequency": "daily" },
+                              "recurrenceOverrides": { "2027-01-07T09:00:00": { "progress": "completed" } } }]),
+            };
+            json!({ "accountId": account, "state": "1", "notFound": [], "list": list })
+        }
+        "Task/copy" => json!({ "accountId": account, "newState": "2", "created": { "t": { "id": "t9" } } }),
+        "Task/set" => json!({ "accountId": account, "newState": "2" }),
         "VacationResponse/get" => json!({ "accountId": account, "list": [
             { "id": "singleton", "isEnabled": true, "fromDate": "2026-11-02T07:00:00Z", "toDate": null,
               "subject": "Away", "textBody": "Back on Monday.", "htmlBody": null },
@@ -240,6 +274,12 @@ fn server() -> Server {
                 Answer::json(200, json!({ "methodResponses": responses, "sessionState": "s1" }))
             }
             ("GET", path) if path.starts_with("/jmap/download/") => Answer::bytes(b"hello"),
+            ("GET", "/v1/account/notification-preferences") => Answer::json(
+                200,
+                json!({ "preferences": [], "kinds": [{ "program": "kernoid", "program_name": "kernoid", "spec": {
+                    "name": "link.arrivals", "channels": ["mail", "push"], "delivery": { "every": "hourly" },
+                    "urgency": "normal", "may_be_mandatory": true, "security": false, "group": { "en": "{n}" } } }] }),
+            ),
             ("POST", "/jmap/upload/A/") | ("POST", "/jmap/upload/D/") => Answer::json(
                 201,
                 json!({ "accountId": "A", "blobId": "U1", "type": request.header("content-type"), "size": request.body.len() }),
@@ -474,6 +514,43 @@ async fn calendars_and_contacts_of_all_accounts() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn task_lists_and_the_instance_that_counts() {
+    let server = server();
+    let client = connect(&server).await;
+    let last = || server.api_requests().pop().unwrap().calls().remove(0);
+    let lists = tasks::lists(&client).await.unwrap();
+    assert_eq!(lists.iter().map(tasks::TaskList::is_encrypted).collect::<Vec<_>>(), [false, true]);
+
+    let now = "2027-01-07T12:00[Europe/Berlin]".parse().unwrap();
+    let found = tasks::current(&client, &lists[0], &now).await.unwrap();
+    // Today's is done: the next one counts, and today's is shown as done.
+    let ids: Vec<_> = found.iter().map(|task| task.id.as_str()).collect();
+    assert_eq!(ids, ["t1_20270108T090000", "t1_20270107T090000"]);
+    assert_eq!((found[0].whole_id(), found[0].account.as_str()), ("t1", "A"));
+    let calls = server.api_requests().pop().unwrap().calls();
+    assert_eq!(calls.len(), 5);
+    assert_eq!((&calls[0].1["filter"]["before"], &calls[0].1["limit"]), (&json!("2027-01-08T00:00:00"), &json!(1)));
+    assert_eq!(calls[2].1["filter"]["after"], "2027-01-08T00:00:00");
+    assert_eq!(calls[2].1["timeZone"], "Europe/Berlin");
+
+    assert_eq!(tasks::create_list(&client, "Garden", Some("#3ddc97")).await.unwrap(), "tl9");
+    assert_eq!(last().1["create"]["l"], json!({ "name": "Garden", "color": "#3ddc97" }));
+    tasks::update_list(&client, &lists[0], json!({ "name": "Home" })).await.unwrap();
+    assert_eq!(last().1["update"]["tl1"], json!({ "name": "Home" }));
+    let refused = tasks::destroy_list(&client, &lists[0], false).await;
+    assert!(matches!(refused, Err(Error::Set { ref kind, .. }) if kind == "taskListHasTask"));
+    tasks::destroy_list(&client, &lists[0], true).await.unwrap();
+
+    tasks::move_to(&client, "A", &["t1".into()], &lists[1]).await.unwrap();
+    assert_eq!(last().1["update"]["t1"], json!({ "taskListIds": { "tl2": true } }));
+    // To another account a copy, and the original goes.
+    tasks::move_to(&client, "S", &["t1".into()], &lists[1]).await.unwrap();
+    let (name, arguments) = last();
+    assert_eq!((name.as_str(), &arguments["fromAccountId"]), ("Task/copy", &json!("S")));
+    assert_eq!(arguments["onSuccessDestroyOriginal"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn push_events() {
     let stream = "event: state\ndata: {\"@type\":\"StateChange\",\"changed\":{\"A\":{\"FileNode\":\"7\"}}}\n\n";
     let (name, data) = Events::new(Cursor::new(stream)).next().await.unwrap().unwrap();
@@ -556,6 +633,12 @@ async fn notifications_read_marked_and_their_preferences() {
 
     let preferences = notifications::preferences(&client).await.unwrap();
     assert_eq!(preferences[0].setting["channels"], json!(["push"]));
+    let kinds = notifications::kinds(&client).await.unwrap();
+    assert_eq!((kinds[0].program.as_str(), kinds[0].name.as_str()), ("kernoid", "link.arrivals"));
+    assert_eq!(
+        (kinds[0].channels.join(" "), kinds[0].every.as_str(), kinds[0].security),
+        ("mail push".into(), "hourly", false)
+    );
     notifications::set_preference(&client, "kernoid", "link.arrivals", Some(json!({ "channels": [] }))).await.unwrap();
     let created = &server.api_requests().pop().unwrap().calls()[0].1["create"]["p"];
     assert_eq!(created["kind"], "link.arrivals");

@@ -60,6 +60,19 @@ reactivates the account.
   only when they are, or nothing (KPR 0004, 9.1).
 - The web app asks before it deletes something in a dialog of its own instead of the browser's: with what follows from a
   yes, a button that says what it does, and the keyboard on Cancel.
+- **Tasks in the app kit:** the Flutter package `kernoid_tasks` (`TasksFeature`) – task lists, shared ones too, tasks added in
+  one line, ticked off with what is below them, subtasks, due dates, priorities, repetitions, moving to another list, and
+  reminders while the app is open. Encrypted lists are named, their tasks not shown yet. Below it `Kernoid.taskLists`,
+  `tasks` … in `kernoid_bridge`, `AccountEvents` in `kernoid_shell` (one connection for what the server tells, to all
+  pages; `Kernoid.watch` also tells of a connection that is back and of reminders), and in `kernoid_client::tasks` the
+  form of a task (`TaskForm`), `current` – of a series the instance to do and the one done last –, `move_to` and the
+  management of lists; `push::listen_with_alerts` hears `TaskAlert`.
+- **Notifications in the app kit:** `kernoid_shell` has the inbox of notices behind a bell with the number of unread
+  ones – on a phone behind the account –, where they are marked read or unread, deleted and opened: a feature answers
+  `KFeature.pageFor` with its page for what a notice is about (tasks and files do), otherwise the notice's link opens in
+  the browser. By kind one chooses on the account page how else one hears of them, with a login through the browser.
+  Sealed notices are left out. Below it `Kernoid.notices`, `noticeKinds` … in `kernoid_bridge` and
+  `kernoid_client::notifications::kinds`.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
 - **`kernoid bootstrap`** (KPR 0024, 7): the first instance, tenant and administrator of an empty installation – and, if
   asked, a service account with `instance_admin` – in one step and one transaction; run again it changes nothing. The
@@ -154,6 +167,11 @@ reactivates the account.
   The event stream and the WebSocket also tell of shared calendars and address books and of notifications, honour `types`
   and `dataTypes`, and hear of new shares within a minute. After the first, a `StateChange` names only what moved. The
   state of `EmailDelivery` is now the inbox's next UID.
+- **Calendars, contacts and tasks without a server** (KPR 0004, 23; KPR 0025, 2): collections of an end-to-end encrypted
+  space, over a relay, among peers and offline – `kernoid_spaces::collections` and, with the types and names of the calls
+  to a server, `kernoid_client::collections` (each with the feature `collections`). Simultaneous changes to different
+  properties both hold; to the same one the last holds and the other is shown as a conflict; a change beats a deletion.
+  iCalendar and vCard files go in and out. kernoid's apps do not show them yet.
 - **A folder kept in step without a server:** `kernoid-tui sync` (found, invite, join, run as a service …; new page
   [Folders without a server](https://kernoid.dev/peer-sync/)), `kernoid_client::sync::space` and `sync::device` in the
   SDK (the feature `peer`), `kernoid_spaces::vault::tree`; `scripts/peer-check.sh` runs it with real processes. Each device

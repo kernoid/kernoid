@@ -19,6 +19,7 @@ The inbox and the preferences are the account's: `GET /v1/account/notifications`
 (`notifications`, `markNotification`, `setNotificationPreference` …) and over JMAP with the capability
 `https://kernoid.dev/jmap/notifications` (`Notification/get`, `/changes`, `/query`, `/set`;
 `NotificationPreference/get`, `/set`). The Rust SDK wraps them in `kernoid_client::notifications`.
+kernoid's apps have the inbox behind a bell – on a phone behind the account.
 
 A preference names a program and a kind – empty for every one – and says:
 

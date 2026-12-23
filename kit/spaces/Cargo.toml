@@ -23,6 +23,9 @@ kernoid-base = { version = "0.9.0", path = "../base", features = ["log"] }
 kernoid-blob = { version = "0.9.0", path = "../blob" }
 kernoid-codec = { version = "0.9.0", path = "../codec", features = ["base64"] }
 kernoid-crypt = { version = "0.9.0", path = "../crypt" }
+# Calendars, task lists and address books (the feature `collections`): JSCalendar and JSContact, recurrences, files.
+kernoid-pim = { version = "0.9.0", path = "../pim", optional = true }
+jiff = { version = "1.0.1", optional = true }
 # SQLite built in, 3.54.1 – the fix of RUSTSEC-2026-0459 that SQLCipher has too (one version for the kit: kernoid-client
 # takes the same).
 rusqlite = { version = "0.42.0", features = ["bundled"], optional = true }
@@ -61,6 +64,8 @@ serialize = ["sqlite", "rusqlite/serialize"]
 # Vaults on spaces (`vault`): directories, files, names, versions, members – the store kept as bytes, sealed into a file
 # on a device (`vault::sealed`, with kernoid-crypt's `seal`).
 vault = ["serialize", "kernoid-crypt/seal"]
+# Calendars, task lists and address books in a space (`collections`, KPR 0004, 23), for any `StreamBackend`.
+collections = ["dep:kernoid-pim", "dep:jiff"]
 # Spaces among peers (`peer`, KPR 0012, 16 to 22): devices that synchronise directly, over TLS 1.3 with a post-quantum key
 # exchange, without a relay – blocking, on threads of its own.
 peer = ["sqlite", "dep:rustls", "kernoid-crypt/pki"]
@@ -72,6 +77,10 @@ wasm = ["vault", "dep:wasm-bindgen", "dep:getrandom", "dep:getrandom-03", "dep:s
 serde_json = "1.0.154"
 
 # The tests keep their devices in SQLite.
+[[test]]
+name = "collections"
+required-features = ["sqlite", "collections"]
+
 [[test]]
 name = "peers"
 required-features = ["peer"]

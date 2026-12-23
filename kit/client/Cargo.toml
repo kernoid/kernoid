@@ -68,6 +68,8 @@ peer = ["sync", "dep:kernoid-blob", "kernoid-crypt/password", "kernoid-crypt/sea
 # A wallet's steps over the network (`kernoid_client::credentials`, KPR 0022, 11): OpenID4VP and OpenID4VCI, for
 # SD-JWT VCs and mdocs.
 credentials = ["dep:kernoid-credentials", "kernoid-credentials/mdoc", "kernoid-crypt/jose"]
+# Calendars, task lists and address books in end-to-end encrypted spaces (`kernoid_client::collections`, KPR 0004, 23).
+collections = ["kernoid-spaces/collections"]
 # The system's key store (`kernoid_client::keystore`), for the terminal app and the bridge of kernoid's apps.
 keystore = ["dep:security-framework", "dep:windows-sys"]
 
@@ -84,6 +86,10 @@ required-features = ["sync"]
 [[test]]
 name = "space"
 required-features = ["peer"]
+
+[[test]]
+name = "collections"
+required-features = ["collections"]
 
 [[test]]
 name = "credentials"

@@ -122,7 +122,7 @@ if [ "${ONLY:-}" = flutter ]; then flutter_sdk; echo "the Flutter SDK works agai
     || { tail -n 30 "$work/server.log"; fail "the TypeScript SDK"; }
 if [ "${ONLY:-}" = typescript ]; then echo "the TypeScript SDK works against kernoid"; exit 0; fi
 if command -v flutter >/dev/null; then flutter_sdk; else echo "no flutter here: the Flutter SDK is not tested"; fi
-(cd "$root/kit/client" && cargo test --locked --test server -- --test-threads 1) || { tail -n 30 "$work/server.log"; fail "the SDK"; }
+(cd "$root/kit/client" && cargo test --locked --features collections --test server -- --test-threads 1) || { tail -n 30 "$work/server.log"; fail "the SDK"; }
 (cd "$root/kit/client" && cargo test --locked --features sync --test sync -- --test-threads 1) || { tail -n 30 "$work/server.log"; fail "the SDK's sync"; }
 # The bridge is a workspace of its own on the kit by path: with one CARGO_TARGET_DIR for all, it would find the kit's
 # builds of the same crates and fail with "multiple versions" – give it a directory of its own then.
@@ -130,7 +130,14 @@ bridge_target=${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/bridge}
 (cd "$root/kit/flutter/kernoid_bridge/rust" && CARGO_TARGET_DIR=${bridge_target:-target} \
     cargo test --locked --test provider -- a_vault_on_a_space) \
     || { tail -n 30 "$work/server.log"; fail "the file shells' core"; }
+(cd "$root/kit/flutter/kernoid_bridge/rust" && CARGO_TARGET_DIR=${bridge_target:-target} \
+    cargo test --locked --test tasks --test notifications) \
+    || { tail -n 30 "$work/server.log"; fail "the bridge's tasks and notifications"; }
 KERNOID_TEST_RELAY="http://127.0.0.1:$port/relay/kernoid" \
     cargo test --manifest-path "$root/kit/Cargo.toml" --locked -p kernoid-spaces --test streams \
     || { tail -n 30 "$work/server.log"; fail "the spaces through the relay"; }
-echo "the SDKs and the sync, the file shells' core and the spaces work against kernoid"
+# Calendars, contacts and tasks in a space (KPR 0004, 23), over the relay and to the server and back.
+KERNOID_TEST_RELAY="http://127.0.0.1:$port/relay/kernoid" \
+    cargo test --manifest-path "$root/kit/Cargo.toml" --locked -p kernoid-spaces --features collections --test collections \
+    || { tail -n 30 "$work/server.log"; fail "collections through the relay"; }
+echo "the SDKs and the sync, the file shells' core, the bridge's tasks and notifications and the spaces work against kernoid"
