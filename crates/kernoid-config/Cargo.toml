@@ -15,6 +15,8 @@ workspace = true
 [features]
 # The logs of kernoid's programs: kernoid's own `tracing` subscriber (`log`).
 log = ["dep:log", "dep:tracing-core"]
+# Serving HTTP, plain or over TLS (`serve`): the listener, clients behind proxies, certificates from files.
+serve = ["dep:axum", "dep:hyper-util", "dep:rustls", "dep:rustls-pki-types", "dep:tokio", "dep:tokio-rustls", "dep:tokio-util", "dep:tower-http", "dep:tracing"]
 
 [dependencies]
 ipnet = { version = "2.12.2", features = ["serde"] }
@@ -24,6 +26,19 @@ toml = "1.1.8"
 # log
 log = { version = "0.4.34", features = ["std"], optional = true }
 tracing-core = { version = "0.1.36", optional = true }
+# serve
+axum = { version = "0.8.9", optional = true }
+hyper-util = { version = "0.1.21", features = ["server-auto", "service", "tokio"], optional = true }
+rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"], optional = true }
+rustls-pki-types = { version = "1.15.1", optional = true }
+tokio = { version = "1.54.1", features = ["fs", "macros", "net", "rt", "signal", "time"], optional = true }
+tokio-rustls = { version = "0.26.6", default-features = false, optional = true }
+tokio-util = { version = "0.7.20", features = ["rt"], optional = true }
+tower-http = { version = "0.6.11", features = ["add-extension"], optional = true }
+tracing = { version = "0.1.44", optional = true }
 
 [dev-dependencies]
+kernoid-crypt = { path = "../../kit/crypt", default-features = false, features = ["pki"] }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "rt-multi-thread"] }
 tracing = "0.1.44"
+uuid = { version = "1.28.0", features = ["v4"] }

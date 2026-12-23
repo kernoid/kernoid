@@ -8,6 +8,8 @@
 pub mod error;
 #[cfg(feature = "log")]
 pub mod log;
+#[cfg(feature = "serve")]
+pub mod serve;
 
 use std::{fmt, net::SocketAddr, path::Path};
 
@@ -757,26 +759,12 @@ pub enum Error {
 impl Config {
     /// Reads `path` (if given) and applies overrides from the process environment.
     pub fn load(path: Option<&Path>) -> Result<Self, Error> {
-        let text = match path {
-            Some(path) => std::fs::read_to_string(path)
-                .map_err(|source| Error::Read { path: path.display().to_string(), source })?,
-            None => String::new(),
-        };
-        Self::from_sources(&text, std::env::vars())
+        Self::from_sources(&text_of(path)?, std::env::vars())
     }
 
     /// Parses `toml` and applies overrides from `env` (pairs of name and value).
     pub fn from_sources(toml: &str, env: impl IntoIterator<Item = (String, String)>) -> Result<Self, Error> {
-        let mut table: toml::Table = toml.parse()?;
-        for (name, value) in env {
-            let Some(key) = name.strip_prefix(ENV_PREFIX) else { continue };
-            let path: Vec<String> = key.split("__").map(str::to_lowercase).collect();
-            if path.iter().any(String::is_empty) {
-                return Err(Error::EnvKey(name));
-            }
-            set(&mut table, &path, parse_env_value(&value)).map_err(|()| Error::EnvConflict(name))?;
-        }
-        let mut config: Config = table.try_into()?;
+        let mut config: Config = read(toml, env, ENV_PREFIX)?;
         if config.roles.contains(&Role::All) {
             config.roles = Role::EACH.to_vec();
         }
@@ -821,6 +809,30 @@ impl Config {
     pub fn has_role(&self, role: Role) -> bool {
         self.roles.contains(&role)
     }
+}
+
+/// The text of a configuration file; empty without one.
+pub fn text_of(path: Option<&Path>) -> Result<String, Error> {
+    let Some(path) = path else { return Ok(String::new()) };
+    std::fs::read_to_string(path).map_err(|source| Error::Read { path: path.display().to_string(), source })
+}
+
+/// Reads a program's settings from `toml`, overridden by the variables of `env` that begin with `prefix`.
+pub fn read<T: serde::de::DeserializeOwned>(
+    toml: &str,
+    env: impl IntoIterator<Item = (String, String)>,
+    prefix: &str,
+) -> Result<T, Error> {
+    let mut table: toml::Table = toml.parse()?;
+    for (name, value) in env {
+        let Some(key) = name.strip_prefix(prefix) else { continue };
+        let path: Vec<String> = key.split("__").map(str::to_lowercase).collect();
+        if path.iter().any(String::is_empty) {
+            return Err(Error::EnvKey(name));
+        }
+        set(&mut table, &path, parse_env_value(&value)).map_err(|()| Error::EnvConflict(name))?;
+    }
+    Ok(table.try_into()?)
 }
 
 fn parse_env_value(value: &str) -> toml::Value {

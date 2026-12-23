@@ -25,7 +25,7 @@ use axum::{
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use kernoid_accounts::Identity;
-use kernoid_config::Acme;
+use kernoid_config::{Acme, serve::certificates::read_certificate};
 use kernoid_crypt::pki::issue::{Algorithm, KeyPair, signing_request};
 use kernoid_platform::jobs::kernoid_jobs::Backoff;
 use kernoid_store::{MainKeys, PgPool, lock::Lock};
@@ -99,12 +99,7 @@ const BACKOFF: Backoff =
 
 /// The configured certificate (`http.tls`) as the one served for names without an ACME certificate.
 pub fn static_certificate(certificate: &std::path::Path, key: &std::path::Path) -> Result<CertifiedKey, AcmeError> {
-    let read = |path: &std::path::Path| {
-        std::fs::read(path).map_err(|e| AcmeError::Config(format!("cannot read {}: {e}", path.display())))
-    };
-    let chain = String::from_utf8(read(certificate)?).map_err(|e| AcmeError::Certificate(e.to_string()))?;
-    let key = PrivateKeyDer::from_pem_slice(&read(key)?).map_err(|e| AcmeError::Certificate(e.to_string()))?;
-    certified_key(&chain, key.secret_der())
+    read_certificate(certificate, key).map_err(|e| AcmeError::Config(e.to_string()))
 }
 
 /// The certificates an `api` process serves: by SNI from PostgreSQL, else the configured one.
