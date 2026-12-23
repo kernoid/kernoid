@@ -1208,7 +1208,9 @@ mod tests {
             "ATTENDEE;PARTSTAT=DECLINED;SENT-BY=\"mailto:mallory@evil.example\":mailto:bob@firma.example\r\n";
         let mallory_says = "ATTENDEE;PARTSTAT=ACCEPTED:mailto:mallory@evil.example\r\n";
         let (a, b, m, d) = ("alice@firma.example", "bob@firma.example", "mallory@evil.example", "dora@firma.example");
-        let table: Vec<(&str, Option<&str>, String, Vec<String>, &str, bool)> = vec![
+        // What it is, the stored event, the message, the account's addresses, the sender, whether it counts.
+        type Case<'a> = (&'a str, Option<&'a str>, String, Vec<String>, &'a str, bool);
+        let table: Vec<Case> = vec![
             ("a new invitation by its organizer", None, meeting("REQUEST", ALICE, ""), bob(), a, true),
             ("one in another's name", None, meeting("REQUEST", ALICE, ""), bob(), m, false),
             (
@@ -1390,10 +1392,8 @@ mod tests {
         let update = meeting(
             "REQUEST",
             ALICE,
-            &format!(
-                "SEQUENCE:2\r\nRRULE:FREQ=DAILY;COUNT=3\r\nCLASS:PUBLIC\r\nTRANSP:OPAQUE\r\nCATEGORIES:Theirs\r\n\
-                 BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT99M\r\nDESCRIPTION:y\r\nEND:VALARM\r\n"
-            ),
+            "SEQUENCE:2\r\nRRULE:FREQ=DAILY;COUNT=3\r\nCLASS:PUBLIC\r\nTRANSP:OPAQUE\r\nCATEGORIES:Theirs\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT99M\r\nDESCRIPTION:y\r\nEND:VALARM\r\n",
         )
         .replace(
             "END:VCALENDAR",
