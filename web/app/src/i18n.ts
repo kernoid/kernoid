@@ -1110,6 +1110,7 @@ const de: Record<string, string> = {
   "is being put together": "wird zusammengestellt",
   "ready until {date}": "bereit bis {date}",
   "no longer kept": "nicht mehr vorhanden",
+  "out of use; erased for good within minutes": "außer Betrieb; wird in wenigen Minuten endgültig gelöscht",
   "out of use; erased for good on {date}": "außer Betrieb; wird am {date} endgültig gelöscht",
   "out of use": "außer Betrieb",
   "kept by a hold until {date}, out of use": "durch eine Sperre bis {date} aufbewahrt, außer Betrieb",
