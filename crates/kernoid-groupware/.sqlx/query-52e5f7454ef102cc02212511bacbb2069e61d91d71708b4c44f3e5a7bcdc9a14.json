@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM addresses d\n                              WHERE lower(d.address) = ANY($2)\n                                AND (d.account_id = $1\n                                     OR d.group_id IN (SELECT group_id FROM group_members WHERE account_id = $1)))\n                      AS \"named!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "named!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "52e5f7454ef102cc02212511bacbb2069e61d91d71708b4c44f3e5a7bcdc9a14"
+}

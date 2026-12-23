@@ -180,7 +180,8 @@ impl Groupware {
         // What names contents of an account here did not come by mail.
         let named = attachments::without(text);
         let text = named.as_deref().unwrap_or(text);
-        if !self.has_calendars(account).await? {
+        // Before what is attached is kept.
+        if !self.has_calendars(account).await? || !self.concerns(account, text).await? {
             return Ok(0);
         }
         // Files in an invitation may be more than an event's text takes.
@@ -203,6 +204,17 @@ impl Groupware {
                 result => return result,
             }
         }
+    }
+
+    /// Whether a message is for the account's calendars: about an event it has, or an invitation that names it. Any other –
+    /// forwarded, from a mailing list elsewhere, sent to many – is an email, whose event the reader may add.
+    pub(crate) async fn concerns(&self, account: Uuid, text: &str) -> Result<bool> {
+        let Some(itip) = parse(text) else { return Ok(true) };
+        let Some(uid) = scheduling::uid(&itip) else { return Ok(true) };
+        let task = itip.schedulable().any(|component| component.is("VTODO"));
+        let known = self.events_by_uid(Viewer::owner(account), &uid).await?;
+        Ok(known.iter().any(|event| (event.component == "VTODO") == task)
+            || self.is_named(account, &scheduling::invited(&itip)).await?)
     }
 
     async fn apply_itip(&self, account: Uuid, sender: &str, text: &str) -> Result<usize> {
@@ -237,6 +249,11 @@ impl Groupware {
         };
         if existing.is_none() && itip.method().as_deref() != Some("REQUEST") {
             return Err(GroupwareError::NotFound("the event"));
+        }
+        // Whom a message is about, the account's addresses and groups say, not the message.
+        if existing.is_none() && !self.is_named(account, &scheduling::invited(&itip)).await? {
+            tracing::debug!(%account, "an invitation that does not name the account stays an email");
+            return Ok(0);
         }
         let from = Sender::new(&sender).with_aliases(self.addresses_beside(&sender).await?);
         match scheduling::receive(stored.as_ref(), &itip, &addresses, &from).map_err(scheduling)? {

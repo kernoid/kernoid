@@ -13,6 +13,8 @@
 //!   instances, `CANCEL` cancels it or leaves instances out, `REPLY` sets the attendee's answer in the organizer's
 //!   copy, `REFRESH` is answered with a `REQUEST`. `COUNTER` and `DECLINECOUNTER` are not handled (OPEN), nor are the
 //!   other attendees told of a reply (OPEN).
+//! - **A meeting the account neither organizes nor attends** – added from an email, say – sends nothing, and cannot be
+//!   made the account's own.
 //! - **Who may** do that, [`authorize`] says, from the stored copy; what is older than it changes nothing (RFC 5546,
 //!   2.1.5).
 //!
@@ -410,7 +412,11 @@ fn part_stat(attendee: Option<&Property>) -> String {
 fn attendee_update(ical: &mut Component, old: &Component, addresses: &[String]) -> Result<Vec<ItipMessage>, ItipError> {
     let Some(old_main) = main_component(old) else { return Err(ItipError::NoSchedulingInfo) };
     let Some(me) = old.schedulable().find_map(|c| own_attendee(c, addresses)).and_then(Property::address) else {
-        return Err(ItipError::NotOrganizerNorAttendee);
+        // Somebody else's meeting, kept without being invited: nothing is sent, and it does not become the account's own.
+        return Err(match own_organizer(ical, addresses) {
+            Some(_) => ItipError::OrganizerMismatch,
+            None => ItipError::NotOrganizerNorAttendee,
+        });
     };
     if organizer_address(ical) != organizer_address(old) {
         return Err(ItipError::OrganizerMismatch);
@@ -563,6 +569,14 @@ pub fn cancel(old: &Component, addresses: &[String]) -> Result<ItipMessage, Itip
 /// The UID of an iTIP message.
 pub fn uid(itip: &Component) -> Option<String> {
     itip.schedulable().find_map(Component::uid)
+}
+
+/// Whom an object invites: the addresses of its attendees, each once.
+pub fn invited(ical: &Component) -> Vec<String> {
+    let mut out: Vec<String> = ical.schedulable().flat_map(attendee_set).collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// Who sent a message, as the caller verified it: the address, and – of an account of this installation – its others.
@@ -1079,6 +1093,19 @@ mod tests {
         assert_eq!(update(&mut other, &old, &bob()).unwrap_err(), ItipError::OrganizerMismatch);
         let declined = cancel(&old, &bob()).unwrap();
         assert!(declined.message.to_string().contains("PARTSTAT=DECLINED"));
+    }
+
+    #[test]
+    fn a_meeting_one_is_not_invited_to_sends_nothing_and_stays_its_organizers() {
+        let dave = ["dave@firma.example".to_owned()];
+        let old = ical::parse(MEETING).unwrap();
+        assert_eq!(create(&mut old.clone(), &dave).unwrap_err(), ItipError::NotOrganizerNorAttendee);
+        let mut moved = ical::parse(&MEETING.replace("20261110T100000Z", "20261111T100000Z")).unwrap();
+        assert_eq!(update(&mut moved, &old, &dave).unwrap_err(), ItipError::NotOrganizerNorAttendee);
+        assert_eq!(cancel(&old, &dave).unwrap_err(), ItipError::NotOrganizerNorAttendee);
+        let mut taken =
+            ical::parse(&MEETING.replace("ORGANIZER;CN=Alice:mailto:alice", "ORGANIZER:mailto:dave")).unwrap();
+        assert_eq!(update(&mut taken, &old, &dave).unwrap_err(), ItipError::OrganizerMismatch);
     }
 
     #[test]

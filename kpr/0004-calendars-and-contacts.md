@@ -153,7 +153,11 @@ Invitations follow iTIP (RFC 5546) carried by mail, iMIP (RFC 6047). The server 
 
   Then:
   - a `REQUEST` for an unknown event adds it to the default calendar with the recipient's participation
-    `NEEDS-ACTION`; for a known one it updates it. The recipient's participation is theirs: a message neither answers
+    `NEEDS-ACTION`, if it **names the account**: an `ATTENDEE` is one of its addresses – aliases and subaddresses
+    included; for a shared mailbox, one of the mailbox's – or the address of a group it is a member of at that moment. The
+    server looks that up; what the message says of a group does not count. Any other `REQUEST` for an unknown event –
+    forwarded, from a mailing list elsewhere, unasked for – changes nothing and writes no notification;
+  - a `REQUEST` for a known event updates it, whether it names the account or not. The recipient's participation is theirs: a message neither answers
     for them nor changes an answer they gave to the same version. So are alarms – those of a message are dropped –,
     `TRANSP` and `CATEGORIES`; and `CLASS` never becomes less strict than what is stored;
   - an `ADD` adds instances, a `CANCEL` marks the event or instance cancelled;
@@ -163,6 +167,17 @@ Invitations follow iTIP (RFC 5546) carried by mail, iMIP (RFC 6047). The server 
 
   Each such change writes a notification. The email stays in the mailbox either way. Messages between accounts of the
   installation, delivered at once, follow the same rules.
+- **Adding by hand.** A client may show the event of an email (`CalendarEvent/parse`) and add it when asked to
+  (`CalendarEvent/set`). Adding tells nobody and makes nobody an attendee: an event whose organizer is somebody else and
+  that does not name the account sends no message when it is created, changed or destroyed, whatever
+  `sendSchedulingMessages` says, and a scheduled change that makes the account its organizer is refused. Its organizer's
+  updates and cancellations are applied as to any stored event. A client that adds one:
+  - leaves out `method` and `alerts`, and sets the account's own participation, if it is named, to `needs-action`;
+  - leaves out organizer and participants – also of `recurrenceOverrides` – if the organizer is one of the account's own
+    addresses (`ParticipantIdentity/get`) or missing: with them it would be a meeting of the account's, which it never
+    made and whose changes would go out to whoever the email names;
+  - adds nothing whose `uid` the account has, and offers it neither for a cancellation, an answer or another method than
+    `REQUEST` and `PUBLISH`, nor for an end-to-end encrypted email, whose content the server is not to read.
 - **Without `mail`** an account has no address to be invited at. Others who name one of its addresses do not reach its
   calendars. CalDAV shows it no scheduling – neither the compliance classes, the inbox and the outbox nor
   `calendar-user-address-set` – and keeps what a client writes, participants included, without a message. JMAP refuses a

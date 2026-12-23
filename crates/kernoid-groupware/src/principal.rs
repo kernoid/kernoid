@@ -2,6 +2,7 @@
 //! Accounts as calendar users (KPR 0004, 8.1): name and addresses for DAV principals and scheduling, read from the
 //! identity read models.
 
+use kernoid_mail::without_subaddress;
 use uuid::Uuid;
 
 use crate::{Groupware, GroupwareError, Result};
@@ -64,6 +65,23 @@ impl Groupware {
             address,
         )
         .fetch_all(self.pool())
+        .await?)
+    }
+
+    /// Whether one of `invited` – addresses as a message writes them – is the account's: its own, or that of a group it is
+    /// a member of now. Subaddresses (`name+detail@`) are those of the address they belong to, as in mail.
+    pub(crate) async fn is_named(&self, account: Uuid, invited: &[String]) -> Result<bool> {
+        let invited: Vec<String> = invited.iter().map(|address| without_subaddress(address.trim())).collect();
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM addresses d
+                              WHERE lower(d.address) = ANY($2)
+                                AND (d.account_id = $1
+                                     OR d.group_id IN (SELECT group_id FROM group_members WHERE account_id = $1)))
+                      AS "named!""#,
+            account,
+            &invited,
+        )
+        .fetch_one(self.pool())
         .await?)
     }
 
