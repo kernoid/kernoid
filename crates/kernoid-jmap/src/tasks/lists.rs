@@ -197,8 +197,7 @@ impl Context<'_> {
     pub async fn task_list_set(&mut self, args: Object) -> MethodResult {
         let mut tasks = self.task_access(&args).await?;
         let owner = tasks.owner;
-        let groupware = self.groupware()?.clone();
-        let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
+        let (mut set, groupware) = Set::of_groupware(&args, owner, self.groupware()?).await?;
         let default = |tasks: &Tasks| tasks.lists.iter().find(|list| list.is_default_tasks).map(|list| list.id);
         let default_before = default(&tasks).filter(|_| tasks.owned());
         for (creation, object) in set.creates() {

@@ -155,9 +155,10 @@ shared with it (`isPersonal` false), and the tenant's drives it has rights on (`
   media type from `Content-Type`, and answers `blobId`, `size`, `mediaType` and `digest:sha-256`.
 - **Sets** run in the order destroy, create, update, each node in its own transaction, so that a client can destroy a
   node and create one of the same name in one call. Two nodes swapping names in one `FileNode/set` is refused
-  (`alreadyExists`).
+  (`alreadyExists`). `ifInState` is checked with the first change (KPR 0002, 11.1).
 - **`FileNode/copy`** copies nodes – a directory with what it holds – from another store the caller reads; a file's
-  copy shares its content. With `onSuccessDestroyOriginal` it moves them, which needs `mayDelete` there.
+  copy shares its content. With `onSuccessDestroyOriginal` it moves them, which needs `mayDelete` there; the
+  store it moves them from has to have the state `destroyFromIfInState`, if that is given.
 - `isSubscribed` is kept only for the owner (accepted, not kept, for others); `accessed` is set only by clients; locks
   are WebDAV's only.
 

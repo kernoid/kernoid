@@ -23,7 +23,7 @@ use uuid::Uuid;
 pub(crate) use self::{query::SORT_PROPERTIES, sharing::rights_object};
 use crate::{
     BlobId, Caller, Jmap,
-    method::{Object, SetError, account_id, account_not_found},
+    method::{Object, SetError, account_id, account_not_found, state_mismatch},
     request::{Context, MethodError},
     sharing::Shares,
 };
@@ -69,6 +69,7 @@ impl From<FilesError> for MethodError {
     fn from(error: FilesError) -> Self {
         match error {
             FilesError::CannotCalculateChanges => Self::new("cannotCalculateChanges", error.to_string()),
+            FilesError::Missed(_) => state_mismatch(),
             FilesError::NotFound(_) | FilesError::Invalid(_) => Self::invalid(error.to_string()),
             other => Self::server_fail(other),
         }

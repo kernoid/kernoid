@@ -113,6 +113,7 @@ impl Context<'_> {
         let access = self.access(&args).await?;
         let account = access.owner;
         let mail = self.jmap.mail().clone();
+        // Sending changes nothing in the store, so its state is looked at once.
         let mut set = Set::new(&args, account, mail.state(account).await?)?;
         let identities = self.identities(&access).await?;
         let mut sent: Vec<(String, Uuid)> = Vec::new();

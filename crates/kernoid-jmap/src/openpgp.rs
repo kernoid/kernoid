@@ -358,8 +358,7 @@ impl Context<'_> {
     /// `SealedItem/set`: `create` and `update` with `data` (base64), `destroy` – in one encrypted collection.
     pub async fn sealed_item_set(&mut self, args: Object) -> MethodResult {
         let (owner, collection) = self.sealed_collection(&args, Level::Write).await?;
-        let groupware = self.groupware()?.clone();
-        let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
+        let (mut set, groupware) = Set::of_groupware(&args, owner, self.groupware()?).await?;
         let data = |object: &Object| bytes(object.get("data").unwrap_or(&Value::Null), "data");
         for (creation, object) in set.creates() {
             let result = async {

@@ -15,8 +15,10 @@
 //! 5. **`*/changes`:** [`Since::new`], the store's journal, [`changes`].
 //! 6. **`*/query`:** [`filter`] reads the filter and refuses conditions the type does not know, [`matches`] walks it –
 //!    the type only answers for one condition –, [`comparators`] reads the sort, [`Page`] cuts and answers.
-//! 7. **`*/set`:** [`Set::new`] with the state before; [`Set::creates`], [`Set::updates`] and [`Set::destroys`] hand out
-//!    what is asked for, each answered with [`Set::created`], [`Set::updated`] or [`Set::destroyed`] from a
+//! 7. **`*/set`:** [`Set::of_mail`] and its siblings, which give the store to make every change through – with
+//!    `ifInState`, it refuses the first one if somebody else was faster –, or [`Set::new`] with the state before;
+//!    [`Set::creates`], [`Set::updates`] and [`Set::destroys`] hand out what is asked for, each answered with
+//!    [`Set::created`], [`Set::updated`] or [`Set::destroyed`] from a
 //!    `Result<_, SetError>` – store errors become a [`SetError`] with `?` –; [`Set::finish`] with the state after. Without
 //!    one of the three, [`Set::refuse_creates`] and its siblings. How many objects a call may name is checked before
 //!    any method runs (`request.rs`).
@@ -24,7 +26,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kernoid_store::journal::Changes;
+use kernoid_files::Files;
+use kernoid_groupware::Groupware;
+use kernoid_mail::Mail;
+use kernoid_store::{expected::Expected, journal::Changes};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -104,6 +109,11 @@ pub(crate) fn account_id(args: &Object) -> Result<Uuid, MethodError> {
     let id =
         args.get("accountId").and_then(Value::as_str).ok_or_else(|| MethodError::invalid("accountId is required"))?;
     Uuid::parse_str(id).map_err(|_| account_not_found())
+}
+
+/// The state is not the one a call wants (`ifInState`, `ifFromInState`).
+pub(crate) fn state_mismatch() -> MethodError {
+    MethodError::new("stateMismatch", "the state moved on")
 }
 
 pub(crate) fn account_not_found() -> MethodError {
@@ -496,6 +506,8 @@ impl Page {
 pub(crate) struct Set {
     account: String,
     old_state: Option<String>,
+    /// `ifInState`, checked again in the transaction of the first change.
+    expected: Option<Expected>,
     create: Vec<(String, Value)>,
     update: Vec<(String, Value)>,
     destroy: Vec<String>,
@@ -516,9 +528,39 @@ impl Set {
         match args.get("ifInState") {
             None | Some(Value::Null) => {}
             Some(Value::String(expected)) if *expected == state => {}
-            Some(_) => return Err(MethodError::new("stateMismatch", "the state moved on")),
+            Some(_) => return Err(state_mismatch()),
         }
         Ok(Self { old_state: Some(state), ..Self::stateless(args, account)? })
+    }
+
+    /// The same for a type whose state is the store's of `account`; what the store has to check with the first change.
+    fn of_store(args: &Object, account: Uuid, state: i64) -> Result<(Self, Option<Expected>), MethodError> {
+        let mut set = Self::new(args, account, state)?;
+        set.expected = args.get("ifInState").filter(|state| !state.is_null()).map(|_| Expected::new(account, state));
+        let expected = set.expected.clone();
+        Ok((set, expected))
+    }
+
+    /// A set in the mail store of `account`, and the store to make its changes through.
+    pub async fn of_mail(args: &Object, account: Uuid, mail: &Mail) -> Result<(Self, Mail), MethodError> {
+        let (set, expected) = Self::of_store(args, account, mail.state(account).await? as i64)?;
+        Ok((set, expected.map_or_else(|| mail.clone(), |expected| mail.expecting(expected))))
+    }
+
+    /// The same in the calendars, task lists and address books of `account`.
+    pub async fn of_groupware(
+        args: &Object,
+        account: Uuid,
+        groupware: &Groupware,
+    ) -> Result<(Self, Groupware), MethodError> {
+        let (set, expected) = Self::of_store(args, account, groupware.state(account).await?)?;
+        Ok((set, expected.map_or_else(|| groupware.clone(), |expected| groupware.expecting(expected))))
+    }
+
+    /// The same in the file store of `account`.
+    pub async fn of_files(args: &Object, account: Uuid, files: &Files) -> Result<(Self, Files), MethodError> {
+        let (set, expected) = Self::of_store(args, account, files.state(account).await?)?;
+        Ok((set, expected.map_or_else(|| files.clone(), |expected| files.expecting(expected))))
     }
 
     /// The same for kernoid's own types that have no state.
@@ -665,6 +707,10 @@ impl Set {
     }
 
     fn response(self, name: &str, new_state: Option<String>) -> MethodResult {
+        // Then nothing was changed, whatever the objects were answered.
+        if self.expected.as_ref().is_some_and(Expected::is_missed) {
+            return Err(state_mismatch());
+        }
         debug_assert!(
             self.create.is_empty() && self.update.is_empty() && self.destroy.is_empty(),
             "{name} left something unanswered"

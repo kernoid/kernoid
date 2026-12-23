@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::{node_object, parse_date, utc};
 use crate::{
     BlobId,
-    method::{Object, Set, SetError, parents_first},
+    method::{Object, Set, SetError, parents_first, state_mismatch},
     request::{Context, MethodError, MethodResult},
     sharing::Sharing,
 };
@@ -37,7 +37,7 @@ fn on_exists(args: &Object) -> Result<OnExists, MethodError> {
 impl Context<'_> {
     pub async fn file_set(&mut self, args: Object) -> MethodResult {
         let (owner, files, access) = self.file_store(&args).await?;
-        let mut set = Set::new(&args, owner, files.state(owner).await?)?;
+        let (mut set, files) = Set::of_files(&args, owner, &files).await?;
         let flag = |name: &str| args.get(name).and_then(Value::as_bool).unwrap_or(false);
         let options = SetOptions {
             on_exists: on_exists(&args)?,
@@ -96,7 +96,7 @@ impl Context<'_> {
         }
         let written = self.create_node(files, access, &object, options).await?;
         if let Some(sharing) = sharing
-            && let Err(error) = self.share_node(access, written.node.id, sharing).await
+            && let Err(error) = self.share_node(files, access, written.node.id, sharing).await
         {
             // Not created means that it is not there.
             files.destroy(access, written.node.id, true).await?;
@@ -118,7 +118,7 @@ impl Context<'_> {
     ) -> Result<(Value, Vec<Uuid>), SetError> {
         // Sharing first: `shareWith` and `shareWith/<principal>`.
         if let Some(sharing) = Sharing::take(&mut patch)? {
-            self.share_node(access, node, sharing).await?;
+            self.share_node(files, access, node, sharing).await?;
             if patch.is_empty() {
                 return Ok((Value::Null, Vec::new()));
             }
@@ -150,10 +150,9 @@ impl Context<'_> {
         }
         let (from, _, from_access) = self.file_store_of(from).await?;
         let from_state = files.state(from).await?;
-        if let Some(Value::String(expected)) = args.get("ifFromInState")
-            && *expected != from_state.to_string()
-        {
-            return Err(MethodError::new("stateMismatch", "the store copied from has changed"));
+        let wanted_from = args.get("ifFromInState").and_then(Value::as_str);
+        if wanted_from.is_some_and(|expected| expected != from_state.to_string()) {
+            return Err(state_mismatch());
         }
         if !args.get("create").is_some_and(Value::is_object) {
             return Err(MethodError::invalid("create is required"));
@@ -161,10 +160,14 @@ impl Context<'_> {
         // A copy is a set that only creates.
         let mut creates = args.clone();
         creates.retain(|key, _| matches!(key.as_str(), "create" | "ifInState"));
-        let mut set = Set::new(&creates, owner, files.state(owner).await?)?;
+        let (mut set, files) = Set::of_files(&creates, owner, &files).await?;
         let move_them = args.get("onSuccessDestroyOriginal").and_then(Value::as_bool).unwrap_or(false);
         let options = SetOptions { on_exists: on_exists(&args)?, ..SetOptions::default() };
+        // What is copied is read here, all at once.
         let view = files.view(from_access.clone()).await?;
+        if wanted_from.is_some() && files.state(from).await? != from_state {
+            return Err(state_mismatch());
+        }
         let mut originals = Vec::new();
         for (creation, object) in parents_first(set.creates()) {
             let result = self.copy_node(&files, &access, &view, &object, move_them, &options).await;
@@ -180,16 +183,32 @@ impl Context<'_> {
             response.insert("fromAccountId".into(), json!(from.to_string()));
         }
         if move_them {
-            let mut set = Set::new(&Object::new(), from, from_state)?;
-            for original in originals {
-                match files.destroy(&from_access, original, true).await {
-                    Ok(gone) => set.also_destroyed(gone.iter().map(Uuid::to_string)),
-                    Err(error) => set.destroyed(original.to_string(), Err(error.into())),
-                }
+            // The copies are there whatever becomes of the originals.
+            match self.destroy_originals(&files, &from_access, &originals, args.get("destroyFromIfInState")).await {
+                Ok(more) => responses.extend(more),
+                Err(error) => responses.push(("error".into(), error.value())),
             }
-            responses.extend(set.finish("FileNode/set", files.state(from).await?)?);
         }
         Ok(responses)
+    }
+
+    /// The `FileNode/set` that destroys what was copied, if the store it is in has the state `expected`.
+    async fn destroy_originals(
+        &self,
+        files: &Files,
+        access: &FileAccess,
+        originals: &[Uuid],
+        expected: Option<&Value>,
+    ) -> MethodResult {
+        let args = Object::from_iter(expected.map(|state| ("ifInState".to_owned(), state.clone())));
+        let (mut set, files) = Set::of_files(&args, access.owner, files).await?;
+        for original in originals {
+            match files.destroy(access, *original, true).await {
+                Ok(gone) => set.also_destroyed(gone.iter().map(Uuid::to_string)),
+                Err(error) => set.destroyed(original.to_string(), Err(error.into())),
+            }
+        }
+        set.finish("FileNode/set", files.state(access.owner).await?)
     }
 
     /// Copies one node of the store `view` shows; the node it was and the copy.

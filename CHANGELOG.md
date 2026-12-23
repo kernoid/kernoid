@@ -431,6 +431,12 @@ reactivates the account.
 
 ### Fixed
 
+- **`ifInState` could miss a change of somebody else** (JMAP, RFC 8620, 5.3): it was compared before the first change of a call,
+  and a change in between slipped through. It is now checked in the transaction of the first change, for mail, mailboxes,
+  events, tasks, contacts, their collections and files, also when sharing is all that changes; such a call answers
+  `stateMismatch` and changes nothing. `ifFromInState` of `Task/copy` and `FileNode/copy` holds for what is copied, and
+  `FileNode/copy` reads `destroyFromIfInState`, which it ignored.
+- A `blobId` in an event's `links` or a contact's `media` is refused with `invalidProperties`; it was dropped unsaid.
 - A tenant the relay is open for (`relay.open_for_tenant`) cannot be deleted while the configuration names it; a relay that
   finds it deleted says so in the log and is open for no one.
 - Deleting an account, a service account or a tenant where the installation has no privacy answers 403 to whoever may not
