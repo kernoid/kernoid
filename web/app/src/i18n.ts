@@ -1175,6 +1175,7 @@ const de: Record<string, string> = {
   "Ends a restriction asked for earlier. What a running erasure restricts stays out of use.": "Beendet eine früher beantragte Einschränkung. Was eine laufende Löschung einschränkt, bleibt außer Betrieb.",
   "the operator": "Betreiber",
   "an erased account": "ein gelöschtes Konto",
+  "asked for {date} by the person": "angefordert {date} von der Person selbst",
   "asked for {date} by {name}": "angefordert {date} von {name}",
   "overdue since {date}": "überfällig seit {date}",
   "due {date}": "fällig {date}",
