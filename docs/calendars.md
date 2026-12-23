@@ -95,11 +95,12 @@ own ACL method is not offered – programs show the access but do not change it.
 
 ### Changing a whole series
 
-In kernoid's web app, the terminal app and the app for phones and computers, what single events or tasks of a series have
-of their own – changed, ticked off, removed or added one by one – goes along when the series is moved to another date or
-time. So does the one weekday or day of the month its rule names: what was every Monday is every Tuesday then. A rule with
-several days, or a position such as "the first Monday", stays as it is; its events keep their days and take the new time
-of day. A task ticked off that moves to a time still to come is to do again.
+In kernoid's web app, the terminal app and the app for phones and computers, what single events or tasks of a series
+have of their own – changed, ticked off, removed or added one by one – goes along when the series is moved to another
+date or time. So does the one weekday or day of the month its rule names: what was every Monday is every Tuesday then. A
+rule with several days, or a position such as "the first Monday", stays as it is; its events keep their days and take
+the new time of day. A series that ends on a day keeps as many events as it had, or, where the rule stays, its last one.
+A task ticked off that moves to a time still to come is to do again.
 
 What belongs to no event of the series any more is lost: all of it if the series repeats otherwise – weekly instead of
 daily –, and what falls on a day the rule leaves out. The apps say how much it is and ask before they save.

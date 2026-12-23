@@ -166,6 +166,77 @@ function occurrences(rule: Values | undefined, start: number, last: number): Set
   return out;
 }
 
+/** So many days a rule that stays is followed for its last instance. */
+const FOLLOWED = 20_000;
+
+/**
+ * When a series ends once its start is at `to`. A rule that goes along keeps as many instances as it had – where not every
+ * month has the day, the last one stays in its month –; of one that stays, the last instance stays the last. `rule` is the
+ * one with its new day.
+ */
+function newUntil(old: Values, rule: Values, along: boolean, from: number, to: number): number | undefined {
+  const until = typeof old.until === "string" ? read(old.until) : Number.NaN;
+  if (Number.isNaN(until) || from === to) return undefined;
+  const any = (...names: string[]): boolean => names.some((name) => list(old, name).length > 0);
+  if (!["daily", "weekly", "monthly", "yearly"].includes(old.frequency as string)) return along ? until + to - from : undefined;
+  const stays = !along || any("byWeekNo", "byYearDay");
+  const by = stays ? 0 : dayOf(to) - dayOf(from);
+  const shifted = until + by * DAY;
+  if (any("byHour", "byMinute", "bySecond")) return shifted;
+  /** The last day an instance at that time of day may be on. */
+  const lastDay = (end: number, start: number): number => dayOf(end) - (clock(end) < clock(start) ? 1 : 0);
+  const last = lastDay(until, from);
+  if (!stays && ["monthly", "yearly"].includes(old.frequency as string) && !any("byDay")) {
+    const months = parts(dayOf(to)).month - parts(dayOf(from)).month;
+    const end = inMonth(lastMonth(old, from, last) + months, parts(dayOf(to)).day) * DAY + clock(to);
+    const was = parts(dayOf(until));
+    const kept = inMonth(was.month + months, was.day) * DAY + clock(until);
+    const told = (at: number): number => lastMonth(rule, to, lastDay(at, to));
+    // Until its last instance, it stays so.
+    const exact = was.day === parts(dayOf(from)).day && clock(until) === clock(from);
+    return !exact && told(kept) === told(end) ? kept : end;
+  }
+  if (stays && dayOf(from) !== dayOf(to) && last - dayOf(from) <= FOLLOWED) {
+    // From another day on, a rule for every other week may mean the other weeks.
+    const { until: _, ...endless } = old;
+    const newest = (start: number, end: number): number | undefined => {
+      const all = occurrences(endless, start, Math.max(start, end));
+      return all && [...all].reduce((one, other) => Math.max(one, other));
+    };
+    const was = newest(from, until);
+    if (was !== undefined) {
+      const end = Math.max(dayOf(was) * DAY + clock(to), to);
+      return newest(to, until) === newest(to, end) ? until : end;
+    }
+  }
+  return lastDay(shifted, to) === last + by ? shifted : (last + by) * DAY + clock(to);
+}
+
+/** A day of a month, or its last one if it has fewer. */
+function inMonth(month: number, day: number): number {
+  const first = dated(month, 1) ?? 0;
+  return first + Math.min(day, parts(first).length) - 1;
+}
+
+/** The month of the last instance up to a day, of a rule for the start's day every so many months or years. */
+function lastMonth(rule: Values, start: number, last: number): number {
+  const begin = parts(dayOf(start));
+  const interval = Math.max(1, typeof rule.interval === "number" ? rule.interval : 1);
+  const yearly = rule.frequency === "yearly";
+  const months = list(rule, "byMonth").map(Number);
+  const gives = (month: number): boolean => {
+    const turn = yearly ? Math.floor(month / 12) - Math.floor(begin.month / 12) : month - begin.month;
+    // Every year on "the 6th" is every month.
+    const each = !yearly || list(rule, "byMonthDay").length > 0;
+    const meant = months.length > 0 ? months.includes((month % 12) + 1) : each || month % 12 === begin.month % 12;
+    return turn % interval === 0 && meant && dated(month, begin.day) !== undefined;
+  };
+  const end = parts(last);
+  let month = end.month - (end.day < begin.day ? 1 : 0);
+  while (month > begin.month && !gives(month)) month--;
+  return Math.max(month, begin.month);
+}
+
 /** Whether a property of an override says how far the instance is – its own, or a participant's. */
 const isProgress = (path: string): boolean => ["progress", "progressUpdated", "percentComplete"].includes(path.split("/").at(-1) ?? "");
 
@@ -187,7 +258,7 @@ function moment(series: Series, time: string): number {
  * A rule that names no day but the start's goes along with the start, and each single change with its instance. One that
  * names several days, or a position among them, stays: its instances keep their days and take the new time of day. What
  * then belongs to no instance is lost – kept, it would be one more date. A series that repeats otherwise, or not at all,
- * has other instances.
+ * has other instances. Where the rule says until when, the series does not end sooner or later by it.
  */
 export function following(before: Series, after: Series, now = new Date()): Following {
   const overrides = (before.recurrenceOverrides ?? {}) as Record<string, Values>;
@@ -208,7 +279,10 @@ export function following(before: Series, after: Series, now = new Date()): Foll
 
   const [begins, begin] = [parts(dayOf(from)), parts(dayOf(to))];
   const along = !old || goesAlong(old, begins, begin);
-  const moved = old && along && same ? withDay(old, begins, begin) : undefined;
+  // A rule somebody just wrote says itself which day it means, and when it ends.
+  const named = old && same ? (along ? withDay(old, begins, begin) : old) : undefined;
+  const until = old && named && newUntil(old, named, along, from, to);
+  const moved = named && until !== undefined ? { ...named, until: write(until) } : named;
   const rule = moved && JSON.stringify(moved) !== JSON.stringify(old) ? moved : undefined;
   const result: Following = { patch: rule ? { recurrenceRule: rule } : {}, changes: 0, ticks: 0 };
   if (entries.length === 0) return result;
