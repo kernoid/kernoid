@@ -508,6 +508,9 @@ async fn a_tenant_is_not_closed_over_its_stronger_accounts(pool: PgPool) {
     let boss = account(&identity, tenant, "boss@firma.de").await;
     identity.grant_instance_role(instance, Principal::Account(boss), &role("instance_admin"), WHO).await.unwrap();
     let elsewhere = identity.add_tenant(instance, "Elsewhere", WHO).await.unwrap();
+    // Another stays in charge, so that this alone does not refuse it.
+    let other = identity.add_external_account(elsewhere, "Other", None, WHO).await.unwrap();
+    identity.grant_instance_role(instance, Principal::Account(other), &role("instance_admin"), WHO).await.unwrap();
     let helper = identity.add_external_account(elsewhere, "Helper", Some(("h@home.example", true)), WHO).await.unwrap();
     identity.set_password(helper, PASSWORD, WHO).await.unwrap();
     let policy = kernoid_accounts::tenant::LoginPolicy { email_login: true, ..Default::default() };
