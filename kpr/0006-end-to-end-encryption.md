@@ -193,6 +193,8 @@ the collection's key, which is shared like a vault's key.
 - JMAP: `kernoid:collectionKey` on `Calendar` and `AddressBook`; `kernoid:newEncrypted` (`publicKey`, `sealed`) on
   create; `SealedItem/get`, `SealedItem/set` (`collectionId`; `data`) – reading needs `read`, writing `write`;
   `CollectionKey/get`, `CollectionKey/set` (`members/<account id>`, for who administers the collection).
+  The collection is one of the account named, checked in the same transaction as the change; any other is `notFound`.
+  All members of one update are written or none, and the store's state moves, so that a new member hears of its key.
 - **Sharing** (KPR 0004, 9 and 14): a member's app that administers the collection grants access and wraps the key for
   each account that has none, each member of a group too; an account without an OpenPGP key gets it when it is shared
   again. Whoever it is not shared with any more loses access, and the app removes their copy of the key. The

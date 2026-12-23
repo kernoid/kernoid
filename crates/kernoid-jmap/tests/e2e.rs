@@ -340,6 +340,42 @@ async fn encrypted_calendars_hold_only_what_the_apps_encrypted(pool: PgPool) {
     assert_eq!(SecretKey::import(&secret).unwrap().fingerprint(), calendar_key.fingerprint());
     assert_eq!(key["list"][0]["members"], json!([id]));
 
+    // Whoever else knows the calendar's id does nothing to its keys through an account of their own.
+    let bob = identity.add_account(tenant, &Address::parse("bob@firma.example").unwrap(), "Bob", WHO).await.unwrap();
+    let bobs = Caller { account: bob, username: "bob@firma.example".into(), ..alice.clone() };
+    let as_bob = |name: &'static str, args: Value| {
+        let (jmap, bobs) = (&jmap, &bobs);
+        async move {
+            let request = json!({ "using": using, "methodCalls": [[name, args, "0"]] });
+            let response = jmap.api(bobs, request.to_string().as_bytes()).await.unwrap();
+            response["methodResponses"][0][1].clone()
+        }
+    };
+    let state = groupware.state(account).await.unwrap();
+    let theirs = as_bob("CollectionKey/get", json!({ "accountId": bob, "ids": [calendar] })).await;
+    assert_eq!((&theirs["list"], &theirs["notFound"]), (&json!([]), &json!([calendar])), "{theirs}");
+    for value in [Value::Null, json!("AAAA")] {
+        let patch = json!({ &calendar: { format!("members/{id}"): value } });
+        let set = as_bob("CollectionKey/set", json!({ "accountId": bob, "update": patch })).await;
+        assert_eq!(set["notUpdated"][&calendar]["type"], "notFound", "{set}");
+    }
+    assert_eq!(call("CollectionKey/get", json!({ "accountId": id, "ids": [calendar] })).await, key);
+    assert_eq!(groupware.state(account).await.unwrap(), state);
+    // The owner gives a key and takes it away, which the store tells of; a plain calendar has none.
+    let give = |value: Value| json!({ "accountId": id, "update": { &calendar: { format!("members/{bob}"): value } } });
+    for (value, members) in [(json!("AAAA"), 2), (Value::Null, 1)] {
+        let before = groupware.state(account).await.unwrap();
+        let set = call("CollectionKey/set", give(value)).await;
+        assert!(set["updated"].as_object().is_some_and(|updated| updated.contains_key(&calendar)), "{set}");
+        assert!(groupware.state(account).await.unwrap() > before);
+        let now = call("CollectionKey/get", json!({ "accountId": id, "ids": [calendar] })).await;
+        assert_eq!(now["list"][0]["members"].as_array().unwrap().len(), members, "{now}");
+    }
+    let default = groupware.default_calendar(account).await.unwrap().id.to_string();
+    let patch = json!({ &default: { format!("members/{bob}"): "AAAA" } });
+    let set = call("CollectionKey/set", json!({ "accountId": id, "update": patch })).await;
+    assert!(set["notUpdated"][&default].is_object(), "{set}");
+
     // Not in a plain calendar; destroying the calendar takes its entries with it.
     let plain_calendar = groupware.default_calendar(account).await.unwrap().id.to_string();
     let wrong = call(
