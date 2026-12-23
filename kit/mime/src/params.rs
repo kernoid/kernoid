@@ -3,6 +3,8 @@
 //! and parameters, their values unquoted, joined from continuations and decoded from their charset (RFC 2231, 3–4),
 //! encoded words in them decoded as mail programs write them there.
 
+use std::collections::HashMap;
+
 use crate::{charset, words};
 
 /// A content type or a disposition: `type/subtype; name=value …`, names and values as written.
@@ -174,7 +176,8 @@ pub fn parse(value: &str, with_subtype: bool) -> Option<ContentType> {
 }
 
 /// RFC 2231's continuations (`name*0`, `name*1*` …) and charsets (`name*=utf-8''…`) joined into plain parameters,
-/// in the place of each name's first piece; a plain parameter gives way to an extended one of the same name.
+/// in the place of each name's first piece; a plain parameter gives way to an extended one of the same name. Like a
+/// decoded word, a value brings no line break and no NUL.
 fn join(raw: Vec<(String, String)>) -> Vec<(String, String)> {
     struct Joined {
         name: String,
@@ -183,6 +186,8 @@ fn join(raw: Vec<(String, String)>) -> Vec<(String, String)> {
         pieces: Vec<(u32, bool, String)>,
     }
     let mut joined: Vec<Joined> = Vec::new();
+    // Where each name is in `joined`, in lower case: a header may have any number of them.
+    let mut places: HashMap<String, usize> = HashMap::new();
     for (name, value) in raw {
         let (base, section, extended) = match name.split_once('*') {
             None => (name.as_str(), None, false),
@@ -201,13 +206,11 @@ fn join(raw: Vec<(String, String)>) -> Vec<(String, String)> {
                 }
             }
         };
-        let entry = match joined.iter_mut().position(|j| j.name.eq_ignore_ascii_case(base)) {
-            Some(at) => &mut joined[at],
-            None => {
-                joined.push(Joined { name: base.to_owned(), plain: None, pieces: Vec::new() });
-                joined.last_mut().expect("just pushed")
-            }
-        };
+        let at = *places.entry(base.to_ascii_lowercase()).or_insert_with(|| {
+            joined.push(Joined { name: base.to_owned(), plain: None, pieces: Vec::new() });
+            joined.len() - 1
+        });
+        let entry = &mut joined[at];
         match section {
             None => {
                 if entry.plain.is_none() {
@@ -223,7 +226,7 @@ fn join(raw: Vec<(String, String)>) -> Vec<(String, String)> {
             if entry.pieces.is_empty() {
                 let value = entry.plain.unwrap_or_default();
                 let value = if value.contains("=?") { words::decode(&value) } else { value };
-                return (entry.name, value);
+                return (entry.name, words::on_one_line(value.into()).into_owned());
             }
             let mut pieces = entry.pieces;
             pieces.sort_by_key(|(n, _, _)| *n);
@@ -249,7 +252,8 @@ fn join(raw: Vec<(String, String)>) -> Vec<(String, String)> {
                 };
                 bytes.extend(kernoid_codec::percent::decode(value));
             }
-            (entry.name, charset::decode(charset_label.as_deref(), &bytes).0.into_owned())
+            let value = charset::decode(charset_label.as_deref(), &bytes).0;
+            (entry.name, words::on_one_line(value).into_owned())
         })
         .collect()
 }
@@ -260,6 +264,33 @@ mod tests {
 
     fn content_type(value: &str) -> ContentType {
         parse(value, true).unwrap()
+    }
+
+    #[test]
+    fn a_parameter_is_one_line() {
+        for (parameter, expected) in [
+            ("filename*=utf-8''a%0D%0ABcc:%20eve%00b", "a Bcc: eve b"),
+            ("filename*0*=utf-8''a%0D; filename*1*=%0Ab; filename*2=c", "a bc"),
+            ("filename*=utf-16be''%00a%00%0A%00b", "a b"),
+            ("filename=\"=?utf-8?q?a=0D=0Ab?=\"", "a b"),
+            ("filename=\"a\0b\"", "a b"),
+            ("filename*0=\"a\0\"; filename*1=b", "a b"),
+            // Everything else stays.
+            ("filename*=utf-8''a%09b%20%20c", "a\tb  c"),
+        ] {
+            let t = parse(&format!("attachment; {parameter}"), false).unwrap();
+            assert_eq!(t.attribute("filename"), Some(expected), "{parameter}");
+        }
+    }
+
+    #[test]
+    fn many_parameters_take_no_longer_than_their_number() {
+        let started = std::time::Instant::now();
+        let value: String =
+            std::iter::once("text/plain".to_owned()).chain((0..100_000).map(|n| format!(";p{n}=v"))).collect();
+        let t = content_type(&value);
+        assert_eq!((t.attribute("p0"), t.attribute("P99999")), (Some("v"), Some("v")));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
     }
 
     #[test]

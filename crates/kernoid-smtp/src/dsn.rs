@@ -2,19 +2,8 @@
 //! Delivery status notifications (RFC 3464): what the sender of a message gets back when kernoid gives up on some of
 //! its recipients (KPR 0002, 10.2). Built with kernoid-mime.
 
+use kernoid_mail::Failure;
 use kernoid_mime::{DateTime, Encoding, MessageBuilder, Part};
-
-/// A recipient kernoid gave up on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Failure {
-    pub recipient: String,
-    /// The host that refused it, if one did.
-    pub remote: Option<String>,
-    /// What went wrong: the remote reply, or why kernoid could not deliver.
-    pub reason: String,
-    /// An SMTP reply code, for `Diagnostic-Code`.
-    pub code: Option<u16>,
-}
 
 /// The headers of a message: everything before the first empty line.
 fn headers_of(message: &[u8]) -> &[u8] {
@@ -27,8 +16,26 @@ fn headers_of(message: &[u8]) -> &[u8] {
     &message[..end]
 }
 
-/// The notification to `sender` about `failures` of `original`, from `hostname`.
-pub fn bounce(hostname: &str, sender: &str, original: &[u8], failures: &[Failure]) -> Vec<u8> {
+/// The enhanced status code (RFC 3463) of a failure: the one its reason starts with, after the reply code, if that says
+/// the failure is permanent – as everything reported is.
+fn status_of(failure: &Failure) -> &str {
+    let mut words = failure.reason.split([' ', '-']).filter(|word| !word.is_empty());
+    let first = words.next().unwrap_or_default();
+    let code = if first.len() == 3 && first.bytes().all(|b| b.is_ascii_digit()) {
+        words.next().unwrap_or_default()
+    } else {
+        first
+    };
+    let mut parts = code.split('.');
+    let number = |part: Option<&str>| {
+        part.is_some_and(|part| (1..=3).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let whole = parts.next() == Some("5") && number(parts.next()) && number(parts.next()) && parts.next().is_none();
+    if whole { code } else { "5.0.0" }
+}
+
+/// The notification to `sender` about `failures` of `original`, from `hostname`; `id` is its Message-ID.
+pub fn bounce(hostname: &str, id: &str, sender: &str, original: &[u8], failures: &[Failure]) -> Vec<u8> {
     let mut text = String::from(
         "This is the mail system at kernoid.\r\n\r\nYour message could not be delivered to these recipients:\r\n\r\n",
     );
@@ -40,13 +47,7 @@ pub fn bounce(hostname: &str, sender: &str, original: &[u8], failures: &[Failure
     let mut status = format!("Reporting-MTA: dns; {hostname}\r\nArrival-Date: {}\r\n", DateTime::now().to_rfc822());
     for failure in failures {
         status.push_str(&format!("\r\nFinal-Recipient: rfc822; {}\r\nAction: failed\r\n", failure.recipient));
-        status.push_str(&format!(
-            "Status: {}\r\n",
-            match failure.code {
-                Some(code) if (500..600).contains(&code) => "5.0.0",
-                _ => "4.0.0",
-            }
-        ));
+        status.push_str(&format!("Status: {}\r\n", status_of(failure)));
         if let Some(remote) = &failure.remote {
             status.push_str(&format!("Remote-MTA: dns; {remote}\r\n"));
         }
@@ -69,6 +70,7 @@ pub fn bounce(hostname: &str, sender: &str, original: &[u8], failures: &[Failure
     MessageBuilder::new()
         .from(("Mail Delivery System".to_owned(), format!("mailer-daemon@{hostname}")))
         .to([sender])
+        .message_id(id)
         .subject("Undelivered Mail Returned to Sender")
         .header("Auto-Submitted", "auto-replied")
         .body(report)
@@ -89,14 +91,30 @@ mod tests {
             code: Some(550),
         };
         let bounce =
-            String::from_utf8(bounce("mx.kernoid.example", "alice@firma.example", original, &[failure])).unwrap();
+            String::from_utf8(bounce("mx.kernoid.example", "b1@mx.kernoid.example", "alice@firma.example", original, &[failure]))
+                .unwrap();
         assert!(bounce.contains("Content-Type: multipart/report"), "{bounce}");
         assert!(bounce.contains("report-type=\"delivery-status\"") || bounce.contains("report-type=delivery-status"));
         assert!(bounce.contains("Final-Recipient: rfc822; bob@remote.example"));
-        assert!(bounce.contains("Status: 5.0.0"));
+        assert!(bounce.contains("Status: 5.1.1"));
         assert!(bounce.contains("Diagnostic-Code: smtp; 550 5.1.1 no such user"));
         assert!(bounce.contains("Subject: Hello"));
         assert!(!bounce.contains("The body stays out."));
         assert!(bounce.contains("Auto-Submitted: auto-replied"));
+        assert!(bounce.contains("Message-ID: <b1@mx.kernoid.example>"));
+    }
+
+    #[test]
+    fn a_failure_has_the_code_its_reason_names_or_a_permanent_one() {
+        let status = |reason: &str| {
+            let failure = Failure { recipient: "b@x.example".into(), remote: None, reason: reason.into(), code: None };
+            status_of(&failure).to_owned()
+        };
+        assert_eq!(status("552 5.2.2 The mailbox is full"), "5.2.2");
+        assert_eq!(status("550-5.7.26 unauthenticated"), "5.7.26");
+        assert_eq!(status("5.1.10 null MX"), "5.1.10");
+        for reason in ["450 4.2.1 later", "550 No", "", "gave up after 5.0 days", "550 5.1.1\r\nFinal-Recipient: x", "550 5.1.1.1"] {
+            assert_eq!(status(reason), "5.0.0", "{reason}");
+        }
     }
 }

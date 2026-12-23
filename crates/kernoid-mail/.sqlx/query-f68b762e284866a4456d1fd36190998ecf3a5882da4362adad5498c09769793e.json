@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM mail_deliveries WHERE (account_id, key) IN\n                 (SELECT account_id, key FROM mail_deliveries WHERE at <= now() - make_interval(days => $1) LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f68b762e284866a4456d1fd36190998ecf3a5882da4362adad5498c09769793e"
+}

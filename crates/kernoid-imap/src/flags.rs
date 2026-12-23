@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! IMAP flags are JMAP keywords (RFC 8621, 4.1.1): `\Seen` is `$seen`, and so on; `\Deleted` is `$deleted` (which
-//! only IMAP's `EXPUNGE` acts on); `$Important` and `\Important` are `$important`, shown as `$Important`.
+//! IMAP flags are JMAP keywords (RFC 8621, 4.1.1): `\Seen` is `$seen`, and so on; `\Deleted` is `$deleted` – a
+//! mark on the email in one mailbox, which only IMAP knows (KPR 0002, 11.2); `$Important` and `\Important` are `$important`, shown as `$Important`.
 //! `\Recent` is never set (RFC 9051 dropped it).
 
 use kernoid_mail::{Keyword, Rights};
@@ -43,7 +43,7 @@ pub(crate) fn flag(keyword: &str) -> String {
 pub(crate) fn right(keyword: &str) -> Rights {
     match keyword {
         Keyword::SEEN => Rights::SEEN,
-        "$deleted" => Rights::DELETE,
+        Keyword::DELETED => Rights::DELETE,
         _ => Rights::WRITE,
     }
 }

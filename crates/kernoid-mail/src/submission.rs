@@ -6,15 +6,18 @@
 
 use bytes::Bytes;
 use jiff::SignedDuration;
-use kernoid_store::garbage;
+use kernoid_store::{BlobError, garbage};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Delivered, Delivery, Mail, MailError, Outgoing, Recipient, Result};
+use crate::{Failure, Mail, MailError, Outgoing, Recipient, Result};
 
 /// The kind of the job (KPR 0018) that sends a held submission: added by whoever records the submission, in the same
 /// transaction, for its time; the payload is `{"submission": <id>}` and the handler [`Mail::release`].
 pub const HELD_SUBMISSION: &str = "kernoid.mail.held_submission";
+
+/// How long whoever sends a held submission has it.
+const RELEASE_LEASE: SignedDuration = SignedDuration::from_mins(10);
 
 /// Why an email cannot go out.
 #[derive(Debug, thiserror::Error)]
@@ -44,7 +47,9 @@ impl Mail {
         Ok(())
     }
 
-    /// Sends an email from `account` now: delivers it to local recipients, queues it for the others.
+    /// Sends an email from `account` now: delivers it to local recipients, queues it for the others. Nothing is sent if
+    /// a recipient takes no mail, or if nobody can get it; if only some cannot – a full mailbox –, the sender is told by
+    /// a bounce.
     pub async fn send_now(
         &self,
         account: Uuid,
@@ -53,34 +58,59 @@ impl Mail {
         raw: Bytes,
         lifetime: SignedDuration,
     ) -> std::result::Result<(), SendError> {
-        let mut local = std::collections::BTreeSet::new();
+        self.send(account, from, recipients, raw, lifetime, false).await
+    }
+
+    /// The same; what was `held` was accepted before, so that whatever cannot be delivered for good is told by a bounce.
+    async fn send(
+        &self,
+        account: Uuid,
+        from: &str,
+        recipients: &[String],
+        raw: Bytes,
+        lifetime: SignedDuration,
+        held: bool,
+    ) -> std::result::Result<(), SendError> {
+        let mut local = Vec::new();
         let mut remote = Vec::new();
+        let mut failed = Vec::new();
         for recipient in recipients {
             match self.resolve_recipient(recipient).await? {
-                Recipient::Account { account: target, .. } => {
-                    local.insert((target, recipient.clone()));
-                }
-                Recipient::Group { members, .. } => {
-                    local.extend(members.into_iter().map(|member| (member, recipient.clone())))
-                }
+                Recipient::Account { account: target, .. } => local.push((recipient.as_str(), vec![target])),
+                Recipient::Group { members, .. } => local.push((recipient.as_str(), members)),
                 Recipient::NotLocal => remote.push(recipient.clone()),
+                Recipient::Disabled | Recipient::Unknown | Recipient::Forwarded { .. } if held => {
+                    failed.push(Failure {
+                        recipient: recipient.clone(),
+                        remote: None,
+                        reason: "550 5.1.1 The address takes no mail any more".into(),
+                        code: Some(550),
+                    });
+                }
                 Recipient::Disabled | Recipient::Unknown | Recipient::Forwarded { .. } => {
                     return Err(SendError::InvalidRecipient(recipient.clone()));
                 }
             }
         }
-        let mut delivered = std::collections::BTreeSet::new();
-        for (target, to) in &local {
-            if !delivered.insert(*target) {
-                continue;
-            }
-            match self.deliver(*target, raw.clone(), Delivery { from, to, junk: false }).await? {
-                Delivered::Stored(_) | Delivered::Duplicate | Delivered::Discarded => {}
-            }
+        let to: Vec<(&str, &[Uuid])> = local.iter().map(|(address, to)| (*address, to.as_slice())).collect();
+        let arrival = self.deliver_to_all(from, &to, &raw, false).await;
+        // Nothing is queued yet, and who has it skips it when it is sent again.
+        if let Some(error) = arrival.error {
+            return Err(error.into());
         }
-        if !remote.is_empty() {
+        failed.extend(arrival.failed);
+        if let Some(refusal) = arrival.refusal
+            && !arrival.taken
+            && remote.is_empty()
+            && !held
+        {
+            return Err(refusal.into());
+        }
+        if !remote.is_empty() || !failed.is_empty() {
             let tenant = self.account_tenant(account).await?;
-            self.enqueue(Outgoing { tenant, account: Some(account), from, recipients: &remote, raw, lifetime }).await?;
+            let outgoing =
+                Outgoing { tenant, account: Some(account), from, recipients: &remote, failed: &failed, raw, lifetime };
+            self.enqueue(outgoing).await?;
         }
         Ok(())
     }
@@ -124,58 +154,102 @@ impl Mail {
     /// Sends the held submission `submission` if its time has come and nobody else sends it; whether it went out. One
     /// that fails stays held and is tried again.
     pub async fn release(&self, submission: Uuid) -> Result<bool> {
-        self.release_next(Some(submission)).await
+        Ok(match self.release_next(Some(submission), &[]).await? {
+            Some((_, sent)) => sent.map(|()| true)?,
+            None => false,
+        })
     }
 
     /// Sends the held submissions whose time has come, up to `limit`; returns how many went out – those without a job
-    /// of their own, or whose job gave up.
+    /// of their own, or whose job gave up. One that fails keeps no other from going out; its error comes back when
+    /// nothing else did.
     pub async fn release_held(&self, limit: i64) -> Result<usize> {
         let mut released = 0;
+        let mut failed = Vec::new();
+        let mut last = None;
         for _ in 0..limit {
-            if !self.release_next(None).await? {
-                break;
+            match self.release_next(None, &failed).await? {
+                Some((_, Ok(()))) => released += 1,
+                Some((id, Err(error))) => {
+                    tracing::warn!(%error, submission = %id, "sending a held email; trying again later");
+                    failed.push(id);
+                    last = Some(error);
+                }
+                None => break,
             }
-            released += 1;
         }
-        Ok(released)
+        match last {
+            Some(error) if released == 0 => Err(error),
+            _ => Ok(released),
+        }
     }
 
-    /// Sends one held submission that is due: `submission`, or the one due longest. It is taken under a row lock, so
-    /// that several workers never send one at the same time; it is final only once it was sent.
-    async fn release_next(&self, submission: Option<Uuid>) -> Result<bool> {
-        let mut tx = self.pool.begin().await?;
+    /// Sends one held submission that is due: `submission`, or the one due longest but for `except`; `None` without
+    /// one. Whoever takes it has it for a while, so that several workers never send one at the same time; it is final
+    /// only once it was sent.
+    async fn release_next(&self, submission: Option<Uuid>, except: &[Uuid]) -> Result<Option<(Uuid, Result<()>)>> {
         let Some(row) = sqlx::query!(
-            "SELECT id, account_id, envelope_from, recipients FROM email_submissions
-             WHERE undo_status = 'pending' AND send_at <= now() AND ($1::uuid IS NULL OR id = $1)
-             ORDER BY send_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+            "UPDATE email_submissions SET leased_until = now() + make_interval(secs => $3)
+             WHERE id = (SELECT id FROM email_submissions
+                         WHERE undo_status = 'pending' AND send_at <= now() AND ($1::uuid IS NULL OR id = $1)
+                           AND id <> ALL($2) AND (leased_until IS NULL OR leased_until <= now())
+                         ORDER BY send_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+             RETURNING id, account_id, envelope_from, recipients",
             submission,
+            except,
+            RELEASE_LEASE.as_secs() as f64,
         )
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&self.pool)
         .await?
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        let tenant = self.account_tenant(row.account_id).await?;
-        let key = held_key(row.id);
+        let sent = self.release_one(row.id, row.account_id, &row.envelope_from, &row.recipients).await;
+        if sent.is_err() {
+            sqlx::query!(
+                "UPDATE email_submissions SET leased_until = NULL WHERE id = $1 AND undo_status = 'pending'",
+                row.id
+            )
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(Some((row.id, sent)))
+    }
+
+    async fn release_one(&self, id: Uuid, account: Uuid, from: &str, recipients: &[String]) -> Result<()> {
+        let tenant = self.account_tenant(account).await?;
+        let key = held_key(id);
         let lifetime = self.limits.queue_lifetime;
         match self.blobs.get(tenant, &key).await {
-            Ok(raw) => match self.send_now(row.account_id, &row.envelope_from, &row.recipients, raw, lifetime).await {
+            Ok(raw) => match self.send(account, from, recipients, raw, lifetime, true).await {
                 Ok(()) => {}
                 Err(SendError::Mail(error)) => return Err(error),
-                // A recipient that went away meanwhile: what could be sent was; the rest is not tried again.
-                Err(SendError::InvalidRecipient(recipient)) => {
-                    tracing::warn!(submission = %row.id, %recipient, "a held email's recipient takes no mail any more");
-                }
+                Err(error @ SendError::InvalidRecipient(_)) => return Err(MailError::Invalid(error.to_string())),
             },
-            Err(error) => {
-                tracing::error!(%error, submission = %row.id, "a held email's message cannot be read; it is not sent");
+            // Its content is gone for good: whoever sent it has to know. Any other failure of the storage passes.
+            Err(BlobError::NotFound) => {
+                tracing::error!(submission = %id, "a held email's message is gone; it is not sent");
+                let failed: Vec<Failure> = recipients
+                    .iter()
+                    .map(|recipient| Failure {
+                        recipient: recipient.clone(),
+                        remote: None,
+                        reason: "554 5.3.0 The message was lost before it was sent; please send it again".into(),
+                        code: Some(554),
+                    })
+                    .collect();
+                let raw = Bytes::new();
+                let account = Some(account);
+                self.enqueue(Outgoing { tenant, account, from, recipients: &[], failed: &failed, raw, lifetime })
+                    .await?;
             }
+            Err(error) => return Err(error.into()),
         }
-        sqlx::query!("UPDATE email_submissions SET undo_status = 'final' WHERE id = $1", row.id)
+        let mut tx = self.pool.begin().await?;
+        sqlx::query!("UPDATE email_submissions SET undo_status = 'final', leased_until = NULL WHERE id = $1", id)
             .execute(&mut *tx)
             .await?;
         garbage::mark_now(&mut tx, tenant, &key).await?;
-        tx.commit().await?;
-        Ok(true)
+        Ok(tx.commit().await?)
     }
 }

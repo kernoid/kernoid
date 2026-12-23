@@ -60,6 +60,8 @@ pub(crate) struct Framer {
     partial: Option<Partial>,
     /// The largest message `APPEND` takes.
     max_message: usize,
+    /// Whether the client logged in: before that no command needs more than a line's worth.
+    logged_in: bool,
 }
 
 /// `{n}`, `{n+}`, `~{n}` or `~{n+}` at the end of a line: what comes before it, the size, and whether the client
@@ -96,7 +98,12 @@ fn is_append(line: &[u8]) -> bool {
 
 impl Framer {
     pub fn new(max_message: usize) -> Self {
-        Self { buffer: Vec::new(), scanned: 0, partial: None, max_message }
+        Self { buffer: Vec::new(), scanned: 0, partial: None, max_message, logged_in: false }
+    }
+
+    /// From now on `APPEND` may carry messages.
+    pub fn logged_in(&mut self) {
+        self.logged_in = true;
     }
 
     pub fn push(&mut self, bytes: &[u8]) {
@@ -178,14 +185,15 @@ impl Framer {
             }
             let first = partial.frame.lines.first().unwrap_or(&line);
             let tag = tag_of(first);
-            let limit = if is_append(first) { self.max_message } else { MAX_LINE };
+            let limit = if self.logged_in && is_append(first) { self.max_message } else { MAX_LINE };
+            let all = if self.logged_in { self.max_message.saturating_mul(4).max(MAX_LINE) } else { MAX_LINE };
             match announcement(&line) {
                 Some((start, size, sync)) => {
                     line.truncate(start);
+                    partial.total = partial.total.saturating_add(line.len());
                     partial.frame.lines.push(line);
-                    let size_ok = usize::try_from(size).is_ok_and(|size| {
-                        size <= limit && partial.total + size <= self.max_message.saturating_mul(4).max(MAX_LINE)
-                    });
+                    let size_ok = usize::try_from(size)
+                        .is_ok_and(|size| size <= limit && partial.total.saturating_add(size) <= all);
                     if partial.refused.is_none() && (!size_ok || partial.frame.literals.len() >= MAX_LITERALS) {
                         partial.refused = Some("Literal too large");
                     }
@@ -222,6 +230,7 @@ mod tests {
 
     fn frames(input: &[u8], max_message: usize) -> Vec<Next> {
         let mut framer = Framer::new(max_message);
+        framer.logged_in();
         framer.push(input);
         let mut out = Vec::new();
         loop {
@@ -252,6 +261,7 @@ mod tests {
         );
         // A literal that is not complete yet.
         let mut framer = Framer::new(100);
+        framer.logged_in();
         framer.push(b"a APPEND INBOX {10}\r\n0123");
         assert_eq!(framer.next(), Next::Continue);
         assert_eq!(framer.next(), Next::More);
@@ -279,6 +289,21 @@ mod tests {
         );
         let long = vec![b'a'; MAX_LINE + 2];
         assert_eq!(frames(&long, 100), [Next::Fatal("Line too long")]);
+    }
+
+    #[test]
+    fn before_the_login_a_command_is_a_lines_worth() {
+        let mut framer = Framer::new(10_000_000);
+        framer.push(format!("a APPEND INBOX {{{}}}\r\n", MAX_LINE + 1).as_bytes());
+        assert_eq!(framer.next(), Next::Refused { tag: Some("a".into()), text: "Literal too large" });
+        // Nor by many literals of the size allowed.
+        framer.push(format!("b LOGIN {{{}+}}\r\n", MAX_LINE - 100).as_bytes());
+        framer.push(&vec![b'x'; MAX_LINE - 100]);
+        framer.push(b" {200}\r\n");
+        assert_eq!(framer.next(), Next::Refused { tag: Some("b".into()), text: "Literal too large" });
+        framer.logged_in();
+        framer.push(format!("c APPEND INBOX {{{}}}\r\n", MAX_LINE + 1).as_bytes());
+        assert_eq!(framer.next(), Next::Continue);
     }
 
     #[test]

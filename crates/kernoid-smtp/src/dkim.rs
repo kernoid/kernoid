@@ -44,6 +44,14 @@ impl Algorithm {
             Self::Ed25519 => format!("kernoid-ed{number}"),
         }
     }
+
+    /// The selector after the highest one taken: a number is never used again, also when keys were removed.
+    fn next_selector(self, taken: &[String]) -> String {
+        let prefix = self.selector(0);
+        let prefix = prefix.trim_end_matches('0');
+        let highest = taken.iter().filter_map(|selector| selector.strip_prefix(prefix)?.parse::<usize>().ok()).max();
+        self.selector(highest.unwrap_or(0).saturating_add(1))
+    }
 }
 
 /// A key of a domain as DNS should show it.
@@ -122,14 +130,8 @@ async fn add_key(
 ) -> Result<bool, DkimError> {
     let (private, public) = generate(algorithm).await?;
     let sealed = main.seal_secret(&context(domain), &private).map_err(|e| DkimError::Key(e.to_string()))?;
-    let made = sqlx::query_scalar!(
-        "SELECT count(*) AS \"count!\" FROM dkim_keys WHERE domain = $1 AND algorithm = $2",
-        domain,
-        algorithm.as_str(),
-    )
-    .fetch_one(pool)
-    .await?;
-    let selector = algorithm.selector(made as usize + 1);
+    let taken = sqlx::query_scalar!("SELECT selector FROM dkim_keys WHERE domain = $1", domain).fetch_all(pool).await?;
+    let selector = algorithm.next_selector(&taken);
     let inserted = sqlx::query!(
         "INSERT INTO dkim_keys (domain, tenant_id, selector, algorithm, state, private_sealed, public_key)
          VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING",
@@ -172,7 +174,8 @@ pub async fn ensure_keys(pool: &PgPool, main: &MainKeys) -> Result<usize, DkimEr
 /// Starts a change of `domain`'s key of `algorithm`: a new key, `next` until its record is published. Returns its
 /// selector; if one is waiting already, that one's.
 pub async fn rotate(pool: &PgPool, main: &MainKeys, domain: &str, algorithm: Algorithm) -> Result<String, DkimError> {
-    loop {
+    // Another worker may be quicker, once: then its key waits.
+    for _ in 0..3 {
         let waiting = sqlx::query_scalar!(
             "SELECT selector FROM dkim_keys WHERE domain = $1 AND algorithm = $2 AND state = 'next'",
             domain,
@@ -189,6 +192,7 @@ pub async fn rotate(pool: &PgPool, main: &MainKeys, domain: &str, algorithm: Alg
             .ok_or_else(|| DkimError::Key(format!("{domain} is not a verified domain")))?;
         add_key(pool, main, domain, tenant, algorithm, "next").await?;
     }
+    Err(DkimError::Key(format!("no new key for {domain} could be stored")))
 }
 
 /// Lets every `next` key whose record DNS shows sign, retiring the key of its algorithm that signed so far. `lookup`
@@ -285,4 +289,23 @@ pub async fn sign(pool: &PgPool, main: &MainKeys, domain: &str, raw: &[u8]) -> R
         headers.push(header);
     }
     Ok(headers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_selector_is_never_used_again() {
+        let taken = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        for algorithm in [Algorithm::Rsa, Algorithm::Ed25519] {
+            assert_eq!(algorithm.next_selector(&[]), algorithm.selector(1));
+            let kept = [algorithm.selector(1), algorithm.selector(12)];
+            assert_eq!(algorithm.next_selector(&kept), algorithm.selector(13));
+        }
+        // The other algorithm's and the operator's own names do not count.
+        let others = taken(&["kernoid-ed7", "kernoid7", "mail2026"]);
+        assert_eq!(Algorithm::Rsa.next_selector(&others), "kernoid8");
+        assert_eq!(Algorithm::Ed25519.next_selector(&others), "kernoid-ed8");
+    }
 }

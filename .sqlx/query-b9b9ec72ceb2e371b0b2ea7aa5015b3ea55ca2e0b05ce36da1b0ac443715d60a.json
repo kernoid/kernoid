@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbound_recipients SET reported = true WHERE message_id = $1 AND address = ANY($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b9b9ec72ceb2e371b0b2ea7aa5015b3ea55ca2e0b05ce36da1b0ac443715d60a"
+}

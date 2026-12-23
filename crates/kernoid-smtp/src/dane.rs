@@ -88,14 +88,37 @@ fn absolute(name: &str) -> String {
 }
 
 /// Whether the domain's MX records are signed: only then does DANE apply to its hosts (RFC 7672, 2.2.1).
-pub async fn mx_is_secure(resolver: &TokioResolver, domain: &str) -> bool {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MxSecurity {
+    Signed,
+    /// Not signed, or there are none: DANE does not apply.
+    Unsigned,
+    /// Nobody knows: the lookup failed, or the signatures do not hold. Delivering as if there was no DANE would let
+    /// whoever disturbs DNS switch it off; the mail waits (RFC 7672, 2.1.1 and 2.2.1).
+    Unknown(String),
+}
+
+/// Whether the resolver can validate at all: the root is signed, always.
+pub async fn validates(resolver: &TokioResolver) -> bool {
+    match resolver.lookup(".", RecordType::SOA).await {
+        Ok(lookup) => proof_of(lookup.answers()) == Proof::Secure,
+        Err(_) => false,
+    }
+}
+
+pub async fn mx_security(resolver: &TokioResolver, domain: &str) -> MxSecurity {
     match resolver.lookup(absolute(domain), RecordType::MX).await {
         Ok(lookup) => {
             let answers: Vec<Record> =
                 lookup.answers().iter().filter(|record| record.record_type() == RecordType::MX).cloned().collect();
-            proof_of(&answers) == Proof::Secure
+            match proof_of(&answers) {
+                Proof::Secure => MxSecurity::Signed,
+                Proof::Bogus => MxSecurity::Unknown(format!("the signatures of the MX of {domain} do not hold")),
+                _ => MxSecurity::Unsigned,
+            }
         }
-        Err(_) => false,
+        Err(error) if error.is_no_records_found() || error.is_nx_domain() => MxSecurity::Unsigned,
+        Err(error) => MxSecurity::Unknown(format!("whether the MX of {domain} is signed: {error}")),
     }
 }
 

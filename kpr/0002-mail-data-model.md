@@ -76,7 +76,7 @@ account in its own transaction.
 | `size` | bytes of the raw message |
 | `received_at` | when kernoid received it, or the date an import gives |
 | `sent_at` | the `Date` header, if any |
-| `message_id`, `in_reply_to`, `references` | from the headers |
+| `message_id`, `in_reply_to`, `references` | from the headers; the newest 100 of `references`, and an id of more than 2000 bytes as `sha256:<hex>` for threads (section 5) |
 | `subject`, `from`, `to`, `cc`, `bcc`, `reply_to`, `sender` | addresses as JSON lists of `{name, email}` |
 | `preview` | at most 256 characters of the text, as JMAP `preview` – of HTML its readable text only, without link targets, list markers or quotation prefixes, white space collapsed |
 | `has_attachment` | |
@@ -84,12 +84,17 @@ account in its own transaction.
 
 An email is in **one or more mailboxes** (`email_mailboxes`, JMAP `mailboxIds`) with a UID in each – a new UID
 whenever it is added to a mailbox, so IMAP clients see a move as an expunge plus a new message. An email in no mailbox
-does not exist: removing it from the last one destroys it.
+does not exist: removing it from the last one destroys it. IMAP's `\Deleted` is kept there too
+(`email_mailboxes.deleted`), as a mark of the email in that one mailbox (11.2).
 
 - **Import** parses the message, refuses what exceeds `mail.max_message_size` or the quota, writes the sealed object,
   then the rows. Delivery and JMAP `Email/import` both import.
+- **Nothing a message contains keeps it out.** What is stored beside the object is a summary, and it yields: NUL, which
+  PostgreSQL's text does not have, is left out or becomes a space or U+FFFD; and if PostgreSQL refuses the rest for
+  its content, the email is stored with less of its text in the index (13.1), and in the end with nothing but its
+  size, dates and mailboxes. The message itself stays as it came.
 - **Keywords** follow IMAP's flag syntax (RFC 9051, `atom`): 1–255 printable ASCII characters without
-  `( ) { ] % * " \` and space.
+  `( ) { ] % * " \` and space. `$deleted` is not one of them: the mark belongs to a mailbox, not to the email.
 - **Destroying** an email removes its rows and hands its object to garbage collection (section 7).
 - Copying an email to **another account** (JMAP `Email/copy`) imports the raw message again: an object belongs to one
   account, and tenants have different keys.
@@ -186,8 +191,10 @@ it at once. It relays nothing: mail for other domains is refused.
 - An address of a **group** delivers to each member that has mail: groups are distribution lists
   (`group.address_added`, `group.address_removed`; group addresses are in `addresses` with account addresses, one owner
   per address in the installation).
+- `<postmaster>` without a domain (RFC 5321, 4.5.1) is the postmaster of the domain `smtp.hostname` is in.
 - Unknown addresses are refused (`550 5.1.1`), and so are deactivated accounts and tenants (`550 5.2.1`) and domains
-  kernoid does not serve (`550 5.7.1`). An account at its quota is told to try later (`452 4.2.2`).
+  kernoid does not serve (`550 5.7.1`). An account at its quota is told to try later (`452 4.2.2`) – also when the
+  size the client declares (`SIZE`) does not fit any more, and a group when none of its members has room.
 
 ### 9.3 Checks
 
@@ -203,8 +210,15 @@ DNS is resolved with caches; signatures are verified with AWS-LC.
   most eight queries, `psd=` ends a walk), not by a public suffix list; it honours `sp=`, `np=` and `t=y` (the policy
   one step milder; `pct` below 100 counts as testing).
 - **ARC** is validated as RFC 8617, 5.2 says. kernoid adds no ARC sets of its own.
-- Results go into an `Authentication-Results` header (RFC 8601) and a `Received-SPF` header; an
-  `Authentication-Results` header claiming kernoid's host name that arrives with the message is not trusted.
+- **`From`:** a message with more than one `From` header, or addresses of more than ten domains in it, is refused
+  (`550 5.6.0`): RFC 5322, 3.6 allows one, and programs differ in which they show. With several domains each is checked,
+  and the strictest outcome counts (RFC 7489, 6.6.1). A header section of more than 1 MiB is refused (`552 5.3.4`).
+- **DNS that does not answer** is no failed check: if no aligned SPF or DKIM result passes and one of them had an error
+  that may pass, DMARC gives `temperror`; with `p=reject` the client is asked to try again (`451 4.7.0`), otherwise the
+  message is taken.
+- Results go into an `Authentication-Results` header (RFC 8601) and a `Received-SPF` header. An
+  `Authentication-Results` header that arrives with the message and claims kernoid's host name – however it is folded,
+  quoted or commented –, or that cannot be read, is removed.
 - **DMARC `p=reject`** with a failing result is refused (`550 5.7.1`); `p=quarantine` goes to Junk.
 - **Basic spam filter:** a score from these results and from the message (no `Message-ID`, no `Date`, no `From`, a
   sender name claiming a local domain the checks do not support); mail at or above `smtp.junk_score` goes to Junk with
@@ -213,7 +227,14 @@ DNS is resolved with caches; signatures are verified with AWS-LC.
 ### 9.4 Delivery
 
 - After the data, kernoid adds `Received`, `Authentication-Results` and `Received-SPF` and delivers to every recipient
-  before it answers. There is no queue for incoming mail: `250` means stored.
+  before it answers. There is no queue for incoming mail: `250` means stored – or, for a recipient who cannot have it,
+  that the sender is told.
+- **One way in** for the MX, submission and JMAP, with a result for each recipient: what stops one – a full mailbox, a
+  message their mailbox refuses – stops nobody else. If something fails that may work later (the database, object
+  storage), the client is asked to try again (`451`). If some recipients have it and others cannot, the answer is `250`
+  and the sender gets a bounce for the others; that only for a sender SPF confirms and mail that is not junk, so that
+  nobody is sent bounces of mail they never wrote. Otherwise, and when nobody could have it, the refusal is the answer
+  (`452`, `552`, `550`).
 - **Sieve** (RFC 5228): the account's active script decides – `keep`, `fileinto` (with `:create`), `discard`, flags
   (`imap4flags`), and `redirect` and `vacation` through the queue (10.6). Scripts are stored per account
   (`sieve_scripts`), checked when saved (errors name line and column); at most one is active.
@@ -221,10 +242,13 @@ DNS is resolved with caches; signatures are verified with AWS-LC.
   `variables`, `vacation` with `vacation-seconds`, `relational` with `comparator-i;ascii-numeric`, `body`, `copy`,
   `date` and `index`, `mailbox`, `subaddress`, `enotify` and `duplicate`. A run's work, actions, redirects (5) and
   variables are bounded. Scripts requiring another extension do not compile; a stored script that no longer compiles
-  keeps every message.
+  keeps every message, and so does an action that cannot be carried out (`fileinto` with `:create` and a name no mailbox
+  can have): the message goes to the inbox.
 - **Duplicates:** a delivery whose `Message-ID` the account received in the last seven days is skipped. This makes
-  retries safe: if a recipient cannot be stored for now (quota, database error), kernoid answers `451` or `452` for the
-  whole message, and recipients that have it already skip it on the retry.
+  retries safe: recipients that have it already skip it. What counts is what was delivered (`mail_deliveries`, a hash of
+  the `Message-ID`, recorded in the transaction that stores the email), not what the account has: a mail to oneself
+  arrives beside the copy in Sent. What a script sends on is recorded the same way, for each address, with the queueing –
+  if that fails, the delivery fails and is tried again, and nothing goes out twice.
 
 ## 10. Sending mail
 
@@ -250,11 +274,15 @@ Outgoing mail waits in PostgreSQL – `outbound_messages` with the sealed messag
 process stops.
 
 - A worker takes the due recipients of one domain for a lease of a few minutes (`FOR UPDATE SKIP LOCKED`), delivers
-  them in one connection and records each result.
+  them in one connection and records each result. It renews the lease while it works, and a result counts only under
+  the lease it was made with. Domains are delivered to side by side (20), so that a slow server holds up only its own.
 - **Retries:** after 2, 5, 15 and 30 minutes, then hourly, then every four hours, for `smtp.queue_days` (5). A
   permanent refusal (`5xx`) ends at once.
 - **Bounces:** a recipient that fails for good is reported to the sender as a delivery status notification (RFC 3464)
-  in their inbox. Mail with an empty `MAIL FROM` gets no bounce.
+  in their inbox – the account that sent it, also when it sent as a group; of mail a script sent on, the original sender
+  gets it through the queue. Mail with an empty `MAIL FROM` gets no bounce. The message and its failed recipients stay
+  until the bounce is stored (`outbound_recipients.reported`); its `Message-ID` is always the same, so that trying again
+  makes no second one.
 - **Log:** every attempt is logged with the recipient's domain only, never the address.
 - **Routes:** the domain's MX records in order of preference, or the domain itself without them; a null MX (RFC 7505)
   refuses for good. With `[smtp.relay]`, all mail for other servers goes to that relay instead, over TLS and with
@@ -278,13 +306,15 @@ replies and bounces are signed too.
 ### 10.4 Transport security
 
 - Without a published policy of the receiving domain, kernoid uses `STARTTLS` whenever offered without checking the
-  certificate (opportunistic TLS, RFC 7435); without `STARTTLS` it sends in plain text.
+  certificate (opportunistic TLS, RFC 7435); without `STARTTLS`, or if TLS fails to start, it sends in plain text.
 - **MTA-STS** (RFC 8461): a domain's policy is fetched over HTTPS (public addresses only, no redirects) and kept in
   `mta_sts_policies` for its `max_age`. In `enforce` mode, kernoid delivers only to MX hosts the policy names, over TLS
   with a certificate valid for that host.
 - **DANE** (RFC 7672): when the MX host's TLSA records are DNSSEC-signed, TLS is required and the certificate MUST
   match them; DANE takes precedence over MTA-STS. Only DANE-EE and DANE-TA records count (RFC 7672, 3.1); of the
-  digests of one usage and selector only the strongest (RFC 7671, 9). DNSSEC is validated by the resolver. DANE-EE
+  digests of one usage and selector only the strongest (RFC 7671, 9). DNSSEC is validated by the resolver. If nobody can
+  say whether the MX records are signed – the lookup fails, or signatures do not hold –, the mail waits (RFC 7672, 2.1);
+  only where the system's name servers never let anything be validated does DANE not apply. DANE-EE
   names the server's certificate or key, whatever its names and dates; DANE-TA names an authority – a certificate the
   server sends, or the full key that signed its topmost one (RFC 7671, 5.2.3) – that is trusted as a name and a key,
   with the name constraints of its certificate (and its path length when the record names the whole certificate),
@@ -381,8 +411,12 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   sealed in object storage (`submissions/<id>`), and it is `pending` until `send_at` – nothing is delivered or queued.
   Until then the owner may set `undoStatus` to `canceled`; the message then becomes garbage. A job of the
   queue (KPR 0018), added in the transaction that holds it and due at `send_at`, sends it and sets it `final` – with
-  the row locked, so that it does not go out twice; a schedule looks every minute for submissions left behind. A
-  submission sent at once is `final` from the start.
+  the row leased, so that it does not go out twice; a schedule looks every minute for submissions left behind. A
+  recipient who is gone by then gets a bounce to the sender, the others get the message; if storage fails, it stays
+  `pending` and is tried again, and one that fails holds up no other. A submission sent at once is `final` from the
+  start.
+- **`\Deleted`** is no keyword in JMAP: emails marked with it are shown without it, and setting or removing `$deleted`
+  is refused (`invalidProperties`). **OPEN:** whether such emails should be hidden instead (RFC 8621, 4.1.1).
 - **Push:** an EventSource stream (`/jmap/eventsource`) sends a `StateChange` whenever a state moves – of the
   account's own stores or of those shared with it (KPR 0019, 10.4) –, as does JMAP over WebSocket (RFC 8887, `/jmap/ws`),
   which also carries requests. Every change to an account's mail,
@@ -400,7 +434,8 @@ role `imap` (part of `all`) when `[imap]` is configured. Login only over TLS (`L
 certificates there is no IMAP.
 
 - Commands are read with their literals – synchronizing, `LITERAL+` and binary – under limits (a line or a non-message
-  literal 64 KiB, a message up to `mail.max_message_size`). `FETCH` sections are byte ranges of the stored message.
+  literal 64 KiB, a message up to `mail.max_message_size`; before the login a whole command 64 KiB). `FETCH` sections
+  are byte ranges of the stored message.
 - **Extensions:** `IDLE`, `MOVE`, `UIDPLUS`, `CONDSTORE`, `QRESYNC`, `ENABLE`, `NAMESPACE`, `SPECIAL-USE`,
   `LIST-EXTENDED`, `LIST-STATUS`, `ESEARCH`, `SEARCHRES`, `WITHIN`, `BINARY`, `MULTIAPPEND`, `LITERAL+`, `SASL-IR`,
   `UTF8=ACCEPT`, `ID`, `UNSELECT`, `STATUS=SIZE`, `CHILDREN`, `ACL` and `RIGHTS=` (12.2), `SORT`, `SORT=DISPLAY`,
@@ -410,10 +445,19 @@ certificates there is no IMAP.
   wherever it lies. `CREATE` makes missing parents; `DELETE` removes the mailbox's emails (an email in no other mailbox
   is destroyed) and refuses a mailbox with children.
 - **Flags** are JMAP keywords: `\Seen` is `$seen`, `\Flagged` `$flagged`, `\Answered` `$answered`, `\Draft` `$draft`;
-  `\Deleted` is kept as `$deleted` until `EXPUNGE` removes the email from the mailbox (and destroys it if it is in no
-  other). `\Recent` is never set.
+  they belong to the email and are the same in every mailbox it is in. `\Recent` is never set.
+- **`\Deleted`** belongs to the email in one mailbox: `STORE` sets it in the selected mailbox only, and `EXPUNGE` removes
+  from a mailbox only what is marked there (and destroys an email that is in no other). `COPY` and `MOVE` do not carry it
+  along, so that a client that moves by `COPY`, `STORE` and `EXPUNGE` never leaves a copy marked for deletion; copying an
+  email to a mailbox it is in already removes the mark there. The mark changes the email's `MODSEQ` in that mailbox and
+  wakes other sessions; the journal of section 6 does not have it, as JMAP does not show it.
 - **UIDs** are those of section 3; `MODSEQ` is the email's modification sequence in the mailbox, `HIGHESTMODSEQ` the
   account's state; `VANISHED` reads `mailbox_expunged`.
+- **Access is checked again** with every command, and before a session that waits is told anything: an account that was
+  deactivated or lost its mail, or that may no longer read the mailbox selected, gets `BYE`; rights that changed count at
+  once. POP3 and submission check the account the same way.
+- `STORE` with `UNCHANGEDSINCE` compares in the transaction that changes the flags, so that of two sessions one is told
+  `MODIFIED`.
 - `IDLE` waits for the same notifications as JMAP push. A session silent for `imap.timeout_seconds` (30 minutes) is
   logged out.
 - `SEARCH` evaluates its criteria in kernoid on the selected mailbox, text through the index of 13.1; only `HEADER`
@@ -511,7 +555,8 @@ A mailbox is exported and imported as **mbox** (mboxrd: lines starting with `Fro
 
 - The `From ` line carries the sender and the time of receipt; an import sets the received time from it.
 - Keywords travel in headers added at export and read and removed at import: `Status: RO` for `$seen`, `X-Status`
-  with `A` (`$answered`), `F` (`$flagged`), `T` (`$draft`) and `D` (`$deleted`), and `X-Keywords` for the others.
+  with `A` (`$answered`), `F` (`$flagged`), `T` (`$draft`) and `D` (`\Deleted` in this mailbox), and `X-Keywords` for the
+  others.
 - Operators export and import with the CLI (a whole account as one mbox file per mailbox); administrators with the API
   (`accounts.manage`), one mailbox at a time.
 

@@ -44,7 +44,7 @@ fn word(text: &str) -> Option<(&str, Vec<u8>, usize)> {
 }
 
 /// Text with each run of CR, LF and NUL as one space.
-fn on_one_line(text: Cow<'_, str>) -> Cow<'_, str> {
+pub(crate) fn on_one_line(text: Cow<'_, str>) -> Cow<'_, str> {
     const BREAKS: [char; 3] = ['\r', '\n', '\0'];
     if !text.contains(BREAKS) {
         return text;

@@ -11,7 +11,7 @@ use std::{
     collections::HashMap,
     hash::Hash,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    sync::Mutex,
+    sync::{Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -121,6 +121,9 @@ pub struct Dns {
     resolver: Option<TokioResolver>,
     /// A resolver that validates DNSSEC, for DANE (KPR 0002, 10.4); without it, DANE does not apply.
     pub dnssec: Option<TokioResolver>,
+    /// Whether that resolver ever validated an answer. Behind name servers that drop signatures it cannot: then DANE
+    /// does not apply either. Once it could, an answer that fails is a failure.
+    pub validates: AtomicBool,
     /// TXT records, each record's strings joined.
     pub txt: Cache<Box<str>, Answer<String>>,
     pub mx: Cache<Box<str>, Answer<Mx>>,
@@ -167,6 +170,7 @@ impl Dns {
         Self {
             resolver,
             dnssec: None,
+            validates: AtomicBool::new(false),
             txt: Cache::default(),
             mx: Cache::default(),
             ptr: Cache::default(),

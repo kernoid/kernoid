@@ -12,6 +12,9 @@ const PREVIEW: usize = 256;
 /// How much text is indexed for search, in bytes (KPR 0002, 13.1); a `tsvector` holds at most 1 MiB.
 const SEARCH_TEXT: usize = 512 * 1024;
 
+/// What is indexed of a text whose words are too many for a `tsvector`: from this much text one never gets too long.
+const SHORT_TEXT: usize = 64 * 1024;
+
 /// A name and an address, as JMAP's `EmailAddress`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mailbox {
@@ -44,6 +47,52 @@ pub(crate) struct Summary {
     pub encrypted_summary: Option<Vec<u8>>,
 }
 
+impl Summary {
+    /// PostgreSQL's text has no NUL: U+FFFD stands for it, as for any other character that could not be read. The
+    /// message itself keeps what it has.
+    fn without_nul(mut self) -> Self {
+        let lists = [&mut self.from, &mut self.to, &mut self.cc, &mut self.bcc, &mut self.reply_to, &mut self.sender];
+        let mailboxes = lists.into_iter().flatten().flat_map(|mailbox| {
+            let Mailbox { name, email } = mailbox;
+            name.iter_mut().chain([email])
+        });
+        let ids = [&mut self.in_reply_to, &mut self.references, &mut self.resent_message_ids].into_iter().flatten();
+        let texts = [&mut self.base_subject, &mut self.preview, &mut self.search_text];
+        let single = self.message_id.iter_mut().chain(&mut self.subject);
+        for text in mailboxes.chain(ids).chain(texts).chain(single) {
+            replace_nul(text);
+        }
+        self
+    }
+
+    /// What is stored of a message PostgreSQL refuses to store more of: that it is there, and whether it is encrypted.
+    pub(crate) fn least(&self) -> Self {
+        Self { encrypted: self.encrypted, encrypted_summary: self.encrypted_summary.clone(), ..Self::default() }
+    }
+}
+
+fn replace_nul(text: &mut String) {
+    if text.contains('\0') {
+        *text = text.replace('\0', "\u{FFFD}");
+    }
+}
+
+/// `text`, cut at `limit` bytes or the character before.
+fn cut(text: &mut String, limit: usize) {
+    if text.len() > limit {
+        text.truncate(text.floor_char_boundary(limit));
+    }
+}
+
+/// The beginning of a search text, for when PostgreSQL cannot index all of it; `None` if this is no less.
+pub(crate) fn shorter(text: &str) -> Option<String> {
+    (text.len() > SHORT_TEXT).then(|| {
+        let mut text = text.to_owned();
+        cut(&mut text, SHORT_TEXT);
+        text
+    })
+}
+
 fn ids(list: Vec<String>) -> Vec<String> {
     list.into_iter().filter(|id| !id.is_empty()).collect()
 }
@@ -73,7 +122,7 @@ pub(crate) fn summarize(raw: &[u8]) -> Option<Summary> {
         .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
         .map(|text| text.chars().take(PREVIEW).collect())
         .unwrap_or_default();
-    Some(Summary {
+    let summary = Summary {
         sent_at: message.date().and_then(|date| jiff::Timestamp::from_second(date.to_timestamp()).ok()),
         message_id: message.message_id().filter(|id| !id.is_empty()),
         in_reply_to: ids(message.in_reply_to()),
@@ -92,7 +141,8 @@ pub(crate) fn summarize(raw: &[u8]) -> Option<Summary> {
         search_text: search_text(message),
         encrypted: false,
         encrypted_summary: None,
-    })
+    };
+    Some(summary.without_nul())
 }
 
 /// What the search index reads of a message: its text bodies and the names of its attachments, cut at
@@ -112,19 +162,15 @@ pub(crate) fn search_text(message: kernoid_mime::MessageRef<'_>) -> String {
             text.push('\n');
         }
     }
-    if text.len() > SEARCH_TEXT {
-        let mut end = SEARCH_TEXT;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-    }
+    cut(&mut text, SEARCH_TEXT);
     text
 }
 
 /// The search text of a raw message (for emails stored before the index).
 pub(crate) fn search_text_of(raw: &[u8]) -> String {
-    Message::parse(raw).map(|message| search_text(message.root())).unwrap_or_default()
+    let mut text = Message::parse(raw).map(|message| search_text(message.root())).unwrap_or_default();
+    replace_nul(&mut text);
+    text
 }
 
 /// A full-text query (KPR 0002, 13.1): every word of `text`, matched as a word or a word's beginning; `None` if it
@@ -174,6 +220,17 @@ mod tests {
         let summary = summarize(raw).expect("a message");
         assert_eq!(summary.preview, "Hallo Bob, Agenda: der Plan Grüße");
         assert_eq!(summary.search_text, "Hallo Bob,\n\n* Agenda: der Plan <https://firma.example/plan>\n* Grüße\n");
+    }
+
+    #[test]
+    fn a_nul_becomes_a_replacement_character() {
+        let raw =
+            b"From: =?utf-8?q?A=00b?= <a\0@firma.example>\r\nTo: b@firma.example\r\nSubject: =?utf-8?q?a=00b?=\r\n\
+                    Message-ID: <x\0y@firma.example>\r\nReferences: <r\0@firma.example>\r\n\r\nzero\0byte\r\n";
+        let summary = summarize(raw).expect("a message");
+        assert!(!format!("{summary:?}").contains("\\0"), "{summary:?}");
+        assert!(summary.search_text.contains("zero\u{FFFD}byte"));
+        assert!(!search_text_of(raw).contains('\0'));
     }
 
     #[test]

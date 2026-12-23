@@ -121,6 +121,7 @@ impl Groupware {
                         account: Some(account),
                         from: &message.from,
                         recipients: &remote,
+                        failed: &[],
                         raw: raw.into(),
                         lifetime: self.mail().queue_lifetime(),
                     })

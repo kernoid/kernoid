@@ -219,6 +219,8 @@ mod data {
         round.note("removing expired uploads", mail.prune_uploads().await);
         // Retention (KPR 0002, 13.2): Trash and Junk emptied after the tenants' days.
         let expired = round.drain("applying mail retention", None, |limit| mail.apply_retention(limit)).await;
+        // What was delivered longer ago than a delivery is tried again (KPR 0002, 9.4).
+        round.drain("forgetting old deliveries", None, |limit| mail.forget_deliveries(limit)).await;
         // Mail stored before its account switched encryption on (KPR 0006, 5.2).
         let encrypted = round.drain("encrypting stored mail", LONG, |limit| mail.encrypt_stored(limit)).await;
         // Emails stored before the search index (KPR 0002, 13.1).

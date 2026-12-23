@@ -4,11 +4,9 @@
 //! send as (12.2). Local recipients get the message at once; everyone else through the queue, which signs it with
 //! DKIM on the way out.
 
-use std::collections::BTreeSet;
-
 use bytes::Bytes;
 use kernoid_accounts::{Identity, IdentityError};
-use kernoid_mail::{Delivered, Delivery, MailError, Outgoing, Recipient};
+use kernoid_mail::{MailError, Outgoing, Recipient};
 use kernoid_mail::sending::LimitError;
 use crate::proto::{AUTH_LOGIN, AUTH_OAUTHBEARER, AUTH_PLAIN, AUTH_XOAUTH2, MailFrom as ProtoMailFrom, RcptTo, RequestReceiver};
 
@@ -200,6 +198,19 @@ impl Session {
             self.reply("552 5.3.4 Message too big for system");
             return;
         }
+        // The login may be long ago.
+        match self.inner.mail.may_use_mail(account).await {
+            Ok(true) => {}
+            Ok(false) => {
+                self.reply("550 5.7.1 This account may no longer send mail");
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "checking an account that sends");
+                self.reply("451 4.3.0 Temporary failure, try again later");
+                return;
+            }
+        }
         let Some(address) = normalize(&from.address) else {
             self.reply("553 5.7.1 Send as one of your own addresses");
             return;
@@ -209,7 +220,7 @@ impl Session {
             return;
         }
         let domain = address.rsplit_once('@').map(|(_, domain)| domain.to_owned()).unwrap_or_default();
-        self.mail_from = Some(MailFrom { address, domain, spf: None });
+        self.mail_from = Some(MailFrom { address, domain, size: from.size, spf: None });
         self.reply("250 2.1.0 OK");
     }
 
@@ -266,6 +277,9 @@ impl Session {
         ) else {
             return "503 5.5.1 MAIL is required first".into();
         };
+        if let Err(reply) = crate::message::refuse_header(&raw) {
+            return reply;
+        }
         let Some(message) = kernoid_mime::Message::parse_headers(&raw[..]) else {
             return "550 5.6.0 The message could not be parsed".into();
         };
@@ -322,39 +336,42 @@ impl Session {
         let full = Bytes::from(full);
 
         // Local recipients first: when they fail for now, nothing is queued yet, and the retry skips who has it.
-        let mut seen = BTreeSet::new();
-        for rcpt in self.rcpts.iter().filter(|rcpt| !rcpt.remote) {
-            for recipient in &rcpt.accounts {
-                if !seen.insert(*recipient) {
-                    continue;
-                }
-                let delivery = Delivery { from: &from, to: &rcpt.address, junk: false };
-                match self.inner.mail.deliver(*recipient, full.clone(), delivery).await {
-                    Ok(Delivered::Stored(_)) => {
-                        // The sender is logged in and may use its `From` (KPR 0002, 10.1).
-                        if let Some(groupware) = &self.inner.groupware {
-                            groupware.receive_imip(*recipient, &full, true).await;
-                        }
-                    }
-                    Ok(Delivered::Duplicate | Delivered::Discarded) => {}
-                    Err(MailError::OverQuota) => {
-                        return "452 4.2.2 A recipient's mailbox is full, try again later".into();
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "delivering a submitted message");
-                        return "451 4.3.0 Temporary failure, try again later".into();
-                    }
-                }
+        let to: Vec<(&str, &[uuid::Uuid])> = self
+            .rcpts
+            .iter()
+            .filter(|rcpt| !rcpt.remote)
+            .map(|rcpt| (rcpt.address.as_str(), rcpt.accounts.as_slice()))
+            .collect();
+        let arrival = self.inner.mail.deliver_to_all(&from, &to, &full, false).await;
+        // The sender is logged in and may use its `From` (KPR 0002, 10.1).
+        if let Some(groupware) = &self.inner.groupware {
+            for recipient in &arrival.stored {
+                groupware.receive_imip(*recipient, &full, true).await;
             }
+        }
+        if arrival.error.is_some() {
+            return "451 4.3.0 Temporary failure, try again later".into();
         }
         let remote: Vec<String> =
             self.rcpts.iter().filter(|rcpt| rcpt.remote).map(|rcpt| rcpt.address.clone()).collect();
-        if !remote.is_empty() {
+        if let Some(refusal) = &arrival.refusal
+            && !arrival.taken
+            && remote.is_empty()
+        {
+            return match refusal {
+                MailError::OverQuota => "452 4.2.2 The recipient's mailbox is full, try again later".into(),
+                MailError::TooLarge { .. } => "552 5.3.4 Message too big for system".into(),
+                _ => "550 5.2.0 The mailbox could not take the message".into(),
+            };
+        }
+        // Who cannot get it is told to the sender by a bounce, like those whose servers refuse it.
+        if !remote.is_empty() || !arrival.failed.is_empty() {
             let outgoing = Outgoing {
                 tenant: account.tenant,
                 account: Some(account.id),
                 from: &from,
                 recipients: &remote,
+                failed: &arrival.failed,
                 raw: full,
                 lifetime: submission.queue_lifetime,
             };

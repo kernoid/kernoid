@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO email_submissions (id, account_id, email_id, identity_id, envelope_from, recipients, send_at, undo_status)\n         VALUES ($1, $2, $1, 'x', $3, $4, now() - interval '1 second', 'pending')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "73c4c137b5b78f0b1906cb0f9894ebeef68d6d75b0a934e57f26889cc06a568a"
+}

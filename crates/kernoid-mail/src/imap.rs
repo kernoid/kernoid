@@ -23,6 +23,7 @@ pub struct MailboxEntry {
     pub thread: Uuid,
     /// The modification sequence of the email's last change in this mailbox.
     pub modseq: u64,
+    /// The email's keywords, and [`Keyword::DELETED`](crate::Keyword::DELETED) if it is marked in this mailbox.
     pub keywords: Vec<String>,
     pub size: u64,
     pub received_at: Timestamp,
@@ -41,9 +42,10 @@ impl Mail {
     /// The emails of a mailbox of the account, by UID.
     pub async fn mailbox_entries(&self, account: Uuid, mailbox: Uuid) -> Result<Vec<MailboxEntry>> {
         let rows = sqlx::query!(
-            "SELECT em.uid, em.modseq, e.id, e.thread_id, e.keywords, e.size, e.received_at
+            r#"SELECT em.uid, em.modseq, e.id, e.thread_id, e.size, e.received_at,
+                    CASE WHEN em.deleted THEN array_prepend('$deleted', e.keywords) ELSE e.keywords END AS "keywords!"
              FROM email_mailboxes em JOIN emails e ON e.id = em.email_id
-             WHERE em.mailbox_id = $1 AND e.account_id = $2 ORDER BY em.uid",
+             WHERE em.mailbox_id = $1 AND e.account_id = $2 ORDER BY em.uid"#,
             mailbox,
             account,
         )
@@ -78,7 +80,8 @@ impl Mail {
     }
 
     /// Puts emails into `target` as well (IMAP `COPY`), each with a new UID there; an email already in it keeps its
-    /// UID. Returns each email's UID in `target`, in the order given.
+    /// UID. `\Deleted` is not copied, and taken off where the email is in `target` already: who puts it there wants it
+    /// there. Returns each email's UID in `target`, in the order given.
     pub async fn copy_to_mailbox(&self, account: Uuid, emails: &[Uuid], target: Uuid) -> Result<Vec<u32>> {
         self.place(account, emails, target, None).await
     }
@@ -115,7 +118,16 @@ impl Mail {
             .fetch_optional(&mut *tx)
             .await?;
             let uid = match existing {
-                Some(uid) => uid,
+                Some(uid) => {
+                    sqlx::query!(
+                        "UPDATE email_mailboxes SET deleted = false WHERE email_id = $1 AND mailbox_id = $2",
+                        email,
+                        target,
+                    )
+                    .execute(&mut *tx)
+                    .await?;
+                    uid
+                }
                 None => {
                     let known = sqlx::query_scalar!(
                         r#"SELECT EXISTS (SELECT 1 FROM emails WHERE id = $1 AND account_id = $2) AS "known!""#,
@@ -157,13 +169,13 @@ impl Mail {
         Ok(uids)
     }
 
-    /// Removes the emails of `mailbox` that have `$deleted` (and, if given, one of `uids`) from it (IMAP `EXPUNGE`):
+    /// Removes the emails marked `\Deleted` in `mailbox` (and, if given, one of `uids`) from it (IMAP `EXPUNGE`):
     /// an email in no other mailbox is destroyed, unless a hold keeps it.
     pub async fn expunge(&self, account: Uuid, mailbox: Uuid, uids: Option<&BTreeSet<u32>>) -> Result<Removed> {
         self.remove(account, mailbox, uids, true).await
     }
 
-    /// Removes these emails from `mailbox` whatever their keywords (POP3 `DELE`); as with [`Mail::expunge`], an
+    /// Removes these emails from `mailbox` marked or not (POP3 `DELE`); as with [`Mail::expunge`], an
     /// email in no other mailbox is destroyed.
     pub async fn remove_from_mailbox(&self, account: Uuid, mailbox: Uuid, uids: &BTreeSet<u32>) -> Result<Removed> {
         self.remove(account, mailbox, Some(uids), false).await
@@ -182,8 +194,8 @@ impl Mail {
         let rows = sqlx::query!(
             r#"SELECT em.uid, em.email_id,
                       EXISTS (SELECT 1 FROM email_mailboxes o WHERE o.email_id = em.email_id AND o.mailbox_id <> em.mailbox_id) AS "elsewhere!"
-               FROM email_mailboxes em JOIN emails e ON e.id = em.email_id
-               WHERE em.mailbox_id = $1 AND (NOT $2 OR '$deleted' = ANY(e.keywords)) ORDER BY em.uid"#,
+               FROM email_mailboxes em
+               WHERE em.mailbox_id = $1 AND (NOT $2 OR em.deleted) ORDER BY em.uid"#,
             mailbox,
             only_deleted,
         )

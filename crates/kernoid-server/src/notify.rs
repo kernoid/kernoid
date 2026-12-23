@@ -304,6 +304,7 @@ impl kernoid_platform::notify::Mailer for KernoidMailer {
                     account: None,
                     from,
                     recipients: &recipients,
+                    failed: &[],
                     raw: raw.into(),
                     lifetime: jiff::SignedDuration::from_hours(24),
                 };

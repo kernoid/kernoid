@@ -5,9 +5,10 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+use kernoid_store::BlobError;
 use uuid::Uuid;
 
-use crate::{Mail, Result, parse};
+use crate::{Mail, MailError, Result, email::refuses_content, parse};
 
 impl Mail {
     /// The emails of the account whose text has every word of `text` (as a word or a word's beginning).
@@ -36,22 +37,39 @@ impl Mail {
         for email in pending {
             let text = match self.raw_email(email.account_id, email.id).await {
                 Ok(raw) => tokio::task::spawn_blocking(move || parse::search_text_of(&raw)).await.unwrap_or_default(),
+                // The storage does not answer: later.
+                Err(error @ (MailError::Store(_) | MailError::Blob(BlobError::Store(_) | BlobError::Database(_)))) => {
+                    return Err(error);
+                }
                 // Gone meanwhile, or its object unreadable: an empty index, so that it is not tried again and again.
                 Err(error) => {
                     tracing::warn!(%error, email = %email.id, "indexing an email");
                     String::new()
                 }
             };
-            sqlx::query!(
-                "UPDATE emails SET body_search = to_tsvector('simple', $2) WHERE id = $1 AND body_search IS NULL",
-                email.id,
-                text,
-            )
-            .execute(&self.pool)
-            .await?;
+            // A text with more words than an index takes is indexed in part, or not at all: it holds up no other.
+            let mut indexed = self.index(email.id, &text).await;
+            if refuses_content(&indexed) {
+                indexed = self.index(email.id, &parse::shorter(&text).unwrap_or_default()).await;
+            }
+            if refuses_content(&indexed) {
+                indexed = self.index(email.id, "").await;
+            }
+            indexed?;
             done += 1;
         }
         Ok(done)
+    }
+
+    async fn index(&self, email: Uuid, text: &str) -> Result<()> {
+        sqlx::query!(
+            "UPDATE emails SET body_search = to_tsvector('simple', $2) WHERE id = $1 AND body_search IS NULL",
+            email,
+            text,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// Removes the emails that have been in a Trash or Junk longer than their tenant keeps them, up to `limit`

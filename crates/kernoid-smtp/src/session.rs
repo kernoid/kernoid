@@ -68,6 +68,8 @@ pub(crate) struct MailFrom {
     pub address: String,
     /// The domain of the address – for a bounce, the `HELO` name, which SPF and DMARC take in its place.
     pub domain: String,
+    /// How large the message will be, as `SIZE` says (RFC 1870); 0 if it does not.
+    pub size: usize,
     pub spf: Option<SpfOutput>,
 }
 
@@ -285,6 +287,11 @@ impl Session {
                         return Next::Continue;
                     }
                     let reply = std::mem::take(reply);
+                    // `DATA` ends the transaction however it is answered (RFC 5321, 4.1.1.4); a refused chunk does not
+                    // (RFC 3030, 2).
+                    if matches!(receiver, Discard::Data(_)) {
+                        self.reset();
+                    }
                     self.reply(reply);
                     *state = State::Request(RequestReceiver::default());
                 }
@@ -438,7 +445,7 @@ impl Session {
         let hostname = self.inner.settings.hostname.clone();
         let params = SpfParameters::mail_from(self.remote, &helo, &hostname, &address);
         let spf = spf::verify(dns, &params).await;
-        self.mail_from = Some(MailFrom { address, domain, spf: Some(spf) });
+        self.mail_from = Some(MailFrom { address, domain, size: from.size, spf: Some(spf) });
         self.reply("250 2.1.0 OK");
     }
 
@@ -446,13 +453,18 @@ impl Session {
         if self.inner.submission.is_some() {
             return self.submission_rcpt_to(to).await;
         }
-        let Some(sender_is_empty) = self.mail_from.as_ref().map(|from| from.address.is_empty()) else {
+        let Some((sender_is_empty, size)) =
+            self.mail_from.as_ref().map(|from| (from.address.is_empty(), from.size as u64))
+        else {
             return self.reply("503 5.5.1 MAIL is required first");
         };
         if self.rcpts.len() >= self.inner.settings.max_recipients {
             return self.reply("452 4.5.3 Too many recipients");
         }
-        let Some(address) = normalize(&to.address) else {
+        let to = if to.address.eq_ignore_ascii_case("postmaster") {
+            postmaster(self.inner.mail.clone(), &self.inner.settings.hostname.clone()).await
+        } else { to.address };
+        let Some(address) = normalize(&to) else {
             return self.reply("501 5.1.3 Bad recipient address syntax");
         };
         if self.rcpts.iter().any(|rcpt| rcpt.address == address) {
@@ -461,14 +473,9 @@ impl Session {
         use kernoid_mail::Recipient;
         let mail = &self.inner.mail;
         let rcpt = match mail.resolve_recipient(&address).await {
-            Ok(Recipient::Account { account, .. }) => match mail.over_quota(account, 0).await {
-                Ok(false) => Rcpt { address, accounts: vec![account], remote: false, bounce_to: None },
-                Ok(true) => return self.reply("452 4.2.2 Mailbox full, try again later"),
-                Err(error) => {
-                    tracing::warn!(%error, "checking a recipient's quota");
-                    return self.reply("451 4.3.0 Temporary failure, try again later");
-                }
-            },
+            Ok(Recipient::Account { account, .. }) => {
+                Rcpt { address, accounts: vec![account], remote: false, bounce_to: None }
+            }
             Ok(Recipient::Group { members, .. }) => Rcpt { address, accounts: members, remote: false, bounce_to: None },
             Ok(Recipient::Forwarded { to, tenant }) => {
                 if !sender_is_empty {
@@ -484,6 +491,24 @@ impl Session {
                 return self.reply("451 4.3.0 Temporary failure, try again later");
             }
         };
+        // Refused here, a full mailbox – or a group where all are full – holds up nobody else.
+        let mut full = !rcpt.accounts.is_empty();
+        for account in &rcpt.accounts {
+            match mail.over_quota(*account, size).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    full = false;
+                    break;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "checking a recipient's quota");
+                    return self.reply("451 4.3.0 Temporary failure, try again later");
+                }
+            }
+        }
+        if full {
+            return self.reply("452 4.2.2 Mailbox full, try again later");
+        }
         self.rcpts.push(rcpt);
         self.reply("250 2.1.5 OK");
     }
@@ -550,6 +575,31 @@ impl Session {
     }
 }
 
+/// The address `<postmaster>` without a domain means (RFC 5321, 4.5.1): at the domain this server is in – its host name,
+/// or the nearest domain above it that has mail here.
+async fn postmaster(mail: kernoid_mail::Mail, hostname: &str) -> String {
+    let mut domain = hostname.to_lowercase();
+    loop {
+        match mail.serves_domain(&domain).await {
+            Ok(true) => break,
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(%error, "looking for the postmaster's domain");
+                break;
+            }
+        }
+        match domain.split_once('.') {
+            Some((_, above)) if above.contains('.') => domain = above.to_owned(),
+            _ => break,
+        }
+    }
+    format!("postmaster@{domain}")
+}
+
+/// The longest local part taken, in bytes. RFC 5321, 4.5.3.1.1 obliges servers to 64 and asks them for no limit where
+/// they can; bounce addresses of others – and kernoid's own of forwarded mail (KPR 0002, 10.6) – are often longer.
+const MAX_LOCAL_PART: usize = 255;
+
 /// `local@domain` in lower case with the domain in ASCII, or `None` if it is not an address.
 pub(crate) fn normalize(address: &str) -> Option<String> {
     let address = address.trim();
@@ -557,7 +607,7 @@ pub(crate) fn normalize(address: &str) -> Option<String> {
     let domain = domain.trim_end_matches('.');
     if local.is_empty()
         || domain.is_empty()
-        || local.len() > 64
+        || local.len() > MAX_LOCAL_PART
         || address.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>'))
     {
         return None;
@@ -571,7 +621,7 @@ pub(crate) fn normalize(address: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize;
+    use super::{MAX_LOCAL_PART, normalize};
 
     #[test]
     fn addresses_are_normalized() {
@@ -581,6 +631,7 @@ mod tests {
         for invalid in ["", "alice", "@firma.example", "alice@", "a b@firma.example", "alice@firma..example"] {
             assert_eq!(normalize(invalid), None, "{invalid}");
         }
-        assert_eq!(normalize(&format!("{}@firma.example", "x".repeat(65))), None);
+        assert!(normalize(&format!("{}@firma.example", "x".repeat(MAX_LOCAL_PART))).is_some());
+        assert_eq!(normalize(&format!("{}@firma.example", "x".repeat(MAX_LOCAL_PART + 1))), None);
     }
 }

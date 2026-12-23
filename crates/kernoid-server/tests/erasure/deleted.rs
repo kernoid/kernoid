@@ -58,6 +58,7 @@ async fn a_deleted_account_is_erased_and_its_names_are_free(pool: PgPool) {
         account: Some(next),
         from: address.as_str(),
         recipients: &["customer@elsewhere.example".to_owned()],
+        failed: &[],
         raw: mail("next@firma.de", &format!("{KEPT} from the next")),
         lifetime: SignedDuration::from_hours(24),
     };

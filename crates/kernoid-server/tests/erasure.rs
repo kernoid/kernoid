@@ -311,6 +311,7 @@ impl World {
             account: Some(account),
             from: &format!("{marker}@firma.de"),
             recipients: &[format!("friend-of-{marker}@elsewhere.example")],
+            failed: &[],
             raw: mail(&format!("{marker}@firma.de"), marker),
             lifetime: SignedDuration::from_hours(24),
         };
@@ -396,6 +397,7 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
         account: Some(alice),
         from: "info@firma.de",
         recipients: &["customer@elsewhere.example".to_owned()],
+        failed: &[],
         raw: mail("info@firma.de", &format!("{KEPT} from info")),
         lifetime: SignedDuration::from_hours(24),
     };

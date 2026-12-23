@@ -136,6 +136,21 @@ impl Session {
         let mut words = line.split_ascii_whitespace();
         let command = words.next().unwrap_or_default().to_ascii_uppercase();
         let arguments: Vec<&str> = words.collect();
+        // The login may be long ago: an account that may no longer use mail reads and removes nothing more.
+        if let Some(account) = self.maildrop.as_ref().map(|maildrop| maildrop.account) {
+            match self.inner.mail.may_use_mail(account).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.reply("-ERR [AUTH] Access has been withdrawn");
+                    return Flow::Quit;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "checking the account of a POP3 session");
+                    self.reply("-ERR [SYS/TEMP] Temporary failure, try again later");
+                    return Flow::Continue;
+                }
+            }
+        }
         match (command.as_str(), self.maildrop.is_some()) {
             ("CAPA", _) => {
                 self.reply("+OK Capability list follows");

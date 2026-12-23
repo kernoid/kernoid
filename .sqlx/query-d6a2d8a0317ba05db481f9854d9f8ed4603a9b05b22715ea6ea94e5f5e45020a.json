@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO outbound_recipients (message_id, address, domain, status, last_error, remote, code)\n                 VALUES ($1, $2, $3, 'failed', $4, $5, $6) ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d6a2d8a0317ba05db481f9854d9f8ed4603a9b05b22715ea6ea94e5f5e45020a"
+}

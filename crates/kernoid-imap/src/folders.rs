@@ -163,18 +163,47 @@ impl Folders {
 
 /// `LIST` patterns (RFC 9051, 6.3.9): `*` matches anything, `%` anything but the separator.
 pub(crate) fn matches(pattern: &str, name: &str) -> bool {
-    fn go(pattern: &[char], name: &[char]) -> bool {
-        match pattern.split_first() {
-            None => name.is_empty(),
-            Some(('*', rest)) => (0..=name.len()).any(|skip| go(rest, &name[skip..])),
-            Some(('%', rest)) => (0..=name.len())
-                .take_while(|&skip| !name[..skip].contains(&SEPARATOR))
-                .any(|skip| go(rest, &name[skip..])),
-            Some((c, rest)) => name.first() == Some(c) && go(rest, &name[1..]),
+    let name: Vec<char> = name.chars().collect();
+    // Wildcards in a row are one – `*` if any of them is –, so that a pattern that can match has at most about twice
+    // as many characters as the name; a longer one is not looked at further.
+    let mut tokens: Vec<char> = Vec::new();
+    let mut literal = 0;
+    for c in normalize_pattern(pattern).chars() {
+        match (tokens.last_mut(), c) {
+            (Some(last @ ('*' | '%')), '*' | '%') => {
+                if c == '*' {
+                    *last = '*';
+                }
+            }
+            _ => {
+                literal += usize::from(!matches!(c, '*' | '%'));
+                if literal > name.len() {
+                    return false;
+                }
+                tokens.push(c);
+            }
         }
     }
-    let pattern = normalize_pattern(pattern);
-    go(&pattern.chars().collect::<Vec<_>>(), &name.chars().collect::<Vec<_>>())
+    // `reached[n]`: the tokens so far match the first `n` characters. One pass over the name for each token, whatever
+    // the wildcards.
+    let mut reached = vec![false; name.len() + 1];
+    reached[0] = true;
+    for token in tokens {
+        match token {
+            '*' | '%' => {
+                for n in 1..=name.len() {
+                    reached[n] |= reached[n - 1] && (token == '*' || name[n - 1] != SEPARATOR);
+                }
+            }
+            c => {
+                for n in (1..=name.len()).rev() {
+                    reached[n] = reached[n - 1] && name[n - 1] == c;
+                }
+                reached[0] = false;
+            }
+        }
+    }
+    reached[name.len()]
 }
 
 /// A pattern that starts with `INBOX` in any case matches the inbox.
@@ -273,5 +302,20 @@ mod tests {
         assert!(matches("inbox", "INBOX"));
         assert!(matches("W*6", "Work/2026"));
         assert!(!matches("Work", "Work/2026"));
+        assert!(matches("%/%", "Work/2026") && !matches("%/%", "Work/2026/May"));
+        assert!(matches("*%", "Work/2026") && matches("%*", "Work/2026") && matches("%%", "Work"));
+        assert!(matches("*2026*", "Work/2026") && !matches("*2027*", "Work/2026"));
+        assert!(matches("", "") && matches("*", "") && !matches("", "Work"));
+    }
+
+    #[test]
+    fn many_wildcards_take_no_longer_than_few() {
+        let started = std::time::Instant::now();
+        let name = "a".repeat(200);
+        assert!(!matches(&format!("{}b", "*a".repeat(60)), &name));
+        assert!(!matches(&format!("{}b", "%a".repeat(60)), &name));
+        assert!(matches(&"*".repeat(60_000), &name));
+        assert!(!matches(&"*a".repeat(30_000), &name));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 }

@@ -693,3 +693,110 @@ async fn a_hold_keeps_messages(pool: PgPool) {
     client.command("DELE 1").await;
     assert!(client.command("QUIT").await.starts_with("+OK"));
 }
+
+/// `\Deleted` is a mark in one mailbox: moving by COPY, STORE and EXPUNGE, as clients without MOVE do, leaves the copy
+/// alone, whoever expunges next.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_copy_is_not_deleted_with_its_original(pool: PgPool) {
+    let setup = setup(pool).await;
+    setup.deliver("first", "One").await;
+    setup.deliver("second", "Two").await;
+    let mut one = setup.logged_in(Protocol::Imap).await;
+    let mut two = setup.logged_in(Protocol::Imap).await;
+    assert!(one.run("a CREATE Work").await.starts_with("a OK"));
+    assert!(one.run("b SELECT INBOX").await.contains("* 2 EXISTS"));
+    assert!(one.run("c UID COPY 1:2 Work").await.contains("[COPYUID "));
+    assert!(two.run("d ENABLE CONDSTORE").await.contains("ENABLED"));
+    assert!(two.run("e SELECT Work").await.contains("* 2 EXISTS"));
+    let mut three = setup.logged_in(Protocol::Imap).await;
+    assert!(three.run("f SELECT INBOX").await.contains("* 2 EXISTS"));
+
+    let store = one.run("g UID STORE 1 +FLAGS (\\Deleted)").await;
+    assert!(store.contains("FLAGS (\\Deleted)"), "{store}");
+    // Another session on the same mailbox hears of the mark; one on the copy's mailbox has nothing to hear.
+    let noop = three.run("h NOOP").await;
+    assert!(noop.contains("* 1 FETCH (UID 1 FLAGS (\\Deleted))"), "{noop}");
+    assert_eq!(three.run("i UID SEARCH DELETED").await, "* SEARCH 1\r\ni OK UID SEARCH completed\r\n");
+    assert_eq!(two.run("j NOOP").await, "j OK NOOP completed\r\n");
+    assert!(two.run("k FETCH 1 FLAGS").await.contains("FLAGS ()"));
+    assert_eq!(two.run("l UID SEARCH DELETED").await, "* SEARCH\r\nl OK UID SEARCH completed\r\n");
+    assert!(two.run("m STATUS INBOX (DELETED)").await.contains("(DELETED 1)"));
+    assert!(two.run("n STATUS Work (DELETED)").await.contains("(DELETED 0)"));
+
+    // Expunging where the copy is removes nothing, before and after the original went.
+    assert_eq!(two.run("o EXPUNGE").await, "o OK EXPUNGE completed\r\n");
+    assert!(one.run("p EXPUNGE").await.contains("* 1 EXPUNGE"));
+    let expunged = two.run("q UID EXPUNGE 1:*").await;
+    assert!(expunged.contains("q OK") && !expunged.contains(" EXPUNGE\r\n"), "{expunged}");
+    assert!(two.run("r CLOSE").await.starts_with("r OK"));
+    assert!(two.run("s SELECT Work").await.contains("* 2 EXISTS"));
+    let body = two.run("t FETCH 1:2 BODY.PEEK[TEXT]").await;
+    assert!(body.contains("One") && body.contains("Two"), "{body}");
+
+    // A copy of a marked email is not marked, and putting an email where it lies marked takes the mark off.
+    assert!(two.run("u STORE 1:2 +FLAGS.SILENT (\\Deleted \\Flagged)").await.contains("u OK"));
+    assert!(two.run("v COPY 1 Archive").await.contains("[COPYUID "));
+    assert!(two.run("w STATUS Archive (MESSAGES DELETED)").await.contains("(MESSAGES 1 DELETED 0)"));
+    assert!(one.run("x SELECT Archive").await.contains("* 1 EXISTS"));
+    assert!(one.run("y FETCH 1 FLAGS").await.contains("FLAGS (\\Flagged)"));
+    assert!(one.run("z MOVE 1 Work").await.contains("z OK"));
+    assert!(two.run("a1 EXPUNGE").await.contains("* 2 EXPUNGE"));
+    assert!(two.run("a2 STATUS Work (MESSAGES DELETED)").await.contains("(MESSAGES 1 DELETED 0)"));
+
+    // APPEND may mark what it adds, there.
+    let message = "Subject: marked\r\n\r\nx\r\n";
+    one.send(&format!("a3 APPEND Drafts (\\Deleted \\Draft) {{{}+}}\r\n{message}\r\n", message.len())).await;
+    assert!(one.until("a3").await.contains("[APPENDUID "));
+    assert!(one.run("a4 STATUS Drafts (MESSAGES DELETED)").await.contains("(MESSAGES 1 DELETED 1)"));
+}
+
+#[sqlx::test(migrations = "../kernoid-store/migrations")]
+async fn a_session_ends_when_its_account_may_no_longer_use_mail(pool: PgPool) {
+    let setup = setup(pool).await;
+    setup.deliver("one", "text").await;
+    let mut client = setup.logged_in(Protocol::Imap).await;
+    let mut pop3 = setup.logged_in(Protocol::Pop3).await;
+    assert!(client.run("a SELECT INBOX").await.contains("a OK"));
+    setup.identity.set_account_active(setup.alice, false, WHO).await.unwrap();
+    client.send("b FETCH 1 BODY[]\r\n").await;
+    assert_eq!(client.line().await, "* BYE Access has been withdrawn\r\n");
+    pop3.send("RETR 1\r\n").await;
+    assert_eq!(pop3.line().await, "-ERR [AUTH] Access has been withdrawn\r\n");
+}
+
+#[sqlx::test(migrations = "../kernoid-store/migrations")]
+async fn a_session_loses_the_rights_its_account_loses(pool: PgPool) {
+    use kernoid_accounts::role::Principal;
+    let setup = setup(pool).await;
+    let info = Address::parse("info@firma.example").unwrap();
+    let info = setup.identity.add_shared_mailbox(setup.tenant, &info, "Info", WHO).await.unwrap();
+    setup.deliver_to(info, "question", "Do you ship?").await;
+    let alice = Principal::Account(setup.alice);
+    setup.identity.set_mail_access(info, alice, None, "lrsw", false, WHO).await.unwrap();
+    let mut client = setup.logged_in(Protocol::Imap).await;
+    assert!(client.run("a SELECT Shared/info@firma.example/INBOX").await.contains("a OK [READ-WRITE]"));
+    assert!(client.run("b STORE 1 +FLAGS (\\Flagged)").await.contains("b OK"));
+    setup.identity.set_mail_access(info, alice, None, "lr", false, WHO).await.unwrap();
+    assert!(client.run("c STORE 1 -FLAGS (\\Flagged)").await.starts_with("c NO [READ-ONLY]"));
+    assert!(client.run("d FETCH 1 FLAGS").await.contains("\\Flagged"));
+    setup.identity.remove_mail_access(info, alice, None, WHO).await.unwrap();
+    client.send("e FETCH 1 BODY[]\r\n").await;
+    assert_eq!(client.line().await, "* BYE Access has been withdrawn\r\n");
+}
+
+#[sqlx::test(migrations = "../kernoid-store/migrations")]
+async fn a_flag_is_stored_only_if_unchanged_when_it_is_written(pool: PgPool) {
+    let setup = setup(pool).await;
+    let email = setup.deliver("one", "text").await;
+    let inbox = setup.mail.mailbox_with_role(setup.alice, Role::Inbox).await.unwrap();
+    let before = setup.mail.mailbox_entries(setup.alice, inbox).await.unwrap()[0].modseq;
+    let flagged = [kernoid_mail::Keyword::parse("$flagged").unwrap()];
+    let seen = [kernoid_mail::Keyword::parse("$seen").unwrap()];
+    let mail = &setup.mail;
+    assert!(mail.update_flags(setup.alice, inbox, email, &flagged, &[], Some(before)).await.unwrap());
+    // Another session was quicker: nothing changes.
+    assert!(!mail.update_flags(setup.alice, inbox, email, &seen, &flagged, Some(before)).await.unwrap());
+    let entry = &mail.mailbox_entries(setup.alice, inbox).await.unwrap()[0];
+    assert!(entry.modseq > before);
+    assert!(mail.update_flags(setup.alice, inbox, email, &seen, &[], Some(entry.modseq)).await.unwrap());
+}
