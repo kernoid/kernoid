@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
   type Authorization,
   bearer,
+  canInvite,
   JmapClient,
   KernoidError,
   LimitError,
@@ -14,6 +15,8 @@ import {
   SetError,
   TASKS,
   type Task,
+  type JmapSession,
+  MAIL,
 } from "../src/index.js";
 import { FakeKernoid } from "./fake.js";
 
@@ -278,5 +281,14 @@ describe("a task's progress", () => {
     expect(of("completed", "failed")).toBe("failed");
     expect(of("in-process", "completed")).toBe("in-process");
     expect(of("", "completed")).toBe("needs-action");
+  });
+});
+
+describe("calendars", () => {
+  it("invite people only from an account with mail", () => {
+    const own = { name: "a", isPersonal: true, isReadOnly: false, accountCapabilities: {} };
+    const accounts = { none: own, mail: { ...own, accountCapabilities: { [MAIL]: {} } }, shared: { ...own, isPersonal: false } };
+    const session = { accounts } as unknown as JmapSession;
+    expect(["none", "mail", "shared"].map((id) => canInvite(session, id))).toEqual([false, true, true]);
   });
 });

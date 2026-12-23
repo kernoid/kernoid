@@ -759,6 +759,34 @@ async fn events_made_changed_answered_and_removed() {
     assert_eq!(event.title.as_deref(), Some("Later"));
 }
 
+/// Invitations are email: from an own account without mail none are asked for, and nobody new is named in silence.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_mail_nobody_is_invited() {
+    let server = server();
+    let mut client = connect(&server).await;
+    client.session.accounts.get_mut("A").unwrap().account_capabilities.remove(kernoid_client::MAIL);
+    assert!(!calendars::can_invite(&client, "A"));
+    assert!(calendars::can_invite(&client, "S"), "of others the server knows");
+    let list = calendars::calendars(&client).await.unwrap();
+    let calendar = list.iter().find(|c| c.account == "A").unwrap();
+    let event = calendars::event(&client, "A", "ev2.1").await.unwrap().unwrap();
+    let mut form = calendars::EventForm::of(&event, &[]).unwrap();
+    calendars::create(&client, calendar, &form, "alice@firma.example").await.unwrap();
+    assert_eq!(server.api_requests().pop().unwrap().calls()[0].1["sendSchedulingMessages"], false);
+    calendars::answer(&client, "A", "ev2", "p3", "accepted").await.unwrap();
+    assert_eq!(server.api_requests().pop().unwrap().calls()[0].1["sendSchedulingMessages"], false);
+
+    form.participants = vec!["bob@firma.example".into()];
+    let refused = |error: Error| {
+        assert!(matches!(&error, Error::Set { kind, .. } if kind == "noSupportedScheduleMethods"), "{error:?}");
+        assert!(error.to_string().contains("nobody can be invited"), "{error}");
+    };
+    refused(calendars::create(&client, calendar, &form, "alice@firma.example").await.unwrap_err());
+    refused(calendars::update(&client, calendar, "ev2.1", &form, "alice@firma.example").await.unwrap_err());
+    let last = server.api_requests().pop().unwrap().calls();
+    assert_eq!(last[0].0, "CalendarEvent/get", "nothing was changed");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn one_instance_of_a_series_changed_and_left_out() {
     let server = server();

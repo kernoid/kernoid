@@ -3,7 +3,8 @@
 // 2.0 as kernoid writes them, invitations and answers (`sendSchedulingMessages`).
 
 import { putSealed, removeSealed, sealedEntries } from "../e2e/sealed.js";
-import { CALENDARS, type Jmap } from "../jmap.js";
+import { t } from "../i18n.js";
+import { CALENDARS, type Jmap, JmapError, MAIL } from "../jmap.js";
 import type { Seen } from "./seen.js";
 
 export interface Calendar {
@@ -214,14 +215,45 @@ function sealedObject(form: EventForm, own: string): Record<string, unknown> {
   return value;
 }
 
+/** Whether invitations and answers can be sent from an account's calendars: they are email, and the user's own account may
+ * be without mail. Of one that shares a calendar the session does not say it; the server refuses then. */
+function canInvite(jmap: Jmap, accountId: string): boolean {
+  const account = jmap.session.accounts[accountId];
+  return !account?.isPersonal || MAIL in account.accountCapabilities;
+}
+
+const nobodyInvited = () => new Error(t("Nobody can be invited or told from this calendar: its account has no mail"));
+
+const named = (event: { participants?: unknown }) =>
+  Object.values((event.participants ?? {}) as Record<string, Participant>).map((one) => (one.calendarAddress ?? "").toLowerCase());
+
+/** Changes events, telling the participants if the account can. An event that names someone new it cannot invite is refused:
+ * kept in silence, it would look as if they had been invited. */
+async function change(jmap: Jmap, accountId: string, what: Parameters<Jmap["set"]>[3]): Promise<void> {
+  const sendSchedulingMessages = canInvite(jmap, accountId);
+  if (!sendSchedulingMessages) {
+    for (const event of Object.values(what.create ?? {})) if (named(event as CalendarEvent).length > 0) throw nobodyInvited();
+    for (const [id, event] of Object.entries(what.update ?? {})) {
+      const after = named(event as CalendarEvent);
+      if (after.length === 0) continue;
+      const got = await jmap.call<{ list: CalendarEvent[] }>([CALENDARS], "CalendarEvent/get", { accountId, ids: [id], properties: ["participants"] });
+      const before = new Set(named(got.list[0] ?? {}));
+      if (after.some((address) => !before.has(address))) throw nobodyInvited();
+    }
+  }
+  try {
+    await jmap.set([CALENDARS], "CalendarEvent", accountId, what, { sendSchedulingMessages });
+  } catch (error) {
+    throw error instanceof JmapError && error.type === "noSupportedScheduleMethods" ? nobodyInvited() : error;
+  }
+}
+
 export async function create(jmap: Jmap, form: EventForm, own: string): Promise<void> {
   if (encrypted(form.calendar)) {
     await putSealed(jmap, CALENDARS, form.calendar.accountId, form.calendar.id, undefined, sealedObject(form, own));
     return;
   }
-  await jmap.set([CALENDARS], "CalendarEvent", form.calendar.accountId, {
-    create: { e: { ...object(form, own), calendarIds: { [form.calendar.id]: true } } },
-  }, { sendSchedulingMessages: true });
+  await change(jmap, form.calendar.accountId, { create: { e: { ...object(form, own), calendarIds: { [form.calendar.id]: true } } } });
 }
 
 export async function update(jmap: Jmap, id: string, form: EventForm, own: string): Promise<void> {
@@ -229,9 +261,7 @@ export async function update(jmap: Jmap, id: string, form: EventForm, own: strin
     await putSealed(jmap, CALENDARS, form.calendar.accountId, form.calendar.id, id, sealedObject(form, own));
     return;
   }
-  await jmap.set([CALENDARS], "CalendarEvent", form.calendar.accountId, {
-    update: { [id]: { ...object(form, own), calendarIds: { [form.calendar.id]: true } } },
-  }, { sendSchedulingMessages: true });
+  await change(jmap, form.calendar.accountId, { update: { [id]: { ...object(form, own), calendarIds: { [form.calendar.id]: true } } } });
 }
 
 /** What an instance of a series may differ in from its series. */
@@ -252,7 +282,7 @@ export async function removeInstance(jmap: Jmap, series: CalendarEvent, recurren
 
 async function overrideInstance(jmap: Jmap, series: CalendarEvent, recurrenceId: string, patch: Record<string, unknown>): Promise<void> {
   const overrides = { ...(series.recurrenceOverrides ?? {}), [recurrenceId]: patch };
-  await jmap.set([CALENDARS], "CalendarEvent", series.accountId, { update: { [series.id]: { recurrenceOverrides: overrides } } }, { sendSchedulingMessages: true });
+  await change(jmap, series.accountId, { update: { [series.id]: { recurrenceOverrides: overrides } } });
 }
 
 export async function remove(jmap: Jmap, accountId: string, id: string, calendar?: Calendar): Promise<void> {
@@ -260,14 +290,12 @@ export async function remove(jmap: Jmap, accountId: string, id: string, calendar
     await removeSealed(jmap, CALENDARS, accountId, calendar.id, id);
     return;
   }
-  await jmap.set([CALENDARS], "CalendarEvent", accountId, { destroy: [id] }, { sendSchedulingMessages: true });
+  await change(jmap, accountId, { destroy: [id] });
 }
 
 /** Answers an invitation: the participant with one of `own` addresses gets `status`. */
 export async function answer(jmap: Jmap, accountId: string, id: string, participant: string, status: string): Promise<void> {
-  await jmap.set([CALENDARS], "CalendarEvent", accountId, {
-    update: { [id]: { [`participants/${participant}/participationStatus`]: status } },
-  }, { sendSchedulingMessages: true });
+  await change(jmap, accountId, { update: { [id]: { [`participants/${participant}/participationStatus`]: status } } });
 }
 
 /** The participant entry that is the user, by its address. */
