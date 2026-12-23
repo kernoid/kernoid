@@ -7,6 +7,6 @@ look after each other. It applies in all of kernoid's spaces – the repositorie
 and where someone represents the project.
 
 Report behaviour that breaks it to the maintainers through
-[a private report on GitHub](https://github.com/kernoid/kernoid/security/advisories/new) or, once it exists, the
-project's contact address (OPEN). Reports are handled confidentially; the maintainers decide on consequences as the
-Covenant's enforcement guidelines describe.
+[a private report on GitHub](https://github.com/kernoid/kernoid/security/advisories/new) or by mail to
+[support@kernoid.org](mailto:support@kernoid.org). Reports are handled confidentially; the maintainers decide on
+consequences as the Covenant's enforcement guidelines describe.
