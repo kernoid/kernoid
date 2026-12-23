@@ -132,7 +132,7 @@ impl Part {
 
     fn write(&self, bytes: &mut Vec<u8>) {
         let mut header = String::new();
-        let mut content_type = self.media_type.clone();
+        let mut content_type = on_one_line(&self.media_type);
         let mut parameters = self.parameters.clone();
         let boundary = matches!(self.body, Body::Multipart(_)).then(boundary);
         if let Some(boundary) = &boundary {
@@ -183,7 +183,7 @@ impl Part {
             fold_into(&mut header, "Content-Disposition", &value);
         }
         if let Some(id) = &self.content_id {
-            header.push_str(&format!("Content-ID: <{}>\r\n", id.trim_matches(['<', '>'])));
+            header.push_str(&format!("Content-ID: <{}>\r\n", on_one_line(id.trim_matches(['<', '>']))));
         }
         bytes.extend_from_slice(header.as_bytes());
         bytes.extend_from_slice(b"\r\n");
@@ -248,9 +248,14 @@ fn is_token(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|b| b.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?=".contains(&b))
 }
 
+/// Text for a field of a header, which is one line without NUL.
+fn on_one_line(text: &str) -> String {
+    text.replace(['\r', '\n', '\0'], " ")
+}
+
 /// `; name=value`: a token, a quoted string, or RFC 2231 for what is not ASCII – for `name`, an encoded word too.
 fn parameter(name: &str, value: &str, words_too: bool) -> String {
-    let value = value.replace(['\r', '\n'], " ");
+    let value = on_one_line(value);
     if is_token(&value) {
         return format!("; {name}={value}");
     }
@@ -290,7 +295,7 @@ fn fold_into(out: &mut String, name: &str, value: &str) {
 
 /// A display name: as it is if it is atoms, quoted if it is other ASCII, encoded words otherwise.
 fn display_name(name: &str) -> String {
-    let name = name.trim().replace(['\r', '\n'], " ");
+    let name = on_one_line(name.trim());
     if name.bytes().all(|b| b.is_ascii_alphanumeric() || b" !#$%&'*+-/=?^_`{|}~".contains(&b)) && !name.contains("=?") {
         name
     } else if words::is_plain(&name) {
@@ -409,7 +414,7 @@ impl MessageBuilder {
 
     /// A field written as it is (ASCII, no line breaks).
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.headers.push((name.into(), Value::Raw(value.into().replace(['\r', '\n'], " "))));
+        self.headers.push((name.into(), Value::Raw(on_one_line(&value.into()))));
         self
     }
 
@@ -658,6 +663,23 @@ mod tests {
             let raw = MessageBuilder::new().from("a@x.example").text_body(text.clone()).write();
             assert!(raw.split(|b| *b == b'\n').all(|line| line.len() <= 78));
             assert_eq!(Message::parse(&raw).unwrap().root().body_text(0).unwrap().trim_end_matches("\r\n"), text);
+        }
+    }
+
+    #[test]
+    fn what_a_part_is_called_brings_no_field_into_its_header() {
+        let evil = "x\r\nBcc: eve@x.example\0";
+        for part in [
+            Part::binary(format!("text/plain{evil}"), "x"),
+            Part::binary("text/plain", "x").attachment(evil),
+            Part::binary("text/plain", "x").attachment(format!("ü{evil}")),
+            Part::binary("text/plain", "x").parameter("charset", evil),
+            Part::binary("text/plain", "x").inline(evil),
+        ] {
+            let mut bytes = Vec::new();
+            part.write(&mut bytes);
+            let written = String::from_utf8(bytes).unwrap();
+            assert!(!written.contains("\r\nBcc") && !written.contains('\0'), "{written:?}");
         }
     }
 }
