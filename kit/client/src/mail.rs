@@ -242,6 +242,10 @@ pub struct Email {
     /// For an end-to-end encrypted email: locked or decrypted, and how it was signed.
     #[serde(skip)]
     pub sealed: Option<Sealed>,
+    /// The `From` inside an end-to-end encrypted email, if it names somebody else than the one it was delivered from:
+    /// for a warning – `summary.from` is whom to show (`kernoid_crypt::openpgp::mime::sender`).
+    #[serde(skip)]
+    pub claimed_from: Option<Vec<EmailAddress>>,
     /// The decrypted message – its attachments are read from it.
     #[serde(skip)]
     pub inner: Option<Inner>,
@@ -253,7 +257,7 @@ pub struct Sealed {
     /// Not decrypted: the key is locked, or the email is encrypted to another key.
     pub locked: bool,
     pub signed: bool,
-    /// Signed by a key of its sender.
+    /// Signed by a key of the sender shown (`summary.from`).
     pub verified: bool,
 }
 

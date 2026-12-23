@@ -43,6 +43,18 @@ impl Decrypted {
     pub fn verified_by(&self) -> Option<String> {
         self.verified_by.clone()
     }
+
+    /// Whom to show as the sender of this message ([`mime::sender`]): `outer` is the `From` of the message as
+    /// delivered – the addresses whose keys it was decrypted with –, as JSON (`[{"name", "email"}]`). The answer is JSON
+    /// too: `from` (to show), `verified` (signed by that sender) and `claimed` (the `From` inside if it names somebody
+    /// else, to warn; else null).
+    pub fn sender(&self, outer: &str) -> Result<String, JsError> {
+        let outer: Vec<compose::Mailbox> = serde_json::from_str(outer).map_err(|e| JsError::new(&e.to_string()))?;
+        let inner = compose::parse(&self.data).map_err(js)?.from;
+        let opened =
+            message::Decrypted { data: Vec::new(), signed: self.signed, verified_by: self.verified_by.clone() };
+        serde_json::to_string(&mime::sender(&outer, &inner, &opened)).map_err(|e| JsError::new(&e.to_string()))
+    }
 }
 
 impl From<message::Decrypted> for Decrypted {
