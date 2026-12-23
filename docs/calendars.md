@@ -93,6 +93,17 @@ Calendars and task lists are shared in the web app by their owner and whoever ha
 through JMAP (`shareWith`), the administration API and the CLI (`accounts.manage`); CalDAV's
 own ACL method is not offered – programs show the access but do not change it.
 
+### Changing a whole series
+
+In kernoid's web app, the terminal app and the app for phones and computers, what single events or tasks of a series have
+of their own – changed, ticked off, removed or added one by one – goes along when the series is moved to another date or
+time. So does the one weekday or day of the month its rule names: what was every Monday is every Tuesday then. A rule with
+several days, or a position such as "the first Monday", stays as it is; its events keep their days and take the new time
+of day. A task ticked off that moves to a time still to come is to do again.
+
+What belongs to no event of the series any more is lost: all of it if the series repeats otherwise – weekly instead of
+daily –, and what falls on a day the rule leaves out. The apps say how much it is and ask before they save.
+
 ## Encrypted calendars, task lists and address books
 
 A calendar, task list or address book can be made **encrypted** in the web app (New encrypted calendar, New encrypted
@@ -107,8 +118,7 @@ OpenPGP message it cannot read.
   the web app and the terminal app find the instances of a rule that says how often, until when or how many times, and
   those changed, removed or added one by one.
 - **In kernoid's app** (from 0.10.0) encrypted calendars and task lists show once the key is unlocked, and the calendar
-  page says which are locked. A series in an encrypted calendar changes only as a whole. Encrypted address books it does
-  not show yet.
+  page says which are locked; encrypted address books too. One event of a series can be changed or deleted there.
 - **In the [terminal app]({{ '/tui/' | relative_url }})** (from 0.10.0) all three are read, written and made. One event of
   a series can be changed or deleted there, as in the web app.
 - **JMAP** (`https://kernoid.dev/jmap/openpgp`): `kernoid:collectionKey` on calendars, task lists and address books;
