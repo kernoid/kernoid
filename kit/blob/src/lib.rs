@@ -331,7 +331,7 @@ impl Blobs for FolderBlobs {
     fn put(&self, bytes: &[u8]) -> Result<Sha256Hash, BlobError> {
         let hash = Sha256Hash::of(bytes);
         let path = self.path(&hash);
-        if !path.exists() {
+        if !holds(&path, bytes.len() as u64)? {
             fs::create_dir_all(path.parent().expect("a file in a folder"))?;
             let partial = path.with_extension(format!("partial-{}", hex_suffix()));
             // On the disk before it has its name: what is there under a hash is taken to be whole.
@@ -400,7 +400,11 @@ impl Blobs for FolderBlobs {
         // Written beside the store's folders, then renamed into place once the hash is known.
         let partial = self.root.join(format!("incoming-{}", hex_suffix()));
         let mut file = fs::File::create(&partial)?;
-        let written = in_parts(reader, 1 << 20, |part| Ok(io::Write::write_all(&mut file, &part)?));
+        let mut size = 0;
+        let written = in_parts(reader, 1 << 20, |part| {
+            size += part.len() as u64;
+            Ok(io::Write::write_all(&mut file, &part)?)
+        });
         let hash = match written.and_then(|hash| Ok((hash, file.sync_all()?))) {
             Ok((hash, ())) => hash,
             Err(error) => {
@@ -412,7 +416,7 @@ impl Blobs for FolderBlobs {
         #[allow(clippy::drop_non_drop, reason = "closes the file natively; nothing to close in WebAssembly")]
         drop(file);
         let path = self.path(&hash);
-        if path.exists() {
+        if holds(&path, size)? {
             fs::remove_file(&partial)?;
         } else {
             let folder = path.parent().expect("a file in a folder");
@@ -443,6 +447,15 @@ impl Blobs for FolderBlobs {
         let end = range.end.clamp(start, len);
         file.seek(SeekFrom::Start(start))?;
         Ok(Some(Box::new(file.take(end - start))))
+    }
+}
+
+/// Whether a file of `size` bytes is there. One of another size is damaged, and storing the original again mends it.
+fn holds(path: &Path, size: u64) -> Result<bool, BlobError> {
+    match fs::metadata(path) {
+        Ok(meta) => Ok(meta.is_file() && meta.len() == size),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -570,6 +583,19 @@ pub(crate) mod tests {
         assert_eq!(store.get(&hash).unwrap().as_deref(), Some(&b"whole"[..]));
         assert!(store.root.join("notes").exists());
         assert_eq!(store.list().unwrap(), [hash]);
+    }
+
+    #[test]
+    fn storing_again_mends_an_original_that_was_cut_off() {
+        let scratch = Scratch::new("mended");
+        let store = FolderBlobs::open(&scratch.0).unwrap();
+        let hash = store.put(b"score").unwrap();
+        for again in [false, true] {
+            fs::write(store.path(&hash), b"sco").unwrap();
+            assert!(store.get(&hash).is_err());
+            if again { store.put_reader(&mut &b"score"[..]) } else { store.put(b"score") }.unwrap();
+            assert_eq!(store.get(&hash).unwrap().unwrap(), b"score");
+        }
     }
 
     #[test]

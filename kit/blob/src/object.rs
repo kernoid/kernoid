@@ -243,7 +243,9 @@ impl ObjectBlobs {
         let (inner, path) = (self.inner.clone(), self.path(&hash));
         self.spawn(async move {
             match inner.head(&path).await {
-                Ok(_) => return Ok(hash),
+                // One of another size is damaged: storing the original again mends it.
+                Ok(size) if size == bytes.len() as u64 => return Ok(hash),
+                Ok(_) => {}
                 Err(error) if not_found(&error) => {}
                 Err(error) => return Err(store_error(error)),
             }
@@ -457,7 +459,7 @@ impl ObjectBlobs {
 impl Blobs for ObjectBlobs {
     fn put(&self, bytes: &[u8]) -> Result<Sha256Hash, BlobError> {
         let hash = Sha256Hash::of(bytes);
-        if !self.contains(&hash)? {
+        if self.size(&hash)? != Some(bytes.len() as u64) {
             let path = self.path(&hash);
             let payload = Bytes::copy_from_slice(bytes);
             self.run(async { self.inner.put(&path, payload).await }).map_err(store_error)?;
@@ -535,7 +537,9 @@ impl Blobs for ObjectBlobs {
         }
         let incoming = self.incoming();
         let mut upload = self.run(async { self.inner.upload(&incoming).await }).map_err(store_error)?;
+        let mut size = 0;
         let sent = in_parts(&mut first.as_slice().chain(reader), PART, |part| {
+            size += part.len() as u64;
             self.run(upload.part(Bytes::from(part))).map_err(store_error)
         });
         let hash = match sent {
@@ -549,7 +553,8 @@ impl Blobs for ObjectBlobs {
         let kept = self.run(async {
             upload.complete().await?;
             match self.inner.head(&path).await {
-                Ok(_) => Ok(()),
+                Ok(there) if there == size => Ok(()),
+                Ok(_) => self.inner.copy(&incoming, &path).await,
                 Err(error) if not_found(&error) => self.inner.copy(&incoming, &path).await,
                 Err(error) => Err(error),
             }
@@ -786,6 +791,27 @@ mod tests {
         drop(one);
         two.put(b"part").unwrap();
         assert_eq!(two.list().unwrap().len(), 1, "the runtime lives as long as a store uses it");
+    }
+
+    #[test]
+    fn storing_again_mends_an_original_that_was_cut_off() {
+        let inner = Arc::new(MemoryObjects::new());
+        let store = ObjectBlobs::new(inner.clone(), "a").unwrap();
+        let long = vec![7u8; PART + 1];
+        for original in [&b"score"[..], &long] {
+            let hash = store.put_reader(&mut &original[..]).unwrap();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            for way in 0..3 {
+                runtime.block_on(inner.put(&store.path(&hash), Bytes::from_static(b"sco"))).unwrap();
+                match way {
+                    0 => store.put(original),
+                    1 => store.put_reader(&mut &original[..]),
+                    _ => runtime.block_on(store.put_async(Bytes::copy_from_slice(original))),
+                }
+                .unwrap();
+                assert!(store.get(&hash).unwrap().unwrap() == original);
+            }
+        }
     }
 
     #[test]
