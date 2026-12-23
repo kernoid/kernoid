@@ -34,6 +34,7 @@ class _Fake implements Kernoid {
   final log = <String>[];
   final pushes = StreamController<AccountEvent>.broadcast();
   List<NoticeKind> kinds = const [];
+  String? asked;
 
   void _told(String what) {
     if (refuse) throw const KernoidError(unauthorized: false, message: 'no way');
@@ -87,7 +88,11 @@ class _Fake implements Kernoid {
   }
 
   @override
-  Future<List<NoticeKind>> noticeKinds() async => kinds;
+  Future<List<NoticeKind>> noticeKinds({required String language}) async {
+    asked = language;
+    return kinds;
+  }
+
   @override
   Future<void> chooseNotices({required String program, required String kind, NoticeChoice? choice}) async {
     _told('$kind ${choice == null ? 'as set' : '${choice.push} ${choice.mail} ${choice.every}'}');
@@ -98,6 +103,7 @@ class _Fake implements Kernoid {
                 program: k.program,
                 programName: k.programName,
                 name: k.name,
+                title: k.title,
                 own: choice != null,
                 choice: choice ?? k.choice,
                 security: k.security,
@@ -241,15 +247,21 @@ void main() {
   });
 
   testWidgets('each kind is as the organisation sets it, or as chosen; mail about security stays', (tester) async {
-    NoticeKind kind(String name, {bool security = false}) => NoticeKind(
+    NoticeKind kind(String name, {bool security = false, String? title}) => NoticeKind(
       program: 'kernoid',
       programName: 'kernoid',
       name: name,
+      title: title,
       own: false,
       choice: const NoticeChoice(push: true, mail: true, every: 'now'),
       security: security,
     );
-    final account = _Fake(const [])..kinds = [kind('task.alert'), kind('account.password_set', security: true)];
+    final account = _Fake(const [])
+      ..kinds = [
+        // Without a title, as an older server tells it.
+        kind('task.alert'),
+        kind('account.password_set', security: true, title: 'Password changes'),
+      ];
     await _pump(
       tester,
       KScaffold(
@@ -258,6 +270,8 @@ void main() {
       const Size(800, 1000),
     );
     expect(find.text('Reminders of tasks'), findsOneWidget);
+    expect(find.text('Password changes'), findsOneWidget);
+    expect(account.asked, startsWith('en'));
     expect(find.byKey(const ValueKey('mail-kernoid-task.alert')), findsNothing);
     for (final name in ['task.alert', 'account.password_set']) {
       await _tap(tester, 'own-kernoid-$name');

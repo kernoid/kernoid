@@ -152,6 +152,30 @@ abstract class ContactsLocalizations {
   /// **'Change contact'**
   String get editContact;
 
+  /// No description provided for @addressBook.
+  ///
+  /// In en, this message translates to:
+  /// **'Address book'**
+  String get addressBook;
+
+  /// No description provided for @sharedBy.
+  ///
+  /// In en, this message translates to:
+  /// **'shared by {name}'**
+  String sharedBy(String name);
+
+  /// No description provided for @lockedBooks.
+  ///
+  /// In en, this message translates to:
+  /// **'{names}: end-to-end encrypted. Its contacts show once your key is unlocked.'**
+  String lockedBooks(String names);
+
+  /// No description provided for @notGivenBooks.
+  ///
+  /// In en, this message translates to:
+  /// **'{names}: end-to-end encrypted, and you were not given the key yet.'**
+  String notGivenBooks(String names);
+
   /// No description provided for @deleteContactConfirm.
   ///
   /// In en, this message translates to:

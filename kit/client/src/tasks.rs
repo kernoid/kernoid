@@ -217,9 +217,9 @@ pub async fn tasks(client: &Client, list: &TaskList) -> Result<Vec<Task>> {
 }
 
 /// The tasks of a list as someone at `now` wants to see them: like [`tasks`], but of a task that repeats the instances
-/// that count – to do, the last that has come if it is still open, else the next open one of the coming year; and done,
-/// the one ticked off last. So ticking one off brings the next, and of many missed ones only the last is asked for. A
-/// task that repeats and has none of them is over: it is shown itself, as completed.
+/// that count – to do, the last that has come unless it or a later one is done, else the next open one of the coming
+/// year; and done, the one ticked off last. So ticking one off brings the next, and of many missed ones only the last is
+/// asked for. A task that repeats and has none of them is over: it is shown itself, as completed.
 pub async fn current(client: &Client, list: &TaskList, now: &ZonedDateTime) -> Result<Vec<Task>> {
     let mut out = Vec::new();
     let (recurring, others): (Vec<_>, Vec<_>) =
@@ -269,9 +269,11 @@ pub async fn current(client: &Client, list: &TaskList, now: &ZonedDateTime) -> R
     Ok(out)
 }
 
-/// What [`current`] shows of a series: of the instance that has come last, the next open one, and the one ticked off last.
+/// What [`current`] shows of a series: of the instance that has come last, the next open one, and the one ticked off last
+/// – what was skipped before that one is not asked for again. Ids of instances of one series sort by their time.
 pub(crate) fn that_count(series: &Task, came: Option<Task>, next: Option<Task>, done: Option<Task>) -> Vec<Task> {
-    let open = came.filter(|task| !task.is_closed()).or(next);
+    let skipped = |task: &Task| done.as_ref().is_some_and(|done| task.id <= done.id);
+    let open = came.filter(|task| !task.is_closed() && !skipped(task)).or(next);
     let mut instances: Vec<Task> = open.into_iter().chain(done).collect();
     if instances.is_empty() {
         instances.push(Task { progress: Some("completed".into()), ..series.clone() });

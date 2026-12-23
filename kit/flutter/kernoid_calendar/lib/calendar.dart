@@ -665,7 +665,7 @@ class _EventPageState extends State<EventPage> {
     final messenger = KToast.of(context);
     final bool? one;
     if (e.recurrenceId != null) {
-      one = await _which(l.calendarText.deleteWhich);
+      one = await _which(_encrypted ? l.calendarText.deleteWhichEncrypted : l.calendarText.deleteWhich);
     } else {
       final sure = await showKDialog<bool>(
         context,

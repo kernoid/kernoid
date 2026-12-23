@@ -158,9 +158,10 @@ class _TasksPageState extends State<TasksPage> {
   }
 
   /// Does something on the server and loads again; says so if it fails.
-  Future<bool> _run(Future<void> Function() work) async {
-    final messenger = KToast.of(context);
-    final l = AppLocalizations.of(context);
+  Future<bool> _run(Future<void> Function() work) => _try(KToast.of(context), AppLocalizations.of(context), work);
+
+  /// The same for what may be asked for after the page is gone.
+  Future<bool> _try(KMessenger messenger, AppLocalizations l, Future<void> Function() work) async {
     try {
       await work();
     } catch (error) {
@@ -207,7 +208,7 @@ class _TasksPageState extends State<TasksPage> {
         await _nameList(
           l.tasksText.renameTaskList,
           l.rename,
-          list!.name,
+          ownName(l, list!),
           (name) => widget.account.renameTaskList(accountId: list.accountId, listId: list.id, name: name),
         );
       case _ListAction.delete:
@@ -220,7 +221,7 @@ class _TasksPageState extends State<TasksPage> {
     final String question;
     try {
       final count = await widget.account.countTasks(accountId: list.accountId, listId: list.id);
-      question = l.tasksText.deleteTaskListConfirm(count, list.name);
+      question = l.tasksText.deleteTaskListConfirm(count, ownName(l, list));
     } catch (error) {
       messenger.show(l.error(errorText(error)));
       return;
@@ -319,11 +320,25 @@ class _TasksPageState extends State<TasksPage> {
     if (saved && mounted && _quick.text == typed) _quick.clear();
   }
 
-  /// Ticks a task off with what is open below it, or opens it again; shown at once, taken back if it fails.
+  /// Ticks a task off with what is open below it – which a note offers to take back –, or opens it again; shown at once,
+  /// taken back if it fails.
   Future<void> _tick(Task task, bool done) async {
     final ids = [task.id, if (done) ...openBelow(task, _tasks!).map((child) => child.id)];
     setState(() => _ticked.addAll({for (final id in ids) id: done}));
-    await _run(() => widget.account.completeTasks(accountId: task.accountId, ids: ids, done: done));
+    final (account, messenger, l) = (widget.account, KToast.of(context), AppLocalizations.of(context));
+    await _run(() async {
+      await account.completeTasks(accountId: task.accountId, ids: ids, done: done);
+      if (!done) return;
+      messenger.show(
+        l.tasksText.doneNote(ids.length - 1, titleOf(l, task)),
+        duration: const Duration(seconds: 8),
+        action: KToastAction(
+          label: l.tasksText.undo,
+          onPressed: () =>
+              _try(messenger, l, () => account.completeTasks(accountId: task.accountId, ids: ids, done: false)),
+        ),
+      );
+    });
     if (mounted) setState(() => ids.forEach(_ticked.remove));
   }
 
@@ -470,7 +485,7 @@ class _TasksPageState extends State<TasksPage> {
             children: [
               Flexible(
                 child: Text(
-                  list?.name ?? l.tasksText.tasks,
+                  list == null ? l.tasksText.tasks : ownName(l, list),
                   overflow: TextOverflow.ellipsis,
                   style: KText.title(context.k),
                 ),
@@ -481,7 +496,11 @@ class _TasksPageState extends State<TasksPage> {
         );
         return KScaffold(
           topBar: KTopBar(
-            title: wide ? list?.name ?? l.tasksText.tasks : null,
+            title: !wide
+                ? null
+                : list == null
+                ? l.tasksText.tasks
+                : ownName(l, list),
             titleWidget: wide ? null : chooser,
             actions: [
               if (lists != null)

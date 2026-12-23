@@ -12,7 +12,7 @@ Calendar _calendar(String id, {bool encrypted = false, Shut? shut}) =>
     Calendar(id: id, accountId: 'A', name: 'Calendar $id', writable: shut == null, encrypted: encrypted, shut: shut);
 
 /// An event today, all day, in a calendar.
-Event _event(String title, {String calendar = 'home'}) {
+Event _event(String title, {String calendar = 'home', String? recurrenceId}) {
   String day(int ahead) {
     final day = DateTime.now().add(Duration(days: ahead));
     return DateTime(day.year, day.month, day.day).toIso8601String();
@@ -28,7 +28,8 @@ Event _event(String title, {String calendar = 'home'}) {
     end: day(1),
     allDay: true,
     cancelled: false,
-    recurring: false,
+    recurring: recurrenceId != null,
+    recurrenceId: recurrenceId,
     participants: const [],
     editable: true,
   );
@@ -41,6 +42,7 @@ class _Fake implements Kernoid {
   bool refuse = false;
   final pushes = StreamController<AccountEvent>.broadcast();
   EventDraft? saved;
+  final instances = <String>[];
 
   @override
   Stream<AccountEvent> watch() => pushes.stream;
@@ -79,6 +81,19 @@ class _Fake implements Kernoid {
     description: '',
     participants: const [],
   );
+  @override
+  Future<void> saveInstance({
+    required String accountId,
+    required String eventId,
+    required String recurrenceId,
+    required EventDraft draft,
+  }) async => instances.add('saved $eventId $recurrenceId');
+  @override
+  Future<void> deleteInstance({
+    required String accountId,
+    required String eventId,
+    required String recurrenceId,
+  }) async => instances.add('deleted $eventId $recurrenceId');
   @override
   Future<void> saveEvent({String? eventId, required EventDraft draft}) async => saved = draft;
 
@@ -154,6 +169,32 @@ void main() {
     await tester.tap(_k('save-event'));
     await tester.pumpAndSettle();
     expect(account.saved!.calendarId, 'sealed');
+    await tester.pump(const Duration(seconds: 31));
+  });
+
+  testWidgets('one event of a series in an encrypted calendar changes and goes alone', (tester) async {
+    final account = _Fake()
+      ..list = [_calendar('sealed', encrypted: true)]
+      ..found = [_event('Weekly', calendar: 'sealed', recurrenceId: '2027-01-08T00:00:00')];
+    await _show(tester, account);
+    await tester.tap(find.text('Weekly'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('edit-event'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('this-event'));
+    await tester.pumpAndSettle();
+    expect(find.text('Only this event of the series changes.'), findsOneWidget);
+    await tester.tap(_k('save-event'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Weekly'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('delete-event'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete only this event or the whole series?'), findsOneWidget);
+    await tester.tap(_k('this-event'));
+    await tester.pumpAndSettle();
+    expect(account.instances, ['saved Weekly 2027-01-08T00:00:00', 'deleted Weekly 2027-01-08T00:00:00']);
     await tester.pump(const Duration(seconds: 31));
   });
 

@@ -40,6 +40,24 @@ class ContactsLocalizationsDe extends ContactsLocalizations {
   String get editContact => 'Kontakt ändern';
 
   @override
+  String get addressBook => 'Adressbuch';
+
+  @override
+  String sharedBy(String name) {
+    return 'geteilt von $name';
+  }
+
+  @override
+  String lockedBooks(String names) {
+    return '$names: Ende-zu-Ende-verschlüsselt. Die Kontakte erscheinen, sobald dein Schlüssel entsperrt ist.';
+  }
+
+  @override
+  String notGivenBooks(String names) {
+    return '$names: Ende-zu-Ende-verschlüsselt, und du hast den Schlüssel noch nicht bekommen.';
+  }
+
+  @override
   String get deleteContactConfirm => 'Diesen Kontakt löschen?';
 
   @override

@@ -888,6 +888,12 @@ async fn a_task_list_with_what_a_person_writes() {
     assert_eq!(done.unwrap().id, today.id);
     tasks::complete(&client, &home.account, &today.id, false).await.unwrap();
     assert_eq!(current().await.id, today.id);
+    // A later one done ahead: today's was skipped – until that is taken back.
+    let ahead = format!("{water}_20270109T180000");
+    tasks::complete(&client, &home.account, &ahead, true).await.unwrap();
+    assert_eq!(current().await.due.as_deref(), Some("2027-01-08T18:00:00"));
+    tasks::complete(&client, &home.account, &ahead, false).await.unwrap();
+    assert_eq!(current().await.id, today.id);
 
     // One instance alone is due later and says more; the others stay.
     let mut one = tasks::TaskForm::of(&today, zone());

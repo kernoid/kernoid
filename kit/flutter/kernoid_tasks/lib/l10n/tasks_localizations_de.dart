@@ -87,6 +87,21 @@ class TasksLocalizationsDe extends TasksLocalizations {
   }
 
   @override
+  String doneNote(int count, String name) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '„$name“ und $count Unteraufgaben sind erledigt.',
+      one: '„$name“ und die Unteraufgabe sind erledigt.',
+      zero: '„$name“ ist erledigt.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get undo => 'Rückgängig';
+
+  @override
   String taskMenu(String name) {
     return 'Was mit $name geschehen soll';
   }

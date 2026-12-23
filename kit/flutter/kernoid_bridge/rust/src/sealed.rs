@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! Encrypted task lists and calendars behind the same calls as the others (KPR 0006, 7): what is known of which
-//! collections are encrypted, and where the entries read from them are – the app names a task or an event by its id.
+//! Encrypted task lists, calendars and address books behind the same calls as the others (KPR 0006, 7): what is known
+//! of which collections are encrypted, and where the entries read from them are – the app names a task, an event or a
+//! contact by its id.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -8,6 +9,7 @@ use std::sync::Arc;
 use kernoid_client::{
     self as client, Client,
     calendars::{self, Calendar},
+    contacts::AddressBook,
     e2e::E2e,
     tasks::{self, sealed},
 };
@@ -104,6 +106,12 @@ impl Here {
     pub(crate) fn sealed_calendar_of(&self, account_id: &str, id: &str) -> Option<Calendar> {
         let calendar = self.sealed.lock().unwrap().place(account_id, id)?;
         Some(Calendar { id: calendar, account: account_id.to_owned(), ..Calendar::default() })
+    }
+
+    /// The encrypted address book a contact was read from.
+    pub(crate) fn sealed_book_of(&self, account_id: &str, id: &str) -> Option<AddressBook> {
+        let book = self.sealed.lock().unwrap().place(account_id, id)?;
+        Some(AddressBook { id: book, account: account_id.to_owned(), ..AddressBook::default() })
     }
 
     /// An event as a whole.

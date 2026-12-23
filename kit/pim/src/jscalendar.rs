@@ -1158,6 +1158,43 @@ pub fn override_at(object: &Object, key: &str) -> Option<Object> {
     Some(patch)
 }
 
+/// The series `id` as its instance at `key`, as JMAP shows it (KPR 0004, 13.4): the override applied, the recurrence
+/// gone. An override that does not fit its series – somebody changed both at the same time – counts for nothing.
+/// Whether the series has that instance, or leaves it out, is the caller's to know.
+pub fn instance_at(series: &Object, id: &str, key: &str) -> Object {
+    let mut object = series.clone();
+    object.retain(|name, _| !name.starts_with("recurrence") && name != "excludedRecurrenceRules");
+    let task = object.get("@type").and_then(Value::as_str) == Some("Task");
+    if task {
+        task::move_to(&mut object, key);
+    } else {
+        object.insert("start".into(), json!(key));
+    }
+    if let Some(patch) = override_at(series, key) {
+        let mut patched = object.clone();
+        if jmap::patch(&mut patched, &patch).is_ok() {
+            object = patched;
+        }
+    }
+    object.insert("id".into(), json!(instance_id(id, key)));
+    object.insert("recurrenceId".into(), json!(key));
+    object.insert(if task { "baseTaskId" } else { "baseEventId" }.into(), json!(id));
+    object
+}
+
+/// The id of the instance at `key`: its series' and that time without marks.
+pub fn instance_id(id: &str, key: &str) -> String {
+    let time: String = key.chars().filter(char::is_ascii_alphanumeric).collect();
+    format!("{id}_{time}")
+}
+
+/// The id of an instance taken apart: its series' and its key in `recurrenceOverrides`. None for any other id.
+pub fn instance_parts(id: &str) -> Option<(&str, String)> {
+    let (series, at) = id.split_once('_')?;
+    let at = DateTime::strptime("%Y%m%dT%H%M%S", at).ok()?;
+    Some((series, format_local(at)))
+}
+
 /// Times of the same kind in one property each (`EXDATE`, `RDATE`).
 fn add_times(component: &mut Component, name: &str, times: &[Time]) {
     for time in times {

@@ -291,7 +291,10 @@ class _EventFormPageState extends State<EventFormPage> {
             ),
             if (one) ...[
               const SizedBox(height: 8),
-              Text(l.calendarText.instanceEditsOne, style: KText.small(context.k)),
+              Text(
+                _encrypted ? l.calendarText.instanceEditsOneEncrypted : l.calendarText.instanceEditsOne,
+                style: KText.small(context.k),
+              ),
             ] else if (widget.eventId != null && widget.draft.repeat != null) ...[
               const SizedBox(height: 8),
               Text(l.calendarText.recurringEditsAll, style: KText.small(context.k)),

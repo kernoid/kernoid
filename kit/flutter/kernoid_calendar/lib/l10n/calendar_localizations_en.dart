@@ -169,5 +169,11 @@ class CalendarLocalizationsEn extends CalendarLocalizations {
   String get deleteEncryptedConfirm => 'Delete this event?';
 
   @override
+  String get deleteWhichEncrypted => 'Delete only this event or the whole series?';
+
+  @override
+  String get instanceEditsOneEncrypted => 'Only this event of the series changes.';
+
+  @override
   String get deleteRecurringEncryptedConfirm => 'Delete this event with all its repetitions?';
 }
