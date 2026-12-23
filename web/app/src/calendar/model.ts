@@ -7,7 +7,8 @@ import { problemOf } from "../errors.js";
 import { t } from "../i18n.js";
 import { CALENDARS, type Jmap, JmapError, MAIL } from "../jmap.js";
 import type { Seen } from "./seen.js";
-import { between, changedOverride, daysOf, followed, movedAlong, timed } from "./series.js";
+import { following } from "./following.js";
+import { between, changedOverride, daysOf, followed, timed } from "./series.js";
 import { localIn } from "../tasks/model.js";
 
 /** What one may do in a calendar (draft-ietf-jmap-calendars, 4): kernoid takes the sets of `LEVELS` and no others. */
@@ -272,19 +273,15 @@ export function changes(shown: CalendarEvent, form: EventForm, own: string): Rec
   return value;
 }
 
-/** What becomes of a series' single instances with these changes: they go along to another time; a series that repeats
- * otherwise has other instances. */
-function following(event: Pick<CalendarEvent, "start" | "recurrenceOverrides">, patch: Record<string, unknown>): Record<string, unknown> {
-  const overrides = event.recurrenceOverrides;
-  if (!overrides) return {};
-  if ("recurrenceRule" in patch) return { recurrenceOverrides: null };
-  return typeof patch.start === "string" ? { recurrenceOverrides: movedAlong(overrides, event.start, patch.start) } : {};
+/** The event with these changes – and what becomes of its single instances by them. */
+export function withChanges<T extends Pick<CalendarEvent, "start" | "recurrenceOverrides">>(event: T, patch: Record<string, unknown>, now?: Date): T {
+  const whole = { ...event, ...patch, ...following(event, { ...event, ...patch }, now).patch };
+  return Object.fromEntries(Object.entries(whole).filter(([, value]) => value !== null)) as T;
 }
 
-/** The event with these changes. */
-export function withChanges<T extends Pick<CalendarEvent, "start" | "recurrenceOverrides">>(event: T, patch: Record<string, unknown>): T {
-  return Object.fromEntries(Object.entries({ ...event, ...patch, ...following(event, patch) }).filter(([, value]) => value !== null)) as T;
-}
+/** How many single changes of a series – instances changed, removed or added one by one – are lost when it is saved like
+ * this. */
+export const loses = (event: CalendarEvent, form: EventForm, own: string): number => following(event, { ...event, ...changes(event, form, own) }).changes;
 
 /** Whether invitations and answers can be sent from an account's calendars: they are email, and the user's own account may
  * be without mail. Of one that shares a calendar the session does not say it; the server refuses then. */
@@ -337,7 +334,7 @@ export async function update(jmap: Jmap, shown: CalendarEvent, form: EventForm, 
   }
   const { participants, organizerCalendarAddress } = object(form, own);
   const patch = changes(shown, form, own);
-  const whole = { ...patch, ...following(shown, patch), ...form.seen, participants, organizerCalendarAddress, calendarIds: { [form.calendar.id]: true } };
+  const whole = { ...patch, ...following(shown, { ...shown, ...patch }).patch, ...form.seen, participants, organizerCalendarAddress, calendarIds: { [form.calendar.id]: true } };
   await change(jmap, form.calendar.accountId, { update: { [id]: whole } });
 }
 

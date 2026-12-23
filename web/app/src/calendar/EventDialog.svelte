@@ -26,6 +26,7 @@
     create,
     event as load,
     localInput,
+    loses,
     me,
     meetingsOffered,
     newMeeting,
@@ -179,8 +180,21 @@
     };
   }
 
-  const save = () =>
-    run(async () => {
+  /** Asks before what single events of the series have of their own is lost. */
+  async function mayLose(): Promise<boolean> {
+    const event = base.value;
+    const count = instance && !single && event && chosen ? loses(event, form(), own) : 0;
+    if (count === 0) return true;
+    const text =
+      count === 1
+        ? t("Save the series like this? One event of it was changed, removed or added on its own, and that is lost.")
+        : t("Save the series like this? {count} events of it were changed, removed or added on their own, and that is lost.", { count });
+    return sure(text, t("Save"));
+  }
+
+  const save = async () => {
+    if (!(await mayLose())) return;
+    await run(async () => {
       const event = base.value;
       if (instance && single && event && instance.recurrenceId)
         await updateInstance(jmap, event, instance, form(), own);
@@ -193,6 +207,7 @@
         await update(jmap, event, form(), own);
       } else await create(jmap, form(), own);
     });
+  };
   const destroy = () =>
     run(async () => {
       const event = base.value;
