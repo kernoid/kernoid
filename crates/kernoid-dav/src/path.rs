@@ -21,6 +21,8 @@ pub enum Target {
     AddressbookHome(Uuid),
     Addressbook(Uuid, String),
     Contact(Uuid, String, String),
+    /// A content that an object of an account names (KPR 0004, 20); what stands behind its id is for people.
+    Attachment(Uuid, Uuid),
 }
 
 /// Reads a request path; `None` if it is not below [`BASE`] or not a path kernoid knows.
@@ -46,8 +48,24 @@ pub fn parse(path: &str) -> Option<Target> {
         [kind, account, collection, object] if kind == "addressbooks" => {
             Target::Contact(id(account)?, collection.clone(), object.clone())
         }
+        [kind, account, attachment, ..] if kind == "attachments" && segments.len() <= 4 => {
+            Target::Attachment(id(account)?, id(attachment)?)
+        }
         _ => return None,
     })
+}
+
+/// The address of an attachment, below the origin; a program shows its last segment.
+pub fn attachment(account: Uuid, id: Uuid, name: &str) -> String {
+    format!("{BASE}/attachments/{account}/{id}/{}", encode(&name.replace('/', "_")))
+}
+
+/// The account and the id of an attachment by the address given out for it at `origin`.
+pub fn attachment_at(origin: &str, uri: &str) -> Option<(Uuid, Uuid)> {
+    match parse(uri.trim().strip_prefix(origin)?)? {
+        Target::Attachment(account, id) => Some((account, id)),
+        _ => None,
+    }
 }
 
 /// The path of a `Destination` header (COPY, MOVE): an absolute URL or a path.
@@ -99,6 +117,12 @@ mod tests {
         assert_eq!(object, format!("/dav/calendars/{account}/work/a%20b%25.ics"));
         assert_eq!(parse(&object), Some(Target::CalendarObject(account, "work".into(), "a b%.ics".into())));
         assert_eq!(parse("/dav/calendars/not-a-uuid/"), None);
+        let (id, origin) = (Uuid::from_u128(8), "https://login.example");
+        let uri = format!("{origin}{}", attachment(account, id, "a/b ü.pdf"));
+        assert_eq!(uri, format!("{origin}/dav/attachments/{account}/{id}/a_b%20%C3%BC.pdf"));
+        assert_eq!(attachment_at(origin, &uri), Some((account, id)));
+        assert_eq!(attachment_at("https://other.example", &uri), None);
+        assert_eq!(attachment_at(origin, &format!("{origin}/dav/calendars/{account}/{id}/x")), None);
         assert_eq!(parse(&format!("/dav/calendars/{account}/a%2Fb/")), None);
         assert_eq!(
             destination(&format!("https://login.example/dav/addressbooks/{account}/home/x.vcf")),

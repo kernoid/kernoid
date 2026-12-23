@@ -76,9 +76,10 @@ key is unlocked; kernoid cannot remind of them, and they do not move to another 
 - Colours and order set by Apple's programs are kept; any other property a program sets is kept as it is.
 - **Attachments** of events and tasks and pictures of contacts, kept by kernoid (JMAP: a `blobId` in `links` and `media`): up
   to 20 per object, each as large as an upload may be, pictures up to 5 MiB (PNG, JPEG, GIF, WebP, AVIF, HEIC). They are as
-  open, or closed, as what they belong to, and go with it.
+  open, or closed, as what they belong to, and go with it. Over CalDAV a program gets a link to them, which it opens with the
+  same login; over CardDAV pictures are in the contact. What a program attaches itself is kept, too.
 - **Time zones:** a calendar can name one; times without a zone are read in it.
-- **Limits:** 1 MiB per event or contact; at most 3 000 instances of a recurring event per query.
+- **Limits:** 1 MiB per event or contact, and up to 8 MiB with what a program sends in it; at most 3 000 instances of a recurring event per query.
 - **Quota:** events, tasks, contacts and what is attached to them count towards the account's quota, with its mail.
 - **Content** – the events, tasks and contacts themselves – is encrypted with the tenant's key in the database.
 

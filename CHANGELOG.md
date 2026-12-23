@@ -27,6 +27,8 @@ reactivates the account.
   Invitations to accounts of the installation bring them along; to people elsewhere they go in the message, up to 5 MiB in
   all – more is refused. Encrypted collections take none yet. Exports have them in the file – over HTTP up to 64 MiB, or
   `attachments=false` –, a person's archive as files; imports and invitations with contents that made them too large are taken.
+  CalDAV gives attachments out by an address that works with the same login, CardDAV pictures in the contact, and neither
+  loses one when a program writes the object back; a `PUT` may be up to 8 MiB with a file in it, of which the text is 1 MiB.
 - **`calendars` is an account's service of its own** (KPR 0003, 4; migration 0152) beside `mail` and `files`: calendars, tasks
   and contacts, for people without a mailbox too – who registered with an address from elsewhere or came through a provider.
   A tenant gives it to everybody with the rule `calendars: all`. Who has or gets mail keeps calendars as before: by default

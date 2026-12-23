@@ -246,7 +246,7 @@ impl GroupwareHolder {
     ) -> Result<String, HolderError> {
         let named = |property: &mut Property, attachment: &Attachment| {
             let (_, path) = files.entry(attachment.id).or_insert_with(|| {
-                let title = property.param("FILENAME").unwrap_or("attachment");
+                let title = crate::attachments::title(property);
                 let (name, extension) = match title.rfind('.') {
                     Some(dot) if dot > 0 && title.len() - dot <= 12 => title.split_at(dot),
                     _ => (title, ""),

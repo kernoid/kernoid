@@ -174,6 +174,17 @@ HTTP Basic over HTTPS.
   older than the journal answers `valid-sync-token` and the client starts over.
 - **Rights** show as WebDAV ACL (RFC 3744) properties (`current-user-privilege-set`, `acl`), read-only: sharing is
   changed through JMAP, the web app or the administration API.
+- **Attachments** (section 20) go out by an address, `/dav/attachments/<account>/<id>/<file name>` at the instance's host,
+  as the value of `ATTACH` or `LINK`: `GET` and `HEAD`, with ranges, for whoever may read an object that names the content,
+  with the login of CalDAV. Pictures of contacts go out in the card, where every program looks for them – as a `data:` URI
+  (vCard 4) or `ENCODING=b` (vCard 3) –, up to 32 MiB in one answer; further ones by their address.
+- **Coming back** in a `PUT`, the address stands for the content, and so does the same content in the text; the parameters
+  a program left out are put back. The address of a content the caller may read elsewhere gives the object a content of
+  its own; any other is a link to somewhere. A content in the text stays there, unless the text is larger than 1 MiB
+  with it: then it is stored as an attachment. What is not stored as it was sent is answered without an `ETag` (RFC 4791,
+  5.3.4). An object may be up to 8 MiB large as sent (`max-resource-size`), its text 1 MiB.
+- Managed attachments (RFC 8607) are not offered: `POST` with an `action` is refused. A program attaches a file as a binary
+  value.
 - No locks (`LOCK`, class 2).
 - Request bodies are parsed with DTDs refused and size and depth bounded.
 

@@ -6,13 +6,17 @@ use std::{collections::HashMap, sync::Arc, sync::Mutex};
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup, role::Principal};
 use kernoid_dav::{Dav, DavRequest, DavResponse};
-use kernoid_groupware::Groupware;
+use kernoid_groupware::{
+    Expect, Groupware, Viewer,
+    attachments::{named, reference},
+};
 use kernoid_mail::{Limits, Mail};
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+const ORIGIN: &str = "https://login.firma.example";
 const WHO: &str = "operator";
 
 #[derive(Default)]
@@ -74,6 +78,7 @@ impl Setup {
                 headers: map,
                 body: body.as_bytes().to_vec(),
                 account,
+                origin: ORIGIN.into(),
             })
             .await
     }
@@ -793,4 +798,131 @@ async fn a_hold_keeps_entries(pool: PgPool) {
     assert_eq!(setup.request(alice, "DELETE", &format!("{home}play/"), &[], "").await.status(), StatusCode::NO_CONTENT);
     lift(&pool).await;
     assert_eq!(setup.request(alice, "DELETE", &carol, &[], "").await.status(), StatusCode::NO_CONTENT);
+}
+
+const DATA: &[u8] = b"the minutes of the meeting";
+
+impl Setup {
+    /// A content that `account` stored for itself, not named yet.
+    async fn store(&self, account: Uuid, kind: &str) -> Uuid {
+        let content = futures_util::stream::iter([Ok::<_, std::convert::Infallible>(bytes::Bytes::from_static(DATA))]);
+        self.dav.groupware().store_attachment(account, account, kind, content, 1000).await.unwrap().id
+    }
+
+    /// The text of the one event of a calendar, as it is stored.
+    async fn stored(&self, account: Uuid, calendar: Uuid) -> String {
+        let (groupware, viewer) = (self.dav.groupware(), Viewer::owner(account));
+        let id = groupware.events(viewer, calendar).await.unwrap()[0].id;
+        unfold(&groupware.object_text(viewer, id).await.unwrap().unwrap())
+    }
+}
+
+fn unfold(text: &str) -> String {
+    text.replace("\r\n ", "")
+}
+
+/// Attachments of events have an address over CalDAV, and come back by it (KPR 0004, 8.1 and 20).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn attachments_go_out_by_address_and_come_back(pool: PgPool) {
+    let setup = setup(pool).await;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let groupware = setup.dav.groupware();
+    let calendar = groupware.default_calendar(alice).await.unwrap();
+    let id = setup.store(alice, "text/plain").await;
+    let line = format!("ATTACH;FMTTYPE=text/plain;SIZE=26;FILENAME=The minutes.txt:{}\r\n", reference(id));
+    let path = format!("/dav/calendars/{alice}/{}/one.ics", calendar.resource_name);
+    let text_ = event("one", "20261110T100000Z", &line, "Meeting");
+    groupware.put_event(Viewer::owner(alice), calendar.id, "one.ics", &text_, Expect::Any).await.unwrap();
+
+    let address = format!("{ORIGIN}/dav/attachments/{alice}/{id}/The%20minutes.txt");
+    let response = setup.request(alice, "GET", &path, &[], "").await;
+    let got = text(&response);
+    assert!(unfold(&got).contains(&format!("FILENAME=The minutes.txt:{address}")), "{got}");
+    let report = format!(
+        r#"<C:calendar-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><C:calendar-data/></D:prop><D:href>{path}</D:href></C:calendar-multiget>"#
+    );
+    let home = format!("/dav/calendars/{alice}/{}/", calendar.resource_name);
+    let body = text(&setup.request(alice, "REPORT", &home, &[("depth", "1")], &report).await);
+    let query = r#"<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><C:calendar-data/></D:prop><C:filter><C:comp-filter name="VCALENDAR"/></C:filter></C:calendar-query>"#;
+    let queried = text(&setup.request(alice, "REPORT", &home, &[("depth", "1")], query).await);
+    for body in [body, queried] {
+        assert!(body.contains(&format!("/dav/attachments/{alice}/")) && !body.contains("kernoid-blob"), "{body}");
+    }
+
+    // Sent back with another title – by a program that drops parameters it does not know –, it is the same.
+    let back = got.replace("SUMMARY:Meeting", "SUMMARY:Moved").replace(";SIZE=26", "");
+    let response = setup.request(alice, "PUT", &path, &[], &back).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT, "{}", text(&response));
+    // It is not stored as it was sent, so there is no ETag (RFC 4791, 5.3.4).
+    assert!(!response.headers().contains_key("etag"));
+    let stored = setup.stored(alice, calendar.id).await;
+    assert!(stored.contains("SUMMARY:Moved") && stored.contains(line.trim_end()), "{stored}");
+
+    // Someone else's address is a link like any other: it says nothing, and gives nothing.
+    let his = groupware.default_calendar(bob).await.unwrap();
+    let theirs = format!("/dav/calendars/{bob}/{}/one.ics", his.resource_name);
+    let response = setup.request(bob, "PUT", &theirs, &[], &got).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert!(setup.stored(bob, his.id).await.contains(&address));
+    // A name of the store is none, whoever sends it.
+    let response = setup.request(bob, "PUT", &theirs, &[], &text_).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(!setup.stored(bob, his.id).await.contains("ATTACH"));
+
+    // Who may read the event may have it in their own calendar, as a content of their own.
+    setup.identity.share_collection(alice, alice, calendar.id, Principal::Account(bob), "read").await.unwrap();
+    let response = setup.request(bob, "PUT", &theirs, &[], &got).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let stored = setup.stored(bob, his.id).await;
+    let own = named(&stored);
+    assert!(own.len() == 1 && !own.contains(&id), "{stored}");
+
+    // Left out, it is gone; a small one in the text stays there, a large one does not.
+    let small = event("one", "20261110T100000Z", "ATTACH;ENCODING=BASE64;VALUE=BINARY:aGk=\r\n", "Small");
+    let response = setup.request(alice, "PUT", &path, &[], &small).await;
+    assert!(response.headers().contains_key("etag"));
+    assert!(setup.stored(alice, calendar.id).await.contains("BINARY:aGk="));
+    let large = "QUJD".repeat(500_000);
+    let line = format!("ATTACH;ENCODING=BASE64;VALUE=BINARY;FMTTYPE=application/pdf;X-FILENAME=a.pdf:{large}\r\n");
+    let response = setup.request(alice, "PUT", &path, &[], &event("one", "20261110T100000Z", &line, "Large")).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT, "{}", text(&response));
+    let got = unfold(&text(&setup.request(alice, "GET", &path, &[], "").await));
+    assert!(got.contains(&format!("{ORIGIN}/dav/attachments/{alice}/")) && got.contains("SIZE=1500000"), "{got}");
+    let words = event("one", "20261110T100000Z", &format!("DESCRIPTION:{large}\r\n"), "Words");
+    assert_eq!(setup.request(alice, "PUT", &path, &[], &words).await.status(), StatusCode::FORBIDDEN);
+}
+
+/// Pictures are in the card, where every program looks for them, in the way of its version.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn pictures_are_in_the_card_and_stay_the_same(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.account("alice").await;
+    let (groupware, me) = (setup.dav.groupware(), Viewer::owner(alice));
+    let book = groupware.addressbooks(alice).await.unwrap().remove(0);
+    let data = "dGhlIG1pbnV0ZXMgb2YgdGhlIG1lZXRpbmc=";
+    for (version, photo) in
+        [("4.0", format!("PHOTO:data:image/png;base64,{data}")), ("3.0", format!("PHOTO;ENCODING=b;TYPE=PNG:{data}"))]
+    {
+        let id = setup.store(alice, "image/png").await;
+        let card = |photo: &str| {
+            format!("BEGIN:VCARD\r\nVERSION:{version}\r\nUID:{version}\r\nFN:C\r\nN:C;;;;\r\n{photo}\r\nEND:VCARD\r\n")
+        };
+        let name = format!("{version}.vcf");
+        let named_ = card(&format!("PHOTO:{}", reference(id)));
+        let (contact, _) = groupware.put_contact(me, book.id, &name, &named_, Expect::Any).await.unwrap();
+        let path = format!("/dav/addressbooks/{alice}/{}/{name}", book.resource_name);
+        let got = text(&setup.request(alice, "GET", &path, &[], "").await);
+        assert!(unfold(&got).contains(&photo), "{got}");
+
+        let back = got.replace("FN:C", "FN:Dora");
+        assert_eq!(setup.request(alice, "PUT", &path, &[], &back).await.status(), StatusCode::NO_CONTENT);
+        let stored = groupware.object_text(me, contact.id).await.unwrap().unwrap();
+        assert!(stored.contains("FN:Dora") && named(&stored) == [id].into(), "{stored}");
+
+        // Another picture takes its place.
+        let other = photo.replace(data, "aGk=");
+        assert_eq!(setup.request(alice, "PUT", &path, &[], &card(&other)).await.status(), StatusCode::NO_CONTENT);
+        let stored = groupware.object_text(me, contact.id).await.unwrap().unwrap();
+        assert!(unfold(&stored).contains(&other) && named(&stored).is_empty(), "{stored}");
+    }
 }

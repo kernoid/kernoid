@@ -4,7 +4,7 @@
 //! Contacts, Thunderbird, DAVx⁵) read.
 
 use http::StatusCode;
-use kernoid_groupware::{Level, PrincipalInfo, ical};
+use kernoid_groupware::{Level, PrincipalInfo, attachments::MAX_RECEIVED, ical};
 use kernoid_pim::{Component, vcard};
 
 use crate::{
@@ -487,7 +487,7 @@ impl Dav {
                     Some(collations())
                 }
                 (CalDavName::MaxResourceSize, Node::Collection(Collection::Calendar { .. })) => {
-                    Some((ical::MAX_OBJECT_SIZE as u64).into())
+                    Some((MAX_RECEIVED as u64).into())
                 }
                 (CalDavName::MaxInstances, Node::Collection(Collection::Calendar { .. })) => {
                     Some((ical::MAX_INSTANCES as u64).into())
@@ -533,7 +533,7 @@ impl Dav {
                     Some(collations())
                 }
                 (CardDavName::MaxResourceSize, Node::Collection(Collection::Addressbook { .. })) => {
-                    Some((ical::MAX_OBJECT_SIZE as u64).into())
+                    Some((MAX_RECEIVED as u64).into())
                 }
                 _ => None,
             },

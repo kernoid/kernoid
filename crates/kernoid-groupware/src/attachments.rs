@@ -147,6 +147,16 @@ fn every(text: &str, mut change: impl FnMut(&mut Property, Format) -> bool) -> O
     Some(out)
 }
 
+/// Whether an object has a property that may name or hold a content.
+pub fn may_hold(text: &str) -> bool {
+    let mut any = false;
+    every(text, |_, _| {
+        any = true;
+        true
+    });
+    any
+}
+
 /// An iCalendar object or a vCard with other properties in the place of those that name contents – as `change` leaves
 /// them, or without them where it answers `false`; `None` if it names none.
 pub(crate) fn rewritten(text: &str, mut change: impl FnMut(&mut Property, Uuid, Format) -> bool) -> Option<String> {
@@ -229,6 +239,11 @@ fn refer(property: &mut Property, attachment: &Attachment, format: Format) {
         }
         _ => property.set_param("MEDIATYPE", attachment.media_type.as_str()),
     }
+}
+
+/// The name of a file that a property names: of an `ATTACH` its `FILENAME`, of a `LINK` its `LABEL`.
+pub fn title(property: &Property) -> &str {
+    property.param("FILENAME").or(property.param("LABEL")).unwrap_or("attachment")
 }
 
 /// The type of a picture by its first bytes, whatever is said of it: those that people's programs show.
@@ -783,6 +798,9 @@ impl Groupware {
         if text.len() > MAX_RECEIVED {
             return Ok(None);
         }
+        // The names are never sent: one that comes from outside is no name.
+        let stripped = without(text);
+        let text = stripped.as_deref().unwrap_or(text);
         let account = viewer.account();
         let large = text.len() > crate::ical::MAX_OBJECT_SIZE;
         let known = match before {
@@ -835,7 +853,7 @@ impl Groupware {
             });
         }
         if taken.iter().all(Option::is_none) {
-            return Ok(None);
+            return Ok(stripped);
         }
         // What the object had already is written as it was: a program sends back what it was given, not what is stored.
         let mut stored: BTreeMap<Uuid, Property> = BTreeMap::new();
@@ -850,10 +868,12 @@ impl Groupware {
             if let Some(attachment) = taken.next().flatten() {
                 match stored.get(&attachment.id).filter(|stored| stored.is(&property.name)) {
                     Some(stored) => {
-                        let title = property.param("FILENAME").map(str::to_owned);
+                        let titles = ["FILENAME", "LABEL"].map(|name| property.param(name).map(str::to_owned));
                         *property = Property { group: property.group.clone(), ..stored.clone() };
-                        if let Some(title) = title {
-                            property.set_param("FILENAME", title);
+                        for (name, title) in ["FILENAME", "LABEL"].into_iter().zip(titles) {
+                            if let Some(title) = title {
+                                property.set_param(name, title);
+                            }
                         }
                     }
                     None => refer(property, &attachment, format),

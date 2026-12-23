@@ -717,6 +717,47 @@ async fn whoever_registers_with_a_foreign_address_has_tasks(pool: PgPool) {
     assert!(status == StatusCode::MULTI_STATUS && body.contains("SUMMARY:Milk"), "{status} {body}");
     let (_, _, body) = send(&app, get("/jmap/session", Some(&auth))).await;
     assert!(body.contains(kernoid_jmap::CALENDARS) && !body.contains("urn:ietf:params:jmap:mail"), "{body}");
+
+    // What is attached to a task is there, too: over JMAP by its blob, over CalDAV by its address.
+    let upload = request("POST", &format!("/jmap/upload/{erika}/"), &auth, "text/plain", "two litres".into());
+    let (_, _, body) = send(&app, upload).await;
+    let blob = parsed(&body)["blobId"].as_str().unwrap_or_else(|| panic!("{body}")).to_owned();
+    let link =
+        json!({ "a": { "@type": "Link", "blobId": blob, "title": "How much.txt", "contentType": "text/plain" } });
+    let calls = json!({ "using": ["urn:ietf:params:jmap:core", kernoid_jmap::TASKS], "methodCalls": [
+        ["Task/set", { "accountId": erika, "create": { "t": {
+            "title": "Oat milk", "taskListIds": { list: true }, "links": link,
+        } } }, "0"],
+    ] });
+    let (_, _, body) = send(&app, request("POST", "/jmap/api", &auth, "application/json", calls.to_string())).await;
+    assert!(parsed(&body)["methodResponses"][0][1]["created"]["t"]["id"].is_string(), "{body}");
+    let mut look = request("REPORT", &path, &auth, "application/xml", report.into());
+    look.headers_mut().insert("depth", "1".parse().unwrap());
+    let (_, _, body) = send(&app, look).await;
+    let body = body.replace("&#13;", "").replace("\r", "").replace("\n ", "");
+    let base = format!("/dav/attachments/{erika}/");
+    let address = body.split(&base).nth(1).unwrap_or_else(|| panic!("{body}")).lines().next().unwrap();
+    let address = format!("{base}{address}");
+    assert!(address.ends_with("/How%20much.txt"), "{address}");
+    let (status, headers, body) = send(&app, get(&address, Some(&auth))).await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "two litres"));
+    assert_eq!(headers[header::CONTENT_TYPE], "text/plain");
+    assert_eq!(headers[header::CONTENT_DISPOSITION], "attachment");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    let ranged = async |range: &str| {
+        let mut part = get(&address, Some(&auth));
+        part.headers_mut().insert(header::RANGE, range.parse().unwrap());
+        let (status, _, body) = send(&app, part).await;
+        (status, body)
+    };
+    assert_eq!(ranged("bytes=4-6").await, (StatusCode::PARTIAL_CONTENT, "lit".to_owned()));
+    assert_eq!(ranged("bytes=10-").await.0, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(send(&app, get(&address, None)).await.0, StatusCode::UNAUTHORIZED);
+    let other = address.replace(&erika, &uuid::Uuid::now_v7().to_string());
+    assert_eq!(send(&app, get(&other, Some(&auth))).await.0, StatusCode::NOT_FOUND);
+    let large = request("PROPFIND", &path, &auth, "application/xml", "x".repeat(3 << 20));
+    assert_eq!(send(&app, large).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+
     let mailboxes = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM mailboxes WHERE account_id = $1"#, account);
     assert_eq!(mailboxes.fetch_one(&pool).await.unwrap(), 0);
 }

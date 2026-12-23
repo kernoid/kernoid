@@ -51,6 +51,8 @@ fn from_a_page(headers: &HeaderMap) -> bool {
 /// The account of a request by a mail program – CalDAV, CardDAV – logged in, with the service `mail`.
 pub(crate) struct DavCaller {
     pub account: kernoid_accounts::account::AccountInfo,
+    /// The instance's address.
+    pub base: String,
 }
 
 #[allow(clippy::result_large_err, reason = "the error is the finished answer, built once on the error path")]
@@ -119,7 +121,7 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
         let state = AppState::from_ref(state);
-        let (login, _) = log_in(parts, &state).await?;
+        let (login, base) = log_in(parts, &state).await?;
         if login.tasks_only {
             return Err(tasks_only());
         }
@@ -127,7 +129,7 @@ where
         // CalDAV and CardDAV are the service `calendars`, which the account (KPR 0003, 4) and its tenant (KPR 0008, 4)
         // may be without.
         match state.identity.has_service(account.id, Service::Calendars).await {
-            Ok(true) => Ok(Self { account }),
+            Ok(true) => Ok(Self { account, base }),
             Ok(false) => Err(Problem::new(StatusCode::FORBIDDEN)
                 .kind("service-off")
                 .detail("this account has no calendars")
