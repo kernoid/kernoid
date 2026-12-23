@@ -277,6 +277,9 @@ impl Session {
         ) else {
             return "503 5.5.1 MAIL is required first".into();
         };
+        if let Err(reply) = crate::message::refuse_header(&raw) {
+            return reply;
+        }
         let Some(message) = kernoid_mime::Message::parse_headers(&raw[..]) else {
             return "550 5.6.0 The message could not be parsed".into();
         };

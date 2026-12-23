@@ -5,6 +5,8 @@
 //! (RFC 5321, 4.4), `Authentication-Results` (RFC 8601), `Received-SPF` (RFC 7208, 9.1) and `X-Spam-Status`. The
 //! message goes to every recipient's account at once – there is no queue for incoming mail, and `250` means stored.
 
+use std::collections::BTreeSet;
+
 use bytes::Bytes;
 use kernoid_mail::MailError;
 use uuid::Uuid;
@@ -43,6 +45,26 @@ pub(crate) async fn scan(
             Err("451 4.3.0 Temporary failure, try again later".into())
         }
     }
+}
+
+/// The longest header section taken, in bytes: far more than any program writes, and little enough to read everything in
+/// it more than once.
+const MAX_HEADER: usize = 1024 * 1024;
+
+/// Domains in `From` that are checked; a message naming more is refused.
+const MAX_FROM_DOMAINS: usize = 10;
+
+/// The reply to a message whose header section kernoid does not take: too long, or not with one `From` (RFC 5322, 3.6) –
+/// programs show one of several, and not the same one that was checked.
+pub(crate) fn refuse_header(raw: &[u8]) -> Result<(), String> {
+    if header_end(raw) > MAX_HEADER {
+        return Err("552 5.3.4 The header of the message is too long".into());
+    }
+    let message = Message::parse(raw);
+    if message.all("From").count() > 1 {
+        return Err("550 5.6.0 The message has more than one From header".into());
+    }
+    Ok(())
 }
 
 /// What the checks found about a message on the MX.
@@ -138,6 +160,7 @@ impl Session {
     async fn check(&mut self, raw: &[u8]) -> Result<Checked, String> {
         let settings = &self.inner.settings;
         let hostname = settings.hostname.as_str();
+        refuse_header(raw)?;
         let message = Message::parse(raw);
         if message.headers.is_empty() {
             return Err("550 5.6.0 The message could not be parsed".into());
@@ -155,22 +178,34 @@ impl Session {
 
         let dkim = dkim::verify(dns, &message).await;
         let arc = arc::verify(dns, &message).await;
-        let dmarc = dmarc::verify(dns, &message.from_domains(), &mail_from.domain, &spf, &dkim).await;
+        let from_domains: BTreeSet<String> = message.from_domains().into_iter().collect();
+        if from_domains.len() > MAX_FROM_DOMAINS {
+            return Err("550 5.6.0 The message names too many senders".into());
+        }
+        let from_domains: Vec<String> = from_domains.into_iter().collect();
+        let dmarc = dmarc::verify(dns, &from_domains, &mail_from.domain, &spf, &dkim).await;
         let dmarc_result = dmarc.result();
         let dmarc_failed = dmarc_result == DmarcResult::Fail;
         if dmarc_failed && dmarc.policy() == Policy::Reject {
             return Err("550 5.7.1 Rejected by the sender's DMARC policy".into());
         }
+        // The sender's domain asks to refuse what fails, and DNS does not say whether this does.
+        if dmarc_result == DmarcResult::TempError && dmarc.policy() == Policy::Reject {
+            return Err("451 4.7.0 The sender could not be checked, try again later".into());
+        }
 
         let header_from = message.first_from_address().to_lowercase();
-        let from_domain = header_from.rsplit_once('@').map(|(_, domain)| domain.to_owned()).unwrap_or_default();
         let dmarc_pass = dmarc_result == DmarcResult::Pass;
-        let dkim_pass_for_from = dkim.iter().any(|output| {
-            output.result() == &DkimResult::Pass
-                && output.signature().is_some_and(|signature| signature.domain.eq_ignore_ascii_case(&from_domain))
-        });
-        let spf_pass_for_from = spf.result() == SpfResult::Pass && mail_from.domain.eq_ignore_ascii_case(&from_domain);
-        let local_from = !from_domain.is_empty() && self.inner.mail.serves_domain(&from_domain).await.unwrap_or(false);
+        // Whether any of the domains named is kernoid's own, with nothing to show for it.
+        let mut spoofs_local_domain = false;
+        for domain in from_domains.iter().filter(|domain| !domain.is_empty() && !dmarc_pass) {
+            let shown = spf.result() == SpfResult::Pass && mail_from.domain.eq_ignore_ascii_case(domain)
+                || dkim.iter().any(|output| {
+                    output.result() == &DkimResult::Pass
+                        && output.signature().is_some_and(|signature| signature.domain.eq_ignore_ascii_case(domain))
+                });
+            spoofs_local_domain |= !shown && self.inner.mail.serves_domain(domain).await.unwrap_or(false);
+        }
         let headers_of = |name: &str| message.first(name).is_some();
         let signals = Signals {
             spf_mail_from: Some(spf.result()),
@@ -181,7 +216,7 @@ impl Session {
             has_message_id: headers_of("Message-ID"),
             has_date: headers_of("Date"),
             has_from: !header_from.is_empty(),
-            spoofs_local_domain: local_from && !dmarc_pass && !dkim_pass_for_from && !spf_pass_for_from,
+            spoofs_local_domain,
         };
         let verdict = spam::score(&signals);
         let junk = verdict.is_spam(settings.junk_score) || (dmarc_failed && dmarc.policy() == Policy::Quarantine);
@@ -235,16 +270,22 @@ pub(crate) fn without_own_results(raw: &[u8], hostname: &str) -> Vec<u8> {
     let body_start = header_end(raw);
     let (header, body) = raw.split_at(body_start);
     let mut kept = Vec::with_capacity(raw.len());
-    let mut skipping = false;
+    // Field by field: a line and those that continue it.
+    let mut field = 0;
+    let mut position = 0;
+    let mut keep = |field: &[u8]| {
+        if !is_own_result(field, hostname) {
+            kept.extend_from_slice(field);
+        }
+    };
     for line in header.split_inclusive(|byte| *byte == b'\n') {
-        let continues = matches!(line.first(), Some(b' ' | b'\t'));
-        if !continues {
-            skipping = is_own_result(line, hostname);
+        if !matches!(line.first(), Some(b' ' | b'\t')) {
+            keep(&header[field..position]);
+            field = position;
         }
-        if !skipping {
-            kept.extend_from_slice(line);
-        }
+        position += line.len();
     }
+    keep(&header[field..]);
     kept.extend_from_slice(body);
     kept
 }
@@ -261,16 +302,50 @@ fn header_end(raw: &[u8]) -> usize {
     raw.len()
 }
 
-/// Whether a header line starts an `Authentication-Results` field whose authserv-id is `hostname`.
-fn is_own_result(line: &[u8], hostname: &str) -> bool {
-    let Some(colon) = line.iter().position(|byte| *byte == b':') else { return false };
-    let (name, value) = line.split_at(colon);
+/// Whether a header field – all its lines – is an `Authentication-Results` whose authserv-id is `hostname`, or whose
+/// authserv-id cannot be read: another program might read `hostname` there.
+fn is_own_result(field: &[u8], hostname: &str) -> bool {
+    let Some(colon) = field.iter().position(|byte| *byte == b':') else { return false };
+    let (name, value) = field.split_at(colon);
     if !name.trim_ascii().eq_ignore_ascii_case(b"Authentication-Results") {
         return false;
     }
-    let value = String::from_utf8_lossy(&value[1..]);
-    let id = value.trim_start().split([';', ' ', '\t', '\r', '\n', '(']).next().unwrap_or_default();
-    id.trim_end_matches('.').eq_ignore_ascii_case(hostname)
+    authserv_id(&String::from_utf8_lossy(&value[1..]))
+        .is_none_or(|id| id.is_empty() || id.trim_end_matches('.').eq_ignore_ascii_case(hostname))
+}
+
+/// The authserv-id a field value starts with (RFC 8601, 2.2): a token or a quoted string, after any white space, line
+/// breaks and comments; `None` if a comment or a quoted string does not end.
+fn authserv_id(value: &str) -> Option<String> {
+    let mut chars = value.chars().peekable();
+    let mut depth = 0usize;
+    while let Some(c) = chars.peek().copied() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            '\\' if depth > 0 => {
+                chars.next();
+            }
+            _ if depth > 0 || c.is_whitespace() || c.is_control() => {}
+            _ => break,
+        }
+        chars.next();
+    }
+    if depth > 0 {
+        return None;
+    }
+    let mut id = String::new();
+    if chars.next_if_eq(&'"').is_some() {
+        loop {
+            match chars.next()? {
+                '"' => return Some(id.trim().to_owned()),
+                '\\' => id.push(chars.next()?),
+                c => id.push(c),
+            }
+        }
+    }
+    id.extend(chars.take_while(|c| !c.is_whitespace() && !c.is_control() && !matches!(c, ';' | '(')));
+    Some(id)
 }
 
 /// Now as the date of a header (RFC 5322, 3.3), in UTC with the offset `+0000`.
@@ -297,6 +372,37 @@ mod tests {
         assert_eq!(without_own_results(raw, "mx.kernoid.example"), b"Subject: x\r\n");
         let raw = b"Authentication-Results: mx.kernoid.example.evil; dkim=pass\r\n\r\nx";
         assert_eq!(without_own_results(raw, "mx.kernoid.example"), raw);
+    }
+
+    #[test]
+    fn results_claiming_this_host_are_found_however_they_are_written() {
+        for id in [
+            "\r\n mx.kernoid.example; dmarc=pass",
+            "(c) mx.kernoid.example; dmarc=pass",
+            " (a (nested \\) one)\r\n\t) mx.kernoid.example 1; dmarc=pass",
+            " \"mx.kernoid.example\"; dmarc=pass",
+            " \"mx.kern\\oid.example\"; dmarc=pass",
+            " MX.Kernoid.example.(x); dmarc=pass",
+            " (never closed mx.kernoid.example; dmarc=pass",
+            " ; dmarc=pass",
+        ] {
+            let raw = format!("Subject: hi\r\nAuthentication-Results:{id}\r\n\theader.from=bank.example\r\nTo: a@b.example\r\n\r\nx");
+            let kept = without_own_results(raw.as_bytes(), "mx.kernoid.example");
+            assert_eq!(String::from_utf8(kept).unwrap(), "Subject: hi\r\nTo: a@b.example\r\n\r\nx", "{id}");
+        }
+        let raw = b"Authentication-Results: (mx.kernoid.example) mx.other.example; spf=pass\r\n\r\nx";
+        assert_eq!(without_own_results(raw, "mx.kernoid.example"), raw);
+    }
+
+    #[test]
+    fn long_headers_and_a_second_from_are_refused() {
+        assert_eq!(refuse_header(b"From: a@b.example\r\nSubject: x\r\n\r\nFrom: c@d.example\r\n"), Ok(()));
+        let twice = refuse_header(b"From: a@b.example\r\nfrom: c@d.example\r\n\r\nx").unwrap_err();
+        assert!(twice.starts_with("550 5.6.0"), "{twice}");
+        let long = [b"From: a@b.example\r\nX: ".as_slice(), &vec![b'x'; MAX_HEADER], b"\r\n\r\nx"].concat();
+        assert!(refuse_header(&long).unwrap_err().starts_with("552 5.3.4"));
+        let body = [b"From: a@b.example\r\n\r\n".as_slice(), &vec![b'x'; 2 * MAX_HEADER]].concat();
+        assert_eq!(refuse_header(&body), Ok(()));
     }
 
     #[test]

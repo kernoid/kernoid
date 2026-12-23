@@ -209,8 +209,15 @@ DNS is resolved with caches; signatures are verified with AWS-LC.
   most eight queries, `psd=` ends a walk), not by a public suffix list; it honours `sp=`, `np=` and `t=y` (the policy
   one step milder; `pct` below 100 counts as testing).
 - **ARC** is validated as RFC 8617, 5.2 says. kernoid adds no ARC sets of its own.
-- Results go into an `Authentication-Results` header (RFC 8601) and a `Received-SPF` header; an
-  `Authentication-Results` header claiming kernoid's host name that arrives with the message is not trusted.
+- **`From`:** a message with more than one `From` header, or addresses of more than ten domains in it, is refused
+  (`550 5.6.0`): RFC 5322, 3.6 allows one, and programs differ in which they show. With several domains each is checked,
+  and the strictest outcome counts (RFC 7489, 6.6.1). A header section of more than 1 MiB is refused (`552 5.3.4`).
+- **DNS that does not answer** is no failed check: if no aligned SPF or DKIM result passes and one of them had an error
+  that may pass, DMARC gives `temperror`; with `p=reject` the client is asked to try again (`451 4.7.0`), otherwise the
+  message is taken.
+- Results go into an `Authentication-Results` header (RFC 8601) and a `Received-SPF` header. An
+  `Authentication-Results` header that arrives with the message and claims kernoid's host name – however it is folded,
+  quoted or commented –, or that cannot be read, is removed.
 - **DMARC `p=reject`** with a failing result is refused (`550 5.7.1`); `p=quarantine` goes to Junk.
 - **Basic spam filter:** a score from these results and from the message (no `Message-ID`, no `Date`, no `From`, a
   sender name claiming a local domain the checks do not support); mail at or above `smtp.junk_score` goes to Junk with
