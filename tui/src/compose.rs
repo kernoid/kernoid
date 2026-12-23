@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use crate::jmap::mail::{Draft, Email, EmailAddress, Identity, format_addresses, parse_addresses};
+use crate::jmap::mail::{Draft, Email, EmailAddress, Identity, InlineFile, format_addresses, parse_addresses};
 
 /// How a message refers to another – the SDK's.
 pub use crate::jmap::reply::{Kind, identity_for};
@@ -15,6 +15,16 @@ pub struct Message {
     pub from: String,
     pub draft: Draft,
     pub files: Vec<PathBuf>,
+    /// Attachments held in memory: those of an encrypted message, decrypted here.
+    pub inline: Vec<InlineFile>,
+    /// The draft this was opened from, which goes once this is stored or sent.
+    pub replaces: Option<String>,
+}
+
+/// The `From:` line of an identity.
+pub fn sender(identity: &Identity) -> String {
+    let name = (!identity.name.is_empty()).then(|| identity.name.clone());
+    EmailAddress { name, email: identity.email.clone() }.to_string()
 }
 
 /// A new message, a reply or a forward of `original`, from `identity`; `text` is the original's text. What a reply or
@@ -25,17 +35,9 @@ pub fn start(
     identity: Option<&Identity>,
     identities: &[Identity],
 ) -> Message {
-    let from = identity
-        .map(|identity| {
-            EmailAddress {
-                name: (!identity.name.is_empty()).then(|| identity.name.clone()),
-                email: identity.email.clone(),
-            }
-            .to_string()
-        })
-        .unwrap_or_default();
+    let from = identity.map(sender).unwrap_or_default();
     let draft = crate::jmap::reply::start(kind, original, identities, &crate::jmap::reply::Phrases::default());
-    Message { from, draft, files: Vec::new() }
+    Message { from, draft, ..Message::default() }
 }
 
 /// The text the editor opens with.
@@ -47,13 +49,13 @@ pub fn render(message: &Message) -> String {
     out.push_str(&format!("Cc: {}\n", format_addresses(&draft.cc)));
     out.push_str(&format!("Bcc: {}\n", format_addresses(&draft.bcc)));
     out.push_str(&format!("Subject: {}\n", draft.subject));
-    for file in &draft.attachments {
-        out.push_str(&format!("Attached: {}\n", file.name));
+    for name in draft.attachments.iter().map(|file| &file.name).chain(message.inline.iter().map(|file| &file.name)) {
+        out.push_str(&format!("Attached: {name}\n"));
     }
     for file in &message.files {
         out.push_str(&format!("Attach: {}\n", file.display()));
     }
-    if draft.attachments.is_empty() && message.files.is_empty() {
+    if draft.attachments.is_empty() && message.inline.is_empty() && message.files.is_empty() {
         out.push_str("Attach: \n");
     }
     out.push('\n');
@@ -89,6 +91,7 @@ pub fn parse(text: &str, message: &Message) -> Result<Message, String> {
         }
     }
     out.draft.attachments.retain(|file| kept.contains(&file.name));
+    out.inline.retain(|file| kept.contains(&file.name));
     out.draft.body = body.to_owned();
     for address in out.draft.to.iter().chain(&out.draft.cc).chain(&out.draft.bcc) {
         if !address.email.contains('@') {
@@ -197,6 +200,22 @@ mod tests {
         assert!(parsed.files[0].ends_with("notes.txt"));
         assert_eq!(parsed.draft.to[0].email, "x@y.example");
         assert!(parsed.draft.body.contains("Forwarded message"));
+    }
+
+    #[test]
+    fn attachments_in_memory() {
+        let file = |name: &str| InlineFile { name: name.into(), media_type: "text/plain".into(), data: b"x".to_vec() };
+        let message = Message {
+            from: "alice@firma.example".into(),
+            inline: vec![file("one.txt"), file("two.txt")],
+            replaces: Some("d1".into()),
+            ..Message::default()
+        };
+        let text = render(&message);
+        assert!(text.contains("Attached: one.txt\nAttached: two.txt\n") && !text.contains("Attach: "));
+        let parsed = parse(&text.replace("Attached: one.txt\n", ""), &message).unwrap();
+        assert_eq!(parsed.inline, [file("two.txt")]);
+        assert_eq!(parsed.replaces.as_deref(), Some("d1"));
     }
 
     #[test]

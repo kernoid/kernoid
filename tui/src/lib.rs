@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! kernoid in the terminal: mail, files, calendars and contacts over JMAP. The protocols are kernoid's Rust SDK
-//! (`kernoid-client`, here as `jmap`); the writing of messages (`compose`) and forms are a library, so they can be
-//! tested apart from the screen.
+//! kernoid in the terminal: mail, files, calendars, contacts and tasks over JMAP. The protocols are kernoid's Rust SDK
+//! (`kernoid-client`, here as `jmap`); the writing of messages (`compose`), forms and the order of tasks (`tasks`) are a
+//! library, so they can be tested apart from the screen.
 
 pub mod compose;
 pub mod config;
 pub mod forms;
 pub mod login;
 pub mod system;
+pub mod tasks;
 
 pub use kernoid_client as jmap;
 

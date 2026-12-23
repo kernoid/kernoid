@@ -12,7 +12,9 @@ mod disk;
 mod files;
 mod mail;
 mod mouse;
+mod notices;
 mod sharing;
+mod tasks;
 mod text;
 mod transfers;
 mod vaults;
@@ -29,12 +31,12 @@ use kernoid_tui::{
     compose::{self, Message},
     forms,
     jmap::{
-        self, Client, MAIL,
+        self, Client, MAIL, TASKS,
         calendars::EventForm,
         contacts::CardForm,
         e2e::{E2e, Vaults},
         mail::Vacation,
-        push::Push,
+        push::{Push, TaskAlert},
     },
 };
 
@@ -44,6 +46,7 @@ use self::{
     dialogs::Input,
     files::FilesState,
     mail::MailState,
+    tasks::{TaskEdit, TasksState},
     transfers::Transfer,
 };
 pub use self::{
@@ -51,6 +54,8 @@ pub use self::{
     files::{FilesFocus, store_title},
     mail::MailFocus,
     mouse::{Pane, PopupRegion, Regions},
+    notices::notice_title,
+    tasks::TasksFocus,
     text::{exact_time_text, local, size_text, time_text, utc_date},
 };
 
@@ -60,17 +65,18 @@ pub enum Tab {
     Files,
     Calendar,
     Contacts,
+    /// Only where the server has them.
+    Tasks,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Mail, Tab::Files, Tab::Calendar, Tab::Contacts];
-
     pub fn title(self) -> &'static str {
         match self {
             Tab::Mail => "Mail",
             Tab::Files => "Files",
             Tab::Calendar => "Calendar",
             Tab::Contacts => "Contacts",
+            Tab::Tasks => "Tasks",
         }
     }
 }
@@ -79,8 +85,17 @@ impl Tab {
 #[derive(Debug)]
 pub enum Background {
     Push(Push),
-    Progress { id: u64, done: u64, total: Option<u64> },
-    Finished { id: u64, result: Result<String, String> },
+    /// A reminder of a task.
+    Alert(TaskAlert),
+    Progress {
+        id: u64,
+        done: u64,
+        total: Option<u64>,
+    },
+    Finished {
+        id: u64,
+        result: Result<String, String>,
+    },
 }
 
 /// What is open in the user's editor.
@@ -101,6 +116,7 @@ pub enum Edit {
         book: usize,
         id: Option<(String, String)>,
     },
+    Task(Box<TaskEdit>),
     /// The vacation response.
     Vacation(Vacation),
 }
@@ -119,6 +135,9 @@ pub struct App {
     pub files_focus: FilesFocus,
     pub calendar: CalendarState,
     pub contacts: ContactsState,
+    pub tasks: TasksState,
+    pub tasks_focus: TasksFocus,
+    pub unread_notices: u64,
     pub transfers: Vec<Transfer>,
     pub downloads: PathBuf,
     pub quit: bool,
@@ -130,6 +149,8 @@ pub struct App {
     pub regions: Regions,
     /// End-to-end encryption: the account's keys, those unlocked in this run, the keys of others looked up.
     pub e2e: E2e,
+    /// Whether `e2e` was read: once, or what is unlocked would be locked again.
+    keys_loaded: bool,
     /// The recovery code from the environment, until it unlocked the key.
     recovery: Option<String>,
     /// Vaults on spaces on this computer, their store opened at the first use.
@@ -170,6 +191,9 @@ impl App {
             files_focus: FilesFocus::Nodes,
             calendar: CalendarState::default(),
             contacts: ContactsState::default(),
+            tasks: TasksState::default(),
+            tasks_focus: TasksFocus::default(),
+            unread_notices: 0,
             transfers: Vec::new(),
             downloads,
             quit: false,
@@ -177,18 +201,32 @@ impl App {
             reader_width: 80,
             regions: Regions::default(),
             e2e: E2e::default(),
+            keys_loaded: false,
             recovery,
             vaults: None,
             background,
             next_transfer: 0,
         };
-        let has =
-            |capability| app.client.session.accounts.values().any(|a| a.account_capabilities.contains_key(capability));
-        if !has(MAIL) && has(jmap::FILENODE) {
+        if !app.has(MAIL) && app.has(jmap::FILENODE) {
             app.tab = Tab::Files;
         }
         app.load_tab();
+        app.count_notices(true);
         app
+    }
+
+    /// Whether an account of the session has this.
+    fn has(&self, capability: &str) -> bool {
+        self.client.session.accounts.values().any(|a| a.account_capabilities.contains_key(capability))
+    }
+
+    /// The areas there are, in order: tasks only where the server has them.
+    pub fn tabs(&self) -> Vec<Tab> {
+        let mut tabs = vec![Tab::Mail, Tab::Files, Tab::Calendar, Tab::Contacts];
+        if self.has(TASKS) {
+            tabs.push(Tab::Tasks);
+        }
+        tabs
     }
 
     fn info(&mut self, text: impl Into<String>) {
@@ -220,6 +258,7 @@ impl App {
             Tab::Files if !self.files.loaded => self.load_files(),
             Tab::Calendar if !self.calendar.loaded => self.load_calendar(),
             Tab::Contacts if !self.contacts.loaded => self.load_contacts(),
+            Tab::Tasks if !self.tasks.loaded => self.load_tasks(),
             _ => {}
         }
     }
@@ -248,6 +287,7 @@ impl App {
             }
             Tab::Calendar => self.load_events(),
             Tab::Contacts => self.load_cards(),
+            Tab::Tasks => self.load_tasks(),
         }
     }
 
@@ -265,6 +305,7 @@ impl App {
                 let name = self.contacts.books.get(*book).map(book_name).unwrap_or_default();
                 forms::render_card(form, &name, &names)
             }
+            Edit::Task(edit) => self.task_edit_text(edit),
             Edit::Vacation(vacation) => forms::render_vacation(vacation),
         }
     }
@@ -298,6 +339,7 @@ impl App {
                     Err(error) => self.popup = Some(Popup::Unsaved { edit: Edit::Card { form, book, id }, error }),
                 }
             }
+            Edit::Task(edit) => self.task_edited(edit, text),
             Edit::Vacation(vacation) => match text.and_then(|text| forms::parse_vacation(&text)) {
                 Ok(new) => match block(jmap::mail::set_vacation(&self.client, &new)) {
                     Ok(()) => {
@@ -321,6 +363,7 @@ impl App {
 
     pub fn background(&mut self, event: Background) {
         match event {
+            Background::Alert(alert) => self.remind(&alert),
             Background::Push(Push::Connected) => self.online = true,
             Background::Push(Push::Lost(_)) => self.online = false,
             Background::Push(Push::Changed(types)) => {
@@ -345,6 +388,16 @@ impl App {
                 }
                 if self.contacts.loaded && (has("ContactCard") || has("AddressBook")) {
                     if self.tab == Tab::Contacts { self.load_cards() } else { self.contacts.loaded = false }
+                }
+                if self.tasks.loaded && (has("Task") || has("TaskList")) {
+                    match self.tab {
+                        Tab::Tasks if has("TaskList") => self.load_tasks(),
+                        Tab::Tasks => self.read_tasks(),
+                        _ => self.tasks.loaded = false,
+                    }
+                }
+                if has("Notification") {
+                    self.count_notices(false);
                 }
             }
             Background::Progress { id, done, total } => {
@@ -389,15 +442,22 @@ impl App {
                 self.popup = Some(Popup::Help);
                 return;
             }
-            KeyCode::Char(c @ '1'..='4') => {
-                self.tab = Tab::ALL[(c as u8 - b'1') as usize];
-                self.load_tab();
+            KeyCode::Char('!') => {
+                self.show_notices(0);
+                return;
+            }
+            KeyCode::Char(c @ '1'..='5') => {
+                if let Some(tab) = self.tabs().get((c as u8 - b'1') as usize) {
+                    self.tab = *tab;
+                    self.load_tab();
+                }
                 return;
             }
             KeyCode::Tab | KeyCode::BackTab => {
-                let index = Tab::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
-                let next = if key.code == KeyCode::Tab { index + 1 } else { index + Tab::ALL.len() - 1 };
-                self.tab = Tab::ALL[next % Tab::ALL.len()];
+                let tabs = self.tabs();
+                let index = tabs.iter().position(|t| *t == self.tab).unwrap_or(0);
+                let next = if key.code == KeyCode::Tab { index + 1 } else { index + tabs.len() - 1 };
+                self.tab = tabs[next % tabs.len()];
                 self.load_tab();
                 return;
             }
@@ -413,6 +473,7 @@ impl App {
             Tab::Files => self.files_key(key),
             Tab::Calendar => self.calendar_key(key),
             Tab::Contacts => self.contacts_key(key),
+            Tab::Tasks => self.tasks_key(key),
         }
     }
 }
