@@ -236,6 +236,15 @@ impl Holder for RelayHolder {
         })
     }
 
+    /// Spaces.
+    fn kind_of<'a>(&'a self, tenant: &'a str, id: &'a str) -> BoxFuture<'a, Result<Option<String>, HolderError>> {
+        Box::pin(async move {
+            let Ok(tenant) = Uuid::parse_str(tenant) else { return Ok(None) };
+            let found = self.relay.db.first(of_tenant(tenant).when(is("space", id)).read(&["space"])).await;
+            Ok(found.map_err(failed)?.map(|_| KIND.to_owned()))
+        })
+    }
+
     fn export<'a>(
         &'a self,
         subject: &'a Subject,

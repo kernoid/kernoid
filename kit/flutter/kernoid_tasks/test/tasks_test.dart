@@ -70,6 +70,10 @@ class _Fake implements Kernoid {
   final log = <String>[];
   bool unlocked = false;
   final pushes = StreamController<AccountEvent>.broadcast();
+
+  /// What the series would lose, and of which tasks that was asked.
+  TaskLosses loses = const TaskLosses(changes: 0, ticks: 0);
+  final asked = <String>[];
   TaskDraft? saved;
 
   Future<T> _do<T>(String what, T result) async {
@@ -138,6 +142,12 @@ class _Fake implements Kernoid {
     String? parentUid,
     required TaskDraft draft,
   }) => _do('create ${draft.title} in $listId below $parentUid', 'n');
+  @override
+  Future<TaskLosses> taskLoses({required String accountId, required String id, required TaskDraft draft}) async {
+    asked.add(id);
+    return loses;
+  }
+
   @override
   Future<void> changeTask({required String accountId, required String id, required TaskDraft draft}) {
     saved = draft;
@@ -453,6 +463,35 @@ void main() {
     expect(account.log, ['change s_1']);
     // The number of another program stays while it says the same.
     expect((account.saved!.title, account.saved!.priority), ('Changed', 2));
+
+    // Of the whole series, what single tasks of it would lose is asked before.
+    expect(account.asked, isEmpty);
+    account.loses = const TaskLosses(changes: 1, ticks: 2);
+    await tester.tap(_k('task-s_1'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('whole-series'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('save-task'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('One task of it was changed'), findsOneWidget);
+    expect(find.textContaining('2 tasks ticked off are to do again.'), findsOneWidget);
+    await tester.tap(find.text('Cancel').last);
+    await tester.pumpAndSettle();
+    expect((account.log.last, account.asked.join(' ')), ('change s_1', 's'));
+    await tester.tap(_k('save-task'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('confirm-action'));
+    await tester.pumpAndSettle();
+    expect(account.log.last, 'change s');
+    // Ticks alone are no reason to ask.
+    account.loses = const TaskLosses(changes: 0, ticks: 2);
+    await tester.tap(_k('task-s_1'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('whole-series'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('save-task'));
+    await tester.pumpAndSettle();
+    expect((account.log.length, _k('save-task').evaluate().length), (3, 0));
 
     await _menu(tester, 'task-menu-s_1', 'Delete');
     await tester.tap(_k('whole-series'));

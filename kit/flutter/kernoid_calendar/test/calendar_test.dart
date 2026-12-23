@@ -44,6 +44,9 @@ class _Fake implements Kernoid {
   EventDraft? saved;
   final instances = <String>[];
 
+  /// How many single changes the series would lose.
+  int loses = 0;
+
   @override
   Stream<AccountEvent> watch() => pushes.stream;
   @override
@@ -94,6 +97,8 @@ class _Fake implements Kernoid {
     required String eventId,
     required String recurrenceId,
   }) async => instances.add('deleted $eventId $recurrenceId');
+  @override
+  Future<int> eventLoses({required String eventId, required EventDraft draft}) async => loses;
   @override
   Future<void> saveEvent({String? eventId, required EventDraft draft}) async => saved = draft;
 
@@ -195,6 +200,46 @@ void main() {
     await tester.tap(_k('this-event'));
     await tester.pumpAndSettle();
     expect(account.instances, ['saved Weekly 2027-01-08T00:00:00', 'deleted Weekly 2027-01-08T00:00:00']);
+    await tester.pump(const Duration(seconds: 31));
+  });
+
+  testWidgets('a series is saved at once, or once losing its single changes was agreed to', (tester) async {
+    final account = _Fake()
+      ..list = [_calendar('sealed', encrypted: true)]
+      ..found = [_event('Weekly', calendar: 'sealed', recurrenceId: '2027-01-08T00:00:00')]
+      ..loses = 2;
+    await _show(tester, account);
+    await tester.tap(find.text('Weekly'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('edit-event'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('whole-series'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('save-event'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('2 events of it were changed'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    // Still in the form, nothing written.
+    expect((account.saved, _k('save-event').evaluate().length), (null, 1));
+    await tester.tap(_k('save-event'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('confirm-action'));
+    await tester.pumpAndSettle();
+    expect((account.saved?.title, _k('save-event').evaluate().length), ('Weekly', 0));
+
+    account
+      ..saved = null
+      ..loses = 0;
+    await tester.tap(find.text('Weekly'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('edit-event'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('whole-series'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('save-event'));
+    await tester.pumpAndSettle();
+    expect((account.saved?.title, _k('confirm-action').evaluate().length), ('Weekly', 0));
     await tester.pump(const Duration(seconds: 31));
   });
 

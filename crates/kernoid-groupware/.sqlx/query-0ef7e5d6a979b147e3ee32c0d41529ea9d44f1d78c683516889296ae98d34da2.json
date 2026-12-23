@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id FROM accounts a\n             WHERE a.tenant_id = $2 AND a.active\n               AND (EXISTS (SELECT 1 FROM addresses d WHERE d.account_id = a.id AND lower(d.address) = $1)\n                    OR (a.primary_address IS NULL AND a.username IS NULL AND a.email_verified AND lower(a.email) = $1))\n               AND EXISTS (SELECT 1 FROM account_services s WHERE s.account_id = a.id AND s.service = 'calendars' AND s.state = 'on')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0ef7e5d6a979b147e3ee32c0d41529ea9d44f1d78c683516889296ae98d34da2"
+}

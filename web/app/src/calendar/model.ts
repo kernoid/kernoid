@@ -7,7 +7,8 @@ import { problemOf } from "../errors.js";
 import { t } from "../i18n.js";
 import { CALENDARS, type Jmap, JmapError, MAIL } from "../jmap.js";
 import type { Seen } from "./seen.js";
-import { between, changedOverride, daysOf, followed, movedAlong, timed } from "./series.js";
+import { following } from "./following.js";
+import { between, changedOverride, daysOf, followed, timed } from "./series.js";
 import { localIn } from "../tasks/model.js";
 
 /** What one may do in a calendar (draft-ietf-jmap-calendars, 4): kernoid takes the sets of `LEVELS` and no others. */
@@ -272,19 +273,15 @@ export function changes(shown: CalendarEvent, form: EventForm, own: string): Rec
   return value;
 }
 
-/** What becomes of a series' single instances with these changes: they go along to another time; a series that repeats
- * otherwise has other instances. */
-function following(event: Pick<CalendarEvent, "start" | "recurrenceOverrides">, patch: Record<string, unknown>): Record<string, unknown> {
-  const overrides = event.recurrenceOverrides;
-  if (!overrides) return {};
-  if ("recurrenceRule" in patch) return { recurrenceOverrides: null };
-  return typeof patch.start === "string" ? { recurrenceOverrides: movedAlong(overrides, event.start, patch.start) } : {};
+/** The event with these changes – and what becomes of its single instances by them. */
+export function withChanges<T extends Pick<CalendarEvent, "start" | "recurrenceOverrides">>(event: T, patch: Record<string, unknown>, now?: Date): T {
+  const whole = { ...event, ...patch, ...following(event, { ...event, ...patch }, now).patch };
+  return Object.fromEntries(Object.entries(whole).filter(([, value]) => value !== null)) as T;
 }
 
-/** The event with these changes. */
-export function withChanges<T extends Pick<CalendarEvent, "start" | "recurrenceOverrides">>(event: T, patch: Record<string, unknown>): T {
-  return Object.fromEntries(Object.entries({ ...event, ...patch, ...following(event, patch) }).filter(([, value]) => value !== null)) as T;
-}
+/** How many single changes of a series – instances changed, removed or added one by one – are lost when it is saved like
+ * this. */
+export const loses = (event: CalendarEvent, form: EventForm, own: string): number => following(event, { ...event, ...changes(event, form, own) }).changes;
 
 /** Whether invitations and answers can be sent from an account's calendars: they are email, and the user's own account may
  * be without mail. Of one that shares a calendar the session does not say it; the server refuses then. */
@@ -300,7 +297,7 @@ const named = (event: { participants?: unknown }) =>
 
 /** Changes events, telling the participants if the account can. An event that names someone new it cannot invite is refused:
  * kept in silence, it would look as if they had been invited. */
-async function change(jmap: Jmap, accountId: string, what: Parameters<Jmap["set"]>[3]): Promise<void> {
+async function change(jmap: Jmap, accountId: string, what: Parameters<Jmap["set"]>[3]): ReturnType<Jmap["set"]> {
   const sendSchedulingMessages = canInvite(jmap, accountId);
   if (!sendSchedulingMessages) {
     for (const event of Object.values(what.create ?? {})) if (named(event as CalendarEvent).length > 0) throw nobodyInvited();
@@ -313,7 +310,7 @@ async function change(jmap: Jmap, accountId: string, what: Parameters<Jmap["set"
     }
   }
   try {
-    await jmap.set([CALENDARS], "CalendarEvent", accountId, what, { sendSchedulingMessages });
+    return await jmap.set([CALENDARS], "CalendarEvent", accountId, what, { sendSchedulingMessages });
   } catch (error) {
     throw error instanceof JmapError && error.type === "noSupportedScheduleMethods" ? nobodyInvited() : error;
   }
@@ -337,7 +334,7 @@ export async function update(jmap: Jmap, shown: CalendarEvent, form: EventForm, 
   }
   const { participants, organizerCalendarAddress } = object(form, own);
   const patch = changes(shown, form, own);
-  const whole = { ...patch, ...following(shown, patch), ...form.seen, participants, organizerCalendarAddress, calendarIds: { [form.calendar.id]: true } };
+  const whole = { ...patch, ...following(shown, { ...shown, ...patch }).patch, ...form.seen, participants, organizerCalendarAddress, calendarIds: { [form.calendar.id]: true } };
   await change(jmap, form.calendar.accountId, { update: { [id]: whole } });
 }
 
@@ -379,7 +376,7 @@ export async function move(jmap: Jmap, event: CalendarEvent, from: Calendar, for
     made = await putSealed(jmap, CALENDARS, to.accountId, to.id, undefined, value);
   } else {
     const create = { e: { ...value, calendarIds: { [to.id]: true } } };
-    const result = await jmap.set([CALENDARS], "CalendarEvent", to.accountId, { create }, { sendSchedulingMessages: true });
+    const result = await change(jmap, to.accountId, { create });
     made = (result.created as Record<string, { id: string }>).e?.id ?? "";
   }
   // Nobody is told of the removal: there it had no participants (`places`).

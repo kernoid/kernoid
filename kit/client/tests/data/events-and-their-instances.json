@@ -410,7 +410,8 @@
      "frequency": "daily"
     }
    },
-   "overrides": null
+   "overrides": null,
+   "lost": 3
   },
   {
    "about": "no longer repeating",
@@ -451,7 +452,8 @@
     "start": "2026-10-19T13:00:00",
     "recurrenceRule": null
    },
-   "overrides": null
+   "overrides": null,
+   "lost": 3
   },
   {
    "about": "a task, two days earlier: what is ticked off stays so",
@@ -496,6 +498,1244 @@
      "excluded": true
     }
    }
+  },
+  {
+   "about": "the one weekday its rule names goes along",
+   "entry": {
+    "@type": "Event",
+    "uid": "u9",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "interval": 2,
+     "byDay": [
+      {
+       "@type": "NDay",
+       "day": "mo"
+      }
+     ]
+    },
+    "recurrenceOverrides": {
+     "2026-11-16T10:00:00": {
+      "title": "Outside"
+     },
+     "2026-11-30T10:00:00": {
+      "excluded": true
+     },
+     "2026-12-03T10:00:00": {}
+    }
+   },
+   "change": {
+    "start": "2026-11-04T11:00:00"
+   },
+   "overrides": {
+    "2026-11-18T11:00:00": {
+     "title": "Outside"
+    },
+    "2026-12-02T11:00:00": {
+     "excluded": true
+    },
+    "2026-12-05T11:00:00": {}
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly",
+    "interval": 2,
+    "byDay": [
+     {
+      "@type": "NDay",
+      "day": "we"
+     }
+    ]
+   }
+  },
+  {
+   "about": "the one day of the month its rule names goes along, into another month too",
+   "entry": {
+    "@type": "Event",
+    "uid": "u9",
+    "title": "Class",
+    "start": "2027-01-05T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "monthly",
+     "byMonthDay": [
+      5
+     ]
+    },
+    "recurrenceOverrides": {
+     "2027-02-05T10:00:00": {
+      "title": "Short"
+     },
+     "2027-04-05T10:00:00": {
+      "excluded": true
+     }
+    }
+   },
+   "change": {
+    "start": "2027-02-06T10:00:00"
+   },
+   "overrides": {
+    "2027-03-06T10:00:00": {
+     "title": "Short"
+    },
+    "2027-05-06T10:00:00": {
+     "excluded": true
+    }
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "monthly",
+    "byMonthDay": [
+     6
+    ]
+   }
+  },
+  {
+   "about": "a day not every month has: what falls on none is lost",
+   "entry": {
+    "@type": "Event",
+    "uid": "u9",
+    "title": "Class",
+    "start": "2027-01-28T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "monthly"
+    },
+    "recurrenceOverrides": {
+     "2027-02-28T10:00:00": {
+      "title": "Short"
+     },
+     "2027-03-28T10:00:00": {
+      "title": "Long"
+     },
+     "2027-06-28T10:00:00": {
+      "excluded": true
+     }
+    }
+   },
+   "change": {
+    "start": "2027-01-31T10:00:00"
+   },
+   "overrides": {
+    "2027-03-31T10:00:00": {
+     "title": "Long"
+    }
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "monthly"
+   },
+   "lost": 1
+  },
+  {
+   "about": "a day of the year goes along with its month",
+   "entry": {
+    "@type": "Event",
+    "uid": "u9",
+    "title": "Class",
+    "start": "2027-03-31T00:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "yearly",
+     "byMonth": [
+      "3"
+     ],
+     "byMonthDay": [
+      31
+     ]
+    },
+    "recurrenceOverrides": {
+     "2028-03-31T00:00:00": {
+      "title": "Leap"
+     }
+    }
+   },
+   "change": {
+    "start": "2027-04-01T00:00:00"
+   },
+   "overrides": {
+    "2028-04-01T00:00:00": {
+     "title": "Leap"
+    }
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "yearly",
+    "byMonth": [
+     "4"
+    ],
+    "byMonthDay": [
+     1
+    ]
+   }
+  },
+  {
+   "about": "several weekdays stay: from the second on, the first is lost",
+   "entry": {
+    "@type": "Event",
+    "uid": "u9",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "byDay": [
+      {
+       "@type": "NDay",
+       "day": "mo"
+      },
+      {
+       "@type": "NDay",
+       "day": "we"
+      }
+     ]
+    },
+    "recurrenceOverrides": {
+     "2026-11-02T10:00:00": {
+      "title": "First"
+     },
+     "2026-11-04T10:00:00": {
+      "excluded": true
+     },
+     "2026-11-09T10:00:00": {
+      "title": "Outside"
+     },
+     "2026-11-11T10:00:00": {
+      "excluded": true
+     }
+    }
+   },
+   "change": {
+    "start": "2026-11-04T10:00:00"
+   },
+   "overrides": {
+    "2026-11-04T10:00:00": {
+     "excluded": true
+    },
+    "2026-11-09T10:00:00": {
+     "title": "Outside"
+    },
+    "2026-11-11T10:00:00": {
+     "excluded": true
+    }
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly",
+    "byDay": [
+     {
+      "@type": "NDay",
+      "day": "mo"
+     },
+     {
+      "@type": "NDay",
+      "day": "we"
+     }
+    ]
+   },
+   "lost": 1
+  },
+  {
+   "about": "several weekdays at another time of day: nothing is lost",
+   "entry": {
+    "@type": "Event",
+    "uid": "u9",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "byDay": [
+      {
+       "@type": "NDay",
+       "day": "mo"
+      },
+      {
+       "@type": "NDay",
+       "day": "we"
+      }
+     ]
+    },
+    "recurrenceOverrides": {
+     "2026-11-02T10:00:00": {
+      "title": "First"
+     },
+     "2026-11-04T10:00:00": {
+      "excluded": true
+     },
+     "2026-11-09T10:00:00": {
+      "title": "Outside"
+     },
+     "2026-11-11T10:00:00": {
+      "excluded": true
+     }
+    }
+   },
+   "change": {
+    "start": "2026-11-02T08:30:00"
+   },
+   "overrides": {
+    "2026-11-02T08:30:00": {
+     "title": "First"
+    },
+    "2026-11-04T08:30:00": {
+     "excluded": true
+    },
+    "2026-11-09T08:30:00": {
+     "title": "Outside"
+    },
+    "2026-11-11T08:30:00": {
+     "excluded": true
+    }
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly",
+    "byDay": [
+     {
+      "@type": "NDay",
+      "day": "mo"
+     },
+     {
+      "@type": "NDay",
+      "day": "we"
+     }
+    ]
+   }
+  },
+  {
+   "about": "the first Monday stays one, and a date added keeps its day",
+   "entry": {
+    "@type": "Event",
+    "uid": "u9",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "monthly",
+     "byDay": [
+      {
+       "@type": "NDay",
+       "day": "mo",
+       "nthOfPeriod": 1
+      }
+     ]
+    },
+    "recurrenceOverrides": {
+     "2026-12-07T10:00:00": {
+      "title": "Outside"
+     },
+     "2026-12-10T10:00:00": {},
+     "2027-01-04T10:00:00": {
+      "excluded": true
+     }
+    }
+   },
+   "change": {
+    "start": "2026-12-08T12:00:00"
+   },
+   "overrides": {
+    "2026-12-10T12:00:00": {},
+    "2027-01-04T12:00:00": {
+     "excluded": true
+    }
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "monthly",
+    "byDay": [
+     {
+      "@type": "NDay",
+      "day": "mo",
+      "nthOfPeriod": 1
+     }
+    ]
+   },
+   "lost": 1
+  },
+  {
+   "about": "the last working day stays one",
+   "entry": {
+    "@type": "Event",
+    "uid": "u9",
+    "title": "Class",
+    "start": "2026-10-30T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "monthly",
+     "byDay": [
+      {
+       "@type": "NDay",
+       "day": "mo"
+      },
+      {
+       "@type": "NDay",
+       "day": "tu"
+      },
+      {
+       "@type": "NDay",
+       "day": "we"
+      },
+      {
+       "@type": "NDay",
+       "day": "th"
+      },
+      {
+       "@type": "NDay",
+       "day": "fr"
+      }
+     ],
+     "bySetPosition": [
+      -1
+     ]
+    },
+    "recurrenceOverrides": {
+     "2026-11-30T10:00:00": {
+      "title": "Outside"
+     },
+     "2026-12-31T10:00:00": {
+      "excluded": true
+     }
+    }
+   },
+   "change": {
+    "start": "2026-10-30T09:00:00"
+   },
+   "overrides": {
+    "2026-11-30T09:00:00": {
+     "title": "Outside"
+    },
+    "2026-12-31T09:00:00": {
+     "excluded": true
+    }
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "monthly",
+    "byDay": [
+     {
+      "@type": "NDay",
+      "day": "mo"
+     },
+     {
+      "@type": "NDay",
+      "day": "tu"
+     },
+     {
+      "@type": "NDay",
+      "day": "we"
+     },
+     {
+      "@type": "NDay",
+      "day": "th"
+     },
+     {
+      "@type": "NDay",
+      "day": "fr"
+     }
+    ],
+    "bySetPosition": [
+     -1
+    ]
+   }
+  },
+  {
+   "about": "the last day of the month stays one",
+   "entry": {
+    "@type": "Event",
+    "uid": "u9",
+    "title": "Class",
+    "start": "2026-11-30T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "monthly",
+     "byMonthDay": [
+      -1
+     ]
+    },
+    "recurrenceOverrides": {
+     "2026-12-31T10:00:00": {
+      "title": "Outside"
+     },
+     "2027-02-28T10:00:00": {
+      "excluded": true
+     }
+    }
+   },
+   "change": {
+    "start": "2026-12-01T10:00:00"
+   },
+   "overrides": {
+    "2026-12-31T10:00:00": {
+     "title": "Outside"
+    },
+    "2027-02-28T10:00:00": {
+     "excluded": true
+    }
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "monthly",
+    "byMonthDay": [
+     -1
+    ]
+   }
+  },
+  {
+   "about": "a rule nobody follows here: all is lost",
+   "entry": {
+    "@type": "Event",
+    "uid": "u9",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "byHour": [
+      10,
+      15
+     ]
+    },
+    "recurrenceOverrides": {
+     "2026-11-02T15:00:00": {
+      "title": "Outside"
+     },
+     "2026-11-09T10:00:00": {
+      "excluded": true
+     }
+    }
+   },
+   "change": {
+    "start": "2026-11-03T10:00:00"
+   },
+   "overrides": null,
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly",
+    "byHour": [
+     10,
+     15
+    ]
+   },
+   "lost": 2
+  },
+  {
+   "about": "fewer times: what comes after the last one is lost, a removed one just gone",
+   "entry": {
+    "@type": "Event",
+    "uid": "u9",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly"
+    },
+    "recurrenceOverrides": {
+     "2026-11-09T10:00:00": {
+      "title": "Outside"
+     },
+     "2026-11-23T10:00:00": {
+      "title": "Inside"
+     },
+     "2026-11-30T10:00:00": {
+      "excluded": true
+     }
+    }
+   },
+   "change": {
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "count": 3
+    }
+   },
+   "overrides": {
+    "2026-11-09T10:00:00": {
+     "title": "Outside"
+    }
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly",
+    "count": 3
+   },
+   "lost": 1
+  },
+  {
+   "about": "in another time zone they stay the moments they were",
+   "entry": {
+    "@type": "Event",
+    "uid": "u9",
+    "title": "Class",
+    "start": "2026-10-19T12:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly"
+    },
+    "recurrenceOverrides": {
+     "2026-10-26T12:00:00": {
+      "start": "2026-10-26T15:00:00"
+     },
+     "2026-11-02T12:00:00": {
+      "excluded": true
+     },
+     "2026-11-09T12:00:00": {
+      "start": "2026-11-09T08:00:00",
+      "timeZone": "Asia/Tokyo"
+     }
+    }
+   },
+   "change": {
+    "start": "2026-10-19T06:00:00",
+    "timeZone": "America/New_York"
+   },
+   "overrides": {
+    "2026-10-26T06:00:00": {
+     "start": "2026-10-26T10:00:00"
+    },
+    "2026-11-02T06:00:00": {
+     "excluded": true
+    },
+    "2026-11-09T06:00:00": {
+     "start": "2026-11-09T08:00:00",
+     "timeZone": "Asia/Tokyo"
+    }
+   }
+  },
+  {
+   "about": "ticked off, and moved to a day to come: to do again, what else was changed stays",
+   "entry": {
+    "@type": "Task",
+    "uid": "u10",
+    "title": "Bins",
+    "start": "2026-11-02T18:00:00",
+    "due": "2026-11-02T18:00:00",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly"
+    },
+    "recurrenceOverrides": {
+     "2026-11-02T18:00:00": {
+      "progress": "completed"
+     },
+     "2026-11-09T18:00:00": {
+      "progress": "completed"
+     },
+     "2026-11-16T18:00:00": {
+      "progress": "in-process",
+      "percentComplete": 40,
+      "title": "Both bins"
+     },
+     "2026-11-23T18:00:00": {
+      "progress": "completed"
+     }
+    }
+   },
+   "change": {
+    "start": "2026-11-05T18:00:00",
+    "due": "2026-11-05T18:00:00"
+   },
+   "overrides": {
+    "2026-11-05T18:00:00": {
+     "progress": "completed"
+    },
+    "2026-11-12T18:00:00": {
+     "progress": "completed"
+    },
+    "2026-11-19T18:00:00": {
+     "title": "Both bins"
+    },
+    "2026-11-26T18:00:00": {
+     "progress": "completed"
+    }
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly"
+   },
+   "now": "2026-11-18T12:00:00Z",
+   "ticks": 1
+  },
+  {
+   "about": "ticked off alone: nothing of its own is left",
+   "entry": {
+    "@type": "Task",
+    "uid": "u10",
+    "title": "Bins",
+    "start": "2026-11-02T18:00:00",
+    "due": "2026-11-02T18:00:00",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly"
+    },
+    "recurrenceOverrides": {
+     "2026-11-02T18:00:00": {
+      "progress": "completed"
+     }
+    }
+   },
+   "change": {
+    "start": "2026-11-04T18:00:00",
+    "due": "2026-11-04T18:00:00"
+   },
+   "overrides": null,
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly"
+   },
+   "now": "2026-11-03T12:00:00Z",
+   "ticks": 1
+  },
+  {
+   "about": "ticked off at a time of its own, which stays",
+   "entry": {
+    "@type": "Task",
+    "uid": "u10",
+    "title": "Bins",
+    "start": "2026-11-02T18:00:00",
+    "due": "2026-11-02T18:00:00",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly"
+    },
+    "recurrenceOverrides": {
+     "2026-11-09T18:00:00": {
+      "start": "2026-11-08T10:00:00",
+      "due": "2026-11-08T10:00:00",
+      "progress": "completed"
+     }
+    }
+   },
+   "change": {
+    "start": "2026-11-05T18:00:00",
+    "due": "2026-11-05T18:00:00"
+   },
+   "overrides": {
+    "2026-11-12T18:00:00": {
+     "start": "2026-11-08T10:00:00",
+     "due": "2026-11-08T10:00:00",
+     "progress": "completed"
+    }
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly"
+   },
+   "now": "2026-11-10T12:00:00Z"
+  },
+  {
+   "about": "until its last time: an hour later the last one stays",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "until": "2026-11-23T10:00:00"
+    },
+    "recurrenceOverrides": {
+     "2026-11-23T10:00:00": {
+      "title": "Last"
+     }
+    }
+   },
+   "change": {
+    "start": "2026-11-02T11:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly",
+    "until": "2026-11-23T11:00:00"
+   },
+   "overrides": {
+    "2026-11-23T11:00:00": {
+     "title": "Last"
+    }
+   }
+  },
+  {
+   "about": "until shortly before one: an earlier time adds none",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "until": "2026-11-23T09:00:00"
+    }
+   },
+   "change": {
+    "start": "2026-11-02T08:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly",
+    "until": "2026-11-22T08:00:00"
+   },
+   "overrides": null
+  },
+  {
+   "about": "until the end of a day: another time of day changes nothing",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "until": "2026-11-23T23:59:59"
+    }
+   },
+   "change": {
+    "start": "2026-11-02T18:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly",
+    "until": "2026-11-23T23:59:59"
+   },
+   "overrides": null
+  },
+  {
+   "about": "until a day, moved by days: it moves as far, and the weekday too",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "until": "2026-11-23T23:59:59",
+     "byDay": [
+      {
+       "@type": "NDay",
+       "day": "mo"
+      }
+     ]
+    }
+   },
+   "change": {
+    "start": "2026-11-10T10:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly",
+    "until": "2026-12-01T23:59:59",
+    "byDay": [
+     {
+      "@type": "NDay",
+      "day": "tu"
+     }
+    ]
+   },
+   "overrides": null
+  },
+  {
+   "about": "from all day to a time: the last day stays",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2026-11-02T00:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "daily",
+     "until": "2026-11-05T00:00:00"
+    }
+   },
+   "change": {
+    "start": "2026-11-02T09:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "daily",
+    "until": "2026-11-05T09:00:00"
+   },
+   "overrides": null
+  },
+  {
+   "about": "every month until a day: the day moves within its month",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2027-01-05T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "monthly",
+     "until": "2027-04-05T10:00:00"
+    },
+    "recurrenceOverrides": {
+     "2027-04-05T10:00:00": {
+      "title": "Last"
+     }
+    }
+   },
+   "change": {
+    "start": "2027-01-20T09:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "monthly",
+    "until": "2027-04-20T09:00:00"
+   },
+   "overrides": {
+    "2027-04-20T09:00:00": {
+     "title": "Last"
+    }
+   }
+  },
+  {
+   "about": "a day not every month has: the last one stays in its month",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2027-01-28T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "monthly",
+     "until": "2027-05-28T10:00:00"
+    }
+   },
+   "change": {
+    "start": "2027-01-31T10:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "monthly",
+    "until": "2027-05-31T10:00:00"
+   },
+   "overrides": null
+  },
+  {
+   "about": "until a month without the day: from a day every month has none is added after the last",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2027-01-31T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "monthly",
+     "until": "2027-07-01T10:00:00"
+    }
+   },
+   "change": {
+    "start": "2027-01-28T10:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "monthly",
+    "until": "2027-05-28T10:00:00"
+   },
+   "overrides": null
+  },
+  {
+   "about": "every year, into another year",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2026-12-30T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "yearly",
+     "until": "2028-12-30T10:00:00"
+    }
+   },
+   "change": {
+    "start": "2027-01-02T10:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "yearly",
+    "until": "2029-01-02T10:00:00"
+   },
+   "overrides": null
+  },
+  {
+   "about": "several weekdays, later in the day: the last one stays",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "until": "2026-11-25T10:00:00",
+     "byDay": [
+      {
+       "@type": "NDay",
+       "day": "mo"
+      },
+      {
+       "@type": "NDay",
+       "day": "we"
+      }
+     ]
+    }
+   },
+   "change": {
+    "start": "2026-11-02T12:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly",
+    "until": "2026-11-25T12:00:00",
+    "byDay": [
+     {
+      "@type": "NDay",
+      "day": "mo"
+     },
+     {
+      "@type": "NDay",
+      "day": "we"
+     }
+    ]
+   },
+   "overrides": null
+  },
+  {
+   "about": "several weekdays, from another day on: it ends when it did",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "until": "2026-11-25T10:00:00",
+     "byDay": [
+      {
+       "@type": "NDay",
+       "day": "mo"
+      },
+      {
+       "@type": "NDay",
+       "day": "we"
+      }
+     ]
+    }
+   },
+   "change": {
+    "start": "2026-11-11T09:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly",
+    "until": "2026-11-25T10:00:00",
+    "byDay": [
+     {
+      "@type": "NDay",
+      "day": "mo"
+     },
+     {
+      "@type": "NDay",
+      "day": "we"
+     }
+    ]
+   },
+   "overrides": null
+  },
+  {
+   "about": "every other week on several days, from the other week on: none after the last there was",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "interval": 2,
+     "until": "2026-11-27T10:00:00",
+     "byDay": [
+      {
+       "@type": "NDay",
+       "day": "mo"
+      },
+      {
+       "@type": "NDay",
+       "day": "we"
+      }
+     ]
+    }
+   },
+   "change": {
+    "start": "2026-11-09T10:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly",
+    "interval": 2,
+    "until": "2026-11-18T10:00:00",
+    "byDay": [
+     {
+      "@type": "NDay",
+      "day": "mo"
+     },
+     {
+      "@type": "NDay",
+      "day": "we"
+     }
+    ]
+   },
+   "overrides": null
+  },
+  {
+   "about": "a rule nobody follows here, later in the day: the last day stays",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2027-01-04T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "yearly",
+     "until": "2029-01-04T10:00:00",
+     "byYearDay": [
+      4
+     ]
+    }
+   },
+   "change": {
+    "start": "2027-01-04T12:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "yearly",
+    "until": "2029-01-04T12:00:00",
+    "byYearDay": [
+     4
+    ]
+   },
+   "overrides": null
+  },
+  {
+   "about": "until another day, just chosen: it stays what was said",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2026-11-02T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "until": "2026-11-23T10:00:00"
+    }
+   },
+   "change": {
+    "start": "2026-11-03T12:00:00",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "until": "2026-12-24T10:00:00"
+    }
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "weekly",
+    "until": "2026-12-24T10:00:00"
+   },
+   "overrides": null
+  },
+  {
+   "about": "every year on a day of the month is every month: as many as there were",
+   "entry": {
+    "@type": "Event",
+    "uid": "u11",
+    "title": "Class",
+    "start": "2026-05-06T10:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "yearly",
+     "byMonthDay": [
+      6
+     ],
+     "until": "2026-12-09T10:00:00"
+    }
+   },
+   "change": {
+    "start": "2026-05-12T10:00:00"
+   },
+   "rule": {
+    "@type": "RecurrenceRule",
+    "frequency": "yearly",
+    "byMonthDay": [
+     12
+    ],
+    "until": "2026-12-12T10:00:00"
+   },
+   "overrides": null
   }
  ]
 }

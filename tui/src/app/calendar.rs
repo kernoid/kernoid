@@ -355,7 +355,7 @@ impl App {
             let changes = series.ok().flatten().map_or(0, |series| form.loses(&series));
             if changes > 0 {
                 let saving = Saving::Event { form: Box::new(form), calendar: index, id: event.clone() };
-                self.popup = Some(Popup::Loses { saving, changes });
+                self.popup = Some(Popup::Loses { saving, changes, ticks: 0 });
                 return;
             }
         }

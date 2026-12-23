@@ -677,3 +677,89 @@ async fn an_account_keeps_its_trash_as_long_as_it_chooses_and_sends_from_its_add
     mail.set_mailbox_name(alice, alice, "").await.unwrap();
     assert!(mail.settings(alice).await.unwrap().mailbox_names.is_empty());
 }
+
+/// A hold in the tenant of `account`, as an administrator sets it (KPR 0020, 5.3).
+async fn hold(pool: &PgPool, account: Uuid, covers: &str, id: &str) {
+    let set = sqlx::query!(
+        "INSERT INTO privacy_holds (id, instance_id, owner, covers_type, covers_id, reason, set_by, set_at)
+         SELECT gen_random_uuid(), t.instance_id, t.id, $2, $3, 'a dispute', 'test', now()
+         FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1",
+        account,
+        covers,
+        id,
+    );
+    assert_eq!(set.execute(pool).await.unwrap().rows_affected(), 1);
+}
+
+async fn lift(pool: &PgPool) {
+    sqlx::query!("UPDATE privacy_holds SET lifted_at = now()").execute(pool).await.unwrap();
+}
+
+/// What a hold keeps goes nowhere for good (KPR 0020, 5.3), whatever way it is deleted; into the trash it may.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_hold_keeps_emails(pool: PgPool) {
+    let setup = setup(pool.clone(), Limits::default()).await;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let mail = &setup.mail;
+    let import = async |account: Uuid, mailbox: Uuid, name: &str| {
+        let new = NewEmail { mailbox_ids: vec![mailbox], ..NewEmail::default() };
+        mail.import_email(account, message(name, &format!("{name}@firma.example"), None, "x"), new).await.unwrap().id
+    };
+    let named = async |name: &str| {
+        mail.create_mailbox(alice, NewMailbox { name: name.into(), ..NewMailbox::default() }).await.unwrap()
+    };
+    let (case, other) = (named("Case").await, named("Other").await);
+    let trash = mail.mailbox_with_role(alice, Role::Trash).await.unwrap();
+    let (one, two) = (import(alice, case, "one").await, import(alice, case, "two").await);
+    let free = import(alice, other, "free").await;
+    let held = |result: kernoid_mail::Result<()>| assert!(matches!(result, Err(MailError::Held)), "{result:?}");
+
+    // A mailbox: with what is in it, also after it left for the trash – and what never was in it is free.
+    hold(&pool, alice, "object", &case.to_string()).await;
+    held(mail.destroy_email(alice, one).await);
+    held(mail.destroy_mailbox(alice, case, true).await);
+    mail.set_mailboxes(alice, one, &[trash]).await.unwrap();
+    held(mail.destroy_email(alice, one).await);
+    held(mail.refuse_held(alice, &[free, one]).await);
+    mail.move_to_mailbox(alice, &[two], case, trash).await.unwrap();
+    mail.destroy_email(alice, free).await.unwrap();
+    let uids = [1, 2].into();
+    let removed = mail.remove_from_mailbox(alice, trash, &uids).await.unwrap();
+    assert_eq!((removed.uids.len(), removed.held), (0, 2));
+    // Nor does the retention of the trash take them.
+    sqlx::query!("UPDATE tenants SET trash_retention_days = 1").execute(&pool).await.unwrap();
+    sqlx::query!("UPDATE email_mailboxes SET added_at = now() - interval '9 days'").execute(&pool).await.unwrap();
+    assert_eq!(mail.apply_retention(100).await.unwrap(), 0);
+    // The hold over, they go – and nothing remembers what it had kept.
+    lift(&pool).await;
+    assert_eq!(kernoid_store::holds::forget_ended(&pool).await.unwrap(), 2);
+    assert_eq!(mail.remove_from_mailbox(alice, trash, &uids).await.unwrap().uids.len(), 2);
+
+    // A thread, all mail, and a person: the neighbour's goes.
+    let (three, theirs) = (
+        import(alice, other, "three").await,
+        import(bob, mail.mailbox_with_role(bob, Role::Inbox).await.unwrap(), "four").await,
+    );
+    let thread =
+        sqlx::query_scalar!("SELECT thread_id FROM emails WHERE id = $1", three).fetch_one(&pool).await.unwrap();
+    hold(&pool, alice, "object", &thread.to_string()).await;
+    held(mail.destroy_email(alice, three).await);
+    lift(&pool).await;
+    hold(&pool, alice, "subject", &alice.to_string()).await;
+    held(mail.destroy_email(alice, three).await);
+    held(mail.destroy_mailbox(alice, other, true).await);
+    // One with nothing in it is no loss.
+    mail.destroy_mailbox(alice, case, true).await.unwrap();
+    mail.destroy_email(bob, theirs).await.unwrap();
+    lift(&pool).await;
+    hold(&pool, alice, "kind", "mail").await;
+    held(mail.destroy_email(alice, three).await);
+    lift(&pool).await;
+    // Another kind, and a hold whose end has come.
+    hold(&pool, alice, "kind", "files").await;
+    sqlx::query!("UPDATE privacy_holds SET lifted_at = NULL, ends_at = now() WHERE covers_id = 'mail'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    mail.destroy_email(alice, three).await.unwrap();
+}

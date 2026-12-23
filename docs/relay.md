@@ -76,6 +76,15 @@ way, but tokens and founding keys are not.
   pass `/relay/` on, allow bodies of 64 MiB, and name the proxy in `http.trusted_proxies`. Otherwise all clients count as
   one address.
 - **By itself**: set `http.listen = "0.0.0.0:443"` and `http.tls`. The files are read again within a minute of a change.
+  A key on an elliptic curve must name its curve, see below.
+
+To try HTTPS with a certificate of your own (the devices must trust it), name the curve in the key – the OpenSSL that
+comes with macOS otherwise writes its parameters out, and such a certificate is refused:
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve \
+  -nodes -days 365 -subj /CN=relay.example -addext subjectAltName=DNS:relay.example -keyout relay.key -out relay.pem
+```
 
 ## Configuration
 
@@ -108,13 +117,23 @@ bytes = 53687091200   # 50 GiB
 | `limits.spaces` | `1000` | how many spaces there are |
 | `limits.requests_per_second` | `50` | requests of one client address, on average; of IPv6 a /64 counts as one |
 | `limits.burst` | `1000` | how many of them at once |
+| `limits.connections` | `500` | connections open at once; one more is closed at once |
+| `limits.connections_per_address` | `100` | of one client address; those of `http.trusted_proxies` count towards `limits.connections` alone |
 | `log.filter` | `info` | targets and levels, e.g. `info,kernoid_relay=debug`; without it `RUST_LOG` |
 | `log.format` | `text` | or `json` |
 
 `0` is no limit. What exceeds a limit of storage is refused with `413` and a reason, which the program on the device
 gets to see; nothing that is stored goes away. Changes of members and of keys are still taken up to 16 MiB beyond it, so
 that somebody can be removed from a full space. Too many requests are answered with `429`; devices keep what they
-wanted to send, and send it later.
+wanted to send, and send it later. A connection on which nothing is asked for 30 seconds is closed. The system must let
+the program open more files than `limits.connections`; many allow 1024, and macOS 256 (`ulimit -n`).
+
+**Memory.** The relay reads a request whole before it can check who signed it. What all of them may take together is fixed:
+512 MiB for originals (up to 64 MiB each) and 64 MiB for everything else (up to 5 MiB each), so 576 MiB at the most, of
+which one address gets a quarter. A request counts with the size it announces, from its first byte to its answer. Others wait
+up to 30 seconds and are then answered with `503`; devices try again later. While a body is put together, the
+program needs about twice its size: with 512 MiB of uploads at once it was measured at 1.1 GiB. That is the worst case, not
+what it takes by itself. On a machine with less, let the proxy in front limit how many large uploads run at once.
 
 ## Commands
 
@@ -128,7 +147,8 @@ wanted to send, and send it later.
 | `kernoid-relay backup <FILE>` | writes a copy of the relay's file |
 | `kernoid-relay check-config` | prints the configuration, without secrets |
 
-They work beside a running relay. `GET /healthz` answers while the program runs, `GET /readyz` while its database
+They work beside a running relay. `serve` and `keys add` make a relay where none is, and say so; the others refuse and name
+the file they looked for. `GET /healthz` answers while the program runs, `GET /readyz` while its database
 answers.
 
 ## Backup
@@ -145,7 +165,10 @@ To restore, stop the relay, remove `relay.db`, `relay.db-wal` and `relay.db-shm`
 
 {: .warning }
 > A restored relay does not have what was written after the backup, and devices do not send it again. Devices that had seen
-> more than the backup holds may miss what others write next, or be refused. Go back to a backup only when the relay's
+> more than the backup holds tell their program that the relay no longer has everything they know (`SyncError::RelayBehind` in
+> `kernoid-spaces`), and may miss what others write next. If members were added or removed since the backup, they stop
+> synchronising; a device added since is told that it was removed. The devices keep what they have: found a new
+> space from one that has everything. Go back to a backup only when the relay's
 > file is lost, and make backups often.
 
 ## Limits of this mode

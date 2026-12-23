@@ -531,6 +531,12 @@ impl Session {
         let emails: Vec<Uuid> = positions.iter().map(|&position| selected.entries[position].email).collect();
         let src_uids: Vec<u32> = positions.iter().map(|&position| selected.entries[position].uid).collect();
         let mail = &self.inner.mail;
+        if is_move
+            && target.owner != selected.owner
+            && let Err(error) = mail.refuse_held(selected.owner, &emails).await
+        {
+            return mail_error(error);
+        }
         let placed = if target.owner != selected.owner {
             copy_between_stores(mail, &selected, &positions, target).await
         } else if is_move {
@@ -547,8 +553,10 @@ impl Session {
         };
         if is_move && target.owner != selected.owner {
             let uids: BTreeSet<u32> = src_uids.iter().copied().collect();
-            if let Err(error) = mail.remove_from_mailbox(selected.owner, selected.id, &uids).await {
-                return mail_error(error);
+            match mail.remove_from_mailbox(selected.owner, selected.id, &uids).await {
+                Ok(removed) if removed.held == 0 => {}
+                Ok(_) => return mail_error(MailError::Held),
+                Err(error) => return mail_error(error),
             }
         }
         let code = Code::CopyUid { uid_validity: target.info.uid_validity, source: src_uids, target: dest_uids };
@@ -576,6 +584,8 @@ impl Session {
             selected.resolve(&uids, true).into_iter().map(|position| selected.entries[position].uid).collect()
         });
         match self.inner.mail.expunge(account, selected.id, only.as_ref()).await {
+            // What a hold keeps stays, and says so – CLOSE leaves it in silence, as it says nothing of what went.
+            Ok(removed) if report && removed.held > 0 => mail_error(MailError::Held),
             Ok(_) => Status::done(),
             Err(error) => mail_error(error),
         }

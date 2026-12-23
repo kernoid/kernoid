@@ -93,14 +93,15 @@ BEGIN
     -- pruned.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON groupware_accounts, calendars, calendar_events,
                    calendar_notifications, addressbooks, contacts TO %I', runtime);
+    -- What is attached to events, tasks and contacts (KPR 0004, 20): stored, taken by what names it, and removed with
+    -- its last use.
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON groupware_blobs, groupware_blob_uses TO %I', runtime);
     -- What people keep for themselves about shared tasks, and what others did to theirs (KPR 0004, 14 and 16).
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON task_personal, tasklist_personal, task_notifications TO %I',
                    runtime);
     -- When the alerts of a task are to be looked at next (KPR 0004, 15).
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON task_alerts TO %I', runtime);
     EXECUTE format('GRANT SELECT, INSERT, DELETE ON groupware_changes TO %I', runtime);
-    -- Attachments of events, tasks and contacts (KPR 0004, 20): stored, taken by what names them, and removed with the last use.
-    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON groupware_blobs, groupware_blob_uses TO %I', runtime);
     -- Files are data like mail (RFC 0005): the store is created and changed, and removed when its person is erased;
     -- nodes, contents and locks are created, changed and destroyed; the journal is written and pruned.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON file_accounts TO %I', runtime);
@@ -177,6 +178,10 @@ BEGIN
     -- Read models of the privacy events (requests, holds, rules, settings, consent texts, consents) follow their events;
     -- a subject's consents are removed with the subject, the consent texts with their tenant.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE ON privacy_requests, privacy_holds TO %I', runtime);
+    -- What holds in force keep is asked before anything is deleted for good; what leaves something held is noted, and
+    -- forgotten when the hold ends.
+    EXECUTE format('GRANT SELECT ON privacy_holds_in_force TO %I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT, DELETE ON privacy_held_objects TO %I', runtime);
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON privacy_retention, privacy_settings TO %I', runtime);
     EXECUTE format('GRANT SELECT, INSERT, DELETE ON privacy_consent_texts TO %I', runtime);
     EXECUTE format('GRANT SELECT, INSERT, DELETE ON privacy_consents TO %I', runtime);

@@ -237,8 +237,8 @@ The numbers are in Projects.
 `Due` is a day (`2026-10-30`) or a time, or empty; what repeats, or reminds, needs it. `Privacy` says what those you
 share the list with see: `public` everything, `private` only when it is, `secret` nothing; it is there in your own lists
 only. Another `List` moves the task, and those below it along; into and out of an encrypted list nothing moves. A series
-moved to another date or time takes along what single tasks of it have of their own – changed, ticked off, removed –; if
-it repeats otherwise, that is lost, and the app asks before it saves. With one task of a series (`E`), repetition,
+moved to another date or time takes along what single tasks of it have of their own – changed, ticked off, removed –, [as
+far as it can]({{ '/calendars/#changing-a-whole-series' | relative_url }}); before any of it is lost, the app asks. With one task of a series (`E`), repetition,
 privacy and list are left out: they belong to all of it.
 
 A reminder shows in the status line while the app is open. From a shared list reminders come only to those subscribed
@@ -254,8 +254,8 @@ makes one, `🔒` marks what is in them, and `Calendar:` or `Address book:` in t
 contact. Nobody can be invited from an encrypted calendar; an event or contact does not move into an encrypted
 collection or out of one; files are imported into the first one that is not encrypted, and what is saved to a file is
 not encrypted there. One event of a series can be changed or deleted here and shows so in the web app and the app for
-phones and computers. As in every calendar, a series moved to another time takes its single changes along; if it repeats
-otherwise they are lost, and the app asks first.
+phones and computers. As in every calendar, a series moved to another time takes its single changes along [as far as it
+can]({{ '/calendars/#changing-a-whole-series' | relative_url }}); before any is lost, the app asks.
 
 `OPEN`: tasks written to a file or read from one,
 sharing a list from here.

@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0152). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0160). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 **Behind a reverse proxy, name it in `http.trusted_proxies`:** requests without a login are now bounded per client address
@@ -28,10 +28,11 @@ reactivates the account.
   reminders and notices reach people without a mailbox here at the address they confirmed. An installation with calendars
   but `services.mail = false` treats all its accounts so, whatever services they have. The web app, `kernoid-client` and
   what builds on it ask for invitations only where the account has mail, and say so where nobody can be invited
-  (`can_invite`; `canInvite` in both SDKs).
+  (`can_invite`; `canInvite` in both SDKs). Over CalDAV and CardDAV such people are found and shared with by that address
+  too, as over JMAP; service accounts are no longer among JMAP's principals.
 - **A relay by itself, ready to run** (KPR 0012, 14; KPR 0025, 2): the program `kernoid-relay` keeps the end-to-end
   encrypted spaces of the programs one names in one file of SQLite – or in PostgreSQL –, without accounts and object
-  storage. Holders of a founding key found spaces, or anyone, or nobody; with limits of storage and requests, backups
+  storage. Holders of a founding key found spaces, or anyone, or nobody; with limits of storage, requests, connections and memory, backups
   while it runs, and TLS. `cargo install kernoid-relay --locked --no-default-features --features program`, the image
   `ghcr.io/kernoid/kernoid-relay`, a Nix package and NixOS module, or `kernoid relay-alone` with the same commands. New page
   [A relay by itself](https://kernoid.dev/relay/). For programs with a relay of their own: `Relay::with_space_quota`,
@@ -107,7 +108,7 @@ reactivates the account.
 - The Rust SDK opens a draft for changing (`mail::draft`).
 - **Encrypted task lists and calendars in the app kit** (KPR 0006, 7): read and written with the account's key unlocked;
   without it the page says why, and unlocks. Encrypted lists are made, renamed and deleted there; encrypted calendars
-  are made in the web app or the terminal app. What the web app stores, the app reads, and the
+  are made in the web app or the terminal app; one event of a series changes on its own too. What the web app stores, the app reads, and the
   other way round. `Kernoid.createTaskList` takes `encrypted`; `TaskList` and `Calendar` have `encrypted` and `shut`; in
   the Rust SDK `tasks::sealed`, `calendars::sealed` and `E2e::sealed_entries`, `add_sealed` ….
 - **Encrypted address books in the app kit**, read, searched and written like encrypted calendars. A new contact goes to
@@ -149,8 +150,17 @@ reactivates the account.
 - **Privacy and retention in SQLite, and without kernoid** (KPR 0020, 4.5): the feature `privacy` of `kernoid-platform` works in
   PostgreSQL and, with `sqlite`, in SQLite. `Privacy::alone` gives a program without kernoid the same requests, holds, rules,
   consents and exports, with a log of its own in place of the event store and any object storage of `kernoid-blob`.
-- **Holds on single objects** – as programs set them – are respected by kernoid's stores: an erasure holds back the kind the
-  object is of, and the retention of trash and junk passes over it. The API shows such a hold with `object`.
+- **Holds on single objects** (KPR 0020, 5.2; REST and GraphQL `object`, `kernoid privacy hold --object`): an email, thread,
+  mailbox, file, folder, vault, calendar, task list, address book, an entry of one, or a space. An erasure holds back the
+  kind the object is of, and the retention of trash and junk passes over it.
+- **What a hold covers can no longer be deleted for good by people and programs** (KPR 0020, 5.3; migration 0160): JMAP answers
+  `forbidden`, DAV 403, IMAP `NO`, POP3 `-ERR`, each saying that a hold is in force. The trash stays usable; every version
+  of a held file is kept. Before, a hold stopped erasures and retention only. A hold on spaces keeps the space of a
+  deleted vault.
+- **`kernoid privacy bring-back`** keeps one erased person or deleted tenant when a backup is restored, instead of removing
+  the whole list; `scripts/restore-check.sh` tries both with the real binary.
+- Requests about privacy say whether they can be withdrawn (`can_withdraw`), and `GET /v1/account/privacy` how long an erasure
+  could be (`grace_days`).
 - **Devices without a server** (KPR 0012, 16 to 22): the devices of a space exchange it directly, at configured
   addresses – in a local network or a VPN – over mutual TLS 1.3 with the post-quantum key exchange, each proving a key of the
   roster; `kernoid_spaces::peer` (the feature `peer`). New among them: a roster that may fork and is resolved by rule,
@@ -265,7 +275,13 @@ reactivates the account.
 - `kernoid-relay`: what only a relay inside kernoid needs – `Relay::new`, `holder`, `remove_destroyed_vaults` – is in the
   feature `installation`, on by default.
 - Certificates from files (`mail.tls`, and `http.tls` beside ACME) are refused, with a message, when the key is another's; a changed pair
-  that does not fit yet keeps the one in use.
+  that does not fit yet keeps the one in use. Refused, too, are certificates whose key writes out the parameters of its elliptic curve
+  instead of naming it (which RFC 5480 forbids) – LibreSSL, the `openssl` of macOS, makes such by default. A
+  fitting one: `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve …`.
+- `kernoid-spaces`: synchronising with a relay that no longer has what a device read from it or wrote to it – it was
+  restored from a backup – ends with the new error `SyncError::RelayBehind` instead of going on in silence. Whoever matches
+  `SyncError` exhaustively has one more case; `StreamBackend::last_stream_record` has a default.
+  `Streams::read_on` reads what is new without that end, for changes that follow; vaults and collections use it.
 - The TypeScript SDK moved from `web/sdk` to `kit/ts` and from AGPL to MIT. `OidcClient` fetches discovery and keys
   anew after a failure instead of remembering it. `progressOf`: a participant who said nothing about their progress has
   not done the task.
@@ -407,6 +423,11 @@ reactivates the account.
   `kernoid_db::Error`, and there is a variant `Objects`; `Privacy::events` is an `Option`; `SubjectKeys` takes a transaction of
   either database and has no `pool`; `read_export` gives a stream whose errors are `PrivacyError`s. **`Holder` has the new
   method `objects`** every holder has to answer: which of the ids a hold names are the subject's, and of which kind.
+- **An erasure without a grace period cannot be withdrawn**, not even in the moments before the worker begins; it is refused
+  instead of depending on who is faster.
+- For those who build on the crates, holds add: `Mail::expunge` and `Mail::remove_from_mailbox` return `Removed` – the UIDs
+  gone, and whether some were held –, new variants `Held` of `MailError`, `FilesError`, `GroupwareError` and `NotifyError` (and
+  its `Holds`), and the provided methods `Holder::kind_of` and `Recipients::held`.
 - **An erasure is done once the list of erased subjects is stored**, which is now written for many at once: deleting a tenant with
   thousands of accounts wrote it once for each.
 - `Limits::blocks` reads in pages: it takes the last block seen and a limit. The lists of blocks in REST, GraphQL and
@@ -459,6 +480,7 @@ reactivates the account.
 - A hold on a single object was shown as one on a kind.
 - A request about privacy moved one step every five minutes, so that a person to be erased stayed logged in for up to ten:
   the worker now begins at once, logs the person out first and goes on as long as there is something to do.
+- Two requests of the same kind for one person, made at the same moment, were both opened.
 - A hold now keeps the trash and junk of whom it covers from being emptied by their retention.
 - A stream purged while the relay could not be reached is removed there even if another device gave it a new key
   meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
@@ -469,8 +491,19 @@ reactivates the account.
   came back, and a changed one stayed beside the new one.
 - The same in the Rust SDK, and so in the terminal app and the app kit, for calendars and task lists, encrypted ones too:
   `calendars::update`, `calendars::sealed::update` and `TaskForm::patch` take along what single instances have of their
-  own. Only a series that repeats otherwise loses it (`EventForm::loses`, `TaskForm::loses` tell how many), and the
-  terminal app asks before. Changing an event also no longer makes one that repeats every other week weekly.
+  own. Changing an event also no longer makes one that repeats every other week weekly.
+- Where a series names its one weekday or day of the month, that day moves with it: a Monday series moved to Tuesday had one
+  Tuesday and went on on Mondays. With several days, or a position such as "the first Monday", the rule stays and so do the
+  days of its instances. What single instances have of their own without an instance left is dropped instead of showing as
+  one more date, and a task ticked off is to do again if it moves to a time to come. The web app, the terminal app and the
+  app kit ask before single changes are lost (in the Rust SDK `EventForm::loses`, `TaskForm::loses` and `unticks`; in
+  `kernoid_bridge` `Kernoid.eventLoses` and `taskLoses`).
+- A series that ends on a day keeps its last instance when it is moved: a later time of day dropped it, an earlier one or
+  another day could add one. The rule's `until` moves with the start now; where the rule stays on its own days, the last
+  instance stays the last.
+- The web app's form of a task that repeats dropped every single change, ticks too, when a date changed. "All tasks of the
+  series" now shows the date the series begins at, as for events.
+- The app kit moved an event made in another time zone by the hours between when anything in it was changed.
 - The web app says so where an erasure begins at once and cannot be withdrawn – no grace period is set –, names holds on
   single objects, and says that a deleted tenant is deleted again after an older backup is restored.
   `/v1/account/privacy` tells the days (`grace_days`).

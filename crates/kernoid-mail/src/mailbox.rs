@@ -342,6 +342,10 @@ impl Mail {
         if mailbox.has_email && !remove_emails {
             return Err(MailError::MailboxHasEmail);
         }
+        let held = locked.held(&mut tx).await?;
+        if held.one_of(&[id]) {
+            return Err(MailError::Held);
+        }
         let modseq = locked.next_modseq(&mut tx).await?;
         let emails = sqlx::query!(
             r#"SELECT em.email_id,
@@ -351,9 +355,13 @@ impl Mail {
         )
         .fetch_all(&mut *tx)
         .await?;
+        let last: Vec<Uuid> = emails.iter().filter(|row| !row.elsewhere).map(|row| row.email_id).collect();
+        if !email::kept(&mut tx, &held, &last).await?.is_empty() {
+            return Err(MailError::Held);
+        }
         for row in emails {
             if row.elsewhere {
-                email::leave_mailbox(&mut tx, &locked, modseq, row.email_id, id).await?;
+                email::leave_mailbox(&mut tx, &locked, &held, modseq, row.email_id, id).await?;
             } else {
                 email::destroy_in(&mut tx, &mut locked, modseq, row.email_id).await?;
             }

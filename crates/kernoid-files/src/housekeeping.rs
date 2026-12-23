@@ -40,7 +40,7 @@ impl Files {
             r#"WITH RECURSIVE held AS (
                  SELECT h.owner, h.covers_type, h.covers_id,
                         CASE WHEN h.covers_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN h.covers_id::uuid END AS id
-                 FROM privacy_holds h WHERE h.lifted_at IS NULL AND (h.ends_at IS NULL OR h.ends_at > now())
+                 FROM privacy_holds_in_force h
              ),
              kept AS (
                  (SELECT n.id, n.parent_id, n.account_id FROM held JOIN file_nodes n ON n.id = held.id
@@ -73,7 +73,7 @@ impl Files {
             match self.destroy(&FileAccess::own(node.account_id), node.id, true).await {
                 Ok(_) => destroyed += 1,
                 // Gone meanwhile; or too large to destroy at once – it stays until someone removes it in parts.
-                Err(FilesError::NotFound(_)) => {}
+                Err(FilesError::NotFound(_) | FilesError::Held) => {}
                 Err(error) => tracing::warn!(%error, node = %node.id, "emptying a trash"),
             }
         }
@@ -90,7 +90,7 @@ impl Files {
                 r#"WITH RECURSIVE held AS (
                      SELECT h.owner, h.covers_type, h.covers_id,
                             CASE WHEN h.covers_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN h.covers_id::uuid END AS id
-                     FROM privacy_holds h WHERE h.lifted_at IS NULL AND (h.ends_at IS NULL OR h.ends_at > now())
+                     FROM privacy_holds_in_force h
                  ),
                  kept AS (
                      (SELECT n.id, n.parent_id, n.account_id FROM held JOIN file_nodes n ON n.id = held.id

@@ -598,6 +598,7 @@ scripts/client-check.sh   # the SDKs (ONLY=typescript, ONLY=flutter: that one al
 scripts/peer-check.sh     # folders without a server: processes of kernoid-tui over the loopback
 scripts/relay-check.sh    # the spaces' suites against the relay by itself: SQLite, PostgreSQL, kernoid relay-alone
 scripts/profile-check.sh  # identity alone (and later the relay alone) against this checkout's kernoid
+scripts/restore-check.sh  # a backup from before an erasure restored: erased again, or brought back (KPR 0020, 4.4)
 (cd tui && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 (cd operator && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 scripts/semver-check.sh      # breaks in the kit's public interfaces since the last release (cargo-semver-checks 0.51.0)

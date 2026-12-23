@@ -2703,6 +2703,7 @@ dependencies = [
  "kernoid-config",
  "kernoid-crypt",
  "kernoid-db",
+ "kernoid-http",
  "kernoid-privacy",
  "kernoid-spaces",
  "kernoid-store",

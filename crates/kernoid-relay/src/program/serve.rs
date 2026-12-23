@@ -27,7 +27,11 @@ const CLEAN_UP: Duration = Duration::from_secs(60 * 60);
 
 pub(super) async fn serve(config: Config) -> error::Result<()> {
     log::init(Filter::from_setting_or_env(config.log.filter.as_deref())?, config.log.format, None::<()>)?;
+    let new = config.is_new();
     let opened = Opened::open(&config).await?;
+    if new {
+        tracing::info!(file = %config.file().display(), "no relay was here: a new one was made");
+    }
     let relay = opened.relay(&config);
     let stop = CancellationToken::new();
 
@@ -64,7 +68,12 @@ pub(super) async fn serve(config: Config) -> error::Result<()> {
             stop.cancel();
         }
     };
-    listener::serve(listener, tls, app(relay, &config), shutdown, GRACE).await?;
+    let connections = listener::Connections {
+        total: config.limits.connections as usize,
+        per_address: config.limits.connections_per_address as usize,
+        proxies: config.http.trusted_proxies.clone(),
+    };
+    listener::serve_within(listener, tls, app(relay, &config), connections, shutdown, GRACE).await?;
     let _ = cleaning.await;
     Ok(())
 }

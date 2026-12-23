@@ -253,6 +253,27 @@ impl Holder for MailHolder {
         })
     }
 
+    /// Messages, threads and mailboxes.
+    fn kind_of<'a>(&'a self, tenant: &'a str, id: &'a str) -> BoxFuture<'a, Result<Option<String>, HolderError>> {
+        Box::pin(async move {
+            let (Ok(tenant), Ok(id)) = (Uuid::parse_str(tenant), Uuid::parse_str(id)) else { return Ok(None) };
+            let found = sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT 1 FROM emails o JOIN accounts a ON a.id = o.account_id
+                                  WHERE o.id = $1 AND a.tenant_id = $2)
+                       OR EXISTS (SELECT 1 FROM threads o JOIN accounts a ON a.id = o.account_id
+                                  WHERE o.id = $1 AND a.tenant_id = $2)
+                       OR EXISTS (SELECT 1 FROM mailboxes o JOIN accounts a ON a.id = o.account_id
+                                  WHERE o.id = $1 AND a.tenant_id = $2) AS "found!""#,
+                id,
+                tenant,
+            )
+            .fetch_one(&self.mail.pool)
+            .await
+            .map_err(failed)?;
+            Ok(found.then(|| KIND.to_owned()))
+        })
+    }
+
     fn export<'a>(
         &'a self,
         subject: &'a Subject,

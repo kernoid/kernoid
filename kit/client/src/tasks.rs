@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use jiff::{SignedDuration, Span, ZonedDateTime, civil::DateTime, tz::TimeZone};
+use jiff::{SignedDuration, Span, Timestamp, ZonedDateTime, civil::DateTime, tz::TimeZone};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -14,7 +14,7 @@ use crate::{
     Client, Error, Result, TASKS,
     calendars::{format_duration, make_all, parse_duration},
     ids_of,
-    instances::following,
+    instances::{Following, following},
 };
 
 pub mod sealed;
@@ -588,13 +588,37 @@ impl TaskForm {
     }
 
     /// How many single changes of the series `task` – tasks of it changed, ticked off or removed one by one – are lost when
-    /// it is saved like this: all if it repeats otherwise or not at all, none if it only moves.
+    /// it is saved like this: all if it repeats otherwise or not at all, those without an instance if it moves off the days
+    /// its rule names. Not counted are ticks that end by it ([`Self::unticks`]).
     pub fn loses(&self, task: &Task) -> usize {
-        let lost = self.patch(task).get("recurrenceOverrides").is_some_and(Value::is_null);
-        task.recurrence_overrides.as_ref().filter(|_| lost).map_or(0, BTreeMap::len)
+        self.follows(task).changes
+    }
+
+    /// How many tasks of the series `task` are to do again when it is saved like this: ticked off when they had come, they
+    /// move to a time that has not.
+    pub fn unticks(&self, task: &Task) -> usize {
+        self.follows(task).ticks
+    }
+
+    fn follows(&self, task: &Task) -> Following {
+        let before = task.series();
+        let mut after = before.clone();
+        after.extend(self.patched(&Self::of(task, self.time_zone.clone()), Some(task)));
+        after.retain(|_, value| !value.is_null());
+        following(&before, &after, Timestamp::now())
     }
 
     fn changes(&self, was: &Self, task: Option<&Task>) -> Map<String, Value> {
+        let mut out = self.patched(was, task);
+        // What single instances have goes along to another time.
+        if let Some(task) = task {
+            self.follows(task).write(&mut out);
+        }
+        out
+    }
+
+    /// What the form itself changes.
+    fn patched(&self, was: &Self, task: Option<&Task>) -> Map<String, Value> {
         let mut out = Map::new();
         let text = |text: &str| if text.trim().is_empty() { Value::Null } else { json!(text) };
         if self.title != was.title {
@@ -651,15 +675,6 @@ impl TaskForm {
                 }
                 _ => None,
             };
-        }
-        if let Some(before) = task.map(Task::series) {
-            // What single instances have goes along to another time.
-            let mut after = before.clone();
-            after.extend(out.clone());
-            after.retain(|_, value| !value.is_null());
-            if let Some(overrides) = following(&before, &after) {
-                out.insert("recurrenceOverrides".into(), overrides);
-            }
         }
         // A reminder needs the time it is before.
         let reminder = if due.is_none() && moved { Reminder::None } else { self.reminder };

@@ -728,3 +728,69 @@ async fn without_mail_there_is_no_scheduling(pool: PgPool) {
     let body = text(&setup.request(erika, "PROPFIND", &home, &[("depth", "1")], all).await);
     assert!(body.contains("Calendar") && body.contains("Tasks") && !body.contains("box/"), "{body}");
 }
+
+/// A hold in the tenant of `account`, as an administrator sets it (KPR 0020, 5.3).
+async fn hold(pool: &PgPool, account: Uuid, covers: &str, id: &str) {
+    let set = sqlx::query!(
+        "INSERT INTO privacy_holds (id, instance_id, owner, covers_type, covers_id, reason, set_by, set_at)
+         SELECT gen_random_uuid(), t.instance_id, t.id, $2, $3, 'a dispute', 'test', now()
+         FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1",
+        account,
+        covers,
+        id,
+    );
+    assert_eq!(set.execute(pool).await.unwrap().rows_affected(), 1);
+}
+
+async fn lift(pool: &PgPool) {
+    sqlx::query!("UPDATE privacy_holds SET lifted_at = now()").execute(pool).await.unwrap();
+}
+
+/// CalDAV and CardDAV delete nothing a hold keeps; what is held may still be changed (KPR 0020, 5.3).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_hold_keeps_entries(pool: PgPool) {
+    let setup = setup(pool.clone()).await;
+    let alice = setup.account("alice").await;
+    let home = format!("/dav/calendars/{alice}/");
+    let mkcalendar = r#"<C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"/>"#;
+    for name in ["work", "play"] {
+        let made = setup.request(alice, "MKCALENDAR", &format!("{home}{name}/"), &[], mkcalendar).await;
+        assert_eq!(made.status(), StatusCode::CREATED, "{}", text(&made));
+    }
+    let (one, two) = (format!("{home}work/one.ics"), format!("{home}play/two.ics"));
+    for (path, uid) in [(&one, "one@firma"), (&two, "two@firma")] {
+        let put = setup.request(alice, "PUT", path, &[], &event(uid, "20261102T140000Z", "", "Once")).await;
+        assert_eq!(put.status(), StatusCode::CREATED);
+    }
+    let work = sqlx::query_scalar!("SELECT calendar_id FROM calendar_events WHERE uid = 'one@firma'");
+    let work = work.fetch_one(&pool).await.unwrap();
+    hold(&pool, alice, "object", &work.to_string()).await;
+
+    let refused = setup.request(alice, "DELETE", &one, &[], "").await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert!(text(&refused).contains("a hold is in force") && !text(&refused).contains("dispute"), "{}", text(&refused));
+    assert_eq!(setup.request(alice, "DELETE", &format!("{home}work/"), &[], "").await.status(), StatusCode::FORBIDDEN);
+    let changed = event("one@firma", "20261102T140000Z", "", "Later");
+    assert_eq!(setup.request(alice, "PUT", &one, &[], &changed).await.status(), StatusCode::NO_CONTENT);
+    // Moved into another calendar it stays held; what lies there of its own is free.
+    let to = format!("https://login.firma.example{home}play/one.ics");
+    let moved = setup.request(alice, "MOVE", &one, &[("destination", &to)], "").await;
+    assert_eq!(moved.status(), StatusCode::CREATED, "{}", text(&moved));
+    let one = format!("{home}play/one.ics");
+    assert_eq!(setup.request(alice, "DELETE", &one, &[], "").await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(setup.request(alice, "DELETE", &two, &[], "").await.status(), StatusCode::NO_CONTENT);
+    lift(&pool).await;
+    assert_eq!(setup.request(alice, "DELETE", &one, &[], "").await.status(), StatusCode::NO_CONTENT);
+
+    // Contacts, by their kind; the calendars are another.
+    let card = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c@firma\r\nFN:Carol\r\nEND:VCARD\r\n";
+    let book = sqlx::query_scalar!("SELECT resource_name FROM addressbooks WHERE account_id = $1 LIMIT 1", alice);
+    setup.request(alice, "PROPFIND", &format!("/dav/addressbooks/{alice}/"), &[("depth", "1")], "").await;
+    let carol = format!("/dav/addressbooks/{alice}/{}/carol.vcf", book.fetch_one(&pool).await.unwrap());
+    assert_eq!(setup.request(alice, "PUT", &carol, &[], card).await.status(), StatusCode::CREATED);
+    hold(&pool, alice, "kind", "contacts").await;
+    assert_eq!(setup.request(alice, "DELETE", &carol, &[], "").await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(setup.request(alice, "DELETE", &format!("{home}play/"), &[], "").await.status(), StatusCode::NO_CONTENT);
+    lift(&pool).await;
+    assert_eq!(setup.request(alice, "DELETE", &carol, &[], "").await.status(), StatusCode::NO_CONTENT);
+}

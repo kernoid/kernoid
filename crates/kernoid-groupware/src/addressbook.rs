@@ -9,6 +9,7 @@ use crate::{
     Groupware, GroupwareError, Result,
     changes::{self, Change, Entry, Guests, ObjectType},
     check_collection_name,
+    holder::CONTACTS,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -278,11 +279,17 @@ impl Groupware {
         )
         .fetch_all(change.connection())
         .await?;
-        let sealed = crate::sealed::sizes(change.connection(), id).await?;
+        let sealed = crate::sealed::items(change.connection(), id).await?;
         if (!contacts.is_empty() || !sealed.is_empty()) && !remove_contacts {
             return Err(GroupwareError::NotEmpty);
         }
-        let sealed_freed: i64 = sealed.iter().sum();
+        let held = change.held().await?;
+        let ids: Vec<Uuid> =
+            contacts.iter().map(|contact| contact.id).chain(sealed.iter().map(|item| item.id)).collect();
+        if held.one_of(&[id]) || held.one_of(&ids) || !ids.is_empty() && held.all_of(CONTACTS) {
+            return Err(GroupwareError::Held);
+        }
+        let sealed_freed: i64 = sealed.iter().map(|item| item.size).sum();
         crate::sealed::remove_collection(change.connection(), id).await?;
         let modseq = change.next_modseq().await?;
         let mut freed = sealed_freed;

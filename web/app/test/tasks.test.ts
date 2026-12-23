@@ -16,6 +16,7 @@ import {
   level,
   LEVELS,
   localIn,
+  loses,
   overdue,
   parentOf,
   seconds,
@@ -144,18 +145,32 @@ describe("the form of a task", () => {
     expect(changes(form, { ...form, date }, instance, true)).toEqual({ due: "2026-11-03T09:00:00", start: "2026-11-03T08:00:00" });
   });
 
-  it("begins a series anew when its dates change, and ends it with its date", () => {
+  it("takes the single tasks of a series along to other dates, and ends it with its date", () => {
     const series = task("s", {
       start: "2026-11-02T00:00:00",
       due: "2026-11-02T00:00:00",
       showWithoutTime: true,
       recurrenceRule: { "@type": "RecurrenceRule", frequency: "daily" },
-      recurrenceOverrides: { "2026-11-02T00:00:00": { progress: "completed" } },
+      recurrenceOverrides: { "2026-11-02T00:00:00": { progress: "completed" }, "2026-11-04T00:00:00": { title: "Twice" } },
     });
     const form = formOf(series);
-    expect(changes(form, { ...form, date: "2026-11-09" }, series)).toMatchObject({
-      start: "2026-11-09T00:00:00", due: "2026-11-09T00:00:00", recurrenceOverrides: null,
+    const later = changes(form, { ...form, date: "2026-11-09" }, series, false, new Date("2026-11-20T12:00:00Z"));
+    expect(later).toMatchObject({
+      start: "2026-11-09T00:00:00", due: "2026-11-09T00:00:00",
+      recurrenceOverrides: { "2026-11-09T00:00:00": { progress: "completed" }, "2026-11-11T00:00:00": { title: "Twice" } },
     });
+    expect(later).not.toHaveProperty("recurrenceRule");
+    expect(loses(series, later, new Date("2026-11-20T12:00:00Z"))).toMatchObject({ changes: 0, ticks: 0 });
+    // Ticked off when it had come, not when it comes again.
+    const now = new Date("2026-11-03T12:00:00Z");
+    const again = changes(form, { ...form, date: "2026-11-09" }, series, false, now);
+    expect(again.recurrenceOverrides).toEqual({ "2026-11-11T00:00:00": { title: "Twice" } });
+    expect(loses(series, again, now)).toMatchObject({ changes: 0, ticks: 1 });
+    // Every third day leaves the fourth of November out, every week is another series.
+    const seldom = changes(form, { ...form, interval: 3 }, series);
+    expect(seldom).toEqual({ recurrenceRule: { "@type": "RecurrenceRule", frequency: "daily", interval: 3 }, recurrenceOverrides: { "2026-11-02T00:00:00": { progress: "completed" } } });
+    expect(loses(series, seldom).changes).toBe(1);
+    expect(loses(series, changes(form, { ...form, repeat: "weekly" }, series)).changes).toBe(2);
     expect(changes(form, { ...form, date: "", repeat: "" }, series)).toMatchObject({
       due: null, start: null, recurrenceRule: null, recurrenceOverrides: null,
     });

@@ -78,6 +78,8 @@ required-features = ["program"]
 http-body-util = "0.1.5"
 kernoid-config = { path = "../kernoid-config" }
 kernoid-base = { path = "../../kit/base", features = ["log"] }
+kernoid-crypt = { path = "../../kit/crypt", default-features = false, features = ["pki"] }
+kernoid-http = { path = "../../kit/http" }
 kernoid-spaces = { path = "../../kit/spaces" }
 kernoid-store = { path = "../kernoid-store" }
 sqlx = { version = "0.9.0", default-features = false, features = ["migrate", "runtime-tokio", "postgres", "macros"] }

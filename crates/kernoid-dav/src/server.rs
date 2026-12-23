@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use kernoid_groupware::holder::{CALENDARS, CONTACTS};
 use kernoid_groupware::{
     AddressBookUpdate, Attempts, CalendarUpdate, EventInfo, Expect, Groupware, GroupwareError, Level, NewAddressBook,
     NewCalendar, PrincipalInfo, ScheduleRefusal, Viewer, ical,
@@ -97,6 +98,14 @@ fn status(status: StatusCode) -> DavResponse {
     response
 }
 
+/// An answer that says in words what no condition of the protocols says.
+fn text(code: StatusCode, text: &str) -> DavResponse {
+    let mut response = http::Response::new(text.as_bytes().to_vec());
+    *response.status_mut() = code;
+    response.headers_mut().insert(http::header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+    response
+}
+
 fn condition(code: StatusCode, condition: Condition) -> DavResponse {
     xml(code, ErrorResponse(condition))
 }
@@ -165,6 +174,7 @@ impl Dav {
                 | GroupwareError::NotEmpty
                 | GroupwareError::Private
                 | GroupwareError::GuestPrivacy => status(StatusCode::FORBIDDEN),
+                error @ GroupwareError::Held => text(StatusCode::FORBIDDEN, &error.to_string()),
                 GroupwareError::CannotCalculateChanges => condition(StatusCode::FORBIDDEN, Condition::ValidSyncToken),
                 other => {
                     tracing::warn!(error = %other, "dav request failed");
@@ -742,6 +752,9 @@ impl Dav {
                 loop {
                     let found = self.groupware.event_data(source, &[event.id]).await?.pop();
                     let (event, text) = found.ok_or(Error::NotFound)?;
+                    if is_move {
+                        self.groupware.refuse_held(from.owner(), CALENDARS, event.calendar, event.id).await?;
+                    }
                     let text = self.groupware.with_attachments_taken(source, target, text).await?;
                     self.groupware.put_copy(target, to_id, to_name, &text).await?;
                     if !is_move {
@@ -759,6 +772,9 @@ impl Dav {
                 loop {
                     let found = self.groupware.contact_data(from.owner(), &[contact.id]).await?.pop();
                     let (contact, text) = found.ok_or(Error::NotFound)?;
+                    if is_move {
+                        self.groupware.refuse_held(from.owner(), CONTACTS, contact.addressbook, contact.id).await?;
+                    }
                     let text = self.groupware.with_attachments_taken(source, target, text).await?;
                     self.groupware.put_contact(target, to_id, to_name, &text, Expect::Any).await?;
                     if !is_move {

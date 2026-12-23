@@ -243,6 +243,7 @@ impl From<GroupwareAdminError> for Failure {
             | GroupwareError::UidConflict(_)
             | GroupwareError::IsDefault
             | GroupwareError::NotEmpty
+            | GroupwareError::Held
             | GroupwareError::Private
             | GroupwareError::GuestPrivacy
             | GroupwareError::CannotCalculateChanges => Code::BadRequest,

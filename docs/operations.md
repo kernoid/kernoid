@@ -280,8 +280,13 @@ the object storage would refer to content that is missing – avoid it by the or
 
 **Who was erased since the backup is erased again**, and deleted tenants are deleted again: a sealed list in object storage
 (`tenants/<instance>/privacy/erased-subjects.json`) tells `kernoid migrate` and the worker ([Privacy]({{ '/privacy/' |
-relative_url }})). Keep the current list when an older copy of the bucket is restored. A deleted tenant stays away as long as
-the list names it.
+relative_url }})). Keep the current list when an older copy of the bucket is restored. With `[blob] kind = "database"` the
+list is a row of the table `blob_objects`: save it before the restore and put it back before `kernoid migrate`, as
+`scripts/restore-check.sh` does.
+
+**To have a person or a tenant back** that was erased or deleted by mistake: restore the backup, and before
+`kernoid migrate`, with no kernoid running on that database, `kernoid privacy bring-back <account or tenant>`. It takes them off the list
+– a tenant with its people – and leaves everybody else on it. It is in the tenant's audit log.
 
 Sessions, codes and tokens in the backup are restored with it – end them if the backup may have fallen into other
 hands: `kernoid signing-key add` and `activate` for each instance (old ID tokens stop verifying once the old key is

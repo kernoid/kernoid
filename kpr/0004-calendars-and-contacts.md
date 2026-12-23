@@ -166,7 +166,9 @@ HTTP Basic over HTTPS.
   `DELETE`, `COPY`, `MOVE`, `REPORT`, and `POST` to the outbox.
 - **Reports:** `calendar-query`, `calendar-multiget`, `free-busy-query`, `addressbook-query`, `addressbook-multiget`,
   `sync-collection` (RFC 6578), `expand-property`, `principal-match`, `principal-property-search`,
-  `acl-principal-prop-set`.
+  `acl-principal-prop-set`. Searching for people, and sharing with an address, finds who JMAP's principals show, by what
+  they show (KPR 0003, 2): who has no address here by the username, else by the contact address – to share, a confirmed
+  one.
 - **Tags:** an ETag is the `modseq` of the resource's last change; a collection's sync token is
   `urn:kernoid:sync:<modseq>`, its `getctag` the same number. A sync reads `groupware_changes` from the token; a token
   older than the journal answers `valid-sync-token` and the client starts over.

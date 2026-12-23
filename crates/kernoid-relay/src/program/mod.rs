@@ -116,15 +116,15 @@ impl Program {
                 Ok(())
             }
             Command::Backup { file } => {
-                let Some(sqlite) = Opened::open(&config).await?.sqlite else {
+                let Some(sqlite) = Opened::existing(&config).await?.sqlite else {
                     bail!("the relay is in PostgreSQL: back it up with PostgreSQL's own tools, e.g. pg_dump");
                 };
                 sqlite.backup(&file).await.with_context(|| format!("writing {}", file.display()))?;
                 println!("{}", file.display());
                 Ok(())
             }
-            Command::Spaces(command) => spaces(&Opened::open(&config).await?, &config, command).await,
-            Command::Keys(command) => keys(&Opened::open(&config).await?.keys, command).await,
+            Command::Spaces(command) => spaces(&Opened::existing(&config).await?, &config, command).await,
+            Command::Keys(command) => keys(&config, command).await,
         }
     }
 }
@@ -138,6 +138,14 @@ struct Opened {
 }
 
 impl Opened {
+    /// For commands that only make sense where a relay is: a mistyped directory is told rather than made.
+    async fn existing(config: &Config) -> error::Result<Self> {
+        if config.is_new() {
+            bail!("no relay is here: {} does not exist – see --data and `data`", config.file().display());
+        }
+        Self::open(config).await
+    }
+
     async fn open(config: &Config) -> error::Result<Self> {
         let (db, sqlite): (Db, _) = match &config.database.url {
             Some(url) => {
@@ -150,7 +158,7 @@ impl Opened {
             }
             None => {
                 make_directory(&config.data).with_context(|| format!("making {}", config.data.display()))?;
-                let file = config.data.join("relay.db");
+                let file = config.file();
                 let sqlite = SqliteDb::open(&file).await.with_context(|| format!("opening {}", file.display()))?;
                 (sqlite.clone().into(), Some(sqlite))
             }
@@ -209,17 +217,25 @@ async fn spaces(opened: &Opened, config: &Config, command: SpacesCommand) -> err
     Ok(())
 }
 
-async fn keys(keys: &Keys, command: KeysCommand) -> error::Result<()> {
+async fn keys(config: &Config, command: KeysCommand) -> error::Result<()> {
     match command {
-        KeysCommand::Add { name } => println!("{}", keys.add(&name).await?),
+        KeysCommand::Add { name } => {
+            let new = config.is_new();
+            let key = Opened::open(config).await?.keys.add(&name).await?;
+            if new {
+                // Beside the key, which is all a script reads.
+                eprintln!("no relay was here: a new one was made, {}", config.file().display());
+            }
+            println!("{key}");
+        }
         KeysCommand::List => {
-            for key in keys.all().await? {
+            for key in Opened::existing(config).await?.keys.all().await? {
                 let revoked = key.revoked_at.map_or_else(String::new, |at| format!("\trevoked {at}"));
                 println!("{}\t{}\t{}{revoked}", key.id, key.name, key.created_at);
             }
         }
         KeysCommand::Revoke { id } => {
-            if !keys.revoke(id).await? {
+            if !Opened::existing(config).await?.keys.revoke(id).await? {
                 bail!("no founding key {id} that is valid");
             }
             println!("revoked {id}");

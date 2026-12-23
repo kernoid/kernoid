@@ -11,8 +11,6 @@ import type { CalendarEvent } from "./model.js";
 const MOST = 20_000;
 const HOUR = 3_600_000;
 
-type Overrides = NonNullable<CalendarEvent["recurrenceOverrides"]>;
-
 /** A duration in ISO 8601 (`PT1H30M`, `P2D`): its days, and the rest in milliseconds. */
 export function lengthOf(value: string | undefined): { days: number; rest: number } {
   const match = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(value ?? "");
@@ -119,18 +117,6 @@ export function between(event: CalendarEvent, after: Date, before: Date): Calend
     .filter((one) => !Number.isNaN(Date.parse(`${one.start}Z`)))
     .map(timed)
     .filter((one) => new Date(one.utcStart ?? 0) < before && (new Date(one.utcEnd ?? 0) > after || (one.utcStart === one.utcEnd && new Date(one.utcStart ?? 0) >= after)));
-}
-
-/** The overrides of a series that begins at another time: each moves along with its instance. */
-export function movedAlong(overrides: Overrides, from: string, to: string): Overrides {
-  const by = Date.parse(`${to}Z`) - Date.parse(`${from}Z`);
-  return Object.fromEntries(
-    Object.entries(overrides).map(([id, patch]) => {
-      if (Number.isNaN(Date.parse(`${id}Z`))) return [id, patch];
-      const moved = later(id, 0, by);
-      return [moved, patch.start === id ? { ...patch, start: moved } : patch];
-    }),
-  );
 }
 
 /** The override of an instance, changed: what it said of a property goes with it, what else it says stays. */

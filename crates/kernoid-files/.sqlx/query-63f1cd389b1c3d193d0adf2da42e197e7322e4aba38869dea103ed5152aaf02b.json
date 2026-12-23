@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM file_nodes n JOIN accounts a ON a.id = n.account_id\n                                  WHERE (n.id = $1 OR n.space_id = $2) AND a.tenant_id = $3) AS \"found!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "found!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "63f1cd389b1c3d193d0adf2da42e197e7322e4aba38869dea103ed5152aaf02b"
+}

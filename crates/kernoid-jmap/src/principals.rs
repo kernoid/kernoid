@@ -38,14 +38,14 @@ impl Principal {
     }
 }
 
-/// The people and groups of the tenant – not shared mailboxes or drives, which nobody is.
+/// The people and groups of the tenant – not shared mailboxes, drives or service accounts, which nobody is.
 async fn principals(identity: &Identity, tenant: uuid::Uuid) -> Result<Vec<Principal>, MethodError> {
     let mut out: Vec<Principal> = identity
         .accounts(tenant)
         .await
         .map_err(MethodError::server_fail)?
         .into_iter()
-        .filter(|account| account.active && !account.shared && !account.drive)
+        .filter(|account| account.active && !account.shared && !account.drive && !account.service)
         .map(|account| Principal {
             id: account.id.to_string(),
             kind: "individual",

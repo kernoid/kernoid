@@ -119,6 +119,7 @@ class _TaskFormPageState extends State<TaskFormPage> {
   });
 
   Future<void> _save() async {
+    final l = AppLocalizations.of(context);
     if (!_readOnly && !_form.currentState!.validate()) return;
     setState(() {
       _busy = true;
@@ -138,6 +139,15 @@ class _TaskFormPageState extends State<TaskFormPage> {
     );
     try {
       if (widget.taskId case final id?) {
+        if (!widget.one) {
+          final lost = await widget.account.taskLoses(accountId: widget.list.accountId, id: id, draft: draft);
+          if (!mounted) return;
+          final question = [
+            l.tasksText.seriesLoses(lost.changes),
+            if (lost.ticks > 0) l.tasksText.seriesUnticks(lost.ticks),
+          ].join('\n\n');
+          if (lost.changes > 0 && !await confirmAction(context, text: question, confirm: l.save, danger: true)) return;
+        }
         await widget.account.changeTask(accountId: widget.list.accountId, id: id, draft: draft);
       } else {
         await widget.account.createTask(
@@ -322,7 +332,7 @@ class _TaskFormPageState extends State<TaskFormPage> {
             if (!_isNew && !widget.one && !_readOnly && widget.draft.repeat != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text(t.seriesBeginsAnew, style: small),
+                child: Text(t.seriesGoesAlong, style: small),
               ),
             const SizedBox(height: 8),
             KSelect<Urgency>(

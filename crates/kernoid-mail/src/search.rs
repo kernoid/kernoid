@@ -69,9 +69,8 @@ impl Mail {
                WHERE ((m.role = 'trash'
                       AND em.added_at < now() - make_interval(days => COALESCE(ma.trash_retention_days, t.trash_retention_days)))
                   OR (m.role = 'junk' AND em.added_at < now() - make_interval(days => t.junk_retention_days)))
-                 AND NOT EXISTS (SELECT 1 FROM privacy_holds h
-                                  WHERE h.owner = a.tenant_id AND h.lifted_at IS NULL
-                                    AND (h.ends_at IS NULL OR h.ends_at > now())
+                 AND NOT EXISTS (SELECT 1 FROM privacy_holds_in_force h
+                                  WHERE h.owner = a.tenant_id
                                     AND ((h.covers_type = 'kind' AND h.covers_id = 'mail')
                                       OR (h.covers_type = 'subject' AND h.covers_id = m.account_id::text)
                                       OR (h.covers_type = 'object'
@@ -93,7 +92,7 @@ impl Mail {
         }
         let mut removed = 0;
         for (account, mailbox, uids) in batches {
-            removed += self.remove_from_mailbox(account, mailbox, &uids).await?.len() as u64;
+            removed += self.remove_from_mailbox(account, mailbox, &uids).await?.uids.len() as u64;
         }
         Ok(removed)
     }

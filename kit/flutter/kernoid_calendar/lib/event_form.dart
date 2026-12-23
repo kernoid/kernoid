@@ -153,6 +153,12 @@ class _EventFormPageState extends State<EventFormPage> {
           draft: draft,
         );
       } else {
+        if (widget.eventId case final id?) {
+          final lost = await widget.account.eventLoses(eventId: id, draft: draft);
+          if (!mounted) return;
+          final question = l.calendarText.seriesLoses(lost);
+          if (lost > 0 && !await confirmAction(context, text: question, confirm: l.save, danger: true)) return;
+        }
         await widget.account.saveEvent(eventId: widget.eventId, draft: draft);
       }
       if (mounted) Navigator.of(context).pop(true);

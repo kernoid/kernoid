@@ -80,8 +80,7 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 - An encrypted search index kept by the apps; decrypting again when mail encryption is switched off.
 - Post-quantum signatures in TLS, JOSE, X.509 and DKIM, once the standards and clients are there.
 - Copies of a key kept in the device's key store; hashes of each release's web app published.
-- Encrypted calendars: every recurrence rule and single instances in the apps; invitations encrypted to the participants;
-  encrypted address books in the desktop and mobile apps.
+- Encrypted calendars: every recurrence rule in the web app; invitations encrypted to the participants.
 - A new device that starts at a checkpoint instead of reading a space from its beginning.
 
 ## Notifications and push
