@@ -37,11 +37,6 @@ class TasksLocalizationsDe extends TasksLocalizations {
   }
 
   @override
-  String deleteEncryptedConfirm(String name) {
-    return 'Aufgabenliste $name mit allem darin löschen? Sie ist verschlüsselt; wie viele Aufgaben sie enthält, ist hier nicht bekannt.';
-  }
-
-  @override
   String get listMenu => 'Was mit dieser Liste geschehen soll';
 
   @override
@@ -53,7 +48,8 @@ class TasksLocalizationsDe extends TasksLocalizations {
   String get noTaskLists => 'Keine Aufgabenlisten';
 
   @override
-  String get encryptedList => 'Diese Liste ist Ende-zu-Ende-verschlüsselt. Die App zeigt ihre Aufgaben noch nicht.';
+  String get encryptedList =>
+      'Diese Liste ist Ende-zu-Ende-verschlüsselt. Ihre Aufgaben erscheinen, sobald dein Schlüssel entsperrt ist.';
 
   @override
   String get readOnlyList => 'Du darfst diese Liste lesen, nicht ändern. Eine Erinnerung gilt nur für dich.';
@@ -257,4 +253,19 @@ class TasksLocalizationsDe extends TasksLocalizations {
 
   @override
   String get taskGone => 'Diese Aufgabe gibt es nicht mehr.';
+
+  @override
+  String get encryptedNotGiven =>
+      'Diese Liste ist Ende-zu-Ende-verschlüsselt, und du hast ihren Schlüssel noch nicht bekommen.';
+
+  @override
+  String get newEncryptedList => 'Neue verschlüsselte Liste';
+
+  @override
+  String get newEncryptedListNote =>
+      'Nur du kannst ihre Aufgaben lesen. Keine Erinnerungen, und Kalenderprogramme zeigen sie nicht.';
+
+  @override
+  String get noEncryptedReminders =>
+      'Keine Erinnerungen aus einer verschlüsselten Liste: kernoid kann nicht lesen, wann darin etwas fällig ist.';
 }

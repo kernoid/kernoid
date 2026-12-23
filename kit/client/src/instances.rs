@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT
+//! The instances of an event or a task that repeats, computed here – as JMAP shows them (KPR 0004, 8.2 and 13.4): for
+//! what the server cannot read.
+
+use jiff::{Timestamp, tz::TimeZone};
+use kernoid_pim::{expand, jmap, jscalendar, task, time};
+use serde_json::{Value, json};
+
+use crate::e2e::Object;
+
+/// How many instances of one object are told at most.
+const MOST: usize = 3000;
+
+/// The id of an instance: its series' and the time the series gives it.
+fn instance_id(id: &str, key: &str) -> String {
+    let time: String = key.chars().filter(char::is_ascii_alphanumeric).collect();
+    format!("{id}_{time}")
+}
+
+/// An id taken apart: the object, and – for an instance – its key in `recurrenceOverrides`.
+pub(crate) fn parts(id: &str) -> (&str, Option<String>) {
+    let instance = id.split_once('_').and_then(|(base, at)| {
+        let at = jiff::civil::DateTime::strptime("%Y%m%dT%H%M%S", at).ok()?;
+        Some((base, Some(time::format_local(at))))
+    });
+    instance.unwrap_or((id, None))
+}
+
+/// An entry as an object of its collection: with the id the server gave it, without what it says is not there.
+pub(crate) fn object(id: &str, mut value: Object) -> Object {
+    value.retain(|_, value| !value.is_null());
+    value.insert("id".into(), json!(id));
+    value.entry("uid").or_insert_with(|| json!(id));
+    value
+}
+
+/// The series as its instance at `key`: the override applied, the recurrence gone. None if it is left out.
+pub(crate) fn instance(series: &Object, key: &str) -> Option<Object> {
+    let mut object = series.clone();
+    let patch = jscalendar::override_at(&object, key);
+    if patch.as_ref().is_some_and(|patch| patch.get("excluded") == Some(&Value::Bool(true))) {
+        return None;
+    }
+    object.retain(|name, _| !name.starts_with("recurrence") && name != "excludedRecurrenceRules");
+    let task = object.get("@type").and_then(Value::as_str) == Some("Task");
+    if task {
+        task::move_to(&mut object, key);
+    } else {
+        object.insert("start".into(), json!(key));
+    }
+    // An override that does not fit its series: the series' instance stays.
+    if let Some(patch) = patch {
+        let mut patched = object.clone();
+        if jmap::patch(&mut patched, &patch).is_ok() {
+            object = patched;
+        }
+    }
+    let id = series.get("id").and_then(Value::as_str).unwrap_or_default();
+    object.insert("id".into(), json!(instance_id(id, key)));
+    object.insert("recurrenceId".into(), json!(key));
+    object.insert(if task { "baseTaskId" } else { "baseEventId" }.into(), json!(id));
+    Some(object)
+}
+
+/// An event or a task between two moments – what repeats by its instances –, by start; times without a zone are read in
+/// `zone`. Events have `utcStart` and `utcEnd`. None if it cannot be understood.
+pub(crate) fn between(object: &Object, after: Timestamp, before: Timestamp, zone: &TimeZone) -> Option<Vec<Object>> {
+    let mut whole = object.clone();
+    whole.entry("updated").or_insert_with(|| json!(time::format_utc(Timestamp::UNIX_EPOCH)));
+    let calendar = jscalendar::to_icalendar(&[whole], "-//kernoid//EN").ok()?;
+    let expansion = expand::expand(&calendar, zone, Some((after, before)), MOST);
+    let keys = jscalendar::recurrence_keys(&calendar, &expansion.instances);
+    let task = object.get("@type").and_then(Value::as_str) == Some("Task");
+    let repeats = object.contains_key("recurrenceRule") || object.contains_key("recurrenceOverrides");
+    let mut found = Vec::new();
+    for (at, key) in expansion.instances.iter().zip(keys) {
+        let one = match &key {
+            Some(key) if repeats => instance(object, key),
+            _ => Some(object.clone()),
+        };
+        let Some(mut one) = one else { continue };
+        if !task {
+            one.insert("utcStart".into(), json!(time::format_utc(at.start)));
+            one.insert("utcEnd".into(), json!(time::format_utc(at.end.max(at.start))));
+        }
+        found.push((at.start, one));
+    }
+    found.sort_by_key(|(start, _)| *start);
+    Some(found.into_iter().map(|(_, object)| object).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(value: Value) -> Object {
+        let Value::Object(object) = value else { panic!() };
+        object
+    }
+
+    #[test]
+    fn what_repeats_is_told_by_its_instances() {
+        let series = object(
+            "s",
+            read(json!({
+                "@type": "Task", "title": "Water", "start": "2026-11-02T18:00:00", "due": "2026-11-02T19:00:00",
+                "timeZone": "Europe/Berlin", "description": null,
+                "recurrenceRule": { "@type": "RecurrenceRule", "frequency": "weekly" },
+                "recurrenceOverrides": { "2026-11-09T18:00:00": { "title": "Twice", "description": null },
+                                         "2026-11-16T18:00:00": { "excluded": true } },
+            })),
+        );
+        let (after, before) = ("2026-11-01T00:00:00Z".parse().unwrap(), "2026-11-24T00:00:00Z".parse().unwrap());
+        let found = between(&series, after, before, &TimeZone::UTC).unwrap();
+        let told: Vec<_> =
+            found.iter().map(|one| (one["id"].as_str().unwrap(), one["title"].as_str().unwrap())).collect();
+        assert_eq!(
+            told,
+            [("s_20261102T180000", "Water"), ("s_20261109T180000", "Twice"), ("s_20261123T180000", "Water")]
+        );
+        assert_eq!((&found[1]["due"], &found[1]["baseTaskId"]), (&json!("2026-11-09T19:00:00"), &json!("s")));
+        assert!(!found[1].contains_key("recurrenceRule") && !found[1].contains_key("description"));
+        assert!(instance(&series, "2026-11-16T18:00:00").is_none());
+        assert_eq!(parts("s_20261109T180000"), ("s", Some("2026-11-09T18:00:00".into())));
+        assert_eq!(parts("s"), ("s", None));
+    }
+
+    #[test]
+    fn an_event_the_web_app_wrote_is_told() {
+        // As `web/app/src/calendar/model.ts` writes it: no uid, what is not there as null.
+        let event = object(
+            "e",
+            read(json!({
+                "@type": "Event", "title": "Lunch", "start": "2026-11-02T12:00:00", "duration": "PT1H",
+                "showWithoutTime": false, "timeZone": "Europe/Berlin", "description": null, "locations": null,
+                "virtualLocations": null, "recurrenceRule": { "@type": "RecurrenceRule", "frequency": "daily" },
+            })),
+        );
+        let (after, before) = ("2026-11-03T00:00:00Z".parse().unwrap(), "2026-11-05T00:00:00Z".parse().unwrap());
+        let found = between(&event, after, before, &TimeZone::UTC).unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0]["utcStart"], "2026-11-03T11:00:00Z");
+        assert_eq!(found[0]["utcEnd"], "2026-11-03T12:00:00Z");
+    }
+}

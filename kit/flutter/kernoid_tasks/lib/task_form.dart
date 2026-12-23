@@ -228,6 +228,7 @@ class _TaskFormPageState extends State<TaskFormPage> {
     final subscribes =
         _list.sharedBy != null &&
         !_list.subscribed &&
+        !_list.encrypted &&
         _reminder != null &&
         _reminder != _other &&
         _reminder != widget.draft.reminderMinutes;
@@ -278,7 +279,7 @@ class _TaskFormPageState extends State<TaskFormPage> {
             _dueRow(l),
             if (_due != null) ...[
               const SizedBox(height: 8),
-              _reminderSelect(l),
+              if (_list.encrypted) Text(t.noEncryptedReminders, style: small) else _reminderSelect(l),
               if (subscribes)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),

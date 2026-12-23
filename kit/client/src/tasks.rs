@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Tasks over JMAP (KPR 0004, 10 to 21): the task lists of every account the user reaches, made, renamed and removed;
 //! their tasks as JSCalendar – a task that repeats by its instances –, made, changed, ticked off, moved and removed; a
-//! task as a person writes it ([`TaskForm`]). Not here: sharing and notifications of changes, which [`Client::call`]
-//! reaches, and the tasks of encrypted lists ([`TaskList::is_encrypted`]).
+//! task as a person writes it ([`TaskForm`]). The tasks of encrypted lists ([`TaskList::is_encrypted`]) are
+//! [`sealed`]'s. Not here: sharing and notifications of changes, which [`Client::call`] reaches.
 
 use std::collections::BTreeMap;
 
@@ -15,6 +15,8 @@ use crate::{
     calendars::{format_duration, parse_duration},
     ids_of,
 };
+
+pub mod sealed;
 
 /// A task list. The functions here take its `id` and `account` from it and nothing else.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -32,7 +34,7 @@ pub struct TaskList {
     pub is_subscribed: bool,
     #[serde(default)]
     pub my_rights: TaskListRights,
-    /// The public key of an encrypted list (KPR 0006, 7), whose tasks `Task/get` does not tell.
+    /// The public key of an encrypted list (KPR 0006, 7), whose tasks `Task/get` does not tell ([`sealed`]).
     #[serde(rename = "kernoid:collectionKey", default)]
     pub collection_key: Option<String>,
     /// The account it belongs to (not from the server).
@@ -53,7 +55,8 @@ pub struct TaskListRights {
 }
 
 impl TaskList {
-    /// Whether the server holds the list's tasks end-to-end encrypted: [`tasks`] finds none in it, whatever it holds.
+    /// Whether the server holds the list's tasks end-to-end encrypted: [`tasks`] finds none in it, whatever it holds,
+    /// and [`sealed`] reads them.
     pub fn is_encrypted(&self) -> bool {
         self.collection_key.is_some()
     }

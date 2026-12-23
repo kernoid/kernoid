@@ -15,6 +15,7 @@ pub mod contacts;
 pub mod credentials;
 pub mod e2e;
 pub mod files;
+mod instances;
 #[cfg(feature = "keystore")]
 pub mod keystore;
 pub mod mail;

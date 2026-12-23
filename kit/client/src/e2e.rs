@@ -25,9 +25,11 @@ use kernoid_crypt::openpgp::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod sealed;
 mod spaces;
 mod vault;
 
+pub use sealed::{Collection, Object, SealedEntry, Shut};
 pub use spaces::{Entry, Level, SPACE_VAULTS, Vaults, relay_url};
 
 use crate::{
@@ -88,6 +90,9 @@ pub struct Policy {
     /// For vaults: `allowed`, `required` (nothing new outside one) or `forbidden` (6).
     #[serde(default)]
     pub vaults: String,
+    /// For calendars, task lists and address books: as `vaults` (7).
+    #[serde(default)]
+    pub collections: String,
     /// The tenant can recover the account's keys (8.2).
     #[serde(default)]
     pub recovery: bool,
@@ -99,6 +104,15 @@ pub struct Policy {
 pub struct RecoveryKey {
     #[serde(default)]
     pub public_key: String,
+}
+
+/// A random UUID (version 4), as the web app's `crypto.randomUUID()`.
+pub(crate) fn random_uuid() -> String {
+    let mut bytes: [u8; 16] = kernoid_crypt::secret::random().expect("the system's random numbers");
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 
 /// How a message goes out.
@@ -133,7 +147,8 @@ pub struct E2e {
     unlocked: Vec<SecretKey>,
     /// Public keys by address (lower case); an address without any has none.
     known: BTreeMap<String, Vec<PublicKey>>,
-    /// The keys of vaults opened so far, by the vault's id (KPR 0006, 6; `vault.rs`).
+    /// The keys of vaults and encrypted collections opened so far, by their ids (KPR 0006, 6 and 7; `vault.rs`,
+    /// `sealed.rs`).
     vaults: BTreeMap<String, SecretKey>,
 }
 

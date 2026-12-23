@@ -58,7 +58,8 @@ The [web app]({{ '/app/' | relative_url }}) shows all lists but encrypted ones, 
 (**OPEN**).
 
 kernoid's app for phones and computers shows them from 0.10.0: lists of one's own and shared ones, subtasks, tasks that
-repeat, priorities and reminders – these while the app is open. Tasks of an encrypted list it does not show yet.
+repeat, priorities and reminders – these while the app is open. Tasks of an encrypted list show there once the account's
+key is unlocked; kernoid cannot remind of them, and they do not move to another list.
 
 ## What is there
 
@@ -94,7 +95,10 @@ collection's own key; kernoid keeps its public key, its secret key wrapped for e
 OpenPGP message it cannot read.
 
 - **What it costs:** CalDAV and CardDAV do not show such collections; the server cannot search them, tell free/busy
-  times or send invitations – the app hides participants for them. A repeating event repeats by its frequency only.
+  times or send invitations – the apps hide participants for them. A repeating event repeats by its frequency only.
+- **In kernoid's app** (from 0.10.0) encrypted calendars and task lists show once the key is unlocked, and the calendar
+  page says which are locked. A series in an encrypted calendar changes only as a whole. Encrypted address books it does
+  not show yet.
 - **JMAP** (`https://kernoid.dev/jmap/openpgp`): `kernoid:collectionKey` on calendars and address books;
   `kernoid:newEncrypted` (`publicKey`, `sealed`) on a new one; `SealedItem/get` and `SealedItem/set` (`collectionId`,
   entries with `data`) for its entries, `CollectionKey/get` and `/set` (`members/<account id>`) for its key. A plain

@@ -51,11 +51,18 @@ reactivates the account.
 - The web app shows private events in shared calendars as busy instead of as events without a subject.
 - **Tasks in the app kit:** the Flutter package `kernoid_tasks` (`TasksFeature`) – task lists, shared ones too, tasks added in
   one line, ticked off with what is below them, subtasks, due dates, priorities, repetitions, moving to another list, and
-  reminders while the app is open. Encrypted lists are named, their tasks not shown yet. Below it `Kernoid.taskLists`,
+  reminders while the app is open. Below it `Kernoid.taskLists`,
   `tasks` … in `kernoid_bridge`, `AccountEvents` in `kernoid_shell` (one connection for what the server tells, to all
   pages; `Kernoid.watch` also tells of a connection that is back and of reminders), and in `kernoid_client::tasks` the
   form of a task (`TaskForm`), `current` – of a series the instance to do and the one done last –, `move_to` and the
   management of lists; `push::listen_with_alerts` hears `TaskAlert`.
+- **Encrypted task lists and calendars in the app kit** (KPR 0006, 7): read and written with the account's key unlocked;
+  without it the page says why, and unlocks. Encrypted lists are made, renamed and deleted there; encrypted calendars
+  are made in the web app, and a series in one changes only as a whole. What the web app stores, the app reads, and the
+  other way round. `Kernoid.createTaskList` takes `encrypted`; `TaskList` and `Calendar` have `encrypted` and `shut`; in
+  the Rust SDK `tasks::sealed`, `calendars::sealed` and `E2e::sealed_entries`, `add_sealed` ….
+- The mail, calendar, contacts and files pages of the app kit show new mail and changes made elsewhere by themselves, as
+  the tasks page does (`ChangeListener` in `kernoid_shell`).
 - **Notifications in the app kit:** `kernoid_shell` has the inbox of notices behind a bell with the number of unread
   ones – on a phone behind the account –, where they are marked read or unread, deleted and opened: a feature answers
   `KFeature.pageFor` with its page for what a notice is about (tasks and files do), otherwise the notice's link opens in
