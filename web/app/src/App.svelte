@@ -6,6 +6,7 @@
   import { t } from "./i18n.js";
   import { Jmap, fetchSession } from "./jmap.js";
   import { hasJmap, loadServices } from "./services.svelte.js";
+  import { remind } from "./tasks/alerts.js";
   import Shell from "./Shell.svelte";
 
   let jmap = $state<Jmap>();
@@ -20,7 +21,10 @@
       .then(async (services) => {
         if (!hasJmap(services)) return;
         const value = new Jmap(await fetchSession());
-        stop = value.listen((types) => touch(...types));
+        stop = value.listen(
+          (types) => touch(...types),
+          (alert) => void remind(value, alert).catch(() => undefined),
+        );
         jmap = value;
       })
       .then(() => (ready = true))

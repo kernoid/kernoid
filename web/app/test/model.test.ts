@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 
-import { address, localInput, me } from "../src/calendar/model.js";
+import { address, localInput, me, withheld } from "../src/calendar/model.js";
 import { LEVELS, formatSize, level, sortNodes } from "../src/files/model.js";
 import { formatAddresses, parseAddresses } from "../src/mail/model.js";
 
@@ -29,6 +29,17 @@ describe("calendar helpers", () => {
     expect(me(event, ["bob@firma.example"])?.[0]).toBe("p1");
     expect(address({ calendarAddress: "mailto:carol@example.org" })).toBe("carol@example.org");
     expect(localInput(new Date(2026, 10, 2, 9, 5))).toBe("2026-11-02T09:05");
+  });
+});
+
+describe("private events", () => {
+  it("are withheld from those the calendar is shared with, unknown privacy too", () => {
+    expect(withheld({ privacy: "private" }, { shared: "bob" })).toBe(true);
+    expect(withheld({ privacy: "x-unknown" }, { shared: "bob" })).toBe(true);
+    expect(withheld({ privacy: "public" }, { shared: "bob" })).toBe(false);
+    expect(withheld({}, { shared: "bob" })).toBe(false);
+    expect(withheld({ privacy: "private" }, { shared: null })).toBe(false);
+    expect(withheld({ privacy: "private" }, undefined)).toBe(false);
   });
 });
 

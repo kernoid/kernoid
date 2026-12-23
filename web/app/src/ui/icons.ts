@@ -37,6 +37,12 @@ export const BadgeCheck: IconNode = [
   ["path", { d: "m16 9-5.5 5.5L8 12" }],
 ];
 
+/** lucide.dev/icons/bell */
+export const Bell: IconNode = [
+  ["path", { d: "M10.268 21a2 2 0 0 0 3.464 0" }],
+  ["path", { d: "M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" }],
+];
+
 /** lucide.dev/icons/bold */
 export const Bold: IconNode = [
   ["path", { d: "M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8" }],
@@ -377,6 +383,15 @@ export const ListOrdered: IconNode = [
   ["path", { d: "M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02" }],
 ];
 
+/** lucide.dev/icons/list-todo */
+export const ListTodo: IconNode = [
+  ["path", { d: "M13 5h8" }],
+  ["path", { d: "M13 12h8" }],
+  ["path", { d: "M13 19h8" }],
+  ["path", { d: "m3 17 2 2 4-4" }],
+  ["rect", { x: "3", y: "4", width: "6", height: "6", rx: "1" }],
+];
+
 /** lucide.dev/icons/lock */
 export const Lock: IconNode = [
   ["rect", { width: "18", height: "11", x: "3", y: "11", rx: "2", ry: "2" }],
@@ -471,6 +486,14 @@ export const RemoveFormatting: IconNode = [
   ["path", { d: "M13 4 8 20" }],
   ["path", { d: "m15 15 5 5" }],
   ["path", { d: "m20 15-5 5" }],
+];
+
+/** lucide.dev/icons/repeat */
+export const Repeat: IconNode = [
+  ["path", { d: "m17 2 4 4-4 4" }],
+  ["path", { d: "M3 11v-1a4 4 0 0 1 4-4h14" }],
+  ["path", { d: "m7 22-4-4 4-4" }],
+  ["path", { d: "M21 13v1a4 4 0 0 1-4 4H3" }],
 ];
 
 /** lucide.dev/icons/reply */

@@ -18,6 +18,7 @@
   import MailSettings from "./MailSettings.svelte";
   import Encryption from "./Encryption.svelte";
   import Vacation from "./Vacation.svelte";
+  import Preferences from "../notifications/Preferences.svelte";
   import { services } from "../services.svelte.js";
 
   const session = loaded(() => client.session());
@@ -35,6 +36,11 @@
   let totp = $state<{ secret: string; uri: string; qr_code: string }>();
   let codes = $state<string[]>();
   let created = $state<{ name: string; password: string }>();
+
+  /** `#/account/notifications` is the bell's way here. */
+  function intoView(section: HTMLElement): void {
+    if (window.location.hash === "#/account/notifications") section.scrollIntoView();
+  }
 
   /** Runs a change; a request for a recent login sends one to the login and back. */
   async function run(work: () => Promise<string | undefined>): Promise<void> {
@@ -175,22 +181,27 @@
       <Encryption />
     {/if}
 
-    {#if notificationsSupported()}
-      <section>
+    {#if notificationsSupported() || services().notifications}
+      <section id="notifications" {@attach intoView}>
         <h2>{t("Notifications")}</h2>
-        <label class="inline">
-          <input
-            type="checkbox"
-            checked={notificationsWanted()}
-            onchange={(event) => {
-              const box = event.currentTarget;
-              void setNotifications(box.checked).then((on) => (box.checked = on));
-            }}
-          />
-          <span>{t("Show new emails as notifications – also while the app is closed, as long as the browser runs")}</span>
-        </label>
-        {#if notificationsWanted() && Notification.permission === "denied"}
-          <p class="muted small">{t("The browser does not allow notifications for this page.")}</p>
+        {#if notificationsSupported()}
+          <label class="inline">
+            <input
+              type="checkbox"
+              checked={notificationsWanted()}
+              onchange={(event) => {
+                const box = event.currentTarget;
+                void setNotifications(box.checked).then((on) => (box.checked = on));
+              }}
+            />
+            <span>{t("Show new emails, reminders and notices on this device – also while the app is closed, as long as the browser runs")}</span>
+          </label>
+          {#if notificationsWanted() && Notification.permission === "denied"}
+            <p class="muted small">{t("The browser does not allow notifications for this page.")}</p>
+          {/if}
+        {/if}
+        {#if services().notifications}
+          <Preferences />
         {/if}
       </section>
     {/if}

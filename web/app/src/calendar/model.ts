@@ -52,7 +52,14 @@ export interface CalendarEvent {
   organizerCalendarAddress?: string;
   participants?: Record<string, Participant>;
   isOrigin?: boolean;
+  privacy?: string;
+  freeBusyStatus?: string;
   accountId: string;
+}
+
+/** Somebody else's event that is private: kernoid tells when it is, and nothing else (KPR 0004, 9.1). */
+export function withheld(event: Pick<CalendarEvent, "privacy">, calendar: Pick<Calendar, "shared"> | undefined): boolean {
+  return Boolean(calendar?.shared) && event.privacy !== undefined && event.privacy !== "public";
 }
 
 /** The account's calendars and those shared with it. */

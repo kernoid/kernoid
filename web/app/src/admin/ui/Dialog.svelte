@@ -1,9 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- A modal dialog; Escape or a click beside it closes it. -->
+<!-- A modal dialog; Escape or a click beside it closes it, and the keyboard is where it was before. -->
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { type Snippet, onDestroy } from "svelte";
 
   let { title, onClose, wide = false, children }: { title: string; onClose: () => void; wide?: boolean; children: Snippet } = $props();
+
+  const opener = document.activeElement;
+  onDestroy(() => {
+    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+  });
 </script>
 
 <svelte:window onkeydown={(event) => event.key === "Escape" && onClose()} />

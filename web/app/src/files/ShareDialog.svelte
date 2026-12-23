@@ -1,20 +1,18 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- With whom a folder is shared, and at which level: read, edit, or full (which may share on). -->
 <script lang="ts">
-  import { resource, useJmap } from "../app.svelte.js";
+  import { useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { t } from "../i18n.js";
-  import { type FileNode, LEVELS, type Principal, type Rights, findPrincipals, level, principals, share } from "./model.js";
+  import People, { type Shared } from "../ui/People.svelte";
+  import { type FileNode, LEVELS, type Principal, type Rights, level, principals, share } from "./model.js";
   import { share as shareSpace } from "./spaces.js";
   import { giveKeys } from "./vault.js";
-
-  type Level = keyof typeof LEVELS;
 
   let { account, node, onclose }: { account: string; node: FileNode; onclose: (saved: boolean) => void } = $props();
 
   const jmap = useJmap();
-  let entries = $state<{ principal: Principal; level: Level }[]>([]);
-  let search = $state("");
+  let entries = $state<Shared[]>([]);
   let error = $state<unknown>();
 
   $effect(() => {
@@ -26,15 +24,6 @@
       )
       .catch((failure: unknown) => (error = failure));
   });
-  const found = resource(
-    () => search.trim(),
-    (text) => (text.length >= 2 ? findPrincipals(jmap, text) : Promise.resolve([] as Principal[])),
-  );
-
-  function add(principal: Principal): void {
-    if (!entries.some((entry) => entry.principal.id === principal.id)) entries = [...entries, { principal, level: "read" }];
-    search = "";
-  }
 
   /** Who was shared a vault with but has no key of it yet: groups, and people without a key of their own. */
   let waiting = $state<Principal[]>([]);
@@ -73,40 +62,7 @@
   {:else}
   <form class="dialog" onsubmit={(event) => void save(event)}>
     <h2>{t("Share")} „{node.name}“</h2>
-    <ul class="items shares">
-      {#each entries as entry, index (entry.principal.id)}
-        <li class="row">
-          <span class="grow">
-            {entry.principal.name}
-            <span class="muted small"> {entry.principal.type === "group" ? t("Group") : (entry.principal.email ?? "")}</span>
-          </span>
-          <select bind:value={entries[index]!.level} aria-label={t("Share")}>
-            <option value="read">{t("Can view")}</option>
-            <option value="edit">{t("Can edit")}</option>
-            <option value="full">{t("Can edit and share")}</option>
-          </select>
-          <button
-            type="button"
-            class="quiet danger"
-            onclick={() => (entries = entries.filter((_, at) => at !== index))}>{t("Remove")}</button
-          >
-        </li>
-      {/each}
-    </ul>
-    <label>
-      <span>{t("Add people or groups")}</span>
-      <input type="search" bind:value={search} placeholder={t("Name or address")} />
-    </label>
-    <ul class="items">
-      {#each (found.value ?? []).filter((principal) => !entries.some((entry) => entry.principal.id === principal.id)) as principal (principal.id)}
-        <li>
-          <button type="button" onclick={() => add(principal)}>
-            <span class="who">{principal.name}</span>
-            <span class="preview">{principal.type === "group" ? t("Group") : (principal.email ?? "")}</span>
-          </button>
-        </li>
-      {/each}
-    </ul>
+    <People bind:entries />
     <Failure {error} />
     <div class="actions end">
       <button type="button" class="quiet" onclick={() => onclose(false)}>{t("Cancel")}</button>
