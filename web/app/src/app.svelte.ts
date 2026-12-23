@@ -21,13 +21,20 @@ export function useJmap(): Jmap {
 
 /** Bumped whenever kernoid announces a change (push), per type – views load again what they show. */
 const changes = $state<Record<string, number>>({});
+/** Bumped when anything may have changed. */
+let all = $state(0);
 
 export function changed(type: string): number {
-  return changes[type] ?? 0;
+  return (changes[type] ?? 0) + all;
 }
 
 export function touch(...types: string[]): void {
   for (const type of types) changes[type] = (changes[type] ?? 0) + 1;
+}
+
+/** Everything shown loads again. */
+export function touchAll(): void {
+  all += 1;
 }
 
 /** A value loaded from the server: the value, the failure, whether it is loading. */

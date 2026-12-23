@@ -22,6 +22,9 @@ export const VACATION = "urn:ietf:params:jmap:vacationresponse";
 
 /** Files larger than this go up in pieces of this size (RFC 9404), each sent again if its connection breaks. */
 export const PIECE_SIZE = 16 * 1024 * 1024;
+/** How long to wait before listening again, in milliseconds: twice as long after each failure, up to a minute. */
+const LISTEN_AGAIN = 2000;
+const LISTEN_AGAIN_AT_MOST = 60_000;
 const PIECE_TRIES = 4;
 
 export interface JmapSession {
@@ -245,27 +248,51 @@ export class Jmap {
   }
 
   /** Hears of changes (RFC 8620, 7.3): `changed` is called with the types whose state moved, `alert` with each alert of
-   * a task that is due (KPR 0004, 15). */
-  listen(changed: (types: string[]) => void, alert?: (alert: TaskAlert) => void): () => void {
-    const url = this.session.eventSourceUrl.replace("{types}", "*").replace("{closeafter}", "no").replace("{ping}", "60");
-    const source = new EventSource(new URL(url).pathname + new URL(url).search, { withCredentials: true });
-    source.addEventListener("state", (event) => {
-      try {
-        const data = JSON.parse((event as MessageEvent<string>).data) as { changed?: Record<string, Record<string, string>> };
-        const types = new Set<string>();
-        for (const account of Object.values(data.changed ?? {})) for (const type of Object.keys(account)) types.add(type);
-        changed([...types]);
-      } catch {
-        // A ping or something unreadable: nothing changed.
-      }
-    });
-    source.addEventListener("taskAlert", (event) => {
-      try {
-        alert?.(JSON.parse((event as MessageEvent<string>).data) as TaskAlert);
-      } catch {
-        // Unreadable: nothing to remind of.
-      }
-    });
-    return () => source.close();
+   * a task that is due (KPR 0004, 15), and `again` once it hears again after a break: of what changed meanwhile it is not
+   * told. A browser connects again by itself where the network failed, but not where the server answered with an error –
+   * while it starts anew, say. */
+  listen(changed: (types: string[]) => void, alert?: (alert: TaskAlert) => void, again?: () => void): () => void {
+    const url = new URL(this.session.eventSourceUrl.replace("{types}", "*").replace("{closeafter}", "no").replace("{ping}", "60"));
+    let source: EventSource;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let wait = LISTEN_AGAIN;
+    let broken = false;
+    const connect = (): void => {
+      source = new EventSource(url.pathname + url.search, { withCredentials: true });
+      source.addEventListener("open", () => {
+        wait = LISTEN_AGAIN;
+        if (broken) again?.();
+        broken = false;
+      });
+      source.addEventListener("error", () => {
+        broken = true;
+        if (source.readyState !== EventSource.CLOSED) return;
+        // Not all pages at the same moment.
+        timer = setTimeout(connect, wait * (0.5 + Math.random() / 2));
+        wait = Math.min(wait * 2, LISTEN_AGAIN_AT_MOST);
+      });
+      source.addEventListener("state", (event) => {
+        try {
+          const data = JSON.parse((event as MessageEvent<string>).data) as { changed?: Record<string, Record<string, string>> };
+          const types = new Set<string>();
+          for (const account of Object.values(data.changed ?? {})) for (const type of Object.keys(account)) types.add(type);
+          changed([...types]);
+        } catch {
+          // A ping or something unreadable: nothing changed.
+        }
+      });
+      source.addEventListener("taskAlert", (event) => {
+        try {
+          alert?.(JSON.parse((event as MessageEvent<string>).data) as TaskAlert);
+        } catch {
+          // Unreadable: nothing to remind of.
+        }
+      });
+    };
+    connect();
+    return () => {
+      clearTimeout(timer);
+      source.close();
+    };
   }
 }

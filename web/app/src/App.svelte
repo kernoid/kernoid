@@ -2,7 +2,7 @@
 <!-- Loads the JMAP session – and whether the account may administer something –, then shows the frame. -->
 <script lang="ts">
   import { adminAccess } from "./admin/access.js";
-  import { message, touch } from "./app.svelte.js";
+  import { message, touch, touchAll } from "./app.svelte.js";
   import { t } from "./i18n.js";
   import { Jmap, fetchSession } from "./jmap.js";
   import { hasJmap, loadServices } from "./services.svelte.js";
@@ -24,6 +24,7 @@
         stop = value.listen(
           (types) => touch(...types),
           (alert) => void remind(value, alert).catch(() => undefined),
+          touchAll,
         );
         jmap = value;
       })
