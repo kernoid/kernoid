@@ -794,7 +794,7 @@ class _FilesPageState extends State<FilesPage> {
               ? KIcons.folder
               : fileIcon(n.mediaType),
           size: 19,
-          color: n.isDirectory ? k.accent : k.muted,
+          color: n.isDirectory ? k.accentSmall : k.muted,
         ),
         title: Row(
           children: [
@@ -1019,7 +1019,7 @@ class _DragFeedback extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(directory ? KIcons.folder : KIcons.file, size: 16, color: k.accent),
+            Icon(directory ? KIcons.folder : KIcons.file, size: 16, color: k.accentSmall),
             const SizedBox(width: 8),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 240),
@@ -1054,9 +1054,9 @@ class _DropHint extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(KIcons.upload, size: 32, color: k.accent),
+            Icon(KIcons.upload, size: 32, color: k.accentSmall),
             const SizedBox(height: 8),
-            Text(text, style: KText.label(k).copyWith(color: k.accent)),
+            Text(text, style: KText.label(k).copyWith(color: k.accentSmall)),
           ],
         ),
       ),

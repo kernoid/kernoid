@@ -394,7 +394,7 @@ class _BottomItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final k = context.k;
-    final color = selected ? k.accent : k.muted;
+    final color = selected ? k.accentSmall : k.muted;
     return Semantics(
       button: true,
       selected: selected,

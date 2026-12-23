@@ -168,7 +168,7 @@ class _CredentialsPageState extends State<CredentialsPage> {
                 for (final c in held)
                   KListRow(
                     key: ValueKey('credential-${c.id}'),
-                    leading: Icon(KIcons.badgeCheck, color: k.accent),
+                    leading: Icon(KIcons.badgeCheck, color: k.accentSmall),
                     title: Text(c.credentialType),
                     subtitle: Text(t.issuedBy(c.issuer)),
                     divider: true,

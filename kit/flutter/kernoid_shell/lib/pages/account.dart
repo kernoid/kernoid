@@ -215,7 +215,7 @@ abstract class KSettingsState<T extends StatefulWidget> extends State<T> {
           child: Text(
             note!,
             key: ValueKey(key),
-            style: KText.small(context.k).copyWith(color: failed ? context.k.error : context.k.accent),
+            style: KText.small(context.k).copyWith(color: failed ? context.k.error : context.k.accentSmall),
           ),
         );
 }

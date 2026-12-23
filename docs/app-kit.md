@@ -56,7 +56,8 @@ how else one hears of them. A tap on a notice opens the page of the first featur
 notice's link in the browser.
 
 A feature works on the server's data, on the device alone (`onDevice`), or both. `runKernoidApp(…, brand: KBrand(…))`
-gives the app its name, tokens and word mark.
+gives the app its name, tokens and word mark. A brand whose accent fills surfaces well but is hard to read as small text
+sets `accentSmall` beside it, the colour of icons and labels in the accent.
 
 ## A program's own Rust
 

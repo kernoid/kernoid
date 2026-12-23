@@ -172,7 +172,7 @@ class _KIconButtonState extends State<KIconButton> {
                 child: Icon(
                   widget.icon,
                   size: KSize.icon,
-                  color: widget.color ?? (widget.active ? k.accent : (_hover ? k.text : k.muted)),
+                  color: widget.color ?? (widget.active ? k.accentSmall : (_hover ? k.text : k.muted)),
                 ),
               ),
             ),
@@ -397,7 +397,7 @@ class _KSideItemState extends State<KSideItem> {
           ),
           child: Row(
             children: [
-              Icon(widget.icon, size: 17, color: widget.selected ? k.accent : k.muted),
+              Icon(widget.icon, size: 17, color: widget.selected ? k.accentSmall : k.muted),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(widget.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: KText.label(k)),
@@ -406,7 +406,7 @@ class _KSideItemState extends State<KSideItem> {
                 Text(
                   widget.count! > (widget.countUpTo ?? widget.count!) ? '${widget.countUpTo}+' : '${widget.count}',
                   style: KText.small(k).copyWith(
-                    color: k.accent,
+                    color: k.accentSmall,
                     fontWeight: FontWeight.w600,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
@@ -430,10 +430,13 @@ class KBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final k = context.k;
-    final c = color ?? k.accent;
+    final c = color ?? k.accentSmall;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(color: c.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(5)),
+      decoration: BoxDecoration(
+        color: (color ?? k.accent).withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(5),
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -591,7 +594,7 @@ class KSection extends StatelessWidget {
         children: [
           Row(
             children: [
-              if (icon != null) ...[Icon(icon, size: 18, color: k.accent), const SizedBox(width: 10)],
+              if (icon != null) ...[Icon(icon, size: 18, color: k.accentSmall), const SizedBox(width: 10)],
               Expanded(child: Text(title, style: KText.heading(k))),
               ?trailing,
             ],
@@ -636,7 +639,7 @@ class KWordmark extends StatelessWidget {
           ),
           TextSpan(
             text: 'id',
-            style: TextStyle(color: k.accent),
+            style: TextStyle(color: k.accentSmall),
           ),
         ],
       ),

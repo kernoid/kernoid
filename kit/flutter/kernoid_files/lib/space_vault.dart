@@ -297,7 +297,7 @@ class _SpaceVaultViewState extends State<SpaceVaultView> {
             for (final t in targets)
               KListRow(
                 key: ValueKey('vault-target-${t.path}'),
-                leading: Icon(KIcons.folder, size: 18, color: context.k.accent),
+                leading: Icon(KIcons.folder, size: 18, color: context.k.accentSmall),
                 title: Text(t.path, style: KText.label(context.k)),
                 onTap: () => Navigator.of(context).pop(t),
               ),
@@ -456,7 +456,7 @@ class _SpaceVaultViewState extends State<SpaceVaultView> {
                 leading: Icon(
                   e.isDirectory ? KIcons.folder : fileIcon(e.mediaType),
                   size: 19,
-                  color: e.isDirectory ? k.accent : k.muted,
+                  color: e.isDirectory ? k.accentSmall : k.muted,
                 ),
                 title: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: KText.label(k)),
                 subtitle: e.isDirectory
@@ -523,7 +523,7 @@ class _VaultTrail extends StatelessWidget {
               tooltip: AppLocalizations.of(context).back,
               onPressed: onClose,
             ),
-          Icon(KIcons.folderLock, size: 17, color: k.accent),
+          Icon(KIcons.folderLock, size: 17, color: k.accentSmall),
           const SizedBox(width: 6),
           Expanded(
             // At the start as long as it fits, else scrolled to its end.

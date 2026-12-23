@@ -372,6 +372,10 @@ id, an icon, a label and a page, and says from the JMAP session and `GET /v1/ser
 changed with `KTokens.copyWith`, fonts included) and its word mark (`KBrandMark` shows it; kernoid's `KWordmark` is
 used without one). What a brand leaves out stays kernoid's.
 
+`KTokens.accent` fills surfaces and draws the borders and the cursor of what is active; `accentSmall` is the colour of
+text and icons in the accent on the app's own backgrounds – the label of the active field, the icon of the chosen
+section, links. It is `accent` unless a brand sets it, as one does whose accent is too dark or too light to read there.
+
 ## 21. One native library per app
 
 An app MUST contain exactly **one** Rust library: two would each carry a standard library and an async runtime, and

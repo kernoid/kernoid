@@ -974,14 +974,14 @@ class _EmailList extends StatelessWidget {
                       ),
                     ),
                     if (e.flagged) ...[Icon(KIcons.flag, size: 13, color: k.violet), const SizedBox(width: 6)],
-                    if (e.encrypted) ...[Icon(KIcons.lock, size: 13, color: k.accent), const SizedBox(width: 6)],
+                    if (e.encrypted) ...[Icon(KIcons.lock, size: 13, color: k.accentSmall), const SizedBox(width: 6)],
                     if (e.hasAttachment) ...[
                       Icon(KIcons.paperclip, size: 13, color: k.muted),
                       const SizedBox(width: 6),
                     ],
                     Text(
                       shortDate(context, e.receivedAt),
-                      style: KText.small(k).copyWith(fontSize: 12, color: unread ? k.accent : k.faint),
+                      style: KText.small(k).copyWith(fontSize: 12, color: unread ? k.accentSmall : k.faint),
                     ),
                   ],
                 ),
@@ -1065,7 +1065,7 @@ class _EmailViewState extends State<EmailView> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(KIcons.lock, size: 40, color: context.k.accent),
+                  Icon(KIcons.lock, size: 40, color: context.k.accentSmall),
                   const SizedBox(height: 12),
                   Text(l.mailText.lockedEmail, textAlign: TextAlign.center),
                   const SizedBox(height: 16),

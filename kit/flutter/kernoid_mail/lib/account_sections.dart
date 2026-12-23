@@ -367,7 +367,7 @@ class _VacationSectionState extends State<VacationSection> {
                         child: Text(
                           _note!,
                           key: const ValueKey('vacation-note'),
-                          style: KText.small(k).copyWith(color: _failed ? k.error : k.accent),
+                          style: KText.small(k).copyWith(color: _failed ? k.error : k.accentSmall),
                         ),
                       ),
                   ],

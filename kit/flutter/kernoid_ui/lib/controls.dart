@@ -202,7 +202,7 @@ class _KChipState extends State<KChip> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (chosen) ...[Icon(KIcons.check, size: 13, color: k.accent), const SizedBox(width: 5)],
+              if (chosen) ...[Icon(KIcons.check, size: 13, color: k.accentSmall), const SizedBox(width: 5)],
               if (widget.icon != null && !chosen) ...[
                 Icon(widget.icon, size: 13, color: k.muted),
                 const SizedBox(width: 5),
@@ -264,7 +264,7 @@ class _KSpinnerState extends State<KSpinner> with SingleTickerProviderStateMixin
 
   @override
   Widget build(BuildContext context) {
-    final color = widget.color ?? context.k.accent;
+    final color = widget.color ?? context.k.accentSmall;
     return Semantics(
       label: '…',
       // Its own size wherever it is put – a list stretches what it holds.

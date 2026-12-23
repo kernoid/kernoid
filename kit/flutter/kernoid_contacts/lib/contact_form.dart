@@ -260,7 +260,7 @@ class _LabelledFields extends StatelessWidget {
                     row.labels.isEmpty
                         ? l.contactsText.labels
                         : row.labels.map((label) => labelName(l, label)).join(', '),
-                    style: TextStyle(color: context.k.accent),
+                    style: TextStyle(color: context.k.accentSmall),
                   ),
                 ),
               ),

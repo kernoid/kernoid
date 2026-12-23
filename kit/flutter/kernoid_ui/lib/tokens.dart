@@ -20,6 +20,7 @@ class KTokens {
     required this.accent,
     required this.accentSoft,
     required this.accentText,
+    this._accentSmall,
     required this.violet,
     required this.error,
     required this.errorSoft,
@@ -38,9 +39,19 @@ class KTokens {
   final Color text;
   final Color muted;
   final Color faint;
+
+  /// Fills surfaces – buttons, switches, chosen days – and draws the borders and the cursor of what is active.
   final Color accent;
   final Color accentSoft;
+
+  /// Text and icons on a surface filled with [accent].
   final Color accentText;
+  final Color? _accentSmall;
+
+  /// Text and icons in the accent on the app's own backgrounds: the label of the active field, the icon of the chosen
+  /// section, links. [accent] itself unless a look names another – one whose accent fills surfaces well but is too dark
+  /// or too light to read.
+  Color get accentSmall => _accentSmall ?? accent;
   final Color violet;
   final Color error;
   final Color errorSoft;
@@ -67,6 +78,7 @@ class KTokens {
     Color? accent,
     Color? accentSoft,
     Color? accentText,
+    Color? accentSmall,
     Color? violet,
     Color? error,
     Color? errorSoft,
@@ -86,6 +98,7 @@ class KTokens {
     accent: accent ?? this.accent,
     accentSoft: accentSoft ?? this.accentSoft,
     accentText: accentText ?? this.accentText,
+    accentSmall: accentSmall ?? _accentSmall,
     violet: violet ?? this.violet,
     error: error ?? this.error,
     errorSoft: errorSoft ?? this.errorSoft,

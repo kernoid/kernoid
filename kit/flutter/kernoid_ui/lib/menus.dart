@@ -243,7 +243,10 @@ class _MenuItemViewState<T> extends State<_MenuItemView<T>> {
               child: Row(
                 children: [
                   if (item.checked != null) ...[
-                    SizedBox(width: 16, child: item.checked! ? Icon(KIcons.check, size: 15, color: k.accent) : null),
+                    SizedBox(
+                      width: 16,
+                      child: item.checked! ? Icon(KIcons.check, size: 15, color: k.accentSmall) : null,
+                    ),
                     const SizedBox(width: 10),
                   ],
                   if (item.icon != null) ...[
@@ -263,7 +266,7 @@ class _MenuItemViewState<T> extends State<_MenuItemView<T>> {
                     const Spacer(),
                     Text(
                       item.trailing!,
-                      style: KText.small(k).copyWith(color: k.accent, fontWeight: FontWeight.w600),
+                      style: KText.small(k).copyWith(color: k.accentSmall, fontWeight: FontWeight.w600),
                     ),
                   ],
                 ],

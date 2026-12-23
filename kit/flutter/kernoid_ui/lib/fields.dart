@@ -372,7 +372,7 @@ class _KTextFieldState extends State<KTextField> implements TextSelectionGesture
         crossAxisAlignment: widget.maxLines == 1 ? CrossAxisAlignment.center : CrossAxisAlignment.start,
         children: [
           if (widget.icon != null) ...[
-            Icon(widget.icon, size: 16, color: focused ? k.accent : k.faint),
+            Icon(widget.icon, size: 16, color: focused ? k.accentSmall : k.faint),
             const SizedBox(width: 8),
           ],
           Expanded(
@@ -412,7 +412,7 @@ class _KTextFieldState extends State<KTextField> implements TextSelectionGesture
               padding: const EdgeInsets.only(bottom: 6),
               child: Text(
                 widget.label!,
-                style: KText.small(k).copyWith(color: focused ? k.accent : k.muted, fontWeight: FontWeight.w500),
+                style: KText.small(k).copyWith(color: focused ? k.accentSmall : k.muted, fontWeight: FontWeight.w500),
               ),
             ),
           Semantics(

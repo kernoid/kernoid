@@ -221,10 +221,14 @@ class SealBadge extends StatelessWidget {
       spacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Icon(KIcons.lock, size: 16, color: context.k.accent),
-        Text(l.e2eEncrypted, style: TextStyle(color: context.k.accent)),
+        Icon(KIcons.lock, size: 16, color: context.k.accentSmall),
+        Text(l.e2eEncrypted, style: TextStyle(color: context.k.accentSmall)),
         Text('·', style: TextStyle(color: context.k.muted)),
-        Icon(good ? KIcons.badgeCheck : KIcons.circleHelp, size: 16, color: good ? context.k.accent : context.k.error),
+        Icon(
+          good ? KIcons.badgeCheck : KIcons.circleHelp,
+          size: 16,
+          color: good ? context.k.accentSmall : context.k.error,
+        ),
         Text(signature, style: TextStyle(color: good ? context.k.muted : context.k.error)),
       ],
     );

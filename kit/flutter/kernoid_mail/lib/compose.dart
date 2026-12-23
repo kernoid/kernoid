@@ -279,14 +279,14 @@ class _ComposePageState extends State<ComposePage> {
                           Icon(
                             plan.encrypted ? KIcons.lock : KIcons.lockOpen,
                             size: 16,
-                            color: plan.encrypted ? context.k.accent : context.k.muted,
+                            color: plan.encrypted ? context.k.accentSmall : context.k.muted,
                           ),
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
                               plan.encrypted ? l.mailText.willEncrypt : l.mailText.wontEncrypt(plan.reason ?? ''),
                               style: KText.small(context.k)
-                                  .copyWith(color: plan.encrypted ? context.k.accent : context.k.muted),
+                                  .copyWith(color: plan.encrypted ? context.k.accentSmall : context.k.muted),
                             ),
                           ),
                         ],

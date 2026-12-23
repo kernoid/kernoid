@@ -235,7 +235,7 @@ class _CalendarPageState extends State<CalendarPage> {
                     : DateFormat.MMMMEEEEd(locale).format(day),
                 style: KText.heading(context.k)
                     .copyWith(fontSize: 14)
-                    .copyWith(color: day == today ? context.k.accent : null),
+                    .copyWith(color: day == today ? context.k.accentSmall : null),
               ),
             ),
             for (final e in list) _EventTile(event: e, color: _color(e), onTap: () => _open(e)),
@@ -536,7 +536,7 @@ class _EventTile extends StatelessWidget {
       ),
       subtitle: Text(event.cancelled ? '${l.calendarText.cancelled} · $details' : details),
       trailing: event.invitationKey != null && (event.myStatus ?? 'needs-action') == 'needs-action'
-          ? Icon(KIcons.mailWarning, color: context.k.accent)
+          ? Icon(KIcons.mailWarning, color: context.k.accentSmall)
           : null,
       onTap: onTap,
     );

@@ -168,7 +168,7 @@ class _ShareDialogState extends State<_ShareDialog> {
               leading: KAvatar(name: p.name, size: 26),
               title: Text(p.name, style: KText.label(k)),
               subtitle: p.email == null ? null : Text(p.email!, style: KText.small(k)),
-              trailing: Icon(KIcons.plus, size: 16, color: k.accent),
+              trailing: Icon(KIcons.plus, size: 16, color: k.accentSmall),
               onTap: () => setState(() {
                 _shares.add(FileShare(principalId: p.id, level: 'read'));
                 _found = [];

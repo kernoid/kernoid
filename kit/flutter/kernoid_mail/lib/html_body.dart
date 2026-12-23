@@ -94,7 +94,7 @@ class _HtmlBodyState extends State<HtmlBody> {
           ),
           // Links in kernoid's accent (the package would take Material's theme for them).
           customStylesBuilder: (element) => element.localName == 'a' && element.attributes['style'] == null
-              ? {'color': _css(context.k.accent)}
+              ? {'color': _css(context.k.accentSmall)}
               : null,
         ),
       ],
