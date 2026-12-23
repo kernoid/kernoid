@@ -293,20 +293,42 @@ export async function identities(jmap: Jmap, accountId?: string): Promise<Identi
   return lists.flat();
 }
 
+/** Reads a list of addresses as people type it: `Bob <bob@x>, "Smith, John" <john@x>; carol@x`. What is in quotation marks
+ * separates nothing. As `parse_addresses` in `kit/client/src/mail.rs`. */
 export function parseAddresses(text: string): Address[] {
-  return text
-    .split(/[,;]/)
+  const parts: string[] = [];
+  let current = "";
+  let quoted = false;
+  let angle = false;
+  for (const c of text) {
+    if (c === '"' && !angle) quoted = !quoted;
+    else if (c === "<" && !quoted) angle = true;
+    else if (c === ">" && !quoted) angle = false;
+    else if ((c === "," || c === ";") && !quoted && !angle) {
+      parts.push(current);
+      current = "";
+      continue;
+    }
+    current += c;
+  }
+  return [...parts, current]
     .map((part) => part.trim())
     .filter(Boolean)
     .map((part) => {
-      const match = /^(.*?)\s*<([^>]+)>$/.exec(part);
-      return match ? { name: match[1]?.replace(/^"|"$/g, "") || null, email: match[2] ?? "" } : { name: null, email: part };
+      const start = part.lastIndexOf("<");
+      if (start < 0 || !part.endsWith(">")) return { name: null, email: part };
+      const name = part.slice(0, start).trim().replace(/^"+|"+$/g, "").trim();
+      return { name: name || null, email: part.slice(start + 1, -1).trim() };
     });
 }
 
-export function formatAddresses(list: Address[] | null): string {
-  return (list ?? []).map((address) => (address.name ? `${address.name} <${address.email}>` : address.email)).join(", ");
-}
+const formatAddress = ({ name, email }: Address): string => {
+  if (!name) return email;
+  return `${/[,;<>"]/.test(name) ? `"${name.replaceAll('"', "")}"` : name} <${email}>`;
+};
+
+/** Addresses as `parseAddresses` reads them. */
+export const formatAddresses = (list: Address[] | null): string => (list ?? []).map(formatAddress).join(", ");
 
 export interface Attachment {
   blobId: string;
