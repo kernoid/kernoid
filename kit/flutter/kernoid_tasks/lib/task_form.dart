@@ -159,11 +159,10 @@ class _TaskFormPageState extends State<TaskFormPage> {
     final locale = Localizations.localeOf(context).toLanguageTag();
     final due = _due;
     final fixed = _readOnly || widget.one;
-    return Wrap(
+    final when = Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 4,
       children: [
-        SizedBox(width: 72, child: Text(l.tasksText.due)),
         KButton(
           key: const ValueKey('task-due-day'),
           tone: KTone.quiet,
@@ -198,6 +197,17 @@ class _TaskFormPageState extends State<TaskFormPage> {
                 ),
             ],
           ),
+      ],
+    );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 76,
+          height: KSize.control,
+          child: Align(alignment: Alignment.centerLeft, child: Text(l.tasksText.due)),
+        ),
+        Expanded(child: when),
       ],
     );
   }
