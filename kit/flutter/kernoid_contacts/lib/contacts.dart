@@ -122,15 +122,18 @@ class _ContactsPageState extends State<ContactsPage> {
           Expanded(child: _body(l)),
         ],
       ),
-      floating: KFloatingButton(
-        key: const ValueKey('new-contact'),
-        tooltip: l.contactsText.newContact,
-        onPressed: () => _show(
-          ContactFormPage(account: widget.account, books: [..._books.where((book) => book.writable)]),
-          dialog: true,
-        ),
-        icon: KIcons.userPlus,
-      ),
+      // Once it is known which address books there are to choose from.
+      floating: _contacts == null
+          ? null
+          : KFloatingButton(
+              key: const ValueKey('new-contact'),
+              tooltip: l.contactsText.newContact,
+              onPressed: () => _show(
+                ContactFormPage(account: widget.account, books: [..._books.where((book) => book.writable)]),
+                dialog: true,
+              ),
+              icon: KIcons.userPlus,
+            ),
     );
   }
 

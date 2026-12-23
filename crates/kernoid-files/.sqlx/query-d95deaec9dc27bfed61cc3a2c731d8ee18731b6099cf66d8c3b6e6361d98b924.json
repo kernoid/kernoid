@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT bool_or(node_type <> 'directory' OR vault_id IS NOT NULL) AS \"contents!\",\n                  array_agg(space_id) FILTER (WHERE space_id IS NOT NULL) AS spaces\n           FROM file_nodes WHERE id = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "contents!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "spaces",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "d95deaec9dc27bfed61cc3a2c731d8ee18731b6099cf66d8c3b6e6361d98b924"
+}

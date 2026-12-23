@@ -12,7 +12,7 @@ use crate::{
     CALENDARS, CONTACTS, CORE, Caller, FILE_LINKS, FILE_VERSIONS, FILENODE, Jmap, MAIL, MAX_CALLS_IN_REQUEST, OPENPGP,
     PRINCIPALS, SUBMISSION, VACATION,
     blob_methods::BLOB,
-    method::{self, Object, Since, account_id, account_not_found},
+    method::{self, Object, Since, account_id, account_not_found, state_mismatch},
 };
 
 /// A request that cannot be run at all (RFC 8620, 3.6.1); answered as problem details.
@@ -79,6 +79,7 @@ impl From<kernoid_mail::MailError> for MethodError {
     fn from(error: kernoid_mail::MailError) -> Self {
         match error {
             kernoid_mail::MailError::CannotCalculateChanges => Self::new("cannotCalculateChanges", error.to_string()),
+            kernoid_mail::MailError::Missed(_) => state_mismatch(),
             kernoid_mail::MailError::NotFound(_) | kernoid_mail::MailError::Invalid(_) => {
                 Self::invalid(error.to_string())
             }
@@ -92,6 +93,7 @@ impl From<kernoid_groupware::GroupwareError> for MethodError {
         use kernoid_groupware::GroupwareError;
         match error {
             GroupwareError::CannotCalculateChanges => Self::new("cannotCalculateChanges", error.to_string()),
+            GroupwareError::Mail(kernoid_mail::MailError::Missed(_)) => state_mismatch(),
             GroupwareError::NotFound(_) | GroupwareError::Invalid(_) | GroupwareError::Component(_) => {
                 Self::invalid(error.to_string())
             }

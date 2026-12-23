@@ -108,7 +108,7 @@ goes into the trash; destroying a node is final.
 ## 6. Versions
 
 A file that gets new content keeps the old content as a **version**: its row in `file_contents` stays, with the file's
-modification time of then. The newest `files.versions_kept` (default 10) are kept. Versions count towards the quota.
+modification time of then. The newest `files.versions_kept` (default 10) are kept, and all while a hold covers the file (KPR 0020, 5.3). Versions count towards the quota.
 Restoring a version makes it the file's content and the content it had a version.
 
 ## 7. Changes and states
@@ -155,9 +155,10 @@ shared with it (`isPersonal` false), and the tenant's drives it has rights on (`
   media type from `Content-Type`, and answers `blobId`, `size`, `mediaType` and `digest:sha-256`.
 - **Sets** run in the order destroy, create, update, each node in its own transaction, so that a client can destroy a
   node and create one of the same name in one call. Two nodes swapping names in one `FileNode/set` is refused
-  (`alreadyExists`).
+  (`alreadyExists`). `ifInState` is checked with the first change (KPR 0002, 11.1).
 - **`FileNode/copy`** copies nodes – a directory with what it holds – from another store the caller reads; a file's
-  copy shares its content. With `onSuccessDestroyOriginal` it moves them, which needs `mayDelete` there.
+  copy shares its content. With `onSuccessDestroyOriginal` it moves them, which needs `mayDelete` there; the
+  store it moves them from has to have the state `destroyFromIfInState`, if that is given.
 - `isSubscribed` is kept only for the owner (accepted, not kept, for others); `accessed` is set only by clients; locks
   are WebDAV's only.
 

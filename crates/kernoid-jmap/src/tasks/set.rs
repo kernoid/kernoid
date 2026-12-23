@@ -14,7 +14,7 @@ use super::{PERSONAL, Stored, Tasks, difference, one};
 use crate::{
     instances::Named,
     js,
-    method::{Object, Set, SetError},
+    method::{Object, Set, SetError, state_mismatch},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -124,8 +124,7 @@ impl Context<'_> {
 
     pub async fn task_set(&mut self, args: Object) -> MethodResult {
         let tasks = self.task_access(&args).await?;
-        let groupware = self.groupware()?.clone();
-        let mut set = Set::new(&args, tasks.owner, groupware.state(tasks.owner).await?)?;
+        let (mut set, groupware) = Set::of_groupware(&args, tasks.owner, self.groupware()?).await?;
         for (creation, object) in set.creates() {
             let result = self.create_task(&groupware, &tasks, object, None).await;
             set.created(&mut self.created, creation, result);
@@ -372,8 +371,9 @@ impl Context<'_> {
         })?;
         let groupware = self.groupware()?.clone();
         let from_state = groupware.state(from).await?.to_string();
-        if args.get("ifFromInState").and_then(Value::as_str).is_some_and(|expected| expected != from_state) {
-            return Err(MethodError::new("stateMismatch", "the account copied from has changed"));
+        let wanted_from = args.get("ifFromInState").and_then(Value::as_str);
+        if wanted_from.is_some_and(|expected| expected != from_state) {
+            return Err(state_mismatch());
         }
         if !args.get("create").is_some_and(Value::is_object) {
             return Err(MethodError::invalid("create is required"));
@@ -381,13 +381,27 @@ impl Context<'_> {
         // A copy is a set that only creates.
         let mut creates = args.clone();
         creates.retain(|key, _| matches!(key.as_str(), "create" | "ifInState"));
-        let mut set = Set::new(&creates, tasks.owner, groupware.state(tasks.owner).await?)?;
-        let mut originals = Vec::new();
+        let (mut set, groupware) = Set::of_groupware(&creates, tasks.owner, &groupware).await?;
+        // Every original is read before the first copy is made, so that `ifFromInState` holds for all of them.
+        let mut read = Vec::new();
         for (creation, object) in set.creates() {
-            let result = self.copy_task(&groupware, &source, &tasks, object).await.map(|(original, copy)| {
-                originals.push(original);
-                copy
-            });
+            read.push((creation, self.original(&source, object).await));
+        }
+        if wanted_from.is_some() && groupware.state(from).await?.to_string() != from_state {
+            return Err(state_mismatch());
+        }
+        let mut originals = Vec::new();
+        for (creation, original) in read {
+            let result = match original {
+                Ok((stored, object)) => {
+                    let copy = self.copy_task(&groupware, &tasks, &stored, object).await;
+                    if copy.is_ok() {
+                        originals.push(stored.info.id.to_string());
+                    }
+                    copy
+                }
+                Err(error) => Err(error),
+            };
             set.created(&mut self.created, creation, result);
         }
         let mut responses = set.finish("Task/copy", groupware.state(tasks.owner).await?)?;
@@ -411,13 +425,8 @@ impl Context<'_> {
         Ok(responses)
     }
 
-    async fn copy_task(
-        &self,
-        groupware: &Groupware,
-        source: &Tasks,
-        tasks: &Tasks,
-        mut object: Object,
-    ) -> Result<(String, Value), SetError> {
+    /// The task a copy is made of, and what the copy has instead.
+    async fn original(&self, source: &Tasks, mut object: Object) -> Result<(Stored, Object), SetError> {
         let id = object.remove("id").and_then(|id| id.as_str().map(str::to_owned));
         let id = id.ok_or_else(|| invalid("id", "the task to copy"))?;
         let (stored, instance) = self.named(source, &id, &HashSet::new()).await?;
@@ -430,6 +439,16 @@ impl Context<'_> {
         if stored.odd {
             return Err(SetError::forbidden("this resource is not one task"));
         }
+        Ok((stored, object))
+    }
+
+    async fn copy_task(
+        &self,
+        groupware: &Groupware,
+        tasks: &Tasks,
+        stored: &Stored,
+        object: Object,
+    ) -> Result<Value, SetError> {
         let mut copy = stored.object.clone();
         copy.extend(object);
         let uid = copy.get("uid").and_then(Value::as_str).unwrap_or_default();
@@ -437,7 +456,6 @@ impl Context<'_> {
             return Err(SetError::new("alreadyExists", "the account has a task with this uid")
                 .with("existingId", json!(known.id.to_string())));
         }
-        let copy = self.create_task(groupware, tasks, copy, Some(&stored.object)).await?;
-        Ok((stored.info.id.to_string(), copy))
+        self.create_task(groupware, tasks, copy, Some(&stored.object)).await
     }
 }

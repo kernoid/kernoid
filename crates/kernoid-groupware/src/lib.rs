@@ -47,7 +47,7 @@ pub use tasks::{ListPersonal, TaskNotification, TaskQuery, prune_task_notificati
 pub use transfer::Imported;
 
 use kernoid_mail::{Mail, MailError, StoreChange, StoreRead};
-use kernoid_store::{PgPool, TenantKeys, crypto};
+use kernoid_store::{PgPool, TenantKeys, crypto, holds::Held};
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +77,9 @@ pub enum GroupwareError {
     IsDefault,
     #[error("the collection is not empty")]
     NotEmpty,
+    /// A hold keeps what was to be deleted for good (KPR 0020, 5.3).
+    #[error("{}", kernoid_store::holds::REFUSAL)]
+    Held,
     /// Someone else's event that is not public (KPR 0004, 9.1): only its owner changes it.
     #[error("only the owner of the calendar may change an event that is not public")]
     Private,
@@ -97,6 +100,11 @@ pub enum GroupwareError {
     Store(#[from] sqlx::Error),
 }
 
+/// Refuses to destroy what a hold keeps (KPR 0020, 5.3): everything of `kind`, or one of these objects.
+fn keep(held: &Held, kind: &str, ids: &[Uuid]) -> Result<()> {
+    if held.all_of(kind) || held.one_of(ids) { Err(GroupwareError::Held) } else { Ok(()) }
+}
+
 impl From<MailError> for GroupwareError {
     fn from(error: MailError) -> Self {
         match error {
@@ -110,8 +118,8 @@ impl From<MailError> for GroupwareError {
 
 pub type Result<T> = std::result::Result<T, GroupwareError>;
 
-/// Precondition of a write by resource (`If-Match` / `If-None-Match: *`, JMAP's `ifInState` is the caller's). It is
-/// checked under the store's lock, so whoever read a version, worked on it and names it here overwrites nobody.
+/// Precondition of a write by resource (`If-Match` / `If-None-Match: *`; JMAP's `ifInState`, of the whole store, is
+/// [`Groupware::expecting`]). It is checked under the store's lock, so whoever read a version, worked on it and names it here overwrites nobody.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Expect {
     #[default]
@@ -177,6 +185,11 @@ impl Groupware {
         Self { mail, keys }
     }
 
+    /// The same for one call that expects a state of an account's store ([`Mail::expecting`]).
+    pub fn expecting(&self, expected: kernoid_store::expected::Expected) -> Self {
+        Self { mail: self.mail.expecting(expected), ..self.clone() }
+    }
+
     pub fn pool(&self) -> &PgPool {
         self.mail.pool()
     }
@@ -201,6 +214,13 @@ impl Groupware {
             addressbook::create_default(&mut change, DEFAULT_ADDRESSBOOK).await?;
         }
         Ok(change)
+    }
+
+    /// Refuses if a hold keeps an event, task or contact of `account` – or the collection it lies in – from being
+    /// destroyed – before a move between stores copies it.
+    pub async fn refuse_held(&self, account: Uuid, kind: &str, collection: Uuid, id: Uuid) -> Result<()> {
+        let held = self.change(account).await?.held().await?;
+        keep(&held, kind, &[collection, id])
     }
 
     /// Notes a change of a calendar or an address book that is kept elsewhere – with whom it is shared –, so that

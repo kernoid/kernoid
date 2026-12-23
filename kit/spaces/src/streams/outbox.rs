@@ -129,7 +129,7 @@ impl<B: StreamBackend> Streams<B> {
                 if let Err(error) = &outcome
                     && matches!(refused_status(error), Some(403 | 409))
                 {
-                    match self.sync(space) {
+                    match self.read_on(space) {
                         Err(error) if transient(&error) => return Ok(()),
                         result => result?,
                     };

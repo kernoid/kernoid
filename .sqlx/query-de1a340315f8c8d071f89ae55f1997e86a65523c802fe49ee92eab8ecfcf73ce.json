@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE email_mailboxes SET added_at = now() - interval '9 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "de1a340315f8c8d071f89ae55f1997e86a65523c802fe49ee92eab8ecfcf73ce"
+}

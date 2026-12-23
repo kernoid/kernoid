@@ -746,6 +746,18 @@ async fn the_runtime_role_is_enough(pool: PgPool) {
     remove().await;
     many_writers(app).await;
     run("INSERT INTO relay_space_removals (space) SELECT space FROM relay_spaces".into()).await.unwrap();
+    // A hold on spaces keeps it as long as it is in force (KPR 0020, 5.3).
+    run(format!(
+        "INSERT INTO privacy_holds (id, instance_id, owner, covers_type, covers_id, reason, set_by, set_at)
+         SELECT gen_random_uuid(), instance_id, id, 'kind', 'spaces', 'a dispute', 'test', now()
+         FROM tenants WHERE id = '{}'",
+        founder.tenant
+    ))
+    .await
+    .unwrap();
+    assert_eq!(relay.remove_destroyed_vaults(10).await.unwrap(), 0);
+    assert_eq!(relay.spaces(founder.tenant).await.unwrap().len(), 1);
+    run("UPDATE privacy_holds SET ends_at = now()".into()).await.unwrap();
     assert_eq!(relay.remove_destroyed_vaults(10).await.unwrap(), 1);
     assert!(relay.spaces(founder.tenant).await.unwrap().is_empty());
 

@@ -5,12 +5,13 @@
 use std::collections::BTreeSet;
 
 use jiff::Timestamp;
+use kernoid_store::holds::Held;
 use uuid::Uuid;
 
 use crate::{
     Mail, MailError, Result,
     changes::{Change, ObjectType, record},
-    email::{destroy_in, leave_mailbox},
+    email::{destroy_in, kept, leave_mailbox},
     mailbox::{next_uid, owned},
 };
 
@@ -25,6 +26,15 @@ pub struct MailboxEntry {
     pub keywords: Vec<String>,
     pub size: u64,
     pub received_at: Timestamp,
+}
+
+/// What [`Mail::expunge`] and [`Mail::remove_from_mailbox`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Removed {
+    /// The UIDs that left the mailbox.
+    pub uids: Vec<u32>,
+    /// How many emails stayed because a hold keeps them (KPR 0020, 5.3).
+    pub held: usize,
 }
 
 impl Mail {
@@ -91,6 +101,7 @@ impl Mail {
         let mut tx = self.pool.begin().await?;
         let mut locked = self.lock(&mut tx, account).await?;
         owned(&mut tx, account, target).await?;
+        let held = if source.is_some() { locked.held(&mut tx).await? } else { Held::default() };
         let modseq = locked.next_modseq(&mut tx).await?;
         let mut uids = Vec::with_capacity(emails.len());
         for email in emails {
@@ -130,7 +141,7 @@ impl Mail {
                 }
             };
             if let Some(source) = source {
-                leave_mailbox(&mut tx, &locked, modseq, *email, source).await?;
+                leave_mailbox(&mut tx, &locked, &held, modseq, *email, source).await?;
             }
             sqlx::query!("UPDATE email_mailboxes SET modseq = $2 WHERE email_id = $1", email, modseq)
                 .execute(&mut *tx)
@@ -147,14 +158,14 @@ impl Mail {
     }
 
     /// Removes the emails of `mailbox` that have `$deleted` (and, if given, one of `uids`) from it (IMAP `EXPUNGE`):
-    /// an email in no other mailbox is destroyed. Returns the UIDs removed.
-    pub async fn expunge(&self, account: Uuid, mailbox: Uuid, uids: Option<&BTreeSet<u32>>) -> Result<Vec<u32>> {
+    /// an email in no other mailbox is destroyed, unless a hold keeps it.
+    pub async fn expunge(&self, account: Uuid, mailbox: Uuid, uids: Option<&BTreeSet<u32>>) -> Result<Removed> {
         self.remove(account, mailbox, uids, true).await
     }
 
     /// Removes these emails from `mailbox` whatever their keywords (POP3 `DELE`); as with [`Mail::expunge`], an
     /// email in no other mailbox is destroyed.
-    pub async fn remove_from_mailbox(&self, account: Uuid, mailbox: Uuid, uids: &BTreeSet<u32>) -> Result<Vec<u32>> {
+    pub async fn remove_from_mailbox(&self, account: Uuid, mailbox: Uuid, uids: &BTreeSet<u32>) -> Result<Removed> {
         self.remove(account, mailbox, Some(uids), false).await
     }
 
@@ -164,7 +175,7 @@ impl Mail {
         mailbox: Uuid,
         uids: Option<&BTreeSet<u32>>,
         only_deleted: bool,
-    ) -> Result<Vec<u32>> {
+    ) -> Result<Removed> {
         let mut tx = self.pool.begin().await?;
         let mut locked = self.lock(&mut tx, account).await?;
         owned(&mut tx, account, mailbox).await?;
@@ -178,22 +189,26 @@ impl Mail {
         )
         .fetch_all(&mut *tx)
         .await?;
-        let rows: Vec<_> =
+        let mut rows: Vec<_> =
             rows.into_iter().filter(|row| uids.is_none_or(|uids| uids.contains(&(row.uid as u32)))).collect();
+        let held = locked.held(&mut tx).await?;
+        let last: Vec<Uuid> = rows.iter().filter(|row| !row.elsewhere).map(|row| row.email_id).collect();
+        let kept = kept(&mut tx, &held, &last).await?;
+        rows.retain(|row| !kept.contains(&row.email_id));
         if rows.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Removed { uids: Vec::new(), held: kept.len() });
         }
         let modseq = locked.next_modseq(&mut tx).await?;
         let mut removed = Vec::with_capacity(rows.len());
         for row in rows {
             if row.elsewhere {
-                leave_mailbox(&mut tx, &locked, modseq, row.email_id, mailbox).await?;
+                leave_mailbox(&mut tx, &locked, &held, modseq, row.email_id, mailbox).await?;
             } else {
                 destroy_in(&mut tx, &mut locked, modseq, row.email_id).await?;
             }
             removed.push(row.uid as u32);
         }
         tx.commit().await?;
-        Ok(removed)
+        Ok(Removed { uids: removed, held: kept.len() })
     }
 }

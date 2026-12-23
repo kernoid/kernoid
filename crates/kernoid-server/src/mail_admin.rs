@@ -311,6 +311,7 @@ impl From<MailAdminError> for Failure {
                 | MailError::OverQuota
                 | MailError::MailboxHasChild
                 | MailError::MailboxHasEmail
+                | MailError::Held
                 | MailError::Unparsable
                 | MailError::CannotCalculateChanges => Code::BadRequest,
                 MailError::Blob(_) => {

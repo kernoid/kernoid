@@ -11,8 +11,12 @@ use std::{
 };
 
 use kernoid_base::SpaceId;
-use kernoid_crypt::{Domain, stream::StreamId};
-use kernoid_spaces::{store::Store, streams::Streams};
+use kernoid_crypt::{
+    Domain,
+    pki::issue::{Algorithm, KeyPair, Params},
+    stream::StreamId,
+};
+use kernoid_spaces::{SyncError, store::Store, streams::Streams, transport::Transport};
 use serde_json::json;
 
 const D: Domain = Domain { label: "example/crypt", scheme: "example" };
@@ -257,6 +261,175 @@ fn a_backup_is_a_relay() {
     assert_eq!(titles(&other, &space, &stream), ["Kept"]);
     assert_eq!(other.original(&space, &stream, &parts).unwrap().len(), 1024 * 1024);
     device("third").found(&relay.url(), Some(&key), None, None).expect("the keys are in it, too");
+}
+
+#[test]
+fn a_relay_older_than_its_devices_is_told_of() {
+    let folder = Folder::new();
+    let relay = folder.serve(&[("FOUNDING", "anyone")]);
+    let address = relay.address.clone();
+    let mut first = device("first");
+    let (space, _) = first.found(&relay.url(), None, None, None).unwrap();
+    let stream = first.space_stream(&space).unwrap();
+    write(&mut first, &space, &stream, "Kept");
+    let mut other = second(&mut first, &space);
+    let copies = ["earlier.db", "later.db"].map(|name| folder.0.join(name));
+    folder.said(&["backup", copies[1].to_str().unwrap()]);
+    write(&mut first, &space, &stream, "Lost");
+    other.sync(&space).unwrap();
+    first.sync(&space).unwrap();
+    relay.stop();
+    let restore = |copy: &Path| {
+        std::fs::remove_dir_all(folder.data()).unwrap();
+        std::fs::create_dir(folder.data()).unwrap();
+        std::fs::copy(copy, folder.data().join("relay.db")).unwrap();
+        folder.serve(&[("FOUNDING", "anyone"), ("HTTP__LISTEN", &address)])
+    };
+
+    let relay = restore(&copies[1]);
+    let behind =
+        |result: Result<_, _>| matches!(result, Err(SyncError::RelayBehind(streams)) if streams == [stream.clone()]);
+    assert!(behind(other.sync(&space)), "what it read is gone");
+    assert!(behind(first.sync(&space)), "and what the other wrote itself");
+    // Written at the position of what was lost: still told, and those who can read it do.
+    write(&mut other, &space, &stream, "New");
+    assert!(behind(other.sync(&space)));
+    assert!(behind(first.sync(&space)));
+    assert_eq!(titles(&other, &space, &stream).len(), 3, "a device keeps what it has");
+    // Whoever had read nothing of what was lost notices nothing.
+    folder.said(&["backup", copies[0].to_str().unwrap()]);
+    let mut third = device("third");
+    third.join(&first.invite(&space, false).unwrap(), Some("Third"), None).unwrap();
+    assert!(behind(first.sync(&space)), "it takes the third in nevertheless");
+    third.sync(&space).unwrap();
+    assert!(titles(&third, &space, &stream).contains(&"New".to_owned()));
+    let gone = third.device_id(&space).unwrap();
+    first.remove_device(&space, &gone).expect("a stream that lost something is no obstacle");
+    relay.stop();
+
+    // A roster that ends before what a device knows of it.
+    let relay = restore(&copies[0]);
+    let roster = |result| matches!(result, Err(SyncError::RelayBehind(streams)) if streams.is_empty());
+    assert!(roster(first.sync(&space).map(drop)));
+    assert!(roster(first.remove_device(&space, &gone)), "no second line of the roster");
+    write(&mut first, &space, &stream, "Waits");
+    assert_eq!(first.queued(&space).unwrap(), 1, "the relay knows nothing of its key; it is not given up");
+    relay.stop();
+}
+
+/// HTTPS that trusts one certificate alone.
+struct Trusting(kernoid_http::Client, tokio::runtime::Runtime);
+
+impl Transport for Trusting {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<Vec<u8>>,
+    ) -> Result<(u16, Vec<u8>), String> {
+        let mut request = self.0.request(kernoid_http::Method::new(method).unwrap(), url);
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        if let Some(body) = body {
+            request = request.body(body);
+        }
+        self.1.block_on(async {
+            let answer = request.send().await.map_err(|error| error.to_string())?;
+            let status = answer.status().as_u16();
+            Ok((status, answer.bytes(1 << 26).await.map_err(|error| error.to_string())?.into()))
+        })
+    }
+}
+
+#[test]
+fn https_with_a_certificate_of_its_own() {
+    use tokio_rustls::rustls::pki_types::pem::PemObject;
+    use tokio_rustls::rustls::{ClientConfig, RootCertStore, crypto::aws_lc_rs, pki_types::CertificateDer};
+
+    let folder = Folder::new();
+    let (certificate, key) = (folder.0.join("relay.pem"), folder.0.join("relay.key"));
+    let pair = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
+    let pem = Params::new(["localhost"]).self_signed(&pair).unwrap().pem();
+    std::fs::write(&certificate, &pem).unwrap();
+    std::fs::write(&key, pair.pkcs8_pem()).unwrap();
+    let relay = folder.serve(&[
+        ("FOUNDING", "anyone"),
+        ("HTTP__TLS__CERTIFICATE", certificate.to_str().unwrap()),
+        ("HTTP__TLS__KEY", key.to_str().unwrap()),
+    ]);
+    let url = format!("https://localhost:{}/relay/example", relay.address.rsplit_once(':').unwrap().1);
+
+    let trusting = |pem: &str| {
+        let mut roots = RootCertStore::empty();
+        roots.add(CertificateDer::from_pem_slice(pem.as_bytes()).unwrap()).unwrap();
+        let tls = ClientConfig::builder_with_provider(aws_lc_rs::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let client = kernoid_http::Client::builder().tls(tls).https_only(true).build().unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let store = Store::in_memory().unwrap();
+        Streams::with_transport(D, "first".parse().unwrap(), store, std::sync::Arc::new(Trusting(client, runtime)))
+    };
+    let mut first = trusting(&pem);
+    let (space, _) = first.found(&url, None, None, None).unwrap();
+    let stream = first.space_stream(&space).unwrap();
+    write(&mut first, &space, &stream, "Over TLS");
+    let parts = first.put_original(&space, &stream, &vec![7; 1024 * 1024]).unwrap();
+    assert_eq!(first.original(&space, &stream, &parts).unwrap().len(), 1024 * 1024);
+    assert_eq!(first.sync(&space).unwrap().queued, 0);
+
+    let another = Params::new(["localhost"]).self_signed(&KeyPair::generate(Algorithm::EcdsaP256).unwrap()).unwrap();
+    let refusal = trusting(&another.pem()).found(&url, None, None, None).unwrap_err();
+    assert!(matches!(refusal, SyncError::Unreachable(_)), "{refusal}");
+    assert_eq!(relay.get("/healthz").0, 0, "no plain HTTP there");
+    relay.stop();
+}
+
+#[test]
+fn a_mistyped_directory_is_told() {
+    let folder = Folder::new();
+    let copy = folder.0.join("copy.db");
+    let id = uuid::Uuid::nil().to_string();
+    let missing: [&[&str]; 5] = [
+        &["spaces", "list"],
+        &["spaces", "remove", "x"],
+        &["keys", "list"],
+        &["keys", "revoke", &id],
+        &["backup", copy.to_str().unwrap()],
+    ];
+    for arguments in missing {
+        let output = folder.run(arguments);
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(!output.status.success() && error.contains(folder.data().to_str().unwrap()), "{arguments:?}: {error}");
+    }
+    assert!(!folder.data().exists() && !copy.exists(), "nothing was made");
+
+    let made = folder.run(&["keys", "add", "Ada"]);
+    assert!(String::from_utf8(made.stderr).unwrap().contains("a new one was made"));
+    assert_eq!(String::from_utf8(made.stdout).unwrap().lines().count(), 1, "the key alone");
+    assert!(folder.run(&["keys", "add", "Grace"]).stderr.is_empty());
+    assert!(!folder.serve(&[]).stop().contains("a new one was made"));
+    std::fs::remove_dir_all(folder.data()).unwrap();
+    assert!(folder.serve(&[]).stop().contains("a new one was made"));
+}
+
+#[test]
+fn an_address_has_so_many_connections() {
+    let folder = Folder::new();
+    let relay = folder.serve(&[("LIMITS__CONNECTIONS_PER_ADDRESS", "2")]);
+    let held = [(); 2].map(|()| TcpStream::connect(&relay.address).unwrap());
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let mut refused = TcpStream::connect(&relay.address).unwrap();
+    // Closed without an answer: an end, or a reset.
+    assert_eq!(refused.read(&mut [0; 16]).unwrap_or(0), 0);
+    drop(held);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(relay.get("/healthz").0, 200);
+    assert!(relay.stop().contains("a connection was closed at once"));
 }
 
 #[test]

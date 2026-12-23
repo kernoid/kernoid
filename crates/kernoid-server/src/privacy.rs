@@ -103,6 +103,8 @@ pub(crate) struct PrivacyRequestView {
     due: Option<DateTime>,
     /// `on_time`, `due_soon` or `overdue`.
     standing: String,
+    /// Whether it can still be withdrawn. An erasure of a tenant without a grace period never can: it begins at once.
+    can_withdraw: bool,
     /// Until when an erasure can be withdrawn.
     grace_ends: Option<DateTime>,
     /// Until when a hold keeps an erasure back, if the hold has an end.
@@ -125,6 +127,7 @@ impl PrivacyRequestView {
             (false, Standing::Overdue) => "overdue",
         };
         Self {
+            can_withdraw: request.can_withdraw(periods, now),
             id: request.id.to_string(),
             account: request.subject,
             kind: request.kind.to_string(),
@@ -166,7 +169,8 @@ pub(crate) struct PrivacyHoldView {
     account: Option<String>,
     /// … or the kind of data, in the whole tenant …
     kind: Option<String>,
-    /// … or one object, by its id. Programs set these; what is of the same kind and account is kept with it.
+    /// … or one object, by its id: a message, thread or mailbox, a file, folder or vault, a calendar, task list or address
+    /// book, an entry of one, or a space. When its account is erased, what is of the same kind is kept with it.
     object: Option<String>,
     reason: String,
     /// None: until it is lifted.
@@ -204,10 +208,13 @@ impl PrivacyHoldView {
 #[derive(Debug, Deserialize, utoipa::ToSchema, async_graphql::InputObject)]
 #[graphql(name = "NewPrivacyHold")]
 pub(crate) struct NewPrivacyHold {
-    /// Everything kept about this account; either this or `kind`.
+    /// Everything kept about this account; one of `account`, `kind` and `object` is given.
     account: Option<String>,
     /// Everything of this kind in the tenant, as the inventory names it.
     kind: Option<String>,
+    /// One object of the tenant and what is in it, by the id JMAP names it with: a message, thread or mailbox, a file,
+    /// folder or vault, a calendar, task list or address book, an event, task or contact, or a space.
+    object: Option<String>,
     reason: String,
     /// When it ends by itself, in RFC 3339; left out: when it is lifted.
     end: Option<String>,
@@ -588,21 +595,31 @@ pub(crate) async fn set_hold(state: &AppState, admin: &Admin, new: NewPrivacyHol
     if new.reason.trim().is_empty() || new.reason.chars().count() > 1000 {
         return Err(invalid("reason", "a hold needs a reason, of up to 1000 characters").into());
     }
-    let covers = match (new.account, new.kind) {
-        (Some(account), None) => {
+    let covers = match (new.account, new.kind, new.object) {
+        (Some(account), None, None) => {
             let person = person(&state.identity, admin, &account).await.map_err(|failure| failure.at("account"))?;
             Covers::Subject(person.id.to_string())
         }
-        (None, Some(kind)) => {
+        (None, None, Some(object)) => {
+            if privacy.kind_of(admin.tenant(), &object).await?.is_none() {
+                return Err(Failure::from(IdentityError::NotFound("the object")).at("object"));
+            }
+            Covers::Object(object)
+        }
+        (None, Some(kind), None) => {
             // A hold on a kind nobody knows would hold nothing, and nobody would notice.
             if !privacy.inventory().iter().any(|(_, kinds)| kinds.iter().any(|known| known.kind == kind)) {
                 return Err(invalid("kind", format!("nothing kept here is of the kind {kind:?}")).into());
             }
             Covers::Kind(kind)
         }
-        (account, _) => {
-            let member = if account.is_some() { "kind" } else { "account" };
-            return Err(invalid(member, "a hold covers either an account or a kind").into());
+        (account, kind, _) => {
+            let member = match (account.is_some(), kind.is_some()) {
+                (true, true) => "kind",
+                (true, false) | (false, true) => "object",
+                (false, false) => "account",
+            };
+            return Err(invalid(member, "a hold covers an account, a kind or an object: one of them").into());
         }
     };
     let made = privacy

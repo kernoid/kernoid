@@ -257,6 +257,29 @@ impl Holder for GroupwareHolder {
         })
     }
 
+    /// Calendars, task lists and address books, and their entries, sealed ones too.
+    fn kind_of<'a>(&'a self, tenant: &'a str, id: &'a str) -> BoxFuture<'a, Result<Option<String>, HolderError>> {
+        Box::pin(async move {
+            let (Ok(tenant), Ok(id)) = (Uuid::parse_str(tenant), Uuid::parse_str(id)) else { return Ok(None) };
+            let calendars = sqlx::query_scalar!(
+                r#"SELECT o.calendars AS "calendars!" FROM (
+                       SELECT account_id, true AS calendars FROM calendars WHERE id = $1
+                       UNION ALL SELECT account_id, true FROM calendar_events WHERE id = $1
+                       UNION ALL SELECT account_id, false FROM addressbooks WHERE id = $1
+                       UNION ALL SELECT account_id, false FROM contacts WHERE id = $1
+                       UNION ALL SELECT s.account_id, EXISTS (SELECT 1 FROM calendars c WHERE c.id = s.collection_id)
+                                 FROM sealed_items s WHERE s.id = $1) o
+                   JOIN accounts a ON a.id = o.account_id WHERE a.tenant_id = $2 LIMIT 1"#,
+                id,
+                tenant,
+            )
+            .fetch_optional(self.groupware.pool())
+            .await
+            .map_err(failed)?;
+            Ok(calendars.map(|calendars| if calendars { CALENDARS } else { CONTACTS }.to_owned()))
+        })
+    }
+
     fn export<'a>(
         &'a self,
         subject: &'a Subject,

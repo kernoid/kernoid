@@ -566,11 +566,14 @@ privacy hold
   <tenant> required
   --account
   --kind
+  --object
   --reason required
   --end
 privacy lift
   <tenant> required
   <hold> required
+privacy bring-back
+  <id> required
 privacy retention
   <tenant> required
   <kind>

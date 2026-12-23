@@ -66,6 +66,15 @@ impl Mail {
                  AND EXISTS (SELECT 1 FROM openpgp_keys k WHERE k.account_id = a.id AND k.retired_at IS NULL)
                  AND NOT EXISTS (SELECT 1 FROM email_mailboxes em JOIN mailboxes m ON m.id = em.mailbox_id
                                  WHERE em.email_id = e.id AND m.role = 'drafts')
+                 -- What a hold keeps stays as it is, and readable, until the hold ends (KPR 0020, 5.3).
+                 AND NOT EXISTS (SELECT 1 FROM privacy_holds_in_force h
+                                 WHERE h.owner = a.tenant_id
+                                   AND ((h.covers_type = 'kind' AND h.covers_id = 'mail')
+                                     OR (h.covers_type = 'subject' AND h.covers_id = e.account_id::text)
+                                     OR (h.covers_type = 'object'
+                                         AND (h.covers_id IN (e.id::text, e.thread_id::text)
+                                           OR EXISTS (SELECT 1 FROM email_mailboxes em
+                                                      WHERE em.email_id = e.id AND em.mailbox_id::text = h.covers_id)))))
                ORDER BY e.account_id, e.received_at
                LIMIT $1"#,
             limit,

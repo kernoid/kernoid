@@ -875,3 +875,50 @@ async fn creation_ids_name_blobs_and_links_and_a_failed_share_leaves_nothing(poo
     let (_, found) = setup.one(&alice, "FileNode/query", json!({ "filter": { "name": "Shared" } })).await;
     assert_eq!(found["ids"], json!([]));
 }
+
+/// A hold in the tenant of `account`, as an administrator sets it (KPR 0020, 5.3).
+async fn hold(pool: &PgPool, account: Uuid, covers: &str, id: &str) {
+    let set = sqlx::query!(
+        "INSERT INTO privacy_holds (id, instance_id, owner, covers_type, covers_id, reason, set_by, set_at)
+         SELECT gen_random_uuid(), t.instance_id, t.id, $2, $3, 'a dispute', 'test', now()
+         FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1",
+        account,
+        covers,
+        id,
+    );
+    assert_eq!(set.execute(pool).await.unwrap().rows_affected(), 1);
+}
+
+async fn lift(pool: &PgPool) {
+    sqlx::query!("UPDATE privacy_holds SET lifted_at = now()").execute(pool).await.unwrap();
+}
+
+/// The refusal of the one thing a `/set` was to destroy: its kind, and no more said than that a hold is in force.
+fn held(answer: &Value, id: &str) {
+    let refusal = &answer["notDestroyed"][id];
+    assert_eq!(refusal["type"], "forbidden", "{answer}");
+    let text = refusal["description"].as_str().unwrap();
+    assert!(text.contains("a hold is in force") && !text.contains("dispute"), "{text}");
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_hold_keeps_files(pool: PgPool) {
+    let setup = setup(pool.clone()).await;
+    let alice = setup.caller("alice", false).await;
+    let blob = setup.upload(&alice, b"minutes").await;
+    let create = json!({ "create": {
+        "d": { "@type": "Directory", "parentId": null, "name": "Case" },
+        "f": { "@type": "File", "name": "minutes", "parentId": "#d", "blobId": blob },
+    } });
+    let (_, made) = setup.one(&alice, "FileNode/set", create).await;
+    let of = |key: &str| made["created"][key]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    let (directory, file) = (of("d"), of("f"));
+    hold(&pool, alice.account, "subject", &alice.account.to_string()).await;
+    for id in [&file, &directory] {
+        let destroy = json!({ "destroy": [id], "onDestroyRemoveChildren": true });
+        held(&setup.one(&alice, "FileNode/set", destroy).await.1, id);
+    }
+    lift(&pool).await;
+    let destroy = json!({ "destroy": [directory], "onDestroyRemoveChildren": true });
+    assert_eq!(setup.one(&alice, "FileNode/set", destroy).await.1["notDestroyed"][&directory], Value::Null);
+}

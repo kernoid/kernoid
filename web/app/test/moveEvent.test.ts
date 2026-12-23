@@ -28,7 +28,7 @@ function server(refuses?: string): { jmap: Jmap; asked: [string, unknown][] } {
     if (!change.create && account === refuses) throw new JmapError("forbidden");
     return change.create ? { created: { e: { id: "new" } } } : {};
   };
-  return { jmap: { set } as unknown as Jmap, asked };
+  return { jmap: { set, session: { accounts: {} } } as unknown as Jmap, asked };
 }
 
 describe("an event that goes to another calendar", () => {

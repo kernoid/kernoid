@@ -30,7 +30,7 @@ pub use node::{
     Role, SetOptions, Written, check_media_type, check_name,
 };
 
-use kernoid_store::{BlobError, BlobStore, PgPool};
+use kernoid_store::{BlobError, BlobStore, PgPool, expected::Expected, holds::Held};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -49,6 +49,9 @@ pub enum FilesError {
     /// The directory has children and the caller did not say to remove them (JMAP `nodeHasChildren`).
     #[error("the directory is not empty")]
     HasChildren,
+    /// A hold keeps what was to be deleted for good (KPR 0020, 5.3).
+    #[error("{}", kernoid_store::holds::REFUSAL)]
+    Held,
     #[error("the file is larger than {limit} bytes")]
     TooLarge { limit: u64 },
     /// A WebDAV lock of someone else holds the node (HTTP 423).
@@ -60,6 +63,9 @@ pub enum FilesError {
     /// The state is older than the journal kept (JMAP `cannotCalculateChanges`).
     #[error("the changes since this state are no longer known")]
     CannotCalculateChanges,
+    /// Somebody else changed the store before the call that expects a state of it did (JMAP `stateMismatch`).
+    #[error(transparent)]
+    Missed(#[from] kernoid_store::expected::Missed),
     #[error(transparent)]
     Store(#[from] sqlx::Error),
     #[error(transparent)]
@@ -91,21 +97,37 @@ pub struct Files {
     pool: PgPool,
     blobs: BlobStore,
     limits: Limits,
+    expected: Option<Expected>,
 }
 
 /// An account's file store as a transaction sees it after taking its row.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Locked {
     account: Uuid,
     tenant: Uuid,
     modseq: i64,
     used_bytes: i64,
     quota: Option<i64>,
+    /// The state the call expects, until its first change.
+    expected: Option<Expected>,
+    /// Whether any hold is in force in the tenant ([`Locked::held`]).
+    holds: bool,
 }
 
 impl Files {
     pub fn new(pool: PgPool, blobs: BlobStore, limits: Limits) -> Self {
-        Self { pool, blobs, limits }
+        Self { pool, blobs, limits, expected: None }
+    }
+
+    /// The same store for one call that expects a state of an account: until the call's first change of it, every change
+    /// is refused with [`FilesError::Missed`] once somebody else changed it.
+    pub fn expecting(&self, expected: Expected) -> Self {
+        Self { expected: Some(expected), ..self.clone() }
+    }
+
+    /// Whether this is for a call that expects a state.
+    pub fn expects(&self) -> bool {
+        self.expected.is_some()
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -143,9 +165,10 @@ impl Files {
         .fetch_optional(&mut *tx)
         .await?;
         let row = sqlx::query!(
-            "SELECT f.tenant_id, f.modseq, f.used_bytes, coalesce(a.files_quota, t.default_files_quota) AS files_quota
+            r#"SELECT f.tenant_id, f.modseq, f.used_bytes, coalesce(a.files_quota, t.default_files_quota) AS files_quota,
+                    EXISTS (SELECT 1 FROM privacy_holds h WHERE h.owner = f.tenant_id AND h.lifted_at IS NULL) AS "holds!"
              FROM file_accounts f JOIN accounts a ON a.id = f.account_id JOIN tenants t ON t.id = a.tenant_id
-             WHERE f.account_id = $1 FOR UPDATE OF f",
+             WHERE f.account_id = $1 FOR UPDATE OF f"#,
             account,
         )
         .fetch_optional(&mut *tx)
@@ -157,7 +180,12 @@ impl Files {
             modseq: row.modseq,
             used_bytes: row.used_bytes,
             quota: row.files_quota,
+            expected: self.expected.clone(),
+            holds: row.holds,
         };
+        if let Some(expected) = &self.expected {
+            expected.check::<FilesError>(tx, account, locked.modseq).await?;
+        }
         if created.is_some() {
             node::create_defaults(tx, &mut locked).await?;
         }
@@ -167,9 +195,10 @@ impl Files {
     /// Starts a read: the file store as it is, created first if needed, without taking its row.
     async fn open(&self, tx: &mut PgConnection, account: Uuid) -> Result<Locked> {
         let row = sqlx::query!(
-            "SELECT f.tenant_id, f.modseq, f.used_bytes, coalesce(a.files_quota, t.default_files_quota) AS files_quota
+            r#"SELECT f.tenant_id, f.modseq, f.used_bytes, coalesce(a.files_quota, t.default_files_quota) AS files_quota,
+                    EXISTS (SELECT 1 FROM privacy_holds h WHERE h.owner = f.tenant_id AND h.lifted_at IS NULL) AS "holds!"
              FROM file_accounts f JOIN accounts a ON a.id = f.account_id JOIN tenants t ON t.id = a.tenant_id
-             WHERE f.account_id = $1",
+             WHERE f.account_id = $1"#,
             account,
         )
         .fetch_optional(&mut *tx)
@@ -181,6 +210,8 @@ impl Files {
                 modseq: row.modseq,
                 used_bytes: row.used_bytes,
                 quota: row.files_quota,
+                expected: self.expected.clone(),
+                holds: row.holds,
             }),
             None => self.lock_store(tx, account).await,
         }
@@ -227,6 +258,11 @@ impl Files {
 }
 
 impl Locked {
+    /// What holds keep of the account – asked only if the tenant has any.
+    async fn held(&self, connection: &mut PgConnection) -> Result<Held> {
+        if self.holds { Ok(Held::read(connection, self.tenant, self.account).await?) } else { Ok(Held::default()) }
+    }
+
     /// Takes the next modification sequence for the change in progress, and tells whoever listens to the
     /// [`kernoid_store::feed`] – at the commit, with the transaction (JMAP push).
     async fn next_modseq(&mut self, connection: &mut PgConnection) -> Result<i64> {
@@ -236,6 +272,9 @@ impl Locked {
         )
         .fetch_one(&mut *connection)
         .await?;
+        if let Some(expected) = &self.expected {
+            expected.changing(connection, self.account).await?;
+        }
         kernoid_store::feed::publish(connection, self.account).await?;
         Ok(self.modseq)
     }

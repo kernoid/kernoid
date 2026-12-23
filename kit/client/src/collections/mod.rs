@@ -107,7 +107,7 @@ impl Collections {
     /// Sends what waits and takes what is new, over the space's relay. Among peers the node does that by itself.
     pub async fn sync(&self, account: &str) -> Result<()> {
         let space = space_of(account)?;
-        self.with(move |streams| streams.sync(&space).map(drop)).await
+        self.with(move |streams| streams.read_on(&space)).await
     }
 
     /// The spaces of this device, as accounts.

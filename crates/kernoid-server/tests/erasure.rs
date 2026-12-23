@@ -38,6 +38,8 @@ use kernoid_store::{
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 
+#[path = "erasure/calendars.rs"]
+mod calendars;
 #[path = "erasure/deleted.rs"]
 mod deleted;
 

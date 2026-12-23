@@ -4,6 +4,7 @@
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
+use kernoid_store::holds::Held;
 use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -11,6 +12,7 @@ use crate::{
     FileAccess, Files, FilesError, Locked, Result, Rights,
     changes::{Change, record},
     content::{self, Content, ContentInfo, Readable, Released},
+    holder::KIND,
 };
 
 /// Most levels of the tree (`maxFileNodeDepth`): a top-level node is at depth 0, the deepest at 63.
@@ -535,6 +537,44 @@ pub(crate) async fn create_defaults(tx: &mut PgConnection, locked: &mut Locked) 
     record(tx, locked.account, modseq, id, Change::Created).await
 }
 
+/// A node and everything below it; no more than one over what goes at once.
+async fn tree(connection: &mut PgConnection, account: Uuid, id: Uuid) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar!(
+        r#"WITH RECURSIVE tree AS (
+               SELECT id FROM file_nodes WHERE id = $1 AND account_id = $2
+               UNION ALL
+               SELECT n.id FROM file_nodes n JOIN tree ON n.parent_id = tree.id)
+           SELECT id AS "id!" FROM tree LIMIT $3"#,
+        id,
+        account,
+        (MAX_DESTROY + 1) as i64,
+    )
+    .fetch_all(connection)
+    .await?)
+}
+
+/// Whether a hold keeps something of these nodes, which hang together below `top`: all files of the account, one of them,
+/// a directory above them, or the space of a vault among them. Directories with nothing in them are not kept for their
+/// kind.
+async fn kept(tx: &mut PgConnection, held: &Held, top: Uuid, ids: &[Uuid]) -> Result<bool> {
+    if held.is_empty() {
+        return Ok(false);
+    }
+    if held.one_of(ids) || held.one_of(&ancestors(tx, top).await?) {
+        return Ok(true);
+    }
+    let found = sqlx::query!(
+        r#"SELECT bool_or(node_type <> 'directory' OR vault_id IS NOT NULL) AS "contents!",
+                  array_agg(space_id) FILTER (WHERE space_id IS NOT NULL) AS spaces
+           FROM file_nodes WHERE id = ANY($1)"#,
+        ids,
+    )
+    .fetch_one(tx)
+    .await?;
+    let spaces = found.spaces.unwrap_or_default();
+    Ok(found.contents && held.all_of(KIND) || spaces.iter().any(|space| held.space(space)))
+}
+
 /// Destroys a node – with all it holds, if `remove_children` – in the change in progress; returns the ids gone.
 async fn destroy_in(
     tx: &mut Transaction<'static, Postgres>,
@@ -548,29 +588,21 @@ async fn destroy_in(
     if node.role.is_some() {
         return Err(FilesError::Forbidden("a directory with a role stays".into()));
     }
-    let tree = sqlx::query!(
-        r#"WITH RECURSIVE tree AS (
-               SELECT id FROM file_nodes WHERE id = $1 AND account_id = $2
-               UNION ALL
-               SELECT n.id FROM file_nodes n JOIN tree ON n.parent_id = tree.id)
-           SELECT id AS "id!" FROM tree LIMIT $3"#,
-        id,
-        locked.account,
-        (MAX_DESTROY + 1) as i64,
-    )
-    .fetch_all(&mut **tx)
-    .await?;
-    if tree.len() > 1 && !remove_children {
+    let ids = tree(tx, locked.account, id).await?;
+    if ids.len() > 1 && !remove_children {
         return Err(FilesError::HasChildren);
     }
-    if tree.len() > MAX_DESTROY {
+    if ids.len() > MAX_DESTROY {
         return Err(FilesError::Forbidden(format!("at most {MAX_DESTROY} nodes go at once; destroy it in parts")));
     }
     // Only who can see all of it removes a subtree (draft, section 5).
-    if tree.len() > 1 && !rights_of(tx, access, id).await?.contains(Rights::READ) {
+    if ids.len() > 1 && !rights_of(tx, access, id).await?.contains(Rights::READ) {
         return Err(FilesError::Forbidden("it holds what you cannot see".into()));
     }
-    let ids: Vec<Uuid> = tree.iter().map(|row| row.id).collect();
+    let held = locked.held(tx).await?;
+    if kept(tx, &held, id, &ids).await? {
+        return Err(FilesError::Held);
+    }
     remove_nodes(tx, locked, modseq, &ids).await?;
     Ok(ids)
 }
@@ -918,8 +950,22 @@ impl Files {
         )
         .execute(&mut *tx)
         .await?;
-        if new_content.is_some() {
-            content::prune_versions(&mut tx, &mut locked, id, self.limits.versions_kept).await?;
+        if new_content.is_some() || moved {
+            let held = locked.held(&mut tx).await?;
+            // Where it lay, all the way up.
+            let mut above = Vec::new();
+            if let Some(parent) = node.parent
+                && moved
+                && !held.objects().is_empty()
+            {
+                above.push(parent);
+                above.extend(ancestors(&mut tx, parent).await?);
+                held.left(&mut tx, locked.tenant, id, &above).await?;
+            }
+            // All versions of a held file stay (KPR 0020, 5.3).
+            if new_content.is_some() && !held.one_of(&above) && !kept(&mut tx, &held, id, &[id]).await? {
+                content::prune_versions(&mut tx, &mut locked, id, self.limits.versions_kept).await?;
+            }
         }
         // In the trash, a node remembers where it lay – its rights come from there; out of it, it forgets.
         if to_trash || from_trash {
@@ -990,7 +1036,20 @@ impl Files {
         Ok(node)
     }
 
-    /// Destroys a node – with all it holds, if `remove_children`; returns the ids of the nodes gone.
+    /// Refuses if a hold keeps something of a node, with all it holds, from being destroyed – before a move between
+    /// stores copies it.
+    pub async fn refuse_held(&self, account: Uuid, id: Uuid) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let held = self.open(&mut tx, account).await?.held(&mut tx).await?;
+        if held.is_empty() {
+            return Ok(());
+        }
+        let tree = tree(&mut tx, account, id).await?;
+        if kept(&mut tx, &held, id, &tree).await? { Err(FilesError::Held) } else { Ok(()) }
+    }
+
+    /// Destroys a node – with all it holds, if `remove_children` –, unless a hold keeps something of it; returns the ids of
+    /// the nodes gone.
     pub async fn destroy(&self, access: &FileAccess, id: Uuid, remove_children: bool) -> Result<Vec<Uuid>> {
         let mut tx = self.pool.begin().await?;
         let mut locked = self.lock_store(&mut tx, access.owner).await?;

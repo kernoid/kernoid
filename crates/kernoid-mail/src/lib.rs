@@ -33,7 +33,7 @@ pub use access::{Access, Rights, SharedStore};
 pub use changes::{Changes, ObjectType};
 pub use deliver::{Delivered, Delivery, Recipient, without_subaddress};
 pub use email::{EmailInfo, EmailQuery, Imported, Keyword, NewEmail};
-pub use imap::MailboxEntry;
+pub use imap::{MailboxEntry, Removed};
 pub use mailbox::{MailboxInfo, MailboxUpdate, NewMailbox, Role};
 pub use mbox::{MboxImport, MboxMessage, mbox_entry, read_mbox};
 pub use outbox::{Batch, Leased, Outgoing, QueuedRecipient};
@@ -45,7 +45,7 @@ pub use submission::{HELD_SUBMISSION, SendError};
 pub use uploads::{UPLOAD_LIFETIME, Upload};
 pub use vacation::VacationResponse;
 
-use kernoid_store::{BlobError, BlobStore, PgPool};
+use kernoid_store::{BlobError, BlobStore, PgPool, expected::Expected, holds::Held};
 use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -67,6 +67,9 @@ pub enum MailError {
     MailboxHasChild,
     #[error("the mailbox has emails")]
     MailboxHasEmail,
+    /// A hold keeps what was to be deleted for good (KPR 0020, 5.3).
+    #[error("{}", kernoid_store::holds::REFUSAL)]
+    Held,
     /// The state is older than the journal kept (JMAP `cannotCalculateChanges`).
     #[error("the changes since this state are no longer known")]
     CannotCalculateChanges,
@@ -78,6 +81,9 @@ pub enum MailError {
     /// The account may send no more for now (KPR 0021), or nobody could say whether it may.
     #[error("sending: {0}")]
     Sending(#[from] kernoid_platform::limits::LimitError),
+    /// Somebody else changed the store before the call that expects a state of it did (JMAP `stateMismatch`).
+    #[error(transparent)]
+    Missed(#[from] kernoid_store::expected::Missed),
     #[error(transparent)]
     Store(#[from] sqlx::Error),
     #[error(transparent)]
@@ -111,21 +117,26 @@ pub struct Mail {
     limits: Limits,
     sending: Option<sending::Sending>,
     served: bool,
+    expected: Option<Expected>,
 }
 
 /// An account's mail store as a transaction sees it after taking its row.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Locked {
     account: Uuid,
     tenant: Uuid,
     modseq: i64,
     used_bytes: i64,
     quota: Option<i64>,
+    /// The state the call expects, until its first change.
+    expected: Option<Expected>,
+    /// Whether any hold is in force in the tenant ([`Locked::held`]).
+    holds: bool,
 }
 
 impl Mail {
     pub fn new(pool: PgPool, blobs: BlobStore, limits: Limits) -> Self {
-        Self { pool, blobs, limits, sending: None, served: true }
+        Self { pool, blobs, limits, sending: None, served: true, expected: None }
     }
 
     /// The stores of an installation that does not run mail but calendars (KPR 0008, 4): no account counts as having
@@ -139,6 +150,17 @@ impl Mail {
     /// Whether the installation runs mail.
     pub fn served(&self) -> bool {
         self.served
+    }
+
+    /// The same store for one call that expects a state of an account: until the call's first change of it, every change
+    /// is refused with [`MailError::Missed`] once somebody else changed it.
+    pub fn expecting(&self, expected: Expected) -> Self {
+        Self { expected: Some(expected), ..self.clone() }
+    }
+
+    /// Whether this is for a call that expects a state.
+    pub fn expects(&self) -> bool {
+        self.expected.is_some()
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -180,9 +202,10 @@ impl Mail {
         .execute(&mut **tx)
         .await?;
         let row = sqlx::query!(
-            "SELECT m.tenant_id, m.modseq, m.used_bytes, coalesce(a.mail_quota, t.default_mail_quota) AS mail_quota
+            r#"SELECT m.tenant_id, m.modseq, m.used_bytes, coalesce(a.mail_quota, t.default_mail_quota) AS mail_quota,
+                    EXISTS (SELECT 1 FROM privacy_holds h WHERE h.owner = m.tenant_id AND h.lifted_at IS NULL) AS "holds!"
              FROM mail_accounts m JOIN accounts a ON a.id = m.account_id JOIN tenants t ON t.id = a.tenant_id
-             WHERE m.account_id = $1 FOR UPDATE OF m",
+             WHERE m.account_id = $1 FOR UPDATE OF m"#,
             account,
         )
         .fetch_optional(&mut **tx)
@@ -194,7 +217,12 @@ impl Mail {
             modseq: row.modseq,
             used_bytes: row.used_bytes,
             quota: row.mail_quota,
+            expected: self.expected.clone(),
+            holds: row.holds,
         };
+        if let Some(expected) = &self.expected {
+            expected.check::<MailError>(tx, account, locked.modseq).await?;
+        }
         // Looked at with the row in hand, so that they are made once. An account that keeps calendars or files alone has
         // no mailboxes until it gets mail (KPR 0003, 4).
         if self.served && mailbox::missing(tx, account).await? {
@@ -206,9 +234,10 @@ impl Mail {
     /// Starts a read: the mail store as it is, created first if needed, without taking its row.
     async fn open(&self, tx: &mut Transaction<'static, Postgres>, account: Uuid) -> Result<Locked> {
         let row = sqlx::query!(
-            "SELECT m.tenant_id, m.modseq, m.used_bytes, coalesce(a.mail_quota, t.default_mail_quota) AS mail_quota
+            r#"SELECT m.tenant_id, m.modseq, m.used_bytes, coalesce(a.mail_quota, t.default_mail_quota) AS mail_quota,
+                    EXISTS (SELECT 1 FROM privacy_holds h WHERE h.owner = m.tenant_id AND h.lifted_at IS NULL) AS "holds!"
              FROM mail_accounts m JOIN accounts a ON a.id = m.account_id JOIN tenants t ON t.id = a.tenant_id
-             WHERE m.account_id = $1",
+             WHERE m.account_id = $1"#,
             account,
         )
         .fetch_optional(&mut **tx)
@@ -221,6 +250,8 @@ impl Mail {
                 modseq: row.modseq,
                 used_bytes: row.used_bytes,
                 quota: row.mail_quota,
+                expected: self.expected.clone(),
+                holds: row.holds,
             }),
             None => self.lock(tx, account).await,
         }
@@ -245,6 +276,11 @@ impl Mail {
 }
 
 impl Locked {
+    /// What holds keep of the account – asked only if the tenant has any.
+    async fn held(&self, connection: &mut PgConnection) -> Result<Held> {
+        if self.holds { Ok(Held::read(connection, self.tenant, self.account).await?) } else { Ok(Held::default()) }
+    }
+
     /// Takes the next modification sequence for the change in progress, and tells whoever listens to the
     /// [`kernoid_store::feed`] – at the commit, with the transaction (JMAP push, IMAP `IDLE`).
     async fn next_modseq(&mut self, connection: &mut PgConnection) -> Result<i64> {
@@ -254,6 +290,9 @@ impl Locked {
         )
         .fetch_one(&mut *connection)
         .await?;
+        if let Some(expected) = &self.expected {
+            expected.changing(connection, self.account).await?;
+        }
         kernoid_store::feed::publish(connection, self.account).await?;
         Ok(self.modseq)
     }

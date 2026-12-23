@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE privacy_holds SET lifted_at = NULL, ends_at = now() WHERE covers_id = 'mail'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "740faa5d71ff889df8ee14336cf95525de437a482844da3740504bbd089306a4"
+}

@@ -132,8 +132,7 @@ impl Context<'_> {
 
     pub async fn task_notification_set(&self, args: Object) -> MethodResult {
         let tasks = self.task_access(&args).await?;
-        let groupware = self.groupware()?;
-        let mut set = Set::new(&args, tasks.owner, groupware.state(tasks.owner).await?)?;
+        let (mut set, groupware) = Set::of_groupware(&args, tasks.owner, self.groupware()?).await?;
         set.refuse_creates(&SetError::forbidden("notifications are made by the server"));
         set.refuse_updates(&SetError::forbidden("notifications do not change"));
         for id in set.destroys() {

@@ -2,7 +2,7 @@
 //! `FilesRights` (draft-ietf-jmap-filenode, 5) and `shareWith` of a directory (KPR 0005, 11.2).
 
 use kernoid_accounts::role::Principal;
-use kernoid_files::{FileAccess, Rights};
+use kernoid_files::{FileAccess, Files, Rights};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -61,9 +61,14 @@ impl Jmap {
 impl Context<'_> {
     /// Writes what `sharing` says about the grants on a directory; needs `mayShare`, and nobody grants more than they
     /// have. A grant of no rights ends it.
-    pub(super) async fn share_node(&self, access: &FileAccess, node: Uuid, sharing: Sharing) -> Result<(), SetError> {
+    pub(super) async fn share_node(
+        &self,
+        files: &Files,
+        access: &FileAccess,
+        node: Uuid,
+        sharing: Sharing,
+    ) -> Result<(), SetError> {
         let identity = self.grants_keeper()?;
-        let files = self.jmap.files.as_ref().ok_or_else(|| SetError::of("forbidden"))?;
         let own = files.rights(access, node).await?;
         if !own.contains(Rights::SHARE) {
             return Err(SetError::forbidden("sharing this needs mayShare"));
@@ -86,6 +91,10 @@ impl Context<'_> {
             })
             .await?;
         let who = format!("account:{}", self.caller.account);
+        // Grants are not the store's: with `ifInState`, a change of the store comes first, which can be refused.
+        if files.expects() {
+            files.touch(owner, Some(node)).await?;
+        }
         for (grantee, rights) in grants.set {
             identity.set_file_access(owner, Some(node), grantee, &rights.letters(), &who).await.map_err(refused)?;
         }

@@ -31,7 +31,7 @@ impl<B: StreamBackend> Streams<B> {
             return self.remove_among_peers(space, devices, &[]);
         }
         // A record follows the roster's newest one: read what is new first.
-        self.sync(space)?;
+        self.read_on(space)?;
         let (state, keys, roster) = self.context(space)?;
         let me = roster.device(&keys.verifying().id()).cloned().expect("checked");
         let mut targets = Vec::new();
@@ -95,7 +95,7 @@ impl<B: StreamBackend> Streams<B> {
             return self.remove_among_peers(space, &[], std::slice::from_ref(person));
         }
         // A record follows the roster's newest one: read what is new first.
-        self.sync(space)?;
+        self.read_on(space)?;
         let (state, keys, roster) = self.context(space)?;
         if roster.device(&keys.verifying().id()).is_some_and(|d| d.person == *person) {
             return Err(state_error("this device cannot remove its own person"));
@@ -130,7 +130,7 @@ impl<B: StreamBackend> Streams<B> {
         if self.is_among_peers(space)? {
             return self.set_permissions_among_peers(space, given);
         }
-        self.sync(space)?;
+        self.read_on(space)?;
         let (state, keys, roster) = self.context(space)?;
         let record = roster.next(RosterRecord { set_permissions: vec![given], ..RosterRecord::blank(space) });
         let record = record.sign(&keys);
