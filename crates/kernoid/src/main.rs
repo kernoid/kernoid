@@ -8,10 +8,10 @@ mod otlp;
 mod serve;
 mod worker;
 
-use std::sync::Arc;
+use std::{process::ExitCode, sync::Arc};
 
-use kernoid_config::Config;
 use kernoid_config::error::{self, Context};
+use kernoid_config::{Config, bail};
 use kernoid_modules::Module;
 
 use cli::{Cli, Command};
@@ -20,17 +20,23 @@ use cli::{Cli, Command};
 const MODULES: &[&dyn Module] = &[&kernoid_modules::clamav::ClamAvModule, &kernoid_modules::jitsi::JitsiModule];
 
 #[tokio::main]
-async fn main() -> error::Result<()> {
+async fn main() -> error::Result<ExitCode> {
+    // A relay by itself reads neither kernoid's configuration nor its database, and has options of its own.
+    let mut arguments = std::env::args_os().skip(1).peekable();
+    if arguments.next_if(|argument| argument == "relay-alone").is_some() {
+        return Ok(kernoid_relay::program::main("kernoid relay-alone", arguments).await);
+    }
     let cli: Cli = kernoid_base::cli::parse("kernoid", env!("CARGO_PKG_VERSION"));
     match cli.command {
         Command::Openapi => {
             println!("{}", kernoid_server::openapi().to_pretty_json()?);
-            return Ok(());
+            return Ok(ExitCode::SUCCESS);
         }
         Command::GraphqlSchema => {
             print!("{}", kernoid_server::graphql_schema());
-            return Ok(());
+            return Ok(ExitCode::SUCCESS);
         }
+        Command::RelayAlone(_) => bail!("relay-alone comes first: kernoid relay-alone [OPTIONS] <COMMAND>"),
         _ => {}
     }
     let config = Arc::new(Config::load(cli.config.as_deref()).context("loading the configuration")?);
@@ -39,7 +45,7 @@ async fn main() -> error::Result<()> {
     if let Some(traces) = traces {
         traces.shutdown();
     }
-    result
+    result.map(|()| ExitCode::SUCCESS)
 }
 
 /// Logs to stdout as text or JSON; with `log.otlp_endpoint`, traces also go to an OpenTelemetry collector. The
