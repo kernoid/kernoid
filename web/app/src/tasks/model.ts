@@ -4,6 +4,7 @@
 
 import { type CalendarAlert, type Progress, type RecurrenceRule, type Task, type TaskList, progressOf } from "@kernoid/sdk";
 
+import { type Seen, seenChange, seenOf } from "../calendar/seen.js";
 import { type Jmap, JmapError, TASKS } from "../jmap.js";
 
 export interface List extends TaskList {
@@ -420,10 +421,12 @@ export interface TaskForm {
   interval: number;
   /** `YYYY-MM-DD`, or empty. */
   until: string;
+  /** What others see of it in a list one shares. */
+  seen: Seen;
 }
 
 export const EMPTY: TaskForm = {
-  title: "", description: "", date: "", time: "", priority: 0, reminder: "", reminderEmail: false, repeat: "", interval: 1, until: "",
+  title: "", description: "", date: "", time: "", priority: 0, reminder: "", reminderEmail: false, repeat: "", interval: 1, until: "", seen: "public",
 };
 
 /** The reminders on offer: for a time, and for a whole day – at nine in the morning. */
@@ -480,6 +483,7 @@ export function formOf(entry: Entry): TaskForm {
     repeat,
     interval: rule?.interval ?? 1,
     until: rule?.until?.slice(0, 10) ?? "",
+    seen: seenOf(entry.series ?? entry),
   };
 }
 
@@ -518,6 +522,7 @@ export function changes(before: TaskForm, after: TaskForm, task?: Entry, single 
   if (differ("title")) patch.title = after.title.trim();
   if (differ("description")) patch.description = after.description.trim() ? after.description : null;
   if (differ("priority")) patch.priority = after.priority;
+  if (!single) Object.assign(patch, seenChange(before.seen, after.seen));
   const dates = differ("date", "time");
   const rule = !single && differ("repeat", "interval", "until");
   const repeating = !single && Boolean(after.repeat) && Boolean(after.date);

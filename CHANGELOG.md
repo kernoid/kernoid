@@ -56,6 +56,8 @@ reactivates the account.
   tenants can be deleted for good there, and team folders – each after typing its name.
 - **Webhooks in the web app's administration** (KPR 0024, 3), of the tenant and of the instance: adding, changing and
   pausing them, new secrets, a test, and the log of deliveries with sending again.
+- One's own events and tasks can be made private in the web app's dialogs: whom one shares the calendar or list with sees
+  only when they are, or nothing (KPR 0004, 9.1).
 - The web app asks before it deletes something in a dialog of its own instead of the browser's: with what follows from a
   yes, a button that says what it does, and the keyboard on Cancel.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.

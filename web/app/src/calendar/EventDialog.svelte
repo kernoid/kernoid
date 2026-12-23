@@ -33,6 +33,8 @@
     updateInstance,
     encrypted,
   } from "./model.js";
+  import Seen from "./Seen.svelte";
+  import { seenChange, seenOf } from "./seen.js";
 
   let {
     start: begin,
@@ -97,6 +99,8 @@
     .filter((entry) => entry && !addresses.includes(entry.toLowerCase()));
   let participants = $state(others.join(", "));
   let repeat = $state<EventForm["repeat"]>((instance?.recurrenceRule?.frequency as EventForm["repeat"]) ?? "");
+  const seenBefore = seenOf(instance);
+  let seen = $state(seenBefore);
   let error = $state<unknown>();
   let busy = $state(false);
   // An instance of a series: this one alone, or the whole series – with the series' own start and end.
@@ -148,19 +152,16 @@
     }
   }
 
+  const chosen = $derived(calendars.find((calendar) => `${calendar.accountId}/${calendar.id}` === calendarId));
   // An encrypted calendar sends no invitations (KPR 0006, 7: the server cannot read what it would send).
-  const sealedChoice = $derived.by(() => {
-    const [accountId, id] = calendarId.split("/");
-    const chosen = calendars.find((calendar) => calendar.accountId === accountId && calendar.id === id);
-    return chosen ? encrypted(chosen) : false;
-  });
+  const sealedChoice = $derived(chosen ? encrypted(chosen) : false);
+  // What others see is the owner's to say, and whoever has the key of an encrypted calendar reads all of it.
+  const seenChoice = $derived(!sealedChoice && !chosen?.shared);
 
   function form(): EventForm {
-    const [accountId, id] = calendarId.split("/");
-    const calendar = calendars.find((entry) => entry.accountId === accountId && entry.id === id);
-    if (!calendar) throw new Error(t("Calendars"));
+    if (!chosen) throw new Error(t("Calendars"));
     return {
-      calendar,
+      calendar: chosen,
       title,
       allDay,
       start: allDay ? start.slice(0, 10) : start,
@@ -170,6 +171,7 @@
       description,
       participants: participants.split(/[,;\s]+/).filter(Boolean),
       repeat,
+      seen: seenChoice ? seenChange(seenBefore, seen) : {},
     };
   }
 
@@ -267,6 +269,9 @@
         <option value="yearly">{t("Yearly")}</option>
       </select>
     </label>
+    {#if seenChoice}
+      <Seen bind:value={seen} disabled={!canEdit || single} />
+    {/if}
     <label>
       <span>{t("Location")}</span>
       <input type="text" bind:value={location} disabled={!canEdit} />

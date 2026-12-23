@@ -1202,6 +1202,11 @@ const de: Record<string, string> = {
   "Set no grace period? An erasure then begins within minutes, also one asked for before, and cannot be withdrawn.": "Keine Bedenkzeit einstellen? Eine Löschung beginnt dann in wenigen Minuten, auch eine bereits beantragte, und lässt sich nicht zurückziehen.",
   "No grace period": "Keine Bedenkzeit",
 
+  // What others see of an event or a task.
+  "Whom you share it with sees": "Mit wem Sie es teilen, sieht",
+  "only when it is": "nur, wann es ist",
+  "nothing, not even that it is there": "nichts, auch nicht, dass es da ist",
+
   // Webhooks.
   Webhooks: "Webhooks",
   "New webhook": "Neuer Webhook",

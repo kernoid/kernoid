@@ -6,6 +6,7 @@
   import { changed, resource, touch, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { t } from "../i18n.js";
+  import SeenChoice from "../calendar/Seen.svelte";
   import { sure } from "../ui/sure.svelte.js";
   import { services } from "../services.svelte.js";
   import {
@@ -276,6 +277,9 @@
             <input type="date" name="until" min={form.date} bind:value={form.until} disabled={!canEdit} />
           </label>
         </div>
+      {/if}
+      {#if canEdit && !list?.shared}
+        <SeenChoice bind:value={form.seen} disabled={single} />
       {/if}
       {#if series && !single && canEdit}
         <p class="muted small">{t("If you change the date or the repetition, the series begins anew on the date above.")}</p>
