@@ -12,7 +12,7 @@ use kernoid_blob::MemoryBlobs;
 use kernoid_crypt::Domain;
 use kernoid_crypt::stream::{Permission, StreamId};
 use kernoid_spaces::SyncError;
-use kernoid_spaces::peer::{Limits, PeerNode, join};
+use kernoid_spaces::peer::{Limits, PeerNode, Room, join};
 use kernoid_spaces::store::{Store, streams::Parent};
 use kernoid_spaces::streams::Streams;
 use serde_json::json;
@@ -144,6 +144,104 @@ fn an_offline_device_catches_up() {
     };
     b.connect(&space, &to_a.to_string()).unwrap();
     until(&a, "what b wrote alone", || titles(&a, &space, &root) == ["alone"]);
+}
+
+/// A member with write can fill the disks of the others only up to where they let it (KPR 0012, 21): what does not fit
+/// is told, stays with those who have it, and comes once there is room.
+#[test]
+fn a_full_device_loses_nothing() {
+    let (space, root, a, at) = founded();
+    let folder = a.with(|s| s.new_stream(&space, &Parent::Stream(root.clone()))).unwrap();
+    let b = invited(&a, at, &space, "b", ALL);
+    let room = |kib: u64| Room { records: Some(kib << 10), originals: None };
+    let limits = Limits { wait: Duration::from_millis(300), room: room(120), ..limits() };
+    let b = PeerNode::new(b, limits).unwrap();
+    b.connect(&space, &at.to_string()).unwrap();
+    let state = |node: &PeerNode| node.with(|s| s.peer_status(&space)).unwrap();
+    until(&b, "the folder", || b.with(|s| s.streams(&space)).unwrap().iter().any(|known| known.stream == folder));
+    assert!(!state(&b).room.records_left);
+
+    let long = "x".repeat(20_000);
+    for number in 0..6 {
+        write(&a, &space, if number < 4 { &folder } else { &root }, &format!("{number}{long}"));
+    }
+    until(&b, "being full", || state(&b).room.records_left);
+    let full = state(&b);
+    assert!(full.room.records <= 120 << 10 && full.room.records > 40 << 10, "{:?}", full.room);
+    // What is small still fits, whoever is let in is known, and what it writes itself goes out, however much.
+    write(&a, &space, &root, "short");
+    until(&b, "the short one", || titles(&b, &space, &root).contains(&"short".into()));
+    invited(&a, at, &space, "c", ALL);
+    until(&b, "the third device", || state(&b).devices.len() == 3);
+    for number in 0..5 {
+        write(&b, &space, &root, &format!("own {number}{long}"));
+    }
+    until(&a, "b's own", || titles(&a, &space, &root).iter().filter(|title| title.starts_with("own")).count() == 5);
+    assert!(state(&b).room.records <= 120 << 10);
+    // The folder is purged: that arrives although it is full, and makes room for the rest.
+    a.with(|s| s.purge(&space, &folder)).unwrap();
+    until(&b, "all of the space stream", || titles(&b, &space, &root).len() == 8);
+    until(&b, "nothing left", || !state(&b).room.records_left);
+    assert_eq!(state(&b).missing, 0);
+
+    // Lowered, it removes nothing; raised, what was left comes.
+    b.with(|s| s.set_room(room(1)));
+    write(&a, &space, &root, &format!("late{long}"));
+    until(&b, "being full again", || state(&b).room.records_left);
+    assert_eq!(titles(&b, &space, &root).len(), 8);
+    b.with(|s| s.set_room(Room { records: None, originals: None }));
+    until(&b, "the late one", || titles(&b, &space, &root).len() == 9);
+    assert_eq!((state(&b).missing, state(&b).room.records_left), (0, false));
+}
+
+/// The same of what was there before it came to read the stream, and across a restart.
+#[test]
+fn a_device_too_full_for_an_old_stream_reads_it_later() {
+    let (space, root, a, at) = founded();
+    let folder = a.with(|s| s.new_stream(&space, &Parent::Stream(root))).unwrap();
+    for number in 0..5 {
+        write(&a, &space, &folder, &format!("{number}{}", "x".repeat(20_000)));
+    }
+    let small = || Limits { room: Room { records: Some(120 << 10), originals: None }, ..limits() };
+    let b = PeerNode::new(invited(&a, at, &space, "b", ALL), small()).unwrap();
+    b.connect(&space, &at.to_string()).unwrap();
+    let state = |node: &PeerNode| node.with(|s| s.peer_status(&space)).unwrap();
+    until(&b, "being full", || state(&b).room.records_left && !titles(&b, &space, &folder).is_empty());
+    assert!(titles(&b, &space, &folder).len() < 5);
+    b.stop();
+    let store = b.with(|s| std::mem::replace(s.store_mut(), Store::in_memory().unwrap()));
+    let again = Streams::open(Domain::KERNOID, "b".parse().unwrap(), store);
+    let b = PeerNode::new(again, limits()).unwrap();
+    b.connect(&space, &at.to_string()).unwrap();
+    until(&b, "all five", || titles(&b, &space, &folder).len() == 5);
+    assert_eq!(state(&b).missing, 0);
+}
+
+#[test]
+fn originals_beyond_the_limit_are_left() {
+    let (space, root, a, at) = founded();
+    let folder = a.with(|s| s.new_stream(&space, &Parent::Stream(root))).unwrap();
+    let limits = Limits { room: Room { records: None, originals: Some(3 << 20) }, ..limits() };
+    let b = PeerNode::new(invited(&a, at, &space, "b", ALL), limits).unwrap();
+    b.connect(&space, &at.to_string()).unwrap();
+    until(&b, "the folder", || b.with(|s| s.streams(&space)).unwrap().iter().any(|known| known.stream == folder));
+    let state = || b.with(|s| s.peer_status(&space)).unwrap().room;
+    let missing = |parts: &[_]| b.with(|s| s.missing_originals(parts)).unwrap().len();
+    let make = |byte: u8| a.with(|s| s.put_original(&space, &folder, &vec![byte; 2 << 20])).unwrap();
+    let (one, two) = (make(1), make(2));
+    b.want(&space, &folder, &one);
+    until(&b, "the first", || missing(&one) == 0);
+    b.want(&space, &folder, &two);
+    until(&b, "being full", || state().originals_left);
+    assert_eq!(missing(&two), 1);
+    assert!((2 << 20..3 << 20).contains(&state().originals));
+    // Its own do not count, and are never refused.
+    b.with(|s| s.put_original(&space, &folder, &vec![3; 5 << 20])).unwrap();
+    assert!(state().originals < 3 << 20);
+    // The first is not needed any more: the second is fetched, without being asked for again.
+    b.with(|s| s.discard_original(&one[0])).unwrap();
+    until(&b, "the second", || missing(&two) == 0);
+    assert!(!state().originals_left && state().originals > 0);
 }
 
 #[test]

@@ -80,7 +80,7 @@ pub enum StoreError {
 }
 
 /// The version of the schema, kept in `user_version`.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 #[cfg(feature = "sqlite")]
 const SCHEMA: &str = "
@@ -189,6 +189,10 @@ impl Store {
         }
         // Version 5: spaces among peers.
         connection.execute_batch(peers::SCHEMA)?;
+        // Version 6: how large the parts of originals are that were fetched from others.
+        if connection.prepare("SELECT size FROM peer_originals").is_err() {
+            connection.execute_batch(peers::SIZES)?;
+        }
         connection.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         let mut store = Store { connection, key };
         match (Backend::setting(&store, None, SEALED)?, &store.key) {
@@ -327,6 +331,18 @@ mod tests {
         assert_eq!(store.setting(Some(&space(2)), "name").unwrap(), None);
         assert_eq!(store.setting(None, "name").unwrap(), None);
         assert_eq!(store.setting(None, "device").unwrap().as_deref(), Some("laptop"));
+    }
+
+    #[test]
+    fn a_store_of_version_5_gets_the_sizes_of_originals() {
+        let scratch = Scratch::new("version5");
+        let file = scratch.0.join("spaces.sqlite");
+        let old = "ALTER TABLE peer_originals DROP COLUMN size; PRAGMA user_version = 5;
+                   INSERT INTO peer_originals (space, stream, hash) VALUES ('s', 't', 'h');";
+        Store::open(&file).unwrap().connection().execute_batch(old).unwrap();
+        let store = Store::open(&file).unwrap();
+        let kept: i64 = store.connection().query_row("SELECT size FROM peer_originals", [], |row| row.get(0)).unwrap();
+        assert_eq!(kept, 0);
     }
 
     #[test]

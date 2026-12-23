@@ -159,7 +159,14 @@ impl<B: StreamBackend> Streams<B> {
             }
             return Ok(());
         }
+        let size = canonical.len() as u64;
+        let makes_room = rightly && (kept.purge || kept.cut.is_some());
+        if !self.has_room_for_record(space, &record.author, size, makes_room)? {
+            report.left = Some(report.left.map_or(size, |least| least.min(size)));
+            return Ok(());
+        }
         self.peers()?.add_peer_record(space, &stream, &kept, &canonical)?;
+        self.count_record(space, &record.author, size);
         report.received += 1;
         if !rightly || kept.cut.is_some() || kept.purge {
             judge.insert(stream);
@@ -439,6 +446,7 @@ impl<B: StreamBackend> Streams<B> {
         }
         let free = store.remove_peer_originals(space, stream)?;
         store.set_purging(space, stream, true)?;
+        self.rooms.recount(space);
         if let Some(blobs) = &self.blobs {
             for hash in free {
                 blobs.remove(&hash)?;

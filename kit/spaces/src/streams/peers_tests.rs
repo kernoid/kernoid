@@ -87,7 +87,7 @@ pub(crate) fn ask(
         let pulled = from.pull(space, cursor.as_ref(), &opened, portion).unwrap();
         let more = pulled.more;
         let all: Vec<StreamId> = opened.iter().cloned().collect();
-        let report = asker.take_pulled(space, &peer, cursor.as_ref(), &all, pulled).unwrap();
+        let report = asker.take_pulled(space, &peer, cursor.as_ref(), false, &all, pulled).unwrap();
         assert_eq!(report.refused, 0, "nothing honest devices hand on is refused");
         steps = steps.saturating_sub(1);
         if steps == 0 {

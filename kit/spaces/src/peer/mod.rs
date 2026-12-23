@@ -31,7 +31,7 @@ use self::channel::Tls;
 use self::link::{Purpose, Side};
 use crate::SyncError;
 use crate::streams::Streams;
-pub use crate::streams::{PeerReport, PeerStatus};
+pub use crate::streams::{PeerReport, PeerStatus, Room, Taken};
 
 /// What a node allows others (KPR 0012, 21).
 #[derive(Debug, Clone)]
@@ -64,6 +64,9 @@ pub struct Limits {
     pub idle: Duration,
     /// The shortest and the longest time between two attempts to reach a device.
     pub retry: (Duration, Duration),
+    /// The most that is kept of what others wrote into one space; [`Streams::set_room`] changes it later. What does not
+    /// fit is left with them and fetched once there is room; [`PeerStatus::room`] says so.
+    pub room: Room,
 }
 
 impl Default for Limits {
@@ -84,6 +87,7 @@ impl Default for Limits {
             wait: Duration::from_secs(25),
             idle: Duration::from_secs(90),
             retry: (Duration::from_secs(1), Duration::from_secs(60)),
+            room: Room::default(),
         }
     }
 }
@@ -212,10 +216,11 @@ impl PeerNode {
 
     /// The same, keeping what has arrived of an original in a folder, so that it goes on after a restart where it
     /// stopped. The folder is the node's alone.
-    pub fn with_partials(streams: Streams, limits: Limits, partials: Option<PathBuf>) -> io::Result<Self> {
+    pub fn with_partials(mut streams: Streams, limits: Limits, partials: Option<PathBuf>) -> io::Result<Self> {
         if let Some(folder) = &partials {
             std::fs::create_dir_all(folder)?;
         }
+        streams.set_room(limits.room);
         Ok(PeerNode {
             shared: Arc::new(Shared {
                 streams: Mutex::new(streams),
@@ -293,6 +298,8 @@ impl PeerNode {
         let mut ledger = held(&self.shared.ledger);
         ledger.wants.retain(|want| want.space != *space || want.stream != *stream);
         ledger.known.retain(|want| want.space != *space || want.stream != *stream);
+        drop(ledger);
+        held(&self.shared.streams).forget_left(space, stream);
     }
 
     /// Waits until something arrived since `seen` – what this returned before, 0 at first – or the time is over; returns

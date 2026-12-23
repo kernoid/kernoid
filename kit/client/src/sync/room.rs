@@ -18,6 +18,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use kernoid_base::Sha256Hash;
+use kernoid_spaces::peer::{Room, Taken};
 use kernoid_spaces::streams::Streams;
 use kernoid_spaces::vault::tree::Contents;
 use serde::{Deserialize, Serialize};
@@ -60,6 +61,41 @@ pub struct Usage {
     pub database: u64,
     /// How many days old versions and the trash are kept; none for ever.
     pub days: Option<u32>,
+    /// What of it came from others, and how much of that this device takes.
+    pub others: Others,
+}
+
+/// What this device keeps of what others wrote, against the most it takes (KPR 0012, 21), in bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Others {
+    /// Names, versions, who may what – as they came.
+    pub records: u64,
+    /// Contents of files, old versions and the trash with them.
+    pub contents: u64,
+    /// The most; none: no limit.
+    pub most_records: Option<u64>,
+    pub most_contents: Option<u64>,
+    /// Whether something was left with the others for want of room: it comes once there is some.
+    pub records_left: bool,
+    pub contents_left: bool,
+}
+
+impl Others {
+    pub(super) fn of(taken: Taken, room: Room) -> Self {
+        Others {
+            records: taken.records,
+            contents: taken.originals,
+            most_records: room.records,
+            most_contents: room.originals,
+            records_left: taken.records_left,
+            contents_left: taken.originals_left,
+        }
+    }
+
+    /// Whether anything was left.
+    pub fn is_full(&self) -> bool {
+        self.records_left || self.contents_left
+    }
 }
 
 /// What is held here, and what for.
