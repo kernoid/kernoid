@@ -132,7 +132,12 @@ runs mail later, accounts with the service get their mailboxes at the first use.
   (KPR 0025, 2).
 - **Everything:** all services on.
 
-kernoid requires only PostgreSQL and, where content is kept, S3-compatible object storage.
+- **One machine:** where all processes run on one machine, `[blob] kind = "folder"` keeps the objects as files below
+  one directory instead of S3, also of mail and files. A file is written under another name, brought to the disk and
+  renamed; no key MAY name a file outside the directory; the directory and its files are for kernoid's user alone. It
+  is not for several machines or a network file system, and hands out no presigned URLs.
+
+kernoid requires only PostgreSQL and, where content is kept, S3-compatible object storage or a folder of its machine.
 
 ## 6. Licences
 

@@ -22,8 +22,8 @@ use crate::{Relay, router, tables};
 
 /// How long requests may still take once the relay is told to stop.
 const GRACE: Duration = Duration::from_secs(30);
-/// How often requests to join that nobody answered are removed.
-const CLEAN_UP: Duration = Duration::from_secs(60 * 60);
+/// How often requests to join that nobody answered, and objects nothing needs, are removed.
+const CLEAN_UP: Duration = Duration::from_secs(5 * 60);
 
 pub(super) async fn serve(config: Config) -> error::Result<()> {
     log::init(Filter::from_setting_or_env(config.log.filter.as_deref())?, config.log.format, None::<()>)?;
@@ -32,7 +32,7 @@ pub(super) async fn serve(config: Config) -> error::Result<()> {
     if new {
         tracing::info!(file = %config.file().display(), "no relay was here: a new one was made");
     }
-    let relay = opened.relay(&config);
+    let relay = opened.relay(&config)?;
     let stop = CancellationToken::new();
 
     let tls = match &config.http.tls {
@@ -106,6 +106,11 @@ async fn clean_up(relay: Relay, stop: CancellationToken) {
             Ok(0) => {}
             Ok(removed) => tracing::info!(removed, "requests to join that nobody answered removed"),
             Err(error) => tracing::warn!(%error, "removing old requests to join failed"),
+        }
+        match relay.remove_unneeded_objects().await {
+            Ok(0) => {}
+            Ok(removed) => tracing::info!(removed, "objects that nothing needs removed"),
+            Err(error) => tracing::warn!(%error, "removing objects that nothing needs failed"),
         }
         tokio::select! {
             () = stop.cancelled() => return,

@@ -9,12 +9,13 @@ permalink: /relay/
 A **space** is data that only its members read: it is encrypted on their devices, and a **relay** passes it on without
 being able to read it ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md)). The program
 `kernoid-relay` is such a relay and nothing else: one program, one file. It has no accounts, needs no PostgreSQL and no
-object storage, and keeps the spaces of the programs you name.
+object storage – though it can keep large originals in a folder or in S3 –, and keeps the spaces of the programs you
+name.
 
 It is for a small group and one machine. Take [kernoid]({{ '/getting-started/' | relative_url }}) with its service
-`relay` instead if accounts are to found the spaces, if vaults are to lie beside kernoid's files, if several
-organisations share the relay with a quota for each, or if originals belong in object storage. Devices that reach each
-other need [no relay at all]({{ '/peer-sync/' | relative_url }}).
+`relay` instead if accounts are to found the spaces, if vaults are to lie beside kernoid's files, or if several
+organisations share the relay with a quota for each. Devices that reach each other need
+[no relay at all]({{ '/peer-sync/' | relative_url }}).
 
 ## Start
 
@@ -112,6 +113,9 @@ bytes = 53687091200   # 50 GiB
 | `http.trusted_proxies` | `[]` | networks whose `Forwarded` and `X-Forwarded-For` headers are believed |
 | `database.url` | – | a PostgreSQL database instead of the file; its user owns the tables |
 | `database.max_connections` | `10` | connections to PostgreSQL |
+| `blob.kind` | – | where originals larger than 64 KiB go instead of the database: `folder` or `s3`, see [below](#large-originals-elsewhere) |
+| `blob.path` | required for `folder` | the directory; made if it is not there, readable by this user alone |
+| `blob.endpoint`, `blob.region`, `blob.bucket`, `blob.access_key_id`, `blob.secret_access_key`, `blob.allow_http` | – | for `s3`, as in [kernoid's configuration]({{ '/configuration/' | relative_url }}) |
 | `limits.bytes` | 10 GiB | what all spaces take together |
 | `limits.space_bytes` | 2 GiB | what one space takes |
 | `limits.spaces` | `1000` | how many spaces there are |
@@ -135,6 +139,25 @@ which one address gets a quarter. A request counts with the size it announces, f
 up to 30 seconds and are then answered with `503`; devices try again later. While a body is put together, the
 program needs about twice its size: with 512 MiB of uploads at once it was measured at 1.1 GiB. That is the worst case, not
 what it takes by itself. On a machine with less, let the proxy in front limit how many large uploads run at once.
+
+## Large originals elsewhere
+
+Documents, pictures and recordings make up most of what a relay keeps. With `blob` those larger than 64 KiB are files in a
+folder, or objects in S3, and the database stays small:
+
+```toml
+data = "/var/lib/kernoid-relay"
+
+[blob]
+kind = "folder"
+path = "/var/lib/kernoid-relay/originals"
+```
+
+- What is in the database already stays there and is served from there; only new originals go to the new place.
+- Leave `blob` as it is from then on. Without it, the relay cannot serve what is there, and says so in its log.
+- The files are sealed like everything a relay keeps: only the devices of a space can open them.
+- What belonged to a stream or space that was removed goes within about five minutes; the space is freed at once.
+- A folder is for one machine, not for a network file system.
 
 ## Commands
 
@@ -161,6 +184,9 @@ kernoid-relay --data relay-data backup /backup/relay-$(date +%F).db
 The copy is complete and consistent, also while devices write. Do not copy `relay.db` by itself while the relay runs:
 what was written last is in the files beside it. In PostgreSQL, use `pg_dump`.
 
+With `blob`, the copy lacks the originals that are there. Copy the folder or the bucket as well, right after the
+database; files in it never change once they have their name.
+
 To restore, stop the relay, remove `relay.db`, `relay.db-wal` and `relay.db-shm` from its directory, put the copy there as
 `relay.db`, and start it.
 
@@ -176,8 +202,8 @@ To restore, stop the relay, remove `relay.db`, `relay.db-wal` and `relay.db-shm`
 
 - **One machine.** Several processes on it may use the file, but it must not lie on a network file system. Writes wait for
   each other, for a small group unnoticeably.
-- **Everything is in one file,** large originals too. Space freed by removing something is used again, but the file does
-  not shrink; a backup is as small as it can be.
+- **Everything is in one file,** large originals too, unless `blob` names a place for them. Space freed by removing
+  something is used again, but the file does not shrink; a backup is as small as it can be.
 - **Who runs the relay** sees the names given to devices and people in a space, who writes when and how much, but no
   contents ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md)).
 - There is no way to move spaces from here into an installation of kernoid.

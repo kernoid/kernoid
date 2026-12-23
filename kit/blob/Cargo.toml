@@ -17,7 +17,7 @@ categories = ["filesystem", "database"]
 workspace = true
 
 [features]
-# Originals in object storage (`objects`): in memory, and what further features add.
+# Originals in object storage (`objects`): in memory, in a folder, and what further features add.
 object = ["dep:futures-util", "dep:tokio", "dep:bytes"]
 # Originals in S3 and S3-compatible storage (Garage, MinIO, Ceph) – kernoid's own client (`objects::s3`) on
 # kernoid-http.

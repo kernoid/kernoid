@@ -22,7 +22,32 @@ pub fn part() -> &'static Part {
 /// Makes the relay's tables, or takes over those that are there, as their owner – for a relay of its own
 /// ([`crate::Relay::alone`]). In kernoid's database they come from kernoid's migrations.
 pub async fn migrate(db: &Db) -> Result<Migrated, Error> {
+    db.migrate(alone()).await?;
     db.migrate(part()).await
+}
+
+/// What only a relay alone has.
+fn alone() -> &'static Part {
+    static PART: LazyLock<Part> = LazyLock::new(|| {
+        Part::declare("relay_alone", vec![vec![Step::Create(waiting_objects("relay_garbage"))]])
+            .expect("the declaration is sound")
+    });
+    &PART
+}
+
+/// Objects waiting to be removed.
+fn waiting_objects(name: &'static str) -> Collection {
+    Collection::new(name)
+        .field(Field::id("tenant_id"))
+        .field(Field::text("key"))
+        .field(Field::time("due_at"))
+        .key(&["tenant_id", "key"])
+        .index(Index::new("by_due").up("due_at"))
+}
+
+/// The objects of a relay alone that wait to be removed ([`crate::Relay::with_blobs`]).
+pub(crate) fn garbage_alone() -> &'static Arc<Collection> {
+    alone().of("relay_garbage")
 }
 
 /// What the relay shares with kernoid's stores, in an installation of kernoid: made by its migrations alone.
@@ -36,12 +61,7 @@ fn shared() -> &'static Part {
                 .field(Field::time("since"))
                 .key(&["space"]),
             // Objects waiting to be removed (`kernoid_store::garbage`).
-            Collection::new("blob_garbage")
-                .field(Field::id("tenant_id"))
-                .field(Field::text("key"))
-                .field(Field::time("due_at"))
-                .key(&["tenant_id", "key"])
-                .index(Index::new("by_due").up("due_at")),
+            waiting_objects("blob_garbage"),
         ];
         Part::declare("relay_shared", vec![collections.into_iter().map(Step::Create).collect()])
             .expect("the declaration is sound")
@@ -168,7 +188,7 @@ fn versions() -> Vec<Vec<Step>> {
             .key(&["space", "stream", "position"])
             // The name PostgreSQL gave the constraint of migration 0057.
             .index(Index::unique("space_stream_id_key").up("space").up("stream").up("id")),
-        // The bytes here, or – in kernoid, when larger than 64 KiB – in object storage at `blob`.
+        // The bytes here, or – when larger than 64 KiB, where the relay has one – in object storage at `blob`.
         of_a_stream("relay_stream_originals")
             .field(Field::text("hash").max(71))
             .field(Field::bytes("content").optional())

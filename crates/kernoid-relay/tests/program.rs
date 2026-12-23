@@ -235,6 +235,53 @@ fn a_restart_in_the_middle_loses_nothing() {
     relay.stop();
 }
 
+/// Large originals in a folder: files only the relay's user reads, gone with their space; what was stored before stays.
+#[test]
+fn large_originals_go_where_the_configuration_says() {
+    let folder = Folder::new();
+    let relay = folder.serve(&[("FOUNDING", "anyone")]);
+    let address = relay.address.clone();
+    let mut first = device("first");
+    let (space, _) = first.found(&relay.url(), None, None, None).unwrap();
+    let stream = first.space_stream(&space).unwrap();
+    let before = first.put_original(&space, &stream, &vec![7; 1024 * 1024]).unwrap();
+    relay.stop();
+
+    let originals = folder.0.join("originals");
+    let place = [("BLOB__KIND", "folder"), ("BLOB__PATH", originals.to_str().unwrap()), ("HTTP__LISTEN", &address)];
+    let relay = folder.serve(&place);
+    let after = first.put_original(&space, &stream, &vec![8; 1024 * 1024]).unwrap();
+    let other = second(&mut first, &space);
+    for (parts, byte) in [(&before, 7), (&after, 8)] {
+        assert_eq!(other.original(&space, &stream, parts).unwrap(), vec![byte; 1024 * 1024]);
+    }
+    let files = || {
+        let mut found = Vec::new();
+        let mut directories = vec![originals.clone()];
+        while let Some(directory) = directories.pop() {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() { directories.push(path) } else { found.push(path) }
+            }
+        }
+        found
+    };
+    assert_eq!(files().len(), after.len());
+    relay.stop();
+    let removed = folder.command(&place, &["spaces", "remove", space.as_str()]).output().unwrap();
+    assert!(removed.status.success());
+    // The relay clears up when it starts, and every few minutes.
+    let relay = folder.serve(&place);
+    for _ in 0..100 {
+        if files().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(files().is_empty());
+    relay.stop();
+}
+
 #[test]
 fn a_backup_is_a_relay() {
     let folder = Folder::new();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Object storage: bytes under keys, read whole or in ranges, written whole or in parts – [`Objects`], kept in memory
-//! ([`MemoryObjects`]) or – with the feature `s3` – in S3 and S3-compatible storage ([`s3::S3Objects`]). kernoid's own
+//! ([`MemoryObjects`]), in a folder ([`FolderObjects`]) or – with the feature `s3` – in S3 and S3-compatible storage ([`s3::S3Objects`]). kernoid's own
 //! client, in place of the crate object_store: [`crate::ObjectBlobs`] keeps originals by their hash in it, kernoid's
 //! server its sealed content.
 //!
@@ -18,8 +18,11 @@ use std::{
 use bytes::{Bytes, BytesMut};
 use futures_util::{Stream, StreamExt};
 
+mod folder;
 #[cfg(feature = "s3")]
 pub mod s3;
+
+pub use folder::FolderObjects;
 
 /// A future of a call to object storage.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

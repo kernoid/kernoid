@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A relay by itself as a program (KPR 0012, 14): one file of SQLite, or PostgreSQL, and nothing else – no accounts, no
-//! object storage. The binaries `kernoid-relay` and `kernoid relay-alone` are both [`main`].
+//! A relay by itself as a program (KPR 0012, 14): one file of SQLite, or PostgreSQL, and nothing else – no accounts, and
+//! object storage only for large originals, where `blob` names one. The binaries `kernoid-relay` and `kernoid relay-alone` are both [`main`].
 //!
 //! Who may found a space is a setting: holders of a founding key (`keys`), anyone, or nobody. A key travels in the
 //! header that carries a session elsewhere ([`crate::FOUNDER_HEADER`]).
@@ -12,11 +12,15 @@ mod serve;
 
 pub use config::Config;
 
-use std::{ffi::OsString, path::PathBuf, process::ExitCode};
+use std::{ffi::OsString, path::PathBuf, process::ExitCode, sync::Arc};
 
 use kernoid_base::SpaceId;
+use kernoid_blob::{
+    S3Config,
+    objects::{FolderObjects, Objects, s3::S3Objects},
+};
 use kernoid_config::{
-    bail,
+    Blob, bail,
     error::{self, Context},
 };
 use kernoid_db::{Db, sqlite::SqliteDb};
@@ -121,6 +125,10 @@ impl Program {
                 };
                 sqlite.backup(&file).await.with_context(|| format!("writing {}", file.display()))?;
                 println!("{}", file.display());
+                if matches!(config.blob, Some(Blob::Folder(_) | Blob::S3(_))) {
+                    // Beside the name, which is all a script reads.
+                    eprintln!("originals larger than 64 KiB are where `blob` says: back that up now, too");
+                }
                 Ok(())
             }
             Command::Spaces(command) => spaces(&Opened::existing(&config).await?, &config, command).await,
@@ -169,10 +177,10 @@ impl Opened {
     }
 
     /// The relay as the configuration describes it.
-    fn relay(&self, config: &Config) -> Relay {
+    fn relay(&self, config: &Config) -> error::Result<Relay> {
         let founders = keys::ByKey { keys: self.keys.clone(), founding: config.founding };
         let open_for = (config.founding == config::Founding::Anyone).then_some(TENANT);
-        let mut relay = Relay::alone(self.db.clone(), &config.domains, open_for, std::sync::Arc::new(founders));
+        let mut relay = Relay::alone(self.db.clone(), &config.domains, open_for, Arc::new(founders));
         let limits = &config.limits;
         if limits.bytes > 0 {
             relay = relay.with_quota(limits.bytes);
@@ -183,8 +191,26 @@ impl Opened {
         if limits.spaces > 0 {
             relay = relay.with_max_spaces(limits.spaces);
         }
-        relay
+        if let Some(objects) = config.blob.as_ref().map(objects).transpose().context("blob")?.flatten() {
+            relay = relay.with_blobs(objects);
+        }
+        Ok(relay)
     }
+}
+
+/// The place `blob` names; none in the database.
+fn objects(blob: &Blob) -> error::Result<Option<Arc<dyn Objects>>> {
+    Ok(match blob {
+        Blob::Folder(folder) => Some(Arc::new(FolderObjects::open(&folder.path)?)),
+        Blob::S3(s3) => {
+            let (id, secret) = (s3.access_key_id.expose(), s3.secret_access_key.expose());
+            let mut config = S3Config::new(s3.bucket.as_str(), s3.region.as_str(), id, secret);
+            config.endpoint = s3.endpoint.clone();
+            config.allow_http = s3.allow_http;
+            Some(Arc::new(S3Objects::new(&config)?))
+        }
+        Blob::Database | Blob::Memory => None,
+    })
 }
 
 /// Makes a directory that only this user may look into; one that is there stays as it is.
@@ -197,7 +223,7 @@ fn make_directory(path: &std::path::Path) -> std::io::Result<()> {
 }
 
 async fn spaces(opened: &Opened, config: &Config, command: SpacesCommand) -> error::Result<()> {
-    let relay = opened.relay(config);
+    let relay = opened.relay(config)?;
     match command {
         SpacesCommand::List => {
             let keys = opened.keys.all().await?;

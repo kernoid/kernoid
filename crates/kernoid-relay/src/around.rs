@@ -2,12 +2,14 @@
 //! What is around a relay: an installation of kernoid, with its tenants, accounts, vaults and object storage – or
 //! nothing, for a relay alone. Only here does the relay read tables that are not its own.
 
-use std::time::Instant;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use axum::body::Bytes;
-use kernoid_db::Tx;
-#[cfg(feature = "installation")]
-use kernoid_db::{Object, Value, op};
+use kernoid_blob::objects::Objects;
+use kernoid_db::{Changes, Collection, Db, Object, Tx, Value, op};
 #[cfg(feature = "installation")]
 use kernoid_privacy::holder::{HolderError, Subject};
 #[cfg(feature = "installation")]
@@ -17,13 +19,21 @@ use kernoid_store::{
 };
 use uuid::Uuid;
 
-#[cfg(feature = "installation")]
-use crate::tables;
-use crate::{RelayError, unavailable};
+use crate::{RelayError, tables, unavailable};
 
-/// Originals up to this size stay in kernoid's database; larger ones go to object storage.
-#[cfg(feature = "installation")]
+/// Originals up to this size stay in the database; larger ones go to object storage, where there is one.
 const INLINE: usize = 64 * 1024;
+
+/// How long an object may wait for the transaction that needs it, and how much of that must be left when it comes –
+/// as in kernoid's stores (`kernoid_store::garbage`).
+const PENDING: Duration = Duration::from_secs(60 * 60);
+const MARGIN: Duration = Duration::from_secs(10 * 60);
+#[cfg(feature = "installation")]
+const _: () = assert!(
+    PENDING.as_secs() as i64 == garbage::PENDING.as_secs() && MARGIN.as_secs() as i64 == garbage::MARGIN.as_secs()
+);
+/// How long an object that could not be removed waits for the next attempt.
+const AGAIN: Duration = Duration::from_secs(30 * 60);
 
 /// What spaces may take on a relay alone.
 #[derive(Debug, Clone, Copy, Default)]
@@ -40,16 +50,14 @@ pub(crate) struct Limits {
 pub(crate) enum Around {
     #[cfg(feature = "installation")]
     Kernoid { pool: PgPool, blobs: BlobStore },
-    /// Everything is in the relay's own tables.
-    Nothing { limits: Limits },
+    /// Everything is in the relay's own tables – but large originals, where it was given `objects`.
+    Nothing { limits: Limits, objects: Option<Arc<dyn Objects>> },
 }
 
 /// Where the bytes of an original are.
 #[derive(Debug, Clone)]
 pub(crate) enum Place {
     Here(Vec<u8>),
-    /// Only in kernoid.
-    #[cfg_attr(not(feature = "installation"), allow(dead_code))]
     Object(String),
 }
 
@@ -59,7 +67,7 @@ impl Around {
         match self {
             #[cfg(feature = "installation")]
             Self::Kernoid { .. } => None,
-            Self::Nothing { limits } => Some(*limits),
+            Self::Nothing { limits, .. } => Some(*limits),
         }
     }
 
@@ -124,9 +132,16 @@ impl Around {
     }
 
     /// Puts an original where it is kept, before its row is written: an object is garbage until [`Around::kept`].
-    pub async fn place(&self, tenant: Uuid, key: String, body: Bytes) -> Result<Place, RelayError> {
-        let _ = (tenant, &key);
+    pub async fn place(&self, db: &Db, tenant: Uuid, key: String, body: Bytes) -> Result<Place, RelayError> {
         match self {
+            Self::Nothing { objects: Some(objects), .. } if body.len() > INLINE => {
+                // One that is due already stays so: it may be going right now.
+                let mark = mark(tenant, &key).set("due_at", op::from_now(PENDING));
+                let sooner = op::above("due_at", op::from_now(PENDING));
+                db.put_when(tables::garbage_alone(), mark, sooner).await?;
+                objects.put(&key, body).await.map_err(failed)?;
+                Ok(Place::Object(key))
+            }
             #[cfg(feature = "installation")]
             Self::Kernoid { pool, blobs } if body.len() > INLINE => {
                 garbage::pending(pool, tenant, &key).await?;
@@ -141,41 +156,75 @@ impl Around {
         match self {
             #[cfg(feature = "installation")]
             Self::Kernoid { blobs, .. } => Ok(blobs.get(tenant, key).await?),
-            Self::Nothing { .. } => {
-                tracing::error!(%tenant, key, "relay: an original in object storage, which a relay alone has not");
+            Self::Nothing { objects: Some(objects), .. } => objects.read(key).await.map_err(failed),
+            Self::Nothing { objects: None, .. } => {
+                tracing::error!(%tenant, key, "relay: an original in object storage, which the relay was not given");
                 Err(unavailable())
             }
         }
     }
-}
 
-/// Takes an object back from the garbage, in the transaction that needs it (as `kernoid_store::garbage::keep`). `began`
-/// is a moment before the transaction: the database counts from its beginning. False if there is no mark, or the object
-/// may be gone before the transaction is committed – which must not be, then.
-#[cfg(feature = "installation")]
-pub(crate) async fn keep(tx: &mut Tx<'_>, tenant: Uuid, key: &str, began: Instant) -> Result<bool, kernoid_db::Error> {
-    let later = garbage::MARGIN.unsigned_abs() + began.elapsed();
-    let mark = tables::garbage().at([Value::from(tenant), key.into()]);
-    tx.remove(mark.when(op::above("due_at", op::from_now(later)))).await
-}
-
-/// Marks objects as garbage now, in the transaction that no longer needs them (as `kernoid_store::garbage::mark_now`).
-#[cfg(feature = "installation")]
-pub(crate) async fn discard(tx: &mut Tx<'_>, tenant: Uuid, keys: &[String]) -> Result<(), kernoid_db::Error> {
-    for key in keys {
-        let mark = Object::new().set("tenant_id", tenant).set("key", key.as_str()).set("due_at", op::now());
-        tx.put_when(tables::garbage(), mark, op::above("due_at", op::now())).await?;
+    /// Where objects wait to be removed.
+    fn garbage(&self) -> &'static Arc<Collection> {
+        match self {
+            #[cfg(feature = "installation")]
+            Self::Kernoid { .. } => tables::garbage(),
+            Self::Nothing { .. } => tables::garbage_alone(),
+        }
     }
-    Ok(())
+
+    /// Takes an object back from the garbage, in the transaction that needs it (as `kernoid_store::garbage::keep`).
+    /// `began` is a moment before the transaction: the database counts from its beginning. False if there is no mark, or
+    /// the object may be gone before the transaction is committed – which must not be, then.
+    pub async fn keep(
+        &self,
+        tx: &mut Tx<'_>,
+        tenant: Uuid,
+        key: &str,
+        began: Instant,
+    ) -> Result<bool, kernoid_db::Error> {
+        let later = MARGIN + began.elapsed();
+        let mark = self.garbage().at([Value::from(tenant), key.into()]);
+        tx.remove(mark.when(op::above("due_at", op::from_now(later)))).await
+    }
+
+    /// Marks objects as garbage now, in the transaction that no longer needs them (as
+    /// `kernoid_store::garbage::mark_now`).
+    pub async fn discard(&self, tx: &mut Tx<'_>, tenant: Uuid, keys: &[String]) -> Result<(), kernoid_db::Error> {
+        for key in keys {
+            let mark = mark(tenant, key).set("due_at", op::now());
+            tx.put_when(self.garbage(), mark, op::above("due_at", op::now())).await?;
+        }
+        Ok(())
+    }
+
+    /// Removes up to `limit` objects of a relay alone that are due; how many. One that cannot be removed waits and holds
+    /// up no other. In kernoid its worker does it.
+    pub async fn collect(&self, db: &Db, limit: u32) -> Result<u64, kernoid_db::Error> {
+        let Self::Nothing { objects: Some(objects), .. } = self else { return Ok(0) };
+        let due = || op::at_most("due_at", op::now());
+        let mut removed = 0;
+        for row in db.find(self.garbage().by("by_due").when(due()).limit(limit)).await? {
+            let (tenant, key): (Uuid, String) = (row.get("tenant_id")?, row.get("key")?);
+            let mark = self.garbage().at([Value::from(tenant), key.as_str().into()]).when(due());
+            match objects.delete(&key).await {
+                // The mark goes after the object: what fails in between is done again.
+                Ok(()) => removed += u64::from(db.remove(mark).await?),
+                Err(error) => {
+                    tracing::warn!(%error, key, "relay: an object could not be removed; trying again later");
+                    db.change(mark, Changes::new().set("due_at", op::from_now(AGAIN))).await?;
+                }
+            }
+        }
+        Ok(removed)
+    }
 }
 
-/// Without kernoid around it no object is in object storage: nothing to keep or to discard.
-#[cfg(not(feature = "installation"))]
-pub(crate) async fn keep(_: &mut Tx<'_>, _: Uuid, _: &str, _: Instant) -> Result<bool, kernoid_db::Error> {
-    Ok(true)
+fn mark(tenant: Uuid, key: &str) -> Object {
+    Object::new().set("tenant_id", tenant).set("key", key)
 }
 
-#[cfg(not(feature = "installation"))]
-pub(crate) async fn discard(_: &mut Tx<'_>, _: Uuid, _: &[String]) -> Result<(), kernoid_db::Error> {
-    Ok(())
+fn failed(error: kernoid_blob::objects::ObjectError) -> RelayError {
+    tracing::error!(%error, "relay: object storage");
+    unavailable()
 }

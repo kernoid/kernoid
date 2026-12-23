@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # kernoid-blob
 
-Originals stored by their SHA-256 hash and checked on every read: the trait `Blobs`, in memory, in a folder, and – features `object`, `s3` – in an object store such as S3. Streamed in and out for large originals.
+Originals stored by their SHA-256 hash and checked on every read: the trait `Blobs`, in memory, in a folder, and – features `object`, `s3` – in an object store: S3, or a folder of one machine (`objects::FolderObjects`). Streamed in and out for large originals.
 
 - **Written only as announced:** `Blobs::put_verified` takes the length and the hash a sender announced and keeps nothing
   of anything else (`BlobError::Mismatch`); it stops as soon as more comes than announced (`BlobError::TooLarge`). For a

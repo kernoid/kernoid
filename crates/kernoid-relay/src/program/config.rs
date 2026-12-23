@@ -9,7 +9,7 @@ use std::{
 
 use ipnet::IpNet;
 use kernoid_config::{
-    LogFormat, Secret, Tls, bail,
+    Blob, LogFormat, Secret, Tls, bail,
     error::{self, Context},
 };
 use serde::Deserialize;
@@ -29,6 +29,9 @@ pub struct Config {
     pub founding: Founding,
     pub http: Http,
     pub database: Database,
+    /// Where originals larger than 64 KiB go, `folder` or `s3`; without it they are in the database, as is what was
+    /// stored before.
+    pub blob: Option<Blob>,
     pub limits: Limits,
     pub log: Log,
 }
@@ -98,6 +101,7 @@ impl Default for Config {
             founding: Founding::default(),
             http: Http::default(),
             database: Database::default(),
+            blob: None,
             limits: Limits::default(),
             log: Log::default(),
         }
@@ -156,6 +160,9 @@ impl Config {
                 bail!("domains: {domain:?} is no scheme – 1 to 32 characters of a-z, 0-9 and -");
             }
         }
+        if matches!(self.blob, Some(Blob::Memory)) {
+            bail!("blob.kind: \"folder\", \"s3\" or \"database\" – what is in memory is lost when the relay stops");
+        }
         if self.database.max_connections == 0 {
             bail!("database.max_connections: at least 1");
         }
@@ -197,6 +204,8 @@ mod tests {
     fn mistakes_are_told() {
         assert!(read("domain = [\"example\"]", &[]).is_err());
         assert!(read("founding = \"everyone\"", &[]).is_err());
+        assert!(read("[blob]\nkind = \"folder\"", &[]).is_err(), "a folder has a path");
+        assert!(read("[blob]\nkind = \"memory\"", &[]).unwrap().check().is_err());
         for toml in ["domains = []", "domains = [\"Example\"]", "domains = [\"a/b\"]", "[limits]\nburst = 0"] {
             assert!(read(toml, &[]).unwrap().check().is_err(), "{toml}");
         }

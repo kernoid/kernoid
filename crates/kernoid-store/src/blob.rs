@@ -85,6 +85,7 @@ impl BlobStore {
         let inner: Arc<dyn Objects> = match config {
             Blob::Database => return Err(BlobError::NeedsDatabase),
             Blob::Memory => Arc::new(MemoryObjects::new()),
+            Blob::Folder(folder) => Arc::new(objects::FolderObjects::open(&folder.path)?),
             // kernoid's own S3 client (the kit's `kernoid_blob::objects::s3`): self-hosted object storage is
             // addressed by path, AWS by the bucket's host.
             Blob::S3(s3) => Arc::new(objects::s3::S3Objects::new(&s3_config(s3))?),

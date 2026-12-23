@@ -268,7 +268,7 @@ A backup has three parts. Without any one of them, nothing can be restored.
 | Part | What it holds | How |
 |---|---|---|
 | **PostgreSQL** | the events (all identity and administration, the audit log), the read models, sealed secrets and keys, sessions | continuous archiving with point-in-time recovery (e.g. `pg_basebackup` with WAL archiving, or the provider's backups); `pg_dump` for small installations |
-| **Object storage** | the content: mail, files – encrypted with the tenants' keys | bucket versioning or replication to a second site, or a copy (`rclone`, the provider's backups) |
+| **Object storage** – or its folder (`[blob] kind = "folder"`) | the content: mail, files – encrypted with the tenants' keys | bucket versioning or replication to a second site, or a copy (`rclone`, the provider's backups) |
 | **The main key** | `encryption.main_key` – without it, the tenant keys, signing keys and every sealed secret cannot be opened | kept apart from both, e.g. in the operator's password manager or a key store; never next to a database backup |
 
 **Order and consistency.** kernoid writes content to object storage before the database records it. So:

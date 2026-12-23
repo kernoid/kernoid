@@ -399,24 +399,35 @@ async fn one_process_holds_a_lock(pool: sqlx::PgPool) {
     other.release().await.unwrap();
 }
 
+async fn tenant(pool: &PgPool) -> Uuid {
+    let (instance, tenant) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query!("INSERT INTO instances (id, name) VALUES ($1, 'i')", instance).execute(pool).await.unwrap();
+    sqlx::query!("INSERT INTO tenants (id, instance_id, name) VALUES ($1, $2, 't')", tenant, instance)
+        .execute(pool)
+        .await
+        .unwrap();
+    tenant
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn content_that_arrives_slowly_is_not_garbage_at_its_end(pool: PgPool) {
     use kernoid_store::parts;
     let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
-    let (store, tenant) = (BlobStore::in_memory(keys), Uuid::from_u128(1));
-    // Four parts, each after more than half of the time the first may wait.
-    let wait = jiff::SignedDuration::from_secs(3);
-    let part = Bytes::from(vec![7u8; parts::PART_SIZE]);
-    let slow = futures_util::stream::unfold(0, |n| {
-        let part = part.clone();
-        async move {
-            tokio::time::sleep(std::time::Duration::from_millis(1600)).await;
-            (n < 4).then_some((Ok::<_, std::convert::Infallible>(part), n + 1))
-        }
+    let (store, tenant) = (BlobStore::in_memory(keys), tenant(&pool).await);
+    // A part at once, and the rest in small pieces for longer than that part may wait.
+    let wait = jiff::SignedDuration::from_secs(6);
+    let slow = futures_util::stream::unfold(0, |n| async move {
+        let piece = if n == 0 {
+            vec![7u8; parts::PART_SIZE]
+        } else {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            vec![7u8; 1]
+        };
+        (n < 16).then_some((Ok::<_, std::convert::Infallible>(Bytes::from(piece)), n + 1))
     });
     let due = jiff::Timestamp::now() + wait;
     let stored = parts::put(&store, &pool, tenant, "files/slow", slow, u64::MAX, due).await.unwrap();
-    assert_eq!(stored.parts, 4);
+    assert_eq!(stored.parts, 2);
     let due = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM blob_garbage WHERE due_at <= now()"#);
     assert_eq!(due.fetch_one(&pool).await.unwrap(), 0);
 }
@@ -460,7 +471,7 @@ impl Objects for Stuck {
 async fn an_object_that_cannot_be_deleted_holds_up_no_other(pool: PgPool) {
     use kernoid_store::garbage;
     let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
-    let (store, tenant) = (BlobStore::new(Arc::new(Stuck(MemoryObjects::new())), keys), Uuid::from_u128(1));
+    let (store, tenant) = (BlobStore::new(Arc::new(Stuck(MemoryObjects::new())), keys), tenant(&pool).await);
     for key in ["stuck", "other"] {
         store.put(tenant, key, Bytes::from_static(b"x")).await.unwrap();
         garbage::mark_now(&mut pool.acquire().await.unwrap(), tenant, key).await.unwrap();
@@ -492,4 +503,22 @@ async fn tenant_keys_do_not_wait_for_a_second_connection(pool: PgPool) {
     TenantKeys::new(one.clone(), main).get(tenants[0], 1).await.unwrap();
     tx.rollback().await.unwrap();
     assert_eq!(keys.rotate(tenants[0]).await.unwrap(), 2);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn objects_in_a_folder_are_sealed_files(pool: PgPool) {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("objects-{}", Uuid::now_v7()));
+    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let config = Blob::Folder(kernoid_config::Folder { path: path.clone() });
+    let store = BlobStore::open(&config, keys.clone(), pool.clone()).unwrap();
+    let tenant = Uuid::from_u128(1);
+    store.put(tenant, "mail/a", Bytes::from_static(b"a letter")).await.unwrap();
+    // Another process finds it, sealed under the tenant's key.
+    let again = BlobStore::from_config(&config, keys).unwrap();
+    assert_eq!(again.get(tenant, "mail/a").await.unwrap(), "a letter");
+    let file = std::fs::read(path.join(format!("tenants/{tenant}/mail/a.object"))).unwrap();
+    assert!(!file.windows(6).any(|part| part == b"letter"));
+    again.delete(tenant, "mail/a").await.unwrap();
+    assert!(matches!(store.get(tenant, "mail/a").await, Err(BlobError::NotFound)));
+    std::fs::remove_dir_all(path).unwrap();
 }

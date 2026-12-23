@@ -49,7 +49,7 @@ use uuid::Uuid;
 
 use crate::{
     MAX_BODY, MAX_REQUESTS, REQUEST_LIFETIME, Relay, RelayError,
-    around::{self, Place},
+    around::Place,
     bad, forbidden, not_found, now, of_tenant, refused, space_id,
     tables::{self, of, of_space, of_stream},
 };
@@ -795,7 +795,7 @@ async fn add_original(
     let size = body.len() as i64;
     relay.within_quota(tenant, size).await?;
     let key = format!("relay/{}/{}/{}", space.as_str(), stream.as_str(), expected.hex());
-    let place = relay.around.place(tenant, key, body).await?;
+    let place = relay.around.place(&relay.db, tenant, key, body).await?;
     let began = Instant::now();
     let added = transaction!(relay.db, Isolation::Locked, |tx| {
         lock_space(tx, &space).await?;
@@ -815,7 +815,7 @@ async fn add_original(
         }
         if let Place::Object(key) = &place {
             // Needed also if another request was quicker: the object is the same one, and this one marked it again.
-            let kept = around::keep(tx, tenant, key, began).await?;
+            let kept = relay.around.keep(tx, tenant, key, began).await?;
             if added && !kept {
                 return Err(refused(
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -873,7 +873,7 @@ async fn remove_stream(
         let bytes: i64 = tx.get(one.clone().read(&["bytes"])).await?.ok_or_else(not_found)?.get("bytes")?;
         let originals = of_stream("relay_stream_originals", space.as_str(), stream.as_str());
         let objects = objects(tx, originals).await?;
-        around::discard(tx, tenant, &objects).await?;
+        relay.around.discard(tx, tenant, &objects).await?;
         tx.remove(one).await?;
         let left = held.get::<i64>("bytes")?.saturating_sub(bytes).max(0);
         let changes = Changes::new().set("bytes", left).set("written_at", op::now());

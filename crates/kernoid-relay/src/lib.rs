@@ -7,7 +7,7 @@
 //! [`Relay::new`] is the relay of an installation of kernoid: in its PostgreSQL, with originals larger than 64 KiB in
 //! object storage through `BlobStore`, the tenants' quotas and the accounts' vaults. [`Relay::alone`] is a relay without
 //! kernoid around it, in a program of its own: in PostgreSQL or – with the feature `sqlite` – in one file of SQLite, which
-//! holds the originals, too. With the feature `program` it is a program ready to run (`program`): `kernoid-relay`, and
+//! holds the originals, too, unless it is given a folder or S3 for the large ones ([`Relay::with_blobs`]). With the feature `program` it is a program ready to run (`program`): `kernoid-relay`, and
 //! `kernoid relay-alone`.
 //!
 //! A program's spaces are reached below `/relay/<scheme>/v2/spaces/{space}/`, `<scheme>` being the program's domain
@@ -27,6 +27,7 @@ pub mod program;
 mod tables;
 mod v2;
 
+pub use kernoid_blob;
 pub use kernoid_db;
 pub use tables::{migrate, part};
 pub use v2::{READ_HEADER, WRITE_HEADER};
@@ -212,11 +213,30 @@ impl Relay {
 
     /// A relay without kernoid around it: in a database – a sqlx pool or a [`Db`] – with the tables [`migrate`] makes, and
     /// nothing else. Tenants and accounts are what `founders` says they are, and `open_for` is a name of the program's
-    /// choice for the spaces anyone founds. All originals are in the database. What needs kernoid is not there: vaults of
-    /// a file store, accounts that are deactivated, sealing under a tenant's key – content is sealed end to end anyway –,
+    /// choice for the spaces anyone founds. All originals are in the database, unless [`Relay::with_blobs`] gives it a place
+    /// for the large ones. What needs kernoid is not there: vaults of a file store, accounts that are deactivated, sealing under a tenant's key – content is sealed end to end anyway –,
     /// the administration's API.
     pub fn alone(db: impl Into<Db>, domains: &[String], open_for: Option<Uuid>, founders: Arc<dyn Founders>) -> Self {
-        Self::with(db.into(), Around::Nothing { limits: around::Limits::default() }, domains, open_for, founders)
+        Self::with(
+            db.into(),
+            Around::Nothing { limits: around::Limits::default(), objects: None },
+            domains,
+            open_for,
+            founders,
+        )
+    }
+
+    /// Where a relay alone keeps originals larger than 64 KiB from now on, instead of its database: a folder
+    /// (`FolderObjects`) or S3 (`S3Objects`, with `kernoid-blob`'s feature `s3`). They are sealed end to end, as all content;
+    /// nothing else is sealed around them. What is in the database already stays there and is served from there. The relay
+    /// must be given the same place from then on, or cannot serve what is in it. [`Relay::remove_unneeded_objects`]
+    /// has to be called now and then. In kernoid the installation's object storage is used, and this changes nothing.
+    #[cfg_attr(not(feature = "installation"), allow(irrefutable_let_patterns))]
+    pub fn with_blobs(mut self, blobs: Arc<dyn kernoid_blob::objects::Objects>) -> Self {
+        if let Around::Nothing { objects, .. } = &mut self.around {
+            *objects = Some(blobs);
+        }
+        self
     }
 
     /// What each tenant's spaces may take together on a relay alone, in bytes. In kernoid tenants have quotas of their
@@ -237,7 +257,7 @@ impl Relay {
 
     #[cfg_attr(not(feature = "installation"), allow(irrefutable_let_patterns))]
     fn limit(mut self, set: impl FnOnce(&mut around::Limits)) -> Self {
-        if let Around::Nothing { limits } = &mut self.around {
+        if let Around::Nothing { limits, .. } = &mut self.around {
             set(limits);
         }
         self
@@ -307,7 +327,7 @@ impl Relay {
                 return Ok::<_, kernoid_db::Error>(false);
             }
             let objects = v2::objects(tx, tables::of_space("relay_stream_originals", space)).await?;
-            around::discard(tx, tenant, &objects).await?;
+            self.around.discard(tx, tenant, &objects).await?;
             tx.remove(one).await
         })?;
         self.forget(space);
@@ -319,6 +339,13 @@ impl Relay {
     pub async fn remove_expired_requests(&self) -> Result<u64, kernoid_db::Error> {
         let old = op::below("received_at", op::ago(REQUEST_LIFETIME));
         self.db.remove_all(tables::of("relay_requests").all().when(old)).await
+    }
+
+    /// Removes the objects of a relay alone ([`Relay::with_blobs`]) that nothing needs any more: originals of streams and
+    /// spaces that were removed, and – after an hour – what requests that broke off left; how many. A program does it every few
+    /// minutes: until then, an original that was removed cannot be stored again.
+    pub async fn remove_unneeded_objects(&self) -> Result<u64, kernoid_db::Error> {
+        self.around.collect(&self.db, 1000).await
     }
 
     /// Reads the roster of a space anew the next time.
