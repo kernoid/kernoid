@@ -38,6 +38,7 @@ pub struct Auth {
     /// Cookies with `Secure` and the `__Host-` prefix – whenever the program is reached over HTTPS.
     secure: bool,
     lifetime: SignedDuration,
+    after_logout: Option<String>,
 }
 
 impl Auth {
@@ -49,12 +50,21 @@ impl Auth {
             relying,
             sessions,
             lifetime: SESSION_LIFETIME,
+            after_logout: None,
         }
     }
 
     /// How long a session lasts (8 hours unless set).
     pub fn with_lifetime(mut self, lifetime: SignedDuration) -> Self {
         self.lifetime = lifetime;
+        self
+    }
+
+    /// Where people land after logging out, e.g. `https://music.example.org/goodbye`: the provider sends them there
+    /// once it has ended its own login (`post_logout_redirect_uri`). The application must have this address among
+    /// those the provider may send people to after a logout. Without it, they stay on the provider's page.
+    pub fn with_after_logout(mut self, url: impl Into<String>) -> Self {
+        self.after_logout = Some(url.into());
         self
     }
 
@@ -177,8 +187,16 @@ async fn callback(State(auth): State<Auth>, headers: HeaderMap, Query(query): Qu
         Ok(id) => id,
         Err(error) => return failed(&error),
     };
-    auth.sessions.put(&id, Session::new(login, auth.lifetime)).await;
-    let mut response = Redirect::to(&pending.next).into_response();
+    // The session this browser had until now ends: its cookie is replaced below.
+    let ended = match cookie(&headers, auth.cookie_name()) {
+        Some(before) => auth.sessions.remove(&before).await,
+        None => Ok(()),
+    };
+    if ended.is_err() || auth.sessions.put(&id, Session::new(login, auth.lifetime)).await.is_err() {
+        // No cookie for a session nobody knows: it would only lead back to the login, again and again.
+        return problem(StatusCode::SERVICE_UNAVAILABLE, "the session could not be kept; try again later");
+    }
+    let mut response = Redirect::to(&auth.relying.own_path(&pending.next)).into_response();
     let lifetime = auth.lifetime.as_secs();
     response.headers_mut().append(header::SET_COOKIE, auth.cookie(auth.cookie_name(), &id, lifetime));
     response.headers_mut().append(header::SET_COOKIE, auth.cookie(auth.pending_name(), "", 0));
@@ -193,9 +211,11 @@ async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> Response {
     let mut hint = None;
     if let Some(id) = cookie(&headers, auth.cookie_name()) {
         hint = auth.sessions.get(&id).await.map(|session| session.id_token);
-        auth.sessions.remove(&id).await;
+        if auth.sessions.remove(&id).await.is_err() {
+            return problem(StatusCode::SERVICE_UNAVAILABLE, "the session could not be ended; try again later");
+        }
     }
-    let next = auth.relying.logout_url(hint.as_deref(), None).await.ok().flatten();
+    let next = auth.relying.logout_url(hint.as_deref(), auth.after_logout.as_deref()).await.ok().flatten();
     let mut response = Json(json!({ "next": next })).into_response();
     response.headers_mut().append(header::SET_COOKIE, auth.cookie(auth.cookie_name(), "", 0));
     response
@@ -208,11 +228,18 @@ struct LogoutForm {
 
 /// The provider ends logins (OpenID Connect Back-Channel Logout 1.0, 2.8).
 async fn backchannel_logout(State(auth): State<Auth>, Form(form): Form<LogoutForm>) -> Response {
-    let mut response = match auth.relying.verify_logout_token(&form.logout_token).await {
-        Ok(logout) => {
-            let ended = auth.sessions.remove_logins(logout.subject.as_deref(), logout.session.as_deref()).await;
-            tracing::info!(ended, "back-channel logout");
-            StatusCode::OK.into_response()
+    let mut response = match auth.relying.check_logout_token(&form.logout_token).await {
+        Ok(token) => {
+            let logout = &token.logout;
+            match auth.sessions.remove_logins(logout.subject.as_deref(), logout.session.as_deref()).await {
+                Ok(ended) => {
+                    auth.relying.logged_out(&token).await;
+                    tracing::info!(ended, "back-channel logout");
+                    StatusCode::OK.into_response()
+                }
+                // The provider tries again; the token still counts.
+                Err(_) => problem(StatusCode::SERVICE_UNAVAILABLE, "the sessions could not be ended"),
+            }
         }
         Err(error) => {
             tracing::info!(%error, "logout token refused");

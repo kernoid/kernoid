@@ -61,6 +61,11 @@ cookie that change something carry the header `kernoid-csrf`. The program's apps
 `DbSessions` in the program's PostgreSQL or, with the feature `sqlite`, SQLite (`sessions::migrate(&Db::from(pool))` once at
 start makes its table).
 
+`GET /auth/login?next=…` only leads to paths of the program itself. After `POST /auth/logout` the web app sends the browser
+to the `next` of the answer, which ends the login at the provider too; `Auth::with_after_logout("https://music.example.org/goodbye")`
+says where it goes from there – register that address with the application (`post_logout_redirect_uris`). Without it, people
+stay on the provider's page.
+
 This is the way for a **suite**: one kernoid, many programs, one login.
 
 ## kernoid built in

@@ -33,22 +33,22 @@ fn session(subject: &str, sid: &str, lifetime: SignedDuration) -> Session {
 
 async fn sessions_come_and_go(sessions: &dyn Sessions) {
     let kept = session("ada", "login-1", HOUR);
-    sessions.put("cookie-a", kept.clone()).await;
-    sessions.put("cookie-b", session("ada", "login-2", HOUR)).await;
-    sessions.put("cookie-c", session("bob", "login-0", HOUR)).await;
+    sessions.put("cookie-a", kept.clone()).await.unwrap();
+    sessions.put("cookie-b", session("ada", "login-2", HOUR)).await.unwrap();
+    sessions.put("cookie-c", session("bob", "login-0", HOUR)).await.unwrap();
     // Stored again: replaced.
-    sessions.put("cookie-c", session("bob", "login-3", HOUR)).await;
-    sessions.put("old", session("bob", "login-4", -HOUR)).await;
+    sessions.put("cookie-c", session("bob", "login-3", HOUR)).await.unwrap();
+    sessions.put("old", session("bob", "login-4", -HOUR)).await.unwrap();
     let found = sessions.get("cookie-a").await.unwrap();
     assert_eq!((found.principal, found.id_token), (kept.principal, kept.id_token));
     assert_eq!(found.expires_at.as_millisecond(), kept.expires_at.as_millisecond());
     assert!(sessions.get("old").await.is_none() && sessions.get("nobody").await.is_none());
-    assert_eq!(sessions.remove_logins(None, None).await, 0);
-    assert_eq!(sessions.remove_logins(None, Some("login-0")).await, 0);
-    assert_eq!(sessions.remove_logins(None, Some("login-1")).await, 1);
+    assert_eq!(sessions.remove_logins(None, None).await.unwrap(), 0);
+    assert_eq!(sessions.remove_logins(None, Some("login-0")).await.unwrap(), 0);
+    assert_eq!(sessions.remove_logins(None, Some("login-1")).await.unwrap(), 1);
     assert!(sessions.get("cookie-a").await.is_none() && sessions.get("cookie-b").await.is_some());
-    assert_eq!(sessions.remove_logins(Some("ada"), None).await, 1);
-    sessions.remove("cookie-c").await;
+    assert_eq!(sessions.remove_logins(Some("ada"), None).await.unwrap(), 1);
+    sessions.remove("cookie-c").await.unwrap();
     assert!(sessions.get("cookie-c").await.is_none());
 }
 
@@ -60,14 +60,14 @@ async fn many_at_once(sessions: Arc<dyn Sessions>) {
         tasks.spawn(async move {
             // Two of each id beside each other.
             let id = format!("many-{}", n / 2);
-            sessions.put(&id, session("eve", &format!("many-{n}"), HOUR)).await;
+            sessions.put(&id, session("eve", &format!("many-{n}"), HOUR)).await.unwrap();
             assert_eq!(sessions.get(&id).await.unwrap().principal.subject, "eve");
         });
     }
     while let Some(done) = tasks.join_next().await {
         done.unwrap();
     }
-    assert_eq!(sessions.remove_logins(Some("eve"), None).await, 20);
+    assert_eq!(sessions.remove_logins(Some("eve"), None).await.unwrap(), 20);
 }
 
 async fn a_database_keeps_them(db: Db) {
@@ -107,7 +107,7 @@ async fn sessions_that_are_there_are_taken_over(pool: PgPool) {
     assert_eq!(migrate(&db).await.unwrap().versions, [1]);
     let sessions = DbSessions::new(db.clone());
     assert_eq!(sessions.get("cookie-before").await.unwrap().principal, before.principal);
-    assert_eq!(sessions.remove_logins(None, Some("login-1")).await, 1);
+    assert_eq!(sessions.remove_logins(None, Some("login-1")).await.unwrap(), 1);
     a_database_keeps_them(db).await;
 }
 

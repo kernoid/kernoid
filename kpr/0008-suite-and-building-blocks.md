@@ -169,8 +169,9 @@ and works with any provider; kernoid's claims are optional extras. It provides:
 
 - discovery, the authorization code flow with PKCE, `state` and `nonce`, the callback, refresh;
 - checking ID tokens and JWT access tokens against the provider's keys (JWKS, cached, fetched again for an unknown key
-  id);
-- `Principal { subject, tenant, roles, name, email, session }` from the claims: the tenant from
+  id, at most every 30 seconds);
+- `Principal { subject, tenant, roles, name, email, session }` from the claims: the address only if the provider says it
+  is verified, the tenant from
   `urn:kernoid:tenant` (present in every ID token, JWT access token and userinfo response kernoid issues), the roles
   from `urn:kernoid:project:roles` (KPR 0001), or from a claim the program names for another provider;
 - the program's own **sessions** after login: an HttpOnly cookie for its web app, protected against cross-site requests
@@ -178,7 +179,9 @@ and works with any provider; kernoid's claims are optional extras. It provides:
   `Sessions` – in the process (`MemorySessions`), in the program's database (`DbSessions` on
   the interface of KPR 0025, 3; features `postgres` and `sqlite`) in the table `kernoid_auth_sessions`, session ids
   stored only as hashes, or in a store of the program's;
-- **back-channel logout** (an endpoint ending the sessions of a `sid` or `sub`) and front-channel logout;
+- **back-channel logout** (an endpoint ending the sessions of a `sid` or `sub`; a logout token counts once and until it
+  expires) and front-channel logout;
+- where people go: after the login only to a path of the program, after the logout to the address the program names;
 - an axum extractor that gives a handler the `Principal` or answers `401`.
 
 Outbound requests follow KPR 0024, 9, except to a provider the operator marks
