@@ -105,6 +105,7 @@ fn write(event: &mut Object, form: &EventForm) {
     let before = event.clone();
     event.extend(properties(form));
     super::keep_rule(&before, event);
+    super::keep_places(&before, event);
     instances::following(&before, event, Timestamp::now()).write(event);
     event.retain(|_, value| !value.is_null());
 }

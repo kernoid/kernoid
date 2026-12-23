@@ -496,6 +496,78 @@ fn keep_rule(before: &Object, after: &mut Object) {
     }
 }
 
+/// The form shows the names of the places: while they stay, so does what else is known of them.
+fn keep_places(before: &Object, after: &mut Object) {
+    let names = |event: &Object| {
+        let places = event.get("locations").and_then(Value::as_object).cloned().unwrap_or_default();
+        let places: BTreeMap<_, _> = places.into_iter().collect();
+        places.values().filter_map(|place| Some(place["name"].as_str()?.to_owned())).collect::<Vec<_>>().join(", ")
+    };
+    if names(before) == names(after) {
+        after.insert("locations".into(), before.get("locations").cloned().unwrap_or_default());
+    }
+}
+
+/// When an event is: another one asks those invited again (RFC 5546, 2.1.4).
+fn when(event: &Object) -> (Value, Value, bool, i64) {
+    let all_day = event.get("showWithoutTime").and_then(Value::as_bool).unwrap_or_default();
+    let seconds = event.get("duration").and_then(Value::as_str).and_then(parse_duration);
+    let of = |name: &str| event.get(name).cloned().unwrap_or_default();
+    (of("start"), of("timeZone"), all_day, seconds.unwrap_or(if all_day { 86_400 } else { 3_600 }))
+}
+
+/// The form lists addresses; answers, names and roles belong to those invited. Who stays keeps theirs as they are
+/// stored now – an answer may have come in since the form was opened –, and at another time all are asked anew.
+fn keep_people(before: &Object, after: &mut Object) {
+    let address = |one: &Value| {
+        let address = one["calendarAddress"].as_str().unwrap_or_default().trim().to_lowercase();
+        address.strip_prefix("mailto:").map(str::to_owned).unwrap_or(address)
+    };
+    let (Some(known), Some(wanted)) = (
+        before.get("participants").and_then(Value::as_object).filter(|known| !known.is_empty()),
+        after.get("participants").and_then(Value::as_object),
+    ) else {
+        return;
+    };
+    let moved = when(before) != when(after);
+    let organizer = before.get("organizerCalendarAddress").filter(|one| one.is_string());
+    let organizer_address = organizer.map(|one| address(&json!({ "calendarAddress": one })));
+    let mut people = Object::new();
+    let mut fresh = Vec::new();
+    for one in wanted.values() {
+        // The user organizes it under the address it was sent from.
+        let owner = one.pointer("/roles/owner").and_then(Value::as_bool) == Some(true);
+        let wanted = organizer_address.clone().filter(|_| owner).unwrap_or_else(|| address(one));
+        let Some((id, stored)) = known.iter().find(|(_, stored)| address(stored) == wanted) else {
+            if !owner || organizer.is_none() {
+                fresh.push(one.clone());
+            }
+            continue;
+        };
+        let mut stored = stored.clone();
+        let answered = stored["participationStatus"].as_str().is_some_and(|status| status != "needs-action");
+        if moved && !owner && answered {
+            stored["participationStatus"] = "needs-action".into();
+            stored["expectReply"] = true.into();
+        }
+        people.insert(id.clone(), stored);
+    }
+    for one in fresh {
+        let id = (0..).map(|n| format!("p{n}")).find(|id| !known.contains_key(id) && !people.contains_key(id));
+        people.insert(id.unwrap_or_default(), one);
+    }
+    let organizer = organizer.cloned();
+    if &people == known && organizer.is_some() {
+        after.remove("participants");
+        after.remove("organizerCalendarAddress");
+        return;
+    }
+    after.insert("participants".into(), Value::Object(people));
+    if let Some(organizer) = organizer {
+        after.insert("organizerCalendarAddress".into(), organizer);
+    }
+}
+
 /// Changes an event (all instances of a recurring one), and moves it to `calendar`. More participants need mail
 /// ([`can_invite`]). What single instances of a series have of their own goes along to another time; a series that repeats
 /// otherwise loses it ([`EventForm::loses`]). A rule that says more than how often stays while the frequency does; the one
@@ -506,6 +578,8 @@ pub async fn update(client: &Client, calendar: &Calendar, id: &str, form: &Event
     let before = stored_event(client, &calendar.account, id).await?;
     if let Some(after) = object.as_object_mut() {
         keep_rule(&before, after);
+        keep_places(&before, after);
+        keep_people(&before, after);
         following(&before, after, Timestamp::now()).write(after);
     }
     if !can_invite(client, &calendar.account) {
@@ -673,6 +747,61 @@ pub fn local_time_zone() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn those_invited_keep_their_answers_names_and_roles() {
+        let stored = json!({
+            "start": "2026-10-30T10:00:00", "timeZone": "Europe/Berlin", "duration": "PT1H",
+            "organizerCalendarAddress": "mailto:Alias@x.example",
+            "participants": {
+                "me": { "calendarAddress": "mailto:alias@x.example", "roles": { "owner": true, "chair": true } },
+                "x": { "calendarAddress": "mailto:Bob@x.example", "name": "Bob", "roles": { "optional": true },
+                       "participationStatus": "accepted" },
+                "p1": { "calendarAddress": "mailto:carol@x.example", "participationStatus": "declined" },
+            },
+            "locations": { "l": { "name": "Room 1", "coordinates": "geo:52.5,13.4" } },
+        });
+        let own = ["me@x.example".to_owned(), "alias@x.example".to_owned()];
+        let mut event = stored.clone();
+        event["id"] = "e".into();
+        let form = EventForm::of(&serde_json::from_value(event).unwrap(), &own).unwrap();
+        let stored = stored.as_object().unwrap();
+        let saved = |form: &EventForm| {
+            let mut after = form.object("me@x.example").as_object().cloned().unwrap();
+            keep_places(stored, &mut after);
+            keep_people(stored, &mut after);
+            after
+        };
+        // As it was: nobody is written, so an answer that comes in meanwhile is not overwritten.
+        let same = saved(&form);
+        assert!(!same.contains_key("participants") && !same.contains_key("organizerCalendarAddress"));
+        assert_eq!(same["locations"], stored["locations"]);
+
+        // One taken out, one in.
+        let mut other = form.clone();
+        other.participants = vec!["bob@x.example".into(), "dave@x.example".into()];
+        other.location = "Room 2".into();
+        let other = saved(&other);
+        assert_eq!(other["locations"]["l1"]["name"], "Room 2");
+        assert_eq!(other["organizerCalendarAddress"], "mailto:Alias@x.example");
+        let people = other["participants"].as_object().unwrap();
+        assert_eq!((people.len(), &people["x"]), (3, &stored["participants"]["x"]));
+        assert_eq!(people["me"], stored["participants"]["me"]);
+        assert_eq!(people["p0"]["calendarAddress"], "mailto:dave@x.example");
+
+        // At another time all are asked again, whatever the form says of before.
+        let mut moved = form.clone();
+        moved.start = moved.start.checked_add(jiff::Span::new().hours(1)).unwrap();
+        moved.end = moved.end.checked_add(jiff::Span::new().hours(1)).unwrap();
+        let moved = saved(&moved);
+        let bob = &moved["participants"]["x"];
+        assert_eq!((&bob["participationStatus"], &bob["name"]), (&json!("needs-action"), &json!("Bob")));
+        assert_eq!(moved["participants"]["p1"]["expectReply"], true);
+
+        // Nobody any more.
+        let alone = saved(&EventForm { participants: Vec::new(), ..form });
+        assert_eq!((&alone["participants"], &alone["organizerCalendarAddress"]), (&Value::Null, &Value::Null));
+    }
 
     #[test]
     fn an_instance_changed_again_keeps_what_else_it_says() {

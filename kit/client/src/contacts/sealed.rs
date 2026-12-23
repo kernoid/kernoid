@@ -68,9 +68,8 @@ pub async fn raw_cards(
 
 /// Writes a form into a card: what the form does not know stays, what is empty goes.
 fn write(card: &mut Object, form: &CardForm) {
-    if let Value::Object(object) = form.object() {
-        card.extend(object);
-    }
+    let changes = form.changes(card);
+    card.extend(changes);
     card.retain(|name, value| !value.is_null() && name != "id" && name != "addressBookIds");
 }
 
