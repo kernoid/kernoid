@@ -5,7 +5,7 @@
 //! where they are.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -15,7 +15,7 @@ use kernoid_crypt::jose::jwt;
 use kernoid_crypt::{pkce, secret};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use url::Url;
 
 use crate::{
@@ -35,8 +35,12 @@ pub const KERNOID_ROLES_SCOPE: &str = "urn:kernoid:project:roles";
 const LOGOUT_EVENT: &str = "http://schemas.openid.net/event/backchannel-logout";
 /// How long the provider's discovery document and keys are kept before they are fetched again.
 const PROVIDER_LIFETIME: Duration = Duration::from_secs(60 * 60);
+/// The least time between two fetches because of a key id that is not known: anyone can write one into a token.
+const REFRESH_PAUSE: Duration = Duration::from_secs(30);
 /// Seconds of clock difference accepted.
 const LEEWAY: i64 = 120;
+/// How long a logout token that does not say when it expires is taken, in seconds from when it was issued.
+const LOGOUT_LIFETIME: i64 = 300;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
@@ -120,6 +124,7 @@ pub struct Principal {
     /// The person's roles in the program – kernoid's project roles.
     pub roles: BTreeSet<String>,
     pub name: Option<String>,
+    /// The person's address, only if the provider says that it has checked it (`email_verified`).
     pub email: Option<String>,
     /// The provider's login session, for logging out (`sid`).
     pub session: Option<String>,
@@ -146,7 +151,10 @@ impl Principal {
             tenant: text(KERNOID_TENANT_CLAIM),
             roles,
             name: text("name"),
-            email: text("email").filter(|_| claims["email_verified"].as_bool() != Some(false)),
+            email: text("email").filter(|_| {
+                // Some providers write it as text.
+                claims["email_verified"].as_bool() == Some(true) || claims["email_verified"].as_str() == Some("true")
+            }),
             session: text("sid"),
         })
     }
@@ -197,6 +205,23 @@ pub struct Logout {
     pub session: Option<String>,
 }
 
+/// A logout token that was checked: whom it ends, its id and until when it counts.
+#[derive(Debug, Clone)]
+pub(crate) struct LogoutToken {
+    pub(crate) logout: Logout,
+    id: String,
+    until: i64,
+}
+
+/// `next` as a path of the program at `origin`, or `/`. Browsers read a backslash as a slash and leave tabs and line
+/// breaks out, so what begins with one slash may still name another host; the URL standard decides, not the text.
+pub(crate) fn own_path(origin: &Url, next: &str) -> String {
+    let plain = next.starts_with('/') && !next.contains(|c: char| c == '\\' || c.is_control());
+    let url = plain.then(|| origin.join(next).ok()).flatten().filter(|url| url.origin() == origin.origin());
+    let path = url.map(|url| url[url::Position::BeforePath..].to_owned());
+    path.filter(|path| !path.starts_with("//")).unwrap_or_else(|| "/".into())
+}
+
 /// What the provider says about itself, fetched once in a while.
 #[derive(Debug, Clone)]
 struct Known {
@@ -211,6 +236,10 @@ pub struct RelyingParty {
     settings: Arc<Settings>,
     client: kernoid_http::Client,
     known: Arc<RwLock<Option<Known>>>,
+    /// Held while the provider is asked, so that many requests at once ask once; when it was last asked.
+    asked: Arc<Mutex<Option<Instant>>>,
+    /// The logout tokens taken, until they expire: each counts once.
+    logouts: Arc<Mutex<HashMap<String, i64>>>,
 }
 
 impl RelyingParty {
@@ -224,25 +253,47 @@ impl RelyingParty {
             allow_private: settings.allow_private,
             trust_proxy: settings.trust_proxy,
         });
-        Ok(Self { settings: Arc::new(settings), client, known: Arc::new(RwLock::new(None)) })
+        Ok(Self {
+            settings: Arc::new(settings),
+            client,
+            known: Arc::default(),
+            asked: Arc::default(),
+            logouts: Arc::default(),
+        })
     }
 
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
 
+    /// `next`, if it is a path of the program, else `/`.
+    pub(crate) fn own_path(&self, next: &str) -> String {
+        Url::parse(&self.settings.redirect_uri).map_or_else(|_| "/".into(), |origin| own_path(&origin, next))
+    }
+
     fn roles_claim(&self) -> &str {
         self.settings.roles_claim.as_deref().unwrap_or(KERNOID_ROLES_CLAIM)
     }
 
-    /// The provider's metadata and keys – fetched again when they are old, or when `refresh` (an unknown key).
+    /// What is known of the provider, unless it is old.
+    async fn fresh(&self) -> Option<Known> {
+        self.known.read().await.clone().filter(|known| known.fetched.elapsed() < PROVIDER_LIFETIME)
+    }
+
+    /// The provider's metadata and keys – fetched again when they are old, or when `refresh` (an unknown key), but for
+    /// that at most once in [`REFRESH_PAUSE`]: until then what is known has to do.
     async fn known(&self, refresh: bool) -> Result<Known> {
-        if !refresh
-            && let Some(known) = self.known.read().await.as_ref()
-            && known.fetched.elapsed() < PROVIDER_LIFETIME
-        {
-            return Ok(known.clone());
+        if !refresh && let Some(known) = self.fresh().await {
+            return Ok(known);
         }
+        let mut asked = self.asked.lock().await;
+        // Whoever waited here finds what the one before fetched.
+        if let Some(known) = self.fresh().await
+            && (!refresh || asked.is_some_and(|asked| asked.elapsed() < REFRESH_PAUSE))
+        {
+            return Ok(known);
+        }
+        *asked = Some(Instant::now());
         let allow = self.settings.allow_private;
         let metadata = provider::discover(&self.client, &self.settings.issuer, allow).await?;
         let keys = provider::keys(&self.client, &metadata, allow).await?;
@@ -259,7 +310,7 @@ impl RelyingParty {
             state: secret::token()?,
             nonce: secret::token()?,
             verifier: pkce::verifier()?,
-            next: if next.starts_with('/') && !next.starts_with("//") { next.to_owned() } else { "/".into() },
+            next: self.own_path(next),
         };
         let challenge = pkce::challenge(&pending.verifier);
         let mut scopes = vec!["openid".to_owned()];
@@ -392,9 +443,29 @@ impl RelyingParty {
             .ok_or_else(|| AuthError::Token("the provider names another account".into()))
     }
 
-    /// Checks a logout token of back-channel logout (OpenID Connect Back-Channel Logout 1.0, 2.6).
+    /// Checks a logout token of back-channel logout (OpenID Connect Back-Channel Logout 1.0, 2.6): each counts once,
+    /// and until it expires.
     pub async fn verify_logout_token(&self, token: &str) -> Result<Logout> {
-        let (_, claims) = self.verify(token).await?;
+        let checked = self.check_logout_token(token).await?;
+        self.logged_out(&checked).await;
+        Ok(checked.logout)
+    }
+
+    /// Marks a logout token as taken, once the sessions it names have ended.
+    pub(crate) async fn logged_out(&self, token: &LogoutToken) {
+        let now = jiff::Timestamp::now().as_second();
+        let mut taken = self.logouts.lock().await;
+        taken.retain(|_, until| *until >= now);
+        taken.insert(token.id.clone(), token.until);
+    }
+
+    /// The checks of [`verify_logout_token`](Self::verify_logout_token), without marking the token as taken.
+    pub(crate) async fn check_logout_token(&self, token: &str) -> Result<LogoutToken> {
+        let (header, claims) = self.verify(token).await?;
+        let kind = header["typ"].as_str().unwrap_or("jwt").to_ascii_lowercase();
+        if !matches!(kind.trim_start_matches("application/"), "logout+jwt" | "jwt") {
+            return Err(AuthError::Token("it is not a logout token".into()));
+        }
         if !self.audience_is_mine(&claims) {
             return Err(AuthError::Token("it is for another application".into()));
         }
@@ -409,10 +480,21 @@ impl RelyingParty {
         if logout.subject.is_none() && logout.session.is_none() {
             return Err(AuthError::Token("it names no one".into()));
         }
-        Ok(logout)
+        let issued =
+            claims["iat"].as_i64().ok_or_else(|| AuthError::Token("it does not say when it was issued".into()))?;
+        let until = claims["exp"].as_i64().unwrap_or(issued.saturating_add(LOGOUT_LIFETIME)).saturating_add(LEEWAY);
+        if until < jiff::Timestamp::now().as_second() {
+            return Err(AuthError::Token("it has expired".into()));
+        }
+        let id = text("jti").ok_or_else(|| AuthError::Token("it has no id".into()))?;
+        if self.logouts.lock().await.contains_key(&id) {
+            return Err(AuthError::Token("it was used before".into()));
+        }
+        Ok(LogoutToken { logout, id, until })
     }
 
-    /// Where to send the browser to log out at the provider too, if it has an end session endpoint.
+    /// Where to send the browser to log out at the provider too, if it has an end session endpoint; `after` is where the
+    /// provider sends it from there, if that address is registered with it (`post_logout_redirect_uri`).
     pub async fn logout_url(&self, id_token: Option<&str>, after: Option<&str>) -> Result<Option<String>> {
         let known = self.known(false).await?;
         let Some(endpoint) = known.metadata.end_session_endpoint else { return Ok(None) };
@@ -450,6 +532,49 @@ mod tests {
         assert_eq!(principal.roles.len(), 2);
         assert_eq!(principal.email, None);
         assert!(Principal::from_claims(&json!({ "sub": "" }), "roles").is_none());
+    }
+
+    #[test]
+    fn an_address_counts_only_when_the_provider_checked_it() {
+        let email = |verified: Value| {
+            let claims = json!({ "sub": "x", "email": "x@example.org", "email_verified": verified });
+            Principal::from_claims(&claims, "roles").unwrap().email
+        };
+        assert!(email(json!(true)).is_some() && email(json!("true")).is_some());
+        for unchecked in [json!(false), json!("false"), Value::Null, json!(1)] {
+            assert_eq!(email(unchecked.clone()), None, "{unchecked}");
+        }
+        assert_eq!(Principal::from_claims(&json!({ "sub": "x", "email": "x@y.org" }), "roles").unwrap().email, None);
+    }
+
+    #[test]
+    fn after_the_login_the_browser_stays_with_the_program() {
+        let origin = Url::parse("https://music.example.org/auth/callback").unwrap();
+        for (next, path) in [
+            ("/library?of=a#b", "/library?of=a#b"),
+            ("/", "/"),
+            ("/a/../b", "/b"),
+            ("/b\u{fc}cher", "/b%C3%BCcher"),
+            ("/https://evil.example", "/https://evil.example"),
+        ] {
+            assert_eq!(own_path(&origin, next), path);
+        }
+        for next in [
+            "",
+            "library",
+            "https://evil.example",
+            "//evil.example",
+            "/\\evil.example",
+            "/\t/evil.example",
+            "/\n/evil.example",
+            "/.//evil.example",
+            "/a/..//evil.example",
+            "\\\\evil.example",
+            "/x\r\nSet-Cookie: a=b",
+            "javascript:alert(1)",
+        ] {
+            assert_eq!(own_path(&origin, next), "/", "{next:?}");
+        }
     }
 
     #[test]

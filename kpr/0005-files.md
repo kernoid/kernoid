@@ -264,7 +264,9 @@ Grants are events on the owning account (`account.file_access_set`, `account.fil
 
 - **Owners and holders of `mayShare`** share directories through JMAP's `shareWith` (principal ids to rights;
   `shareWith/<id>` changes one) – never more rights than they hold.
-- **Administrators** (`accounts.manage`) grant on any store of the tenant, on directories or whole stores: REST
+- **Administrators** (`accounts.manage`) grant on any drive of the tenant, and on the stores of accounts that hold no
+  permission they lack (KPR 0002, 12.3), on directories or whole stores; taking a grant away needs `accounts.manage`
+  alone: REST
   `GET`/`PUT`/`DELETE /v1/accounts/{id}/files/access`, GraphQL `fileAccess`, `setFileAccess`, `removeFileAccess`, CLI
   `kernoid files access|grant|revoke`.
 

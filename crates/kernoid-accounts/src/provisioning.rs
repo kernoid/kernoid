@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Provisioning by a tenant's directory (KPR 0023, 3): SCIM tokens, the directory's identifiers (`externalId`), and
 //! what SCIM may change. A SCIM token acts with `directory.read`, `accounts.manage` and `groups.manage` – no more: it
-//! cannot deactivate an account that holds other permissions, nor change the members of a group that holds roles.
+//! changes neither how an account that holds other permissions logs in, nor the members of a group that holds roles.
 
 use jiff::Timestamp;
 use kernoid_crypt::secret::{self, lookup_hash};
@@ -9,8 +9,8 @@ use kernoid_store::events::{InlineFuture, inline};
 use uuid::Uuid;
 
 use crate::{
-    AtMember, Identity, IdentityError, Result,
-    account::{AccountEvent, AccountInfo},
+    Address, AtMember, Identity, IdentityError, Result,
+    account::{AccountEvent, AccountInfo, on_verified_domain},
     group::GroupEvent,
     role::{Admin, Permission},
     tenant::TenantEvent,
@@ -301,15 +301,29 @@ impl Identity {
             Some(ScimFilter::DisplayName(_)) => return Ok((0, Vec::new())),
             None => (None, None),
         };
-        let rows = sqlx::query!(
-            r#"SELECT a.id, count(*) OVER () AS "total!"
+        // Counted apart, for a page behind the last one shows no rows to count.
+        let total = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM accounts a
+               WHERE a.tenant_id = $1 AND a.kind = 'person' AND a.removed_at IS NULL
+                 AND ($2::text IS NULL OR a.username = $2
+                      OR EXISTS (SELECT 1 FROM addresses ad WHERE ad.account_id = a.id AND ad.address = $2))
+                 AND ($3::text IS NULL OR a.external_id = $3)"#,
+            tenant,
+            user_name,
+            external_id,
+        )
+        .fetch_one(self.pool())
+        .await?;
+        let rows = sqlx::query_scalar!(
+            r#"SELECT a.id
                FROM accounts a
-               WHERE a.tenant_id = $1
-                 AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM addresses ad WHERE ad.account_id = a.id AND ad.address = $2))
+               WHERE a.tenant_id = $1 AND a.kind = 'person' AND a.removed_at IS NULL
+                 AND ($2::text IS NULL OR a.username = $2
+                      OR EXISTS (SELECT 1 FROM addresses ad WHERE ad.account_id = a.id AND ad.address = $2))
                  AND ($3::text IS NULL OR a.external_id = $3)
                ORDER BY
-                 CASE WHEN $6 = 'username' AND NOT $7 THEN lower(a.primary_address) END ASC,
-                 CASE WHEN $6 = 'username' AND $7 THEN lower(a.primary_address) END DESC,
+                 CASE WHEN $6 = 'username' AND NOT $7 THEN lower(coalesce(a.primary_address, a.username)) END ASC,
+                 CASE WHEN $6 = 'username' AND $7 THEN lower(coalesce(a.primary_address, a.username)) END DESC,
                  CASE WHEN $6 = 'displayname' AND NOT $7 THEN lower(a.display_name) END ASC,
                  CASE WHEN $6 = 'displayname' AND $7 THEN lower(a.display_name) END DESC,
                  CASE WHEN $6 = 'externalid' AND NOT $7 THEN a.external_id END ASC,
@@ -327,31 +341,34 @@ impl Identity {
         )
         .fetch_all(self.pool())
         .await?;
-        let total = match rows.first() {
-            Some(row) => row.total,
-            None => self.scim_count_users(tenant, filter).await?,
-        };
         let mut users = Vec::with_capacity(rows.len());
-        for row in rows {
-            users.push(self.scim_user(tenant, row.id).await?);
+        for id in rows {
+            users.push(self.scim_user(tenant, id).await?);
         }
         Ok((total, users))
     }
 
-    async fn scim_count_users(&self, tenant: Uuid, filter: Option<&ScimFilter>) -> Result<i64> {
-        if filter.is_some() {
-            return Ok(0);
-        }
-        sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM accounts WHERE tenant_id = $1"#, tenant)
-            .fetch_one(self.pool())
-            .await
-            .map_err(IdentityError::from)
+    /// Those of the addresses a directory names that a user can get as aliases: on verified domains of the tenant and
+    /// nobody's yet. A directory names others too – private ones, the user's own –, which are left out.
+    pub async fn scim_aliases(&self, tenant: Uuid, addresses: Vec<Address>) -> Result<Vec<Address>> {
+        let instance = self.tenant_instance(tenant).await?;
+        let state = self.tenant(instance, tenant).await?.state;
+        let given: Vec<String> = addresses.iter().map(|address| address.as_str().to_owned()).collect();
+        let taken = sqlx::query_scalar!("SELECT address FROM addresses WHERE address = ANY($1)", &given)
+            .fetch_all(self.pool())
+            .await?;
+        Ok(addresses
+            .into_iter()
+            .filter(|address| on_verified_domain(&state, address).is_ok())
+            .filter(|address| !taken.iter().any(|taken| taken == address.as_str()))
+            .collect())
     }
 
-    /// One account of the tenant for SCIM.
+    /// One user of the tenant for SCIM.
     pub async fn scim_user(&self, tenant: Uuid, account: Uuid) -> Result<ScimUser> {
         let info = self.account(account).await?;
-        if info.tenant != tenant {
+        // Shared mailboxes, drives and service accounts are no users, and an erased account is none any more.
+        if info.tenant != tenant || info.shared || info.drive || info.service || info.removed {
             return Err(IdentityError::NotFound("the account"));
         }
         let external_id = sqlx::query_scalar!("SELECT external_id FROM accounts WHERE id = $1", account)
@@ -398,8 +415,17 @@ impl Identity {
             Some(ScimFilter::UserName(_)) => return Ok((0, Vec::new())),
             None => (None, None),
         };
-        let rows = sqlx::query!(
-            r#"SELECT id, count(*) OVER () AS "total!" FROM groups
+        let total = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM groups
+               WHERE tenant_id = $1 AND ($2::text IS NULL OR name = $2) AND ($3::text IS NULL OR external_id = $3)"#,
+            tenant,
+            name,
+            external_id,
+        )
+        .fetch_one(self.pool())
+        .await?;
+        let rows = sqlx::query_scalar!(
+            r#"SELECT id FROM groups
                WHERE tenant_id = $1 AND ($2::text IS NULL OR name = $2) AND ($3::text IS NULL OR external_id = $3)
                ORDER BY
                  CASE WHEN $6 = 'displayname' AND NOT $7 THEN lower(name) END ASC,
@@ -419,10 +445,9 @@ impl Identity {
         )
         .fetch_all(self.pool())
         .await?;
-        let total = rows.first().map(|row| row.total).unwrap_or(0);
         let mut groups = Vec::with_capacity(rows.len());
-        for row in rows {
-            groups.push(self.scim_group(tenant, row.id).await?);
+        for id in rows {
+            groups.push(self.scim_group(tenant, id).await?);
         }
         Ok((total, groups))
     }
@@ -465,11 +490,15 @@ impl Identity {
         })
     }
 
-    /// The identity whose commands change the members of a group for a directory: refused for a group with roles.
-    pub fn scim_over_group(&self, client: &ScimClient, group: Uuid) -> Self {
+    /// The identity whose commands change the members of a group for a directory: refused for a group with roles, and,
+    /// if someone joins, for one with which an account shares its contents that holds any permission beyond SCIM's own.
+    pub fn scim_over_group(&self, client: &ScimClient, group: Uuid, joining: bool) -> Self {
         self.under(|c| {
             c.instance = Some(client.instance);
             c.bare_groups.push((group, Some(Permission::RolesManage)));
+            if joining {
+                c.joins.push((group, Some(SCIM_PERMISSIONS.into_iter().collect())));
+            }
         })
     }
 }

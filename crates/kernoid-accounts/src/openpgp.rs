@@ -545,10 +545,10 @@ impl Identity {
     }
 
     /// The `tenant` copy of an account's key in use – the secret key encrypted to the tenant's recovery key (KPR 0006,
-    /// 8.2): useless without that key's secret, which only the administrators hold. Needs `accounts.manage`.
+    /// 8.2): useless without that key's secret, which only the administrators hold. It opens what the account
+    /// encrypted, so it takes `accounts.manage` and every permission the account holds.
     pub async fn admin_recovery_copy(&self, admin: &Admin, account: Uuid) -> Result<(String, Vec<u8>)> {
-        admin.require(Permission::AccountsManage)?;
-        self.admin_account(admin, account).await?;
+        self.contents_of(admin, account).await?;
         sqlx::query!(
             "SELECT k.fingerprint, c.protected FROM openpgp_keys k
              JOIN openpgp_key_copies c ON c.fingerprint = k.fingerprint AND c.label = 'tenant'

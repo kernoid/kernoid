@@ -13,9 +13,10 @@ use uuid::Uuid;
 
 use crate::{
     Address, AtMember, DomainName, Identity, IdentityError, InstanceUpdate, Result,
+    account::NewAccount,
     role::{Admin, Permission},
-    session::address_key,
     tenant::TenantEvent,
+    throttle::address_key,
 };
 
 /// How long a code is good for.
@@ -24,6 +25,8 @@ const LIFETIME: SignedDuration = SignedDuration::from_hours(24);
 const MAX_ATTEMPTS: i32 = 5;
 /// Registrations started from one client address within the failure window (KPR 0003, 11).
 const PER_ADDRESS: i32 = 10;
+/// Codes sent to one email address within the window, whoever asks for them.
+const PER_EMAIL: i32 = 5;
 /// Who registrations' events name.
 pub const CREATOR: &str = "registration";
 
@@ -121,8 +124,7 @@ impl Identity {
     ) -> Result<Started> {
         if let Some(address) = client {
             let key = format!("register:{}", address_key(address));
-            self.refuse_if_throttled(instance, &key, PER_ADDRESS).await?;
-            self.count_failure(instance, &key).await?;
+            self.count_request(instance, &key, PER_ADDRESS).await?;
         }
         let display_name = crate::valid_name(new.display_name).at("display_name")?;
         let refused = |error: crate::InvalidAddress, member: &str| IdentityError::Refused(error.to_string()).at(member);
@@ -151,6 +153,7 @@ impl Identity {
         {
             return Err(IdentityError::Exists("the username").at("username"));
         }
+        self.count_request(instance, &format!("register-to:{email}"), PER_EMAIL).await?;
         let password = new.password.to_owned();
         let hash = tokio::task::spawn_blocking(move || crate::password::hash(&password))
             .await
@@ -158,11 +161,8 @@ impl Identity {
         // Eight digits, each without bias.
         let code = secret::code(b"0123456789", 8)?;
         let id = Uuid::now_v7();
-        let mut tx = self.pool().begin().await?;
-        // A new registration replaces an earlier one for the same address.
-        sqlx::query!("DELETE FROM registrations WHERE instance_id = $1 AND email = $2", instance, email.as_str())
-            .execute(&mut *tx)
-            .await?;
+        // Beside an earlier one for the same address, which anyone could otherwise take away from its person: the first
+        // whose code is entered gets the address.
         sqlx::query!(
             "INSERT INTO registrations
                  (id, instance_id, tenant_id, email, native_address, username, display_name, password_hash, code_hash,
@@ -179,55 +179,51 @@ impl Identity {
             code_hash(&code),
             (Timestamp::now() + LIFETIME).to_sqlx(),
         )
-        .execute(&mut *tx)
+        .execute(self.pool())
         .await?;
-        tx.commit().await?;
         Ok(Started { id, tenant, email: email.as_str().to_owned(), code })
     }
 
     /// Finishes a registration with its code: the account is created – native with the chosen address, else
     /// external – with the email address as verified contact address, the password and the username. Returns it.
     pub async fn finish_registration(&self, instance: Uuid, id: Uuid, code: &str) -> Result<Uuid> {
+        // The attempt counts before the code is compared: many at once get no more tries than one after another.
         let row = sqlx::query!(
-            "SELECT tenant_id, email, native_address, username, display_name, password_hash, code_hash, attempts
-             FROM registrations WHERE id = $1 AND instance_id = $2 AND expires_at > now()",
+            "UPDATE registrations SET attempts = attempts + 1
+             WHERE id = $1 AND instance_id = $2 AND expires_at > now() AND attempts < $3
+             RETURNING tenant_id, email, native_address, username, display_name, password_hash, code_hash, attempts",
             id,
             instance,
+            MAX_ATTEMPTS,
         )
         .fetch_optional(self.pool())
         .await?
         .ok_or(IdentityError::InvalidCode)?;
-        if row.code_hash != code_hash(code) {
-            let attempts = row.attempts + 1;
-            if attempts >= MAX_ATTEMPTS {
-                sqlx::query!("DELETE FROM registrations WHERE id = $1", id).execute(self.pool()).await?;
-            } else {
-                sqlx::query!("UPDATE registrations SET attempts = $2 WHERE id = $1", id, attempts)
-                    .execute(self.pool())
-                    .await?;
-            }
+        let right = secret::eq(&row.code_hash, &code_hash(code));
+        if !right && row.attempts < MAX_ATTEMPTS {
             return Err(IdentityError::InvalidCode);
         }
-        // Once only, even if what follows fails.
-        sqlx::query!("DELETE FROM registrations WHERE id = $1", id).execute(self.pool()).await?;
-        let account = match row.native_address.as_deref() {
-            Some(native) => {
-                let native = Address::parse(native).map_err(|error| IdentityError::Refused(error.to_string()))?;
-                let account = self.add_account(row.tenant_id, &native, &row.display_name, CREATOR).await?;
-                if row.email != native.as_str() {
-                    self.set_contact_email(account, Some(&row.email), true, CREATOR).await?;
-                }
-                account
-            }
-            None => {
-                self.add_external_account(row.tenant_id, &row.display_name, Some((&row.email, true)), CREATOR).await?
-            }
-        };
-        self.set_password_hash(account, row.password_hash, CREATOR).await?;
-        if let Some(username) = row.username.as_deref() {
-            self.set_username(account, Some(username), CREATOR).await?;
+        // Once only, even if what follows fails, and however often the code comes at the same moment.
+        let removed =
+            sqlx::query!("DELETE FROM registrations WHERE id = $1", id).execute(self.pool()).await?.rows_affected();
+        if !right || removed != 1 {
+            return Err(IdentityError::InvalidCode);
         }
-        Ok(account)
+        let parse = |address: &str| Address::parse(address).map_err(|error| IdentityError::Refused(error.to_string()));
+        let native = row.native_address.as_deref().map(parse).transpose()?;
+        let email = parse(&row.email)?;
+        // The rules of today, not those of when it began.
+        if self.registration_tenant(instance, native.as_ref()).await? != row.tenant_id {
+            return Err(IdentityError::Refused("registering is not possible here".into()));
+        }
+        let new = NewAccount {
+            display_name: &row.display_name,
+            address: native.as_ref(),
+            email: (native.as_ref() != Some(&email)).then_some((&email, true)),
+            username: row.username.as_deref(),
+            ..NewAccount::default()
+        };
+        self.create_account_hashed(row.tenant_id, &new, Some(row.password_hash), CREATOR).await
     }
 
     /// Removes registrations whose code ran out.

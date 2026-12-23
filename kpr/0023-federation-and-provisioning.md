@@ -202,14 +202,18 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **Tokens** (`tenant.scim_token_added`, `tenant.scim_token_removed`): the directory authenticates with a token of the
   tenant (`kscim1.…`, stored as SHA-256, shown once), created with `provisioning.manage`. Events it causes name it
   (`scim:<token id>`).
-- **Users are accounts:** `userName` is the login name – an address on a verified domain of the tenant (accounts
-  provisioned by a directory are native), or a username if the tenant allows them (KPR 0003); further `emails` on such
-  domains become aliases; `displayName` or `name` the display name; `externalId` is kept (`account.external_id_set`).
-  `DELETE` deactivates the account and ends its sessions; it does not delete it.
+- **Users are the accounts of people** – not shared mailboxes, drives or service accounts, nor an erased account:
+  `userName` is the login name – an address on a verified domain of the tenant, which makes the account native, or a
+  username if the tenant allows them (KPR 0003), for an account without an address of its own; further `emails` on such
+  domains become aliases of a native account, in POST, PUT and PATCH alike. An address that is somebody's already is
+  left out, and one that is no longer named stays: only an administrator takes an alias away. `displayName` or `name`
+  is the display name; `externalId` is kept (`account.external_id_set`). `DELETE` deactivates the account and ends its
+  sessions; it does not delete it.
+- **Creating** a user or a group is one command: a value that is refused leaves nothing behind.
 - **Groups** are groups (`group.external_id_set` for `externalId`).
-- **Filters** on `userName`, `externalId`, `displayName` with `eq`; paging with `startIndex` and `count`; sorting with
-  `sortBy` (`userName`, `displayName`, `externalId`, `meta.created`) and `sortOrder`. PATCH also accepts capitalised
-  operations, booleans as strings and operations without path.
+- **Filters** on `userName` (an address or a username), `externalId`, `displayName` with `eq`; paging with `startIndex`
+  and `count`; sorting with `sortBy` (`userName`, `displayName`, `externalId`, `meta.created`) and `sortOrder`. PATCH
+  also accepts capitalised operations, booleans as strings and operations without path.
 - **Versions:** `meta.version` is the sequence of the resource's last event, as a weak ETag; `meta.created` and
   `lastModified` come from its events. PUT, PATCH and DELETE with `If-Match` are refused with `412` if the resource
   changed since.
@@ -218,8 +222,10 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **Bulk** (`/Bulk`, RFC 7644, 3.7): up to 100 operations and 1 MiB, run in order as the single requests they stand
   for; `bulkId:<id>` refers to a resource made by an earlier operation (one made later is a `409`); `failOnErrors`
   stops after that many errors.
-- **Safeguards:** a SCIM token holds `directory.read`, `accounts.manage` and `groups.manage`. It cannot deactivate an
-  account holding more, nor change the members of a group that holds roles.
+- **Safeguards:** a SCIM token holds `directory.read`, `accounts.manage` and `groups.manage`. For an account holding
+  more, it changes neither its login names nor its password and does not deactivate it; nor does it change the members
+  of a group that holds roles, or add some to a group such an account shares its mail, calendars, address books or files
+  with (KPR 0002, 12.3).
 
 ## 4. The directory over LDAP
 

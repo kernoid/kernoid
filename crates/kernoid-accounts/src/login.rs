@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     Address, AtMember, Identity, IdentityError, Result,
-    account::{Account, AccountEvent},
+    account::{Account, AccountEvent, NewAccount},
     role::{Admin, Permission},
     tenant::{LoginPolicy, LoginPolicyUpdate, TenantEvent},
 };
@@ -282,13 +282,16 @@ impl Identity {
         admin.require(Permission::AccountsManage)?;
         // An administrator's word does not verify an address of another domain; the person confirms it later.
         let identity = self.acting(admin, Permission::AccountsManage);
-        let account = identity
-            .add_external_account(admin.tenant(), display_name, email.map(|e| (e, false)), &admin.creator())
-            .await?;
-        if let Some(username) = username {
-            identity.set_username(account, Some(username), &admin.creator()).await?;
-        }
-        Ok(account)
+        let email = email
+            .map(|email| Address::parse(email).map_err(|error| IdentityError::Refused(error.to_string()).at("email")))
+            .transpose()?;
+        let new = NewAccount {
+            display_name,
+            email: email.as_ref().map(|email| (email, false)),
+            username,
+            ..NewAccount::default()
+        };
+        identity.create_account(admin.tenant(), &new, &admin.creator()).await
     }
 
     /// What an account logs in with besides its address (needs `accounts.manage`, as setting it does).

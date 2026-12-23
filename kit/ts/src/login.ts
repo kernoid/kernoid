@@ -483,7 +483,7 @@ export class LoginClient {
     return this.http.request("GET", "/v1/account/factors");
   }
 
-  /** Proposes a TOTP secret (needs a recent session); confirm it with a first code. */
+  /** Proposes a TOTP secret (needs a recent session, with a second factor if the account has one); confirm it with a first code. */
   startTotp(): Promise<TotpSetup> {
     return this.http.request("POST", "/v1/account/totp");
   }
@@ -500,7 +500,7 @@ export class LoginClient {
     return this.http.request("GET", "/v1/account/passkeys");
   }
 
-  /** Creates a passkey for the account (needs a recent session); returns its id. */
+  /** Creates a passkey for the account (needs a recent session, with a second factor if the account has one); returns its id. */
   async registerPasskey(name: string): Promise<string> {
     const challenge = await this.http.request<Challenge>("POST", "/v1/account/passkeys/start");
     const credential = await createCredential(challenge.options);
@@ -516,12 +516,12 @@ export class LoginClient {
     return this.http.request("DELETE", `/v1/account/passkeys/${encodeURIComponent(id)}`);
   }
 
-  /** New recovery codes, replacing earlier ones (needs a recent session); shown once. */
+  /** New recovery codes, replacing earlier ones (needs a recent session, with a second factor if the account has one); shown once. */
   async generateRecoveryCodes(): Promise<string[]> {
     return (await this.http.request<{ codes: string[] }>("POST", "/v1/account/recovery-codes")).codes;
   }
 
-  /** Needs the current password and a recent session; the account's other sessions end. */
+  /** Needs the current password and a recent session, with a second factor if the account has one; the account's other sessions end. */
   changePassword(currentPassword: string, newPassword: string): Promise<void> {
     return this.http.request("PUT", "/v1/account/password", {
       current_password: currentPassword,

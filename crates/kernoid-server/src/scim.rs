@@ -2,12 +2,13 @@
 //! SCIM 2.0 (RFC 7643, RFC 7644; KPR 0023, 3) at `/scim/v2`: a tenant's directory – Entra ID, Okta, … – creates,
 //! changes and deactivates accounts and groups. Requests carry a SCIM token of the tenant as the bearer token.
 //!
-//! - **Users** are accounts: `userName` is the login name (an address on a verified domain of the tenant), further
-//!   `emails` on such domains become aliases, `displayName` (or `name`) the display name. `DELETE` deactivates – an
-//!   account is also a mailbox and owns files; kernoid does not delete it on a directory's word.
+//! - **Users** are the accounts of people: `userName` is the login name (an address on a verified domain of the tenant,
+//!   or a username where the tenant uses them), further `emails` on such domains become aliases,
+//!   `displayName` (or `name`) the display name. `DELETE` deactivates – an account is also a mailbox and owns files;
+//!   kernoid does not delete it on a directory's word.
 //! - **Groups** are groups, with accounts of the tenant as members.
-//! - A SCIM token may not deactivate an account that holds permissions beyond accounts and groups, nor change the
-//!   members of a group that holds roles – the same safeguards as for administrators.
+//! - A SCIM token may neither change how an account that holds permissions beyond accounts and groups logs in, nor
+//!   deactivate it, nor change the members of a group that holds roles – the same safeguards as for administrators.
 //! - Filters: `userName eq "…"`, `externalId eq "…"`, `displayName eq "…"` – what directories use to find what they
 //!   provisioned. PATCH takes the forms Entra ID and Okta send.
 //! - Sorting (`sortBy`, `sortOrder`), ETags (`meta.version` from the resource's last event; `If-Match` on changes),
@@ -28,7 +29,7 @@ use axum::{
 };
 use kernoid_accounts::{
     Address, Identity, IdentityError,
-    account::AccountUpdate,
+    account::{AccountUpdate, NewAccount},
     group::GroupUpdate,
     provisioning::{ScimClient, ScimFilter, ScimGroup, ScimMeta, ScimSort, ScimUser},
     version::Versioned,
@@ -159,9 +160,8 @@ fn parse_filter(filter: &str) -> Result<ScimFilter, Response> {
     if !operator.eq_ignore_ascii_case("eq") {
         return Err(invalid());
     }
-    let value = value.trim();
-    let value = value.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')).ok_or_else(invalid)?;
-    let value = value.replace("\\\"", "\"").replace("\\\\", "\\");
+    // A JSON string (RFC 7644, 3.4.2.2).
+    let value: String = serde_json::from_str(value.trim()).map_err(|_| invalid())?;
     match attribute.to_ascii_lowercase().as_str() {
         "username" => Ok(ScimFilter::UserName(value)),
         "externalid" => Ok(ScimFilter::ExternalId(value)),
@@ -372,23 +372,29 @@ pub(crate) async fn create_user(State(state): State<AppState>, Scim(client, base
         Err(response) => return response,
     };
     let Some(user_name) = user["userName"].as_str() else { return bad("userName is required") };
-    let Ok(address) = Address::parse(user_name) else { return bad("userName must be an email address") };
-    let creator = client.creator();
     let identity = &state.identity;
-    let name = display_name(&user).unwrap_or_else(|| address.to_string());
-    let account = match identity.add_account(client.tenant, &address, &name, &creator).await {
-        Ok(account) => account,
-        Err(failure) => return identity_error(failure),
-    };
     let result = async {
-        add_aliases(&state, account, &address, &user, &creator).await?;
-        let change = AccountUpdate {
-            external_id: user["externalId"].as_str().map(|external| Some(external.to_owned())),
-            active: boolean(&user["active"]).filter(|active| !active),
-            password: user["password"].as_str().map(str::to_owned),
-            ..AccountUpdate::default()
+        let login = login_name(user_name)?;
+        let (address, username) = match &login {
+            LoginName::Address(address) => (Some(address), None),
+            LoginName::Username(username) => (None, Some(username.as_str())),
         };
-        identity.update_account(account, &change, &creator).await?;
+        let aliases = match address {
+            Some(_) => identity.scim_aliases(client.tenant, emails(&user["emails"])).await?,
+            None => Vec::new(),
+        };
+        let name = display_name(&user).unwrap_or_else(|| user_name.trim().to_owned());
+        let new = NewAccount {
+            display_name: &name,
+            address,
+            aliases,
+            username,
+            password: user["password"].as_str(),
+            external_id: user["externalId"].as_str(),
+            inactive: boolean(&user["active"]) == Some(false),
+            ..NewAccount::default()
+        };
+        let account = identity.create_account(client.tenant, &new, &client.creator()).await?;
         identity.scim_user(client.tenant, account).await
     }
     .await;
@@ -398,26 +404,25 @@ pub(crate) async fn create_user(State(state): State<AppState>, Scim(client, base
     }
 }
 
-/// Further `emails` on verified domains of the tenant become aliases; others are left out.
-async fn add_aliases(
-    state: &AppState,
-    account: Uuid,
-    primary: &Address,
-    user: &Value,
-    creator: &str,
-) -> Result<(), IdentityError> {
-    for email in user["emails"].as_array().into_iter().flatten() {
-        let Some(Ok(address)) = email["value"].as_str().map(Address::parse) else { continue };
-        if &address == primary || state.identity.account_by_address(&address).await?.is_some() {
-            continue;
-        }
-        match state.identity.add_alias(account, &address, creator).await {
-            Ok(()) => {}
-            Err(failure) if matches!(failure.cause(), IdentityError::Refused(_)) => {}
-            Err(failure) => return Err(failure),
-        }
+/// What a `userName` is.
+enum LoginName {
+    Address(Address),
+    Username(String),
+}
+
+/// An address, or a username – which never has an `@`.
+fn login_name(name: &str) -> Result<LoginName, IdentityError> {
+    if name.contains('@') {
+        Address::parse(name).map(LoginName::Address).map_err(|error| IdentityError::Refused(error.to_string()))
+    } else {
+        Ok(LoginName::Username(name.to_owned()))
     }
-    Ok(())
+}
+
+/// The addresses among a user's `emails`.
+fn emails(value: &Value) -> Vec<Address> {
+    let list = value.as_array().map_or(std::slice::from_ref(value), Vec::as_slice);
+    list.iter().filter_map(|email| Address::parse(email["value"].as_str()?).ok()).collect()
 }
 
 /// What a PUT or PATCH changes of a user.
@@ -428,6 +433,7 @@ struct UserChange {
     active: Option<bool>,
     external_id: Option<Option<String>>,
     password: Option<String>,
+    emails: Vec<Address>,
 }
 
 impl UserChange {
@@ -441,7 +447,11 @@ impl UserChange {
             "active" => self.active = Some(boolean(value).ok_or_else(|| bad("active is a boolean"))?),
             "externalid" => self.external_id = Some(value.as_str().map(str::to_owned)),
             "password" => self.password = Some(value.as_str().ok_or_else(|| bad("password is a string"))?.to_owned()),
-            // Parts kernoid does not keep (given and family name, emails by type, …) are accepted and left alone.
+            "emails" => self.emails.extend(emails(value)),
+            path if path.starts_with("emails[") || path == "emails.value" => {
+                self.emails.extend(value.as_str().and_then(|address| Address::parse(address).ok()));
+            }
+            // Parts kernoid does not keep (given and family name, …) are accepted and left alone.
             _ => {}
         }
         Ok(())
@@ -457,12 +467,23 @@ impl UserChange {
     ) -> Result<(), IdentityError> {
         let creator = client.creator();
         let current = state.identity.scim_user(client.tenant, account).await?;
-        let primary_address = match &self.user_name {
-            Some(name) => {
-                let address = Address::parse(name).map_err(|e| IdentityError::Refused(e.to_string()))?;
-                (current.account.address != address.as_str()).then_some(address)
-            }
-            None => None,
+        // The login name as it was shown changes nothing.
+        let (primary_address, username) = match self
+            .user_name
+            .as_deref()
+            .filter(|name| !name.trim().eq_ignore_ascii_case(&current.account.address))
+        {
+            Some(name) => match login_name(name)? {
+                LoginName::Address(address) => ((current.account.address != address.as_str()).then_some(address), None),
+                LoginName::Username(username) => (None, Some(username)),
+            },
+            None => (None, None),
+        };
+        // An account without an address of its own has no aliases either.
+        let add_aliases = if current.account.native || primary_address.is_some() {
+            state.identity.scim_aliases(client.tenant, self.emails).await?
+        } else {
+            Vec::new()
         };
         // Restricted (KPR 0020) is not deactivated: what the directory says holds once the restriction ends.
         let deactivated = state.identity.account_deactivated(account).await?;
@@ -473,20 +494,13 @@ impl UserChange {
             external_id: self.external_id,
             active: self.active.filter(|active| *active == deactivated),
             password: self.password,
+            add_aliases,
+            username,
             ..AccountUpdate::default()
         };
-        // A new password, like an administrator's, ends the account's sessions; so does deactivating it.
-        let ends_sessions = change.password.is_some() || change.active == Some(false);
-        let identity = if change.password.is_some() || change.active.is_some() {
-            identity.scim_over(client, account)
-        } else {
-            identity
-        };
-        identity.update_account(account, &change, &creator).await?;
-        if ends_sessions {
-            state.identity.terminate_account_sessions(account, &creator).await?;
-        }
-        Ok(())
+        // The login name is one of these: whoever sets it can have a new password sent to it.
+        let identity = if change.touches_access() { identity.scim_over(client, account) } else { identity };
+        identity.update_account(account, &change, &creator).await
     }
 }
 
@@ -504,7 +518,7 @@ pub(crate) async fn replace_user(
     let identity = expected(&state.identity, &client, &headers, Versioned::whole_account(account));
     let mut change =
         UserChange { external_id: Some(value["externalId"].as_str().map(str::to_owned)), ..UserChange::default() };
-    for attribute in ["userName", "active", "password"] {
+    for attribute in ["userName", "active", "password", "emails"] {
         if !value[attribute].is_null()
             && let Err(response) = change.take(attribute, &value[attribute])
         {
@@ -698,8 +712,8 @@ async fn change_group(
         change(&mut update, &members)?;
         update.members = update.members.filter(|wanted| *wanted != members);
         let mut identity = state.identity.at_version(client.instance, Versioned::group(group), versions.into());
-        if update.members.is_some() {
-            identity = identity.scim_over_group(client, group);
+        if let Some(wanted) = &update.members {
+            identity = identity.scim_over_group(client, group, !wanted.is_subset(&members));
         }
         match identity.update_group(client.tenant, group, &update, &client.creator()).await {
             Ok(()) => return state.identity.scim_group(client.tenant, group).await.map_err(identity_error),
@@ -721,13 +735,9 @@ pub(crate) async fn create_group(State(state): State<AppState>, Scim(client, bas
     };
     let creator = client.creator();
     let result = async {
-        let group = state.identity.add_group(client.tenant, name, &creator).await?;
-        let change = GroupUpdate {
-            external_id: value["externalId"].as_str().map(|external| Some(external.to_owned())),
-            members: Some(members.into_iter().collect()),
-            ..GroupUpdate::default()
-        };
-        state.identity.update_group(client.tenant, group, &change, &creator).await?;
+        let members = members.into_iter().collect();
+        let external_id = value["externalId"].as_str();
+        let group = state.identity.add_group_with(client.tenant, name, external_id, &members, &creator).await?;
         state.identity.scim_group(client.tenant, group).await
     }
     .await;

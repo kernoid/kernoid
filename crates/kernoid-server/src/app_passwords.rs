@@ -59,10 +59,11 @@ pub(crate) async fn list(
     }
 }
 
-/// Makes an app password for one's own account (needs a recent login); the answer holds it, this once.
+/// Makes an app password for one's own account (needs a recent login, with a second factor if the account has
+/// one or its tenant requires one); the answer holds it, this once.
 #[utoipa::path(post, path = "/v1/account/app-passwords", tag = "account", request_body = AppPasswordName, responses(
     (status = 201, body = AppPasswordCreated),
-    (status = 401, description = "no recent login", body = Problem),
+    (status = 401, description = "no recent login, or one without a second factor", body = Problem),
 ))]
 pub(crate) async fn add(
     State(state): State<AppState>,

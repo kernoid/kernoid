@@ -10,7 +10,7 @@
 //! user code that is not theirs). Entering user codes needs a session and is throttled per account, so that they
 //! cannot be guessed (5.1); device codes are stored only as hashes.
 
-use kernoid_accounts::InstanceInfo;
+use kernoid_accounts::{InstanceInfo, throttle::Outcome};
 use serde::Serialize;
 
 use crate::{
@@ -123,8 +123,8 @@ impl Oidc {
     /// for a while.
     pub async fn device_request(&self, instance: &InstanceInfo, session_token: &str, entered: &str) -> Result<String> {
         let session = self.identity.session(instance.id, session_token).await?;
-        let key = format!("user-code:{}", session.account.id);
-        self.identity.refuse_if_throttled(instance.id, &key, USER_CODE_FAILURES).await?;
+        let keys = [(format!("user-code:{}", session.account.id), USER_CODE_FAILURES)];
+        let attempt = self.identity.begin_attempt(instance.id, &keys).await?;
         let found = match normal_user_code(entered) {
             None => None,
             Some(code) => sqlx::query_scalar!(
@@ -138,13 +138,10 @@ impl Oidc {
             .await
             .map_err(store)?,
         };
-        match found {
-            Some(id) => Ok(id),
-            None => {
-                self.identity.count_failure(instance.id, &key).await?;
-                Err(OidcError::AuthRequestNotFound)
-            }
-        }
+        // A right code does not start the count anew: it may be the person's own.
+        let outcome = if found.is_none() { Outcome::Failed } else { Outcome::Undecided };
+        self.identity.settle(attempt, outcome).await?;
+        found.ok_or(OidcError::AuthRequestNotFound)
     }
 
     /// The token request of a device (RFC 8628, 3.4 and 3.5): its tokens once the person finished the login,

@@ -1026,7 +1026,8 @@ pub(crate) async fn own_links(
     }))
 }
 
-/// Links the credential of a finished login presentation to the session's account (needs a recent login).
+/// Links the credential of a finished login presentation to the session's account (needs a recent login, with a second factor if
+/// the account has one).
 #[utoipa::path(post, path = "/v1/account/credential-links", tag = "account", request_body = LinkPresentation,
     responses((status = 201, body = CredentialLinkView), (status = 401, body = Problem)))]
 pub(crate) async fn link_own(
@@ -1035,7 +1036,7 @@ pub(crate) async fn link_own(
     SessionToken(token): SessionToken,
     Json(body): Json<LinkPresentation>,
 ) -> Answer<Response> {
-    let session = state.identity.recent_session(instance.id, &token).await?;
+    let session = state.identity.factor_session(instance.id, &token).await?;
     let id = uuid(&body.presentation, "the presentation")?;
     let account = session.account.id;
     let creator = account.to_string();
@@ -1053,7 +1054,8 @@ pub(crate) async fn link_own(
     }))
 }
 
-/// Removes a credential linked to the session's account (needs a recent login).
+/// Removes a credential linked to the session's account (needs a recent login, with a second factor if
+/// the account has one).
 #[utoipa::path(delete, path = "/v1/account/credential-links/{id}", tag = "account",
     responses((status = 204), (status = 401, body = Problem), (status = 404, body = Problem)))]
 pub(crate) async fn unlink_own(
@@ -1062,7 +1064,7 @@ pub(crate) async fn unlink_own(
     SessionToken(token): SessionToken,
     Path(id): Path<String>,
 ) -> Answer<Response> {
-    let session = state.identity.recent_session(instance.id, &token).await?;
+    let session = state.identity.factor_session(instance.id, &token).await?;
     let id = uuid(&id, "the link")?;
     let account = session.account.id;
     Ok(respond_oidc(state.oidc.unlink_credential(account, id, &account.to_string()).await, no_content))

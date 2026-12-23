@@ -87,7 +87,7 @@ async fn owned(groupware: &Groupware, account: Uuid, owner_name: &str) -> Result
     Ok(list)
 }
 
-// Administration (needs `accounts.manage`)
+// Administration (needs `accounts.manage`, and for the contents every permission the account holds)
 
 pub(crate) async fn collections(state: &AppState, admin: &Admin, account: Uuid) -> Result<Vec<CollectionSummary>> {
     let info = state.identity.managed_account(admin, account).await?;
@@ -127,13 +127,13 @@ pub(crate) async fn export(
     collection: Uuid,
     attachments: bool,
 ) -> Result<(&'static str, String)> {
-    state.identity.managed_account(admin, owner).await?;
+    state.identity.contents_of(admin, owner).await?;
     export_collection(groupware(state)?, owner, collection, attachments).await
 }
 
 /// Whether the caller may import into the collection – asked before the file is read.
 pub(crate) async fn may_import(state: &AppState, admin: &Admin, owner: Uuid, collection: Uuid) -> Result<()> {
-    state.identity.managed_account(admin, owner).await?;
+    state.identity.contents_of(admin, owner).await?;
     let groupware = groupware(state)?;
     if groupware.calendar(owner, collection).await.is_err() {
         groupware.addressbook(owner, collection).await?;
@@ -148,11 +148,11 @@ pub(crate) async fn import(
     collection: Uuid,
     text: String,
 ) -> Result<Imported> {
-    state.identity.managed_account(admin, owner).await?;
+    state.identity.contents_of(admin, owner).await?;
     import_collection(groupware(state)?, owner, collection, text).await
 }
 
-/// Everything as its owner sees it: this needs `accounts.manage`.
+/// Everything as its owner sees it.
 async fn export_collection(
     groupware: &Groupware,
     owner: Uuid,

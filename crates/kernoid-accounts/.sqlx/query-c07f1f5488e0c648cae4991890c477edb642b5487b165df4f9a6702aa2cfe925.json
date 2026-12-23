@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM accounts a\n               WHERE a.tenant_id = $1 AND a.kind = 'person' AND a.removed_at IS NULL\n                 AND ($2::text IS NULL OR a.username = $2\n                      OR EXISTS (SELECT 1 FROM addresses ad WHERE ad.account_id = a.id AND ad.address = $2))\n                 AND ($3::text IS NULL OR a.external_id = $3)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c07f1f5488e0c648cae4991890c477edb642b5487b165df4f9a6702aa2cfe925"
+}

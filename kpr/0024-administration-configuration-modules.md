@@ -221,7 +221,8 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   answer names the secret's `id`, by which the caller removes it and asks for another. The request itself is recognised
   by a hash under the main key (KPR 0001), since it may hold a secret or a password. Who asks is checked anew at every
   repetition. A request whose process died blocks its key for a minute; it may have taken effect, so a client that
-  repeats it afterwards looks first whether the object is there.
+  repeats it afterwards looks first whether the object is there. Whoever takes over a key that way is the only one who
+  answers for it: what the first request still says, late, is not kept.
 - **GraphQL** queries are limited in depth (16) and complexity (1000).
 
 ## 5. Permissions
@@ -235,7 +236,7 @@ it needs in the API description.
 | `tenant.manage` | name and modules |
 | `domains.manage` | claim, prove and remove domains |
 | `policies.manage` | rules for logins, second factors, services, encryption and retention |
-| `accounts.manage` | accounts, their services, mailboxes, collections, drives, and service accounts |
+| `accounts.manage` | accounts, their services, mailboxes, collections, drives, and service accounts; how an account logs in and what it keeps only where it holds no permission the administrator lacks (KPR 0001, 7.4) |
 | `groups.manage` | groups and their members |
 | `roles.manage` | define roles, give and take them |
 | `projects.manage` | projects, their roles and grants to other tenants |

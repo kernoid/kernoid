@@ -36,14 +36,23 @@ impl Session {
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// The store of the sessions failed. What happened is for the program's log, not for whoever asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the store of the sessions failed")]
+pub struct Unavailable;
+
 /// Where a program keeps its sessions. Ids are random and secret; implementations should keep only their hash.
 pub trait Sessions: Send + Sync + std::fmt::Debug + 'static {
-    fn put<'a>(&'a self, id: &'a str, session: Session) -> BoxFuture<'a, ()>;
-    /// The session, unless it has expired.
+    fn put<'a>(&'a self, id: &'a str, session: Session) -> BoxFuture<'a, Result<(), Unavailable>>;
+    /// The session, unless it has expired – or cannot be read.
     fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Option<Session>>;
-    fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()>;
+    fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), Unavailable>>;
     /// Ends the sessions a back-channel logout names: those of the provider's login `session`, or all of `subject`.
-    fn remove_logins<'a>(&'a self, subject: Option<&'a str>, session: Option<&'a str>) -> BoxFuture<'a, usize>;
+    fn remove_logins<'a>(
+        &'a self,
+        subject: Option<&'a str>,
+        session: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<usize, Unavailable>>;
 }
 
 /// Sessions in the process: lost on restart, not shared between processes – for one process, and for tests.
@@ -59,11 +68,12 @@ impl MemorySessions {
 }
 
 impl Sessions for MemorySessions {
-    fn put<'a>(&'a self, id: &'a str, session: Session) -> BoxFuture<'a, ()> {
+    fn put<'a>(&'a self, id: &'a str, session: Session) -> BoxFuture<'a, Result<(), Unavailable>> {
         Box::pin(async move {
             let mut sessions = self.sessions.lock().await;
             sessions.retain(|_, session| !session.expired());
             sessions.insert(id.to_owned(), session);
+            Ok(())
         })
     }
 
@@ -71,13 +81,18 @@ impl Sessions for MemorySessions {
         Box::pin(async move { self.sessions.lock().await.get(id).filter(|session| !session.expired()).cloned() })
     }
 
-    fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()> {
+    fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), Unavailable>> {
         Box::pin(async move {
             self.sessions.lock().await.remove(id);
+            Ok(())
         })
     }
 
-    fn remove_logins<'a>(&'a self, subject: Option<&'a str>, session: Option<&'a str>) -> BoxFuture<'a, usize> {
+    fn remove_logins<'a>(
+        &'a self,
+        subject: Option<&'a str>,
+        session: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<usize, Unavailable>> {
         Box::pin(async move {
             let mut sessions = self.sessions.lock().await;
             let before = sessions.len();
@@ -90,7 +105,7 @@ impl Sessions for MemorySessions {
                 };
                 !named
             });
-            before - sessions.len()
+            Ok(before - sessions.len())
         })
     }
 }
@@ -112,7 +127,7 @@ mod kept {
     use kernoid_db::op::{above, at_most, is, now};
     use kernoid_db::{Collection, Db, Error, Field, Index, Migrated, Object, One, Part, Row, Step};
 
-    use super::{BoxFuture, Session, Sessions};
+    use super::{BoxFuture, Session, Sessions, Unavailable};
 
     /// Sessions in the program's database, PostgreSQL or SQLite, in a table of their own (`kernoid_auth_sessions`): shared
     /// between processes and kept over a restart. Only the hash of a session's id is stored; the tokens beside it are for
@@ -168,9 +183,9 @@ mod kept {
         Ok(Session { principal, id_token: row.get("id_token")?, expires_at: row.get("expires_at")? })
     }
 
-    /// The trait has no way to say that the database failed: it is logged, and there is no session.
-    fn logged<T>(result: Result<T, Error>, what: &str) -> Option<T> {
-        result.inspect_err(|error| tracing::error!(%error, "kernoid-auth sessions: {what}")).ok()
+    /// What failed is logged; the caller only learns that it did.
+    fn logged<T>(result: Result<T, Error>, what: &str) -> Result<T, Unavailable> {
+        result.inspect_err(|error| tracing::error!(%error, "kernoid-auth sessions: {what}")).map_err(|_| Unavailable)
     }
 
     impl DbSessions {
@@ -186,7 +201,7 @@ mod kept {
     }
 
     impl Sessions for DbSessions {
-        fn put<'a>(&'a self, id: &'a str, session: Session) -> BoxFuture<'a, ()> {
+        fn put<'a>(&'a self, id: &'a str, session: Session) -> BoxFuture<'a, Result<(), Unavailable>> {
             Box::pin(async move {
                 let object = Object::new()
                     .set("id_hash", id_hash(id))
@@ -195,32 +210,34 @@ mod kept {
                     .set("subject", session.principal.subject)
                     .set("provider_session", session.principal.session)
                     .set("expires_at", session.expires_at);
-                logged(self.db.put(sessions(), object).await, "storing a session");
+                logged(self.db.put(sessions(), object).await, "storing a session").map(drop)
             })
         }
 
         fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Option<Session>> {
             Box::pin(async move {
                 let row = self.db.get(kept(id).when(above("expires_at", now()))).await;
-                let row = logged(row, "reading a session")??;
-                logged(read(&row), "reading a session")
+                let row = logged(row, "reading a session").ok()??;
+                logged(read(&row), "reading a session").ok()
             })
         }
 
-        fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()> {
-            Box::pin(async move {
-                logged(self.db.remove(kept(id)).await, "removing a session");
-            })
+        fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), Unavailable>> {
+            Box::pin(async move { logged(self.db.remove(kept(id)).await, "removing a session").map(drop) })
         }
 
-        fn remove_logins<'a>(&'a self, subject: Option<&'a str>, session: Option<&'a str>) -> BoxFuture<'a, usize> {
+        fn remove_logins<'a>(
+            &'a self,
+            subject: Option<&'a str>,
+            session: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<usize, Unavailable>> {
             Box::pin(async move {
                 let named = match (subject, session) {
                     (_, Some(sid)) => sessions().by("by_provider_session").when(is("provider_session", sid)),
                     (Some(sub), None) => sessions().by("by_subject").when(is("subject", sub)),
-                    (None, None) => return 0,
+                    (None, None) => return Ok(0),
                 };
-                logged(self.db.remove_all(named).await, "back-channel logout").unwrap_or(0) as usize
+                logged(self.db.remove_all(named).await, "back-channel logout").map(|ended| ended as usize)
             })
         }
     }

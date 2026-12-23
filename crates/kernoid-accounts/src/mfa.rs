@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TOTP (RFC 6238): a further check of a session with a six-digit code from an app.
 //!
-//! - **Setting up** needs a recent session (see [`crate::session::RECENT`]): kernoid proposes a secret (160 bits,
+//! - **Setting up** needs a recent session – with a second factor, if the account has one already (see
+//!   [`Identity::factor_session`]): kernoid proposes a secret (160 bits,
 //!   sealed with the main key, never in an event), the app shows it as a QR code from the `otpauth://` URI, and the
 //!   first correct code confirms it (`account.totp_enabled`).
 //! - **Checking:** HMAC-SHA1, six digits, 30-second steps (`kernoid_crypt::otp::Totp::DEFAULT`), one step of
@@ -70,7 +71,7 @@ impl Identity {
 
     /// Proposes a TOTP secret for the session's account; `issuer` names kernoid in the app.
     pub async fn start_totp(&self, instance: Uuid, token: &str, issuer: &str) -> Result<TotpSetup> {
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         let account = session.account.id;
         let mut secret = zeroize::Zeroizing::new([0u8; SECRET_BYTES]);
         kernoid_crypt::secret::fill(secret.as_mut())?;
@@ -110,7 +111,7 @@ impl Identity {
 
     /// Confirms the proposed secret with a first code; TOTP is then on, and the session has passed it.
     pub async fn confirm_totp(&self, instance: Uuid, token: &str, code: &str) -> Result<()> {
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         self.consume_code(instance, &session, code, false).await?;
         let account = session.account.id;
         let confirm = inline(move |connection, events| {
@@ -137,7 +138,7 @@ impl Identity {
 
     /// Removes TOTP from the session's account.
     pub async fn remove_totp(&self, instance: Uuid, token: &str) -> Result<()> {
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         self.remove_totp_of(
             instance,
             session.account.tenant,
@@ -183,8 +184,12 @@ impl Identity {
     /// Accepts `code` once, for a confirmed secret (`confirmed`) or the proposed one; counts failures.
     async fn consume_code(&self, instance: Uuid, session: &SessionInfo, code: &str, confirmed: bool) -> Result<()> {
         let account = session.account.id;
-        let key = format!("totp:{account}");
-        self.refuse_if_throttled(instance, &key, FAILURES_PER_NAME).await?;
+        let keys = [(format!("totp:{account}"), FAILURES_PER_NAME)];
+        let wrong = |error: &IdentityError| matches!(error, IdentityError::InvalidCode);
+        self.attempt(instance, &keys, wrong, self.accept_code(account, code, confirmed)).await
+    }
+
+    async fn accept_code(&self, account: Uuid, code: &str, confirmed: bool) -> Result<()> {
         let sealed = sqlx::query_scalar!(
             "SELECT secret_sealed FROM account_totp WHERE account_id = $1 AND (confirmed_at IS NOT NULL) = $2",
             account,
@@ -213,14 +218,7 @@ impl Identity {
             }
             None => false,
         };
-        if !accepted {
-            self.count_failure(instance, &key).await?;
-            return Err(IdentityError::InvalidCode);
-        }
-        sqlx::query!("DELETE FROM login_failures WHERE instance_id = $1 AND key = $2", instance, key)
-            .execute(self.pool())
-            .await?;
-        Ok(())
+        if accepted { Ok(()) } else { Err(IdentityError::InvalidCode) }
     }
 }
 
@@ -261,10 +259,10 @@ fn new_recovery_code() -> Result<String> {
 }
 
 impl Identity {
-    /// Generates new recovery codes for the session's account (needs a recent session); all earlier ones stop
+    /// Generates new recovery codes for the session's account (needs a [`factor_session`](Self::factor_session)); all earlier ones stop
     /// working. The codes are shown this once.
     pub async fn generate_recovery_codes(&self, instance: Uuid, token: &str) -> Result<Vec<String>> {
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         let account = session.account.id;
         let codes = (0..RECOVERY_CODES).map(|_| new_recovery_code()).collect::<Result<Vec<_>>>()?;
         let hashes: Vec<Vec<u8>> = codes.iter().map(|code| recovery_hash(account, code).to_vec()).collect();
@@ -302,21 +300,21 @@ impl Identity {
     pub async fn check_recovery_code(&self, instance: Uuid, token: &str, code: &str) -> Result<SessionInfo> {
         let session = self.session(instance, token).await?;
         let account = session.account.id;
-        let key = format!("recovery:{account}");
-        self.refuse_if_throttled(instance, &key, FAILURES_PER_NAME).await?;
-        let used = sqlx::query!(
-            "UPDATE account_recovery_codes SET used_at = now()
-             WHERE code_hash = $1 AND account_id = $2 AND used_at IS NULL",
-            &recovery_hash(account, code)[..],
-            account,
-        )
-        .execute(self.pool())
-        .await?
-        .rows_affected();
-        if used != 1 {
-            self.count_failure(instance, &key).await?;
-            return Err(IdentityError::InvalidCode);
-        }
+        let keys = [(format!("recovery:{account}"), FAILURES_PER_NAME)];
+        let wrong = |error: &IdentityError| matches!(error, IdentityError::InvalidCode);
+        self.attempt(instance, &keys, wrong, async {
+            let used = sqlx::query!(
+                "UPDATE account_recovery_codes SET used_at = now()
+                 WHERE code_hash = $1 AND account_id = $2 AND used_at IS NULL",
+                &recovery_hash(account, code)[..],
+                account,
+            )
+            .execute(self.pool())
+            .await?
+            .rows_affected();
+            if used == 1 { Ok(()) } else { Err(IdentityError::InvalidCode) }
+        })
+        .await?;
         self.add_session_check(instance, &session, crate::session::CHECK_RECOVERY).await?;
         self.session(instance, token).await
     }
@@ -341,30 +339,6 @@ impl Identity {
             required: status.required,
             setup_due: status.grace_until,
         })
-    }
-
-    /// Removes the recovery codes of an account (with the other second factors, by an operator).
-    pub(crate) async fn remove_recovery_codes_of(
-        &self,
-        instance: Uuid,
-        tenant: Uuid,
-        account: Uuid,
-        creator: &str,
-    ) -> Result<()> {
-        self.events
-            .execute_with(
-                instance,
-                tenant,
-                &account.to_string(),
-                creator,
-                |state: &Account| {
-                    Ok(if state.recovery_codes { vec![AccountEvent::RecoveryCodesRemoved] } else { Vec::new() })
-                },
-                |c, e| Box::pin(project(c, e)),
-            )
-            .await
-            .map(drop)
-            .map_err(IdentityError::from)
     }
 }
 

@@ -218,8 +218,8 @@ impl FilesMutation {
         Ok(made.map_err(files_error)?.into())
     }
 
-    /// Grants rights on an account's files or a drive – a directory, or the whole store when `node` is null –
-    /// replacing an earlier grant there (needs `accounts.manage`).
+    /// Grants rights on an account's files or a drive – a directory, or the whole store when `node` is null – replacing
+    /// an earlier grant there (needs `accounts.manage` and every permission the account holds).
     async fn set_file_access(
         &self,
         context: &Context<'_>,

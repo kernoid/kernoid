@@ -28,7 +28,7 @@ use crate::{
     account::{Account, AccountEvent, AccountInfo, address_error, existing, project, with_login},
     password,
     role::Admin,
-    session::{address_key, name_key},
+    throttle::{Outcome, address_key, name_key},
     token::{self, Token},
 };
 
@@ -179,8 +179,7 @@ impl Identity {
     pub async fn count_password_link_request(&self, instance: Uuid, client: Option<IpAddr>) -> Result<()> {
         let Some(address) = client else { return Ok(()) };
         let key = format!("password-link-request:{}", address_key(address));
-        self.refuse_if_throttled(instance, &key, PER_ADDRESS).await?;
-        self.count_failure(instance, &key).await
+        self.count_request(instance, &key, PER_ADDRESS).await
     }
 
     /// The link for the account `login` names, if it may have one. The caller has answered the request already and
@@ -200,11 +199,10 @@ impl Identity {
         let Some(row) = row else { return Ok(None) };
         // For the account, whichever of its names was used.
         let key = format!("password-link-request:{}", name_key(&account.to_string()));
-        match self.refuse_if_throttled(instance, &key, PER_ACCOUNT).await {
+        match self.count_request(instance, &key, PER_ACCOUNT).await {
             Err(IdentityError::TooManyAttempts { .. }) => return Ok(None),
             other => other?,
         }
-        self.count_failure(instance, &key).await?;
         let link =
             PasswordLink { token: Token::generate(LINK_PREFIX)?, expires_at: Timestamp::now() + REQUESTED_LIFETIME };
         let mut tx = self.pool().begin().await?;
@@ -235,13 +233,14 @@ impl Identity {
         new: &str,
         client: Option<IpAddr>,
     ) -> Result<AccountInfo> {
-        let key = client.map(|address| format!("password-link:{}", address_key(address)));
-        if let Some(key) = &key {
-            self.refuse_if_throttled(instance, key, PER_ADDRESS).await?;
-        }
+        let keys: Vec<_> = client
+            .map(|address| (format!("password-link:{}", address_key(address)), PER_ADDRESS))
+            .into_iter()
+            .collect();
+        let attempt = self.begin_attempt(instance, &keys).await?;
         // The hash of 256 random bits: looking it up tells nothing by timing. Before the costly password hash.
         let hash = token::hash(token.trim());
-        let account = sqlx::query_scalar!(
+        let found = sqlx::query_scalar!(
             "SELECT l.account_id FROM password_links l
              JOIN accounts a ON a.id = l.account_id JOIN tenants t ON t.id = a.tenant_id
              WHERE l.token_hash = $1 AND l.expires_at > now() AND a.active AND t.active AND t.instance_id = $2
@@ -250,17 +249,13 @@ impl Identity {
             instance,
         )
         .fetch_optional(self.pool())
-        .await?;
-        let Some(account) = account else {
-            if let Some(key) = &key {
-                self.count_failure(instance, key).await?;
-            }
-            return Err(IdentityError::InvalidCode);
-        };
+        .await;
+        // One right link does not make up for the wrong ones of the same address.
+        self.settle(attempt, if matches!(found, Ok(None)) { Outcome::Failed } else { Outcome::Undecided }).await?;
+        let account = found?.ok_or(IdentityError::InvalidCode)?;
         let new = zeroize::Zeroizing::new(new.to_owned());
         let password = crate::account::blocking(move || password::hash(&new)).await?;
-        self.store_password(account, password, Some(hash), CREATOR).await?;
-        self.terminate_account_sessions(account, CREATOR).await?;
+        self.store_password(account, password, Some(hash), None, CREATOR).await?;
         self.account(account).await
     }
 

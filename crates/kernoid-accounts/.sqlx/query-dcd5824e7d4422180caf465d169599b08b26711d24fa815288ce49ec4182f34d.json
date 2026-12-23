@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM projects p\n                                  JOIN project_roles r ON r.project_id = p.id AND r.key = $3\n                                  WHERE p.id = $1\n                                    AND (p.tenant_id = $2\n                                      OR EXISTS (SELECT 1 FROM project_grants g WHERE g.project_id = p.id\n                                                   AND g.tenant_id = $2 AND $3 = ANY(g.roles)))) AS \"offered!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "offered!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "dcd5824e7d4422180caf465d169599b08b26711d24fa815288ce49ec4182f34d"
+}

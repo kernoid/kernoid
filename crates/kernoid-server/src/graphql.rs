@@ -552,7 +552,8 @@ impl Mutation {
         Ok(session.into())
     }
 
-    /// Proposes a TOTP secret for the session's account (needs a recent session).
+    /// Proposes a TOTP secret for the session's account (needs a recent session, with a second factor
+    /// if the account has one).
     async fn start_totp(&self, context: &Context<'_>) -> async_graphql::Result<TotpSetup> {
         let identity = context.data::<Identity>()?;
         let instance = instance(context)?;
@@ -568,7 +569,8 @@ impl Mutation {
         Ok(true)
     }
 
-    /// Generates new recovery codes (needs a recent session); earlier ones stop working. Shown this once.
+    /// Generates new recovery codes (needs a recent session, with a second factor
+    /// if the account has one); earlier ones stop working. Shown this once.
     async fn generate_recovery_codes(&self, context: &Context<'_>) -> async_graphql::Result<Vec<String>> {
         let identity = context.data::<Identity>()?;
         crate::idempotency::personal();
@@ -588,7 +590,8 @@ impl Mutation {
         Ok(true)
     }
 
-    /// Starts registering a passkey for the session's account (needs a recent session).
+    /// Starts registering a passkey for the session's account (needs a recent session, with a second factor
+    /// if the account has one).
     async fn start_passkey_registration(&self, context: &Context<'_>) -> async_graphql::Result<PasskeyChallenge> {
         let identity = context.data::<Identity>()?;
         let challenge = identity
@@ -684,7 +687,8 @@ impl Mutation {
         Ok(true)
     }
 
-    /// Changes the own password: needs a recent session and the current password; other sessions end.
+    /// Changes the own password: needs a recent session – with a second factor, if the account has one –
+    /// and the current password; other sessions end.
     async fn change_password(
         &self,
         context: &Context<'_>,
@@ -729,7 +733,9 @@ pub async fn handler(
     // A GraphQL request is a POST: with the session cookie, the CSRF check applies.
     match crate::cookie::session_token(&state, &axum::http::Method::POST, &headers, instance.as_ref()) {
         Ok(token) => request = request.data(BearerToken(token)),
-        Err(refused) if crate::cookie::present(&headers) && sessions::bearer(&headers).is_none() => return refused,
+        Err(refused) if crate::cookie::present(&state, &headers) && sessions::bearer(&headers).is_none() => {
+            return refused;
+        }
         Err(_) => {}
     }
     if let Some(instance) = instance {

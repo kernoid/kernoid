@@ -141,8 +141,9 @@ impl Oidc {
 
     /// Starts a login at a provider that links it to the account of `token` (from the account page, KPR 0003, 3).
     pub async fn start_idp_link(&self, instance: &InstanceInfo, token: &str, idp: Uuid) -> Result<String> {
-        // A link is another way into the account, as a passkey is: only after a recent login.
-        let session = self.identity.recent_session(instance.id, token).await?;
+        // A link is another way into the account, as a passkey is: only after a recent login, with the
+        // second factor if the account has one.
+        let session = self.identity.factor_session(instance.id, token).await?;
         let info = self.identity_provider(idp).await?;
         if info.tenant.is_some_and(|tenant| tenant != session.account.tenant) {
             return Err(IdentityError::NotFound("the identity provider").into());

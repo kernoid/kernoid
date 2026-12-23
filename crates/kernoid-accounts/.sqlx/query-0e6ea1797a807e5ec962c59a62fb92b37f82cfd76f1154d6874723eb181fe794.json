@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM idempotent_requests\n             WHERE instance_id = $1 AND scope = $2 AND key = $3 AND turn = $4 AND status IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0e6ea1797a807e5ec962c59a62fb92b37f82cfd76f1154d6874723eb181fe794"
+}

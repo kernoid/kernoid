@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use kernoid_store::events::{
-    Error, Event, InlineFuture,
+    Error, Event, EventStore, InlineFuture,
     aggregate::{Aggregate, DomainEvent},
     inline,
 };
@@ -1248,24 +1248,60 @@ pub struct AccountUpdate {
     pub active: Option<bool>,
     pub password: Option<String>,
     pub files_quota: Option<Option<u64>>,
+    /// Further addresses, on verified domains of the tenant; those the account has already stay as they are.
+    pub add_aliases: Vec<Address>,
+    /// A new username, for an account without an address of its own – where it is the login name.
+    pub username: Option<String>,
 }
 
 impl AccountUpdate {
     /// Whether it changes how someone gets into the account, or keeps them out.
     pub fn touches_access(&self) -> bool {
-        self.primary_address.is_some() || self.active.is_some() || self.password.is_some()
+        self.primary_address.is_some()
+            || self.active.is_some()
+            || self.password.is_some()
+            || !self.add_aliases.is_empty()
+            || self.username.is_some()
     }
 }
 
+/// An account to create in one command ([`Identity::create_account`]): with everything, or not at all.
+#[derive(Debug, Clone, Default)]
+pub struct NewAccount<'a> {
+    pub display_name: &'a str,
+    /// The primary address; without one, the account is external (KPR 0003, 1).
+    pub address: Option<&'a Address>,
+    pub aliases: Vec<Address>,
+    /// The contact address, and whether it is confirmed.
+    pub email: Option<(&'a Address, bool)>,
+    pub username: Option<&'a str>,
+    pub password: Option<&'a str>,
+    pub external_id: Option<&'a str>,
+    /// Created, but not to be used until someone activates it.
+    pub inactive: bool,
+}
+
+/// The sessions a change of an account ends, in its transaction.
+struct Ends {
+    store: EventStore,
+    instance: Uuid,
+    tenant: Uuid,
+    except: Option<Uuid>,
+    creator: String,
+}
+
 /// The projection, and the hash of a new password beside it. `link` is the hash of the one-time link used for it, which
-/// must still be there: a link works once, however many use it at the same moment.
+/// must still be there: a link works once, however many use it at the same moment. `ends` are the sessions that end with
+/// the change – after the password's row is written, which a login under way holds until its session is there.
 fn storing_password(
     account: Uuid,
     hash: Option<String>,
     link: Option<Vec<u8>>,
+    ends: Option<Ends>,
 ) -> impl for<'c> Fn(&'c mut PgConnection, &'c [Event]) -> InlineFuture<'c> + Send + Sync {
     inline(move |connection, events| {
         let (hash, link) = (hash.clone(), link.clone());
+        let ends = ends.as_ref().map(|ends| Ends { store: ends.store.clone(), creator: ends.creator.clone(), ..*ends });
         Box::pin(async move {
             // Before the projection, which ends every link of the account.
             if let Some(link) = link {
@@ -1282,14 +1318,30 @@ fn storing_password(
                 .execute(&mut *connection)
                 .await?;
             }
+            if let Some(Ends { store, instance, tenant, except, creator }) = ends {
+                crate::session::end_sessions(&store, connection, (instance, tenant), account, except, &creator).await?;
+            }
             Ok(())
         }) as InlineFuture<'_>
     })
 }
 
 impl Identity {
-    /// Changes several things of an account in one command: they take effect together or not at all.
+    /// Changes several things of an account in one command: they take effect together or not at all. A new password and
+    /// deactivating the account end its sessions with it.
     pub async fn update_account(&self, account: Uuid, change: &AccountUpdate, creator: &str) -> Result<()> {
+        self.change_account(account, change, false, creator).await
+    }
+
+    /// The same; `administered`: reactivating a restricted account is refused, for no administrator lifts a restriction
+    /// here.
+    pub(crate) async fn change_account(
+        &self,
+        account: Uuid,
+        change: &AccountUpdate,
+        administered: bool,
+        creator: &str,
+    ) -> Result<()> {
         let display_name = change.display_name.as_deref().map(valid_name).transpose().at("display_name")?;
         let external_id = match &change.external_id {
             Some(external_id) => Some(crate::provisioning::valid_external_id(external_id.as_deref())?),
@@ -1300,8 +1352,19 @@ impl Identity {
             Some(password) => Some(blocking(move || password::hash(&password)).await.at("password")?),
             None => None,
         };
+        let username = change.username.as_deref().map(crate::login::valid_username).transpose().at("username")?;
+        if username.is_some() || !change.add_aliases.is_empty() {
+            let state = self.tenant(instance, tenant).await?.state;
+            if username.is_some() && !state.login_policy.usernames {
+                return Err(IdentityError::Refused("the tenant does not use usernames".into()).at("username"));
+            }
+            for address in &change.add_aliases {
+                on_verified_domain(&state, address).at("aliases")?;
+            }
+        }
         let sets_password = hash.is_some();
-        let store = storing_password(account, hash, None);
+        let ends = (sets_password || change.active == Some(false)).then(|| self.ends(instance, tenant, None, creator));
+        let store = storing_password(account, hash, None, ends);
         let identity = self.under(|c| {
             c.instance = Some(instance);
             if change.active == Some(false) {
@@ -1310,6 +1373,10 @@ impl Identity {
         });
         let decide = |state: &Account| {
             existing(state)?;
+            if administered && change.active == Some(true) && state.restricted {
+                let refused = "the account is restricted; it is active again once that ends";
+                return Err(IdentityError::Refused(refused.into()).at("active"));
+            }
             let mut events = Vec::new();
             if let Some(name) = display_name.as_ref().filter(|name| **name != state.display_name) {
                 events.push(AccountEvent::Renamed { display_name: name.clone() });
@@ -1322,6 +1389,21 @@ impl Identity {
                     events.push(AccountEvent::AliasAdded { address: address.clone() });
                 }
                 events.push(AccountEvent::PrimaryAddressChanged { address: address.clone() });
+            }
+            let known =
+                |address: &Address| state.has_address(address) || change.primary_address.as_ref() == Some(address);
+            let added = change.add_aliases.iter().filter(|address| !known(address)).collect::<BTreeSet<_>>();
+            if !added.is_empty() && state.primary.is_none() && change.primary_address.is_none() {
+                return Err(IdentityError::Refused("the account has no address of its own".into()).at("aliases"));
+            }
+            events.extend(added.into_iter().map(|address| AccountEvent::AliasAdded { address: address.clone() }));
+            if let Some(username) = username.as_ref().filter(|new| state.username.as_ref() != Some(*new)) {
+                with_login(state).at("username")?;
+                if state.primary.is_some() {
+                    let refused = "the account logs in with its address";
+                    return Err(IdentityError::Refused(refused.into()).at("username"));
+                }
+                events.push(AccountEvent::UsernameSet { username: Some(username.clone()) });
             }
             if let Some(external_id) = external_id.as_ref().filter(|new| **new != state.external_id) {
                 events.push(AccountEvent::ExternalIdSet { external_id: external_id.clone() });
@@ -1342,6 +1424,10 @@ impl Identity {
             .await
             .map(drop)
             .map_err(|error| address_error(error, change.primary_address.as_ref(), "primary_address"))
+    }
+
+    fn ends(&self, instance: Uuid, tenant: Uuid, except: Option<Uuid>, creator: &str) -> Ends {
+        Ends { store: self.events.clone(), instance, tenant, except, creator: creator.to_owned() }
     }
 
     pub(crate) async fn account_command(
@@ -1392,41 +1478,95 @@ impl Identity {
         password: Option<&str>,
         creator: &str,
     ) -> Result<Uuid> {
-        let display_name = valid_name(display_name).at("display_name")?;
+        let new = NewAccount { display_name, address: Some(address), password, ..NewAccount::default() };
+        self.create_account(tenant, &new, creator).await
+    }
+
+    /// Creates an account with everything about it in one command: a value that is refused leaves no account behind.
+    pub async fn create_account(&self, tenant: Uuid, new: &NewAccount<'_>, creator: &str) -> Result<Uuid> {
+        let hash = match new.password.map(str::to_owned) {
+            Some(password) => Some(blocking(move || password::hash(&password)).await.at("password")?),
+            None => None,
+        };
+        self.create_account_hashed(tenant, new, hash, creator).await
+    }
+
+    /// The same with the hash of a password made by [`password::hash`] – for a registration, which hashed it when it
+    /// began – in place of the password.
+    pub(crate) async fn create_account_hashed(
+        &self,
+        tenant: Uuid,
+        new: &NewAccount<'_>,
+        hash: Option<String>,
+        creator: &str,
+    ) -> Result<Uuid> {
+        let display_name = valid_name(new.display_name).at("display_name")?;
+        let external_id = crate::provisioning::valid_external_id(new.external_id)?;
+        let username = new.username.map(crate::login::valid_username).transpose().at("username")?;
         let instance = self.tenant_instance(tenant).await?;
         let tenant_state = self.tenant(instance, tenant).await?.state;
         if !tenant_state.active {
             return Err(IdentityError::Refused("the tenant is deactivated".into()));
         }
-        on_verified_domain(&tenant_state, address).at("address")?;
-        // The services the tenant's rules give a native account (KPR 0003, 4).
-        let start = crate::services::initial(&tenant_state.service_policies, true);
-        let hash = match password.map(str::to_owned) {
-            Some(password) => Some(blocking(move || password::hash(&password)).await.at("password")?),
-            None => None,
-        };
+        match new.address {
+            Some(address) => on_verified_domain(&tenant_state, address).at("address")?,
+            None if !new.aliases.is_empty() => {
+                return Err(IdentityError::Refused("the account has no address of its own".into()).at("aliases"));
+            }
+            None => {}
+        }
+        for alias in &new.aliases {
+            on_verified_domain(&tenant_state, alias).at("aliases")?;
+        }
+        if username.is_some() && !tenant_state.login_policy.usernames {
+            return Err(IdentityError::Refused("the tenant does not use usernames".into()).at("username"));
+        }
+        if let Some((email, true)) = new.email
+            && self.contact_holder(instance, email.as_str()).await?.is_some()
+        {
+            return Err(IdentityError::Exists("an account with this address").at("email"));
+        }
+        // The services the tenant's rules give such an account (KPR 0003, 4).
+        let start = crate::services::initial(&tenant_state.service_policies, new.address.is_some());
         let sets_password = hash.is_some();
         let id = Uuid::now_v7();
         let decide = |account: &Account| {
             if account.exists {
                 return Err(IdentityError::Exists("the account"));
             }
-            let mut events = vec![AccountEvent::Added {
-                address: address.clone(),
-                display_name: display_name.clone(),
-                services: start.on.clone(),
-                alone: start.alone,
+            let mut events = vec![match new.address {
+                Some(address) => AccountEvent::Added {
+                    address: address.clone(),
+                    display_name: display_name.clone(),
+                    services: start.on.clone(),
+                    alone: start.alone,
+                },
+                None => AccountEvent::ExternalAdded { display_name: display_name.clone(), services: start.on.clone() },
             }];
             events.extend(start.requests());
+            let aliases: BTreeSet<_> = new.aliases.iter().filter(|alias| Some(*alias) != new.address).collect();
+            events.extend(aliases.into_iter().map(|address| AccountEvent::AliasAdded { address: address.clone() }));
+            if let Some((email, verified)) = new.email {
+                events.push(AccountEvent::EmailSet { email: Some(email.as_str().to_owned()), verified });
+            }
+            if username.is_some() {
+                events.push(AccountEvent::UsernameSet { username: username.clone() });
+            }
+            if external_id.is_some() {
+                events.push(AccountEvent::ExternalIdSet { external_id: external_id.clone() });
+            }
             if sets_password {
                 events.push(AccountEvent::PasswordChanged);
+            }
+            if new.inactive {
+                events.push(AccountEvent::Deactivated);
             }
             Ok(events)
         };
         self.events
-            .execute_with(instance, tenant, &id.to_string(), creator, decide, storing_password(id, hash, None))
+            .execute_with(instance, tenant, &id.to_string(), creator, decide, storing_password(id, hash, None, None))
             .await
-            .map_err(|error| address_error(error, Some(address), "address"))?;
+            .map_err(|error| address_error(error, new.address, "address"))?;
         Ok(id)
     }
 
@@ -1514,7 +1654,7 @@ impl Identity {
     }
 
     /// Deactivates or reactivates an account; nothing happens if it is already in that state. A restricted account
-    /// ([`Self::set_account_restricted`]) stays inactive until the restriction ends.
+    /// ([`Self::set_account_restricted`]) stays inactive until the restriction ends. Deactivating it ends its sessions.
     pub async fn set_account_active(&self, account: Uuid, active: bool, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
         let identity = self.under(|c| {
@@ -1523,12 +1663,23 @@ impl Identity {
                 c.keep_admin.get_or_insert_default().insert(tenant);
             }
         });
+        let ends = (!active).then(|| self.ends(instance, tenant, None, creator));
         identity
-            .account_command(instance, tenant, account, creator, None, |state| {
-                existing(state)?;
-                Ok(state.activation(active))
-            })
+            .events
+            .execute_with(
+                instance,
+                tenant,
+                &account.to_string(),
+                creator,
+                |state: &Account| {
+                    existing(state)?;
+                    Ok(state.activation(active))
+                },
+                storing_password(account, None, None, ends),
+            )
             .await
+            .map(drop)
+            .map_err(|error| address_error(error, None, "address"))
     }
 
     /// Restricts an account while a request on its data is open (KPR 0020), or lifts that. Lifting it leaves an
@@ -1560,29 +1711,38 @@ impl Identity {
         Ok(loaded.state.deactivated)
     }
 
-    /// Sets the account's password. The event records that it changed; the hash goes to `account_passwords` in the
-    /// same transaction.
+    /// Sets the account's password and ends its sessions. The event records that it changed; the hash goes to
+    /// `account_passwords` in the same transaction.
     pub async fn set_password(&self, account: Uuid, password: &str, creator: &str) -> Result<()> {
+        self.set_password_keeping(account, password, None, creator).await
+    }
+
+    /// The same, but for the session `except`, in which it was changed.
+    pub(crate) async fn set_password_keeping(
+        &self,
+        account: Uuid,
+        password: &str,
+        except: Option<Uuid>,
+        creator: &str,
+    ) -> Result<()> {
         let password = password.to_owned();
         let hash = blocking(move || password::hash(&password)).await.at("password")?;
-        self.set_password_hash(account, hash, creator).await
+        self.store_password(account, hash, None, except, creator).await
     }
 
-    /// Stores a hash made by [`password::hash`] – for a registration, which hashed the password when it began.
-    pub(crate) async fn set_password_hash(&self, account: Uuid, hash: String, creator: &str) -> Result<()> {
-        self.store_password(account, hash, None, creator).await
-    }
-
-    /// Stores a password's hash, using up the one-time link whose token's hash is given as `link`.
+    /// Stores a password's hash, using up the one-time link whose token's hash is given as `link`, and ends the
+    /// account's sessions but for `except`.
     pub(crate) async fn store_password(
         &self,
         account: Uuid,
         hash: String,
         link: Option<Vec<u8>>,
+        except: Option<Uuid>,
         creator: &str,
     ) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
-        let store_hash = storing_password(account, Some(hash), link);
+        let store_hash =
+            storing_password(account, Some(hash), link, Some(self.ends(instance, tenant, except, creator)));
         self.events
             .execute_with(
                 instance,
@@ -1690,13 +1850,24 @@ impl Identity {
     /// `InvalidCredentials`, and takes as long; only after a correct password does the answer say that the account or
     /// its tenant is deactivated. A hash made with older parameters is replaced.
     pub async fn authenticate(&self, instance: Uuid, login: &str, password: &str) -> Result<AccountInfo> {
-        let row = match self.find_login(instance, login).await? {
+        let account = self.find_login(instance, login).await?;
+        Ok(self.check_password(account, password).await?.0)
+    }
+
+    /// The same for an account already found – or not: `None` takes as long as a wrong password. Returns with it when
+    /// the password was set.
+    pub(crate) async fn check_password(
+        &self,
+        account: Option<Uuid>,
+        password: &str,
+    ) -> Result<(AccountInfo, Timestamp)> {
+        let row = match account {
             Some(account) => {
                 sqlx::query!(
                     r#"SELECT t.instance_id, a.tenant_id, a.id, a.display_name,
                           coalesce(a.primary_address, a.username, a.email, '') AS "primary_address!",
                           a.primary_address IS NOT NULL AS "native!", a.active, a.kind,
-                          t.active AS tenant_active, p.hash AS "hash?"
+                          t.active AS tenant_active, p.hash AS "hash?", p.changed_at AS "changed_at?"
                    FROM accounts a
                    JOIN tenants t ON t.id = a.tenant_id
                    LEFT JOIN account_passwords p ON p.account_id = a.id
@@ -1713,6 +1884,7 @@ impl Identity {
         let checked = hash.clone();
         let matches = blocking(move || password::verify(checked.as_deref(), &attempt)).await;
         let Some(row) = row.filter(|_| matches) else { return Err(IdentityError::InvalidCredentials) };
+        let Some(changed_at) = row.changed_at else { return Err(IdentityError::InvalidCredentials) };
         if !row.active || !row.tenant_active {
             return Err(IdentityError::AccountDeactivated);
         }
@@ -1735,7 +1907,7 @@ impl Identity {
                 Err(error) => tracing::warn!(%error, "could not rehash the password"),
             }
         }
-        Ok(AccountInfo {
+        let info = AccountInfo {
             instance: row.instance_id,
             tenant: row.tenant_id,
             id: row.id,
@@ -1747,7 +1919,8 @@ impl Identity {
             drive: row.kind == "drive",
             service: row.kind == "service",
             removed: false,
-        })
+        };
+        Ok((info, changed_at.to_jiff()))
     }
 }
 
@@ -1765,10 +1938,15 @@ pub(crate) fn address_error(
         CommandError::Store(Error::Refused(refusal)) if address.is_some() => {
             IdentityError::from(Error::Refused(refusal)).at(member)
         }
-        CommandError::Store(Error::Database(sqlx::Error::Database(database)))
-            if database.is_unique_violation() && address.is_some() =>
-        {
-            IdentityError::AddressTaken(address.expect("checked").clone()).at(member)
+        // Two requests took the same name in this moment: the index of one of the login names says which.
+        CommandError::Store(Error::Database(sqlx::Error::Database(database))) if database.is_unique_violation() => {
+            match (database.table(), address) {
+                (Some("account_usernames"), _) => IdentityError::Exists("the username").at("username"),
+                (Some("account_emails"), _) => IdentityError::Exists("an account with this address").at("email"),
+                (_, Some(address)) => IdentityError::AddressTaken(address.clone()).at(member),
+                (Some("addresses"), None) => IdentityError::Exists("the address"),
+                _ => Error::Database(sqlx::Error::Database(database)).into(),
+            }
         }
         CommandError::Store(error) => error.into(),
     }

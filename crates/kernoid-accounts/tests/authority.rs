@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use common::{WHO, identity, tenant_with};
 use jiff::{SignedDuration, Timestamp};
 use kernoid_accounts::{
-    Address, Identity, IdentityError,
+    Address, Identity, IdentityError, TenantUpdate,
     account::AccountUpdate,
     group::GroupUpdate,
     provisioning::ScimClient,
@@ -64,6 +64,11 @@ fn off() -> AccountUpdate {
 
 fn password() -> AccountUpdate {
     AccountUpdate { password: Some(PASSWORD.into()), ..AccountUpdate::default() }
+}
+
+/// No file store listens here.
+fn tell(_: &mut sqlx::PgConnection) -> kernoid_store::events::InlineFuture<'_> {
+    Box::pin(async { Ok(()) })
 }
 
 /// Two administrators revoke each other's role at the same moment, again and again: one of them always stays.
@@ -168,6 +173,10 @@ async fn managing_people_leads_nowhere_else(pool: PgPool) {
     );
     refused(identity.admin_set_contact_email(&clerk_admin, boss, Some("clerk@elsewhere.example"), true).await);
     refused(identity.admin_set_username(&clerk_admin, boss, Some("clerk2")).await);
+    refused(identity.admin_add_alias(&clerk_admin, boss, &Address::parse("ceo@firma.de").unwrap()).await);
+    identity.add_alias(boss, &Address::parse("chief@firma.de").unwrap(), WHO).await.unwrap();
+    refused(identity.admin_remove_alias(&clerk_admin, boss, &Address::parse("chief@firma.de").unwrap()).await);
+    refused(identity.admin_unlink_account(&clerk_admin, boss, Uuid::now_v7(), "subject").await);
     // Nor into a program that holds more.
     refused(identity.admin_add_service_secret(&clerk_admin, robot, soon()).await.map(drop));
     // No role that gives more, no such role redefined, no membership that gives more.
@@ -414,4 +423,132 @@ async fn a_directory_stays_below_administrators(pool: PgPool) {
         identity.scim_over(&client, boss).update_account(boss, &change, WHO).await,
         Err(IdentityError::Forbidden(_))
     ));
+}
+
+/// Letting someone at the mail, calendars, contacts and files of an account leads as far as its password does.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn nobody_opens_what_a_stronger_account_keeps(pool: PgPool) {
+    let identity = identity(pool);
+    let (instance, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let boss = account(&identity, tenant, "boss@firma.de").await;
+    identity.grant_role(tenant, Principal::Account(boss), &role("tenant_admin"), WHO).await.unwrap();
+    let clerk = account(&identity, tenant, "clerk@firma.de").await;
+    identity.grant_role(tenant, Principal::Account(clerk), &role("user_manager"), WHO).await.unwrap();
+    let bob = account(&identity, tenant, "bob@firma.de").await;
+    let info = Address::parse("info@firma.de").unwrap();
+    let shared = identity.add_shared_mailbox(tenant, &info, "Info", WHO).await.unwrap();
+    let drive = identity.add_drive(tenant, "Team", WHO).await.unwrap();
+    let clerk_admin = admin(&identity, instance, "clerk@firma.de").await;
+    let me = Principal::Account(clerk);
+    let node = Uuid::now_v7();
+
+    let mail = async |owner| identity.admin_set_mail_access(&clerk_admin, owner, me, None, "lr", false).await;
+    let files = async |owner| identity.admin_set_file_access(&clerk_admin, owner, None, me, "r", tell).await;
+    let calendar = async |owner| identity.admin_set_collection_access(&clerk_admin, owner, node, me, "read").await;
+    for result in [mail(boss).await, files(boss).await, calendar(boss).await] {
+        assert!(matches!(result, Err(IdentityError::Forbidden(_))), "{result:?}");
+    }
+    assert!(matches!(identity.contents_of(&clerk_admin, boss).await, Err(IdentityError::Forbidden(_))));
+    assert!(matches!(identity.admin_recovery_copy(&clerk_admin, boss).await, Err(IdentityError::Forbidden(_))));
+
+    // Of those who hold no more, of the tenant's mailboxes and drives, and of one's own: as before – also where a
+    // shared mailbox is a member of a group with a role.
+    let staff = identity.add_group(tenant, "Administrators", WHO).await.unwrap();
+    identity.grant_role(tenant, Principal::Group(staff), &role("tenant_admin"), WHO).await.unwrap();
+    identity.add_group_member(tenant, staff, shared, WHO).await.unwrap();
+    for owner in [bob, shared] {
+        mail(owner).await.unwrap();
+        identity.contents_of(&clerk_admin, owner).await.unwrap();
+    }
+    files(bob).await.unwrap();
+    files(drive).await.unwrap();
+    let to_bob = Principal::Account(bob);
+    identity.admin_set_mail_access(&clerk_admin, clerk, to_bob, None, "lr", false).await.unwrap();
+
+    // Ending access gains nobody anything.
+    identity.set_mail_access(boss, to_bob, None, "lr", false, WHO).await.unwrap();
+    identity.admin_remove_mail_access(&clerk_admin, boss, to_bob, None).await.unwrap();
+}
+
+/// What is shared with a group is open to whoever joins it.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn joining_a_group_opens_nothing_of_a_stronger_account(pool: PgPool) {
+    let identity = identity(pool);
+    let (instance, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let boss = account(&identity, tenant, "boss@firma.de").await;
+    identity.grant_role(tenant, Principal::Account(boss), &role("tenant_admin"), WHO).await.unwrap();
+    let clerk = account(&identity, tenant, "clerk@firma.de").await;
+    identity.grant_role(tenant, Principal::Account(clerk), &role("user_manager"), WHO).await.unwrap();
+    let bob = account(&identity, tenant, "bob@firma.de").await;
+    let drive = identity.add_drive(tenant, "Team", WHO).await.unwrap();
+    let group = identity.add_group(tenant, "Management", WHO).await.unwrap();
+    identity.add_group_member(tenant, group, bob, WHO).await.unwrap();
+    identity.set_file_access(drive, None, Principal::Group(group), "r", WHO).await.unwrap();
+    let clerk_admin = admin(&identity, instance, "clerk@firma.de").await;
+    identity.admin_add_group_member(&clerk_admin, group, clerk).await.unwrap();
+    identity.admin_remove_group_member(&clerk_admin, group, clerk).await.unwrap();
+
+    identity.set_mail_access(boss, Principal::Group(group), None, "lr", false, WHO).await.unwrap();
+    let members =
+        |list: &[Uuid]| GroupUpdate { members: Some(list.iter().copied().collect()), ..GroupUpdate::default() };
+    for result in [
+        identity.admin_add_group_member(&clerk_admin, group, clerk).await,
+        identity.admin_update_group(&clerk_admin, group, &members(&[bob, clerk])).await,
+    ] {
+        assert!(matches!(result, Err(IdentityError::Forbidden(_))), "{result:?}");
+    }
+    let (token, _) = identity.add_scim_token(tenant, "Directory", WHO).await.unwrap();
+    let directory = identity.scim_over_group(&ScimClient { instance, tenant, token }, group, true);
+    let joined = directory.update_group(tenant, group, &members(&[bob, clerk]), WHO).await;
+    assert!(matches!(joined, Err(IdentityError::Forbidden(_))), "{joined:?}");
+    // Leaving it is another matter.
+    identity.admin_update_group(&clerk_admin, group, &members(&[])).await.unwrap();
+}
+
+/// Nobody who administers one tenant or manages tenants locks out who holds more.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_tenant_is_not_closed_over_its_stronger_accounts(pool: PgPool) {
+    let identity = identity(pool);
+    let (instance, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let boss = account(&identity, tenant, "boss@firma.de").await;
+    identity.grant_instance_role(instance, Principal::Account(boss), &role("instance_admin"), WHO).await.unwrap();
+    let elsewhere = identity.add_tenant(instance, "Elsewhere", WHO).await.unwrap();
+    // Another stays in charge, so that this alone does not refuse it.
+    let other = identity.add_external_account(elsewhere, "Other", None, WHO).await.unwrap();
+    identity.grant_instance_role(instance, Principal::Account(other), &role("instance_admin"), WHO).await.unwrap();
+    let helper = identity.add_external_account(elsewhere, "Helper", Some(("h@home.example", true)), WHO).await.unwrap();
+    identity.set_password(helper, PASSWORD, WHO).await.unwrap();
+    let policy = kernoid_accounts::tenant::LoginPolicy { email_login: true, ..Default::default() };
+    identity.set_login_policy(elsewhere, policy, WHO).await.unwrap();
+    let permissions = [Permission::InstanceRead, Permission::TenantsManage].into();
+    identity.define_instance_role(instance, &role("tenants"), &permissions, WHO).await.unwrap();
+    identity.grant_instance_role(instance, Principal::Account(helper), &role("tenants"), WHO).await.unwrap();
+    let helper = admin(&identity, instance, "h@home.example").await;
+    for change in [
+        TenantUpdate { active: Some(false), ..TenantUpdate::default() },
+        TenantUpdate { mfa_required: Some(true), ..TenantUpdate::default() },
+    ] {
+        let result = identity.admin_update_tenant(&helper, tenant, &change).await;
+        assert!(matches!(result, Err(IdentityError::Forbidden(_))), "{result:?}");
+    }
+    let renamed = TenantUpdate { name: Some("Firma".into()), ..TenantUpdate::default() };
+    identity.admin_update_tenant(&helper, tenant, &renamed).await.unwrap();
+}
+
+/// A restricted account is not made active, and nothing else of the same request takes effect.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn reactivating_a_restricted_account_changes_nothing(pool: PgPool) {
+    let identity = identity(pool);
+    let (instance, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let boss = account(&identity, tenant, "boss@firma.de").await;
+    identity.grant_role(tenant, Principal::Account(boss), &role("tenant_admin"), WHO).await.unwrap();
+    let bob = account(&identity, tenant, "bob@firma.de").await;
+    identity.set_account_restricted(bob, true, WHO).await.unwrap();
+    identity.set_account_active(bob, false, WHO).await.unwrap();
+    let boss = admin(&identity, instance, "boss@firma.de").await;
+    let change = AccountUpdate { active: Some(true), display_name: Some("Robert".into()), ..AccountUpdate::default() };
+    let result = identity.admin_update_account(&boss, bob, &change).await.map_err(IdentityError::into_cause);
+    assert!(matches!(result, Err(IdentityError::Refused(_))), "{result:?}");
+    assert_eq!(identity.account(bob).await.unwrap().display_name, "bob@firma.de");
+    assert!(identity.account_deactivated(bob).await.unwrap(), "the refusal left no trace");
 }

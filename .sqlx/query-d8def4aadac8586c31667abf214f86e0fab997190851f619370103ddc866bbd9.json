@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id FROM accounts a\n         WHERE a.kind = 'person' AND a.removed_at IS NULL\n           AND a.id IN (SELECT owner_id FROM mail_access WHERE grantee_group = $1\n                        UNION SELECT owner_id FROM collection_access WHERE grantee_group = $1\n                        UNION SELECT owner_id FROM file_access WHERE grantee_group = $1)\n         ORDER BY a.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d8def4aadac8586c31667abf214f86e0fab997190851f619370103ddc866bbd9"
+}

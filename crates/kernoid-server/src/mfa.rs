@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Further checks of a session over HTTP: TOTP and passkeys – setting them up for one's own account (`/v1/account/…`,
-//! with a recent session), checking them (`/v1/sessions/current/…`) and logging in with a passkey alone
+//! with a recent session, and a second factor if the account has one), checking them (`/v1/sessions/current/…`) and logging in with a passkey alone
 //! (`/v1/sessions/passkey/…`). WebAuthn options and answers are passed through as JSON, as the browser API uses them.
 
 use std::time::Duration;
@@ -214,10 +214,11 @@ pub(crate) async fn finish_check(
     ok_or_problem(result, |session| Json(SessionView::from(session)).into_response())
 }
 
-/// Proposes a TOTP secret for one's own account (needs a recent session).
+/// Proposes a TOTP secret for one's own account (needs a recent session, with a second
+/// factor if the account has one).
 #[utoipa::path(post, path = "/v1/account/totp", tag = "account", responses(
     (status = 200, body = TotpSetupView),
-    (status = 401, description = "no valid or no recent session", body = Problem),
+    (status = 401, description = "no valid or no recent session, or one without the second factor the account has", body = Problem),
     (status = 409, description = "TOTP is already on", body = Problem),
 ))]
 pub(crate) async fn start_totp(
@@ -234,7 +235,7 @@ pub(crate) async fn start_totp(
 /// Confirms the proposed TOTP secret with a first code.
 #[utoipa::path(post, path = "/v1/account/totp/confirm", tag = "account", request_body = Code, responses(
     (status = 204, description = "TOTP is on"),
-    (status = 401, description = "wrong code, or no recent session", body = Problem),
+    (status = 401, description = "wrong code, no recent session, or one without the second factor the account has", body = Problem),
 ))]
 pub(crate) async fn confirm_totp(
     State(state): State<AppState>,
@@ -279,7 +280,8 @@ pub(crate) async fn passkeys(
     })
 }
 
-/// Starts registering a passkey for one's own account (needs a recent session).
+/// Starts registering a passkey for one's own account (needs a recent session, with a second
+/// factor if the account has one).
 #[utoipa::path(post, path = "/v1/account/passkeys/start", tag = "account", responses((status = 200, body = ChallengeView)))]
 pub(crate) async fn start_registration(
     State(state): State<AppState>,
@@ -294,7 +296,7 @@ pub(crate) async fn start_registration(
 /// Finishes registering a passkey.
 #[utoipa::path(post, path = "/v1/account/passkeys/finish", tag = "account", request_body = Answer, responses(
     (status = 201, body = Created),
-    (status = 401, description = "the registration did not pass, or no recent session", body = Problem),
+    (status = 401, description = "the registration did not pass, no recent session, or one without the second factor the account has", body = Problem),
 ))]
 pub(crate) async fn finish_registration(
     State(state): State<AppState>,
@@ -363,10 +365,11 @@ pub(crate) struct RecoveryCodes {
     codes: Vec<String>,
 }
 
-/// Generates new recovery codes for one's own account (needs a recent session); earlier ones stop working.
+/// Generates new recovery codes for one's own account (needs a recent session, with a second
+/// factor if the account has one); earlier ones stop working.
 #[utoipa::path(post, path = "/v1/account/recovery-codes", tag = "account", responses(
     (status = 200, body = RecoveryCodes),
-    (status = 401, description = "no valid or no recent session", body = Problem),
+    (status = 401, description = "no valid or no recent session, or one without the second factor the account has", body = Problem),
 ))]
 pub(crate) async fn generate_recovery_codes(
     State(state): State<AppState>,

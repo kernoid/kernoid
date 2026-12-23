@@ -500,7 +500,8 @@ their groups; the owner has every right. JMAP's `myRights` follow: `mayReadItems
 `mayRemoveItems` = `t` and `e`, `maySetSeen` = `s`, `maySetKeywords` = `w`, `mayCreateChild` = `k`, `mayRename` and
 `mayDelete` = `x`, `mayAdmin` = `a`, `maySubmit` = send as.
 
-**Who may grant:** an administrator with `accounts.manage`, for any account of the tenant; the owner, for its own
+**Who may grant:** an administrator with `accounts.manage`, for any shared mailbox of the tenant and for every account
+that holds no permission the administrator lacks (12.3); the owner, for its own
 store; a user with `a` on a mailbox, for that mailbox. Only administrators grant on a shared mailbox's whole store, and
 only they grant send as. A grant on a mailbox that is later destroyed has no effect until it is removed.
 
@@ -524,6 +525,15 @@ How the protocols show it:
 Everything the CLI does with mail is also in the administration API (REST and GraphQL, KPR 0001) with KPR 0001's
 permissions: `accounts.manage` for an account's mail (quota, mailboxes, Sieve scripts, access, importing messages) and
 for shared mailboxes; `tenant.manage` for the tenant's default quota; `instance.read` for the queue of outgoing mail.
+
+**What an account keeps is as well guarded as its password.** Everything through which an administrator, or someone
+they choose, gets at the mail of another person needs, besides `accounts.manage`, every permission that account holds,
+as setting its password does (KPR 0001, 7.4): giving access, listing, saving and choosing Sieve scripts, exporting a
+mailbox, importing into it. Quota, names and sizes of mailboxes and the list of who has access tell nothing of the mail
+and need `accounts.manage` alone; so do taking access away, removing a script and choosing none, which open nothing.
+Shared mailboxes belong to the tenant and nobody logs in to them: whatever roles they hold through a group, `accounts.manage`
+suffices. The same holds for one's own account. The check is made again in the transaction that gives access.
+
 Users see and change their own: the stores shared with them and the access to their own store.
 
 ## 13. Search, retention, import and export
@@ -558,7 +568,7 @@ A mailbox is exported and imported as **mbox** (mboxrd: lines starting with `Fro
   with `A` (`$answered`), `F` (`$flagged`), `T` (`$draft`) and `D` (`\Deleted` in this mailbox), and `X-Keywords` for the
   others.
 - Operators export and import with the CLI (a whole account as one mbox file per mailbox); administrators with the API
-  (`accounts.manage`), one mailbox at a time.
+  (`accounts.manage` and what the account holds, 12.3), one mailbox at a time.
 
 ## 14. Decisions
 

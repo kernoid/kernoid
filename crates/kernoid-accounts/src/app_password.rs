@@ -15,7 +15,7 @@ use crate::{
     Address, Identity, IdentityError, Result,
     account::{Account, AccountEvent, AccountInfo, project},
     services::Service,
-    session::{FAILURES_PER_ADDRESS, FAILURES_PER_NAME, address_key, name_key},
+    throttle::{FAILURES_PER_ADDRESS, FAILURES_PER_NAME, address_key, name_key},
 };
 
 /// App passwords one account may have.
@@ -171,11 +171,11 @@ impl Identity {
         })
     }
 
-    /// An app password for the session's own account (needs a recent login, and the second factor the tenant
-    /// requires – an app password outlives the session).
+    /// An app password for the session's own account (needs a recent login, and a second factor if the
+    /// account has one or its tenant requires one – an app password outlives the session).
     pub async fn add_own_app_password(&self, instance: Uuid, token: &str, name: &str) -> Result<(Uuid, String)> {
         self.data_session(instance, token).await?;
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         let account = session.account.id;
         self.add_app_password(account, name, &format!("account:{account}")).await
     }
@@ -211,25 +211,55 @@ impl Identity {
         services: &[Service],
         instance: Option<Uuid>,
     ) -> Result<AccountInfo> {
-        let services: Vec<String> = services.iter().map(|service| service.as_str().to_owned()).collect();
-        let account = match instance {
-            Some(instance) => self.find_login(instance, login).await?,
-            None => match Address::parse(login) {
-                Ok(address) => {
-                    sqlx::query_scalar!(
-                        r#"SELECT account_id AS "account_id!" FROM addresses WHERE address = $1"#,
-                        address.as_str()
-                    )
-                    .fetch_optional(self.pool())
-                    .await?
-                }
-                Err(_) => None,
-            },
+        // Counted before anything is looked up, under the name as given: whether there is such an account must show in
+        // neither the answer nor the count. Without an instance, it is the one the address's domain belongs to; an
+        // address of no domain here counts for the whole installation.
+        let address = Address::parse(login).ok();
+        let counted = match (instance, &address) {
+            (Some(instance), _) => instance,
+            (None, Some(address)) => {
+                self.tenant_by_domain(&address.domain()).await?.map_or(Uuid::nil(), |holder| holder.instance)
+            }
+            (None, None) => Uuid::nil(),
         };
-        let row = match account {
+        let mut keys = vec![(name_key(login), FAILURES_PER_NAME)];
+        if let Some(client) = client {
+            keys.push((address_key(client), FAILURES_PER_ADDRESS));
+        }
+        let wrong = |error: &IdentityError| matches!(error, IdentityError::InvalidCredentials);
+        let account = self
+            .attempt(counted, &keys, wrong, async {
+                let account = match (instance, &address) {
+                    (Some(instance), _) => self.find_login(instance, login).await?,
+                    (None, Some(address)) => self.account_of_address(address).await?,
+                    (None, None) => None,
+                };
+                self.check_program(account, secret, services).await
+            })
+            .await?;
+        if !account.active || !self.tenant_active(account.tenant).await? {
+            return Err(IdentityError::AccountDeactivated);
+        }
+        Ok(account)
+    }
+
+    async fn account_of_address(&self, address: &Address) -> Result<Option<Uuid>> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT account_id AS "account_id!" FROM addresses WHERE address = $1 AND account_id IS NOT NULL"#,
+            address.as_str()
+        )
+        .fetch_optional(self.pool())
+        .await?)
+    }
+
+    /// Checks a program's secret for the account found, if one was: an app password, or the account's own password
+    /// where that suffices. Every refusal takes as long as one wrong password.
+    async fn check_program(&self, account: Option<Uuid>, secret: &str, services: &[Service]) -> Result<AccountInfo> {
+        let services: Vec<String> = services.iter().map(|service| service.as_str().to_owned()).collect();
+        let account = match account {
             Some(account) => {
-                sqlx::query!(
-                    r#"SELECT t.instance_id, a.id, a.tenant_id
+                sqlx::query_scalar!(
+                    r#"SELECT a.id
                    FROM accounts a JOIN tenants t ON t.id = a.tenant_id
                    WHERE a.id = $1
                      AND (cardinality($2::text[]) = 0
@@ -244,51 +274,24 @@ impl Identity {
             }
             None => None,
         };
-        let Some(row) = row else {
-            // As long as a check of a real account: an unknown address must not show.
-            let _ = self.authenticate(Uuid::nil(), login, secret).await;
-            return Err(IdentityError::InvalidCredentials);
-        };
-        let instance = row.instance_id;
-        let mut keys = vec![(name_key(login), FAILURES_PER_NAME)];
-        if let Some(address) = client {
-            keys.push((address_key(address), FAILURES_PER_ADDRESS));
-        }
-        for (key, limit) in &keys {
-            self.refuse_if_throttled(instance, key, *limit).await?;
-        }
-        let app_password = sqlx::query_scalar!(
-            "UPDATE account_app_passwords SET last_used_at = now() WHERE account_id = $1 AND hash = $2 RETURNING id",
-            row.id,
-            hash(secret),
-        )
-        .fetch_optional(self.pool())
-        .await?;
-        let result = if app_password.is_some() {
-            self.account_info(row.id).await
-        } else if self.password_suffices(row.id).await? {
-            self.authenticate(instance, login, secret).await
-        } else {
-            Err(IdentityError::InvalidCredentials)
-        };
-        match result {
-            Err(IdentityError::InvalidCredentials) => {
-                for (key, _) in &keys {
-                    self.count_failure(instance, key).await?;
-                }
-                Err(IdentityError::InvalidCredentials)
-            }
-            Err(error) => Err(error),
-            Ok(account) => {
-                sqlx::query!("DELETE FROM login_failures WHERE instance_id = $1 AND key = $2", instance, keys[0].0)
-                    .execute(self.pool())
-                    .await?;
-                if !account.active || !self.tenant_active(account.tenant).await? {
-                    return Err(IdentityError::AccountDeactivated);
-                }
-                Ok(account)
+        if let Some(account) = account {
+            let app_password = sqlx::query_scalar!(
+                "UPDATE account_app_passwords SET last_used_at = now() WHERE account_id = $1 AND hash = $2 RETURNING id",
+                account,
+                hash(secret),
+            )
+            .fetch_optional(self.pool())
+            .await?;
+            if app_password.is_some() {
+                return self.account_info(account).await;
             }
         }
+        // The password of an account that has to use an app password is not even looked at.
+        let own = match account {
+            Some(account) if self.password_suffices(account).await? => Some(account),
+            _ => None,
+        };
+        Ok(self.check_password(own, secret).await?.0)
     }
 
     /// An app's login to the account's data (JMAP, CalDAV, CardDAV, WebDAV) with an OpenID Connect access token of

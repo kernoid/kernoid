@@ -419,3 +419,20 @@ async fn a_link_s_password_is_not_guessed_by_many_at_once(pool: PgPool) {
     assert_eq!(looked_at, 10);
     assert!(matches!(identity.unlock_file_link(link, PASSWORD).await, Err(IdentityError::TooManyAttempts { .. })));
 }
+
+/// Nothing tells a program that guesses which accounts there are: unknown names are counted like known ones.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn unknown_names_are_counted_for_programs_too(pool: PgPool) {
+    let identity = identity(pool);
+    let (_, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let alice = identity.add_account(tenant, &address("alice@firma.de"), "Alice", WHO).await.unwrap();
+    identity.set_password(alice, PASSWORD, WHO).await.unwrap();
+    for name in ["alice@firma.de", "nobody@firma.de", "nobody@elsewhere.example"] {
+        for _ in 0..5 {
+            let answer = identity.mail_login(name, "wrong", None).await;
+            assert!(matches!(answer, Err(IdentityError::InvalidCredentials)), "{name}: {answer:?}");
+        }
+        let answer = identity.mail_login(name, "wrong", None).await;
+        assert!(matches!(answer, Err(IdentityError::TooManyAttempts { .. })), "{name}: {answer:?}");
+    }
+}

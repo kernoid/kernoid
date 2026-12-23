@@ -1479,7 +1479,8 @@ type MutationRoot {
 	"""
 	finishPasskeyCheck(challengeId: String!, credential: JSON!): Session!
 	"""
-	Proposes a TOTP secret for the session's account (needs a recent session).
+	Proposes a TOTP secret for the session's account (needs a recent session, with a second factor
+	if the account has one).
 	"""
 	startTotp: TotpSetup!
 	"""
@@ -1487,7 +1488,8 @@ type MutationRoot {
 	"""
 	confirmTotp(code: String!): Boolean!
 	"""
-	Generates new recovery codes (needs a recent session); earlier ones stop working. Shown this once.
+	Generates new recovery codes (needs a recent session, with a second factor
+	if the account has one); earlier ones stop working. Shown this once.
 	"""
 	generateRecoveryCodes: [String!]!
 	"""
@@ -1499,7 +1501,8 @@ type MutationRoot {
 	"""
 	removeTotp: Boolean!
 	"""
-	Starts registering a passkey for the session's account (needs a recent session).
+	Starts registering a passkey for the session's account (needs a recent session, with a second factor
+	if the account has one).
 	"""
 	startPasskeyRegistration: PasskeyChallenge!
 	"""
@@ -1532,7 +1535,8 @@ type MutationRoot {
 	"""
 	terminateMySession(id: String!): Boolean!
 	"""
-	Changes the own password: needs a recent session and the current password; other sessions end.
+	Changes the own password: needs a recent session – with a second factor, if the account has one –
+	and the current password; other sessions end.
 	"""
 	changePassword(currentPassword: String!, newPassword: String!): Boolean!
 	"""
@@ -1918,11 +1922,12 @@ type MutationRoot {
 	setMailRetention(trashDays: Int, junkDays: Int): Boolean!
 	"""
 	Stores the messages of an mbox in a mailbox of an account (by id or role), with their keywords (needs
-	`accounts.manage`).
+	`accounts.manage` and every permission the account holds).
 	"""
 	importMbox(account: String!, mailbox: String!, mbox: String!): MboxImportResult!
 	"""
-	Grants an account or a group access to an account's mail (needs `accounts.manage`).
+	Grants an account or a group access to an account's mail (needs `accounts.manage` and every permission the
+	account holds).
 	"""
 	setMailAccess(account: String!, granteeKind: String!, granteeId: String!, mailbox: String, rights: String!, sendAs: Boolean! = false): Boolean!
 	"""
@@ -1930,7 +1935,7 @@ type MutationRoot {
 	"""
 	removeMailAccess(account: String!, granteeKind: String!, granteeId: String!, mailbox: String): Boolean!
 	"""
-	Saves a Sieve script, checked first (needs `accounts.manage`).
+	Saves a Sieve script, checked first (needs `accounts.manage` and every permission the account holds).
 	"""
 	putSieveScript(account: String!, name: String!, content: String!, activate: Boolean! = false): Boolean!
 	"""
@@ -1938,12 +1943,13 @@ type MutationRoot {
 	"""
 	removeSieveScript(account: String!, name: String!): Boolean!
 	"""
-	Chooses the Sieve script that runs; null for none (needs `accounts.manage`).
+	Chooses the Sieve script that runs; null for none (needs `accounts.manage`, and to choose one every permission
+	the account holds).
 	"""
 	activateSieveScript(account: String!, name: String): Boolean!
 	"""
 	Stores a message (RFC 5322 as text) in a mailbox of an account – by id or role, the inbox if none (needs
-	`accounts.manage`); returns the email's id.
+	`accounts.manage` and every permission the account holds); returns the email's id.
 	"""
 	importMail(account: String!, message: String!, mailbox: String): String!
 	"""
@@ -1998,11 +2004,12 @@ type MutationRoot {
 	"""
 	revokeService(account: String!, service: String!): Boolean!
 	"""
-	Gives an account a username, or takes it away with null (needs `accounts.manage`).
+	Gives an account a username, or takes it away with null (needs `accounts.manage` and every permission the
+	account holds).
 	"""
 	setUsername(account: String!, username: String): Boolean!
 	"""
-	Sets an account's contact address (needs `accounts.manage`).
+	Sets an account's contact address (needs `accounts.manage` and every permission the account holds).
 	"""
 	setContactEmail(account: String!, email: String, verified: Boolean! = false): Boolean!
 	"""
@@ -2024,7 +2031,8 @@ type MutationRoot {
 	"""
 	setRegistrationTenant(tenant: String): Boolean!
 	"""
-	Grants an account or a group a level on a calendar or address book (needs `accounts.manage`).
+	Grants an account or a group a level on a calendar or address book (needs `accounts.manage` and every permission
+	the account holds).
 	"""
 	setCollectionAccess(account: String!, collection: String!, granteeKind: String!, granteeId: String!, level: String!): Boolean!
 	"""
@@ -2032,7 +2040,8 @@ type MutationRoot {
 	"""
 	removeCollectionAccess(account: String!, collection: String!, granteeKind: String!, granteeId: String!): Boolean!
 	"""
-	Stores the events of an iCalendar file or the contacts of a vCard file (needs `accounts.manage`).
+	Stores the events of an iCalendar file or the contacts of a vCard file (needs `accounts.manage` and every
+	permission the account holds).
 	"""
 	importCollection(account: String!, collection: String!, content: String!): CollectionImportResult!
 	"""
@@ -2066,8 +2075,8 @@ type MutationRoot {
 	"""
 	addDriveDirectory(drive: String!, name: String!, parent: String): DriveDirectory!
 	"""
-	Grants rights on an account's files or a drive – a directory, or the whole store when `node` is null –
-	replacing an earlier grant there (needs `accounts.manage`).
+	Grants rights on an account's files or a drive – a directory, or the whole store when `node` is null – replacing
+	an earlier grant there (needs `accounts.manage` and every permission the account holds).
 	"""
 	setFileAccess(account: String!, granteeKind: String!, granteeId: String!, node: String, rights: String!): Boolean!
 	"""
@@ -2217,11 +2226,13 @@ type MutationRoot {
 	"""
 	createSessionWithPresentation(id: String!, secret: String!, responseCode: String): CreatedSession!
 	"""
-	Links the credential of a finished login presentation to the own account (needs a recent login).
+	Links the credential of a finished login presentation to the own account (needs a recent login, with a second
+	factor if the account has one).
 	"""
 	linkMyCredential(presentation: String!, secret: String!, responseCode: String): String!
 	"""
-	Removes a credential linked to the own account (needs a recent login).
+	Removes a credential linked to the own account (needs a recent login, with a second
+	factor if the account has one).
 	"""
 	unlinkMyCredential(id: String!): Boolean!
 	"""
@@ -3112,8 +3123,8 @@ type QueryRoot {
 	"""
 	mailRetention: MailRetention!
 	"""
-	A mailbox of an account (by id or role) as mbox (needs `accounts.manage`); for large mailboxes use the REST
-	route, which streams.
+	A mailbox of an account (by id or role) as mbox (needs `accounts.manage` and every permission the account
+	holds); for large mailboxes use the REST route, which streams.
 	"""
 	exportMailbox(account: String!, mailbox: String!): String!
 	"""
@@ -3121,7 +3132,7 @@ type QueryRoot {
 	"""
 	mailAccess(account: String!, limit: Int, cursor: String): MailGrantList!
 	"""
-	An account's Sieve scripts (needs `accounts.manage`).
+	An account's Sieve scripts (needs `accounts.manage` and every permission the account holds).
 	"""
 	sieveScripts(account: String!, limit: Int, cursor: String): SieveScriptList!
 	"""
@@ -3194,7 +3205,7 @@ type QueryRoot {
 	collectionAccess(account: String!, limit: Int, cursor: String): CollectionGrantList!
 	"""
 	A calendar as iCalendar or an address book as vCard, with its attachments up to 64 MiB, or without them (needs
-	`accounts.manage`).
+	`accounts.manage` and every permission the account holds).
 	"""
 	exportCollection(account: String!, collection: String!, attachments: Boolean! = true): String!
 	"""

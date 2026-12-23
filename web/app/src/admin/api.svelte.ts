@@ -18,11 +18,13 @@ export function setTenant(id: string | undefined): void {
   chosen.tenant = id;
 }
 
-/** Sends a browser that is no longer logged in to the login, and back here after. */
-function relogin(response: Response): void {
-  if (response.status === 401) {
-    window.location.assign(`/login/account?next=${encodeURIComponent(window.location.pathname + window.location.hash)}`);
-  }
+/** Sends a browser that is no longer logged in to the login, and back here after – one that lacks the second factor the
+ * change needs, to where it is asked for. */
+async function relogin(response: Response): Promise<void> {
+  if (response.status !== 401) return;
+  const problem = (await response.clone().json().catch(() => null)) as { type?: string } | null;
+  const factor = problem?.type === "urn:kernoid:problem:mfa-required" ? "factor=1&" : "";
+  window.location.assign(`/login/account?${factor}next=${encodeURIComponent(window.location.pathname + window.location.hash)}`);
 }
 
 /** The API, typed after its OpenAPI document (`pnpm api` writes api-types.ts). */
@@ -67,7 +69,7 @@ export async function send(method: string, path: string, body?: { type: string; 
   const init: RequestInit = { method, headers, credentials: "same-origin" };
   if (body) init.body = body.content;
   const response = await fetch(path, init);
-  relogin(response);
+  await relogin(response);
   if (!response.ok) {
     throw problemOf(response.status, await response.text());
   }

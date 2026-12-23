@@ -211,8 +211,9 @@ pub(crate) struct RecoveryCopyView {
     protected: String,
 }
 
-/// The copy of an account's key for the tenant's recovery key (KPR 0006, 8.2) – an administrator's app decrypts it
-/// with the recovery key's secret, which never reaches kernoid (needs `accounts.manage`).
+/// The copy of an account's key for the tenant's recovery key (KPR 0006, 8.2) – an administrator's app decrypts it with
+/// the recovery key's secret, which never reaches kernoid (needs `accounts.manage` and every permission the account
+/// holds).
 #[utoipa::path(get, path = "/v1/accounts/{id}/e2e-recovery-copy", tag = "accounts", params(TenantHeader),
     responses((status = 200, body = RecoveryCopyView), (status = 404, description = "no such account, or no copy", body = Problem)))]
 pub(crate) async fn recovery_copy(
@@ -265,7 +266,7 @@ pub(crate) async fn remove(
     Ok(no_content(()))
 }
 
-/// Adds an alias on a verified domain of the tenant (needs `accounts.manage`).
+/// Adds an alias on a verified domain of the tenant (needs `accounts.manage` and every permission the account holds).
 #[utoipa::path(put, path = "/v1/accounts/{id}/aliases/{address}", tag = "accounts", params(TenantHeader),
     responses((status = 204), (status = 409, description = "the address is taken", body = Problem)))]
 pub(crate) async fn add_alias(
@@ -278,7 +279,7 @@ pub(crate) async fn add_alias(
     respond(result, no_content)
 }
 
-/// Removes an alias; the login name cannot be removed (needs `accounts.manage`).
+/// Removes an alias; the login name cannot be removed (needs `accounts.manage` and every permission the account holds).
 #[utoipa::path(delete, path = "/v1/accounts/{id}/aliases/{address}", tag = "accounts", params(TenantHeader),
     responses((status = 204), (status = 400, body = Problem)))]
 pub(crate) async fn remove_alias(

@@ -94,7 +94,8 @@ Events marked **private** show others only their time, **confidential** ones not
 the owner changes them.
 
 Calendars and task lists are shared in the web app by their owner and whoever has them with `admin`, all collections
-through JMAP (`shareWith`), the administration API and the CLI (`accounts.manage`); CalDAV's
+through JMAP (`shareWith`), the administration API and the CLI (`accounts.manage`, and for a person's own every
+permission that person holds); CalDAV's
 own ACL method is not offered – programs show the access but do not change it.
 
 ### Changing a whole series

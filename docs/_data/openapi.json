@@ -120,7 +120,7 @@
         "tags": [
           "account"
         ],
-        "summary": "Makes an app password for one's own account (needs a recent login); the answer holds it, this once.",
+        "summary": "Makes an app password for one's own account (needs a recent login, with a second factor if the account has\none or its tenant requires one); the answer holds it, this once.",
         "operationId": "post_v1_account_app_passwords",
         "requestBody": {
           "content": {
@@ -143,7 +143,7 @@
             }
           },
           "401": {
-            "description": "no recent login",
+            "description": "no recent login, or one without a second factor",
             "content": {
               "application/json": {
                 "schema": {
@@ -590,7 +590,7 @@
         "tags": [
           "account"
         ],
-        "summary": "Links the credential of a finished login presentation to the session's account (needs a recent login).",
+        "summary": "Links the credential of a finished login presentation to the session's account (needs a recent login, with a second factor if\nthe account has one).",
         "operationId": "post_v1_account_credential_links",
         "requestBody": {
           "content": {
@@ -629,7 +629,7 @@
         "tags": [
           "account"
         ],
-        "summary": "Removes a credential linked to the session's account (needs a recent login).",
+        "summary": "Removes a credential linked to the session's account (needs a recent login, with a second factor if\nthe account has one).",
         "operationId": "delete_v1_account_credential_links_id",
         "parameters": [
           {
@@ -770,7 +770,7 @@
         "tags": [
           "account"
         ],
-        "summary": "Unlinks a provider from one's own account – after a recent login, and never the last way to log in.",
+        "summary": "Unlinks a provider from one's own account – after a recent login (with a second factor, if the account\nhas one), and never the last way to log in.",
         "operationId": "delete_v1_account_idp_links_idp_subject",
         "parameters": [
           {
@@ -803,7 +803,7 @@
             }
           },
           "401": {
-            "description": "no valid session, or not recent enough",
+            "description": "no valid session, or not recent enough or without the second factor the account has",
             "content": {
               "application/json": {
                 "schema": {
@@ -1495,7 +1495,7 @@
             }
           },
           "401": {
-            "description": "the registration did not pass, or no recent session",
+            "description": "the registration did not pass, no recent session, or one without the second factor the account has",
             "content": {
               "application/json": {
                 "schema": {
@@ -1512,7 +1512,7 @@
         "tags": [
           "account"
         ],
-        "summary": "Starts registering a passkey for one's own account (needs a recent session).",
+        "summary": "Starts registering a passkey for one's own account (needs a recent session, with a second\nfactor if the account has one).",
         "operationId": "post_v1_account_passkeys_start",
         "responses": {
           "200": {
@@ -1566,7 +1566,7 @@
         "tags": [
           "account"
         ],
-        "summary": "Changes the password of one's own account: needs a recent session and the current password. Every other session\nof the account ends.",
+        "summary": "Changes the password of one's own account: needs a recent session – with a second factor, if the\naccount has one – and the current password. Every other session\nof the account ends.",
         "operationId": "put_v1_account_password",
         "requestBody": {
           "content": {
@@ -1581,7 +1581,7 @@
         "responses": {
           "204": {},
           "401": {
-            "description": "wrong current password, or no recent session",
+            "description": "wrong current password, no recent session, or one without the second factor the account has",
             "content": {
               "application/json": {
                 "schema": {
@@ -1886,7 +1886,7 @@
         "tags": [
           "account"
         ],
-        "summary": "Generates new recovery codes for one's own account (needs a recent session); earlier ones stop working.",
+        "summary": "Generates new recovery codes for one's own account (needs a recent session, with a second\nfactor if the account has one); earlier ones stop working.",
         "operationId": "post_v1_account_recovery_codes",
         "responses": {
           "200": {
@@ -1899,7 +1899,7 @@
             }
           },
           "401": {
-            "description": "no valid or no recent session",
+            "description": "no valid or no recent session, or one without the second factor the account has",
             "content": {
               "application/json": {
                 "schema": {
@@ -1916,7 +1916,7 @@
         "tags": [
           "account"
         ],
-        "summary": "Proposes a TOTP secret for one's own account (needs a recent session).",
+        "summary": "Proposes a TOTP secret for one's own account (needs a recent session, with a second\nfactor if the account has one).",
         "operationId": "post_v1_account_totp",
         "responses": {
           "200": {
@@ -1929,7 +1929,7 @@
             }
           },
           "401": {
-            "description": "no valid or no recent session",
+            "description": "no valid or no recent session, or one without the second factor the account has",
             "content": {
               "application/json": {
                 "schema": {
@@ -1985,7 +1985,7 @@
             "description": "TOTP is on"
           },
           "401": {
-            "description": "wrong code, or no recent session",
+            "description": "wrong code, no recent session, or one without the second factor the account has",
             "content": {
               "application/json": {
                 "schema": {
@@ -2393,7 +2393,7 @@
         "tags": [
           "accounts"
         ],
-        "summary": "Adds an alias on a verified domain of the tenant (needs `accounts.manage`).",
+        "summary": "Adds an alias on a verified domain of the tenant (needs `accounts.manage` and every permission the account holds).",
         "operationId": "put_v1_accounts_id_aliases_address",
         "parameters": [
           {
@@ -2443,7 +2443,7 @@
         "tags": [
           "accounts"
         ],
-        "summary": "Removes an alias; the login name cannot be removed (needs `accounts.manage`).",
+        "summary": "Removes an alias; the login name cannot be removed (needs `accounts.manage` and every permission the account holds).",
         "operationId": "delete_v1_accounts_id_aliases_address",
         "parameters": [
           {
@@ -2636,7 +2636,7 @@
         "tags": [
           "calendars"
         ],
-        "summary": "Grants an account or a group of the tenant a level on a calendar or address book of an account, replacing an\nearlier grant (needs `accounts.manage`).",
+        "summary": "Grants an account or a group of the tenant a level on a calendar or address book of an account, replacing an earlier\ngrant (needs `accounts.manage` and every permission the account holds).",
         "operationId": "put_v1_accounts_id_collections_collection_access",
         "parameters": [
           {
@@ -2772,7 +2772,7 @@
         "tags": [
           "calendars"
         ],
-        "summary": "A calendar as iCalendar or an address book as vCard, in one file with its attachments (needs `accounts.manage`).",
+        "summary": "A calendar as iCalendar or an address book as vCard, in one file with its attachments (needs `accounts.manage` and\nevery permission the account holds).",
         "operationId": "get_v1_accounts_id_collections_collection_export",
         "parameters": [
           {
@@ -2851,7 +2851,7 @@
         "tags": [
           "calendars"
         ],
-        "summary": "Stores the events of an iCalendar file in a calendar, or the contacts of a vCard file in an address book (the\nrequest body, up to 128 MiB – what an export has; 2 MiB with an idempotency key); one with a UID that is there already\nis replaced (needs `accounts.manage`). A tenant has one import of more than 2 MiB at a time (429).",
+        "summary": "Stores the events of an iCalendar file in a calendar, or the contacts of a vCard file in an address book (the\nrequest body, up to 128 MiB – what an export has; 2 MiB with an idempotency key); one with a UID that is there\nalready is replaced (needs `accounts.manage` and every permission the account holds). A tenant has one import of\nmore than 2 MiB at a time (429).",
         "operationId": "post_v1_accounts_id_collections_collection_import",
         "parameters": [
           {
@@ -3455,7 +3455,7 @@
         "tags": [
           "accounts"
         ],
-        "summary": "The copy of an account's key for the tenant's recovery key (KPR 0006, 8.2) – an administrator's app decrypts it\nwith the recovery key's secret, which never reaches kernoid (needs `accounts.manage`).",
+        "summary": "The copy of an account's key for the tenant's recovery key (KPR 0006, 8.2) – an administrator's app decrypts it with\nthe recovery key's secret, which never reaches kernoid (needs `accounts.manage` and every permission the account\nholds).",
         "operationId": "get_v1_accounts_id_e2e_recovery_copy",
         "parameters": [
           {
@@ -3627,7 +3627,7 @@
         "tags": [
           "files"
         ],
-        "summary": "Grants an account or a group of the tenant rights on an account's files or a drive – a directory and what lies\nbelow it, or the whole store – replacing an earlier grant there (needs `accounts.manage`).",
+        "summary": "Grants an account or a group of the tenant rights on an account's files or a drive – a directory and what lies below\nit, or the whole store – replacing an earlier grant there (needs `accounts.manage` and every permission the account\nholds).",
         "operationId": "put_v1_accounts_id_files_access",
         "parameters": [
           {
@@ -4173,7 +4173,7 @@
         "tags": [
           "mail"
         ],
-        "summary": "Grants an account or a group of the tenant access to an account's mail, replacing an earlier grant there (needs\n`accounts.manage`).",
+        "summary": "Grants an account or a group of the tenant access to an account's mail, replacing an earlier grant there (needs\n`accounts.manage` and every permission the account holds).",
         "operationId": "put_v1_accounts_id_mail_access",
         "parameters": [
           {
@@ -4305,7 +4305,7 @@
         "tags": [
           "mail"
         ],
-        "summary": "Stores a message (RFC 5322, the request body) in a mailbox of an account (needs `accounts.manage`).",
+        "summary": "Stores a message (RFC 5322, the request body) in a mailbox of an account (needs `accounts.manage` and every\npermission the account holds).",
         "operationId": "post_v1_accounts_id_mail_import",
         "parameters": [
           {
@@ -4378,7 +4378,7 @@
         "tags": [
           "mail"
         ],
-        "summary": "A mailbox of an account (by id or role) as mbox, with its keywords (needs `accounts.manage`).",
+        "summary": "A mailbox of an account (by id or role) as mbox, with its keywords (needs `accounts.manage` and every permission the\naccount holds).",
         "operationId": "get_v1_accounts_id_mail_mailboxes_mailbox_mbox",
         "parameters": [
           {
@@ -4435,7 +4435,7 @@
         "tags": [
           "mail"
         ],
-        "summary": "Stores the messages of an mbox (the request body, up to 128 MiB, 2 MiB with an idempotency key; larger ones with the CLI)\nin a mailbox of an account (by id or role), with their keywords (needs `accounts.manage`). A tenant has one import of more\nthan 2 MiB at a time (429).",
+        "summary": "Stores the messages of an mbox (the request body, up to 128 MiB, 2 MiB with an idempotency key; larger ones with the\nCLI) in a mailbox of an account (by id or role), with their keywords (needs `accounts.manage` and every permission\nthe account holds). A tenant has one import of more than 2 MiB at a time (429).",
         "operationId": "post_v1_accounts_id_mail_mailboxes_mailbox_mbox",
         "parameters": [
           {
@@ -4584,7 +4584,7 @@
         "tags": [
           "mail"
         ],
-        "summary": "An account's Sieve scripts (needs `accounts.manage`).",
+        "summary": "An account's Sieve scripts (needs `accounts.manage` and every permission the account holds).",
         "operationId": "get_v1_accounts_id_mail_sieve",
         "parameters": [
           {
@@ -4655,7 +4655,7 @@
         "tags": [
           "mail"
         ],
-        "summary": "Chooses the Sieve script that runs; null for none (needs `accounts.manage`).",
+        "summary": "Chooses the Sieve script that runs; null for none (needs `accounts.manage`, and to choose one every permission the\naccount holds).",
         "operationId": "put_v1_accounts_id_mail_sieve_active",
         "parameters": [
           {
@@ -4708,7 +4708,7 @@
         "tags": [
           "mail"
         ],
-        "summary": "Saves a Sieve script, checked first (needs `accounts.manage`).",
+        "summary": "Saves a Sieve script, checked first (needs `accounts.manage` and every permission the account holds).",
         "operationId": "put_v1_accounts_id_mail_sieve_name",
         "parameters": [
           {

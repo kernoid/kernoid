@@ -372,7 +372,7 @@ pub(crate) async fn access(
 }
 
 /// Grants an account or a group of the tenant access to an account's mail, replacing an earlier grant there (needs
-/// `accounts.manage`).
+/// `accounts.manage` and every permission the account holds).
 #[utoipa::path(put, path = "/v1/accounts/{id}/mail/access", tag = "mail", params(TenantHeader),
     request_body = GrantChange, responses((status = 204), (status = 400, body = Problem), (status = 404, body = Problem)))]
 pub(crate) async fn set_access(
@@ -410,7 +410,7 @@ pub(crate) async fn remove_access(
     respond(result, no_content)
 }
 
-/// An account's Sieve scripts (needs `accounts.manage`).
+/// An account's Sieve scripts (needs `accounts.manage` and every permission the account holds).
 #[utoipa::path(get, path = "/v1/accounts/{id}/mail/sieve", tag = "mail", params(TenantHeader, PageParams),
     responses((status = 200, body = List<SieveScriptView>), (status = 404, body = Problem)))]
 pub(crate) async fn sieve_scripts(
@@ -423,7 +423,7 @@ pub(crate) async fn sieve_scripts(
     part::<SieveScriptView, _>(&page, result, |view| view.name.clone())
 }
 
-/// Saves a Sieve script, checked first (needs `accounts.manage`).
+/// Saves a Sieve script, checked first (needs `accounts.manage` and every permission the account holds).
 #[utoipa::path(put, path = "/v1/accounts/{id}/mail/sieve/{name}", tag = "mail", params(TenantHeader),
     request_body = NewSieveScript, responses((status = 204), (status = 400, body = Problem)))]
 pub(crate) async fn put_sieve_script(
@@ -453,7 +453,8 @@ pub(crate) async fn remove_sieve_script(
     respond(result, no_content)
 }
 
-/// Chooses the Sieve script that runs; null for none (needs `accounts.manage`).
+/// Chooses the Sieve script that runs; null for none (needs `accounts.manage`, and to choose one every permission the
+/// account holds).
 #[utoipa::path(put, path = "/v1/accounts/{id}/mail/sieve-active", tag = "mail", params(TenantHeader),
     request_body = ActiveScript, responses((status = 204), (status = 404, body = Problem)))]
 pub(crate) async fn activate_sieve_script(
@@ -470,7 +471,8 @@ pub(crate) async fn activate_sieve_script(
     respond(result, no_content)
 }
 
-/// Stores a message (RFC 5322, the request body) in a mailbox of an account (needs `accounts.manage`).
+/// Stores a message (RFC 5322, the request body) in a mailbox of an account (needs `accounts.manage` and every
+/// permission the account holds).
 #[utoipa::path(post, path = "/v1/accounts/{id}/mail/import", tag = "mail", params(TenantHeader, ImportQuery),
     request_body(content = String, content_type = "message/rfc822"),
     responses((status = 201, body = ImportedEmail), (status = 400, body = Problem)))]
@@ -607,7 +609,8 @@ pub(crate) async fn set_retention(
     respond(mail_admin::set_retention(&state, &admin, body.trash_days, body.junk_days).await, no_content)
 }
 
-/// A mailbox of an account (by id or role) as mbox, with its keywords (needs `accounts.manage`).
+/// A mailbox of an account (by id or role) as mbox, with its keywords (needs `accounts.manage` and every permission the
+/// account holds).
 #[utoipa::path(get, path = "/v1/accounts/{id}/mail/mailboxes/{mailbox}/mbox", tag = "mail", params(TenantHeader),
     responses((status = 200, content_type = "application/mbox", body = String), (status = 404, body = Problem)))]
 pub(crate) async fn export(
@@ -644,9 +647,9 @@ pub(crate) async fn export(
     })
 }
 
-/// Stores the messages of an mbox (the request body, up to 128 MiB, 2 MiB with an idempotency key; larger ones with the CLI)
-/// in a mailbox of an account (by id or role), with their keywords (needs `accounts.manage`). A tenant has one import of more
-/// than 2 MiB at a time (429).
+/// Stores the messages of an mbox (the request body, up to 128 MiB, 2 MiB with an idempotency key; larger ones with the
+/// CLI) in a mailbox of an account (by id or role), with their keywords (needs `accounts.manage` and every permission
+/// the account holds). A tenant has one import of more than 2 MiB at a time (429).
 #[utoipa::path(post, path = "/v1/accounts/{id}/mail/mailboxes/{mailbox}/mbox", tag = "mail", params(TenantHeader),
     request_body(content = String, content_type = "application/mbox"),
     responses((status = 200, body = MboxImportView), (status = 404, body = Problem), (status = 413, body = Problem),

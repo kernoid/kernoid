@@ -85,11 +85,11 @@ pub(crate) async fn layer(State(state): State<AppState>, request: Request, next:
     let asked = [&(target.len() as u64).to_be_bytes(), target.as_bytes(), &body].concat();
     let scope = format!("{}/{}", admin.account(), admin.tenant());
     let request_key = RequestKey { instance: admin.instance(), scope: &scope, key: &key };
-    match state.identity.begin_request(request_key, &asked).await {
-        Ok(Begun::New) => {}
+    let turn = match state.identity.begin_request(request_key, &asked).await {
+        Ok(Begun::New(turn)) => turn,
         Ok(Begun::Repeated(answer)) => return repeated(answer),
         Err(error) => return Failure::from(error).into_response(),
-    }
+    };
     let (response, said) = SAID
         .scope(Said::default(), async {
             let response = next.run(Request::from_parts(parts, Body::from(body))).await;
@@ -106,9 +106,9 @@ pub(crate) async fn layer(State(state): State<AppState>, request: Request, next:
         Some(body) => {
             let etag = parts.headers.get(header::ETAG).and_then(|tag| tag.to_str().ok()).map(str::to_owned);
             let answer = KeptAnswer { status: parts.status.as_u16(), etag, body };
-            state.identity.finish_request(request_key, &answer).await
+            state.identity.finish_request(request_key, turn, &answer).await
         }
-        None => state.identity.drop_request(request_key).await,
+        None => state.identity.drop_request(request_key, turn).await,
     };
     // The request itself succeeded or failed already; its answer goes out either way.
     if let Err(error) = done {

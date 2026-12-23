@@ -287,7 +287,8 @@ already encrypted.
 A tenant may require that its accounts' secret keys can be recovered by the tenant. The tenant has a **recovery key**
 (made by an administrator's app; its secret key never on the server), and each account's app stores the protected
 copy `tenant` – the secret key encrypted to the recovery key. An administrator restores an account's key with the
-recovery key's secret in their own app. It is off by default; the web app tells each account when its tenant has it
+recovery key's secret in their own app; the copy is given only to who holds `accounts.manage` and every permission the
+account holds. It is off by default; the web app tells each account when its tenant has it
 on.
 
 ## 9. kernoid's apps

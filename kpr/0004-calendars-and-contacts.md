@@ -296,12 +296,13 @@ JMAP's `myRights` follow from the level (`mayReadFreeBusy`, `mayReadItems`, `may
 `admin`.
 
 - **Who may grant:** the owner and grantees with `admin`, for that collection; administrators with `accounts.manage`,
-  for any account of the tenant.
+  for any account of the tenant that holds no permission they lack (KPR 0002, 12.3).
 - **How it shows:** JMAP lists the owner's account in the session with only the shared collections. CalDAV and
   CardDAV show shared collections in the grantee's own home as `shared-<collection id>/`. A calendar shared at
   `freebusy` counts in free/busy requests, and nothing else of it is visible.
 - **Administration API and CLI** (`accounts.manage`): listing an account's calendars and address books, grants, and
-  import and export of whole collections as iCalendar (`.ics`) and vCard (`.vcf`) files.
+  import and export of whole collections as iCalendar (`.ics`) and vCard (`.vcf`) files. Giving access, importing and
+  exporting need every permission the account holds as well (KPR 0002, 12.3).
 - **Principals** are those of KPR 0002, 12.
 
 ### 9.1 Events that are not public
@@ -331,7 +332,7 @@ expansion of recurrences sees the object.
 - **Changes:** the journal says of each change what it is to guests: an event that becomes confidential is destroyed,
   one shown again is created, one that stays confidential is not mentioned. JMAP's `*/changes` tell a guest only of
   collections it may read. That *something* in the account changed – its state, a calendar's CTag – is not hidden.
-- **Administrators** with `accounts.manage` export calendars whole, and erasure and export of a person's data include
+- **Administrators** who may (section 9) export calendars whole, and erasure and export of a person's data include
   every event.
 
 ## 10. Tasks: version of the formats

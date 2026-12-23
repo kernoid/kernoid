@@ -15,10 +15,15 @@ import { client, currentSession } from "./session.js";
  * written – `//host`, `/\host`, or a tab in between, which browsers leave out.
  */
 const NEXT = "kernoid.next";
+/** `?factor=1`: what one is about to change needs the account's second factor, whether or not the tenant requires one. */
+const FACTOR = "kernoid.factor";
 
 export function rememberNext(): void {
-  const next = new URLSearchParams(window.location.search).get("next");
+  const query = new URLSearchParams(window.location.search);
+  const next = query.get("next");
   try {
+    if (query.get("factor") === "1") sessionStorage.setItem(FACTOR, "1");
+    else sessionStorage.removeItem(FACTOR);
     if (next && ownPage(next, window.location.origin)) {
       sessionStorage.setItem(NEXT, next);
     }
@@ -37,6 +42,15 @@ function takeNext(): string | undefined {
   }
 }
 
+function factorWanted(): boolean {
+  try {
+    return sessionStorage.getItem(FACTOR) !== null;
+  } catch {
+    // Private mode: the address still says so, unless a provider's login came between.
+    return new URLSearchParams(window.location.search).get("factor") === "1";
+  }
+}
+
 /** Within the tenant's grace period, setting up a second factor is offered once per page. */
 let offered = false;
 
@@ -48,8 +62,11 @@ export async function account(notice?: string): Promise<void> {
   // and the administration would refuse it.
   const factors = await client.secondFactors().catch(() => undefined);
   const multiFactor = session.checks.length > 1 || session.checks.includes("passkey");
+  const relogin = () => showLogin(() => account(), { notice: t("Log in again to set up a second factor.") });
+  if (factors && (factors.totp || factors.passkeys > 0) && !multiFactor && factorWanted()) {
+    return showSecondFactor(() => account(), relogin);
+  }
   if (factors?.required && !multiFactor) {
-    const relogin = () => showLogin(() => account(), { notice: t("Log in again to set up a second factor.") });
     const due = factors.setup_due && new Date(factors.setup_due) > new Date() ? factors.setup_due : null;
     if (!due) return showSecondFactor(() => account(), relogin);
     if (!offered) {

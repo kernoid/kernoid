@@ -13,7 +13,7 @@
   import { t } from "../i18n.js";
   import { notificationsSupported, notificationsWanted, setNotifications } from "../mail/notify.svelte.js";
   import { THEMES, setTheme, theme } from "../theme.svelte.js";
-  import { type AppPassword, client, deviceName, languageName, relogin, when } from "./account.js";
+  import { type AppPassword, askForFactor, client, deviceName, languageName, relogin, when } from "./account.js";
   import Connect from "./Connect.svelte";
   import MailSettings from "./MailSettings.svelte";
   import Encryption from "./Encryption.svelte";
@@ -54,7 +54,7 @@
     return stop;
   }
 
-  /** Runs a change; a request for a recent login sends one to the login and back. */
+  /** Runs a change; a request for a recent login or for the second factor sends one to the login and back. */
   async function run(work: () => Promise<string | undefined>): Promise<void> {
     busy = true;
     error = undefined;
@@ -63,7 +63,9 @@
       const text = await work();
       if (text) notice = text;
     } catch (failure) {
-      if ((failure as KernoidError).kind === "login-required") return relogin();
+      const { kind } = failure as KernoidError;
+      if (kind === "login-required") return relogin("#/account", true);
+      if (kind === "mfa-required") return askForFactor();
       error = failure;
     } finally {
       busy = false;

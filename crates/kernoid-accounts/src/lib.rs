@@ -56,6 +56,7 @@ pub mod services;
 pub mod session;
 pub mod shared;
 pub mod tenant;
+pub mod throttle;
 pub mod token;
 pub mod version;
 pub mod webhooks;
@@ -118,7 +119,8 @@ pub enum IdentityError {
     /// The session is valid, but its account lacks the permission.
     #[error("this needs the permission {0}")]
     Forbidden(role::Permission),
-    /// The tenant requires a second factor, and the session has passed only one.
+    /// The session has passed only one factor, and the tenant requires a second – or the account has one, and the change
+    /// is about how it logs in.
     #[error("this needs a login with a second factor")]
     MfaRequired,
     #[error("another request had this idempotency key")]

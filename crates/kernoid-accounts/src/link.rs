@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::{
     Identity, IdentityError, Result,
     account::{AccountEvent, AccountInfo},
-    role::{Admin, Permission},
+    role::Admin,
     session::{CHECK_IDP, CHECK_IDP_MFA, ClientMeta, NewSession},
 };
 
@@ -53,10 +53,10 @@ impl Identity {
         .await
     }
 
-    /// Unlinks an external identity from the token's own account – after a recent login, and never the last way to
-    /// log in (no password, no passkey, no other link).
+    /// Unlinks an external identity from the token's own account – after a recent login (with a second factor, if
+    /// the account has one), and never the last way to log in (no password, no passkey, no other link).
     pub async fn unlink_own(&self, instance: Uuid, token: &str, idp: Uuid, subject: &str) -> Result<()> {
-        let session = self.recent_session(instance, token).await?;
+        let session = self.factor_session(instance, token).await?;
         let account = session.account.id;
         let (instance, tenant) = self.account_owner(account).await?;
         let subject = subject.to_owned();
@@ -150,8 +150,7 @@ impl Identity {
     }
 
     pub async fn admin_unlink_account(&self, admin: &Admin, account: Uuid, idp: Uuid, subject: &str) -> Result<()> {
-        admin.require(Permission::AccountsManage)?;
-        self.admin_account(admin, account).await?;
-        self.unlink_account(account, idp, subject, &admin.creator()).await
+        let identity = self.over_account(admin, account).await?;
+        identity.unlink_account(account, idp, subject, &admin.creator()).await
     }
 }

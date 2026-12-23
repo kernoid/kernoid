@@ -1126,3 +1126,24 @@ async fn ranges_that_are_none_get_the_whole(pool: PgPool) {
     let beyond = bobs(&app, "GET", "full", &[("range", "bytes=10-")], "").await.0;
     assert_eq!(beyond, StatusCode::RANGE_NOT_SATISFIABLE);
 }
+
+/// Whoever manages accounts shares the files of those who hold no more than they do, and the tenant's drives.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_stronger_accounts_files_stay_closed(pool: PgPool) {
+    let (app, boss, clerk) = setup(&pool).await;
+    let alice = login(&app, "alice@firma.de").await;
+    assert_eq!(alice.status("PUT", &format!("/v1/roles/user_manager/account/{clerk}"), None).await, 204);
+    let bob = login(&app, "bob@firma.de").await;
+    let (_, drive) = bob.send("POST", "/v1/drives", Some(json!({ "name": "Team" }))).await;
+    let drive = drive["id"].as_str().unwrap().to_owned();
+    for (owner, open) in [(boss.to_string(), false), (drive, true)] {
+        let grant = json!({ "grantee_kind": "account", "grantee_id": clerk, "rights": "r" });
+        let status = bob.status("PUT", &format!("/v1/accounts/{owner}/files/access"), Some(grant)).await;
+        assert_eq!(status, if open { 204 } else { 403 });
+        let query = format!(
+            r#"mutation {{ setFileAccess(account: "{owner}", granteeKind: "account", granteeId: "{clerk}", rights: "r") }}"#
+        );
+        let (_, answer) = bob.send("POST", "/graphql", Some(json!({ "query": query }))).await;
+        assert_eq!(answer["errors"].is_null(), open, "{answer}");
+    }
+}

@@ -68,7 +68,10 @@ export interface paths {
         /** The app passwords of one's own account (never the passwords themselves). */
         get: operations["get_v1_account_app_passwords"];
         put?: never;
-        /** Makes an app password for one's own account (needs a recent login); the answer holds it, this once. */
+        /**
+         * Makes an app password for one's own account (needs a recent login, with a second factor if the account has
+         *     one or its tenant requires one); the answer holds it, this once.
+         */
         post: operations["post_v1_account_app_passwords"];
         delete?: never;
         options?: never;
@@ -191,7 +194,10 @@ export interface paths {
         /** The credentials linked to the session's account as logins. */
         get: operations["get_v1_account_credential_links"];
         put?: never;
-        /** Links the credential of a finished login presentation to the session's account (needs a recent login). */
+        /**
+         * Links the credential of a finished login presentation to the session's account (needs a recent login, with a second factor if
+         *     the account has one).
+         */
         post: operations["post_v1_account_credential_links"];
         delete?: never;
         options?: never;
@@ -209,7 +215,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Removes a credential linked to the session's account (needs a recent login). */
+        /**
+         * Removes a credential linked to the session's account (needs a recent login, with a second factor if
+         *     the account has one).
+         */
         delete: operations["delete_v1_account_credential_links_id"];
         options?: never;
         head?: never;
@@ -261,7 +270,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Unlinks a provider from one's own account – after a recent login, and never the last way to log in. */
+        /**
+         * Unlinks a provider from one's own account – after a recent login (with a second factor, if the account
+         *     has one), and never the last way to log in.
+         */
         delete: operations["delete_v1_account_idp_links_idp_subject"];
         options?: never;
         head?: never;
@@ -468,7 +480,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Starts registering a passkey for one's own account (needs a recent session). */
+        /**
+         * Starts registering a passkey for one's own account (needs a recent session, with a second
+         *     factor if the account has one).
+         */
         post: operations["post_v1_account_passkeys_start"];
         delete?: never;
         options?: never;
@@ -502,7 +517,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Changes the password of one's own account: needs a recent session and the current password. Every other session
+         * Changes the password of one's own account: needs a recent session – with a second factor, if the
+         *     account has one – and the current password. Every other session
          *     of the account ends.
          */
         put: operations["put_v1_account_password"];
@@ -614,7 +630,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Generates new recovery codes for one's own account (needs a recent session); earlier ones stop working. */
+        /**
+         * Generates new recovery codes for one's own account (needs a recent session, with a second
+         *     factor if the account has one); earlier ones stop working.
+         */
         post: operations["post_v1_account_recovery_codes"];
         delete?: never;
         options?: never;
@@ -631,7 +650,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Proposes a TOTP secret for one's own account (needs a recent session). */
+        /**
+         * Proposes a TOTP secret for one's own account (needs a recent session, with a second
+         *     factor if the account has one).
+         */
         post: operations["post_v1_account_totp"];
         /** Removes TOTP from one's own account. */
         delete: operations["delete_v1_account_totp"];
@@ -726,10 +748,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Adds an alias on a verified domain of the tenant (needs `accounts.manage`). */
+        /** Adds an alias on a verified domain of the tenant (needs `accounts.manage` and every permission the account holds). */
         put: operations["put_v1_accounts_id_aliases_address"];
         post?: never;
-        /** Removes an alias; the login name cannot be removed (needs `accounts.manage`). */
+        /** Removes an alias; the login name cannot be removed (needs `accounts.manage` and every permission the account holds). */
         delete: operations["delete_v1_accounts_id_aliases_address"];
         options?: never;
         head?: never;
@@ -779,8 +801,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Grants an account or a group of the tenant a level on a calendar or address book of an account, replacing an
-         *     earlier grant (needs `accounts.manage`).
+         * Grants an account or a group of the tenant a level on a calendar or address book of an account, replacing an earlier
+         *     grant (needs `accounts.manage` and every permission the account holds).
          */
         put: operations["put_v1_accounts_id_collections_collection_access"];
         post?: never;
@@ -798,7 +820,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A calendar as iCalendar or an address book as vCard, in one file with its attachments (needs `accounts.manage`). */
+        /**
+         * A calendar as iCalendar or an address book as vCard, in one file with its attachments (needs `accounts.manage` and
+         *     every permission the account holds).
+         */
         get: operations["get_v1_accounts_id_collections_collection_export"];
         put?: never;
         post?: never;
@@ -819,8 +844,9 @@ export interface paths {
         put?: never;
         /**
          * Stores the events of an iCalendar file in a calendar, or the contacts of a vCard file in an address book (the
-         *     request body, up to 128 MiB – what an export has; 2 MiB with an idempotency key); one with a UID that is there already
-         *     is replaced (needs `accounts.manage`). A tenant has one import of more than 2 MiB at a time (429).
+         *     request body, up to 128 MiB – what an export has; 2 MiB with an idempotency key); one with a UID that is there
+         *     already is replaced (needs `accounts.manage` and every permission the account holds). A tenant has one import of
+         *     more than 2 MiB at a time (429).
          */
         post: operations["post_v1_accounts_id_collections_collection_import"];
         delete?: never;
@@ -947,8 +973,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The copy of an account's key for the tenant's recovery key (KPR 0006, 8.2) – an administrator's app decrypts it
-         *     with the recovery key's secret, which never reaches kernoid (needs `accounts.manage`).
+         * The copy of an account's key for the tenant's recovery key (KPR 0006, 8.2) – an administrator's app decrypts it with
+         *     the recovery key's secret, which never reaches kernoid (needs `accounts.manage` and every permission the account
+         *     holds).
          */
         get: operations["get_v1_accounts_id_e2e_recovery_copy"];
         put?: never;
@@ -986,8 +1013,9 @@ export interface paths {
         /** Who may use an account's files or a drive (needs `accounts.manage`). */
         get: operations["get_v1_accounts_id_files_access"];
         /**
-         * Grants an account or a group of the tenant rights on an account's files or a drive – a directory and what lies
-         *     below it, or the whole store – replacing an earlier grant there (needs `accounts.manage`).
+         * Grants an account or a group of the tenant rights on an account's files or a drive – a directory and what lies below
+         *     it, or the whole store – replacing an earlier grant there (needs `accounts.manage` and every permission the account
+         *     holds).
          */
         put: operations["put_v1_accounts_id_files_access"];
         post?: never;
@@ -1094,7 +1122,7 @@ export interface paths {
         get: operations["get_v1_accounts_id_mail_access"];
         /**
          * Grants an account or a group of the tenant access to an account's mail, replacing an earlier grant there (needs
-         *     `accounts.manage`).
+         *     `accounts.manage` and every permission the account holds).
          */
         put: operations["put_v1_accounts_id_mail_access"];
         post?: never;
@@ -1114,7 +1142,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stores a message (RFC 5322, the request body) in a mailbox of an account (needs `accounts.manage`). */
+        /**
+         * Stores a message (RFC 5322, the request body) in a mailbox of an account (needs `accounts.manage` and every
+         *     permission the account holds).
+         */
         post: operations["post_v1_accounts_id_mail_import"];
         delete?: never;
         options?: never;
@@ -1129,13 +1160,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A mailbox of an account (by id or role) as mbox, with its keywords (needs `accounts.manage`). */
+        /**
+         * A mailbox of an account (by id or role) as mbox, with its keywords (needs `accounts.manage` and every permission the
+         *     account holds).
+         */
         get: operations["get_v1_accounts_id_mail_mailboxes_mailbox_mbox"];
         put?: never;
         /**
-         * Stores the messages of an mbox (the request body, up to 128 MiB, 2 MiB with an idempotency key; larger ones with the CLI)
-         *     in a mailbox of an account (by id or role), with their keywords (needs `accounts.manage`). A tenant has one import of more
-         *     than 2 MiB at a time (429).
+         * Stores the messages of an mbox (the request body, up to 128 MiB, 2 MiB with an idempotency key; larger ones with the
+         *     CLI) in a mailbox of an account (by id or role), with their keywords (needs `accounts.manage` and every permission
+         *     the account holds). A tenant has one import of more than 2 MiB at a time (429).
          */
         post: operations["post_v1_accounts_id_mail_mailboxes_mailbox_mbox"];
         delete?: never;
@@ -1168,7 +1202,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** An account's Sieve scripts (needs `accounts.manage`). */
+        /** An account's Sieve scripts (needs `accounts.manage` and every permission the account holds). */
         get: operations["get_v1_accounts_id_mail_sieve"];
         put?: never;
         post?: never;
@@ -1186,7 +1220,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Chooses the Sieve script that runs; null for none (needs `accounts.manage`). */
+        /**
+         * Chooses the Sieve script that runs; null for none (needs `accounts.manage`, and to choose one every permission the
+         *     account holds).
+         */
         put: operations["put_v1_accounts_id_mail_sieve_active"];
         post?: never;
         delete?: never;
@@ -1203,7 +1240,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Saves a Sieve script, checked first (needs `accounts.manage`). */
+        /** Saves a Sieve script, checked first (needs `accounts.manage` and every permission the account holds). */
         put: operations["put_v1_accounts_id_mail_sieve_name"];
         post?: never;
         /** Removes a Sieve script (needs `accounts.manage`). */
@@ -7741,7 +7778,7 @@ export interface operations {
                     "application/json": components["schemas"]["AppPasswordCreated"];
                 };
             };
-            /** @description no recent login */
+            /** @description no recent login, or one without a second factor */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8283,7 +8320,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description no valid session, or not recent enough */
+            /** @description no valid session, or not recent enough or without the second factor the account has */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8881,7 +8918,7 @@ export interface operations {
                     "application/json": components["schemas"]["Created"];
                 };
             };
-            /** @description the registration did not pass, or no recent session */
+            /** @description the registration did not pass, no recent session, or one without the second factor the account has */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -8959,7 +8996,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description wrong current password, or no recent session */
+            /** @description wrong current password, no recent session, or one without the second factor the account has */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -9227,7 +9264,7 @@ export interface operations {
                     "application/json": components["schemas"]["RecoveryCodes"];
                 };
             };
-            /** @description no valid or no recent session */
+            /** @description no valid or no recent session, or one without the second factor the account has */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -9255,7 +9292,7 @@ export interface operations {
                     "application/json": components["schemas"]["TotpSetupView"];
                 };
             };
-            /** @description no valid or no recent session */
+            /** @description no valid or no recent session, or one without the second factor the account has */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -9313,7 +9350,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description wrong code, or no recent session */
+            /** @description wrong code, no recent session, or one without the second factor the account has */
             401: {
                 headers: {
                     [name: string]: unknown;

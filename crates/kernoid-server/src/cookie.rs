@@ -27,37 +27,45 @@ const PLAIN_NAME: &str = "kernoid-session";
 pub const CSRF_HEADER: &str = "kernoid-csrf";
 
 /// Whether the installation is reached over HTTPS – then the cookie is `Secure` and `__Host-` bound.
-fn secure(state: &AppState) -> bool {
+pub(crate) fn secure(state: &AppState) -> bool {
     state.oidc.issuer("").starts_with("https:")
 }
 
-fn name(state: &AppState) -> &'static str {
-    if secure(state) { SECURE_NAME } else { PLAIN_NAME }
+fn name(secure: bool) -> &'static str {
+    if secure { SECURE_NAME } else { PLAIN_NAME }
 }
 
 /// `Set-Cookie` for a new session.
 pub(crate) fn set(state: &AppState, token: &str, expires_at: Timestamp) -> HeaderValue {
     let seconds = (expires_at - Timestamp::now()).as_secs().max(0);
+    let name = name(secure(state));
     let secure = if secure(state) { "; Secure" } else { "" };
-    let cookie = format!("{}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}", name(state));
+    let cookie = format!("{name}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}");
     HeaderValue::from_str(&cookie).expect("a session token is a header value")
 }
 
 /// `Set-Cookie` that removes the session cookie.
 pub(crate) fn clear(state: &AppState) -> HeaderValue {
+    let name = name(secure(state));
     let secure = if secure(state) { "; Secure" } else { "" };
-    let cookie = format!("{}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}", name(state));
+    let cookie = format!("{name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}");
     HeaderValue::from_str(&cookie).expect("a cookie header value")
 }
 
 /// Whether the request carries the session cookie.
-pub(crate) fn present(headers: &HeaderMap) -> bool {
-    from_cookie(headers).is_some()
+pub(crate) fn present(state: &AppState, headers: &HeaderMap) -> bool {
+    from_cookie(headers, secure(state)).is_some()
 }
 
-/// The session token in the request's cookies, if any.
-pub(crate) fn from_cookie(headers: &HeaderMap) -> Option<String> {
-    value(headers, |name| name == SECURE_NAME || name == PLAIN_NAME)
+/// Whether there is a session cookie of either name: for the limits, which only ask whether credentials came at all.
+pub(crate) fn any(headers: &HeaderMap) -> bool {
+    from_cookie(headers, true).or_else(|| from_cookie(headers, false)).is_some()
+}
+
+/// The session token in the request's cookies, if any. Over HTTPS only the `__Host-` cookie counts: the plain one could
+/// be set by a sister domain, or by an answer over plain HTTP, and put someone into another's session.
+pub(crate) fn from_cookie(headers: &HeaderMap, secure: bool) -> Option<String> {
+    value(headers, |given| given == name(secure))
         // Only a session is ever put there; a token to administer comes in the header alone (KPR 0024, 6).
         .filter(|token| !kernoid_passport::admin_scope::is_admin_token(token))
 }
@@ -133,7 +141,7 @@ fn own_origin(origin: &str, instance: &InstanceInfo, secure: bool) -> bool {
 /// the instance, as [`session_token`] takes it – for those who only see the headers (the relay's founders).
 #[cfg(feature = "relay")]
 pub(crate) fn posted_session(headers: &HeaderMap, instance: &InstanceInfo, secure: bool) -> Option<String> {
-    let token = from_cookie(headers)?;
+    let token = from_cookie(headers, secure)?;
     let origin = headers.get(header::ORIGIN).and_then(|origin| origin.to_str().ok())?;
     (headers.get(CSRF_HEADER).is_some() && own_origin(origin, instance, secure)).then_some(token)
 }
@@ -160,7 +168,7 @@ pub(crate) fn session_token(
     if let Some(token) = sessions::bearer(headers) {
         return Ok(token);
     }
-    let token = from_cookie(headers).ok_or_else(|| sessions::problem(IdentityError::InvalidSession))?;
+    let token = from_cookie(headers, secure(state)).ok_or_else(|| sessions::problem(IdentityError::InvalidSession))?;
     if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
         return Ok(token);
     }
@@ -181,9 +189,21 @@ mod tests {
     fn the_session_cookie_is_found_among_others() {
         let mut headers = HeaderMap::new();
         headers.insert(header::COOKIE, HeaderValue::from_static("theme=dark; __Host-kernoid-session=ks1.a.b; x=1"));
-        assert_eq!(from_cookie(&headers).as_deref(), Some("ks1.a.b"));
+        assert_eq!(from_cookie(&headers, true).as_deref(), Some("ks1.a.b"));
+        assert_eq!(from_cookie(&headers, false), None);
         headers.insert(header::COOKIE, HeaderValue::from_static("kernoid-session-other=nope"));
-        assert_eq!(from_cookie(&headers), None);
+        assert_eq!(from_cookie(&headers, false), None);
+    }
+
+    #[test]
+    fn over_https_only_the_cookie_bound_to_the_host_counts() {
+        let mut headers = HeaderMap::new();
+        let both = "kernoid-session=ks1.planted.x; __Host-kernoid-session=ks1.own.y";
+        headers.insert(header::COOKIE, HeaderValue::from_static(both));
+        assert_eq!(from_cookie(&headers, true).as_deref(), Some("ks1.own.y"));
+        headers.insert(header::COOKIE, HeaderValue::from_static("kernoid-session=ks1.planted.x"));
+        assert_eq!(from_cookie(&headers, true), None);
+        assert_eq!(from_cookie(&headers, false).as_deref(), Some("ks1.planted.x"));
     }
 
     #[test]

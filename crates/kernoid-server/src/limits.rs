@@ -176,9 +176,9 @@ enum Credentials {
 }
 
 impl Credentials {
-    fn of(headers: &HeaderMap) -> Option<Self> {
+    fn of(headers: &HeaderMap, secure: bool) -> Option<Self> {
         let Some(given) = headers.get(header::AUTHORIZATION) else {
-            return cookie::from_cookie(headers).map(Self::Bearer);
+            return cookie::from_cookie(headers, secure).map(Self::Bearer);
         };
         let bearer = given
             .to_str()
@@ -232,7 +232,7 @@ pub(crate) async fn anonymous(State(state): State<AppState>, request: Request, n
         return next.run(request).await;
     }
     let address = client.address;
-    let Some(credentials) = Credentials::of(request.headers()) else {
+    let Some(credentials) = Credentials::of(request.headers(), cookie::secure(&state)) else {
         return match limits.anonymous(address).await {
             Ok(()) => next.run(request).await,
             Err(refused) => refused.into_response(),
@@ -272,7 +272,7 @@ pub(crate) async fn anonymous(State(state): State<AppState>, request: Request, n
 /// The bounds of every other request, for a transfer to a program's own route ([`crate::router_with`]) that comes
 /// without credentials. With some – valid or not – the route's handler sees to it that they are before it reads.
 pub(crate) async fn unknown_transfers(request: Request, next: Next) -> Response {
-    if Credentials::of(request.headers()).is_some() {
+    if request.headers().contains_key(header::AUTHORIZATION) || cookie::any(request.headers()) {
         return next.run(request).await;
     }
     let bounded = |request: Request| request.map(|body| Body::new(Limited::new(body, crate::BODY_LIMIT)));
@@ -761,13 +761,17 @@ mod tests {
         let of = |headers: &[(header::HeaderName, &'static str)]| {
             let headers: HeaderMap =
                 headers.iter().map(|(name, value)| (name.clone(), header::HeaderValue::from_static(value))).collect();
-            Credentials::of(&headers).map(|credentials| credentials.hash())
+            Credentials::of(&headers, false).map(|credentials| credentials.hash())
         };
         let (cookie, bearer) =
             ((header::COOKIE, "kernoid-session=ks1.a.b"), (header::AUTHORIZATION, "bearer  ks1.a.b"));
         assert_eq!(of(&[]), None);
         assert_eq!(of(std::slice::from_ref(&cookie)), of(&[bearer]));
         assert_ne!(of(&[cookie.clone(), (header::AUTHORIZATION, "x")]), of(&[cookie]));
+        // Over HTTPS the cookie without `__Host-` is none.
+        let headers =
+            HeaderMap::from_iter([(header::COOKIE, header::HeaderValue::from_static("kernoid-session=ks1.a.b"))]);
+        assert!(Credentials::of(&headers, true).is_none());
         // A scheme without anything is something nobody recognises, not nothing.
         assert!(of(&[(header::AUTHORIZATION, "Bearer")]).is_some());
     }
