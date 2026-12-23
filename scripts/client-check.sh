@@ -140,4 +140,4 @@ KERNOID_TEST_RELAY="http://127.0.0.1:$port/relay/kernoid" \
 KERNOID_TEST_RELAY="http://127.0.0.1:$port/relay/kernoid" \
     cargo test --manifest-path "$root/kit/Cargo.toml" --locked -p kernoid-spaces --features collections --test collections \
     || { tail -n 30 "$work/server.log"; fail "collections through the relay"; }
-echo "the SDKs and the sync, the file shells' core, the bridge's tasks and notifications and the spaces work against kernoid"
+echo "the SDKs and the sync, the file shells' core, the bridge's tasks, notifications and attachments and the spaces work against kernoid"
