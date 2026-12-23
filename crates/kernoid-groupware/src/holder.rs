@@ -11,11 +11,14 @@ use kernoid_privacy::{
     archive::Paths,
     holder::{ArchiveWriter, BoxFuture, DataKind, Erased, Holder, HolderError, Location, Scope, Subject},
 };
-use kernoid_store::subject::{person, uuids};
+use kernoid_store::{
+    garbage,
+    subject::{person, uuids},
+};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{Groupware, Viewer};
+use crate::{Groupware, Viewer, attachments};
 
 /// The kinds of data of this store.
 pub const CALENDARS: &str = "calendars";
@@ -36,7 +39,7 @@ impl GroupwareHolder {
         Self { groupware }
     }
 
-    async fn erase_collections(&self, account: Uuid, calendars: bool, contacts: bool) -> sqlx::Result<()> {
+    async fn erase_collections(&self, account: Uuid, calendars: bool, contacts: bool) -> crate::Result<()> {
         let mut tx = self.groupware.pool().begin().await?;
         if calendars {
             // About the lists and tasks of others, which stay as they are – also without a store of one's own.
@@ -47,13 +50,10 @@ impl GroupwareHolder {
             sqlx::query!("DELETE FROM groupware_changes WHERE only_for = $1", account).execute(&mut *tx).await?;
         }
         // The row every change of the store takes first; none: there is no store.
-        let locked =
-            sqlx::query_scalar!("SELECT account_id FROM mail_accounts WHERE account_id = $1 FOR UPDATE", account)
-                .fetch_optional(&mut *tx)
-                .await?;
-        if locked.is_none() {
-            return tx.commit().await;
-        }
+        let locked = sqlx::query!("SELECT tenant_id FROM mail_accounts WHERE account_id = $1 FOR UPDATE", account)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some(locked) = locked else { return Ok(tx.commit().await?) };
         if calendars {
             sqlx::query!("DELETE FROM task_notifications WHERE account_id = $1", account).execute(&mut *tx).await?;
             sqlx::query!("DELETE FROM calendar_notifications WHERE account_id = $1", account).execute(&mut *tx).await?;
@@ -103,6 +103,21 @@ impl GroupwareHolder {
             .await?;
             sqlx::query!("DELETE FROM addressbooks WHERE account_id = $1", account).execute(&mut *tx).await?;
         }
+        // What was attached goes with the last object that named it, whoever shares it keeps it, and what was stored
+        // for an object that never came goes too.
+        let tenant = locked.tenant_id;
+        let freed = attachments::release(&mut tx, tenant, account, None).await?;
+        sqlx::query!("DELETE FROM groupware_blobs WHERE account_id = $1 AND staged_by IS NOT NULL", account)
+            .execute(&mut *tx)
+            .await?;
+        garbage::sooner(&mut tx, tenant, &format!("groupware/{account}/")).await?;
+        sqlx::query!(
+            "UPDATE mail_accounts SET used_bytes = greatest(used_bytes - $2, 0) WHERE account_id = $1",
+            account,
+            freed,
+        )
+        .execute(&mut *tx)
+        .await?;
         // With the last collection the store ends; the mail store's row stays until its holder is done.
         sqlx::query!(
             "DELETE FROM groupware_accounts WHERE account_id = $1
@@ -112,7 +127,7 @@ impl GroupwareHolder {
         )
         .execute(&mut *tx)
         .await?;
-        tx.commit().await
+        Ok(tx.commit().await?)
     }
 
     /// What the person keeps for themselves about the lists and tasks of others.

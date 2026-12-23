@@ -1,0 +1,608 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! What is attached to events and tasks, and the pictures of contacts (KPR 0004, 20): contents of any size in object
+//! storage, named in an object's text by a URI of kernoid's own – [`reference()`] – in the place where another one
+//! would stand.
+//!
+//! **The text is what counts.** Every write of an object counts anew what its text names, in the same transaction and
+//! under the store's row. A content is stored first ([`Groupware::store_attachment`]) and belongs to nobody until an
+//! object names it; from then on it counts against the store's quota, once, and it goes with the last object that names
+//! it. Two accounts may share the parts of a content ([`Groupware::take_attachment`]), never the row.
+
+use std::collections::BTreeSet;
+
+use bytes::Bytes;
+use futures_util::Stream;
+use jiff::Timestamp;
+use kernoid_mail::StoreChange;
+use kernoid_pim::{Component, Property, ical, vcard};
+use kernoid_store::{
+    BlobError, garbage,
+    parts::{self, Stored},
+};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::{Groupware, GroupwareError, Level, Result, Viewer, contact_path, event_path};
+
+/// Most attachments one object names.
+pub const MAX_ATTACHMENTS: usize = 20;
+
+/// The scheme of the URI that names a content in a stored object. It is never sent: each protocol above puts its own
+/// address in its place.
+const SCHEME: &str = "kernoid-blob:";
+
+/// The properties whose value may name a content.
+const NAMING: [&str; 7] = ["ATTACH", "IMAGE", "LINK", "URL", "PHOTO", "LOGO", "SOUND"];
+
+/// A content that events, tasks or contacts of an account name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attachment {
+    pub id: Uuid,
+    pub account: Uuid,
+    pub media_type: String,
+    pub size: u64,
+    tenant: Uuid,
+    prefix: String,
+    stored: Stored,
+}
+
+/// The kinds of objects whose attachments are asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttachedTo {
+    pub events: bool,
+    pub tasks: bool,
+    pub contacts: bool,
+}
+
+impl AttachedTo {
+    pub const ANY: Self = Self { events: true, tasks: true, contacts: true };
+    /// What a login for tasks alone reaches (KPR 0004, 13.6).
+    pub const TASKS: Self = Self { events: false, tasks: true, contacts: false };
+}
+
+/// The object whose text is counted.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Object {
+    Event(Uuid),
+    Contact(Uuid),
+}
+
+impl Object {
+    fn ids(self) -> (Option<Uuid>, Option<Uuid>) {
+        match self {
+            Self::Event(id) => (Some(id), None),
+            Self::Contact(id) => (None, Some(id)),
+        }
+    }
+}
+
+/// The URI that names a content in an object's text.
+pub fn reference(id: Uuid) -> String {
+    format!("{SCHEME}{id}")
+}
+
+/// The content a URI names, if it is one of kernoid's.
+pub fn referenced(uri: &str) -> Option<Uuid> {
+    uri.trim().strip_prefix(SCHEME).and_then(|id| Uuid::parse_str(id).ok())
+}
+
+/// The content a property names. Texts may say what they like: only what holds a URI names one.
+pub fn named_by(property: &Property) -> Option<Uuid> {
+    if NAMING.iter().any(|name| property.is(name)) { referenced(&property.value) } else { None }
+}
+
+/// The contents an iCalendar object names – in its events and tasks, not in their alarms, which each person has of
+/// their own.
+fn named_in(object: &Component) -> BTreeSet<Uuid> {
+    object.schedulable().flat_map(|component| &component.properties).filter_map(named_by).collect()
+}
+
+/// The contents an iCalendar object or a vCard names.
+pub fn named(text: &str) -> BTreeSet<Uuid> {
+    // Most name none, and reading them again is saved. A line may be folded within the scheme.
+    if !text.contains("kernoid") && !text.contains("\n ") && !text.contains("\n\t") {
+        return BTreeSet::new();
+    }
+    if let Ok(object) = ical::parse(text) {
+        return named_in(&object);
+    }
+    let cards = vcard::parse_all(text).unwrap_or_default();
+    cards.iter().flat_map(|card| &card.properties).filter_map(named_by).collect()
+}
+
+/// An iCalendar object or a vCard with other properties in the place of those that name contents – as `change` leaves
+/// them, or without them where it answers `false`; `None` if it names none.
+pub(crate) fn rewritten(text: &str, mut change: impl FnMut(&mut Property, Uuid) -> bool) -> Option<String> {
+    if named(text).is_empty() {
+        return None;
+    }
+    let mut change = |property: &mut Property| match named_by(property) {
+        Some(id) => change(property, id),
+        None => true,
+    };
+    if let Ok(mut object) = ical::parse(text) {
+        for component in object.schedulable_mut() {
+            component.properties.retain_mut(&mut change);
+        }
+        return Some(object.to_string());
+    }
+    let mut cards = vcard::parse_all(text).ok()?;
+    let mut out = String::new();
+    for card in &mut cards {
+        card.properties.retain_mut(&mut change);
+        out.push_str(&card.to_string());
+    }
+    Some(out)
+}
+
+/// Holds, until the transaction ends, what decides whether parts are still named: the rows of several accounts may
+/// share them, and each store is changed under its own row alone. Taken at once and in order.
+async fn lock_prefixes(connection: &mut PgConnection, prefixes: &[String]) -> Result<()> {
+    /// Tells these locks from other advisory locks of two numbers.
+    const CLASS: i32 = 0x6b67_7078;
+    if prefixes.is_empty() {
+        return Ok(());
+    }
+    sqlx::query!(
+        r#"SELECT 1 AS "locked!" FROM (SELECT DISTINCT hashtext(p) & 1023 AS key FROM unnest($2::text[]) p
+                                       ORDER BY key OFFSET 0) k, LATERAL pg_advisory_xact_lock($1::int, k.key)"#,
+        CLASS,
+        prefixes,
+    )
+    .fetch_all(connection)
+    .await?;
+    Ok(())
+}
+
+async fn shared(connection: &mut PgConnection, prefix: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM groupware_blobs WHERE prefix = $1 AND staged_by IS NULL) AS "shared!""#,
+        prefix,
+    )
+    .fetch_one(connection)
+    .await?)
+}
+
+/// Removes contents of the account no object names any more – those of `ids`, or any – and hands parts nobody shares to
+/// the garbage; returns the bytes that count no longer. The store's row is taken.
+pub(crate) async fn release(
+    connection: &mut PgConnection,
+    tenant: Uuid,
+    account: Uuid,
+    ids: Option<&[Uuid]>,
+) -> Result<i64> {
+    let unnamed = sqlx::query!(
+        "SELECT b.id, b.prefix, b.parts, b.size FROM groupware_blobs b
+         WHERE b.account_id = $1 AND b.staged_by IS NULL AND ($2::uuid[] IS NULL OR b.id = ANY($2))
+           AND NOT EXISTS (SELECT 1 FROM groupware_blob_uses u WHERE u.blob_id = b.id)",
+        account,
+        ids as Option<&[Uuid]>,
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    if unnamed.is_empty() {
+        return Ok(0);
+    }
+    let prefixes: Vec<String> = unnamed.iter().map(|blob| blob.prefix.clone()).collect();
+    lock_prefixes(connection, &prefixes).await?;
+    let gone: Vec<Uuid> = unnamed.iter().map(|blob| blob.id).collect();
+    sqlx::query!("DELETE FROM groupware_blobs WHERE id = ANY($1)", &gone).execute(&mut *connection).await?;
+    let mut freed = 0;
+    for blob in unnamed {
+        freed += blob.size;
+        if !shared(connection, &blob.prefix).await? {
+            parts::mark_now(connection, tenant, &blob.prefix, blob.parts as u32).await?;
+        }
+    }
+    Ok(freed)
+}
+
+/// [`release`] in a change of the store, whose quota gets the room back.
+pub(crate) async fn release_all(change: &mut StoreChange) -> Result<()> {
+    let (tenant, account) = (change.tenant(), change.account());
+    let freed = release(change.connection(), tenant, account, None).await?;
+    if freed > 0 {
+        change.charge(-freed).await?;
+    }
+    Ok(())
+}
+
+/// Counts what an object names, in the change that wrote it, after its row: what is stored and waiting is taken, what
+/// it named before and names no more is given up. A content that is there already is named by the account itself; a
+/// guest names what the object had, or what was stored for them. `before` is the text that was replaced: what it named
+/// although it is gone may stay named.
+pub(crate) async fn count(
+    change: &mut StoreChange,
+    viewer: Viewer,
+    object: Object,
+    modseq: i64,
+    named: &BTreeSet<Uuid>,
+    before: Option<&str>,
+) -> Result<()> {
+    let (event, contact) = object.ids();
+    let (tenant, account) = (change.tenant(), change.account());
+    let known: BTreeSet<Uuid> = sqlx::query_scalar!(
+        "SELECT blob_id FROM groupware_blob_uses WHERE event_id = $1 OR contact_id = $2",
+        event,
+        contact,
+    )
+    .fetch_all(change.connection())
+    .await?
+    .into_iter()
+    .collect();
+    if named.is_empty() && known.is_empty() {
+        return Ok(());
+    }
+    if named.len() > MAX_ATTACHMENTS {
+        return Err(GroupwareError::Invalid(format!("an object has at most {MAX_ATTACHMENTS} attachments")));
+    }
+    let added: Vec<Uuid> = named.difference(&known).copied().collect();
+    let left: Vec<Uuid> = known.difference(named).copied().collect();
+    let found = sqlx::query!(
+        r#"SELECT id, prefix, parts, size, staged_by, created_at > now() - make_interval(secs => $3) AS "fresh!"
+           FROM groupware_blobs WHERE account_id = $1 AND id = ANY($2)"#,
+        account,
+        &added,
+        garbage::PENDING.as_secs() as f64,
+    )
+    .fetch_all(change.connection())
+    .await?;
+    let (mut names, mut taken, mut missing) = (named.intersection(&known).copied().collect::<Vec<_>>(), vec![], vec![]);
+    for id in added {
+        match found.iter().find(|blob| blob.id == id) {
+            Some(blob) if blob.staged_by.is_some() && blob.staged_by == Some(viewer.user()) && blob.fresh => {
+                taken.push(blob);
+                names.push(id);
+            }
+            Some(blob) if blob.staged_by.is_none() && viewer.is_owner() => names.push(id),
+            _ => missing.push(id),
+        }
+    }
+    if !missing.is_empty() {
+        let before = before.map(self::named).unwrap_or_default();
+        if missing.iter().any(|id| !before.contains(id)) {
+            return Err(GroupwareError::NoAttachment);
+        }
+    }
+    // Everything this may give up or take, locked at once, so that two changes cannot wait for each other.
+    let mut prefixes: Vec<String> = taken.iter().map(|blob| blob.prefix.clone()).collect();
+    prefixes.extend(
+        sqlx::query_scalar!("SELECT prefix FROM groupware_blobs WHERE id = ANY($1)", &left)
+            .fetch_all(change.connection())
+            .await?,
+    );
+    lock_prefixes(change.connection(), &prefixes).await?;
+    for blob in taken {
+        change.charge(blob.size).await?;
+        let connection = change.connection();
+        // Parts another content names are kept already; new ones are taken back from the garbage.
+        if !shared(connection, &blob.prefix).await?
+            && !parts::keep(connection, tenant, &blob.prefix, blob.parts as u32).await?
+        {
+            return Err(GroupwareError::NoAttachment);
+        }
+        sqlx::query!("UPDATE groupware_blobs SET staged_by = NULL WHERE id = $1", blob.id).execute(connection).await?;
+    }
+    sqlx::query!("DELETE FROM groupware_blob_uses WHERE (event_id = $1 OR contact_id = $2)", event, contact,)
+        .execute(change.connection())
+        .await?;
+    sqlx::query!(
+        "INSERT INTO groupware_blob_uses (blob_id, event_id, contact_id, modseq) SELECT b, $2, $3, $4 FROM unnest($1::uuid[]) b",
+        &names,
+        event,
+        contact,
+        modseq,
+    )
+    .execute(change.connection())
+    .await?;
+    if !left.is_empty() {
+        let freed = release(change.connection(), tenant, account, Some(&left)).await?;
+        if freed > 0 {
+            change.charge(-freed).await?;
+        }
+    }
+    Ok(())
+}
+
+impl From<parts::PartsError> for GroupwareError {
+    fn from(error: parts::PartsError) -> Self {
+        match kernoid_mail::MailError::from(error) {
+            kernoid_mail::MailError::TooLarge { limit } => Self::TooLarge { limit },
+            other => other.into(),
+        }
+    }
+}
+
+impl Groupware {
+    /// Stores a content for an object of `account`'s store that `user` writes next, naming it by [`reference()`]; one
+    /// nobody names within the hour is gone. What it is allowed to be is for the caller to say, up to `limit` bytes.
+    pub async fn store_attachment<S, E>(
+        &self,
+        user: Uuid,
+        account: Uuid,
+        media_type: &str,
+        content: S,
+        limit: u64,
+    ) -> Result<Attachment>
+    where
+        S: Stream<Item = std::result::Result<Bytes, E>>,
+        E: std::fmt::Display,
+    {
+        let read = self.read(account).await?;
+        let tenant = read.tenant();
+        read.finish().await?;
+        let id = Uuid::now_v7();
+        let prefix = format!("groupware/{account}/{id}");
+        let due = Timestamp::now() + garbage::PENDING;
+        let stored = parts::put(self.mail().blobs(), self.pool(), tenant, &prefix, content, limit, due).await?;
+        let media_type = media_type.to_owned();
+        self.stage(user, Attachment { id, account, media_type, size: stored.size, tenant, prefix, stored }).await
+    }
+
+    /// Notes a content that waits for `user` to name it.
+    async fn stage(&self, user: Uuid, attachment: Attachment) -> Result<Attachment> {
+        sqlx::query!(
+            "INSERT INTO groupware_blobs (id, account_id, prefix, parts, size, sha256, media_type, staged_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            attachment.id,
+            attachment.account,
+            attachment.prefix,
+            attachment.stored.parts as i32,
+            attachment.stored.size as i64,
+            &attachment.stored.sha256[..],
+            attachment.media_type,
+            user,
+        )
+        .execute(self.pool())
+        .await?;
+        Ok(attachment)
+    }
+
+    /// A content of `account` that `user` may read: some object that names it – of the kinds in `of` – is shown to them
+    /// with it. An attachment is as closed as what it is attached to.
+    pub async fn attachment(&self, user: Uuid, account: Uuid, id: Uuid, of: AttachedTo) -> Result<Attachment> {
+        const MISSING: GroupwareError = GroupwareError::NoAttachment;
+        let row = sqlx::query!(
+            "SELECT b.media_type, b.size, b.parts, b.prefix, b.sha256, a.tenant_id
+             FROM groupware_blobs b JOIN accounts a ON a.id = b.account_id
+             WHERE b.id = $1 AND b.account_id = $2 AND b.staged_by IS NULL",
+            id,
+            account,
+        )
+        .fetch_optional(self.pool())
+        .await?
+        .ok_or(MISSING)?;
+        let uses = sqlx::query!(
+            r#"SELECT u.event_id, coalesce(e.component, '') AS "component!",
+                      coalesce(e.calendar_id, c.addressbook_id) AS "collection!"
+               FROM groupware_blob_uses u
+               LEFT JOIN calendar_events e ON e.id = u.event_id LEFT JOIN contacts c ON c.id = u.contact_id
+               WHERE u.blob_id = $1"#,
+            id,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        let access = self.access(user, account).await?;
+        let mut readable = false;
+        for used in uses {
+            let wanted = match used.event_id {
+                Some(_) if used.component == "VTODO" => of.tasks,
+                Some(_) => of.events,
+                None => of.contacts,
+            };
+            if !wanted || !access.allows(used.collection, Level::Read) {
+                continue;
+            }
+            readable = match used.event_id {
+                Some(event) if !access.owned => {
+                    let shown = self.event_data(access.viewer(), &[event]).await?.pop();
+                    shown.is_some_and(|(_, text)| named(&text).contains(&id))
+                }
+                _ => true,
+            };
+            if readable {
+                break;
+            }
+        }
+        if !readable {
+            return Err(MISSING);
+        }
+        let sha256 = row.sha256.as_slice().try_into().map_err(|_| GroupwareError::Unreadable)?;
+        Ok(Attachment {
+            id,
+            account,
+            media_type: row.media_type,
+            size: row.size as u64,
+            tenant: row.tenant_id,
+            prefix: row.prefix,
+            stored: Stored { parts: row.parts as u32, size: row.size as u64, sha256 },
+        })
+    }
+
+    /// The bytes of a content from `start` to `end` (exclusive), as they are read.
+    pub fn read_attachment(
+        &self,
+        attachment: &Attachment,
+        start: u64,
+        end: u64,
+    ) -> impl Stream<Item = std::result::Result<Bytes, BlobError>> + Send + 'static {
+        let Attachment { tenant, prefix, stored, .. } = attachment;
+        parts::read(self.mail().blobs(), *tenant, prefix, stored.parts, start, end.min(stored.size))
+    }
+
+    /// A content whole, in memory – for what is known to be small.
+    pub async fn attachment_bytes(&self, attachment: &Attachment) -> Result<Bytes> {
+        let Attachment { tenant, prefix, stored, .. } = attachment;
+        parts::read_all(self.mail().blobs(), *tenant, prefix, stored.parts, stored.size)
+            .await
+            .map_err(|error| kernoid_mail::MailError::from(error).into())
+    }
+
+    /// The id by which `writer` names a content they may read in an object of the store they write to: the content's own if
+    /// it is theirs, else that of another row over the same parts, waiting to be named.
+    pub async fn take_attachment(&self, writer: Viewer, attachment: &Attachment) -> Result<Uuid> {
+        let account = writer.account();
+        if account == attachment.account && writer.is_owner() {
+            return Ok(attachment.id);
+        }
+        if writer.is_owner()
+            && let Some(own) = sqlx::query_scalar!(
+                "SELECT id FROM groupware_blobs WHERE account_id = $1 AND prefix = $2 AND media_type = $3
+                   AND staged_by IS NULL LIMIT 1",
+                account,
+                attachment.prefix,
+                attachment.media_type,
+            )
+            .fetch_optional(self.pool())
+            .await?
+        {
+            return Ok(own);
+        }
+        let read = self.read(account).await?;
+        let tenant = read.tenant();
+        read.finish().await?;
+        if tenant != attachment.tenant {
+            return Err(GroupwareError::NoAttachment);
+        }
+        let taken = Attachment { id: Uuid::now_v7(), account, ..attachment.clone() };
+        Ok(self.stage(writer.user(), taken).await?.id)
+    }
+
+    /// An object `reader` reads in an account's store as `writer` writes it into another's: with the attachments as
+    /// contents of that one. What `reader` may not read, or what is gone, is left out.
+    pub async fn with_attachments_taken(&self, reader: Viewer, writer: Viewer, text: String) -> Result<String> {
+        let mut taken = std::collections::BTreeMap::new();
+        for id in named(&text) {
+            match self.attachment(reader.user(), reader.account(), id, AttachedTo::ANY).await {
+                Ok(attachment) => {
+                    taken.insert(id, self.take_attachment(writer, &attachment).await?);
+                }
+                Err(GroupwareError::NoAttachment) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let rewritten = rewritten(&text, |property, id| match taken.get(&id) {
+            Some(id) => {
+                property.value = reference(*id);
+                true
+            }
+            None => false,
+        });
+        Ok(rewritten.unwrap_or(text))
+    }
+
+    /// Counts again what objects name that a process of an earlier version changed, gives up what no object names, and
+    /// forgets what was stored and never named; for the worker. Returns how many objects and contents it dealt with.
+    pub async fn tidy_attachments(&self, limit: i64) -> Result<u64> {
+        let changed = sqlx::query!(
+            r#"SELECT DISTINCT b.account_id, u.event_id, u.contact_id
+               FROM groupware_blob_uses u JOIN groupware_blobs b ON b.id = u.blob_id
+               LEFT JOIN calendar_events e ON e.id = u.event_id LEFT JOIN contacts c ON c.id = u.contact_id
+               WHERE u.modseq <> coalesce(e.modseq, c.modseq) LIMIT $1"#,
+            limit,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        let mut done = changed.len() as u64;
+        for row in changed {
+            let Some(object) = row.event_id.map(Object::Event).or(row.contact_id.map(Object::Contact)) else {
+                continue;
+            };
+            self.recount(row.account_id, object).await?;
+        }
+        let unnamed = sqlx::query_scalar!(
+            "SELECT DISTINCT b.account_id FROM groupware_blobs b WHERE b.staged_by IS NULL
+               AND NOT EXISTS (SELECT 1 FROM groupware_blob_uses u WHERE u.blob_id = b.id) LIMIT $1",
+            limit,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        done += unnamed.len() as u64;
+        for account in unnamed {
+            let mut change = self.change(account).await?;
+            release_all(&mut change).await?;
+            change.commit().await?;
+        }
+        done += sqlx::query!(
+            "DELETE FROM groupware_blobs WHERE staged_by IS NOT NULL AND created_at < now() - make_interval(secs => $1)",
+            garbage::PENDING.as_secs() as f64,
+        )
+        .execute(self.pool())
+        .await?
+        .rows_affected();
+        Ok(done)
+    }
+
+    async fn recount(&self, account: Uuid, object: Object) -> Result<()> {
+        let mut change = self.change(account).await?;
+        let tenant = change.tenant();
+        let (event, contact) = object.ids();
+        let row = sqlx::query!(
+            r#"SELECT data AS "data!", modseq AS "modseq!" FROM calendar_events WHERE id = $1
+               UNION ALL SELECT data, modseq FROM contacts WHERE id = $2"#,
+            event,
+            contact,
+        )
+        .fetch_optional(change.connection())
+        .await?;
+        // Gone in the meantime, and what it named with it.
+        let Some(row) = row else { return Ok(()) };
+        let path = match object {
+            Object::Event(id) => event_path(tenant, account, id),
+            Object::Contact(id) => contact_path(tenant, account, id),
+        };
+        match self.open(tenant, &path, &row.data).await {
+            Ok(text) => {
+                let viewer = Viewer::owner(account);
+                count(&mut change, viewer, object, row.modseq, &named(&text), Some(&text)).await?;
+            }
+            // What cannot be read keeps what it named.
+            Err(error) => {
+                tracing::warn!(%error, %account, ?object, "counting attachments");
+                sqlx::query!(
+                    "UPDATE groupware_blob_uses SET modseq = $3 WHERE event_id = $1 OR contact_id = $2",
+                    event,
+                    contact,
+                    row.modseq,
+                )
+                .execute(change.connection())
+                .await?;
+            }
+        }
+        change.commit().await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_text_names() {
+        let id = Uuid::from_u128(7);
+        let reference = reference(id);
+        let event = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDESCRIPTION:{reference}\r\n\
+             ATTACH;FMTTYPE=text/plain:{}\r\n {}\r\nATTACH:https://x.example/a\r\n\
+             BEGIN:VALARM\r\nATTACH:kernoid-blob:{}\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            &reference[..5],
+            &reference[5..],
+            Uuid::from_u128(8),
+        );
+        assert_eq!(named(&event), [id].into());
+        let other = Uuid::from_u128(9);
+        let moved = rewritten(&event, |property, _| {
+            property.value = self::reference(other);
+            true
+        });
+        assert_eq!(named(&moved.unwrap()), [other].into());
+        let without = rewritten(&event, |_, _| false).unwrap();
+        assert!(without.contains("https://x.example/a") && !without.contains("FMTTYPE"), "{without}");
+
+        let card = format!("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:a\r\nFN:A\r\nitem1.PHOTO:{reference}\r\nEND:VCARD\r\n");
+        assert_eq!(named(&card), [id].into());
+        assert!(named("BEGIN:VCARD\r\nVERSION:4.0\r\nNOTE:kernoid-blob:x\r\nEND:VCARD\r\n").is_empty());
+        assert_eq!(rewritten("BEGIN:VCARD\r\nEND:VCARD\r\n", |_, _| false), None);
+    }
+}

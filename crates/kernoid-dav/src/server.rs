@@ -448,13 +448,14 @@ impl Dav {
                     return Err(Error::Forbidden);
                 }
                 let collection = self.addressbook_collection(user.id, segment).await?;
-                let Collection::Addressbook { owner, info, level, .. } = &collection else {
+                let Collection::Addressbook { info, level, .. } = &collection else {
                     return Err(Error::Status(StatusCode::METHOD_NOT_ALLOWED));
                 };
                 if *level < Level::Write {
                     return Err(Error::Forbidden);
                 }
-                let (contact, created) = self.groupware.put_contact(*owner, info.id, name, text, expect).await?;
+                let viewer = collection.viewer(user.id);
+                let (contact, created) = self.groupware.put_contact(viewer, info.id, name, text, expect).await?;
                 let code = if created { StatusCode::CREATED } else { StatusCode::NO_CONTENT };
                 (code, contact.modseq, None, false)
             }
@@ -741,6 +742,7 @@ impl Dav {
                 loop {
                     let found = self.groupware.event_data(source, &[event.id]).await?.pop();
                     let (event, text) = found.ok_or(Error::NotFound)?;
+                    let text = self.groupware.with_attachments_taken(source, target, text).await?;
                     self.groupware.put_copy(target, to_id, to_name, &text).await?;
                     if !is_move {
                         break;
@@ -757,7 +759,8 @@ impl Dav {
                 loop {
                     let found = self.groupware.contact_data(from.owner(), &[contact.id]).await?.pop();
                     let (contact, text) = found.ok_or(Error::NotFound)?;
-                    self.groupware.put_contact(to_owner, to_id, to_name, &text, Expect::Any).await?;
+                    let text = self.groupware.with_attachments_taken(source, target, text).await?;
+                    self.groupware.put_contact(target, to_id, to_name, &text, Expect::Any).await?;
                     if !is_move {
                         break;
                     }

@@ -360,7 +360,7 @@ impl Context<'_> {
         object.entry("version").or_insert(json!("1.0"));
         object.entry("uid").or_insert_with(|| json!(format!("urn:uuid:{}", Uuid::now_v7())));
         let card = js::json_to_card(&object).map_err(SetError::invalid)?;
-        let contact = groupware.create_contact(access.owner, book, &card).await?;
+        let contact = groupware.create_contact(access.viewer(), book, &card).await?;
         Ok(json!({ "id": contact.id.to_string(), "uid": contact.uid }))
     }
 
@@ -390,7 +390,7 @@ impl Context<'_> {
         }
         if changed.is_some() || target.is_some() {
             let read = Expect::Version(contact.modseq);
-            groupware.change_contact(owner, id, changed.as_deref(), target, read).await?;
+            groupware.change_contact(access.viewer(), id, changed.as_deref(), target, read).await?;
         }
         Ok(())
     }

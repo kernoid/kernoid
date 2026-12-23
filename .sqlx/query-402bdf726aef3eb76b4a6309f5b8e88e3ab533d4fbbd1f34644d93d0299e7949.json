@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE calendar_events SET modseq = modseq + 100 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "402bdf726aef3eb76b4a6309f5b8e88e3ab533d4fbbd1f34644d93d0299e7949"
+}

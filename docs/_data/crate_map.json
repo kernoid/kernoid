@@ -1224,6 +1224,14 @@
    "optional": [],
    "external": [
     {
+     "name": "bytes",
+     "optional": false
+    },
+    {
+     "name": "futures-util",
+     "optional": false
+    },
+    {
      "name": "jiff",
      "optional": false
     },

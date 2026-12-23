@@ -544,6 +544,7 @@ impl Groupware {
         }
         record(&mut change, modseq, id, &gone, Change::Destroyed).await?;
         change.charge(-freed).await?;
+        crate::attachments::release_all(&mut change).await?;
         change.commit().await?;
         Ok(())
     }

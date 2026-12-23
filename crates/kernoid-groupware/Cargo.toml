@@ -13,6 +13,8 @@ description = "kernoid's calendars and contacts store"
 workspace = true
 
 [dependencies]
+bytes = "1.12.1"
+futures-util = { version = "0.3.34", default-features = false }
 jiff = { version = "1.0.1", features = ["serde", "tzdb-bundle-always"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 kernoid-mail = { version = "0.9.0", path = "../kernoid-mail" }

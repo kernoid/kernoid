@@ -11,6 +11,7 @@
 mod access;
 mod addressbook;
 mod alerts;
+pub mod attachments;
 mod calendar;
 mod changes;
 mod contact;
@@ -83,6 +84,9 @@ pub enum GroupwareError {
     /// A guest's event with a `CLASS` other than `PUBLIC` in a calendar shared with it.
     #[error("only the owner of the calendar may have events in it that are not public")]
     GuestPrivacy,
+    /// An object names an attachment that is not there, or not for who writes it (KPR 0004, 20).
+    #[error("an attachment does not exist")]
+    NoAttachment,
     /// Messages were asked for that can only go by mail (KPR 0004, 7).
     #[error("this account has no mail: it neither sends nor receives invitations")]
     NoMail,

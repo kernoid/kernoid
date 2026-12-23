@@ -2437,6 +2437,8 @@ dependencies = [
 name = "kernoid-groupware"
 version = "0.9.0"
 dependencies = [
+ "bytes",
+ "futures-util",
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",

@@ -271,15 +271,18 @@ async fn contacts_are_found_by_address(pool: PgPool) {
     let book = groupware.addressbooks(alice).await.unwrap()[0].id;
 
     let (bob, created) = groupware
-        .put_contact(alice, book, "bob.vcf", &card("bob", "Bob", "Bob@Example.org"), Expect::New)
+        .put_contact(Viewer::owner(alice), book, "bob.vcf", &card("bob", "Bob", "Bob@Example.org"), Expect::New)
         .await
         .unwrap();
     assert!(created);
     assert_eq!(bob.emails, ["bob@example.org"]);
-    let carol = groupware.create_contact(alice, book, &card("carol-1", "Carol", "carol@example.org")).await.unwrap();
+    let carol = groupware
+        .create_contact(Viewer::owner(alice), book, &card("carol-1", "Carol", "carol@example.org"))
+        .await
+        .unwrap();
     assert_eq!(carol.resource_name, "carol-1.vcf");
     assert!(matches!(
-        groupware.create_contact(alice, book, &card("bob", "Bob 2", "b@example.org")).await,
+        groupware.create_contact(Viewer::owner(alice), book, &card("bob", "Bob 2", "b@example.org")).await,
         Err(GroupwareError::UidConflict(_))
     ));
     assert_eq!(groupware.contacts_by_email(alice, "BOB@example.org").await.unwrap()[0].id, bob.id);

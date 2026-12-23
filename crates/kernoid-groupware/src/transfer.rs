@@ -128,8 +128,10 @@ impl Groupware {
             let existing =
                 self.contacts(account, Some(addressbook)).await?.into_iter().find(|contact| contact.uid == uid);
             let result = match existing {
-                Some(contact) => self.replace_contact(account, contact.id, &card).await.map(|_| ()),
-                None => self.put_contact(account, addressbook, &name, &card, Expect::New).await.map(|_| ()),
+                Some(contact) => self.replace_contact(Viewer::owner(account), contact.id, &card).await.map(|_| ()),
+                None => {
+                    self.put_contact(Viewer::owner(account), addressbook, &name, &card, Expect::New).await.map(|_| ())
+                }
             };
             match result {
                 Ok(()) => imported.stored += 1,

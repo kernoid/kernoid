@@ -261,12 +261,13 @@ mod data {
     }
 
     /// Calendars and contacts: the journal, which ages out with the mail's (KPR 0004, 2), and notifications of
-    /// scheduling and of task lists after 30 days (KPR 0004, 6 and 16), and what guests kept about tasks when the grant
-    /// has ended (14).
+    /// scheduling and of task lists after 30 days (KPR 0004, 6 and 16), what guests kept about tasks when the grant
+    /// has ended (14), and attachments nothing names any more (20).
     pub fn calendars(stores: &Stores) -> Work {
         let (db, days) = (stores.db.clone(), stores.config.mail.changes_kept_days);
+        let groupware = stores.groupware();
         Work::new().every(CALENDARS_HOUSEKEEPING, "4-59/10 * * * *", move |job| {
-            let db = db.clone();
+            let (db, groupware) = (db.clone(), groupware.clone());
             async move {
                 let mut round = Round::new(&job);
                 let before = kept_since(days);
@@ -278,6 +279,8 @@ mod data {
                 round.drain("removing old task notifications", None, remove).await;
                 let remove = |limit| kernoid_groupware::prune_personal(&db, limit);
                 round.drain("removing what people kept about tasks no longer shared with them", None, remove).await;
+                let tidy = |limit| groupware.tidy_attachments(limit);
+                round.drain("tidying attachments", None, tidy).await;
                 round.end()
             }
         })

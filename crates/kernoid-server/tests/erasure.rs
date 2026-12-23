@@ -237,7 +237,10 @@ impl World {
             .await
             .unwrap();
         let text = card(&format!("{marker}-card"), &format!("{marker} Friend"));
-        groupware.put_contact(account, book, &format!("{marker}.vcf"), &text, Expect::New).await.unwrap();
+        groupware
+            .put_contact(Viewer::owner(account), book, &format!("{marker}.vcf"), &text, Expect::New)
+            .await
+            .unwrap();
         calendar
     }
 

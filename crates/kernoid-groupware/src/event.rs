@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     Expect, Groupware, GroupwareError, Result, Viewer, alerts,
+    attachments::{self, Object},
     changes::{self, Change, Entry, Guests, ObjectType},
     check_resource_name, event_path,
     ical::{self, ParsedEvent},
@@ -731,6 +732,8 @@ impl Groupware {
         )
         .fetch_one(change.connection())
         .await?;
+        let before = old.as_ref().map(|old| old.text.as_str());
+        attachments::count(change, viewer, Object::Event(id), modseq, &attachments::named(text), before).await?;
         let created = old.is_none();
         let shown = privacy::shown(text) != Shown::Nothing;
         let what = if created { Change::Created } else { Change::Updated };
@@ -788,6 +791,7 @@ impl Groupware {
             self.tell(&mut change, viewer, modseq, row.calendar_id, id, Some(&old.text), None).await?;
         }
         change.charge(-row.size).await?;
+        attachments::release_all(&mut change).await?;
         change.commit().await?;
         Ok(row.info(account))
     }

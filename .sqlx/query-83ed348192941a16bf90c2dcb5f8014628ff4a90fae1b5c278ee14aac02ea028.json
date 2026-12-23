@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE groupware_blobs SET created_at = created_at - interval '61 minutes'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "83ed348192941a16bf90c2dcb5f8014628ff4a90fae1b5c278ee14aac02ea028"
+}
