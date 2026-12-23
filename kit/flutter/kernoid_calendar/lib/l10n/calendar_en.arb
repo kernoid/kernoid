@@ -47,6 +47,10 @@
   "endBeforeStart": "The end is before the start",
   "recurringEditsAll": "Changes apply to every repetition.",
   "thisEvent": "This event",
+  "seriesLoses": "{count, plural, =1{Save the series like this? One event of it was changed, removed or added on its own, and that is lost.} other{Save the series like this? {count} events of it were changed, removed or added on their own, and that is lost.}}",
+  "@seriesLoses": {
+    "placeholders": { "count": { "type": "int" } }
+  },
   "wholeSeries": "The whole series",
   "changeWhich": "Change only this event or the whole series?",
   "deleteWhich": "Delete only this event or the whole series? Everyone invited hears of it.",

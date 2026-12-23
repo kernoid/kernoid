@@ -2190,8 +2190,8 @@ fn html_of(email: &mail::Email) -> Option<String> {
     if parts.is_empty() { None } else { Some(parts.join("\n")) }
 }
 
-/// The SDK's form of an event the user wrote, in the device's time zone; `earlier` is the event as it was, whose answers
-/// stay while its time does.
+/// The SDK's form of an event the user wrote, in the device's time zone; `earlier` is the event as it was, whose time zone
+/// stays – the draft tells its times in it –, and whose answers do while its time does.
 fn event_form(draft: EventDraft, earlier: Option<calendars::EventForm>) -> client::Result<calendars::EventForm> {
     let time = |text: &str| {
         jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", text)
@@ -2202,7 +2202,11 @@ fn event_form(draft: EventDraft, earlier: Option<calendars::EventForm>) -> clien
         all_day: draft.all_day,
         start: time(&draft.start)?,
         end: time(&draft.end)?,
-        time_zone: if draft.all_day { None } else { calendars::local_time_zone() },
+        time_zone: if draft.all_day {
+            None
+        } else {
+            earlier.as_ref().and_then(|form| form.time_zone.clone()).or_else(calendars::local_time_zone)
+        },
         location: draft.location.trim().to_owned(),
         description: draft.description,
         participants: draft.participants.iter().map(|a| a.trim().to_owned()).filter(|a| a.contains('@')).collect(),
@@ -2380,8 +2384,21 @@ impl Kernoid {
         .await
     }
 
-    /// Makes an event, or – with `event_id` – changes one; the people invited hear of it by email. The time zone is the
-    /// device's. Nobody is invited from an encrypted calendar, and an event does not move from or to one.
+    /// How many single changes of a series – instances changed, removed or added one by one – are lost when
+    /// [`Self::save_event`] saves it like this; to ask before.
+    pub async fn event_loses(&self, event_id: String, draft: EventDraft) -> Result<u32, KernoidError> {
+        let this = self.here();
+        run(async move {
+            // An event that is gone is told of by saving.
+            let Some(event) = this.one_event(&draft.account_id, &event_id).await? else { return Ok(0) };
+            let form = event_form(draft, calendars::EventForm::of(&event, &[]))?;
+            Ok(u32::try_from(form.loses(&event)).unwrap_or(u32::MAX))
+        })
+        .await
+    }
+
+    /// Makes an event, or – with `event_id` – changes one; the people invited hear of it by email. The time zone of a new
+    /// one is the device's. Nobody is invited from an encrypted calendar, and an event does not move from or to one.
     pub async fn save_event(&self, event_id: Option<String>, draft: EventDraft) -> Result<(), KernoidError> {
         let this = self.here();
         run(async move {
@@ -2395,16 +2412,19 @@ impl Kernoid {
                 if !draft.participants.is_empty() {
                     return Err(client::Error::E2e("nobody can be invited from an encrypted calendar".into()));
                 }
-                let form = event_form(draft, None)?;
-                let mut e2e = this.e2e.lock().await;
                 return match event_id {
                     Some(id)
                         if this.sealed_calendar_of(&calendar.account, &id).is_some_and(|c| c.id == calendar.id) =>
                     {
-                        calendars::sealed::update(client, &mut e2e, &calendar, &id, &form).await
+                        let earlier = this.one_event(&calendar.account, &id).await?;
+                        let form = event_form(draft, earlier.and_then(|event| calendars::EventForm::of(&event, &[])))?;
+                        calendars::sealed::update(client, &mut *this.e2e.lock().await, &calendar, &id, &form).await
                     }
                     Some(_) => Err(stays()),
-                    None => calendars::sealed::create(client, &mut e2e, &calendar, &form).await.map(drop),
+                    None => {
+                        let form = event_form(draft, None)?;
+                        calendars::sealed::create(client, &mut *this.e2e.lock().await, &calendar, &form).await.map(drop)
+                    }
                 };
             }
             if event_id.as_ref().is_some_and(|id| this.sealed_calendar_of(&draft.account_id, id).is_some()) {

@@ -420,6 +420,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TaskList dco_decode_task_list(dynamic raw);
 
   @protected
+  TaskLosses dco_decode_task_losses(dynamic raw);
+
+  @protected
   int dco_decode_u_32(dynamic raw);
 
   @protected
@@ -835,6 +838,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TaskList sse_decode_task_list(SseDeserializer deserializer);
+
+  @protected
+  TaskLosses sse_decode_task_losses(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -1261,6 +1267,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_task_list(TaskList self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_task_losses(TaskLosses self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

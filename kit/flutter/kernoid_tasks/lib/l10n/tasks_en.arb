@@ -85,8 +85,16 @@
   "repeatWeekly": "Weekly",
   "repeatMonthly": "Monthly",
   "repeatYearly": "Yearly",
-  "seriesBeginsAnew": "If you change the date or the repetition, the series begins anew on the date above.",
+  "seriesGoesAlong": "What was changed, ticked off or removed one by one goes along to another date where it can. With another repetition it is lost.",
   "thisTask": "This task",
+  "seriesLoses": "{count, plural, =1{Save the series like this? One task of it was changed, ticked off, removed or added on its own, and that is lost.} other{Save the series like this? {count} tasks of it were changed, ticked off, removed or added on their own, and that is lost.}}",
+  "@seriesLoses": {
+    "placeholders": { "count": { "type": "int" } }
+  },
+  "seriesUnticks": "{count, plural, =1{One task ticked off is to do again.} other{{count} tasks ticked off are to do again.}}",
+  "@seriesUnticks": {
+    "placeholders": { "count": { "type": "int" } }
+  },
   "wholeSeries": "All tasks of the series",
   "changeWhich": "Change only this task or the whole series?",
   "deleteWhich": "Delete only this task or the whole series?",

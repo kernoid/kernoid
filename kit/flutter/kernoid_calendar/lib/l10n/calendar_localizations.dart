@@ -332,6 +332,12 @@ abstract class CalendarLocalizations {
   /// **'This event'**
   String get thisEvent;
 
+  /// No description provided for @seriesLoses.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Save the series like this? One event of it was changed, removed or added on its own, and that is lost.} other{Save the series like this? {count} events of it were changed, removed or added on their own, and that is lost.}}'**
+  String seriesLoses(int count);
+
   /// No description provided for @wholeSeries.
   ///
   /// In en, this message translates to:
