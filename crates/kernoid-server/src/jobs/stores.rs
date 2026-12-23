@@ -98,8 +98,9 @@ pub fn limits(stores: &Stores) -> Work {
     })
 }
 
-/// Carries the privacy requests that are due one step further (KPR 0020, 4.1), through every holder, and clears deleted
-/// tenants. A deletion adds a job of the same kind, so that it need not wait for the schedule ([`crate::removal`]).
+/// Carries the privacy requests as far as they go now (KPR 0020, 4.1), through every holder, and clears deleted tenants. A
+/// new request, a hold that is lifted and a deletion add a job of the same kind, so that they need not wait for the
+/// schedule ([`crate::removal`]).
 pub fn privacy(stores: &Stores) -> Result<Work, StartError> {
     let (stores, privacy) = (stores.clone(), stores.privacy()?);
     Ok(Work::new().every(PRIVACY_REQUESTS, "*/5 * * * *", move |_| {

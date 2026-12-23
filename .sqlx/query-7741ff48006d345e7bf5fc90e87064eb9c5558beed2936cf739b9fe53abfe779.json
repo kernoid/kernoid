@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (SELECT count(*) FROM emails WHERE account_id = $1) AS \"mail!\",\n                      (SELECT count(*) FROM calendar_events WHERE account_id = $1) AS \"events!\",\n                      (SELECT count(*) FROM contacts WHERE account_id = $1) AS \"contacts!\",\n                      (SELECT count(*) FROM file_nodes WHERE account_id = $1) AS \"files!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "mail!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "events!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "contacts!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "files!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "7741ff48006d345e7bf5fc90e87064eb9c5558beed2936cf739b9fe53abfe779"
+}

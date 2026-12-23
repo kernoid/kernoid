@@ -34,20 +34,36 @@ pub fn textual(media_type: &str) -> bool {
 impl Files {
     /// Destroys what has been at the top of a trash longer than its tenant keeps it – each with all it holds –, up
     /// to `limit` nodes; returns how many. A node's last change is when it went into the trash. What a hold
-    /// covers stays (KPR 0020, 5.3). For one worker at a time.
+    /// covers stays, and with a node the folders it lies in (KPR 0020, 5.3). For one worker at a time.
     pub async fn apply_trash_retention(&self, limit: i64) -> Result<u64> {
         let due = sqlx::query!(
-            "SELECT n.id, n.account_id FROM file_nodes n
+            r#"WITH RECURSIVE held AS (
+                 SELECT h.owner, h.covers_type, h.covers_id,
+                        CASE WHEN h.covers_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN h.covers_id::uuid END AS id
+                 FROM privacy_holds h WHERE h.lifted_at IS NULL AND (h.ends_at IS NULL OR h.ends_at > now())
+             ),
+             kept AS (
+                 (SELECT n.id, n.parent_id, n.account_id FROM held JOIN file_nodes n ON n.id = held.id
+                    JOIN accounts a ON a.id = n.account_id AND a.tenant_id = held.owner
+                  WHERE held.covers_type = 'object'
+                  UNION
+                  SELECT n.id, n.parent_id, n.account_id FROM held JOIN file_nodes n ON n.space_id = held.covers_id
+                    JOIN accounts a ON a.id = n.account_id AND a.tenant_id = held.owner
+                  WHERE held.covers_type = 'object')
+                 UNION
+                 SELECT n.id, n.parent_id, n.account_id FROM kept JOIN file_nodes n ON n.id = kept.parent_id
+             )
+             SELECT n.id, n.account_id FROM file_nodes n
              JOIN file_nodes trash ON trash.id = n.parent_id AND trash.role = 'trash'
              JOIN accounts a ON a.id = n.account_id
              JOIN tenants t ON t.id = a.tenant_id
              WHERE n.changed < now() - make_interval(days => t.files_trash_retention_days)
-               AND NOT EXISTS (SELECT 1 FROM privacy_holds h
-                                  WHERE h.owner = a.tenant_id AND h.lifted_at IS NULL
-                                    AND (h.ends_at IS NULL OR h.ends_at > now())
-                                    AND ((h.covers_type = 'kind' AND h.covers_id = 'files')
-                                      OR (h.covers_type = 'subject' AND h.covers_id = n.account_id::text)))
-             ORDER BY n.changed LIMIT $1",
+               AND NOT EXISTS (SELECT 1 FROM held
+                               WHERE held.owner = a.tenant_id
+                                 AND ((held.covers_type = 'kind' AND held.covers_id = 'files')
+                                   OR (held.covers_type = 'subject' AND held.covers_id = n.account_id::text)))
+               AND NOT EXISTS (SELECT 1 FROM kept WHERE kept.id = n.id)
+             ORDER BY n.changed LIMIT $1"#,
             limit,
         )
         .fetch_all(&self.pool)
@@ -65,13 +81,36 @@ impl Files {
     }
 
     /// Destroys what drives held that were removed (KPR 0005, 12), up to `limit` nodes; returns how many. Contents go
-    /// the way of all contents, through the garbage of the object storage.
+    /// the way of all contents, through the garbage of the object storage. A drive with anything a hold covers stays as it
+    /// is until that ends.
     pub async fn clear_removed(&self, limit: i64) -> Result<u64> {
         let mut destroyed = 0;
         while destroyed < limit as u64 {
             let due = sqlx::query_scalar!(
-                "SELECT n.account_id FROM file_nodes n JOIN accounts a ON a.id = n.account_id
-                 WHERE a.kind = 'drive' AND a.removed_at IS NOT NULL LIMIT 1",
+                r#"WITH RECURSIVE held AS (
+                     SELECT h.owner, h.covers_type, h.covers_id,
+                            CASE WHEN h.covers_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN h.covers_id::uuid END AS id
+                     FROM privacy_holds h WHERE h.lifted_at IS NULL AND (h.ends_at IS NULL OR h.ends_at > now())
+                 ),
+                 kept AS (
+                     (SELECT n.id, n.parent_id, n.account_id FROM held JOIN file_nodes n ON n.id = held.id
+                        JOIN accounts a ON a.id = n.account_id AND a.tenant_id = held.owner
+                      WHERE held.covers_type = 'object'
+                      UNION
+                      SELECT n.id, n.parent_id, n.account_id FROM held JOIN file_nodes n ON n.space_id = held.covers_id
+                        JOIN accounts a ON a.id = n.account_id AND a.tenant_id = held.owner
+                      WHERE held.covers_type = 'object')
+                     UNION
+                     SELECT n.id, n.parent_id, n.account_id FROM kept JOIN file_nodes n ON n.id = kept.parent_id
+                 )
+                 SELECT n.account_id FROM file_nodes n JOIN accounts a ON a.id = n.account_id
+                 WHERE a.kind = 'drive' AND a.removed_at IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM held
+                                   WHERE held.owner = a.tenant_id
+                                     AND ((held.covers_type = 'kind' AND held.covers_id = 'files')
+                                       OR (held.covers_type = 'subject' AND held.covers_id = a.id::text)))
+                   AND NOT EXISTS (SELECT 1 FROM kept WHERE kept.account_id = a.id)
+                 LIMIT 1"#,
             )
             .fetch_optional(&self.pool)
             .await?;

@@ -333,11 +333,33 @@ impl Limits {
             .collect()
     }
 
-    /// The blocks within a scope that hold now, by meter and scope; at most 1000.
-    pub async fn blocks(&self, within: &str) -> Result<Vec<Block>, LimitError> {
+    /// The blocks within a scope that hold now, by meter and scope: the first `limit` of them – after the meter and scope
+    /// given, those of the last block seen. Fewer than `limit`: there are no more.
+    pub async fn blocks(
+        &self,
+        within: &str,
+        after: Option<(&str, &str)>,
+        limit: u32,
+    ) -> Result<Vec<Block>, LimitError> {
         let at = self.db.now().await?;
-        let rows = self.db.find(tables::blocks().by("within").when(is("within", within)).limit(1000)).await?;
-        rows.iter().filter_map(|row| block_of(row, at).transpose()).collect()
+        let mut after = after.map(|(meter, scope)| (meter.to_owned(), scope.to_owned()));
+        let mut found = Vec::new();
+        loop {
+            // Blocks that ended and are not removed yet do not count: then more is read.
+            let missing = limit - found.len() as u32;
+            let mut page = tables::blocks().by("within").when(is("within", within)).limit(missing);
+            if let Some((meter, scope)) = after.take() {
+                page = page.after([meter, scope]);
+            }
+            let rows = if missing == 0 { Vec::new() } else { self.db.find(page).await? };
+            for row in &rows {
+                found.extend(block_of(row, at)?);
+            }
+            match rows.last() {
+                Some(last) if rows.len() == missing as usize => after = Some((last.get("meter")?, last.get("scope")?)),
+                _ => return Ok(found),
+            }
+        }
     }
 
     /// The block of `scope` for `meter`, if one holds now.

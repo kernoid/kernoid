@@ -35,3 +35,8 @@ pub async fn person(pool: &PgPool, subject: &Subject) -> Result<Person, HolderEr
         None => Err(HolderError::new("no such account in the tenant")),
     }
 }
+
+/// The ids among `ids` that are UUIDs – for `Holder::objects` of a store whose objects have such ids.
+pub fn uuids(ids: &[String]) -> Vec<Uuid> {
+    ids.iter().filter_map(|id| id.parse().ok()).collect()
+}

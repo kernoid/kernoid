@@ -42,7 +42,7 @@ impl LimitsQuery {
     ) -> async_graphql::Result<List<SendingBlockView>> {
         let (_, admin) = admin(context).await?;
         let page = paged(limit, cursor.as_deref())?;
-        Ok(List::part(&page, limits::blocks(state(context)?, &admin).await?, SendingBlockView::key))
+        Ok(List::of(limits::blocks(state(context)?, &admin, &page).await?))
     }
 
     /// That an account may not send for now, and why (needs `directory.read`).

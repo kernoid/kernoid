@@ -11,7 +11,7 @@ use kernoid_privacy::{
     archive::Paths,
     holder::{ArchiveWriter, BoxFuture, DataKind, Erased, Holder, HolderError, Location, Scope, Subject},
 };
-use kernoid_store::subject::person;
+use kernoid_store::subject::{person, uuids};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -229,6 +229,32 @@ impl Holder for GroupwareHolder {
             kind(CALENDARS, "keeping the person's calendars, events and tasks, and inviting to them"),
             kind(CONTACTS, "keeping the person's address books"),
         ]
+    }
+
+    /// Calendars, task lists and address books with their entries.
+    fn objects<'a>(
+        &'a self,
+        subject: &'a Subject,
+        ids: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<(String, String)>, HolderError>> {
+        Box::pin(async move {
+            let person = person(self.groupware.pool(), subject).await?;
+            let theirs = sqlx::query!(
+                r#"SELECT id AS "id!", true AS "calendars!" FROM calendars WHERE account_id = $1 AND id = ANY($2)
+                   UNION SELECT id, true FROM calendar_events WHERE account_id = $1 AND id = ANY($2)
+                   UNION SELECT id, false FROM addressbooks WHERE account_id = $1 AND id = ANY($2)
+                   UNION SELECT id, false FROM contacts WHERE account_id = $1 AND id = ANY($2)
+                   UNION SELECT s.id, EXISTS (SELECT 1 FROM calendars c WHERE c.id = s.collection_id)
+                         FROM sealed_items s WHERE s.account_id = $1 AND s.id = ANY($2)"#,
+                person.account,
+                &uuids(ids),
+            )
+            .fetch_all(self.groupware.pool())
+            .await
+            .map_err(failed)?;
+            let kind = |calendars| if calendars { CALENDARS } else { CONTACTS }.to_owned();
+            Ok(theirs.into_iter().map(|object| (object.id.to_string(), kind(object.calendars))).collect())
+        })
     }
 
     fn export<'a>(
