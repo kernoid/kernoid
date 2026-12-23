@@ -22,6 +22,7 @@ pub async fn migrate(db: &Db) -> Result<Migrated, Error> {
 }
 
 /// What the relay shares with kernoid's stores, in an installation of kernoid: made by its migrations alone.
+#[cfg(feature = "installation")]
 fn shared() -> &'static Part {
     static PART: LazyLock<Part> = LazyLock::new(|| {
         let collections = [
@@ -49,10 +50,12 @@ pub(crate) fn of(name: &str) -> &'static Arc<Collection> {
     part().of(name)
 }
 
+#[cfg(feature = "installation")]
 pub(crate) fn removals() -> &'static Arc<Collection> {
     shared().of("relay_space_removals")
 }
 
+#[cfg(feature = "installation")]
 pub(crate) fn garbage() -> &'static Arc<Collection> {
     shared().of("blob_garbage")
 }
@@ -144,7 +147,7 @@ fn versions() -> Vec<Vec<Step>> {
     vec![collections.into_iter().map(Step::Create).collect()]
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "installation"))]
 mod tests {
     use super::*;
 

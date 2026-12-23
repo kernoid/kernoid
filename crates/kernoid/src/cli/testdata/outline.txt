@@ -530,6 +530,21 @@ relay quota
   <tenant> required
   --bytes
   --unlimited switch
+relay-alone
+relay-alone serve
+relay-alone spaces
+relay-alone spaces list
+relay-alone spaces remove
+  <space> required
+relay-alone keys
+relay-alone keys add
+  <name> required
+relay-alone keys list
+relay-alone keys revoke
+  <id> required
+relay-alone backup
+  <file> required
+relay-alone check-config
 privacy
 privacy kinds
 privacy requests

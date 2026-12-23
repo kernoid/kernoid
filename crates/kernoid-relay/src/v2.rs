@@ -50,7 +50,7 @@ use uuid::Uuid;
 use crate::{
     MAX_BODY, MAX_REQUESTS, REQUEST_LIFETIME, Relay, RelayError,
     around::{self, Place},
-    bad, forbidden, not_found, now, refused, space_id,
+    bad, forbidden, not_found, now, of_tenant, refused, space_id,
     tables::{self, of, of_space, of_stream},
 };
 
@@ -59,6 +59,13 @@ pub use kernoid_crypt::stream::{READ_HEADER, WRITE_HEADER};
 const PAGE: u32 = 1000;
 /// How many streams one `follow` may name.
 const MAX_FOLLOW: usize = 1000;
+
+/// What a stream and a generation of one are counted as on a relay alone, where whatever is kept counts.
+const STREAM_SIZE: i64 = 512;
+const GENERATION_SIZE: i64 = 256;
+/// What a relay alone still takes beyond its limits, of the roster and of keys: that somebody can be removed from a
+/// space, and its keys changed, when the storage is used up.
+const SPARE: i64 = 16 * 1024 * 1024;
 
 /// Rosters read last, by space.
 pub(crate) type Rosters = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, Roster>>>;
@@ -234,6 +241,65 @@ impl Relay {
         Ok(self.db.first(latest.read(&["generation"])).await?.map(|row| row.get("generation")).transpose()?)
     }
 
+    /// Refuses `more` bytes in a space where a relay alone has no room for them, in the transaction that adds them;
+    /// `spare` is what is taken beyond the limits. In kernoid the tenant's quota is asked before.
+    async fn room(
+        &self,
+        tx: &mut Tx<'_>,
+        tenant: Uuid,
+        space: &SpaceId,
+        more: i64,
+        spare: i64,
+    ) -> Result<(), RelayError> {
+        let Some(limits) = self.around.limits() else { return Ok(()) };
+        let full = |message: &str| Err(refused(StatusCode::PAYLOAD_TOO_LARGE, message));
+        if let Some(most) = limits.space {
+            let held = tx.get(tables::space(space.as_str()).read(&["bytes"])).await?.ok_or_else(not_found)?;
+            if held.get::<i64>("bytes")?.saturating_add(more) > most.saturating_add(spare) {
+                return full("the space holds as much as it may on this relay");
+            }
+        }
+        if let Some(most) = limits.tenant
+            && tx.sum(of_tenant(tenant), "bytes").await?.saturating_add(more) > most.saturating_add(spare)
+        {
+            return full("the storage this relay has for spaces is used up");
+        }
+        Ok(())
+    }
+
+    /// Counts what is neither a record nor an original on a relay alone, where whatever is kept counts; the space is
+    /// locked.
+    async fn charge(
+        &self,
+        tx: &mut Tx<'_>,
+        space: &SpaceId,
+        stream: Option<&StreamId>,
+        size: i64,
+        spare: i64,
+    ) -> Result<(), RelayError> {
+        if self.around.limits().is_none() {
+            return Ok(());
+        }
+        let held = tx.get(tables::space(space.as_str()).read(&["tenant_id"])).await?.ok_or_else(not_found)?;
+        self.room(tx, held.get("tenant_id")?, space, size, spare).await?;
+        match stream {
+            Some(stream) => count_bytes(tx, space, stream, size).await,
+            None => {
+                tx.change(tables::space(space.as_str()).read(&["bytes"]), Changes::new().add("bytes", size)).await?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Refuses the space just added where a relay alone has as many as it may.
+    async fn one_more_space(&self, tx: &mut Tx<'_>, tenant: Uuid) -> Result<(), RelayError> {
+        let Some(most) = self.around.limits().and_then(|limits| limits.spaces) else { return Ok(()) };
+        if tx.count(of_tenant(tenant), most.saturating_add(1)).await? > u64::from(most) {
+            return Err(refused(StatusCode::PAYLOAD_TOO_LARGE, "this relay holds as many spaces as it may"));
+        }
+        Ok(())
+    }
+
     /// Records of a stream after `after` that a reader of `generation` gets: those of its generation and before, and
     /// the `generation` record of the next – it learns there is a newer key, nothing more.
     async fn records_for(
@@ -354,7 +420,7 @@ async fn add_roster_record(
             (Some(founder), _) => (founder.tenant, Some(founder.account)),
             (None, Some(tenant)) => (tenant, None),
             (None, None) => {
-                return Err(refused(StatusCode::UNAUTHORIZED, "founding a space needs an account"));
+                return Err(refused(StatusCode::UNAUTHORIZED, relay.founders.refusal()));
             }
         })
     } else {
@@ -375,6 +441,7 @@ async fn add_roster_record(
             if !tx.insert(of("relay_spaces"), founded).await? {
                 return Err(refused(StatusCode::CONFLICT, "not the next record"));
             }
+            relay.one_more_space(tx, tenant).await?;
         } else {
             // One roster writer per space at a time, and the space's row first, as every writer of the space takes it.
             lock_space(tx, &space).await?;
@@ -402,6 +469,7 @@ async fn add_roster_record(
         if !tx.insert(of("relay_roster"), next.set("canonical", canonical.clone())).await? {
             return Err(refused(StatusCode::CONFLICT, "not the next record"));
         }
+        relay.charge(tx, &space, None, canonical.len() as i64, if seq == 0 { 0 } else { SPARE }).await?;
         for (stream, generation) in &inboxes {
             if generation.generation == 0 {
                 // Whatever was made under a new person's stream identity before the person was there is not the
@@ -514,9 +582,13 @@ async fn add_stream(
         return Err(bad("a stream starts with generation 0 and two token hashes of 32 bytes"));
     }
     transaction!(relay.db, Isolation::Locked, |tx| {
+        if relay.around.limits().is_some() {
+            lock_space(tx, &space).await?;
+        }
         if !tx.insert(of("relay_streams"), new_stream(&space, &stream, false)).await? {
             return Err(refused(StatusCode::CONFLICT, "the stream exists"));
         }
+        relay.charge(tx, &space, Some(&stream), STREAM_SIZE, 0).await?;
         tx.insert(of("relay_stream_tokens"), body.object(&space, &stream)).await?;
         Ok(())
     })?;
@@ -562,9 +634,15 @@ async fn add_generation(
             return Err(refused(StatusCode::CONFLICT, "not the next generation"));
         }
     }
-    if !relay.db.insert(of("relay_stream_tokens"), body.object(&space, &stream)).await? {
-        return Err(refused(StatusCode::CONFLICT, "not the next generation"));
-    }
+    transaction!(relay.db, Isolation::Locked, |tx| {
+        if relay.around.limits().is_some() {
+            lock_space(tx, &space).await?;
+        }
+        if !tx.insert(of("relay_stream_tokens"), body.object(&space, &stream)).await? {
+            return Err(refused(StatusCode::CONFLICT, "not the next generation"));
+        }
+        relay.charge(tx, &space, Some(&stream), GENERATION_SIZE, SPARE).await
+    })?;
     Ok(StatusCode::CREATED)
 }
 
@@ -622,6 +700,8 @@ async fn add_record(
         if !tx.insert(of("relay_stream_records"), new).await? {
             return Ok::<_, RelayError>(None);
         }
+        // Keys are taken a little longer than events.
+        relay.room(tx, tenant, &space, size, if record.kind == RecordKind::Event { 0 } else { SPARE }).await?;
         count_bytes(tx, &space, &stream, size).await?;
         Ok(Some(position))
     })?;
@@ -730,6 +810,7 @@ async fn add_original(
         };
         let added = tx.insert(of("relay_stream_originals"), new).await?;
         if added {
+            relay.room(tx, tenant, &space, size, 0).await?;
             count_bytes(tx, &space, &stream, size).await?;
         }
         if let Place::Object(key) = &place {
@@ -811,7 +892,7 @@ async fn add_request(
     let request: Joining = from_root(&body).map_err(|e| bad(e.to_string()))?;
     let canonical = to_root(&request).map_err(|e| bad(e.to_string()))?;
     let requests = of("relay_requests");
-    relay.db.remove_all(requests.all().when(op::below("received_at", op::ago(REQUEST_LIFETIME)))).await?;
+    relay.remove_expired_requests().await?;
     transaction!(relay.db, Isolation::Locked, |tx| {
         // Locked, so that who removes the space because nobody else is in it or waits to be (`holder`) does not miss it.
         lock_space(tx, &space).await?;
