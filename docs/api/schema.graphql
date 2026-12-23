@@ -1302,6 +1302,10 @@ type LinkProposal {
 	email: String!
 	provider: String!
 	mayRegister: Boolean!
+	"""
+	Started on the account's own page (`startIdpLink`): confirm it with that account's session.
+	"""
+	own: Boolean!
 }
 
 type LoginPolicy {

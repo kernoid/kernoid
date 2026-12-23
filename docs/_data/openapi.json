@@ -9735,7 +9735,7 @@
             }
           },
           "401": {
-            "description": "no valid session, or the code is unknown, expired or used",
+            "description": "no valid session, or the code is unknown, expired, used or of another browser",
             "content": {
               "application/json": {
                 "schema": {
@@ -9775,7 +9775,7 @@
             }
           },
           "401": {
-            "description": "unknown, expired or used already",
+            "description": "unknown, expired, used already or started in another browser",
             "content": {
               "application/json": {
                 "schema": {
@@ -9825,7 +9825,7 @@
             }
           },
           "401": {
-            "description": "unknown, expired or used already",
+            "description": "unknown, expired, used already or started in another browser",
             "content": {
               "application/json": {
                 "schema": {
@@ -9865,7 +9865,7 @@
             }
           },
           "401": {
-            "description": "unknown, expired or used already",
+            "description": "unknown, expired, used already or started in another browser",
             "content": {
               "application/json": {
                 "schema": {
@@ -21999,16 +21999,21 @@
         "required": [
           "email",
           "provider",
-          "may_register"
+          "may_register",
+          "own"
         ],
         "properties": {
           "email": {
             "type": "string",
-            "description": "The provider's verified address, which an account of the instance has."
+            "description": "The provider's verified address, which an account of the instance has – or, if `own`, what that account logs in\nwith."
           },
           "may_register": {
             "type": "boolean",
             "description": "A separate account may be created instead (`POST /v1/idp-logins/register`)."
+          },
+          "own": {
+            "type": "boolean",
+            "description": "Started on the account's own page (`POST /v1/account/idp-links`): confirm it with that account's session."
           },
           "provider": {
             "type": "string"
@@ -28252,7 +28257,7 @@
         "properties": {
           "url": {
             "type": "string",
-            "description": "Send the browser here."
+            "description": "Send the browser here: an address of kernoid's, which marks the browser as the one that started the login and\nsends it on to the provider. Good for that one browser."
           }
         }
       },

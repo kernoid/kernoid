@@ -5442,10 +5442,15 @@ export interface components {
             secret: string;
         };
         LinkProposalView: {
-            /** @description The provider's verified address, which an account of the instance has. */
+            /**
+             * @description The provider's verified address, which an account of the instance has – or, if `own`, what that account logs in
+             *     with.
+             */
             email: string;
             /** @description A separate account may be created instead (`POST /v1/idp-logins/register`). */
             may_register: boolean;
+            /** @description Started on the account's own page (`POST /v1/account/idp-links`): confirm it with that account's session. */
+            own: boolean;
             provider: string;
         };
         LinkView: {
@@ -7344,7 +7349,10 @@ export interface components {
             same_device?: boolean;
         };
         StartedLogin: {
-            /** @description Send the browser here. */
+            /**
+             * @description Send the browser here: an address of kernoid's, which marks the browser as the one that started the login and
+             *     sends it on to the provider. Good for that one browser.
+             */
             url: string;
         };
         StartedView: {
@@ -14108,7 +14116,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description no valid session, or the code is unknown, expired or used */
+            /** @description no valid session, or the code is unknown, expired, used or of another browser */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -14140,7 +14148,7 @@ export interface operations {
                     "application/json": components["schemas"]["LinkProposalView"];
                 };
             };
-            /** @description unknown, expired or used already */
+            /** @description unknown, expired, used already or started in another browser */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -14181,7 +14189,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description unknown, expired or used already */
+            /** @description unknown, expired, used already or started in another browser */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -14213,7 +14221,7 @@ export interface operations {
                     "application/json": components["schemas"]["ExchangedLogin"];
                 };
             };
-            /** @description unknown, expired or used already */
+            /** @description unknown, expired, used already or started in another browser */
             401: {
                 headers: {
                     [name: string]: unknown;

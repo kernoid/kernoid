@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.used_at, c.expires_at > now() AS \"fresh!\", c.session_id, c.account_id,\n                      r.id AS auth_request, r.instance_id, r.application_id, r.redirect_uri, r.scopes, r.nonce,\n                      r.code_challenge\n               FROM authorization_codes c JOIN auth_requests r ON r.id = c.auth_request_id\n               WHERE c.code_hash = $1\n               FOR UPDATE OF c",
+  "query": "SELECT c.used_at, c.expires_at > now() AS \"fresh!\", c.session_id, c.account_id,\n                      r.id AS auth_request, r.instance_id, r.application_id, r.redirect_uri, r.scopes, r.nonce,\n                      r.code_challenge, s.created_at, s.checks, s.expires_at\n               FROM authorization_codes c JOIN auth_requests r ON r.id = c.auth_request_id\n               JOIN sessions s ON s.id = c.session_id\n               WHERE c.code_hash = $1",
   "describe": {
     "columns": [
       {
@@ -118,6 +118,39 @@
             "name": "code_challenge"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "checks",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "checks"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "expires_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -136,8 +169,11 @@
       false,
       false,
       true,
+      false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "f89a62134fa82dbff7fafd8c495c2b354bc2798e067a237b4daf993d66daa64a"
+  "hash": "4655cfe0e919bba9c230b651f5ca9b0f4673c82a1f502c940b3acced9b437c1a"
 }

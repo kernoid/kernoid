@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, instance_id, application_id, scopes, session_id, denied_at, device_used_at,\n                      expires_at > now() AS \"fresh!\",\n                      COALESCE(polled_at + make_interval(secs => poll_interval) > now(), false) AS \"early!\",\n                      poll_interval AS \"poll_interval!\"\n               FROM auth_requests WHERE device_code_hash = $1\n               FOR UPDATE",
+  "query": "SELECT id, instance_id, application_id, denied_at, device_used_at,\n                      expires_at > now() AS \"fresh!\",\n                      COALESCE(polled_at + make_interval(secs => poll_interval) > now(), false) AS \"early!\",\n                      poll_interval AS \"poll_interval!\"\n               FROM auth_requests WHERE device_code_hash = $1\n               FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -38,28 +38,6 @@
       },
       {
         "ordinal": 3,
-        "name": "scopes",
-        "type_info": "TextArray",
-        "origin": {
-          "Table": {
-            "table": "auth_requests",
-            "name": "scopes"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
-        "name": "session_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "auth_requests",
-            "name": "session_id"
-          }
-        }
-      },
-      {
-        "ordinal": 5,
         "name": "denied_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -70,7 +48,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 4,
         "name": "device_used_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -81,19 +59,19 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 5,
         "name": "fresh!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 8,
+        "ordinal": 6,
         "name": "early!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 9,
+        "ordinal": 7,
         "name": "poll_interval!",
         "type_info": "Int4",
         "origin": {
@@ -113,8 +91,6 @@
       false,
       false,
       false,
-      false,
-      true,
       true,
       true,
       null,
@@ -122,5 +98,5 @@
       true
     ]
   },
-  "hash": "d5a446b00a5bf608a1079a5a6e27ed1b2202e5bb55521654225037d372a15944"
+  "hash": "a5e50f4225faccf64f0e68cc684dc7829eb181812886412fca94f8a465c37450"
 }

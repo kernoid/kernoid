@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT k.account_id, p.project_id AS \"project?\", $2 = ANY(k.scopes) AS \"data!\"\n               FROM access_tokens k\n               JOIN applications p ON p.id = k.application_id\n               JOIN accounts a ON a.id = k.account_id\n               JOIN tenants t ON t.id = a.tenant_id\n               LEFT JOIN sessions s ON s.id = k.session_id\n               WHERE k.token_hash = $1 AND k.expires_at > now() AND k.scopes && ARRAY[$2, $3] AND a.active AND t.active\n                 AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))",
+  "query": "SELECT k.account_id, p.project_id AS \"project?\", $2 = ANY(k.scopes) AS \"data!\"\n               FROM access_tokens k\n               JOIN applications p ON p.id = k.application_id\n               JOIN accounts a ON a.id = k.account_id\n               JOIN tenants t ON t.id = a.tenant_id\n               LEFT JOIN sessions s ON s.id = k.session_id\n               WHERE k.token_hash = $1 AND k.expires_at > now() AND k.scopes && ARRAY[$2, $3]\n                 AND p.active AND a.active AND t.active\n                 AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))",
   "describe": {
     "columns": [
       {
@@ -45,5 +45,5 @@
       null
     ]
   },
-  "hash": "b42345ce80e4205a62baafb9889553190b4d94f81d112e2f0d7967bcde9afe57"
+  "hash": "7401578ad5226fe60694cec96fa6cf81883b151d3a886a6d64dd8b931cbfedac"
 }

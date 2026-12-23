@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE idp_logins SET browser_hash = $4\n               WHERE id = $1 AND instance_id = $2 AND start_hash = $3 AND expires_at > now() AND handoff_hash IS NULL\n                 AND (browser_hash IS NULL OR browser_hash = $4)\n               RETURNING start_url AS \"start_url!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "start_url!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "idp_logins",
+            "name": "start_url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "e26dcdb9f6645ca9d1ccf266703cbc0af80463ba02f6e536e0164cfa0b651e11"
+}

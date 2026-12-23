@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT a.id, a.display_name, coalesce(a.primary_address, a.username, a.email, '') AS \"primary_address!\",\n                      coalesce(a.email, a.primary_address) AS email,\n                      CASE WHEN a.email IS NOT NULL THEN a.email_verified ELSE a.primary_address IS NOT NULL END AS \"email_verified!\",\n                      k.scopes, k.application_id, a.tenant_id\n               FROM access_tokens k\n               JOIN accounts a ON a.id = k.account_id\n               JOIN tenants t ON t.id = a.tenant_id\n               LEFT JOIN sessions s ON s.id = k.session_id\n               WHERE k.token_hash = $1 AND k.instance_id = $2 AND k.expires_at > now() AND a.active AND t.active\n                 AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))",
+  "query": "SELECT a.id, a.display_name, coalesce(a.primary_address, a.username, a.email, '') AS \"primary_address!\",\n                      coalesce(a.email, a.primary_address) AS email,\n                      CASE WHEN a.email IS NOT NULL THEN a.email_verified ELSE a.primary_address IS NOT NULL END AS \"email_verified!\",\n                      k.scopes, k.application_id, a.tenant_id\n               FROM access_tokens k\n               JOIN applications p ON p.id = k.application_id\n               JOIN accounts a ON a.id = k.account_id\n               JOIN tenants t ON t.id = a.tenant_id\n               LEFT JOIN sessions s ON s.id = k.session_id\n               WHERE k.token_hash = $1 AND k.instance_id = $2 AND k.expires_at > now() AND a.active AND t.active\n                 AND p.active\n                 AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))",
   "describe": {
     "columns": [
       {
@@ -94,5 +94,5 @@
       false
     ]
   },
-  "hash": "390d3e28385483a6dfcc39e21d6cf873cdddeee5259cd2bf0865d0ed3e70e6e0"
+  "hash": "b94573f3e416c30e6bdfe650a44731d48ad30b0f335278736705557c680dca14"
 }
