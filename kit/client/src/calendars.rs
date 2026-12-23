@@ -542,13 +542,18 @@ pub async fn update_instance(
     form: &EventForm,
     own: &str,
 ) -> Result<()> {
+    override_instance(client, series, recurrence_id, Value::Object(instance_patch(form, own, &series.time_zone))).await
+}
+
+/// What a form says of one instance of a series in `zone`.
+fn instance_patch(form: &EventForm, own: &str, zone: &Option<String>) -> serde_json::Map<String, Value> {
     let whole = form.object(own);
     let mut patch: serde_json::Map<String, Value> =
         OVERRIDDEN.iter().map(|key| ((*key).to_owned(), whole[*key].clone())).collect();
-    if whole["timeZone"] != json!(series.time_zone) {
+    if whole["timeZone"] != json!(zone) {
         patch.insert("timeZone".into(), whole["timeZone"].clone());
     }
-    override_instance(client, series, recurrence_id, Value::Object(patch)).await
+    patch
 }
 
 /// Leaves one instance of `series` out.

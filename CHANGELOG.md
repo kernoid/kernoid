@@ -88,7 +88,12 @@ reactivates the account.
   shared and end-to-end encrypted ones; adding, ticking off, subtasks, moving, series, privacy, and managing lists;
   reminders while the app is open. `!` lists notices (KPR 0019). The help shows the area one is in first.
 - The terminal app forwards the attachments of end-to-end encrypted emails, and opens drafts to go on writing them
-  (`e`), encrypted ones too.
+  (`e`), encrypted ones too. What is of an encrypted email – the text quoted, the attachments – leaves unencrypted only
+  after a question of its own, which `Enter` answers with no.
+- **Encrypted calendars and address books in the terminal app** (KPR 0006, 7): read, written and made with the account's
+  key unlocked (`K`), one event of a series on its own too – which the web app does not show yet. The Rust SDK:
+  `contacts::sealed`, and in `calendars::sealed` `update_instance`, `destroy_instance` and `raw_event`; all-day events of
+  encrypted calendars start on their day in every time zone.
 - The Rust SDK opens a draft for changing (`mail::draft`).
 - **Encrypted task lists and calendars in the app kit** (KPR 0006, 7): read and written with the account's key unlocked;
   without it the page says why, and unlocks. Encrypted lists are made, renamed and deleted there; encrypted calendars
