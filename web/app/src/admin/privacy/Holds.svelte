@@ -22,8 +22,12 @@
   const kinds = loaded(() => every((page) => admin.GET("/v1/privacy/kinds", { params: { query: page } })));
   let setting = $state<"account" | "kind">();
 
-  const covers = (hold: Schema<"PrivacyHoldView">): string =>
-    hold.account ? directory.name("account", hold.account) : t("{kind} of everyone", { kind: dataText(hold.kind ?? "") });
+  function covers(hold: Schema<"PrivacyHoldView">): string {
+    if (hold.account) return directory.name("account", hold.account);
+    // Set by programs: only they know what it is.
+    if (hold.object) return t("a single object: {id}", { id: hold.object });
+    return t("{kind} of everyone", { kind: dataText(hold.kind ?? "") });
+  }
 
   const set = (hold: Schema<"NewPrivacyHold">) =>
     void action.run(async () => {
@@ -55,6 +59,9 @@
         <td class="name">
           {covers(hold)}
           <div class="small muted">{hold.reason}</div>
+          {#if hold.object}
+            <div class="small muted">{t("Set by a program. What is of the same kind and account is kept with it.")}</div>
+          {/if}
         </td>
         <td class="small">
           {hold.end ? t("until {date}", { date: when(hold.end) }) : t("until it is lifted")}

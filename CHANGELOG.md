@@ -431,6 +431,9 @@ reactivates the account.
   there are shown in their own time zone.
 - A series the web app moves to another time takes its changed and removed instances along, in every calendar: a removed one
   came back, and a changed one stayed beside the new one.
+- The web app says so where an erasure begins at once and cannot be withdrawn – no grace period is set –, names holds on
+  single objects, and says that a deleted tenant is deleted again after an older backup is restored.
+  `/v1/account/privacy` tells the days (`grace_days`).
 - An all-day event has no time of day in the web app's dialog, which showed the day before west of UTC.
 - The web app moves an event to a calendar of another account or an encrypted one: it asked the wrong account to change it,
   which failed. It is made there and removed here now; calendars that cannot take it as it is – with participants, or

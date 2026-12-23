@@ -2,7 +2,7 @@
 <!-- The requests about accounts of the tenant (KPR 0020, 4): who they are about, how far they are, whether they are late;
      making one for somebody, withdrawing one, fetching an archive. -->
 <script lang="ts">
-  import { emptyText, resource } from "../../app.svelte.js";
+  import { emptyText, loaded, resource } from "../../app.svelte.js";
   import { t } from "../../i18n.js";
   import { saveArchive } from "../../privacy/archive.js";
   import { type Request, canWithdraw, isOpen, isReady, kindText, stateText } from "../../privacy/model.js";
@@ -24,6 +24,8 @@
     ({ all: everyone }) => every((page) => admin.GET("/v1/privacy/requests", { params: { query: { ...page, open: !everyone } } })),
   );
   const shown = $derived([...(requests.error ? [] : (requests.value ?? []))].sort((a, b) => b.requested_at.localeCompare(a.requested_at)));
+  const periods = loaded(() => need(admin.GET("/v1/privacy/periods")));
+  const grace = $derived(periods.value?.grace_days);
   let asking = $state(false);
   let kind = $state("export");
 
@@ -37,7 +39,10 @@
 
   const EXPLAINED: Record<string, () => string> = {
     export: () => t("Everything kept about the account in one ZIP file. It can be fetched for the days set under Periods."),
-    erase: () => t("The account goes out of use within minutes. After the grace period everything of it is erased for good; until then it can be withdrawn here."),
+    erase: () =>
+      grace === 0
+        ? t("It begins at once: no grace period is set. Within minutes everything of the account is erased for good, and it cannot be withdrawn.")
+        : t("The account goes out of use within minutes. After the grace period everything of it is erased for good; until then it can be withdrawn here."),
     restrict: () => t("The account and what it keeps are out of use until the restriction is ended."),
     release: () => t("Ends a restriction asked for earlier. What a running erasure restricts stays out of use."),
   };
@@ -51,7 +56,13 @@
   async function ask(account: string, asked: string): Promise<void> {
     const name = directory.name("account", account);
     if (asked === "erase") {
-      const yes = await sure(t("Erase the account {name}? After the grace period this cannot be undone.", { name }), t("Ask for erasure"), {
+      // As it is now, not as it was when the page was opened.
+      await periods.refetch();
+      const question =
+        grace === 0
+          ? t("Erase the account {name} now? No grace period is set: it begins at once and cannot be withdrawn or undone.", { name })
+          : t("Erase the account {name}? After the grace period this cannot be undone.", { name });
+      const yes = await sure(question, t("Ask for erasure"), {
         details: [
           t("Its mail, calendars, tasks, contacts and files, with everything shared from them"),
           t("Its logins and addresses, memberships, roles and grants"),
