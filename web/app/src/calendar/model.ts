@@ -45,7 +45,7 @@ export interface CalendarEvent {
   showWithoutTime?: boolean;
   utcStart?: string;
   utcEnd?: string;
-  recurrenceRule?: { frequency: string } | null;
+  recurrenceRule?: { frequency: string; [more: string]: unknown } | null;
   recurrenceId?: string;
   recurrenceOverrides?: Record<string, Record<string, unknown>> | null;
   locations?: Record<string, { name?: string }>;
@@ -157,6 +157,8 @@ export interface EventForm {
   repeat: "" | "daily" | "weekly" | "monthly" | "yearly";
   /** What others see of it, if that changes. */
   seen: { privacy?: Seen | null };
+  /** How it repeated so far: kept, with its interval and end, while the frequency stays. */
+  rule?: CalendarEvent["recurrenceRule"];
 }
 
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -185,7 +187,7 @@ function object(form: EventForm, own: string): Record<string, unknown> {
     description: form.description || null,
     locations: form.location ? { l1: { "@type": "Location", name: form.location } } : null,
     virtualLocations: form.meeting ? { v1: { "@type": "VirtualLocation", name: "Video", uri: form.meeting } } : null,
-    recurrenceRule: form.repeat ? { "@type": "RecurrenceRule", frequency: form.repeat } : null,
+    recurrenceRule: form.repeat ? (form.rule?.frequency === form.repeat ? form.rule : { "@type": "RecurrenceRule", frequency: form.repeat }) : null,
     ...form.seen,
   };
   const others = form.participants.map((address) => address.trim().toLowerCase()).filter((address) => address && address !== own);
@@ -233,6 +235,63 @@ export async function update(jmap: Jmap, id: string, form: EventForm, own: strin
     update: { [id]: { ...object(form, own), calendarIds: { [form.calendar.id]: true } } },
   }, { sendSchedulingMessages: true });
 }
+
+const key = (calendar: Calendar): string => `${calendar.accountId}/${calendar.id}`;
+
+/**
+ * The calendars an event can go to. Within an account all; anywhere else it is made anew, which goes for what the page
+ * can carry over: an event with participants stays in its account, where their answers arrive, one that is not public
+ * with its owner (KPR 0004, 9.1), and into an encrypted calendar go only series the page can repeat.
+ */
+export function places(event: CalendarEvent, from: Calendar, writable: Calendar[]): Calendar[] {
+  const { frequency: _frequency, "@type": _type, ...more } = event.recurrenceRule ?? { frequency: "" };
+  const rich = Object.keys(more).length > 0 || Object.keys(event.recurrenceOverrides ?? {}).length > 0;
+  const meeting = Object.keys(event.participants ?? {}).length > 0;
+  const open = (event.privacy ?? "public") === "public";
+  return writable.filter((to) => {
+    if (key(to) === key(from)) return true;
+    if (encrypted(to)) return !meeting && !rich;
+    return (to.accountId === from.accountId && !encrypted(from)) || (!meeting && (open || !to.shared));
+  });
+}
+
+/** What is made in the other calendar: the event with all it has, changed as the form says. */
+export function carried(event: CalendarEvent, form: EventForm, own: string): Record<string, unknown> {
+  const { id: _id, accountId: _account, baseEventId: _base, recurrenceId: _recurrence, calendarIds: _calendars, ...rest } = event;
+  const { utcStart: _start, utcEnd: _end, isOrigin: _origin, ...all } = rest as typeof rest & { isDraft?: boolean };
+  delete all.isDraft;
+  return { ...all, ...(encrypted(form.calendar) ? sealedObject(form, own) : object(form, own)) };
+}
+
+/** Changes an event and moves it, where it is stored elsewhere then – in another account or as an encrypted entry –:
+ * made there, then removed here. If that fails, it stays where it was. */
+export async function move(jmap: Jmap, event: CalendarEvent, from: Calendar, form: EventForm, own: string): Promise<void> {
+  const to = form.calendar;
+  const value = carried(event, form, own);
+  let made: string;
+  if (encrypted(to)) {
+    made = await putSealed(jmap, CALENDARS, to.accountId, to.id, undefined, value);
+  } else {
+    const create = { e: { ...value, calendarIds: { [to.id]: true } } };
+    const result = await jmap.set([CALENDARS], "CalendarEvent", to.accountId, { create }, { sendSchedulingMessages: true });
+    made = (result.created as Record<string, { id: string }>).e?.id ?? "";
+  }
+  // Nobody is told of the removal: there it had no participants (`places`).
+  const drop = (calendar: Calendar, id: string): Promise<unknown> =>
+    encrypted(calendar)
+      ? removeSealed(jmap, CALENDARS, calendar.accountId, calendar.id, id)
+      : jmap.set([CALENDARS], "CalendarEvent", calendar.accountId, { destroy: [id] });
+  try {
+    await drop(from, event.id);
+  } catch (failure) {
+    await drop(to, made).catch(() => undefined);
+    throw failure;
+  }
+}
+
+/** Whether an event is stored elsewhere in `to` than in `from`, so that `move` takes it there and not `update`. */
+export const elsewhere = (from: Calendar, to: Calendar): boolean =>
+  key(from) !== key(to) && (from.accountId !== to.accountId || encrypted(from) || encrypted(to));
 
 /** What an instance of a series may differ in from its series. */
 const OVERRIDDEN = ["title", "start", "duration", "showWithoutTime", "description", "locations", "virtualLocations"];

@@ -127,6 +127,7 @@ const de: Record<string, string> = {
   Earlier: "Früher",
   Later: "Später",
   "All events of the series": "Alle Termine der Serie",
+  "The event is not there any more.": "Den Termin gibt es nicht mehr.",
   "Delete this event of the series?": "Diesen Termin der Serie löschen?",
   "New contact": "Neuer Kontakt",
   Name: "Name",

@@ -371,6 +371,9 @@ reactivates the account.
 - A hold now keeps the trash and junk of whom it covers from being emptied by their retention.
 - A stream purged while the relay could not be reached is removed there even if another device gave it a new key
   meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
+- The web app moves an event to a calendar of another account or an encrypted one: it asked the wrong account to change it,
+  which failed. It is made there and removed here now; calendars that cannot take it as it is – with participants, or
+  private – are not offered. A repeating event keeps its interval and end when something else of it is changed.
 - An OpenPGP vault shared with a group gives its key to the group's members, as vaults on spaces do.
 - The relay refuses the devices of a deactivated account, or of an account of a deactivated tenant, in a vault (`401`)
   – until now they read and wrote on until a member's app removed the person.
