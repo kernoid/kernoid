@@ -6,7 +6,7 @@ vi.mock("../src/e2e/sealed.js", () => ({
   changeSealed: async (...args: unknown[]) => void (store.value = (args[5] as (value: unknown) => Record<string, unknown>)(store.value)),
 }));
 
-import { type Calendar, type CalendarEvent, type EventForm, removeInstance, times, update, updateInstance } from "../src/calendar/model.js";
+import { type Calendar, type CalendarEvent, type EventForm, removeInstance, times, update, updateInstance, withChanges } from "../src/calendar/model.js";
 import { between, span, timed } from "../src/calendar/series.js";
 import file from "../../../kit/client/tests/data/events-and-their-instances.json?raw";
 import type { Jmap } from "../src/jmap.js";
@@ -15,6 +15,7 @@ interface Known {
   after: string;
   before: string;
   events: { about: string; entry: object; instances: { recurrenceId?: string; title: string; start: string; utcStart?: string; place?: string }[] }[];
+  changes: { about: string; entry: object; change: Record<string, unknown>; overrides: object | null }[];
 }
 // kit/client reads the same file: what one program writes, the other shows.
 const known = JSON.parse(file) as Known;
@@ -49,6 +50,11 @@ describe("the instances of an encrypted calendar's event", () => {
     expect(shown(event({ start: "soon", recurrenceRule: { frequency: "daily" } }))).toEqual([]);
     expect(shown(event({ start: "2026-11-02T10:00:00", timeZone: "Nowhere/Land" }))).toHaveLength(1);
   });
+});
+
+describe("what single instances have, once their series is changed", () => {
+  for (const { about, entry, change, overrides } of known.changes)
+    it(about, () => expect(withChanges(event(entry), change).recurrenceOverrides ?? null).toEqual(overrides));
 });
 
 describe("a series the server keeps", () => {

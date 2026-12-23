@@ -461,6 +461,10 @@ reactivates the account.
   there are shown in their own time zone.
 - A series the web app moves to another time takes its changed and removed instances along, in every calendar: a removed one
   came back, and a changed one stayed beside the new one.
+- The same in the Rust SDK, and so in the terminal app and the app kit, for calendars and task lists, encrypted ones too:
+  `calendars::update`, `calendars::sealed::update` and `TaskForm::patch` take along what single instances have of their
+  own. Only a series that repeats otherwise loses it (`EventForm::loses`, `TaskForm::loses` tell how many), and the
+  terminal app asks before. Changing an event also no longer makes one that repeats every other week weekly.
 - The web app says so where an erasure begins at once and cannot be withdrawn – no grace period is set –, names holds on
   single objects, and says that a deleted tenant is deleted again after an older backup is restored.
   `/v1/account/privacy` tells the days (`grace_days`).

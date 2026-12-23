@@ -171,6 +171,14 @@ async fn encrypted_events_and_contacts(client: &Client, e2e: &mut kernoid_client
     let found = calendars::sealed::instances(client, e2e, &calendar, after, before).await.unwrap().unwrap();
     let told: Vec<_> = found.iter().map(|e| (e.title.as_deref().unwrap(), e.starts().unwrap().to_string())).collect();
     assert_eq!(told, [("Arzt", "2027-02-01T08:00:00Z".into()), ("Zahnarzt", "2027-02-08T10:00:00Z".into())]);
+    // The whole series a day later: both go along, the changed one at its own time.
+    let mut moved = calendars::EventForm::of(&series, &[]).unwrap();
+    (moved.start, moved.end) = ("2027-02-02T09:00".parse().unwrap(), "2027-02-02T10:00".parse().unwrap());
+    calendars::sealed::update(client, e2e, &calendar, &event, &moved).await.unwrap();
+    let found = calendars::sealed::instances(client, e2e, &calendar, after, before).await.unwrap().unwrap();
+    let told: Vec<_> = found.iter().map(|e| (e.title.as_deref().unwrap(), e.starts().unwrap().to_string())).collect();
+    assert_eq!(told, [("Arzt", "2027-02-02T08:00:00Z".into()), ("Zahnarzt", "2027-02-08T10:00:00Z".into())]);
+    assert_eq!(found[1].recurrence_id.as_deref(), Some("2027-02-09T09:00:00"));
     let raw = calendars::sealed::raw_event(client, e2e, &calendar, &event).await.unwrap();
     assert!(kernoid_client::transfer::ics_from_events(&[raw]).unwrap().contains("SUMMARY:Zahnarzt"));
 
@@ -196,6 +204,63 @@ async fn encrypted_events_and_contacts(client: &Client, e2e: &mut kernoid_client
     assert!(contacts::sealed::cards(client, e2e, &book, "").await.unwrap().unwrap().is_empty());
     calendars::sealed::destroy(client, &calendar, &event).await.unwrap();
     assert!(calendars::sealed::event(client, e2e, &calendar, &event).await.unwrap().is_none());
+}
+
+/// The same in a calendar the server reads: it leaves what single instances have where it was, the SDK takes it along.
+#[tokio::test]
+async fn a_series_moved_takes_its_single_events_along() {
+    use kernoid_client::calendars::{self, EventForm};
+    let Some(client) = client().await else { return };
+    let calendar = calendars::calendars(&client).await.unwrap().into_iter().find(|c| !c.is_encrypted()).unwrap();
+    let mut form = EventForm {
+        title: "Chor".into(),
+        all_day: false,
+        start: "2027-03-01T19:00".parse().unwrap(),
+        end: "2027-03-01T21:00".parse().unwrap(),
+        time_zone: Some("Europe/Berlin".into()),
+        location: String::new(),
+        description: String::new(),
+        participants: Vec::new(),
+        repeat: Some("weekly".into()),
+        answers: Vec::new(),
+        was: None,
+    };
+    let id = calendars::create(&client, &calendar, &form, "").await.unwrap();
+    let series = async || calendars::event(&client, &calendar.account, &id).await.unwrap().unwrap();
+    let one = EventForm {
+        title: "Generalprobe".into(),
+        start: "2027-03-08T17:00".parse().unwrap(),
+        end: "2027-03-08T21:00".parse().unwrap(),
+        repeat: None,
+        ..form.clone()
+    };
+    calendars::update_instance(&client, &series().await, "2027-03-08T19:00:00", &one, "").await.unwrap();
+    calendars::destroy_instance(&client, &series().await, "2027-03-15T19:00:00").await.unwrap();
+
+    form.start = "2027-03-02T18:00".parse().unwrap();
+    form.end = "2027-03-02T20:00".parse().unwrap();
+    assert_eq!(form.loses(&series().await), 0);
+    calendars::update(&client, &calendar, &id, &form, "").await.unwrap();
+    // Until after summer time began on 28 March.
+    let (after, before) = ("2027-03-01T00:00:00Z".parse().unwrap(), "2027-03-31T00:00:00Z".parse().unwrap());
+    let mut found = calendars::instances(&client, std::slice::from_ref(&calendar), after, before).await.unwrap();
+    found.retain(|event| event.event_id() == id);
+    let told: Vec<_> = found.iter().map(|e| (e.title.as_deref().unwrap(), e.starts().unwrap().to_string())).collect();
+    assert_eq!(
+        told,
+        [
+            ("Chor", "2027-03-02T17:00:00Z".into()),
+            ("Generalprobe", "2027-03-08T16:00:00Z".into()),
+            ("Chor", "2027-03-23T17:00:00Z".into()),
+            ("Chor", "2027-03-30T16:00:00Z".into()),
+        ]
+    );
+
+    form.repeat = Some("monthly".into());
+    assert_eq!(form.loses(&series().await), 2);
+    calendars::update(&client, &calendar, &id, &form, "").await.unwrap();
+    assert!(series().await.recurrence_overrides.is_none_or(|all| all.is_empty()));
+    calendars::destroy(&client, &calendar.account, &id).await.unwrap();
 }
 
 /// What the browser does in a login: kernoid's login page logs in (here: `/v1/sessions` with the password) and
@@ -906,6 +971,19 @@ async fn a_task_list_with_what_a_person_writes() {
         (Some("2027-01-07T20:00:00"), Some("Also the roses"))
     );
     assert_eq!(get(&water).await.unwrap().description, None);
+
+    // The series an hour later: that one goes along, and keeps the time of its own.
+    let whole = get(&water).await.unwrap();
+    let mut form = tasks::TaskForm::of(&whole, zone());
+    form.due = Some("2027-01-04T19:00".parse().unwrap());
+    assert_eq!(form.loses(&whole), 0);
+    tasks::update(&client, &home.account, &water, form.patch(&whole)).await.unwrap();
+    let today = current().await;
+    assert_eq!(
+        (today.recurrence_id.as_deref(), today.due.as_deref(), today.description.as_deref()),
+        (Some("2027-01-07T19:00:00"), Some("2027-01-07T20:00:00"), Some("Also the roses"))
+    );
+    assert!(get(&format!("{water}_20270105T180000")).await.is_none(), "none is left at the old time");
 
     // As a whole: no longer repeated, on a day, without a reminder – and then without any date.
     let whole = get(&water).await.unwrap();
