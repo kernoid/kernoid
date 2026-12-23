@@ -73,7 +73,7 @@ This is the way for a **suite**: one kernoid, many programs, one login.
 ## kernoid built in
 
 A program that runs on its own can build kernoid's identity into its process instead – `kernoid-server` without
-its default features compiles nothing of mail, calendars or files. kernoid's crates are on crates.io since 0.6.0:
+its default features compiles nothing of mail, calendars or files. kernoid's crates are on crates.io:
 
 ```toml
 kernoid-server = { version = "0.10.0", default-features = false }
@@ -279,7 +279,7 @@ other parts follow and which a program may use for its own data. None of them ne
 crates it uses.
 
 {: .note }
-The building blocks are on crates.io since 0.9.0.
+The building blocks are on crates.io.
 
 ### Evidence packages and time stamps
 

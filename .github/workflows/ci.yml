@@ -4,8 +4,8 @@
 # Cargo workspace: format, lints, tests); the operator and its Helm chart; no Stalwart Enterprise License material; known
 # vulnerabilities and licences of the dependencies; the container images build, start and are used once, and are
 # pushed to ghcr.io from main. Releases are release.yml's: a version tag checks nothing again, and this workflow holds
-# no permission to publish crates (no `id-token`). The licence check (REUSE) and the sign-off (DCO) come from falkoss/starterpack, pinned by commit. Actions are pinned by commit, with the
-# version as a comment.
+# no permission to publish crates (no `id-token`). The licence check (REUSE) and the sign-off (DCO) come from
+# falkoss/starterpack, pinned by commit. Actions are pinned by commit, with the version as a comment.
 name: CI
 
 on:

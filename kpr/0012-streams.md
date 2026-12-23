@@ -192,8 +192,8 @@ Below `/relay/<scheme>/v2/spaces/{space}/`:
   | `too_large` | 413 | more than the relay takes in one request, ever |
   | `again` | 409, 503 | the same request may be taken if it is sent again |
 
-  Only `removed` says that a device was removed. Relays up to 0.10.0 send no codes: from them a device goes by status and
-  text, and by the answer's `Date` for its clock.
+  Only `removed` says that a device was removed. Where an answer has no code, a device goes by
+  status and text, and by the answer's `Date` for its clock.
 - Storage, quotas and limits are as in section 14, in the tables `relay_roster`, `relay_streams`,
   `relay_stream_tokens`, `relay_stream_records` and `relay_stream_originals`.
 - The relay learns identities, sizes and times of streams and which streams a device follows together, not their

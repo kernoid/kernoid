@@ -70,8 +70,6 @@ A kind says:
 | `mayBeMandatory` | whether a tenant may make it mandatory |
 | `group` | the text for several of them in one mail, by language, at least `en`; `{n}` is their number |
 
-Servers before 0.10.0 refuse a kind with a `title`.
-
 Recipients are accounts of the project's tenant or of tenants that granted the project; links are https on the hosts
 of the project's applications. A notice with the same kind and subject as one not yet delivered replaces it. A device
 may send content sealed to the person (`"sealed": {"form": "openpgp", "bytes": "<base64url>"}`); kernoid stores and

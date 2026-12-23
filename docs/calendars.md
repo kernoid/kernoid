@@ -53,8 +53,6 @@ find it over CalDAV; programs that speak JMAP use the capability
 - **Tasks that repeat** are ticked off one by one; the series goes on.
 - **Shared lists** have the levels of calendars (below). Keywords, colour and alerts of a task are everyone's own, and
   so are a list's name, colour and order as someone sees it. Who subscribes to a list is told what others changed in it.
-- **Lists made before 0.10.0:** a calendar that already held tasks is a calendar and a task list with the same id;
-  programs over CalDAV notice nothing.
 - **Alerts** of tasks are set off by kernoid's worker, for everyone who subscribes to the list: as a push to connected
   apps and to devices with a push subscription, and, for an alert that says so (`email`), as a message to one's own
   address, without a mailbox here to the contact address one confirmed – that needs the service `notifications`. Calendar programs set off the alarms they know themselves, as before.
