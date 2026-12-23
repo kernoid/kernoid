@@ -233,7 +233,7 @@ export class OidcClient {
     const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
     if (claims.iss !== this.options.issuer) throw new Error("the ID token comes from another issuer");
     if (!audiences.includes(this.options.clientId)) throw new Error("the ID token is for another application");
-    if (claims.exp + leeway < now) throw new Error("the ID token has expired");
+    if (!(claims.exp + leeway >= now)) throw new Error("the ID token has expired");
     if (nonce !== undefined && claims.nonce !== nonce) throw new Error("the ID token's nonce does not match");
     return claims;
   }
@@ -247,6 +247,7 @@ export class OidcClient {
       expires_in: number;
       scope: string;
     }>(discovery.token_endpoint, { ...fields, client_id: this.options.clientId });
+    if (!response) throw new OidcError("invalid_response", `${discovery.token_endpoint} answered without tokens`);
     const claims = await this.verifyIdToken(response.id_token, nonce);
     return {
       accessToken: response.access_token,
@@ -276,7 +277,7 @@ export class OidcClient {
     return (await response.json()) as T;
   }
 
-  private async form<T>(url: string, fields: Record<string, string>): Promise<T> {
+  private async form<T>(url: string, fields: Record<string, string>): Promise<T | undefined> {
     const response = await this.fetcher(url, {
       method: "POST",
       credentials: "omit",
@@ -284,16 +285,23 @@ export class OidcClient {
       body: new URLSearchParams(fields).toString(),
     });
     const text = await response.text();
-    const body: unknown = text ? JSON.parse(text) : undefined;
+    // What is not JSON does not come from kernoid but from something before it: a proxy's error page, a captive portal.
+    let body: unknown;
+    try {
+      body = text ? JSON.parse(text) : undefined;
+    } catch {
+      if (response.ok) throw new OidcError("invalid_response", `${url} answered ${response.status} without JSON`);
+    }
     if (!response.ok) {
-      const error = body as { error?: string; error_description?: string } | undefined;
+      const error = body as { error?: string; error_description?: string } | null | undefined;
       throw new OidcError(error?.error ?? `http_${response.status}`, error?.error_description);
     }
-    return body as T;
+    return (body ?? undefined) as T | undefined;
   }
 }
 
-/** An OAuth error, e.g. `invalid_grant` or `access_denied`. */
+/** An OAuth error, e.g. `invalid_grant` or `access_denied`; `http_<status>` where the server – or a proxy before it –
+ * answered with an error that names none (try again later for `http_502`), `invalid_response` for an answer that is none. */
 export class OidcError extends Error {
   readonly error: string;
 

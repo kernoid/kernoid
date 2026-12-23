@@ -104,6 +104,7 @@ describe("OidcClient", () => {
       [{ aud: "other" }, /another application/],
       [{ iss: "https://evil.example" }, /another issuer/],
       [{ exp: 1 }, /expired/],
+      [{ exp: undefined }, /expired/],
       [{ nonce: "wrong" }, /nonce/],
     ] as const) {
       const { fetcher, issued } = server((nonce) => claimsFor(nonce, overrides));
@@ -122,6 +123,24 @@ describe("OidcClient", () => {
     expect((error as OidcError).error).toBe("access_denied");
     const forged = await start(client, issued);
     await expect(client.handleCallback(`https://app/cb?code=c&state=${forged.searchParams.get("state")}&iss=https%3A%2F%2Fevil`)).rejects.toThrow(/another issuer/);
+  });
+
+  it("reports a proxy's error page at the token endpoint with its status", async () => {
+    for (const [page, status, error] of [
+      ["<html><body>502 Bad Gateway</body></html>", 502, "http_502"],
+      ["", 503, "http_503"],
+      ["null", 500, "http_500"],
+      ["<html>a captive portal</html>", 200, "invalid_response"],
+      ["", 200, "invalid_response"],
+    ] as const) {
+      const { fetcher } = server((nonce) => claimsFor(nonce));
+      const behind: typeof fetch = async (input, init) =>
+        String(input).endsWith("/oauth/v2/token") ? new Response(page, { status }) : fetcher(input, init);
+      const client = new OidcClient({ issuer: ISSUER, clientId: "app", redirectUri: "https://app/cb", storage: memory(), fetch: behind });
+      const thrown = await client.refresh("krt1.y").catch((e: unknown) => e);
+      expect(thrown).toBeInstanceOf(OidcError);
+      expect((thrown as OidcError).error).toBe(error);
+    }
   });
 
   it("builds the logout URL", async () => {
