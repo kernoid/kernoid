@@ -371,8 +371,9 @@ impl App {
         };
         let changes = edit.task.as_ref().map_or(0, |task| new.form.loses(task));
         if changes > 0 {
+            let ticks = edit.task.as_ref().map_or(0, |task| new.form.unticks(task));
             let saving = Saving::Task { edit, new: Box::new(new), list: Box::new(list) };
-            self.popup = Some(Popup::Loses { saving, changes });
+            self.popup = Some(Popup::Loses { saving, changes, ticks });
             return;
         }
         self.store_task(edit, new, &list);

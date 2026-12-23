@@ -4,6 +4,7 @@
 
 import { type CalendarAlert, type Progress, type RecurrenceRule, type Task, type TaskList, progressOf } from "@kernoid/sdk";
 
+import { type Following, type Series, following } from "../calendar/following.js";
 import { type Seen, seenChange, seenOf } from "../calendar/seen.js";
 import { createSealedCollection } from "../e2e/sealed.js";
 import { type Jmap, JmapError, TASKS } from "../jmap.js";
@@ -523,10 +524,10 @@ function schedule(form: TaskForm, task: Task | undefined, repeating: boolean, si
 
 /**
  * What changes in a task when its form goes from `before` to `after`: only what was touched, so that nothing another
- * program wrote is lost. `single` changes one instance of a series. A series whose dates or rule change begins anew at
- * the date of the form: what was done or moved before belonged to the old dates.
+ * program wrote is lost. `single` changes one instance of a series. What single tasks of a series have of their own goes
+ * along to other dates, as far as it can (`loses`).
  */
-export function changes(before: TaskForm, after: TaskForm, task?: Entry, single = false): Patch {
+export function changes(before: TaskForm, after: TaskForm, task?: Entry, single = false, now?: Date): Patch {
   const patch: Patch = {};
   const differ = (...keys: (keyof TaskForm)[]): boolean => keys.some((key) => before[key] !== after[key]);
   if (differ("title")) patch.title = after.title.trim();
@@ -536,7 +537,8 @@ export function changes(before: TaskForm, after: TaskForm, task?: Entry, single 
   const dates = differ("date", "time");
   const rule = !single && differ("repeat", "interval", "until");
   const repeating = !single && Boolean(after.repeat) && Boolean(after.date);
-  if (dates || (rule && repeating)) Object.assign(patch, schedule(after, task, repeating, single));
+  // Instances are counted from the start.
+  if (dates || (rule && repeating && !task?.start)) Object.assign(patch, schedule(after, task, repeating, single));
   if (rule || (dates && !after.date && before.repeat)) {
     patch.recurrenceRule = repeating
       ? {
@@ -548,7 +550,7 @@ export function changes(before: TaskForm, after: TaskForm, task?: Entry, single 
       : null;
     if (!repeating && task?.start && task.start === task.due) patch.start = null;
   }
-  if (!single && before.repeat && (dates || rule)) patch.recurrenceOverrides = null;
+  if (!single && task) Object.assign(patch, following(task, { ...task, ...patch } as Series, now).patch);
   if (differ("reminder", "reminderEmail") && after.reminder !== "other") {
     const alert: CalendarAlert = {
       "@type": "Alert",
@@ -559,6 +561,12 @@ export function changes(before: TaskForm, after: TaskForm, task?: Entry, single 
     patch.useDefaultAlerts = false;
   } else if (!after.date && before.date && task?.alerts) patch.alerts = null;
   return patch;
+}
+
+/** What single tasks of a series lose with these changes: how many were changed, ticked off, removed or added on their own
+ * for nothing, and how many are to do again. */
+export function loses(task: Task, patch: Patch, now?: Date): Pick<Following, "changes" | "ticks"> {
+  return following(task, { ...task, ...patch } as Series, now);
 }
 
 /** Makes a task in a list – below another if given; its id. */

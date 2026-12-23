@@ -104,13 +104,8 @@ pub async fn update(client: &Client, e2e: &mut E2e, calendar: &Calendar, id: &st
 fn write(event: &mut Object, form: &EventForm) {
     let before = event.clone();
     event.extend(properties(form));
-    if instances::frequency(event) == instances::frequency(&before) {
-        // A rule of another program that says more than how often.
-        event.insert("recurrenceRule".into(), before.get("recurrenceRule").cloned().unwrap_or_default());
-    }
-    if let Some(overrides) = instances::following(&before, event) {
-        event.insert("recurrenceOverrides".into(), overrides);
-    }
+    super::keep_rule(&before, event);
+    instances::following(&before, event, Timestamp::now()).write(event);
     event.retain(|_, value| !value.is_null());
 }
 

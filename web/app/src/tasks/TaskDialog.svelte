@@ -23,6 +23,7 @@
     isDone,
     listKey,
     listOf,
+    loses,
     mayWrite,
     moveTask,
     removeTasks,
@@ -50,15 +51,10 @@
   // svelte-ignore state_referenced_locally
   const series = entry.series;
 
-  // An instance of a series: this one alone, or all – with what the series says, at the dates of this instance.
+  // An instance of a series: this one alone, or all – with the dates the series begins at, as for events.
   let scope = $state<"one" | "all">("one");
   const single = $derived(Boolean(series) && scope === "one");
-  const whole = (): Entry => {
-    if (!series) return entry;
-    const { start, due, showWithoutTime, timeZone } = entry;
-    const dates = Object.fromEntries(Object.entries({ start, due, showWithoutTime, timeZone }).filter(([, value]) => value !== undefined));
-    return { ...series, ...dates, accountId: entry.accountId } as Entry;
-  };
+  const whole = (): Entry => (series ? { ...series, accountId: entry.accountId } : entry);
   // svelte-ignore state_referenced_locally
   let shown = $state.raw<Entry>(entry);
   // svelte-ignore state_referenced_locally
@@ -117,14 +113,29 @@
 
   const remindsUnsubscribed = $derived(Boolean(list?.shared) && !list?.isSubscribed && form.reminder !== "" && form.reminder !== before.reminder);
 
-  const save = () =>
-    run(async () => {
+  /** Asks before what single tasks of the series have of their own is lost. */
+  async function mayLose(patch: Record<string, unknown>): Promise<boolean> {
+    const { changes: count, ticks } = single ? { changes: 0, ticks: 0 } : loses(shown, patch);
+    if (count === 0) return true;
+    const text =
+      count === 1
+        ? t("Save the series like this? One task of it was changed, ticked off, removed or added on its own, and that is lost.")
+        : t("Save the series like this? {count} tasks of it were changed, ticked off, removed or added on their own, and that is lost.", { count });
+    const again = ticks === 1 ? t("One task ticked off is to do again.") : t("{count} tasks ticked off are to do again.", { count: ticks });
+    return sure(text, t("Save"), { details: ticks > 0 ? [again] : [] });
+  }
+
+  const save = async () => {
+    const patch = changes(before, form, shown, single);
+    if (!(await mayLose(patch))) return;
+    await run(async () => {
       const id = single ? entry.id : (entry.baseTaskId ?? entry.id);
-      await updateTask(jmap, entry.accountId, id, changes(before, form, shown, single));
+      await updateTask(jmap, entry.accountId, id, patch);
       if (remindsUnsubscribed && list) await updateList(jmap, list, { isSubscribed: true });
       const to = lists.find((one) => listKey(one) === where);
       if (to && to !== list) await moveTask(jmap, entry, to);
     }, true);
+  };
 
   async function destroy(): Promise<void> {
     if (single) {
@@ -289,7 +300,7 @@
         <SeenChoice bind:value={form.seen} disabled={single} />
       {/if}
       {#if series && !single && canEdit}
-        <p class="muted small">{t("If you change the date or the repetition, the series begins anew on the date above.")}</p>
+        <p class="muted small">{t("What was changed, ticked off or removed one by one goes along to another date where it can. With another repetition it is lost.")}</p>
       {/if}
       <label>
         <span>{t("Notes")}</span>

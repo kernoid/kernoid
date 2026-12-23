@@ -108,7 +108,7 @@ reactivates the account.
 - The Rust SDK opens a draft for changing (`mail::draft`).
 - **Encrypted task lists and calendars in the app kit** (KPR 0006, 7): read and written with the account's key unlocked;
   without it the page says why, and unlocks. Encrypted lists are made, renamed and deleted there; encrypted calendars
-  are made in the web app or the terminal app. What the web app stores, the app reads, and the
+  are made in the web app or the terminal app; one event of a series changes on its own too. What the web app stores, the app reads, and the
   other way round. `Kernoid.createTaskList` takes `encrypted`; `TaskList` and `Calendar` have `encrypted` and `shut`; in
   the Rust SDK `tasks::sealed`, `calendars::sealed` and `E2e::sealed_entries`, `add_sealed` ….
 - **Encrypted address books in the app kit**, read, searched and written like encrypted calendars. A new contact goes to
@@ -492,8 +492,19 @@ reactivates the account.
   came back, and a changed one stayed beside the new one.
 - The same in the Rust SDK, and so in the terminal app and the app kit, for calendars and task lists, encrypted ones too:
   `calendars::update`, `calendars::sealed::update` and `TaskForm::patch` take along what single instances have of their
-  own. Only a series that repeats otherwise loses it (`EventForm::loses`, `TaskForm::loses` tell how many), and the
-  terminal app asks before. Changing an event also no longer makes one that repeats every other week weekly.
+  own. Changing an event also no longer makes one that repeats every other week weekly.
+- Where a series names its one weekday or day of the month, that day moves with it: a Monday series moved to Tuesday had one
+  Tuesday and went on on Mondays. With several days, or a position such as "the first Monday", the rule stays and so do the
+  days of its instances. What single instances have of their own without an instance left is dropped instead of showing as
+  one more date, and a task ticked off is to do again if it moves to a time to come. The web app, the terminal app and the
+  app kit ask before single changes are lost (in the Rust SDK `EventForm::loses`, `TaskForm::loses` and `unticks`; in
+  `kernoid_bridge` `Kernoid.eventLoses` and `taskLoses`).
+- A series that ends on a day keeps its last instance when it is moved: a later time of day dropped it, an earlier one or
+  another day could add one. The rule's `until` moves with the start now; where the rule stays on its own days, the last
+  instance stays the last.
+- The web app's form of a task that repeats dropped every single change, ticks too, when a date changed. "All tasks of the
+  series" now shows the date the series begins at, as for events.
+- The app kit moved an event made in another time zone by the hours between when anything in it was changed.
 - The web app says so where an erasure begins at once and cannot be withdrawn – no grace period is set –, names holds on
   single objects, and says that a deleted tenant is deleted again after an older backup is restored.
   `/v1/account/privacy` tells the days (`grace_days`).

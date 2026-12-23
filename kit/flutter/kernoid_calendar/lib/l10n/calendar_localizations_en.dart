@@ -132,6 +132,18 @@ class CalendarLocalizationsEn extends CalendarLocalizations {
   String get thisEvent => 'This event';
 
   @override
+  String seriesLoses(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Save the series like this? $count events of it were changed, removed or added on their own, and that is lost.',
+      one: 'Save the series like this? One event of it was changed, removed or added on its own, and that is lost.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get wholeSeries => 'The whole series';
 
   @override

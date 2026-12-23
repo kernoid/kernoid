@@ -180,6 +180,10 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// An event as a draft, to change it: for an instance of a recurring event, the event as a whole.
   Future<EventDraft> eventDraft({required String accountId, required String eventId});
 
+  /// How many single changes of a series – instances changed, removed or added one by one – are lost when
+  /// [`Self::save_event`] saves it like this; to ask before.
+  Future<int> eventLoses({required String eventId, required EventDraft draft});
+
   /// The events of the visible calendars between `from` and `to` (RFC 3339) – recurring ones as their instances,
   /// by start; of encrypted calendars those that can be read here.
   Future<List<Event>> events({required String from, required String to});
@@ -363,8 +367,8 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// their labels (work, home, mobile …).
   Future<void> saveContact({String? accountId, String? contactId, String? bookId, required ContactDraft draft});
 
-  /// Makes an event, or – with `event_id` – changes one; the people invited hear of it by email. The time zone is the
-  /// device's. Nobody is invited from an encrypted calendar, and an event does not move from or to one.
+  /// Makes an event, or – with `event_id` – changes one; the people invited hear of it by email. The time zone of a new
+  /// one is the device's. Nobody is invited from an encrypted calendar, and an event does not move from or to one.
   Future<void> saveEvent({String? eventId, required EventDraft draft});
 
   /// Changes one instance of a recurring event alone – its title, time, place and description; the people invited
@@ -454,6 +458,9 @@ abstract class Kernoid implements RustOpaqueInterface {
 
   /// The task lists of every account with tasks – the own ones first, the default list foremost.
   Future<List<TaskList>> taskLists();
+
+  /// What single tasks of a series lose when [`Self::change_task`] saves it like this; to ask before.
+  Future<TaskLosses> taskLoses({required String accountId, required String id, required TaskDraft draft});
 
   /// The tasks of a list, open and done; of one that repeats the instance to do – the last that has come if it is
   /// open, else the next open one – and the one done last.

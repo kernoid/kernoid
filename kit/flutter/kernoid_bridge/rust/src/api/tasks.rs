@@ -83,6 +83,15 @@ pub struct TaskDraft {
     pub repeat: Option<String>,
 }
 
+/// What single tasks of a series lose when it is saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskLosses {
+    /// How many were changed, ticked off, removed or added one by one for nothing.
+    pub changes: u32,
+    /// How many ticked off are to do again: they move to a time to come.
+    pub ticks: u32,
+}
+
 /// Whether an account is another person's, who shares lists.
 fn is_shared(client: &Client, account_id: &str) -> bool {
     client.session.accounts_with(TASKS).iter().any(|(id, account)| *id == account_id && !account.is_personal)
@@ -342,6 +351,23 @@ impl Kernoid {
                 return Ok(id);
             }
             tasks::create(client, &list, task).await
+        })
+        .await
+    }
+
+    /// What single tasks of a series lose when [`Self::change_task`] saves it like this; to ask before.
+    pub async fn task_loses(
+        &self,
+        account_id: String,
+        id: String,
+        draft: TaskDraft,
+    ) -> Result<TaskLosses, KernoidError> {
+        let this = self.here();
+        run(async move {
+            let task = this.one_task(&account_id, &id).await?.ok_or_else(gone)?;
+            let form = form(draft)?;
+            let count = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
+            Ok(TaskLosses { changes: count(form.loses(&task)), ticks: count(form.unticks(&task)) })
         })
         .await
     }

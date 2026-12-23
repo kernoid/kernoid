@@ -40,6 +40,7 @@
   "endBeforeStart": "Das Ende liegt vor dem Beginn",
   "recurringEditsAll": "Änderungen gelten für alle Wiederholungen.",
   "thisEvent": "Nur dieser Termin",
+  "seriesLoses": "{count, plural, =1{Serie so speichern? Ein Termin wurde einzeln geändert, entfernt oder hinzugefügt, und das geht verloren.} other{Serie so speichern? {count} Termine wurden einzeln geändert, entfernt oder hinzugefügt, und das geht verloren.}}",
   "wholeSeries": "Die ganze Serie",
   "changeWhich": "Nur diesen Termin oder die ganze Serie ändern?",
   "deleteWhich": "Nur diesen Termin oder die ganze Serie löschen? Alle Eingeladenen erfahren davon.",

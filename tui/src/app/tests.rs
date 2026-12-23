@@ -246,7 +246,7 @@ fn single_events_go_along_or_are_lost_only_when_asked() {
     let moved = json!({ "2026-11-16T19:00:00": { "excluded": true }, "2026-11-30T19:00:00": { "title": "Twice" } });
     assert_eq!((&sent["recurrenceOverrides"], &sent["recurrenceRule"]["interval"]), (&moved, &json!(2)));
 
-    let daily = EventForm { repeat: Some("daily".into()), ..form };
+    let daily = EventForm { repeat: Some("daily".into()), ..form.clone() };
     let sets =
         || server.api_requests().iter().flat_map(Request::calls).filter(|(name, _)| name.ends_with("/set")).count();
     let before = sets();
@@ -257,10 +257,20 @@ fn single_events_go_along_or_are_lost_only_when_asked() {
     press(&mut app, KeyCode::Enter);
     let Some(Edit::Event { form: again, .. }) = app.edit.take() else { panic!("not edited again") };
     assert_eq!((again.repeat.as_deref(), sets()), (Some("daily"), before));
-    app.save_event(daily, 0, id, None);
+    app.save_event(daily, 0, id.clone(), None);
     press(&mut app, KeyCode::Char('s'));
     assert!(app.popup.is_none(), "{}", app.status);
     assert_eq!(last_update(&server, "CalendarEvent")["recurrenceOverrides"], Value::Null);
+
+    // From the sixth week on, what was changed in the fifth has no event any more; the one left out is not missed.
+    let from = |day: i8| EventForm {
+        start: form.start.date().saturating_add(day.days()).to_datetime(form.start.time()),
+        end: form.end.date().saturating_add(day.days()).to_datetime(form.end.time()),
+        ..form.clone()
+    };
+    let mut several = event;
+    several.recurrence_rule = Some(json!({ "frequency": "weekly", "byDay": [{ "day": "mo" }, { "day": "we" }] }));
+    assert_eq!((from(0).loses(&several), from(2).loses(&several), from(35).loses(&several)), (0, 0, 1));
 }
 
 #[test]

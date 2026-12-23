@@ -197,10 +197,13 @@ pub enum Popup {
         edit: Edit,
         error: String,
     },
-    /// A series that repeats otherwise once it is saved: what single instances have of their own would be lost.
+    /// A series saved with another date or repetition: what single instances have of their own would be lost, where there
+    /// is no such instance any more.
     Loses {
         saving: Saving,
         changes: usize,
+        /// And how many tasks ticked off are to do again.
+        ticks: usize,
     },
     /// With whom a directory is shared: add, change the level, remove, save.
     Share(Sharing),
@@ -577,7 +580,7 @@ impl App {
                 KeyCode::Char('c') | KeyCode::Char('n') | KeyCode::Esc => self.info("dropped"),
                 _ => self.popup = Some(Popup::Unsaved { edit, error }),
             },
-            Popup::Loses { saving, changes } => match key.code {
+            Popup::Loses { saving, changes, ticks } => match key.code {
                 KeyCode::Char('s') => match saving {
                     Saving::Event { form, calendar, id } => self.store_event(*form, calendar, Some(id), None),
                     Saving::Task { edit, new, list } => self.store_task(edit, *new, &list),
@@ -591,7 +594,7 @@ impl App {
                     })
                 }
                 KeyCode::Char('c') | KeyCode::Char('n') | KeyCode::Esc => self.info("dropped"),
-                _ => self.popup = Some(Popup::Loses { saving, changes }),
+                _ => self.popup = Some(Popup::Loses { saving, changes, ticks }),
             },
             Popup::Share(mut sharing) => match key.code {
                 KeyCode::Char('a') | KeyCode::Char('+') => {
