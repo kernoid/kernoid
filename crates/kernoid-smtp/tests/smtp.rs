@@ -75,8 +75,16 @@ impl Setup {
     }
 
     fn server(&self, dns: Dns, tls: Option<Arc<rustls::ServerConfig>>) -> Server {
+        self.server_as(HOSTNAME, dns, tls)
+    }
+
+    fn server_named(&self, hostname: &str) -> Server {
+        self.server_as(hostname, Dns::offline(), None)
+    }
+
+    fn server_as(&self, hostname: &str, dns: Dns, tls: Option<Arc<rustls::ServerConfig>>) -> Server {
         let settings = Settings {
-            hostname: HOSTNAME.into(),
+            hostname: hostname.into(),
             max_message_size: 10_000,
             max_recipients: 5,
             max_received: 50,
@@ -261,6 +269,28 @@ async fn commands_out_of_order_and_limits_are_refused(pool: PgPool) {
     client.send(&format!("Subject: big\r\n\r\n{}\r\n.\r\n", "x".repeat(12_000))).await;
     assert_eq!(client.response().await, "552 5.3.4 Message too big for system");
     assert_eq!(client.command("NOOP").await, "250 2.0.0 OK");
+    // That ended the transaction: the next message begins anew.
+    assert_eq!(client.command("DATA").await, "503 5.5.1 MAIL is required first");
+    assert_eq!(client.command("MAIL FROM:<a@b.example>").await, "250 2.1.0 OK");
+}
+
+/// RFC 5321, 4.5.1: every server takes mail for `<postmaster>`; and bounce addresses may be long.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn postmaster_needs_no_domain_and_long_senders_are_taken(pool: PgPool) {
+    let setup = setup(pool).await;
+    let server = setup.server_named("mx.mail.firma.example");
+    let mut client = connect(&server);
+    client.response().await;
+    client.command("EHLO sender.example").await;
+    let long = format!("bounce+{}@sender.example", "x".repeat(120));
+    assert_eq!(client.command(&format!("MAIL FROM:<{long}>")).await, "250 2.1.0 OK");
+    assert_eq!(client.command("RCPT TO:<postmaster>").await, "550 5.1.1 Mailbox does not exist");
+    let postmaster = setup.account("postmaster").await;
+    assert_eq!(client.command("RCPT TO:<Postmaster>").await, "250 2.1.5 OK");
+    assert!(client.command("DATA").await.starts_with("354 "));
+    client.send(&message("Bob <bob@sender.example>", "Your server", "p1@sender.example", "")).await;
+    assert_eq!(client.response().await, "250 2.0.0 Message accepted for delivery");
+    assert_eq!(setup.messages(postmaster, Role::Inbox).await.len(), 1);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

@@ -67,7 +67,7 @@ fn enhanced(code: u16, text: &str) -> Option<([u8; 3], &str)> {
 pub fn parse(input: &[u8]) -> Result<Option<(Reply, usize)>, ReplyError> {
     let mut used = 0;
     let mut code = None;
-    let mut lines: Vec<&str> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
     loop {
         let rest = &input[used..];
         let Some(end) = rest.iter().position(|byte| *byte == b'\n') else {
@@ -86,22 +86,22 @@ pub fn parse(input: &[u8]) -> Result<Option<(Reply, usize)>, ReplyError> {
         if used > MAX_REPLY {
             return Err(ReplyError::TooLong);
         }
-        let line = std::str::from_utf8(line).map_err(|_| ReplyError::Invalid)?;
-        let digits = line.get(..3).filter(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()));
-        let Some(this) = digits.and_then(|digits| digits.parse::<u16>().ok()) else {
+        // The code is ASCII; the text is for people, in whatever character set the server writes.
+        let digits = line.get(..3).filter(|digits| digits.iter().all(u8::is_ascii_digit));
+        let Some(this) = digits.and_then(|digits| std::str::from_utf8(digits).ok()?.parse::<u16>().ok()) else {
             return Err(ReplyError::Invalid);
         };
         if !(200..600).contains(&this) || code.is_some_and(|code| code != this) {
             return Err(ReplyError::Invalid);
         }
         code = Some(this);
-        let (last, text) = match line.as_bytes().get(3) {
-            None => (true, ""),
+        let (last, text) = match line.get(3) {
+            None => (true, &[][..]),
             Some(b' ') => (true, &line[4..]),
             Some(b'-') => (false, &line[4..]),
             Some(_) => return Err(ReplyError::Invalid),
         };
-        lines.push(text);
+        lines.push(String::from_utf8_lossy(text).into_owned());
         if last {
             break;
         }
@@ -109,7 +109,7 @@ pub fn parse(input: &[u8]) -> Result<Option<(Reply, usize)>, ReplyError> {
     let code = code.ok_or(ReplyError::Invalid)?;
     let esc = lines.first().and_then(|first| enhanced(code, first)).map(|(esc, _)| esc).unwrap_or_default();
     let message: Vec<&str> = lines
-        .into_iter()
+        .iter()
         .map(|line| match enhanced(code, line) {
             Some((found, text)) if found == esc && esc != [0, 0, 0] => text,
             _ => line,
@@ -207,6 +207,9 @@ mod tests {
         // A class that does not fit the code is text.
         let (reply, _) = parse(b"250 5.0.0 odd\r\n").unwrap().unwrap();
         assert_eq!((reply.esc, reply.message.as_str()), ([0, 0, 0], "5.0.0 odd"));
+        // Text in another character set is still a reply.
+        let (reply, _) = parse(b"550 5.1.1 Empf\xe4nger unbekannt\r\n").unwrap().unwrap();
+        assert_eq!((reply.code, reply.esc, reply.message.as_str()), (550, [5, 1, 1], "Empf\u{fffd}nger unbekannt"));
         assert_eq!(parse(b"250-first\r\n250 sec").unwrap(), None);
         assert_eq!(parse(b"25").unwrap(), None);
     }

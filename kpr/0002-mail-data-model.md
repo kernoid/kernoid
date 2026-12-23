@@ -191,6 +191,7 @@ it at once. It relays nothing: mail for other domains is refused.
 - An address of a **group** delivers to each member that has mail: groups are distribution lists
   (`group.address_added`, `group.address_removed`; group addresses are in `addresses` with account addresses, one owner
   per address in the installation).
+- `<postmaster>` without a domain (RFC 5321, 4.5.1) is the postmaster of the domain `smtp.hostname` is in.
 - Unknown addresses are refused (`550 5.1.1`), and so are deactivated accounts and tenants (`550 5.2.1`) and domains
   kernoid does not serve (`550 5.7.1`). An account at its quota is told to try later (`452 4.2.2`) – also when the
   size the client declares (`SIZE`) does not fit any more, and a group when none of its members has room.
@@ -305,13 +306,15 @@ replies and bounces are signed too.
 ### 10.4 Transport security
 
 - Without a published policy of the receiving domain, kernoid uses `STARTTLS` whenever offered without checking the
-  certificate (opportunistic TLS, RFC 7435); without `STARTTLS` it sends in plain text.
+  certificate (opportunistic TLS, RFC 7435); without `STARTTLS`, or if TLS fails to start, it sends in plain text.
 - **MTA-STS** (RFC 8461): a domain's policy is fetched over HTTPS (public addresses only, no redirects) and kept in
   `mta_sts_policies` for its `max_age`. In `enforce` mode, kernoid delivers only to MX hosts the policy names, over TLS
   with a certificate valid for that host.
 - **DANE** (RFC 7672): when the MX host's TLSA records are DNSSEC-signed, TLS is required and the certificate MUST
   match them; DANE takes precedence over MTA-STS. Only DANE-EE and DANE-TA records count (RFC 7672, 3.1); of the
-  digests of one usage and selector only the strongest (RFC 7671, 9). DNSSEC is validated by the resolver. DANE-EE
+  digests of one usage and selector only the strongest (RFC 7671, 9). DNSSEC is validated by the resolver. If nobody can
+  say whether the MX records are signed – the lookup fails, or signatures do not hold –, the mail waits (RFC 7672, 2.1);
+  only where the system's name servers never let anything be validated does DANE not apply. DANE-EE
   names the server's certificate or key, whatever its names and dates; DANE-TA names an authority – a certificate the
   server sends, or the full key that signed its topmost one (RFC 7671, 5.2.3) – that is trusted as a name and a key,
   with the name constraints of its certificate (and its path length when the record names the whole certificate),
@@ -442,6 +445,11 @@ certificates there is no IMAP.
   wakes other sessions; the journal of section 6 does not have it, as JMAP does not show it.
 - **UIDs** are those of section 3; `MODSEQ` is the email's modification sequence in the mailbox, `HIGHESTMODSEQ` the
   account's state; `VANISHED` reads `mailbox_expunged`.
+- **Access is checked again** with every command, and before a session that waits is told anything: an account that was
+  deactivated or lost its mail, or that may no longer read the mailbox selected, gets `BYE`; rights that changed count at
+  once. POP3 and submission check the account the same way.
+- `STORE` with `UNCHANGEDSINCE` compares in the transaction that changes the flags, so that of two sessions one is told
+  `MODIFIED`.
 - `IDLE` waits for the same notifications as JMAP push. A session silent for `imap.timeout_seconds` (30 minutes) is
   logged out.
 - `SEARCH` evaluates its criteria in kernoid on the selected mailbox, text through the index of 13.1; only `HEADER`
@@ -457,11 +465,6 @@ RFC 1939 with `CAPA`, `STLS` and `SASL PLAIN` (RFC 5034), on ports 110 and 995 w
 `UIDL` is the email's id; messages marked with `DELE` leave the inbox at `QUIT` (an email in no other mailbox is
 destroyed).
 
-- **Access is checked again** with every command, and before a session that waits is told anything: an account that was
-  deactivated or lost its mail, or that may no longer read the mailbox selected, gets `BYE`; rights that changed count at
-  once. POP3 and submission check the account the same way.
-- `STORE` with `UNCHANGEDSINCE` compares in the transaction that changes the flags, so that of two sessions one is told
-  `MODIFIED`.
 ## 12. Sharing and administration
 
 ### 12.1 Shared mailboxes

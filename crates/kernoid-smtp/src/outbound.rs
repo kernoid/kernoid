@@ -6,7 +6,7 @@
 use std::{
     collections::BTreeMap,
     net::{IpAddr, SocketAddr},
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
@@ -404,7 +404,7 @@ impl Outbound {
         for address in &hop.addresses {
             match self.open_at(hop, *address, true).await {
                 Ok(client) => return Some(client),
-                // A failed handshake for opportunistic TLS: once more in plain text (RFC 7435).
+                // Whatever keeps opportunistic TLS from starting: once more in plain text (RFC 7435).
                 Err(ClientError::Tls(error)) if matches!(hop.tls, Tls::Opportunistic) && !hop.implicit_tls => {
                     tracing::info!(host = %hop.host, %error, "TLS failed; delivering without");
                     match self.open_at(hop, *address, false).await {
@@ -432,13 +432,19 @@ impl Outbound {
             client = client.into_tls(config.clone(), name.clone()).await?.0;
         }
         client.greeting().await?;
-        let mut ehlo = client.ehlo(&settings.hostname).await?;
+        let ehlo = client.ehlo(&settings.hostname).await?;
         if !hop.implicit_tls {
             let offered = ehlo.has_capability(crate::proto::EXT_START_TLS);
             let required = !matches!(hop.tls, Tls::Opportunistic);
             if offered && (use_tls || required) {
-                client = client.start_tls(config, name).await?.0;
-                ehlo = client.ehlo(&settings.hostname).await?;
+                // `STARTTLS` refused, no answer to the handshake, a connection that ends in it: all are TLS that
+                // failed, not a server that cannot be reached.
+                let failed = |error: ClientError| match error {
+                    ClientError::Tls(_) => error,
+                    error => ClientError::Tls(format!("STARTTLS: {error}")),
+                };
+                client = client.start_tls(config, name).await.map_err(failed)?.0;
+                client.ehlo(&settings.hostname).await.map_err(failed)?;
             } else if required {
                 return Err(ClientError::Tls(format!("{} offers no STARTTLS", hop.host)));
             }
@@ -446,7 +452,6 @@ impl Outbound {
         if let Some((username, password)) = &hop.credentials {
             client.auth_plain(username, password).await?;
         }
-        let _ = ehlo;
         Ok(client)
     }
 
@@ -489,8 +494,22 @@ impl Outbound {
         // What the domain publishes about TLS: DANE for signed MX records, else an MTA-STS policy.
         let policy = crate::mta_sts::lookup(dns, self.0.mail.pool(), settings.reach, domain).await;
         let dnssec = match &dns.dnssec {
-            Some(resolver) if crate::dane::mx_is_secure(resolver, domain).await => Some(resolver),
-            _ => None,
+            Some(resolver) => match crate::dane::mx_security(resolver, domain).await {
+                crate::dane::MxSecurity::Signed => {
+                    dns.validates.store(true, Ordering::Relaxed);
+                    Some(resolver)
+                }
+                crate::dane::MxSecurity::Unsigned => None,
+                crate::dane::MxSecurity::Unknown(error) => {
+                    if dns.validates.load(Ordering::Relaxed) || crate::dane::validates(resolver).await {
+                        dns.validates.store(true, Ordering::Relaxed);
+                        return Err(RouteError::Temporary(error));
+                    }
+                    tracing::warn!("the name servers of this system do not allow DNSSEC to be validated: no DANE");
+                    None
+                }
+            },
+            None => None,
         };
         let mut hops = Vec::new();
         let mut refused = None;

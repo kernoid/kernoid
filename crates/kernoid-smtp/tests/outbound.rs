@@ -105,12 +105,20 @@ impl Setup {
 
     /// The sending side: MX and address of remote.example in its caches.
     fn outbound(&self, port: u16) -> Outbound {
+        self.outbound_with(port, self.dns())
+    }
+
+    fn dns(&self) -> Dns {
         let dns = Dns::offline();
         let mx = vec![Mx { preference: 10, exchange: "mx.remote.example.".into() }];
         dns.mx.insert("remote.example.".into(), Ok(mx), Instant::now() + FOREVER);
         dns.ipv4.insert("mx.remote.example.".into(), Ok(vec![Ipv4Addr::LOCALHOST]), Instant::now() + FOREVER);
         let null = vec![Mx { preference: 0, exchange: ".".into() }];
         dns.mx.insert("nomail.example.".into(), Ok(null), Instant::now() + FOREVER);
+        dns
+    }
+
+    fn outbound_with(&self, port: u16, dns: Dns) -> Outbound {
         let settings = OutboundSettings {
             hostname: "mx.kernoid.example".into(),
             port,
@@ -519,4 +527,84 @@ async fn a_silent_server_holds_up_no_other_domain(pool: PgPool) {
     stop.cancel();
     drop(waiting);
     tokio::time::timeout(Duration::from_secs(8), worker).await.unwrap().unwrap();
+}
+
+/// Whoever disturbs DNS does not switch DANE off: if nobody can say whether a domain's MX records are signed, its mail
+/// waits – unless this system never could validate anything.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn mail_waits_while_nobody_knows_whether_dane_applies(pool: PgPool) {
+    let setup = setup(pool).await;
+    let bob = setup.account(setup.remote, "bob@remote.example").await;
+    let port = setup.remote_server().await;
+    let days = jiff::SignedDuration::from_hours(24 * 5);
+    for (validates, status) in [(true, "queued"), (false, "delivered")] {
+        let mut dns = setup.dns();
+        dns.dnssec = Some(broken_resolver());
+        dns.validates = validates.into();
+        let subject = format!("Validates {validates}");
+        setup.send("alice@firma.example", &["bob@remote.example"], message(&subject), days).await;
+        setup.outbound_with(port, dns).deliver_due().await.unwrap();
+        let queued = setup.queued().await;
+        assert_eq!(
+            (queued.len(), setup.mail.email_ids(bob).await.unwrap().len()),
+            if status == "queued" { (1, 0) } else { (1, 1) }
+        );
+    }
+}
+
+/// A server that offers `STARTTLS` and then cannot do it gets the message in plain text (RFC 7435).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_server_that_refuses_starttls_gets_plain_text(pool: PgPool) {
+    let setup = setup(pool).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let mut plain = false;
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            stream.write_all(b"220 mx.remote.example\r\n").await.unwrap();
+            let mut line = String::new();
+            while stream.read_line(&mut line).await.unwrap_or(0) > 0 {
+                let answer = match line.split_whitespace().next().unwrap_or_default().to_uppercase().as_str() {
+                    "EHLO" => "250-mx.remote.example\r\n250 STARTTLS\r\n",
+                    "STARTTLS" => "454 4.7.0 TLS not available\r\n",
+                    "MAIL" => {
+                        plain = true;
+                        "550 5.0.0 Enough seen\r\n"
+                    }
+                    _ => "250 2.0.0 OK\r\n",
+                };
+                stream.write_all(answer.as_bytes()).await.unwrap();
+                line.clear();
+            }
+            if plain {
+                return;
+            }
+        }
+    });
+    let days = jiff::SignedDuration::from_hours(24 * 5);
+    setup.send("alice@firma.example", &["bob@remote.example"], message("Plain"), days).await;
+    setup.outbound(port).deliver_due().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), server).await.expect("the message was offered in plain text").unwrap();
+}
+
+/// A resolver that validates, whose name server is not there.
+fn broken_resolver() -> hickory_resolver::TokioResolver {
+    use hickory_resolver::config::{NameServerConfig, ResolverConfig};
+    // A port nobody listens on any more.
+    let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut server = NameServerConfig::udp(Ipv4Addr::LOCALHOST.into());
+    server.connections[0].port = free;
+    let config = ResolverConfig::from_parts(None, vec![], vec![server]);
+    let mut builder = hickory_resolver::TokioResolver::builder_with_config(
+        config,
+        hickory_resolver::net::runtime::TokioRuntimeProvider::default(),
+    );
+    let options = builder.options_mut();
+    options.validate = true;
+    options.attempts = 0;
+    options.timeout = Duration::from_millis(200);
+    builder.build().unwrap()
 }
