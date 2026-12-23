@@ -25,7 +25,10 @@ reactivates the account.
   A tenant gives it to everybody with the rule `calendars: all`. Who has or gets mail keeps calendars as before: by default
   they go with it (`with_mail`), also when `mail` is granted or revoked; with a rule of their own the two are apart. Without
   mail there are no invitations: JMAP refuses a change that would send one with `noSupportedScheduleMethods`. Emails for
-  reminders and notices reach people without a mailbox here at the address they confirmed.
+  reminders and notices reach people without a mailbox here at the address they confirmed. An installation with calendars
+  but `services.mail = false` treats all its accounts so, whatever services they have. The web app, `kernoid-client` and
+  what builds on it ask for invitations only where the account has mail, and say so where nobody can be invited
+  (`can_invite`; `canInvite` in both SDKs).
 - **A relay by itself, ready to run** (KPR 0012, 14; KPR 0025, 2): the program `kernoid-relay` keeps the end-to-end
   encrypted spaces of the programs one names in one file of SQLite – or in PostgreSQL –, without accounts and object
   storage. Holders of a founding key found spaces, or anyone, or nobody; with limits of storage and requests, backups
@@ -33,10 +36,6 @@ reactivates the account.
   `ghcr.io/kernoid/kernoid-relay`, a Nix package and NixOS module, or `kernoid relay-alone` with the same commands. New page
   [A relay by itself](https://kernoid.dev/relay/). For programs with a relay of their own: `Relay::with_space_quota`,
   `with_max_spaces` and `remove_expired_requests`, `Founders::refusal`, and `SqliteDb::backup` in `kernoid-db`.
-  reminders and notices reach people without a mailbox here at the address they confirmed. An installation with calendars
-  but `services.mail = false` treats all its accounts so, whatever services they have. The web app, `kernoid-client` and
-  what builds on it ask for invitations only where the account has mail, and say so where nobody can be invited
-  (`can_invite`; `canInvite` in both SDKs).
 - **Deleting accounts and tenants for good** (KPR 0024, 4; migration 0150): `DELETE /v1/accounts/{id}`,
   `/v1/service-accounts/{id}` and `/v1/instance/tenants/{id}`, GraphQL `removeAccount`, `removeServiceAccount`,
   `removeTenant`, `kernoid account remove` and `kernoid tenant remove`. Only what is deactivated can be deleted, and not
