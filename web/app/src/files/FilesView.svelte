@@ -311,47 +311,48 @@
           <button type="button" class="quiet" onclick={() => open(account, node.id)}>{label(node)}</button>
         {/each}
       </nav>
-      <span class="grow"></span>
-      <form
-        role="search"
-        onsubmit={(event) => {
-          event.preventDefault();
-          query = typed;
-        }}
-      >
-        <Icon icon={Search} size={16} />
-        <input
-          type="search"
-          placeholder={t("Search names and contents")}
-          aria-label={t("Search")}
-          bind:value={typed}
-          oninput={() => typed === "" && (query = "")}
-        />
-      </form>
-      <button
-        type="button"
-        class="icon quiet"
-        aria-label={t("Connect a file manager")}
-        data-tip={t("Connect a file manager")}
-        onclick={() => (connecting = true)}
-      >
-        <Icon icon={Cable} size={18} />
-      </button>
-      {#if !inTrash && here.mayAddChildren}
-        <button type="button" disabled={busy} onclick={() => void newDirectory()}><Icon icon={FolderPlus} size={17} />{t("New folder")}</button>
-        {#if !vaultHere && e2e.available && spaces.available(jmap) && e2e.settings?.policy.vaults !== "forbidden"}
-          <button
-            type="button"
-            disabled={busy || !e2e.unlocked}
-            data-tip={e2e.unlocked ? t("Only those it is shared with can read what is in it") : t("Unlock your key on the account page first")}
-            onclick={() => void newVault()}><Icon icon={FolderLock} size={17} />{t("New vault")}</button
-          >
+      <div class="tools">
+        <form
+          role="search"
+          onsubmit={(event) => {
+            event.preventDefault();
+            query = typed;
+          }}
+        >
+          <Icon icon={Search} size={16} />
+          <input
+            type="search"
+            placeholder={t("Search names and contents")}
+            aria-label={t("Search")}
+            bind:value={typed}
+            oninput={() => typed === "" && (query = "")}
+          />
+        </form>
+        <button
+          type="button"
+          class="icon quiet"
+          aria-label={t("Connect a file manager")}
+          data-tip={t("Connect a file manager")}
+          onclick={() => (connecting = true)}
+        >
+          <Icon icon={Cable} size={18} />
+        </button>
+        {#if !inTrash && here.mayAddChildren}
+          <button type="button" disabled={busy} onclick={() => void newDirectory()}><Icon icon={FolderPlus} size={17} />{t("New folder")}</button>
+          {#if !vaultHere && e2e.available && spaces.available(jmap) && e2e.settings?.policy.vaults !== "forbidden"}
+            <button
+              type="button"
+              disabled={busy || !e2e.unlocked}
+              data-tip={e2e.unlocked ? t("Only those it is shared with can read what is in it") : t("Unlock your key on the account page first")}
+              onclick={() => void newVault()}><Icon icon={FolderLock} size={17} />{t("New vault")}</button
+            >
+          {/if}
+          <label class="button primary" class:disabled={busy}>
+            <Icon icon={Upload} size={17} />{t("Upload")}
+            <input type="file" multiple hidden disabled={busy} onchange={(event) => upload(event.currentTarget.files)} />
+          </label>
         {/if}
-        <label class="button primary" class:disabled={busy}>
-          <Icon icon={Upload} size={17} />{t("Upload")}
-          <input type="file" multiple hidden disabled={busy} onchange={(event) => upload(event.currentTarget.files)} />
-        </label>
-      {/if}
+      </div>
     </div>
     <Failure error={error ?? list.error ?? trail.error} />
     {#if note}<p class="pad small">{note}</p>{/if}

@@ -592,6 +592,12 @@ a.button.primary { background: var(--accent); color: var(--accent-text); border-
 .nodes tr:hover td { background: var(--hover); }
 .nodes td.end { opacity: 0.55; transition: opacity 120ms; }
 .nodes tr:hover td.end, .nodes td.end:focus-within { opacity: 1; }
+/* The search and the buttons stay together: in a row below the path if both do not fit in one. */
+.files .toolbar { flex-wrap: wrap; }
+.files .toolbar .trail { min-width: 0; }
+.files .toolbar .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.files .toolbar .trail button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files .toolbar .tools > button, .files .toolbar .tools > label { flex: none; white-space: nowrap; }
 .files .toolbar form[role="search"] { position: relative; }
 .files .toolbar form[role="search"] svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
 .files .toolbar input[type="search"] { padding-left: 32px; }
