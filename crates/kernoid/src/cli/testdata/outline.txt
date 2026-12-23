@@ -568,6 +568,9 @@ privacy periods
   --warn
   --export-due
   --erase-due
+privacy own-requests
+  <tenant> required
+  --erasure
 privacy texts
   <tenant> required
 privacy publish

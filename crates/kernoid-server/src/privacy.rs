@@ -23,7 +23,7 @@ use kernoid_accounts::{
     version::Versioned,
 };
 use kernoid_platform::privacy::{
-    ErasureRecord, HoldView as Held, Privacy, PrivacyError, RequestView as Request,
+    ErasureRecord, HoldView as Held, OwnErasureOff, Privacy, PrivacyError, RequestView as Request,
     kernoid_privacy::{
         consent,
         request::{Kind, Periods, Standing},
@@ -55,6 +55,7 @@ impl From<PrivacyError> for Failure {
         match error {
             PrivacyError::NotFound => IdentityError::NotFound("the request").into(),
             PrivacyError::Refused(reason) => IdentityError::Refused(reason).into(),
+            PrivacyError::OwnErasureOff(off) => Self::new(Code::OwnErasureOff, off.to_string()),
             // A guard's refusal is the identity's own error.
             PrivacyError::Events(error) => IdentityError::from(error).into(),
             other => Self::internal("privacy", &other),
@@ -294,6 +295,23 @@ impl PrivacyPeriodsView {
         check_periods(&periods)?;
         Ok(periods)
     }
+}
+
+/// What the people of a tenant may ask for themselves.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject)]
+#[graphql(name = "PrivacyOwnRequests", input_name = "PrivacyOwnRequestsInput")]
+pub(crate) struct PrivacyOwnRequestsView {
+    /// Whether they may ask for their own erasure; they may unless it is switched off. Administrators can erase either
+    /// way, and an export of one's own can always be asked for.
+    erasure: bool,
+}
+
+/// What an account may ask for itself.
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "OwnPrivacy")]
+pub(crate) struct OwnPrivacyView {
+    /// Whether it may ask for its own erasure. If not, the administrators of its tenant are the ones to ask.
+    can_request_erasure: bool,
 }
 
 /// One version of a text accounts agree to.
@@ -712,6 +730,21 @@ pub(crate) async fn set_periods(
     Ok(periods.into())
 }
 
+pub(crate) async fn allowed_requests(state: &AppState, admin: &Admin) -> Answer<PrivacyOwnRequestsView> {
+    admin.require(Permission::PrivacyManage)?;
+    Ok(PrivacyOwnRequestsView { erasure: of(state)?.own_erasure(admin.instance(), admin.tenant()).await? })
+}
+
+pub(crate) async fn allow_requests(
+    state: &AppState,
+    admin: &Admin,
+    allowed: PrivacyOwnRequestsView,
+) -> Answer<PrivacyOwnRequestsView> {
+    let privacy = acting(state, admin, None)?;
+    privacy.set_own_erasure(admin.instance(), admin.tenant(), allowed.erasure, &admin.creator()).await?;
+    Ok(allowed)
+}
+
 pub(crate) async fn consent_texts(state: &AppState, admin: &Admin) -> Answer<Vec<ConsentTextView>> {
     admin.require(Permission::PrivacyManage)?;
     let texts = of(state)?.consent_texts(admin.instance(), admin.tenant()).await?;
@@ -846,9 +879,15 @@ pub(crate) async fn own_requests(state: &AppState, instance: Uuid, token: &str) 
     Ok(requests.into_iter().map(|request| own_view(request, &periods)).collect())
 }
 
-/// One's own request to export or to erase – after a fresh login.
+/// What the account may ask for itself.
+pub(crate) async fn own_privacy(state: &AppState, instance: Uuid, token: &str) -> Answer<OwnPrivacyView> {
+    let account = own(state, instance, token, false).await?;
+    Ok(OwnPrivacyView { can_request_erasure: of(state)?.own_erasure(instance, account.tenant).await? })
+}
+
+/// One's own request to export or to erase – after a fresh login, which nobody is asked for in vain.
 pub(crate) async fn ask(state: &AppState, instance: Uuid, token: &str, kind: &str) -> Answer<PrivacyRequestView> {
-    let account = own(state, instance, token, true).await?;
+    let account = own(state, instance, token, false).await?;
     let kind = parse_kind(kind)?;
     if !matches!(kind, Kind::Export | Kind::Erase) {
         let reason = "an account asks for an export or an erasure; anything else is for its administrators";
@@ -857,8 +896,12 @@ pub(crate) async fn ask(state: &AppState, instance: Uuid, token: &str, kind: &st
     if account.shared || account.drive || account.service {
         return Err(refused("not the account of a person"));
     }
-    let (privacy, by) = (of(state)?, format!("account:{}", account.id));
-    let made = privacy.request(instance, account.tenant, &account.id.to_string(), kind, &by, Timestamp::now()).await?;
+    let privacy = of(state)?;
+    if kind == Kind::Erase && !privacy.own_erasure(instance, account.tenant).await? {
+        return Err(PrivacyError::from(OwnErasureOff).into());
+    }
+    state.identity.recent_session(instance, token).await?;
+    let made = privacy.request_own(instance, account.tenant, account.id, kind, Timestamp::now()).await?;
     let periods = privacy.periods(instance, account.tenant).await?;
     Ok(own_view(privacy.request_view(made).await?, &periods))
 }
@@ -954,6 +997,7 @@ pub(crate) fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(list_retention))
         .routes(routes!(get_retention, put_retention, remove_retention))
         .routes(routes!(get_periods, put_periods))
+        .routes(routes!(get_allowed, put_allowed))
         .routes(routes!(list_texts, add_text))
         .routes(routes!(get_text))
         .routes(routes!(list_decisions, add_decision))
@@ -961,6 +1005,7 @@ pub(crate) fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(get_record))
         .routes(routes!(list_kinds))
         .routes(routes!(get_kind))
+        .routes(routes!(get_own))
         .routes(routes!(list_own, ask_own))
         .routes(routes!(withdraw_mine))
         .routes(routes!(download_own))
@@ -1191,6 +1236,31 @@ pub(crate) async fn put_periods(
     show::<PrivacyPeriodsView, _, _>(&state, &admin, thing, StatusCode::OK, periods(&state, &admin)).await
 }
 
+/// What the people of the tenant may ask for themselves (needs `privacy.manage`).
+#[utoipa::path(get, path = "/v1/privacy/own-requests", tag = "privacy", params(TenantHeader),
+    responses((status = 200, body = PrivacyOwnRequestsView), (status = 403, body = Problem)))]
+pub(crate) async fn get_allowed(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
+    let thing = Versioned::privacy_own_requests(admin.tenant());
+    show::<PrivacyOwnRequestsView, _, _>(&state, &admin, thing, StatusCode::OK, allowed_requests(&state, &admin)).await
+}
+
+/// Sets what the people of the tenant may ask for themselves (needs `privacy.manage`). Requests already made go on and
+/// can still be withdrawn.
+#[utoipa::path(put, path = "/v1/privacy/own-requests", tag = "privacy", params(TenantHeader, IfMatchHeader),
+    request_body = PrivacyOwnRequestsView,
+    responses((status = 200, body = PrivacyOwnRequestsView), (status = 403, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
+pub(crate) async fn put_allowed(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    known: IfMatch,
+    Json(body): Json<PrivacyOwnRequestsView>,
+) -> Answer<Response> {
+    let thing = Versioned::privacy_own_requests(admin.tenant());
+    allow_requests(&known.on(&state, &admin, thing.clone()), &admin, body).await?;
+    show::<PrivacyOwnRequestsView, _, _>(&state, &admin, thing, StatusCode::OK, allowed_requests(&state, &admin)).await
+}
+
 /// Every version of the tenant's consent texts (needs `privacy.manage`).
 #[utoipa::path(get, path = "/v1/privacy/consent-texts", tag = "privacy", params(TenantHeader, PageParams),
     responses((status = 200, body = List<ConsentTextView>), (status = 403, body = Problem)))]
@@ -1297,6 +1367,17 @@ pub(crate) async fn list_kinds(
     part(&page, inventory(&state, &admin), PrivacyKindView::key)
 }
 
+/// What one may ask for oneself: whether the tenant lets its people ask for their own erasure.
+#[utoipa::path(get, path = "/v1/account/privacy", tag = "account",
+    responses((status = 200, body = OwnPrivacyView), (status = 401, body = Problem)))]
+pub(crate) async fn get_own(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    SessionToken(token): SessionToken,
+) -> Answer<Response> {
+    Ok(Json(own_privacy(&state, instance.id, &token).await?).into_response())
+}
+
 /// One's own requests, newest first.
 #[utoipa::path(get, path = "/v1/account/privacy/requests", tag = "account",
     responses((status = 200, body = [PrivacyRequestView]), (status = 401, body = Problem)))]
@@ -1316,9 +1397,11 @@ pub(crate) struct OwnPrivacyRequest {
 
 /// Asks for an archive of everything kept about oneself, or for its erasure; needs a login not older than 15 minutes. An
 /// erasure ends every session within minutes; until its grace period is over, the administrators of the tenant can still
-/// withdraw it – after that it cannot be undone.
+/// withdraw it – after that it cannot be undone. A tenant can switch off that its people ask for their erasure
+/// (`urn:kernoid:problem:own-erasure-off`; `GET /v1/account/privacy` says so beforehand).
 #[utoipa::path(post, path = "/v1/account/privacy/requests", tag = "account", request_body = OwnPrivacyRequest,
-    responses((status = 201, body = PrivacyRequestView), (status = 400, body = Problem), (status = 401, body = Problem)))]
+    responses((status = 201, body = PrivacyRequestView), (status = 400, body = Problem), (status = 401, body = Problem),
+        (status = 403, description = "the tenant does not let its people ask for their erasure", body = Problem)))]
 pub(crate) async fn ask_own(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,

@@ -33,7 +33,7 @@ pub use kernoid_privacy::{
     retention::{Covers, Hold, Rule},
 };
 use kernoid_store::events::{
-    AggregateId, EventStore, Expected,
+    AggregateId, EventStore, Expected, Guard, InlineFuture,
     aggregate::{Aggregate, CommandError},
 };
 use kernoid_store::{BlobStore, MainKeys};
@@ -58,6 +58,8 @@ pub enum PrivacyError {
     NotFound,
     #[error("refused: {0}")]
     Refused(String),
+    #[error(transparent)]
+    OwnErasureOff(#[from] OwnErasureOff),
     #[error("{0}")]
     Corrupt(&'static str),
     #[error("object storage is needed for this, and none is configured")]
@@ -78,6 +80,38 @@ pub enum PrivacyError {
     Events(#[from] kernoid_store::events::Error),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+}
+
+/// The tenant does not let its people ask for their own erasure (KPR 0020, 4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "people of this tenant cannot ask for their own erasure: its administrators switched that off; ask an administrator"
+)]
+pub struct OwnErasureOff;
+
+/// Lets a person's request for their own erasure be written only while the tenant allows it.
+#[derive(Debug)]
+struct OwnErasure {
+    instance: Uuid,
+    tenant: Uuid,
+}
+
+impl Guard for OwnErasure {
+    fn before<'c>(&'c self, connection: &'c mut PgConnection) -> InlineFuture<'c> {
+        Box::pin(async move {
+            let policy = AggregateId::new(self.instance, events::Policy::TYPE, self.tenant.to_string());
+            kernoid_store::events::lock(connection, &policy).await?;
+            if own_erasure_of(connection, self.instance, self.tenant).await? {
+                Ok(())
+            } else {
+                Err(kernoid_store::events::Error::Refused(Box::new(OwnErasureOff)))
+            }
+        })
+    }
+
+    fn after<'c>(&'c self, _: &'c mut PgConnection) -> InlineFuture<'c> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 pub type Result<T, E = PrivacyError> = std::result::Result<T, E>;
@@ -301,6 +335,26 @@ impl Privacy {
     /// The periods of requests in `tenant`; the defaults if it set none.
     pub async fn periods(&self, instance: Uuid, tenant: Uuid) -> Result<Periods> {
         periods_of(self.pool(), instance, tenant).await
+    }
+
+    /// Sets whether the people of `tenant` may ask for their own erasure. What they asked for before goes on.
+    pub async fn set_own_erasure(&self, instance: Uuid, tenant: Uuid, allowed: bool, by: &str) -> Result<()> {
+        self.events
+            .execute_with::<Policy, String>(
+                instance,
+                tenant,
+                &tenant.to_string(),
+                by,
+                |_| Ok(vec![PolicyEvent::OwnErasureSet { allowed }]),
+                events::project_policy,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Whether the people of `tenant` may ask for their own erasure; they may unless it was switched off.
+    pub async fn own_erasure(&self, instance: Uuid, tenant: Uuid) -> Result<bool> {
+        Ok(own_erasure_of(self.pool(), instance, tenant).await?)
     }
 
     // --- holds ------------------------------------------------------------------------------------------------------
@@ -542,6 +596,31 @@ impl Privacy {
             return Err(refused(objection.reason));
         }
         self.add_request(instance, tenant, subject, kind, by, now).await
+    }
+
+    /// A request of `account` for itself – the caller checked its fresh login. An erasure is refused with
+    /// [`PrivacyError::OwnErasureOff`] while the tenant does not allow it.
+    pub async fn request_own(
+        &self,
+        instance: Uuid,
+        tenant: Uuid,
+        account: Uuid,
+        kind: Kind,
+        now: Timestamp,
+    ) -> Result<Uuid> {
+        let (subject, by) = (account.to_string(), format!("account:{account}"));
+        if kind != Kind::Erase {
+            return self.request(instance, tenant, &subject, kind, &by, now).await;
+        }
+        let guarded = self.guarded(Arc::new(OwnErasure { instance, tenant }));
+        match guarded.request(instance, tenant, &subject, kind, &by, now).await {
+            Err(PrivacyError::Events(kernoid_store::events::Error::Refused(refusal)))
+                if refusal.is::<OwnErasureOff>() =>
+            {
+                Err(OwnErasureOff.into())
+            }
+            made => made,
+        }
     }
 
     async fn add_request(
@@ -1206,7 +1285,16 @@ async fn periods_of(from: impl sqlx::PgExecutor<'_>, instance: Uuid, tenant: Uui
     )
     .fetch_optional(from)
     .await?;
-    Ok(stored.and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default())
+    Ok(stored.flatten().and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default())
+}
+
+async fn own_erasure_of(from: impl sqlx::PgExecutor<'_>, instance: Uuid, tenant: Uuid) -> sqlx::Result<bool> {
+    let set = sqlx::query_scalar!(
+        "SELECT own_erasure FROM privacy_settings WHERE instance_id = $1 AND owner = $2",
+        instance,
+        tenant
+    );
+    Ok(set.fetch_optional(from).await?.unwrap_or(true))
 }
 
 async fn holds_of(

@@ -18,7 +18,7 @@ use kernoid_accounts::{
     session::ClientMeta,
 };
 use kernoid_files::{FileAccess, NewNode, SetOptions};
-use kernoid_platform::privacy::Privacy;
+use kernoid_platform::privacy::{Privacy, PrivacyError, kernoid_privacy::request::Kind};
 use kernoid_server::{AppState, router, stores::Stores};
 use kernoid_store::{BlobStore, TenantKeys, events::EventStore};
 use serde_json::{Value, json};
@@ -308,6 +308,91 @@ async fn an_account_asks_for_itself(owner: PgPool) {
     let (_, other) = w.ask(&root, w.officer, "erase").await;
     let withdraw = format!("{own}/{}/withdraw", other["id"].as_str().unwrap());
     assert_eq!(w.call(&officer, "POST", &withdraw, json!({})).await.0, 400);
+}
+
+/// A tenant may leave erasing to its administrators (KPR 0020, 4.1).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_tenant_switches_off_that_people_ask_for_their_erasure(owner: PgPool) {
+    let w = world(&owner).await;
+    let officer = w.login("officer@firma.de").await;
+    let (alice, eve) = (w.login("alice@firma.de").await, w.login("eve@andere.de").await);
+    let (setting, own, requests) = ("/v1/privacy/own-requests", "/v1/account/privacy", "/v1/account/privacy/requests");
+    let erase = || json!({ "kind": "erase" });
+
+    // Allowed, unless somebody says otherwise.
+    let (status, unset, view) = w.at(&officer, "GET", setting, None, Value::Null).await;
+    assert_eq!((status, unset.as_deref(), view), (200, Some("\"0\""), json!({ "erasure": true })));
+    assert_eq!(w.call(&alice, "GET", own, Value::Null).await, (200, json!({ "can_request_erasure": true })));
+    let (status, before) = w.call(&alice, "POST", requests, erase()).await;
+    assert_eq!(status, 201, "{before}");
+
+    // Who may not manage privacy changes nothing, and nobody over what someone else changed.
+    let off = json!({ "erasure": false });
+    for (method, body) in [("GET", Value::Null), ("PUT", off.clone())] {
+        assert_eq!(w.at(&alice, method, setting, None, body).await.0, 403, "{method}");
+    }
+    let periods = w.at(&officer, "GET", "/v1/privacy/periods", None, Value::Null).await;
+    let (status, set, view) = w.at(&officer, "PUT", setting, unset.as_deref(), off.clone()).await;
+    assert_eq!((status, &view), (200, &off));
+    assert_ne!(set, unset);
+    assert_eq!(w.at(&officer, "PUT", setting, unset.as_deref(), json!({ "erasure": true })).await.0, 412);
+    assert_eq!(w.at(&officer, "GET", setting, None, Value::Null).await, (200, set, off));
+    // The periods are another setting, still the defaults.
+    assert_eq!(w.at(&officer, "GET", "/v1/privacy/periods", None, Value::Null).await, periods);
+
+    // What was asked for before is still there, and can be withdrawn; asking again is refused, saying whom to ask –
+    // and not only after another login.
+    assert_eq!(w.call(&alice, "GET", own, Value::Null).await.1, json!({ "can_request_erasure": false }));
+    let withdraw = format!("{requests}/{}/withdraw", before["id"].as_str().unwrap());
+    assert_eq!(w.call(&alice, "POST", &withdraw, json!({})).await.1["state"], "withdrawn");
+    sqlx::query!("UPDATE sessions SET created_at = created_at - interval '1 hour' WHERE account_id = $1", w.alice)
+        .execute(&owner)
+        .await
+        .unwrap();
+    let (status, problem) = w.call(&alice, "POST", requests, erase()).await;
+    assert_eq!((status, &problem["type"]), (403, &json!("urn:kernoid:problem:own-erasure-off")), "{problem}");
+    assert!(problem["detail"].as_str().unwrap().contains("ask an administrator"), "{problem}");
+    let alice = w.login("alice@firma.de").await;
+    let answer = w.graphql(&alice, r#"mutation { requestMyPrivacy(kind: "erase") { id } }"#).await;
+    let extensions = &answer["errors"][0]["extensions"];
+    assert_eq!(extensions["type"], "urn:kernoid:problem:own-erasure-off", "{answer}");
+    assert_eq!(extensions["code"], "FORBIDDEN", "{answer}");
+    // Switched off in between, it is refused in the transaction that writes, too.
+    let late = w.privacy.request_own(w.instance, w.tenant, w.alice, Kind::Erase, Timestamp::now()).await;
+    assert!(matches!(late, Err(PrivacyError::OwnErasureOff(_))), "{late:?}");
+
+    // Her export she gets all the same, and people of another tenant are not concerned.
+    let (status, export) = w.call(&alice, "POST", requests, json!({ "kind": "export" })).await;
+    assert_eq!(status, 201, "{export}");
+    w.work(0).await;
+    let archive = format!("{requests}/{}/export", export["id"].as_str().unwrap());
+    assert_eq!(w.raw(&alice, "GET", &archive, Value::Null).await.0, 200);
+    assert_eq!(w.call(&eve, "GET", own, Value::Null).await.1, json!({ "can_request_erasure": true }));
+    assert_eq!(w.call(&eve, "POST", requests, erase()).await.0, 201);
+
+    // An administrator erases as before; and on again, people ask again.
+    let (status, asked) = w.ask(&officer, w.alice, "erase").await;
+    assert_eq!(status, 201, "{asked}");
+    let withdraw = format!("/v1/privacy/requests/{}/withdraw", asked["id"].as_str().unwrap());
+    assert_eq!(w.call(&officer, "POST", &withdraw, json!({})).await.0, 200);
+    let query = "mutation { setPrivacyOwnRequests(ownRequests: { erasure: true }) { erasure } }";
+    assert_eq!(w.graphql(&officer, query).await["data"]["setPrivacyOwnRequests"]["erasure"], true);
+    assert_eq!(
+        w.graphql(&officer, "{ privacyOwnRequests { erasure } }").await["data"]["privacyOwnRequests"]["erasure"],
+        true
+    );
+    assert_eq!(
+        w.graphql(&alice, "{ myPrivacy { canRequestErasure } }").await["data"]["myPrivacy"]["canRequestErasure"],
+        true
+    );
+    let (status, asked) = w.call(&alice, "POST", requests, erase()).await;
+    assert_eq!(status, 201, "{asked}");
+
+    // Accepted, it runs to its end though it is switched off meanwhile.
+    assert_eq!(w.at(&officer, "PUT", setting, None, json!({ "erasure": false })).await.0, 200);
+    w.work(0).await;
+    w.work(20).await;
+    assert!(w.stores.identity().account(w.alice).await.unwrap().removed);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

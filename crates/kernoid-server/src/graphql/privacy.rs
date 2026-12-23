@@ -10,8 +10,8 @@ use crate::{
     admin::List,
     privacy::{
         self, ConsentDecisionView, ConsentTextView, ErasureRecordView, NewConsentDecision, NewConsentText,
-        NewPrivacyHold, NewPrivacyRequest, OwnConsentTextView, PrivacyHoldView, PrivacyKindView, PrivacyPeriodsView,
-        PrivacyRequestView, PrivacyRetentionView,
+        NewPrivacyHold, NewPrivacyRequest, OwnConsentTextView, OwnPrivacyView, PrivacyHoldView, PrivacyKindView,
+        PrivacyOwnRequestsView, PrivacyPeriodsView, PrivacyRequestView, PrivacyRetentionView,
     },
 };
 
@@ -86,6 +86,12 @@ impl PrivacyQuery {
         Ok(privacy::periods(state(context)?, &admin).await?)
     }
 
+    /// What the people of the tenant may ask for themselves (needs `privacy.manage`).
+    async fn privacy_own_requests(&self, context: &Context<'_>) -> async_graphql::Result<PrivacyOwnRequestsView> {
+        let (_, admin) = admin(context).await?;
+        Ok(privacy::allowed_requests(state(context)?, &admin).await?)
+    }
+
     /// Every version of the tenant's consent texts (needs `privacy.manage`).
     async fn consent_texts(
         &self,
@@ -157,6 +163,11 @@ impl PrivacyQuery {
     async fn erasure_record(&self, context: &Context<'_>, id: String) -> async_graphql::Result<ErasureRecordView> {
         let (_, admin) = admin(context).await?;
         Ok(privacy::record(state(context)?, &admin, &id).await?)
+    }
+
+    /// What one may ask for oneself: whether the tenant lets its people ask for their own erasure.
+    async fn my_privacy(&self, context: &Context<'_>) -> async_graphql::Result<OwnPrivacyView> {
+        Ok(privacy::own_privacy(state(context)?, instance(context)?.id, token(context)?).await?)
     }
 
     /// One's own requests, newest first.
@@ -243,6 +254,17 @@ impl PrivacyMutation {
         Ok(privacy::set_periods(state(context)?, &admin, periods).await.map_err(|failure| failure.within("periods"))?)
     }
 
+    /// Sets what the people of the tenant may ask for themselves (needs `privacy.manage`). Requests already made go on
+    /// and can still be withdrawn.
+    async fn set_privacy_own_requests(
+        &self,
+        context: &Context<'_>,
+        own_requests: PrivacyOwnRequestsView,
+    ) -> async_graphql::Result<PrivacyOwnRequestsView> {
+        let (_, admin) = admin(context).await?;
+        Ok(privacy::allow_requests(state(context)?, &admin, own_requests).await?)
+    }
+
     /// Publishes a consent text, or the next version of one (needs `privacy.manage`).
     async fn publish_consent_text(
         &self,
@@ -269,7 +291,8 @@ impl PrivacyMutation {
     }
 
     /// Asks for an archive of everything kept about oneself (`export`), or for its erasure (`erase`); needs a login not
-    /// older than 15 minutes. An erasure cannot be undone after its grace period.
+    /// older than 15 minutes. An erasure cannot be undone after its grace period; a tenant can switch off that its people
+    /// ask for theirs (`myPrivacy`).
     async fn request_my_privacy(
         &self,
         context: &Context<'_>,

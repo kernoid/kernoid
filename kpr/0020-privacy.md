@@ -158,11 +158,16 @@ Over kernoid's API a subject is the account of a person in the tenant; programs 
   archive require a login not older than 15 minutes that meets the tenant's rules for data (a second factor). It MAY
   withdraw what it asked for itself while it can still log in: once an erasure waits, the account is out of use, and only
   the administrators withdraw it.
+- **A tenant MAY switch off** that its people ask for their own erasure; unless it does, they may. It is a setting of its
+  own (`privacy.manage`), checked in the transaction that writes the request. The refusal says that the administrators are
+  the ones to ask (`own-erasure-off`, KPR 0024, 10.5), and the account can see beforehand whether it may ask. An export
+  MUST stay available to the person. Requests made before run on and can be withdrawn as ever, and administrators erase
+  as before.
 - **For someone else**, every kind requires the permission `privacy.manage` in the tenant and every permission the subject
   holds (KPR 0001, 7.4) – to ask, to withdraw and to fetch the archive, which for a person also needs a login not older
   than 15 minutes. Service accounts may do the same (KPR 0024, 6).
 
-Requests, holds, retention rules, periods and consents are reached through REST (`/v1/privacy/…`,
+Requests, holds, retention rules, periods, what people may ask for themselves, and consents are reached through REST (`/v1/privacy/…`,
 `/v1/account/privacy/…`), GraphQL and the command `kernoid privacy`, and are events of their own aggregates with inline
 read models. Every command is checked in the transaction that writes it. Fetching an archive is an event, too.
 The worker carries requests forward on the schedule `kernoid.privacy.requests` (KPR 0018), every five minutes.

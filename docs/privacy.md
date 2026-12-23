@@ -30,6 +30,11 @@ curl -X POST https://login.example.org/v1/privacy/requests -H "Authorization: Be
 curl -o export.zip https://login.example.org/v1/privacy/requests/<id>/export -H "Authorization: Bearer $TOKEN"
 ```
 
+A tenant can leave erasing to its administrators: `PUT /v1/privacy/own-requests` with `{ "erasure": false }`
+(`setPrivacyOwnRequests`, `kernoid privacy own-requests <TENANT> --erasure false`). People then cannot ask for their own
+erasure and are told to ask an administrator; what they asked for before goes on, and their export they can always ask
+for. `GET /v1/account/privacy` (`myPrivacy`) says whether an account may ask, so that an app need not offer it.
+
 Operators do the same with `kernoid privacy`. The worker carries requests on every five minutes.
 
 **An erasure cannot be undone** once its grace period is over. Until then, administrators withdraw it with
@@ -74,7 +79,7 @@ emptied by its retention meanwhile. A hold does not keep people from deleting si
 settings as under [Mail]({{ '/mail/' | relative_url }}) and [Files]({{ '/files/' | relative_url }}). Rules of other kinds
 are for programs, which read and apply them themselves. `DELETE` removes a rule.
 
-Requests, holds, rules and periods answer with an `ETag`; sent back as `If-Match`, a change is refused if someone else was
+Requests, holds, rules, periods and what people may ask for answer with an `ETag`; sent back as `If-Match`, a change is refused if someone else was
 faster ([Administration API]({{ '/api/' | relative_url }})).
 
 ## Consents

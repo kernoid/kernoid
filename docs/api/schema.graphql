@@ -2134,6 +2134,11 @@ type MutationRoot {
 	"""
 	setPrivacyPeriods(periods: PrivacyPeriodsInput!): PrivacyPeriods!
 	"""
+	Sets what the people of the tenant may ask for themselves (needs `privacy.manage`). Requests already made go on
+	and can still be withdrawn.
+	"""
+	setPrivacyOwnRequests(ownRequests: PrivacyOwnRequestsInput!): PrivacyOwnRequests!
+	"""
 	Publishes a consent text, or the next version of one (needs `privacy.manage`).
 	"""
 	publishConsentText(text: NewConsentText!): ConsentText!
@@ -2144,7 +2149,8 @@ type MutationRoot {
 	addConsentDecision(account: String!, decision: NewConsentDecision!): Boolean!
 	"""
 	Asks for an archive of everything kept about oneself (`export`), or for its erasure (`erase`); needs a login not
-	older than 15 minutes. An erasure cannot be undone after its grace period.
+	older than 15 minutes. An erasure cannot be undone after its grace period; a tenant can switch off that its people
+	ask for theirs (`myPrivacy`).
 	"""
 	requestMyPrivacy(kind: String!): PrivacyRequest!
 	"""
@@ -2433,6 +2439,16 @@ type OwnConsentText {
 	decidedAt: DateTime
 }
 
+"""
+What an account may ask for itself.
+"""
+type OwnPrivacy {
+	"""
+	Whether it may ask for its own erasure. If not, the administrators of its tenant are the ones to ask.
+	"""
+	canRequestErasure: Boolean!
+}
+
 type Passkey {
 	id: String!
 	name: String!
@@ -2548,6 +2564,28 @@ type PrivacyKindList {
 	Ask with it as `cursor` for the objects after these; null: there are none.
 	"""
 	next: String
+}
+
+"""
+What the people of a tenant may ask for themselves.
+"""
+type PrivacyOwnRequests {
+	"""
+	Whether they may ask for their own erasure; they may unless it is switched off. Administrators can erase either
+	way, and an export of one's own can always be asked for.
+	"""
+	erasure: Boolean!
+}
+
+"""
+What the people of a tenant may ask for themselves.
+"""
+input PrivacyOwnRequestsInput {
+	"""
+	Whether they may ask for their own erasure; they may unless it is switched off. Administrators can erase either
+	way, and an export of one's own can always be asked for.
+	"""
+	erasure: Boolean!
 }
 
 """
@@ -3223,6 +3261,10 @@ type QueryRoot {
 	"""
 	privacyPeriods: PrivacyPeriods!
 	"""
+	What the people of the tenant may ask for themselves (needs `privacy.manage`).
+	"""
+	privacyOwnRequests: PrivacyOwnRequests!
+	"""
 	Every version of the tenant's consent texts (needs `privacy.manage`).
 	"""
 	consentTexts(limit: Int, cursor: String): ConsentTextList!
@@ -3250,6 +3292,10 @@ type QueryRoot {
 	The record of one erasure, by the id of its request (needs `privacy.manage`).
 	"""
 	erasureRecord(id: String!): ErasureRecord!
+	"""
+	What one may ask for oneself: whether the tenant lets its people ask for their own erasure.
+	"""
+	myPrivacy: OwnPrivacy!
 	"""
 	One's own requests, newest first.
 	"""

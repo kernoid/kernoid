@@ -513,6 +513,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/account/privacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What one may ask for oneself: whether the tenant lets its people ask for their own erasure. */
+        get: operations["get_v1_account_privacy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/account/privacy/consents": {
         parameters: {
             query?: never;
@@ -544,7 +561,8 @@ export interface paths {
         /**
          * Asks for an archive of everything kept about oneself, or for its erasure; needs a login not older than 15 minutes. An
          *     erasure ends every session within minutes; until its grace period is over, the administrators of the tenant can still
-         *     withdraw it – after that it cannot be undone.
+         *     withdraw it – after that it cannot be undone. A tenant can switch off that its people ask for their erasure
+         *     (`urn:kernoid:problem:own-erasure-off`; `GET /v1/account/privacy` says so beforehand).
          */
         post: operations["post_v1_account_privacy_requests"];
         delete?: never;
@@ -3220,6 +3238,27 @@ export interface paths {
         /** One kind of data kernoid keeps about people (needs `privacy.manage`). */
         get: operations["get_v1_privacy_kinds_kind"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/own-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the people of the tenant may ask for themselves (needs `privacy.manage`). */
+        get: operations["get_v1_privacy_own_requests"];
+        /**
+         * Sets what the people of the tenant may ask for themselves (needs `privacy.manage`). Requests already made go on and
+         *     can still be withdrawn.
+         */
+        put: operations["put_v1_privacy_own_requests"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6641,6 +6680,11 @@ export interface components {
             /** @description `export` or `erase`. */
             kind: string;
         };
+        /** @description What an account may ask for itself. */
+        OwnPrivacyView: {
+            /** @description Whether it may ask for its own erasure. If not, the administrators of its tenant are the ones to ask. */
+            can_request_erasure: boolean;
+        };
         PasskeyRpId: {
             /** @description One of the instance's domains or a parent domain of one. */
             rp_id: string;
@@ -6752,6 +6796,14 @@ export interface components {
             purpose: string;
             /** @description How long it is kept. */
             retention: string;
+        };
+        /** @description What the people of a tenant may ask for themselves. */
+        PrivacyOwnRequestsView: {
+            /**
+             * @description Whether they may ask for their own erasure; they may unless it is switched off. Administrators can erase either
+             *     way, and an export of one's own can always be asked for.
+             */
+            erasure: boolean;
         };
         /** @description The periods of requests in a tenant, in days. */
         PrivacyPeriodsView: {
@@ -8856,6 +8908,33 @@ export interface operations {
             };
         };
     };
+    get_v1_account_privacy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnPrivacyView"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_v1_account_privacy_consents: {
         parameters: {
             query?: never;
@@ -8977,6 +9056,15 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description the tenant does not let its people ask for their erasure */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16258,6 +16346,81 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_privacy_own_requests: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyOwnRequestsView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_privacy_own_requests: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrivacyOwnRequestsView"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyOwnRequestsView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };

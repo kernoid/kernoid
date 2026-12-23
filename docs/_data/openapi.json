@@ -1593,6 +1593,35 @@
         }
       }
     },
+    "/v1/account/privacy": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "What one may ask for oneself: whether the tenant lets its people ask for their own erasure.",
+        "operationId": "get_v1_account_privacy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnPrivacyView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/account/privacy/consents": {
       "get": {
         "tags": [
@@ -1698,7 +1727,7 @@
         "tags": [
           "account"
         ],
-        "summary": "Asks for an archive of everything kept about oneself, or for its erasure; needs a login not older than 15 minutes. An\nerasure ends every session within minutes; until its grace period is over, the administrators of the tenant can still\nwithdraw it – after that it cannot be undone.",
+        "summary": "Asks for an archive of everything kept about oneself, or for its erasure; needs a login not older than 15 minutes. An\nerasure ends every session within minutes; until its grace period is over, the administrators of the tenant can still\nwithdraw it – after that it cannot be undone. A tenant can switch off that its people ask for their erasure\n(`urn:kernoid:problem:own-erasure-off`; `GET /v1/account/privacy` says so beforehand).",
         "operationId": "post_v1_account_privacy_requests",
         "requestBody": {
           "content": {
@@ -1730,6 +1759,16 @@
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the tenant does not let its people ask for their erasure",
             "content": {
               "application/json": {
                 "schema": {
@@ -13009,6 +13048,122 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/own-requests": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "What the people of the tenant may ask for themselves (needs `privacy.manage`).",
+        "operationId": "get_v1_privacy_own_requests",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyOwnRequestsView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "Sets what the people of the tenant may ask for themselves (needs `privacy.manage`). Requests already made go on and\ncan still be withdrawn.",
+        "operationId": "put_v1_privacy_own_requests",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivacyOwnRequestsView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyOwnRequestsView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -26005,6 +26160,19 @@
           }
         }
       },
+      "OwnPrivacyView": {
+        "type": "object",
+        "description": "What an account may ask for itself.",
+        "required": [
+          "can_request_erasure"
+        ],
+        "properties": {
+          "can_request_erasure": {
+            "type": "boolean",
+            "description": "Whether it may ask for its own erasure. If not, the administrators of its tenant are the ones to ask."
+          }
+        }
+      },
       "PasskeyRpId": {
         "type": "object",
         "required": [
@@ -26363,6 +26531,19 @@
           "retention": {
             "type": "string",
             "description": "How long it is kept."
+          }
+        }
+      },
+      "PrivacyOwnRequestsView": {
+        "type": "object",
+        "description": "What the people of a tenant may ask for themselves.",
+        "required": [
+          "erasure"
+        ],
+        "properties": {
+          "erasure": {
+            "type": "boolean",
+            "description": "Whether they may ask for their own erasure; they may unless it is switched off. Administrators can erase either\nway, and an export of one's own can always be asked for."
           }
         }
       },

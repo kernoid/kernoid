@@ -193,7 +193,8 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
     a grant on files, a webhook, a hold and a rule of retention (KPR 0020, 5), a block of an account's sending an
     administrator set (KPR 0021, 3.1) – one a limit set has none. Removed and made again, a part has a new version.
   - *Settings* too: the rules for logins, registration, encryption and each service, the language, quotas and retention,
-    a username, a contact address, the instance's registration tenant, the periods of requests (KPR 0020, 4.1), each
+    a username, a contact address, the instance's registration tenant, the periods of requests and what people may ask for
+    themselves (KPR 0020, 4.1), each
     limit (KPR 0021, 3.1). The retention of mail's Trash and Junk is one setting. One that was never set is at `"0"`, so
     that the first to set it can say that nobody did before.
   - What is only counted or follows from the time – how much of a limit is used, that a request is overdue – raises no
@@ -411,6 +412,7 @@ client takes one it does not know by its status. The GraphQL code is coarser and
 | `mfa-required` | 401 | `MFA_REQUIRED` | a second factor is needed |
 | `consent-required` | 403 | `CONSENT_REQUIRED` | the person has to agree first |
 | `forbidden` | 403 | `FORBIDDEN` | not allowed; the permission missing, if it is one, is in `permission` |
+| `own-erasure-off` | 403 | `FORBIDDEN` | the tenant does not let its people ask for their own erasure; its administrators are the ones to ask (KPR 0020, 4.1) |
 | `account-deactivated` | 403 | `FORBIDDEN` | the login is right, the account or its tenant deactivated |
 | `csrf` | 403 | – | the cookie came without the header `kernoid-csrf` or from another origin |
 | `not-found` | 404 | `NOT_FOUND` | does not exist, or not where the caller may look |

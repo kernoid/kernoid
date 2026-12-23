@@ -294,6 +294,11 @@ impl Versioned {
         Self::setting(("privacy_policy", tenant), &["privacy.periods_set"], json!({}))
     }
 
+    /// Whether accounts may ask for their own erasure.
+    pub fn privacy_own_requests(tenant: Uuid) -> Self {
+        Self::setting(("privacy_policy", tenant), &["privacy.own_erasure_set"], json!({}))
+    }
+
     /// A limit, whether it is set or the wider one holds. How much was counted is no change of it.
     pub fn limit(tenant: Uuid, meter: &str, scope: LimitScope) -> Self {
         let about = json!({ "meter": meter, "scope": scope });

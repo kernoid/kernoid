@@ -29,7 +29,8 @@ reactivates the account.
   mail, files and calendars. Exports have all of it in open formats and are written piece by piece.
 - **Privacy over the API** in REST (`/v1/privacy/…`, `/v1/account/privacy/…`), GraphQL and `kernoid privacy`: requests
   to export, erase, restrict and release, holds, retention, periods and consents, with the new permission
-  `privacy.manage` (`tenant_admin` has it), for service accounts too; people ask for their own export and erasure. New page
+  `privacy.manage` (`tenant_admin` has it), for service accounts too; people ask for their own export and erasure – the
+  latter unless their tenant switches it off (`/v1/privacy/own-requests`, migration 0151). New page
   [Privacy](https://kernoid.dev/privacy/). Like limits, all of it follows the conventions of the administration API:
   everything listed can be read by itself, changes take `If-Match`, and problems name the member at fault.
 - **Limits** (KPR 0021), counted correctly over all processes, with the defaults of the new section `[limits]`: an account

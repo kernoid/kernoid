@@ -205,6 +205,7 @@ Requests about what is kept of people, holds, retention and consents ([Privacy](
 | `kernoid privacy holds <TENANT>`, `hold <TENANT> --account <ID>\|--kind <KIND> --reason <TEXT> [--end <TIME>]`, `lift <TENANT> <HOLD>` | holds: listed, set, lifted |
 | `kernoid privacy retention <TENANT> [<KIND> --minimum <DAYS> --maximum <DAYS>]` | how long kinds of data are kept; `none` for no such rule |
 | `kernoid privacy periods <TENANT> [--grace <DAYS> --link <DAYS> --warn <DAYS> --export-due <DAYS> --erase-due <DAYS>]` | the periods of requests |
+| `kernoid privacy own-requests <TENANT> [--erasure true\|false]` | whether people may ask for their own erasure |
 | `kernoid privacy texts <TENANT>`, `publish <TENANT> <TEXT> --file <LANGUAGE>=<FILE> [--covers <WORD>]` | consent texts and their versions |
 | `kernoid privacy consents <ACCOUNT>`, `consent <ACCOUNT> <TEXT> <VERSION> [--withdrawn] [--by <NAME>]` | what an account agreed to; records a decision |
 

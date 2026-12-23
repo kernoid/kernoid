@@ -189,6 +189,8 @@ others. What it kept in every part of kernoid is erased right after by the
 [privacy flow]({{ '/privacy/' | relative_url }}), where the request can be watched
 (`GET /v1/privacy/requests`) and a record of the erasure stays. While a hold covers the account or a kind of data in the
 tenant, it cannot be deleted. To let a person's data go after a time to withdraw, ask for its erasure there instead.
+People can ask for their own erasure, too, unless the tenant leaves that to its administrators
+(`PUT /v1/privacy/own-requests` with `{ "erasure": false }`).
 
 Service accounts are deleted the same way (`DELETE /v1/service-accounts/{id}`), and so are shared mailboxes, under
 `/v1/accounts/{id}`. In GraphQL: `removeAccount`, `removeServiceAccount`; on the command line `kernoid account remove <ACCOUNT>`.
