@@ -25,7 +25,17 @@ reactivates the account.
   A tenant gives it to everybody with the rule `calendars: all`. Who has or gets mail keeps calendars as before: by default
   they go with it (`with_mail`), also when `mail` is granted or revoked; with a rule of their own the two are apart. Without
   mail there are no invitations: JMAP refuses a change that would send one with `noSupportedScheduleMethods`. Emails for
-  reminders and notices reach people without a mailbox here at the address they confirmed.
+  reminders and notices reach people without a mailbox here at the address they confirmed. An installation with calendars
+  but `services.mail = false` treats all its accounts so, whatever services they have. The web app, `kernoid-client` and
+  what builds on it ask for invitations only where the account has mail, and say so where nobody can be invited
+  (`can_invite`; `canInvite` in both SDKs).
+- **A relay by itself, ready to run** (KPR 0012, 14; KPR 0025, 2): the program `kernoid-relay` keeps the end-to-end
+  encrypted spaces of the programs one names in one file of SQLite – or in PostgreSQL –, without accounts and object
+  storage. Holders of a founding key found spaces, or anyone, or nobody; with limits of storage and requests, backups
+  while it runs, and TLS. `cargo install kernoid-relay --locked --no-default-features --features program`, the image
+  `ghcr.io/kernoid/kernoid-relay`, a Nix package and NixOS module, or `kernoid relay-alone` with the same commands. New page
+  [A relay by itself](https://kernoid.dev/relay/). For programs with a relay of their own: `Relay::with_space_quota`,
+  `with_max_spaces` and `remove_expired_requests`, `Founders::refusal`, and `SqliteDb::backup` in `kernoid-db`.
 - **Deleting accounts and tenants for good** (KPR 0024, 4; migration 0150): `DELETE /v1/accounts/{id}`,
   `/v1/service-accounts/{id}` and `/v1/instance/tenants/{id}`, GraphQL `removeAccount`, `removeServiceAccount`,
   `removeTenant`, `kernoid account remove` and `kernoid tenant remove`. Only what is deactivated can be deleted, and not
@@ -59,8 +69,8 @@ reactivates the account.
 - **Kinds of notices have a readable title** (KPR 0019, 1.1): a program may declare `title` by language (`POST
   /v1/notify/kinds`, GraphQL, `KindSpec`), which people choose the kind by; kernoid's own kinds have one. In Rust,
   `KindSpec` has the new field `title`, and `kernoid_client::notifications::Kind` has `titles` and `title(language)`.
-- The web app **shares calendars**, and hands over the key of an encrypted calendar or task list when it shares one (KPR 0006,
-  7), to the members of a group too; taking someone out removes their key.
+- The web app **shares calendars and address books**, and hands over the key of an encrypted calendar, task list or address
+  book when it shares one (KPR 0006, 7), to the members of a group too; taking someone out removes their key.
 - Dialogs of the web app keep the keyboard: it starts in the dialog and goes round in it, Escape closes it, and
   afterwards it is where it was. The messages of a webhook's deliveries fit a phone.
 - The web app tells what the server refused in the person's language, by the type of the problem (KPR 0024, 10.5) or JMAP
@@ -91,7 +101,7 @@ reactivates the account.
   (`e`), encrypted ones too. What is of an encrypted email – the text quoted, the attachments – leaves unencrypted only
   after a question of its own, which `Enter` answers with no.
 - **Encrypted calendars and address books in the terminal app** (KPR 0006, 7): read, written and made with the account's
-  key unlocked (`K`), one event of a series on its own too – which the web app does not show yet. The Rust SDK:
+  key unlocked (`K`), one event of a series on its own too. The Rust SDK:
   `contacts::sealed`, and in `calendars::sealed` `update_instance`, `destroy_instance` and `raw_event`; all-day events of
   encrypted calendars start on their day in every time zone.
 - The Rust SDK opens a draft for changing (`mail::draft`).
@@ -248,6 +258,10 @@ reactivates the account.
 
 ### Changed
 
+- `kernoid-relay`: what only a relay inside kernoid needs – `Relay::new`, `holder`, `remove_destroyed_vaults` – is in the
+  feature `installation`, on by default.
+- Certificates from files (`mail.tls`, and `http.tls` beside ACME) are refused, with a message, when the key is another's; a changed pair
+  that does not fit yet keeps the one in use.
 - The TypeScript SDK moved from `web/sdk` to `kit/ts` and from AGPL to MIT. `OidcClient` fetches discovery and keys
   anew after a failure instead of remembering it. `progressOf`: a participant who said nothing about their progress has
   not done the task.
@@ -417,6 +431,10 @@ reactivates the account.
   finds it deleted says so in the log and is open for no one.
 - Deleting an account, a service account or a tenant where the installation has no privacy answers 403 to whoever may not
   delete, not that the service is off.
+- **App kit on phones and tablets:** the bar on top of a page had to share its height with the system's status bar – on an
+  iPhone hardly anything was left of it. It grows by it now; beside the side bar, mail and files no longer lie below the
+  status bar. The trail of a directory begins at the left, and people in mail have the initials and the colour the web
+  app gives them (`KAvatar.address`).
 - **Notices could not be deleted, nor expired ones cleaned up, where kernoid runs as a role of its own** (Compose, Helm, the
   operator): the statement needed a right on `notify_destroyed` the role never had.
 - **The relay could lose a large original**: of two uploads of the same one at the same time, the second left the object marked for
@@ -434,6 +452,21 @@ reactivates the account.
 - A hold now keeps the trash and junk of whom it covers from being emptied by their retention.
 - A stream purged while the relay could not be reached is removed there even if another device gave it a new key
   meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
+- The web app shows changed and removed instances of a series in an encrypted calendar, and changes or removes one itself.
+  It left them out, and saving the series **deleted them**, with all else another program had written of the event. Events
+  there are shown in their own time zone.
+- A series the web app moves to another time takes its changed and removed instances along, in every calendar: a removed one
+  came back, and a changed one stayed beside the new one.
+- The web app says so where an erasure begins at once and cannot be withdrawn – no grace period is set –, names holds on
+  single objects, and says that a deleted tenant is deleted again after an older backup is restored.
+  `/v1/account/privacy` tells the days (`grace_days`).
+- The web app works for accounts without mail: they can make a key for encrypted calendars, task lists and address books,
+  which failed, and are offered neither participants nor settings for mail; how
+  programs connect names only what the account has.
+- Where a hold refuses a deletion, the web app says so in the person's language, not that they are not allowed.
+- Accessibility of the web app: enough contrast for faint text, placeholders and initials in both themes; the month is read
+  out in weeks and days; each area has a heading and is the page's main part.
+- An all-day event has no time of day in the web app's dialog, which showed the day before west of UTC.
 - The web app moves an event to a calendar of another account or an encrypted one: it asked the wrong account to change it,
   which failed. It is made there and removed here now; calendars that cannot take it as it is – with participants, or
   private – are not offered. A repeating event keeps its interval and end when something else of it is changed.

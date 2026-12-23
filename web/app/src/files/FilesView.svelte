@@ -257,7 +257,7 @@
   const when = (iso: string) => new Date(iso).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
 </script>
 
-<div class="two files-shell">
+<main class="two files-shell">
   <nav class="side" aria-label={t("Files")}>
     <ul class="boxes">
       {#each all as entry (entry.id)}
@@ -520,4 +520,4 @@
       }}
     />
   {/if}
-</div>
+</main>

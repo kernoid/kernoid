@@ -22,6 +22,7 @@
     type EventForm,
     address,
     answer,
+    canInvite,
     create,
     event as load,
     localInput,
@@ -30,6 +31,7 @@
     newMeeting,
     remove,
     removeInstance,
+    times,
     update,
     updateInstance,
     elsewhere,
@@ -38,6 +40,7 @@
     places,
   } from "./model.js";
   import Seen from "./Seen.svelte";
+  import { repeats } from "./series.js";
   import { seenChange, seenOf } from "./seen.js";
 
   let {
@@ -54,32 +57,22 @@
     "needs-action": "No answer yet",
   };
 
-  /** The form's start and end for an existing event (its whole series for instances). */
-  function times(event: CalendarEvent): [string, string] {
-    if (event.showWithoutTime) {
-      const start = event.start.slice(0, 10);
-      const days = Number(/P(\d+)D/.exec(event.duration ?? "")?.[1] ?? "1");
-      const end = new Date(`${start}T00:00:00`);
-      end.setDate(end.getDate() + days - 1);
-      return [start, localInput(end).slice(0, 10)];
-    }
-    const start = new Date(event.utcStart ?? event.start);
-    const end = new Date(event.utcEnd ?? event.utcStart ?? event.start);
-    return [localInput(start), localInput(end)];
-  }
+  /** An all-day event is on its date, wherever one is. */
+  const when = (event: CalendarEvent): string =>
+    event.showWithoutTime ? new Date(event.start).toLocaleDateString(locale) : new Date(event.utcStart ?? "").toLocaleString(locale);
 
   const jmap = useJmap();
   // svelte-ignore state_referenced_locally
   const instance = begin.event;
+  const calendarOf = (event: CalendarEvent) =>
+    calendars.find((calendar) => calendar.accountId === event.accountId && event.calendarIds[calendar.id]);
   // An instance of a series is changed through its event.
   const base = resource(
     () => (instance ? { accountId: instance.accountId, id: instance.baseEventId ?? instance.id } : undefined),
-    ({ accountId, id }) => load(jmap, accountId, id),
+    ({ accountId, id }) => load(jmap, accountId, id, instance && calendarOf(instance)),
   );
   // svelte-ignore state_referenced_locally
   const writable = calendars.filter((calendar) => calendar.myRights.mayWriteAll);
-  const calendarOf = (event: CalendarEvent) =>
-    calendars.find((calendar) => calendar.accountId === event.accountId && event.calendarIds[calendar.id]);
   const initialCalendar = instance ? calendarOf(instance) : (writable.find((calendar) => calendar.isDefault) ?? writable[0]);
   // svelte-ignore state_referenced_locally
   const defaultStart = new Date(begin.day);
@@ -110,7 +103,7 @@
   // An instance of a series: this one alone, or the whole series – with the series' own start and end.
   let scope = $state<"one" | "all">("one");
   // An instance of a series only if its event repeats: the server names the base event of single events too.
-  const series = $derived(Boolean(instance?.baseEventId) && Boolean(base.value?.recurrenceRule));
+  const series = $derived(Boolean(instance?.baseEventId) && base.value !== undefined && repeats(base.value));
   const single = $derived(series && scope === "one");
   const offered = loaded(meetingsOffered);
 
@@ -190,19 +183,23 @@
     run(async () => {
       const event = base.value;
       if (instance && single && event && instance.recurrenceId)
-        await updateInstance(jmap, event, instance.recurrenceId, form(), own);
+        await updateInstance(jmap, event, instance, form(), own);
       else if (instance && initialCalendar && chosen && elsewhere(initialCalendar, chosen)) {
-        // What the server has, not what this page saw; an encrypted entry is only here.
-        if (!event && !encrypted(initialCalendar)) throw new Error(t("The event is not there any more."));
-        await move(jmap, event ?? instance, initialCalendar, form(), own);
-      } else if (instance) await update(jmap, instance.baseEventId ?? instance.id, form(), own);
-      else await create(jmap, form(), own);
+        // What is stored now, not what this page saw.
+        if (!event) throw new Error(t("The event is not there any more."));
+        await move(jmap, event, initialCalendar, form(), own);
+      } else if (instance) {
+        if (!event) throw new Error(t("The event is not there any more."));
+        await update(jmap, event, form(), own);
+      } else await create(jmap, form(), own);
     });
   const destroy = () =>
     run(async () => {
       const event = base.value;
       if (!instance) return;
-      if (single && event && instance.recurrenceId) await removeInstance(jmap, event, instance.recurrenceId);
+      // Not known yet whether it is one of a series: all of it would go.
+      if (!event) throw new Error(t("The event is not there any more."));
+      if (single && instance.recurrenceId) await removeInstance(jmap, event, instance.recurrenceId, calendarOf(instance));
       else await remove(jmap, instance.accountId, instance.baseEventId ?? instance.id, calendarOf(instance));
     });
 
@@ -314,6 +311,8 @@
     </div>
     {#if sealedChoice}
       <p class="muted small">{t("No invitations from an encrypted calendar yet")}</p>
+    {:else if chosen && !canInvite(jmap, chosen.accountId)}
+      <p class="muted small">{t("Nobody can be invited or told from this calendar: its account has no mail")}</p>
     {:else}
       <label>
         <span>{t("Participants")}</span>
@@ -355,7 +354,7 @@
       </div>
     {/if}
     {#if instance && base.value}
-      <p class="muted small">{new Date(instance.utcStart ?? "").toLocaleString(locale)}</p>
+      <p class="muted small">{when(instance)}</p>
     {/if}
     <Failure {error} />
     <div class="actions end">

@@ -12,7 +12,7 @@ const DAY = 86_400_000;
 const MOST = 20_000;
 
 /** The local time `n` steps of the rule after `start`; `undefined` where that day does not exist (31 February). */
-function step(start: string, rule: RecurrenceRule, n: number): string | undefined {
+export function step(start: string, rule: Pick<RecurrenceRule, "frequency" | "interval">, n: number): string | undefined {
   const at = new Date(`${start}Z`);
   const by = n * (rule.interval ?? 1);
   if (rule.frequency === "daily" || rule.frequency === "weekly") {

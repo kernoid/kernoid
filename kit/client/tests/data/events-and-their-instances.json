@@ -1,0 +1,158 @@
+{
+ "comment": "Entries of an encrypted calendar (KPR 0006, 7) as programs store them, and their instances from `after` to `before`, by start. All-day events have no moment: `start` is their date, wherever one is.",
+ "after": "2026-10-20T00:00:00Z",
+ "before": "2026-12-01T00:00:00Z",
+ "events": [
+  {
+   "about": "weekly in Berlin, over the end of summer time; one changed and moved, one left out, one with a path as its key",
+   "entry": {
+    "@type": "Event",
+    "uid": "u1",
+    "title": "Lunch",
+    "start": "2026-10-19T12:00:00",
+    "duration": "PT1H",
+    "timeZone": "Europe/Berlin",
+    "showWithoutTime": false,
+    "locations": {
+     "a": {
+      "@type": "Location",
+      "name": "Canteen",
+      "coordinates": "geo:52.5,13.4"
+     }
+    },
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "weekly",
+     "count": 6
+    },
+    "recurrenceOverrides": {
+     "2026-10-26T12:00:00": {
+      "title": "Late lunch",
+      "start": "2026-10-27T14:00:00"
+     },
+     "2026-11-02T12:00:00": {
+      "excluded": true
+     },
+     "2026-11-09T12:00:00": {
+      "locations/a/name": "Garden"
+     }
+    }
+   },
+   "instances": [
+    {
+     "recurrenceId": "2026-10-26T12:00:00",
+     "title": "Late lunch",
+     "start": "2026-10-27T14:00:00",
+     "utcStart": "2026-10-27T13:00:00Z",
+     "place": "Canteen"
+    },
+    {
+     "recurrenceId": "2026-11-09T12:00:00",
+     "title": "Lunch",
+     "start": "2026-11-09T12:00:00",
+     "utcStart": "2026-11-09T11:00:00Z",
+     "place": "Garden"
+    },
+    {
+     "recurrenceId": "2026-11-16T12:00:00",
+     "title": "Lunch",
+     "start": "2026-11-16T12:00:00",
+     "utcStart": "2026-11-16T11:00:00Z",
+     "place": "Canteen"
+    },
+    {
+     "recurrenceId": "2026-11-23T12:00:00",
+     "title": "Lunch",
+     "start": "2026-11-23T12:00:00",
+     "utcStart": "2026-11-23T11:00:00Z",
+     "place": "Canteen"
+    }
+   ]
+  },
+  {
+   "about": "all day, every second day until a day, one with another title",
+   "entry": {
+    "@type": "Event",
+    "uid": "u2",
+    "title": "Water",
+    "start": "2026-11-02T00:00:00",
+    "duration": "P1D",
+    "timeZone": null,
+    "showWithoutTime": true,
+    "recurrenceRule": {
+     "@type": "RecurrenceRule",
+     "frequency": "daily",
+     "interval": 2,
+     "until": "2026-11-06T00:00:00"
+    },
+    "recurrenceOverrides": {
+     "2026-11-04T00:00:00": {
+      "title": "Water twice"
+     }
+    }
+   },
+   "instances": [
+    {
+     "recurrenceId": "2026-11-02T00:00:00",
+     "title": "Water",
+     "start": "2026-11-02T00:00:00"
+    },
+    {
+     "recurrenceId": "2026-11-04T00:00:00",
+     "title": "Water twice",
+     "start": "2026-11-04T00:00:00"
+    },
+    {
+     "recurrenceId": "2026-11-06T00:00:00",
+     "title": "Water",
+     "start": "2026-11-06T00:00:00"
+    }
+   ]
+  },
+  {
+   "about": "one more time, without a rule",
+   "entry": {
+    "@type": "Event",
+    "uid": "u3",
+    "title": "Visit",
+    "start": "2026-11-10T09:00:00",
+    "duration": "PT30M",
+    "timeZone": "America/New_York",
+    "recurrenceOverrides": {
+     "2026-11-12T10:00:00": {}
+    }
+   },
+   "instances": [
+    {
+     "recurrenceId": "2026-11-10T09:00:00",
+     "title": "Visit",
+     "start": "2026-11-10T09:00:00",
+     "utcStart": "2026-11-10T14:00:00Z"
+    },
+    {
+     "recurrenceId": "2026-11-12T10:00:00",
+     "title": "Visit",
+     "start": "2026-11-12T10:00:00",
+     "utcStart": "2026-11-12T15:00:00Z"
+    }
+   ]
+  },
+  {
+   "about": "once, all day",
+   "entry": {
+    "@type": "Event",
+    "uid": "u4",
+    "title": "Holiday",
+    "start": "2026-11-20T00:00:00",
+    "duration": "P2D",
+    "showWithoutTime": true
+   },
+   "instances": [
+    {
+     "title": "Holiday",
+     "start": "2026-11-20T00:00:00"
+    }
+   ]
+  }
+ ]
+}

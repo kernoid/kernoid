@@ -4,15 +4,40 @@
 import { putSealed, removeSealed, sealedEntries } from "../e2e/sealed.js";
 import { CONTACTS, type Jmap } from "../jmap.js";
 
+/** What one may do in an address book (RFC 9610, 2.1): kernoid takes the sets of `LEVELS` and no others. */
+export interface Rights {
+  mayRead: boolean;
+  mayWrite: boolean;
+  mayShare: boolean;
+  mayDelete: boolean;
+}
+
+export const LEVELS = {
+  read: { mayRead: true, mayWrite: false, mayShare: false, mayDelete: false },
+  edit: { mayRead: true, mayWrite: true, mayShare: false, mayDelete: false },
+  full: { mayRead: true, mayWrite: true, mayShare: true, mayDelete: false },
+} as const;
+
+export const level = (rights: Rights): keyof typeof LEVELS => (rights.mayShare ? "full" : rights.mayWrite ? "edit" : "read");
+
+/** Shares an address book with these and no one else. */
+export async function shareBook(jmap: Jmap, book: AddressBook, shareWith: Record<string, Rights>): Promise<void> {
+  await jmap.set([CONTACTS], "AddressBook", book.accountId, { update: { [book.id]: { shareWith } } });
+}
+
 export interface AddressBook {
   id: string;
   name: string;
   isDefault: boolean;
-  myRights: { mayWrite: boolean };
+  myRights: Rights;
+  /** With whom it is shared, by principal; only who may share it sees it. */
+  shareWith?: Record<string, Rights> | null;
   accountId: string;
   shared: string | null;
   /** Encrypted (KPR 0006, 7): its contacts are encrypted entries only kernoid's apps read. */
   "kernoid:collectionKey"?: string | null;
+  /** Encrypted, and its key not at hand on this page. */
+  locked?: boolean;
 }
 
 export const encryptedBook = (book: Pick<AddressBook, "kernoid:collectionKey">): boolean => Boolean(book["kernoid:collectionKey"]);
@@ -55,7 +80,8 @@ function holds(card: Omit<Card, "id" | "accountId">, text: string): boolean {
 export async function cards(jmap: Jmap, books: AddressBook[], text: string): Promise<Card[]> {
   const out: Card[] = [];
   for (const book of books.filter(encryptedBook)) {
-    const { entries } = await sealedEntries<Omit<Card, "id" | "accountId">>(jmap, CONTACTS, book.accountId, book.id);
+    const { locked, entries } = await sealedEntries<Omit<Card, "id" | "accountId">>(jmap, CONTACTS, book.accountId, book.id);
+    book.locked = locked;
     for (const { id, value } of entries) {
       if (holds(value, text)) out.push({ ...value, id, addressBookIds: { [book.id]: true }, accountId: book.accountId });
     }

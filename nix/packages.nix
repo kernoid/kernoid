@@ -132,21 +132,48 @@ let
     };
   });
 
+  serverSrc = lib.fileset.toSource {
+    inherit root;
+    fileset = lib.fileset.unions [
+      ../Cargo.toml
+      ../Cargo.lock
+      ../sqlx.toml
+      ../.cargo
+      ../.sqlx
+      ../crates
+      ../kit
+    ];
+  };
+
+  # The relay by itself (docs/relay.md): no web builds, no queries of an installation.
+  kernoid-relay = rustPlatform.buildRustPackage {
+    pname = "kernoid-relay";
+    inherit version;
+    src = serverSrc;
+    cargoLock.lockFile = ../Cargo.lock;
+    buildNoDefaultFeatures = true;
+    buildFeatures = [ "program" ];
+    cargoBuildFlags = [
+      "-p"
+      "kernoid-relay"
+    ];
+    # As for kernoid, below.
+    preBuild = "export AWS_LC_SYS_USE_SYSTEM=0";
+    nativeBuildInputs = [ pkgs.cmake ];
+    doCheck = false;
+    meta = {
+      description = "A relay of end-to-end encrypted spaces by itself";
+      homepage = "https://kernoid.dev/relay/";
+      license = lib.licenses.agpl3Plus;
+      mainProgram = "kernoid-relay";
+      platforms = lib.platforms.unix;
+    };
+  };
+
   kernoid = rustPlatform.buildRustPackage {
     pname = "kernoid";
     inherit version;
-    src = lib.fileset.toSource {
-      inherit root;
-      fileset = lib.fileset.unions [
-        ../Cargo.toml
-        ../Cargo.lock
-        ../sqlx.toml
-        ../.cargo
-        ../.sqlx
-        ../crates
-        ../kit
-      ];
-    };
+    src = serverSrc;
     cargoLock.lockFile = ../Cargo.lock;
     cargoBuildFlags = [
       "--bin"
@@ -176,5 +203,10 @@ let
   };
 in
 {
-  inherit kernoid kernoid-web kernoid-wasm;
+  inherit
+    kernoid
+    kernoid-relay
+    kernoid-web
+    kernoid-wasm
+    ;
 }

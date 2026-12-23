@@ -50,9 +50,15 @@ files = false
 kind = "database"
 ```
 
+**Calendars without mail** – where mail is elsewhere – need nothing but PostgreSQL either: `calendars = true`, the others
+`false`. Nobody has a mailbox then, also who has the service `mail`; calendars, tasks and contacts work as with mail, but
+kernoid sends no invitations, and notices go to the address a person confirmed. Switched on later, mail comes with new
+mailboxes, and the calendars stay as they are.
+
 A **relay alone** – the spaces of a program's apps on a small server – needs nothing but PostgreSQL as well: with
 only `relay = true` in `[services]`, `[blob] kind = "database"` keeps its originals larger than 64 KiB in PostgreSQL.
-`deploy/compose/relay.yaml` runs one. Only mail and files need object storage.
+`deploy/compose/relay.yaml` runs one. A relay without accounts and without PostgreSQL is a program of its own with its own
+configuration: [A relay by itself]({{ '/relay/' | relative_url }}). Only mail and files need object storage.
 
 A service the installation runs can still be switched off for **one tenant** – a plan without files, a tenant that
 only logs in: `kernoid tenant service <TENANT> files --enabled false` (or `PUT /v1/tenant/services/files` by an
@@ -66,7 +72,7 @@ instance administrator). Its accounts then do not see it; what they keep there s
 | `services.mail` | `true` | mail: the mail store, SMTP, IMAP and POP3, JMAP Mail, Sieve, mail programs' autoconfiguration, the Web Key Directory ([KPR 0008](https://github.com/kernoid/kernoid/blob/main/kpr/0008-suite-and-building-blocks.md), 4) |
 | `services.calendars` | `true` | calendars, tasks and contacts: JMAP, CalDAV, CardDAV, scheduling – in the accounts' mail stores, with or without `services.mail` |
 | `services.files` | `true` | files: file stores, drives, WebDAV, JMAP FileNode, links |
-| `services.relay` | as `services.files` | the relay of end-to-end encrypted spaces ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 14) – where vaults live (6) –, served by the role `api` below `/relay/<program>/v1/` and `/v2/` |
+| `services.relay` | as `services.files` | the relay of end-to-end encrypted spaces ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 14) – where vaults live (6) –, served by the role `api` below `/relay/<program>/v2/` |
 | `services.notifications` | `true` | notifications ([KPR 0019](https://github.com/kernoid/kernoid/blob/main/kpr/0019-notifications.md)): the inbox, preferences, programs' notices, delivery by push and by mail (through the queue, or `mail.notification_relay`; only with `mail.notification_from`) in the role `worker` – see [Notifications](notifications/) |
 | `relay.domains` | `["kernoid"]` | the programs whose spaces the relay keeps, by the scheme of their signed requests – add the scheme of each program whose apps keep spaces here |
 | `relay.open_for_tenant` | – | the id of a tenant: anyone may found a space, kept for that tenant – for a relay that is all an installation does. The tenant cannot be deleted while it is named here; if it was deleted before, the relay says so in the log and is open for no one. Without it, only accounts of the installation found spaces (with their session or app token in `kernoid-session`), for their tenants |

@@ -172,9 +172,8 @@
           t("Saved."),
         )}
     >
-      <strong class="label">{serviceLabel(policy.service ?? "")}</strong>
       <Select
-        label=""
+        label={serviceLabel(policy.service ?? "")}
         name="assign"
         value={policy.assign}
         options={[

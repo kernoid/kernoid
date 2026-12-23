@@ -453,7 +453,7 @@ class _DayCell extends StatelessWidget {
       onTap: onTap,
       child: Container(
         decoration: BoxDecoration(
-          color: chosen ? context.k.accentSoft.withValues(alpha: 0.5) : null,
+          color: chosen ? context.k.accentSoft : null,
           border: Border.all(color: context.k.line.withValues(alpha: 0.3), width: 0.5),
         ),
         padding: const EdgeInsets.all(2),

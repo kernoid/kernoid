@@ -26171,12 +26171,19 @@
         "type": "object",
         "description": "What an account may ask for itself.",
         "required": [
-          "can_request_erasure"
+          "can_request_erasure",
+          "grace_days"
         ],
         "properties": {
           "can_request_erasure": {
             "type": "boolean",
             "description": "Whether it may ask for its own erasure. If not, the administrators of its tenant are the ones to ask."
+          },
+          "grace_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "For how many days its administrators can withdraw an erasure; 0: it begins at once and cannot be undone.",
+            "minimum": 0
           }
         }
       },

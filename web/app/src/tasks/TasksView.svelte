@@ -270,7 +270,7 @@
   </li>
 {/snippet}
 
-<div class="two files-shell tasks-shell">
+<main class="two files-shell tasks-shell">
   <nav class="side" aria-label={t("Task lists")}>
     <ul class="boxes">
       <li>
@@ -364,7 +364,7 @@
       {/if}
     {/if}
   </section>
-</div>
+</main>
 {#if dialog}
   {#key dialog}
     <TaskDialog entry={dialog} lists={all} onclose={closeTask} />

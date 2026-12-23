@@ -2,7 +2,7 @@
 // Calendars and events: draft-ietf-jmap-calendars with JSCalendar 2.0, as KPR 0004, 8.2 takes them.
 
 import type { CalendarAlert, CalendarObject, Open } from "./jscalendar.js";
-import type { Duration, Id, LocalDateTime, SetOf, TimeZoneId, UtcDate } from "./types.js";
+import { type Duration, type Id, type JmapSession, type LocalDateTime, MAIL, type SetOf, type TimeZoneId, type UtcDate } from "./types.js";
 
 export interface CalendarRights {
   mayReadFreeBusy: boolean;
@@ -61,8 +61,20 @@ export interface CalendarEvent extends CalendarObject {
 export type CalendarEventCreate = Pick<CalendarEvent, "calendarIds" | "start"> &
   Partial<Omit<CalendarEvent, "id" | "baseEventId" | "utcStart" | "utcEnd">>;
 
+/**
+ * Whether the calendars of an account can invite people: its own may be without mail, which carries invitations. Of an
+ * account that shares a calendar the session does not say it; the server refuses then.
+ */
+export function canInvite(session: JmapSession, accountId: Id): boolean {
+  const account = session.accounts[accountId];
+  return !account?.isPersonal || MAIL in account.accountCapabilities;
+}
+
 export interface CalendarEventSetArgs {
-  /** Tell the participants – invitations, updates, answers. */
+  /**
+   * Tell the participants – invitations, updates, answers. That is email: from an account without mail (`canInvite`) the
+   * server refuses a change that would send some, with the `SetError` `noSupportedScheduleMethods`.
+   */
   sendSchedulingMessages?: boolean;
 }
 

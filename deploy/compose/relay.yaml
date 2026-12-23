@@ -6,7 +6,7 @@
 #   docker compose -f relay.yaml up -d
 # Spaces are founded by accounts of this installation (identity is built in); to let anyone found them, create a
 # tenant (`docker compose -f relay.yaml exec kernoid kernoid tenant …`) and set KERNOID__RELAY__OPEN_FOR_TENANT to its
-# id below. Not for production as it is: no TLS, no backups.
+# id below. A relay without accounts, in one file: relay-alone.yaml. Not for production as it is: no TLS, no backups.
 name: kernoid-relay
 
 services:

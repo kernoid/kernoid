@@ -333,7 +333,8 @@ async fn without_object_storage_large_originals_are_in_postgresql(pool: PgPool) 
 /// exported and erased.
 async fn alone_everything_is_in_one_database(db: Db) {
     let mut relay = alone(db.clone());
-    relay.relay = relay.relay.with_quota(210_000);
+    // The roster and the streams count, too.
+    relay.relay = relay.relay.with_quota(230_000);
     relay.app = router(relay.relay.clone());
     let laptop = HybridKeys::generate(D);
     relay.found(&laptop, None).await;

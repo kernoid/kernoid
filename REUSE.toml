@@ -113,6 +113,13 @@ precedence = "override"
 SPDX-FileCopyrightText = "1991-2026 Unicode, Inc."
 SPDX-License-Identifier = "Unicode-3.0"
 
+# Events of an encrypted calendar and their instances, which the web app and kit/client both have to find: test data.
+[[annotations]]
+path = "kit/client/tests/data/events-and-their-instances.json"
+precedence = "override"
+SPDX-FileCopyrightText = "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the kernoid contributors"
+SPDX-License-Identifier = "MIT"
+
 # An encrypted task list and calendar as the web app's code stores them, with a key of nobody (kit/client): test data.
 [[annotations]]
 path = "kit/client/tests/data/sealed-by-the-web-app.json"

@@ -191,7 +191,7 @@
         </button>
       {/if}
       {#if menu === box.id}
-        <div class="menu folder-menu" role="menu">
+        <div class="menu folder-menu" role="menu" aria-label={t("More for {name}", { name: boxName(box) })}>
           {#if own}
             <button type="button" role="menuitem" class="menu-item" onclick={() => ((menu = undefined), (dialog = { kind: "new", parent: box.id }))}>
               <Icon icon={FolderPlus} size={17} />{t("New subfolder")}

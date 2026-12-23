@@ -295,7 +295,7 @@
   const places = $derived(mailboxTree(boxes));
 </script>
 
-<div class="three mail" class:reading={Boolean(open) || chosen.length > 0}>
+<main class="three mail" class:reading={Boolean(open) || chosen.length > 0}>
   <aside class="side">
     <button type="button" class="primary wide" onclick={() => (composing = { ...blank })}>
       <Icon icon={SquarePen} size={18} />{t("Write")}
@@ -626,4 +626,4 @@
       onclose={() => (viewing = undefined)}
     />
   {/if}
-</div>
+</main>

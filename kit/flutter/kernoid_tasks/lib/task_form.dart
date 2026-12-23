@@ -159,11 +159,10 @@ class _TaskFormPageState extends State<TaskFormPage> {
     final locale = Localizations.localeOf(context).toLanguageTag();
     final due = _due;
     final fixed = _readOnly || widget.one;
-    return Wrap(
+    final when = Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 4,
       children: [
-        SizedBox(width: 72, child: Text(l.tasksText.due)),
         KButton(
           key: const ValueKey('task-due-day'),
           tone: KTone.quiet,
@@ -177,20 +176,38 @@ class _TaskFormPageState extends State<TaskFormPage> {
             tooltip: l.tasksText.removeDate,
             onPressed: _removeDate,
           ),
+        // The time and what removes it stay together where the line breaks.
         if (due != null && !(fixed && _allDay))
-          KButton(
-            key: const ValueKey('task-due-time'),
-            tone: KTone.quiet,
-            onPressed: _readOnly ? null : _pickTime,
-            label: _allDay ? l.tasksText.addTime : DateFormat.Hm(locale).format(due),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 4,
+            children: [
+              KButton(
+                key: const ValueKey('task-due-time'),
+                tone: KTone.quiet,
+                onPressed: _readOnly ? null : _pickTime,
+                label: _allDay ? l.tasksText.addTime : DateFormat.Hm(locale).format(due),
+              ),
+              if (!_allDay && !fixed)
+                KIconButton(
+                  key: const ValueKey('task-no-time'),
+                  icon: KIcons.x,
+                  tooltip: l.tasksText.removeTime,
+                  onPressed: () => setState(() => _setAllDay(true)),
+                ),
+            ],
           ),
-        if (due != null && !_allDay && !fixed)
-          KIconButton(
-            key: const ValueKey('task-no-time'),
-            icon: KIcons.x,
-            tooltip: l.tasksText.removeTime,
-            onPressed: () => setState(() => _setAllDay(true)),
-          ),
+      ],
+    );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 76,
+          height: KSize.control,
+          child: Align(alignment: Alignment.centerLeft, child: Text(l.tasksText.due)),
+        ),
+        Expanded(child: when),
       ],
     );
   }
