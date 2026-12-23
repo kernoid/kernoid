@@ -5,6 +5,7 @@
   import Waiting from "../e2e/Waiting.svelte";
   import Failure from "../Failure.svelte";
   import { t } from "../i18n.js";
+  import { modal } from "../ui/modal.js";
   import People, { type Shared } from "../ui/People.svelte";
   import { type FileNode, LEVELS, type Principal, type Rights, level, principals, share } from "./model.js";
   import { share as shareSpace } from "./spaces.js";
@@ -48,9 +49,11 @@
       error = failure;
     }
   }
+
+  const keyboard = modal(() => onclose(waiting.length > 0));
 </script>
 
-<div class="overlay" role="dialog" aria-modal="true" aria-label={t("Share")}>
+<div {@attach keyboard} class="overlay" role="dialog" aria-modal="true" aria-label={t("Share")}>
   {#if waiting.length > 0}
     <div class="dialog">
       <h2>{t("Shared – some still wait for the key")}</h2>

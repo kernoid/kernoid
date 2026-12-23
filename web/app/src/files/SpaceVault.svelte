@@ -11,6 +11,7 @@
   import { touch, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
+  import { modal } from "../ui/modal.js";
   import { sure } from "../ui/sure.svelte.js";
   import { ask } from "../ui/ask.svelte.js";
   import FileIcon from "../ui/FileIcon.svelte";
@@ -209,7 +210,7 @@
 </table>
 {#if moving}
   {@const choice = moving}
-  <div class="overlay" role="dialog" aria-modal="true" aria-label={t("Move to …")}>
+  <div {@attach modal(() => (moving = undefined))} class="overlay" role="dialog" aria-modal="true" aria-label={t("Move to …")}>
     <div class="dialog">
       <h2>{t("Move to …")}</h2>
       <ul class="plain">

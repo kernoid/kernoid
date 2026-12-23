@@ -15,6 +15,7 @@
   import { loaded, resource, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
+  import { modal } from "../ui/modal.js";
   import { sure } from "../ui/sure.svelte.js";
   import {
     type Calendar,
@@ -210,9 +211,11 @@
     ["tentative", "Maybe"],
     ["declined", "Decline"],
   ] as const;
+
+  const keyboard = modal(() => onclose(false));
 </script>
 
-<div class="overlay" role="dialog" aria-modal="true" aria-label={instance?.title ?? t("New event")}>
+<div {@attach keyboard} class="overlay" role="dialog" aria-modal="true" aria-label={instance?.title ?? t("New event")}>
   <form
     class="dialog"
     onsubmit={(event) => {
