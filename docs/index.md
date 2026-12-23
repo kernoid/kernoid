@@ -37,14 +37,20 @@ developer accounts.
 | [Files]({{ '/files/' | relative_url }}) | the file store, JMAP for files, quotas |
 | [Web app]({{ '/app/' | relative_url }}) | mail, calendar, tasks, contacts and files in the browser |
 | [Terminal app]({{ '/tui/' | relative_url }}) | mail, files, calendars, contacts and tasks in the terminal |
+| [Digital credentials]({{ '/credentials/' | relative_url }}) | digital identity wallets: asking for credentials, issuing them |
+| [Privacy]({{ '/privacy/' | relative_url }}) | exports, erasures, holds, retention and consents |
+| [A relay by itself]({{ '/relay/' | relative_url }}) | a relay of end-to-end encrypted spaces without accounts, in one file |
 | [Modules]({{ '/modules/' | relative_url }}) | virus scanning (ClamAV) and video meetings (Jitsi), switched on per tenant |
 | [Building on kernoid]({{ '/building-on-kernoid/' | relative_url }}) | identity alone, logging other programs in, kernoid built in, end-to-end encrypted spaces, building blocks for programs |
+| [Flutter SDK]({{ '/flutter/' | relative_url }}) | login, data, synchronisation and push for Flutter apps |
 | [App kit]({{ '/app-kit/' | relative_url }}) | an app of one's own from kernoid's Flutter packages |
+| [Folders without a server]({{ '/peer-sync/' | relative_url }}) | a folder in step among your own machines, directly |
 | [API]({{ '/api/' | relative_url }}) | REST and GraphQL: authentication, errors, every operation |
 | [CLI reference]({{ '/cli/' | relative_url }}) | every `kernoid` command |
 | [Configuration]({{ '/configuration/' | relative_url }}) | every setting, as TOML key and environment variable |
 | [Operations]({{ '/operations/' | relative_url }}) | deployment, TLS and reverse proxies, migrations, keys |
 | [NixOS and devenv]({{ '/nixos/' | relative_url }}) | the NixOS module and devenv |
+| [Crates and KPRs]({{ '/map/' | relative_url }}) | what kernoid is built from, and which KPR specifies it |
 | [Roadmap]({{ '/roadmap/' | relative_url }}) | what is meant to come later |
 | [Contributing]({{ '/contributing/' | relative_url }}) | build, test and the rules of the repository |
 

@@ -8,7 +8,10 @@ use std::sync::Arc;
 use kernoid_accounts::Identity;
 use kernoid_config::Config;
 use kernoid_passport::Oidc;
-use kernoid_platform::{notify::Notify, privacy::Privacy};
+use kernoid_platform::{
+    notify::Notify,
+    privacy::{Privacy, kernoid_privacy::holder::Holder},
+};
 use kernoid_store::{BlobStore, MainKeys, PgPool, TenantKeys, crypto::Key, events::EventStore};
 
 /// Why the stores did not open.
@@ -37,6 +40,14 @@ pub enum StartError {
     Webhooks(#[from] kernoid_platform::webhooks::WebhookError),
     #[error("identity: {0}")]
     Identity(#[from] kernoid_accounts::IdentityError),
+    #[error("http.acme: {0}")]
+    Acme(#[from] crate::acme::AcmeError),
+    #[error("http.acme.http_listen: {0}")]
+    Challenges(#[from] crate::ServeError),
+    #[error("the list of erased subjects: {0}")]
+    AfterRestore(#[from] crate::removal::ClearError),
+    #[error("two holders of personal data are named {0:?}")]
+    HolderName(String),
     #[error("relay.open_for_tenant is not a tenant's id")]
     OpenForTenant,
 }
@@ -139,6 +150,19 @@ impl Stores {
             .with_holder(Arc::new(kernoid_files::holder::FilesHolder::new(self.files())));
         #[cfg(feature = "relay")]
         let privacy = privacy.with_holder(Arc::new(kernoid_relay::holder::RelayHolder::new(self.relay()?)));
+        Ok(privacy)
+    }
+
+    /// The same with the holders of the program kernoid is built into, asked after kernoid's own.
+    pub fn privacy_with(&self, holders: Vec<Arc<dyn Holder>>) -> Result<Privacy, StartError> {
+        let mut privacy = self.privacy()?;
+        for holder in holders {
+            // Entries of an export lie below the holder's name.
+            if privacy.inventory().iter().any(|(name, _)| name == holder.name()) {
+                return Err(StartError::HolderName(holder.name().to_owned()));
+            }
+            privacy = privacy.with_holder(holder);
+        }
         Ok(privacy)
     }
 

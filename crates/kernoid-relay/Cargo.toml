@@ -29,8 +29,8 @@ uuid = { version = "1.28.0", features = ["v7", "serde"] }
 # SQLite store for devices; a server's node is behind kernoid-db, like the relay.
 kernoid-spaces = { version = "0.10.0", path = "../../kit/spaces", default-features = false, features = ["native"], optional = true }
 tokio = { version = "1.54.1", features = ["rt"], optional = true }
+tower = { version = "0.5.3", features = ["util"], optional = true }
 # The feature `program`.
-http-body-util = { version = "0.1.5", optional = true }
 ipnet = { version = "2.12.2", features = ["serde"], optional = true }
 kernoid-config = { version = "0.10.0", path = "../kernoid-config", features = ["log", "serve"], optional = true }
 thiserror = { version = "2.0.21", optional = true }
@@ -48,7 +48,6 @@ program = [
     "sqlite",
     "kernoid-base/cli",
     "kernoid-crypt/secret",
-    "dep:http-body-util",
     "dep:ipnet",
     "dep:kernoid-config",
     "dep:sqlx",
@@ -65,7 +64,7 @@ program = [
 ]
 # The server as one more node of spaces of streams (`node`, KPR 0012, 15): their state in the
 # server's database, PostgreSQL or – with `sqlite` – SQLite.
-node = ["kernoid-base/log", "kernoid-crypt/seal", "dep:kernoid-spaces", "dep:tokio"]
+node = ["kernoid-base/log", "kernoid-crypt/seal", "dep:kernoid-spaces", "dep:tokio", "tokio/time", "dep:tower"]
 # The relay alone (`Relay::alone`) and the node in SQLite, for a server on one machine.
 sqlite = ["kernoid-db/sqlite"]
 

@@ -31,7 +31,7 @@ The server's crates (`crates/`, AGPL-3.0-or-later; one Cargo workspace):
 
 | Crate | Content |
 |---|---|
-| `kernoid` | the program: `serve`, `migrate`, `check-config`, `openapi`, `graphql-schema` and the operator's commands (`keys`, `instance`, `tenant`, `account`, `project`, `app`, `signing-key`, `saml-key`, `acme`, `mail`, `collections`, `files`, `relay`, `relay-alone`, `jobs`) – [CLI reference](https://kernoid.dev/cli/) |
+| `kernoid` | the program: `serve`, `migrate`, `check-config`, `openapi`, `graphql-schema` and the operator's commands (`bootstrap`, `keys`, `instance`, `tenant`, `account`, `project`, `app`, `signing-key`, `saml-key`, `acme`, `mail`, `collections`, `files`, `credentials`, `relay`, `relay-alone`, `privacy`, `limits`, `jobs`, `webhooks`) – [CLI reference](https://kernoid.dev/cli/) |
 | `kernoid-config` | configuration from a TOML file and `KERNOID__…` environment variables; roles and services |
 | `kernoid-store` | PostgreSQL (pool, migrations, owner and runtime role), the event store that identity and administration are kept in with the projections that derive state from it (`events`), and object storage, sealed with a key per tenant |
 | `kernoid-accounts` | identity: instances, tenants, accounts, domains, logins, passwords, sessions, second factors, passkeys, groups, roles, projects, service accounts, administration with permission checks |
@@ -83,7 +83,7 @@ Programs and other folders:
 | `tui/` | the terminal app `kernoid-tui` – mail, files, calendars, contacts and tasks on the Rust SDK; AGPL, a Cargo workspace of its own |
 | `operator/` | the Kubernetes operator `kernoid-operator`; AGPL, a Cargo workspace of its own |
 | `web/` | the login UI served at `/login`, the web app at `/app` (mail, calendar, contacts, files, account, administration), and the WebAssembly packages `@kernoid/e2e` and `@kernoid/vault` – AGPL like the server |
-| `kpr/` | kernoid's specifications, KPR 0001–0021 ([index](kpr/README.md)) |
+| `kpr/` | kernoid's specifications, KPR 0001–0025 ([index](kpr/README.md)) |
 | `docs/` | the documentation site (GitHub Pages, Jekyll); `docs/_data/openapi.json` and `docs/api/schema.graphql` are generated |
 | `deploy/` | Docker Compose (`compose/`: kernoid, PostgreSQL, [Garage](https://garagehq.deuxfleurs.fr) as object storage; `relay.yaml`: a relay alone, `relay-alone.yaml`: one without accounts, in SQLite), the image of `kernoid-relay` (`relay/`), Kubernetes and the operator's Helm chart, devenv, a public test machine |
 | `flake.nix`, `nix/` | packages, a NixOS module and devenv ([NixOS and devenv](https://kernoid.dev/nixos/)) |

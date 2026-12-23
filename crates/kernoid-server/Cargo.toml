@@ -36,6 +36,7 @@ async-graphql-axum = "7.2.1"
 axum = { version = "0.8.9", features = ["ws"] }
 bytes = "1.12.1"
 futures-util = { version = "0.3.34", default-features = false }
+http-body-util = "0.1.5"
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 # DER and X.509: the end of ACME's certificates.
@@ -82,7 +83,6 @@ zeroize = "1.9.1"
 kernoid-jmap = { path = "../kernoid-jmap" }
 kernoid-mail = { path = "../kernoid-mail" }
 aws-lc-rs = "1.18.2"
-http-body-util = "0.1.5"
 kernoid-config = { path = "../kernoid-config" }
 # The software passkey of the tests (`passkey::soft`).
 kernoid-accounts = { path = "../kernoid-accounts", features = ["soft-passkey"] }

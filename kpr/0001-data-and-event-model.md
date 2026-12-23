@@ -36,9 +36,10 @@ accounts (7.5). Nothing crosses instances.
 ## 2. Finding instance and tenant
 
 - **Instance – by host.** Each instance has one or more domains. The host a request asked for selects the instance;
-  an unknown host gets `404`; there is no fallback instance. The host is taken from the connection, or from
-  `Forwarded` / `X-Forwarded-Host` **only if the connection comes from a configured trusted proxy**
-  (`http.trusted_proxies`). Links kernoid sends (invitations, notices) are built from the instance's configured
+  an unknown host gets `404`; there is no fallback instance. The host is taken from the connection, or from a
+  forwarded header **only if the connection comes from a configured trusted proxy** (`http.trusted_proxies`) – and then
+  only from the headers the configuration says that proxy sets, `X-Forwarded-*` or `Forwarded` (RFC 7239;
+  `http.forwarded_headers`): what else a request carries is the client's. Links kernoid sends (invitations, notices) are built from the instance's configured
   domain, never from the request.
 - **Tenant – by address.** A native address names its tenant by its domain: `alice@example.org` belongs to the tenant
   that owns `example.org`. Other logins – a username, a verified contact address, a linked provider – find the account,
@@ -224,8 +225,10 @@ Connect), 7.7 (external identity providers) and 7.8 (SCIM) are KPR 0023, 1 to 3.
 
 ## Security considerations
 
-- Forwarded host and client headers are believed only from trusted proxies; issuer and links never come from the
-  request.
+- Forwarded host and client headers are believed only from trusted proxies, and only those the proxy sets: one that sets
+  `X-Forwarded-*` passes a `Forwarded` on as the client wrote it. An address that comes before a hop nobody can read
+  (`for=unknown`) does not count; the client then has the address of the last known proxy. Issuer and links never come
+  from the request.
 - Credentials – password hashes, session and refresh tokens, client secrets, codes, private keys, TOTP secrets,
   passkey keys and counters – are never in events; they live in their own tables, as hashes or sealed.
 - Escalation is refused: changing what someone holds needs every permission they hold; the last active administrator

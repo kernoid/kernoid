@@ -28,14 +28,17 @@ spec:
       valueFrom: { secretKeyRef: { name: kernoid, key: s3-access-key-id } }
     - name: KERNOID__BLOB__SECRET_ACCESS_KEY
       valueFrom: { secretKeyRef: { name: kernoid, key: s3-secret-access-key } }
-    # Behind an ingress that terminates TLS: believe its forwarded headers (the cluster's pod network).
-    - { name: KERNOID__HTTP__TRUSTED_PROXIES, value: '["10.0.0.0/8"]' }
+    # Behind an ingress that terminates TLS: believe its X-Forwarded-* headers. Put the network of the controller's pods
+    # here, as narrow as it can be: every pod in it can say who asks and for which host. kernoid does not start until it
+    # is one. A controller that sets Forwarded (RFC 7239) instead: KERNOID__HTTP__FORWARDED_HEADERS=forwarded.
+    - { name: KERNOID__HTTP__TRUSTED_PROXIES, value: '["<network of the ingress controller>"]' }
     # Mail from outside and mail clients – with the roles smtp and imap below:
     # - { name: KERNOID__SMTP__HOSTNAME, value: mail.example.org }
     # - { name: KERNOID__IMAP__TIMEOUT_SECONDS, value: "1800" }
     # - { name: KERNOID__MAIL__TLS__CERTIFICATE, value: /tls/tls.crt }
     # - { name: KERNOID__MAIL__TLS__KEY, value: /tls/tls.key }
-  # The certificate of the mail protocols, e.g. from cert-manager; kernoid reads it again when it changes.
+  # The certificate of the mail protocols, e.g. from cert-manager; kernoid reads it again when it changes. The migration
+  # and the first set-up have the volumes as well, e.g. with the CA certificate of PostgreSQL.
   # volumes:
   #   - { name: tls, secret: { secretName: mail-tls } }
   # volumeMounts:
@@ -64,3 +67,14 @@ spec:
   #   annotations:
   #     cert-manager.io/cluster-issuer: letsencrypt
   #     nginx.ingress.kubernetes.io/proxy-body-size: "0"
+---
+# Only the ingress controller reaches the api role: nobody else in the cluster can pose as the proxy. Adjust the
+# namespace's label to the controller's.
+# apiVersion: networking.k8s.io/v1
+# kind: NetworkPolicy
+# metadata: { name: kernoid-api, namespace: kernoid }
+# spec:
+#   podSelector: { matchLabels: { app.kubernetes.io/instance: kernoid, app.kubernetes.io/component: api } }
+#   ingress:
+#     - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } } }]
+#       ports: [{ port: 8080 }]

@@ -13,6 +13,7 @@ use kernoid_platform::jobs::Queue;
 use kernoid_platform::jobs::kernoid_jobs::Outcome;
 use kernoid_platform::jobs::worker::{Handlers, JobContext};
 use kernoid_platform::notify::{self, Notify};
+use kernoid_platform::privacy::Privacy;
 
 use super::{Round, Work};
 use crate::stores::{StartError, Stores};
@@ -44,7 +45,7 @@ pub const RELAY_HOUSEKEEPING: &str = "kernoid.relay.housekeeping";
 
 /// The work of the stores and services of `stores.config`; `notify` is the process's notifications, if they are on.
 pub fn all(stores: &Stores, notify: Option<&Notify>) -> Result<Work, StartError> {
-    let mut work = garbage(stores).and(limits(stores)).and(privacy(stores)?);
+    let mut work = garbage(stores).and(limits(stores)).and(privacy(stores, stores.privacy()?));
     if let Some(notify) = notify {
         work = work.and(notifications(notify));
     }
@@ -100,10 +101,10 @@ pub fn limits(stores: &Stores) -> Work {
 
 /// Carries the privacy requests as far as they go now (KPR 0020, 4.1), through every holder, and clears deleted tenants. A
 /// new request, a hold that is lifted and a deletion add a job of the same kind, so that they need not wait for the
-/// schedule ([`crate::removal`]).
-pub fn privacy(stores: &Stores) -> Result<Work, StartError> {
-    let (stores, privacy) = (stores.clone(), stores.privacy()?);
-    Ok(Work::new().every(PRIVACY_REQUESTS, "*/5 * * * *", move |_| {
+/// schedule ([`crate::removal`]). `privacy` has every holder: [`Stores::privacy`], in a program with its own.
+pub fn privacy(stores: &Stores, privacy: Privacy) -> Work {
+    let stores = stores.clone();
+    Work::new().every(PRIVACY_REQUESTS, "*/5 * * * *", move |_| {
         let (stores, privacy) = (stores.clone(), privacy.clone());
         async move {
             match crate::removal::run(&stores, &privacy).await {
@@ -116,7 +117,7 @@ pub fn privacy(stores: &Stores) -> Result<Work, StartError> {
                 Err(error) => Outcome::error(format!("privacy requests: {error}")),
             }
         }
-    }))
+    })
 }
 
 /// Delivers notifications as they are due (KPR 0019, 2), every minute those left without a job, and removes old ones

@@ -43,15 +43,38 @@ let
   socket = "/run/postgresql";
   garageCfg = config.services.garage;
 
+  # Reads environment files as systemd does: `KEY=value` lines, taken as they are. A value is never run or expanded – a
+  # password may have any character –; quotes around the whole of it are left out.
+  readEnvironment = ''
+    read_environment() {
+      while read -r line || [ -n "$line" ]; do
+        case "$line" in "" | "#"* | ";"*) continue ;; esac
+        line="''${line#export }"
+        name="''${line%%=*}"
+        value="''${line#*=}"
+        case "$name" in
+          "" | [0-9]* | *[!A-Za-z0-9_]* | "$line")
+            echo "environmentFiles: a line that is not KEY=value" >&2
+            exit 1
+            ;;
+        esac
+        case "$value" in
+          \"*\") value="''${value#\"}" value="''${value%\"}" ;;
+          "'"*"'") value="''${value#\'}" value="''${value%\'}" ;;
+        esac
+        export "$name=$value"
+      done < "$1"
+    }
+  '';
+
   # Reads the credentials (the environment files) into the environment, then runs kernoid.
   withSecrets = pkgs.writeShellScript "kernoid-with-secrets" ''
     set -eu
+    ${readEnvironment}
     if [ -n "''${CREDENTIALS_DIRECTORY:-}" ]; then
       for file in "$CREDENTIALS_DIRECTORY"/env-*; do
         [ -e "$file" ] || continue
-        set -a
-        . "$file"
-        set +a
+        read_environment "$file"
       done
     fi
     exec ${lib.getExe cfg.package} "$@"
@@ -72,6 +95,10 @@ let
   listeners = [
     cfg.settings.http.listen
   ]
+  # The CA's requests, with [http.acme].
+  ++ lib.optional (
+    (cfg.settings.http.acme or null) != null
+  ) (cfg.settings.http.acme.http_listen or "0.0.0.0:80")
   ++ listenersOf "smtp" {
     listen = "0.0.0.0:25";
     submission_listen = "0.0.0.0:587";
@@ -173,7 +200,7 @@ in
               "127.0.0.1/32"
               "::1/128"
             ];
-            description = "Networks (CIDR) whose Forwarded / X-Forwarded-* headers are believed: the reverse proxy on this host.";
+            description = "Networks (CIDR) whose forwarded headers are believed: the reverse proxy on this host. It sets X-Forwarded-* – or Forwarded, with `http.forwarded_headers = \"forwarded\"`.";
           };
           # Declared, not freeform: values the module sets depend on other options, and the freeform type would
           # have to evaluate those conditions just to know which keys a table has.
@@ -192,7 +219,7 @@ in
               "memory"
             ];
             default = "s3";
-            description = "Object storage; `database` only with mail, files and relay off (identity alone).";
+            description = "Object storage; `database` (PostgreSQL) only with mail and files off: identity alone, or with the relay.";
           };
         };
       };
@@ -330,6 +357,15 @@ in
           (pkgs.writeShellScriptBin "kernoid-admin" ''
             exec ${config.systemd.package}/bin/systemd-run --quiet --pipe --wait --collect \
               --uid=kernoid --gid=kernoid \
+              ${lib.concatMapStringsSep " " (c: "-p LoadCredential=${c}") credentials} \
+              -E KERNOID_CONFIG=${configFile} \
+              ${withSecrets} "$@"
+          '')
+          # The same as the owner of the database, for the commands that need it: `kernoid-owner keys rewrap`,
+          # `kernoid-owner privacy bring-back <id>`.
+          (pkgs.writeShellScriptBin "kernoid-owner" ''
+            exec ${config.systemd.package}/bin/systemd-run --quiet --pipe --wait --collect \
+              --uid=kernoid-migrate --gid=kernoid \
               ${lib.concatMapStringsSep " " (c: "-p LoadCredential=${c}") credentials} \
               -E KERNOID_CONFIG=${configFile} \
               ${withSecrets} "$@"
@@ -507,8 +543,15 @@ in
           # One node: give it a layout, import kernoid's key, create and allow the bucket – each only once.
           systemd.services.kernoid-setup-garage = garage {
             description = "kernoid: prepare the local Garage";
-            requiredBy = [ "kernoid.service" ];
-            before = [ "kernoid.service" ];
+            # The migration reads there who was erased, before kernoid starts.
+            requiredBy = [
+              "kernoid-migrate.service"
+              "kernoid.service"
+            ];
+            before = [
+              "kernoid-migrate.service"
+              "kernoid.service"
+            ];
             after = [ "garage.service" ];
             requires = [ "garage.service" ];
             path = [
@@ -525,7 +568,8 @@ in
             };
             script = ''
               set -eu
-              for file in "$CREDENTIALS_DIRECTORY"/env-*; do set -a; . "$file"; set +a; done
+              ${readEnvironment}
+              for file in "$CREDENTIALS_DIRECTORY"/env-*; do read_environment "$file"; done
               : "''${KERNOID__BLOB__ACCESS_KEY_ID:?missing in services.kernoid.environmentFiles}"
               : "''${KERNOID__BLOB__SECRET_ACCESS_KEY:?missing in services.kernoid.environmentFiles}"
               until garage status >/dev/null 2>&1; do sleep 1; done

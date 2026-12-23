@@ -109,7 +109,8 @@ A `Holder` has a name and answers these about a subject:
 - **kind_of** – whether an object is there in a tenant, and of which kind: what a hold set through the API is checked by;
 - **objection** – whether there is a reason, whatever holds say, not to erase or restrict the subject at all.
 
-The server keeps a registry of holders; a program registers its own. kernoid's are, in this order: accounts,
+The server keeps a registry of holders; a program registers its own, which are asked after kernoid's, each under a name of
+its own (KPR 0008, 9). kernoid's are, in this order: accounts,
 notifications (KPR 0019), calendars and contacts, mail, files, and the relay's spaces. They are asked also where the
 service is switched off: what it kept is still there. Search on devices (KPR 0017) keeps its index on the device and
 ends with it.

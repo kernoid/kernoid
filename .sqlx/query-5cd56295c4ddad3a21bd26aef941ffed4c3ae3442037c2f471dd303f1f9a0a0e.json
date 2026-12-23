@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tls_certificates (domain, chain_pem, key_sealed, not_after)\n         VALUES ('music.test', $1, $2, now() + interval '60 days')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5cd56295c4ddad3a21bd26aef941ffed4c3ae3442037c2f471dd303f1f9a0a0e"
+}

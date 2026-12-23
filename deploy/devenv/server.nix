@@ -67,7 +67,11 @@
       locations."/" = {
         proxyPass = "http://127.0.0.1:8080";
         proxyWebsockets = true;
-        extraConfig = "client_max_body_size 0;";
+        # recommendedProxySettings sets X-Forwarded-*, which kernoid reads; Forwarded would be the client's.
+        extraConfig = ''
+          client_max_body_size 0;
+          proxy_set_header Forwarded "";
+        '';
       };
     };
     # Only for the HTTP-01 challenge of the mail host's certificate.

@@ -12,11 +12,13 @@ use std::{
 
 use axum::{
     Json,
+    body::{Body, HttpBody as _},
     extract::{Path, Request, State},
     http::{HeaderMap, Method, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use http_body_util::Limited;
 use jiff::Timestamp;
 use kernoid_accounts::{
     AtMember, Identity, IdentityError,
@@ -167,6 +169,22 @@ pub(crate) async fn anonymous(
         return refused.into_response();
     }
     response
+}
+
+/// The bounds of every other request, for a transfer to a program's own route ([`crate::router_with`]) that comes
+/// without credentials. With some – valid or not – the route's handler sees to it that they are before it reads.
+pub(crate) async fn unknown_transfers(request: Request, next: Next) -> Response {
+    if has_credentials(request.headers()) {
+        return next.run(request).await;
+    }
+    let bounded = |request: Request| request.map(|body| Body::new(Limited::new(body, crate::BODY_LIMIT)));
+    if request.body().size_hint().lower() > crate::BODY_LIMIT as u64 {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+    match tokio::time::timeout(crate::REQUEST_TIMEOUT, next.run(bounded(request))).await {
+        Ok(response) => response,
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
 }
 
 // --- the tenants' limits --------------------------------------------------------------------------------------------

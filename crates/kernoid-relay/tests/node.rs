@@ -13,7 +13,7 @@ use axum::http::{Extensions, HeaderMap};
 use kernoid_base::SpaceId;
 use kernoid_crypt::{Domain, stream::StreamId};
 use kernoid_relay::node::kernoid_db::{Db, Object, op::is};
-use kernoid_relay::node::{Node, migrate, part};
+use kernoid_relay::node::{InProcess, Node, OnlyInProcess, migrate, part};
 use kernoid_relay::{BoxFuture, Founder, Founders, Relay, router};
 use kernoid_spaces::store::streams::{Parent, StreamBackend as _};
 use kernoid_spaces::streams::Streams;
@@ -513,4 +513,64 @@ async fn the_declaration_makes_the_tables(pool: PgPool) {
     let db = Db::from(pool);
     migrate(&db).await.unwrap();
     db.ready(part()).await.unwrap();
+}
+
+/// A node beside its relay in one process, without a port: it founds the space, a device joins over the network by the
+/// same URL, and nobody founds a space from there.
+#[sqlx::test(migrations = false)]
+async fn a_relay_in_the_same_process_needs_no_port(pool: PgPool) {
+    kernoid_relay::migrate(&Db::from(pool.clone())).await.unwrap();
+    migrate(&Db::from(pool.clone())).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let url = format!("{origin}/relay/kernoid");
+    let founder = Founder { tenant: Uuid::now_v7(), account: Uuid::now_v7() };
+    let relay = Relay::alone(pool.clone(), &["kernoid".to_owned()], None, Arc::new(OnlyInProcess(founder)));
+    let runtime = Handle::current();
+    let here = Arc::new(InProcess::new(relay.clone(), &origin, runtime.clone()));
+
+    // Nothing listens yet: the node does not need it.
+    let nodes = Db::from(pool.clone());
+    let (invitation, space, stream, server) = {
+        let (nodes, runtime, url, here) = (nodes.clone(), runtime.clone(), url.clone(), here.clone());
+        tokio::task::spawn_blocking(move || {
+            let store = store(&nodes, &runtime, "server", SERVER_KEY);
+            let mut server = Streams::with_transport(D, "server".parse().unwrap(), store, here).as_server();
+            let (space, _code) = server.found(&url, None, Some("Server"), Some("Acme")).unwrap();
+            let stream = server.space_stream(&space).unwrap();
+            server.write(&space, &stream, &json!({"kind": "note", "title": "Welcome"})).unwrap();
+            (server.invite(&space, true).unwrap(), space, stream, server)
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(relay.spaces(founder.tenant).await.unwrap().len(), 1);
+
+    let served = router(relay.clone());
+    tokio::spawn(async move { axum::serve(listener, served).await.unwrap() });
+    tokio::task::spawn_blocking(move || {
+        let mut server = server;
+        let mut laptop = node(&nodes, &runtime, "laptop", OTHER_KEY);
+        laptop.join(&invitation, Some("Laptop"), Some("Ada")).unwrap();
+        assert_eq!(server.sync(&space).unwrap().added.len(), 1);
+        laptop.sync(&space).unwrap();
+        assert_eq!(titles(&laptop, &space, &stream), ["Welcome"]);
+
+        // From outside no space is founded, with any token.
+        for token in [None, Some(TOKEN)] {
+            let refused = laptop.found(&url, token, None, None).unwrap_err().to_string();
+            assert!(refused.contains("founded by its own server"), "{refused}");
+        }
+        // Another relay is not this one, also where its name begins alike.
+        for other in ["https://relay.example.org/v2".to_owned(), format!("{origin}0/relay")] {
+            assert!(here.send("GET", &other, &[], None).unwrap_err().contains("not the relay of this process"));
+        }
+        let asked = Arc::new(Network { inner: default_transport(), online: AtomicBool::new(false) });
+        let both = InProcess::new(relay, &origin, runtime).with_others(asked);
+        assert!(
+            both.send("GET", "https://relay.example.org/v2", &[], None).is_err_and(|e| !e.contains("this process"))
+        );
+    })
+    .await
+    .unwrap();
 }

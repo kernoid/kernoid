@@ -79,7 +79,7 @@ an **ingress** for the web (`hosts`, `className`, `tlsSecret`, `annotations`) an
 
 | Object | What |
 |---|---|
-| Job `<name>-migrate-<hash>` | `kernoid migrate` with the image – once per image |
+| Job `<name>-migrate-<hash>` | `kernoid migrate` with the image – once per image; after a failure again when the spec changes |
 | Deployment `<name>-<role>` | the role's processes, only that role (`KERNOID__ROLES`), with the migrated image; `api` ready by `/readyz`, the others when they listen |
 | Service `<name>-<role>` | the role's ports (not for `worker`); `serviceType: LoadBalancer` for mail from outside, which keeps the client's address (`externalTrafficPolicy: Local`) |
 | Ingress `<name>-api` | with `ingress`: each host to the `api` Service, TLS from `tlsSecret`, the annotations for the controller – once the schema is migrated; removed with `ingress` or with the `api` role |
@@ -98,12 +98,18 @@ kubectl -n kernoid get secret kernoid-bootstrap -o jsonpath='{.data.password-lin
 ```
 
 Behind an ingress, kernoid must believe the controller's forwarded headers – its addresses in
-`KERNOID__HTTP__TRUSTED_PROXIES` – and the controller must let uploads of any size through (with ingress-nginx
+`KERNOID__HTTP__TRUSTED_PROXIES`, as narrow as the cluster allows: every pod in that network can say who asks and for which
+host (a NetworkPolicy that lets only the controller reach the `api` pods closes that) – and the controller must let uploads of any size through (with ingress-nginx
 `nginx.ingress.kubernetes.io/proxy-body-size: "0"`).
 
 **Upgrading** is changing `image`: the operator migrates the schema with the new image first – the running
 processes keep their image meanwhile – and replaces the processes only once the migration succeeded, one pod at a
-time. A failed migration leaves everything as it was; the condition `Migrated` names the Job whose log says why.
+time. A failed migration leaves everything as it was; the condition `Migrated` names the Job whose log says why. Correct
+the `Kernoid` (its `env`, `migrateEnv`, `volumes`, `image`) and the operator starts another; if the cause was elsewhere –
+the database was away, a Secret had a wrong value – delete the Job, and it is made again. The Jobs have the volumes of
+the `Kernoid`, too, so that a CA certificate from a volume works there. What keeps the operator from going on is in the
+condition `Ready`: `Error` with the API server's answer, or `NameTaken` when an object of that name is there that the
+operator did not make – it neither changes nor removes such objects.
 Every pod runs as non-root with a read-only root filesystem and no capabilities; the mail and directory roles may
 open their ports below 1024 through the namespaced sysctl `net.ipv4.ip_unprivileged_port_start`.
 
@@ -128,9 +134,18 @@ Each release pushes the chart as `oci://ghcr.io/kernoid/charts/kernoid-operator`
 - **kernoid terminates TLS itself** with `http.tls.certificate` and `http.tls.key` (PEM; TLS 1.2 and 1.3, HTTP/2) –
   or with **certificates from an ACME CA** such as Let's Encrypt (`[http.acme]`, below).
 - **Behind a reverse proxy** – Caddy, nginx, Traefik or any other that terminates TLS – kernoid serves plain HTTP.
-  List the proxy in `http.trusted_proxies`: only then are its `Forwarded` and `X-Forwarded-*` headers believed. A
-  request's instance is chosen by its host, so a client must never be able to set it. Without it, all clients have the
+  List the proxy in `http.trusted_proxies`: only then are its forwarded headers believed. Without it, all clients have the
   proxy's address, and the limit of requests without a login (`limits.anonymous_*`) bounds them together.
+- **Which headers the proxy sets** is `http.forwarded_headers`: `x-forwarded` – `X-Forwarded-For`, `X-Forwarded-Host` and
+  `X-Forwarded-Proto`, the default – or `forwarded` (RFC 7239). kernoid reads only those. A request's instance is chosen by
+  its host and its limits by its address, so a client must never be able to set either: the proxy has to **set** all of
+  that family (`X-Forwarded-For` may be appended to), and should remove the other, which it otherwise passes on as the
+  client sent it – `header_up -Forwarded` in Caddy's `reverse_proxy`, `proxy_set_header Forwarded "";` in nginx.
+  **Upgrading from 0.10.0 or earlier**, which read both: if your proxy sets only `Forwarded`, set
+  `http.forwarded_headers = "forwarded"` (`KERNOID__HTTP__FORWARDED_HEADERS=forwarded`) before the new version starts.
+  Without it all clients have the proxy's address and share one limit, and where the proxy connects with another host
+  than the instance's domain, every request is answered `404`. kernoid warns once in its log when a trusted proxy sends
+  only the headers it does not read.
 
 **Mail behind a reverse proxy.** SMTP, submission, IMAP and POP3 do not pass through an HTTP proxy: kernoid
 terminates TLS for them itself. When the proxy holds the certificates, point `mail.tls.certificate` and `mail.tls.key`
@@ -188,12 +203,22 @@ kernoid uses two PostgreSQL roles:
 - the **runtime role** serves (`database.url`) with only what `kernoid migrate` grants it – it can add events but
   never change or remove them.
 
-Migrations do not run when kernoid starts: run `kernoid migrate` before starting a new version. Connections carry a
+Migrations do not run when kernoid starts: run `kernoid migrate` before starting a new version. It needs the object
+storage as well, where it reads who was erased since a backup, and waits up to two minutes for it. Connections carry a
 statement timeout and an idle-in-transaction timeout (see [Configuration]({{ '/configuration/' | relative_url }})).
 
 Give kernoid a PostgreSQL server of its own if you can. What follows from events – webhooks above all – waits until no
 older transaction is open anywhere on the same server, in other databases too: a program beside kernoid that keeps a
 transaction open for hours delays them that long. Nothing is lost, and logins, mail and files do not wait.
+
+**Commands of the owner.** `kernoid migrate`, `kernoid keys rewrap` and `kernoid privacy bring-back` need
+`database.migrate_url`, which the serving processes do not have. Run them where it is:
+
+| | |
+|---|---|
+| Compose | `docker compose run --rm migrate keys rewrap` |
+| NixOS | `kernoid-owner keys rewrap` |
+| Kubernetes | a Job like the operator's migration, with other arguments: `kubectl -n kernoid get job <name>-migrate-<hash> -o yaml` (it is kept for a day), then change `metadata.name` and `args` to `["keys", "rewrap"]`, remove `ownerReferences`, `selector`, the labels and `status`, and `kubectl create -f` it |
 
 ### Upgrading
 
@@ -208,6 +233,12 @@ it says what to do besides migrating. Then:
 While the migration runs, processes of the old version keep running against the new schema; a release whose
 migrations the old version cannot work with says so in the changelog, and then the old processes stop first. Every release is checked by upgrading an installation of the release
 before it, with mail and files in it (`scripts/upgrade-check.sh`, CI job `upgrade`).
+
+**Back to the version before.** Migrations go forward only, and `kernoid migrate` of an older version refuses a schema it
+does not know. Processes of the version before may go on with the new schema for a while, as during an upgrade; to stay
+there, restore the backup of step 1 and start the old version. What came in after that backup – mail above all – is
+lost with it, so look at the new version first: `GET /readyz`, a login, a message in and out. If you upgrade at a
+quiet hour and hold port 25 closed until then, other servers keep their mail and send it again.
 
 ## Health, metrics, logs
 
@@ -263,11 +294,27 @@ A backup has three parts. Without any one of them, nothing can be restored.
 **Order and consistency.** kernoid writes content to object storage before the database records it. So:
 
 1. take the database backup first,
-2. then the object storage backup (or snapshot) – it then contains everything the database refers to.
+2. then the object storage backup (or snapshot) – it then contains everything the database refers to, except what was
+   deleted in between: the worker removes objects a while after nothing refers to them any more, and the database backup
+   may still refer to them. Stop the worker from before step 1 until step 2 is done, or have versions in the bucket that
+   are kept longer than a backup takes.
 
 Objects in storage that the database does not know (written after its backup) are harmless. A database newer than
 the object storage would refer to content that is missing – avoid it by the order above, or with bucket versioning
 (restore the bucket to the database backup's time or later).
+
+With Compose, where one process does everything, kernoid stops for the time the copy takes:
+
+```sh
+docker compose stop kernoid
+docker compose exec -T postgres pg_dump -U postgres -Fc kernoid > kernoid.dump
+docker compose stop s3
+docker run --rm -v kernoid_garage-meta:/meta:ro -v kernoid_garage-data:/data:ro -v "$PWD":/backup \
+  docker.io/library/alpine:3.24.3 tar -czf /backup/garage.tar.gz /meta /data
+docker compose up -d
+```
+
+and `.env`, which has the main key, goes to another place than these two files.
 
 **Restoring:**
 

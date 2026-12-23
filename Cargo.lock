@@ -2323,6 +2323,7 @@ name = "kernoid-config"
 version = "0.10.0"
 dependencies = [
  "axum",
+ "http-body-util",
  "hyper-util",
  "ipnet",
  "kernoid-crypt",
@@ -2335,6 +2336,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "toml 1.1.8+spec-1.1.0",
+ "tower",
  "tower-http",
  "tracing",
  "tracing-core",

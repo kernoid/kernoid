@@ -77,14 +77,41 @@ kernoid's crates carry their checked queries (sqlx's offline data) and read the 
 crates from the offline data, untouched.
 
 ```rust
-use kernoid_server::embedded::{Embedded, Session};
+use kernoid_server::embedded::{Embedded, Program, Session};
 
-let kernoid = Embedded::start(config, shutdown.clone()).await?;   // migrates, starts identity's background work
-let program = Router::new()
+let program = Program::new().holder(Arc::new(lessons));            // what the program keeps about people
+let kernoid = Embedded::start_with(config, program, shutdown.clone()).await?;   // migrates, starts the background work
+let routes = Router::new()
     .route("/music/me", get(|session: Session| async move { session.account.display_name }))
     .with_state(kernoid.state().clone());
-let app = kernoid.router(program);                                 // kernoid's routes and the program's, one origin
+let recordings = Router::new()
+    .route("/music/recordings", post(record))                      // takes Session before the body
+    .layer(DefaultBodyLimit::max(256 * MIB))
+    .with_state(kernoid.state().clone());
+let app = kernoid.router_with(routes, recordings);                 // kernoid's routes and the program's, one origin
+kernoid.serve(app, shutdown).await?;                               // or a listener of the program's own
 ```
+
+`Program` is what the program gives kernoid; everything in it is optional:
+
+- **`holder`** – what the program keeps about people, as a `Holder` for each of its stores ([Privacy and
+  retention](#privacy-and-retention)); **`without_personal_data`** if it keeps nothing. With one of the two, kernoid's privacy
+  runs over its own data and the program's: people ask for their export or erasure in kernoid's account page and API,
+  deleted accounts and tenants are erased for good. Without either – as with `Embedded::start` – privacy is off, its API
+  answers `404` and nothing deleted is erased for good, for kernoid cannot know what it would leave out; a line in the log says so.
+- **`jobs`** – handlers of the program's own jobs, in the same worker ([Jobs, schedules and
+  runners](#jobs-schedules-and-runners)); it adds them through `Embedded::queue`.
+
+`Embedded::router` holds every request to 2 MiB and 30 seconds. What is larger or takes longer goes into the second
+argument of **`router_with`**: these routes have all the other layers – the client's address, request ids, metrics, panics
+answered, the limit of requests without a login – and the bounds the program sets on them, with
+`DefaultBodyLimit` or tower-http's `RequestBodyLimitLayer` and `TimeoutLayer`. Requests without credentials stay at 2 MiB
+and 30 seconds there, too. Whether credentials are right only the handler knows: let it take `Session` before the body.
+
+With **`[http.acme]`** kernoid orders and renews the certificates of the instances' domains and answers the CA on
+`http.acme.http_listen` (port 80). `Embedded::serve` serves with them on `http.listen`; a listener of the program's own
+takes them from `Embedded::certificates`:
+`kernoid_config::serve::https(|builder| Ok(builder.with_cert_resolver(certificates)))`.
 
 kernoid's tables go into a schema of their own in the program's database (`database.schema = "kernoid"`; create the
 schema, owned by the role of `migrate_url`, before the first start). kernoid's paths – `/login`, `/app`, `/v1`,
@@ -147,7 +174,8 @@ founders)` in a database of its own – PostgreSQL or, with the crate's feature 
 `kernoid_relay::migrate(&db)` makes; `kernoid_relay::router(relay)` is served by the program, over TLS. `Founders` says who may found
 a space, and `with_quota` limits what a tenant's take. All originals are in that database, so such a relay is for few people and
 one machine; it knows no accounts, no vaults of kernoid's file store and no administration but the crate's functions.
-`default-features = false` leaves out what only a relay inside kernoid needs.
+`default-features = false` leaves out what only a relay inside kernoid needs. Before a relay on the internet belongs what one
+address may ask ([Serving on the internet](#serving-on-the-internet)).
 
 The same is **ready to run**, for those who use the program: `kernoid-relay`, or `kernoid relay-alone`, with founding keys, limits,
 backups and TLS – [A relay by itself]({{ '/relay/' | relative_url }}). Everything else the program `kernoid` does needs
@@ -160,6 +188,12 @@ on a blocking thread (`spawn_blocking`); `as_server` marks the node's devices in
 server's operator reads what the node is shown. The node's seed, the keys of streams and the events it reads are
 sealed under `key`, a secret of the program's; one database holds several nodes by name. Its tables come with kernoid's migrations: a program
 that builds kernoid in has them already; any other runs `node::migrate(&Db::from(pool))` as their owner.
+
+Where node and relay are **one process**, the node needs no port to reach it: `node::InProcess::new(relay,
+"https://app.example.org", Handle::current())` is a transport for `Streams::with_transport` that hands requests to the relay
+directly, by the URL at which the devices reach it – `with_others(default_transport())` for spaces on other relays, too. It is
+called where the node is, on a blocking thread, and keeps no worker of the runtime waiting. `node::OnlyInProcess(founder)` as the relay's
+`Founders` lets nobody but this process found spaces; devices take part as everywhere.
 
 ### Calendars, contacts and tasks in a space
 
@@ -341,6 +375,34 @@ PostgreSQL or SQLite: `privacy::migrate_alone(&Db::from(pool))` once as the owne
 with its holders and any object storage of `kernoid-blob`, `run_due` on a schedule, `apply_erased_list` before it
 serves. Every store of kernoid is
 such a holder; the API for it is on the page [Privacy]({{ '/privacy/' | relative_url }}).
+
+A program that **builds kernoid in** gives its holders to `Program::holder`; they are asked after kernoid's own. A subject is
+an account: `Subject::owner` is the tenant's id, `Subject::id` the account's. The entries of an export lie below the
+holder's name, which has to be the program's own (`lessons/notes.txt`). A holder that fails leaves the request open: it is tried
+again, and the request says why. Erasing has to work a second time, for the list of erased subjects is applied again
+after a restore. When a tenant is deleted its accounts are erased one by one; what the program keeps of the tenant itself is the
+program's to remove. A relay the program runs beside kernoid is a store like the others.
+
+### Serving on the internet
+
+`kernoid_config::serve` (feature `serve` of `kernoid-config`) is how kernoid's programs serve HTTP: `listener::serve_within` accepts
+connections, plain or over TLS, and bounds how many there are, in all and of one address (`Connections`); `forwarded::layer`
+finds the client behind trusted proxies; `certificates` reads files again when they change. **`gate`** bounds what one address
+may ask of a program that reads bodies before it knows who sent them:
+
+```rust
+use kernoid_config::serve::gate::{self, Bodies, Gate};
+
+let small = Bodies { most: 2 * MIB, memory: 64 * MIB, timeout: Duration::from_secs(30) };
+let uploads = Bodies { most: 256 * MIB, memory: 1024 * MIB, timeout: Duration::from_secs(15 * 60) };
+let gate = Gate::new(50, 200, small)              // 50 requests a second and address, 200 at once
+    .with(uploads, |method, path| method == "PUT" && path.starts_with("/files/"));
+let app = app
+    .layer(middleware::from_fn_with_state(Arc::new(gate), gate::layer))
+    .layer(middleware::from_fn_with_state(listener, forwarded::layer));
+```
+
+It counts in the memory of its process – `kernoid-relay` uses it –; the limits below are shared by all processes.
 
 ### Limits
 

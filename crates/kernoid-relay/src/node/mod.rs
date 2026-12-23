@@ -10,6 +10,8 @@
 //! The engine is synchronous, as on devices: run it on a thread of its own (`tokio::task::spawn_blocking`) – [`Node`]
 //! waits for the database there through the runtime's handle, and must never be called on one of the runtime's workers.
 //!
+//! Where the relay runs in the same process, [`InProcess`] is the way to it and [`OnlyInProcess`] who founds spaces there.
+//!
 //! What only the node may read – the state of a space, which holds the node's seed, the keys of streams and the events
 //! read from them – is sealed under the node's key ([`kernoid_crypt::seal::seal`]), bound to its node, space,
 //! stream and kind, so that a value cannot be moved elsewhere – as is what waits in its outbox (migration 0060), which
@@ -34,8 +36,10 @@ use tokio::runtime::Handle;
 
 pub use kernoid_db;
 
+mod local;
 mod tables;
 
+pub use local::{InProcess, OnlyInProcess};
 use tables::{OF_A_STREAM, of};
 pub use tables::{migrate, part};
 

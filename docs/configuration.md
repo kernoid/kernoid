@@ -8,8 +8,10 @@ permalink: /configuration/
 
 kernoid reads one TOML file (`--config <file>` or `KERNOID_CONFIG`). Every key can be set or overridden by an
 environment variable: `KERNOID__A__B=value` sets `a.b` – two underscores separate the levels. Values are read as TOML
-where they parse (`true`, `10`, `["api"]`), as strings otherwise. Unknown keys are an error, so a misspelt key does
-not go unnoticed. `kernoid check-config` prints what kernoid read, with secrets hidden; secrets never appear in logs.
+where they parse (`true`, `10`, `["api"]`), as strings otherwise; a setting that is text takes the value as it is, so a
+password may consist of digits. Only in the tables of modules (`[modules.…]`) does text that TOML reads as something
+else need quotes of its own: `KERNOID__MODULES__JITSI__APP_ID='"123456"'`. Unknown keys are an error, so a misspelt key does
+not go unnoticed. `kernoid check-config` prints what kernoid read, with secrets hidden – of modules the names of the settings only; secrets never appear in logs.
 
 ```toml
 roles = ["all"]
@@ -73,12 +75,13 @@ instance administrator). Its accounts then do not see it; what they keep there s
 | `services.calendars` | `true` | calendars, tasks and contacts: JMAP, CalDAV, CardDAV, scheduling – in the accounts' mail stores, with or without `services.mail` |
 | `services.files` | `true` | files: file stores, drives, WebDAV, JMAP FileNode, links |
 | `services.relay` | as `services.files` | the relay of end-to-end encrypted spaces ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 14) – where vaults live (6) –, served by the role `api` below `/relay/<program>/v2/` |
-| `services.notifications` | `true` | notifications ([KPR 0019](https://github.com/kernoid/kernoid/blob/main/kpr/0019-notifications.md)): the inbox, preferences, programs' notices, delivery by push and by mail (through the queue, or `mail.notification_relay`; only with `mail.notification_from`) in the role `worker` – see [Notifications](notifications/) |
+| `services.notifications` | `true` | notifications ([KPR 0019](https://github.com/kernoid/kernoid/blob/main/kpr/0019-notifications.md)): the inbox, preferences, programs' notices, delivery by push and by mail (through the queue, or `mail.notification_relay`; only with `mail.notification_from`) in the role `worker` – see [Notifications]({{ '/notifications/' | relative_url }}) |
 | `relay.domains` | `["kernoid"]` | the programs whose spaces the relay keeps, by the scheme of their signed requests – add the scheme of each program whose apps keep spaces here |
 | `relay.open_for_tenant` | – | the id of a tenant: anyone may found a space, kept for that tenant – for a relay that is all an installation does. The tenant cannot be deleted while it is named here; if it was deleted before, the relay says so in the log and is open for no one. Without it, only accounts of the installation found spaces (with their session or app token in `kernoid-session`), for their tenants |
 | `http.listen` | `0.0.0.0:8080` | address and port to listen on |
 | `http.tls.certificate`, `http.tls.key` | – | PEM files; with them kernoid serves HTTPS itself (TLS 1.2 and 1.3, HTTP/2) |
-| `http.trusted_proxies` | `[]` | addresses or networks whose `Forwarded` / `X-Forwarded-*` headers are believed |
+| `http.trusted_proxies` | `[]` | addresses or networks of reverse proxies whose forwarded headers are believed ([Operations]({{ '/operations/' | relative_url }}#tls-and-reverse-proxies)) |
+| `http.forwarded_headers` | `x-forwarded` | which headers those proxies set: `x-forwarded` (`X-Forwarded-For`, `-Host`, `-Proto`) or `forwarded` (RFC 7239); the others are not read |
 | `http.metrics_listen` | – | serve Prometheus metrics at `/metrics` on this address – an internal one, it is not protected |
 | `http.login_ui` | – | the login UI is built into kernoid and served at `/login`; for development, a directory with a build of it (`web/login/dist`) to serve instead |
 | `http.web_app` | – | the same for the web app (mail, calendar, contacts, files, account, administration) at `/app` (`web/app/dist`) |
@@ -90,7 +93,7 @@ instance administrator). Its accounts then do not see it; what they keep there s
 | `database.statement_timeout_ms` | `30000` | longest time one statement may run; `0` for no limit |
 | `database.idle_in_transaction_timeout_ms` | `10000` | longest time a transaction may stay open without a statement; `0` for no limit |
 | `database.schema` | `public` | the schema of kernoid's tables – for a program that builds kernoid in and keeps its own tables in the same database ([Building on kernoid]({{ '/building-on-kernoid/' | relative_url }})); it must exist, owned by the role of `migrate_url` |
-| `blob.kind` | required | `s3`; `database` – objects in PostgreSQL, up to 4 MiB each, only with `services.mail`, `services.files` and `services.relay` off (identity alone keeps nothing but pictures of accounts); or `memory` (lost on exit – for tests only) |
+| `blob.kind` | required | `s3`; `database` – objects in PostgreSQL, up to 4 MiB each, only with `services.mail` and `services.files` off (identity alone keeps nothing but pictures of accounts; a relay may keep its large originals there); or `memory` (lost on exit – for tests only) |
 | `blob.endpoint` | – | S3 endpoint URL; leave out for AWS |
 | `blob.region` | `us-east-1` | |
 | `blob.bucket`, `blob.access_key_id`, `blob.secret_access_key` | required for `s3` | |

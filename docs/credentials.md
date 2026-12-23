@@ -55,7 +55,7 @@ element are OPEN (KPR 0022, Open questions).
 
 kernoid verifies presentations and issues its tenants' credentials (the feature `eudi` of `kernoid-passport`, on in
 kernoid's default build). Who may change what is listed in KPR 0022, 12; everything is in REST (`/v1/credentials/…`,
-see the [API](api/)), GraphQL and the CLI (`kernoid credentials …`).
+see the [API]({{ '/api/' | relative_url }})), GraphQL and the CLI (`kernoid credentials …`).
 
 ### Keys
 

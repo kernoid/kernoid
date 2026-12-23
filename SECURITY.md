@@ -5,7 +5,7 @@
 
 Please do not open a public issue for a security problem. Report it privately through GitHub:
 [Report a vulnerability](https://github.com/kernoid/kernoid/security/advisories/new) (the repository's *Security*
-tab). OPEN: an email address for reports.
+tab) – or by mail to [support@falkoss.org](mailto:support@falkoss.org).
 
 Say what is affected (version or commit, component), how to reproduce it, and what an attacker gains. We confirm the
 report within a week, keep you informed, and credit you in the advisory unless you prefer not to be named. Fixes are
@@ -18,8 +18,7 @@ kernoid is before 1.0: only the latest release gets security fixes. Run the late
 
 ## Scope
 
-The server (`crates/`), the web app, login UI and SDK (`web/`), the terminal app (`tui/`), the kit (`kit/`), the container image and
-the deployment files in `deploy/`. Code taken over from Stalwart and Zitadel is in scope here too; we report what
-affects them upstream as well.
+The server (`crates/`), the web app and login UI (`web/`), the terminal app (`tui/`), the Kubernetes operator (`operator/`),
+the kit with the SDKs (`kit/`), the container images, the NixOS module (`nix/`) and the deployment files in `deploy/`.
 
 An external security audit is planned before 1.0 (see the whitepaper); its results will be published.

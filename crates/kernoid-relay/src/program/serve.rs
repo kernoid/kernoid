@@ -7,7 +7,7 @@ use axum::{Router, extract::State, http::StatusCode, middleware, routing::get};
 use kernoid_config::{
     error::{self, Context},
     log::{self, Filter},
-    serve::{certificates::FileCertificates, forwarded, https, listener, shutdown_signal},
+    serve::{certificates::FileCertificates, forwarded, gate, https, listener, shutdown_signal},
 };
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     Opened,
     config::{Config, Founding},
-    limits::{self, Gate},
+    limits,
 };
 use crate::{Relay, router, tables};
 
@@ -80,10 +80,13 @@ pub(super) async fn serve(config: Config) -> error::Result<()> {
 }
 
 fn app(relay: Relay, config: &Config) -> Router {
-    let listener =
-        forwarded::Listener { trusted_proxies: config.http.trusted_proxies.clone(), tls: config.http.tls.is_some() };
+    let listener = forwarded::Listener {
+        trusted_proxies: config.http.trusted_proxies.clone(),
+        headers: config.http.forwarded_headers,
+        tls: config.http.tls.is_some(),
+    };
     router(relay.clone())
-        .layer(middleware::from_fn_with_state(Gate::new(&config.limits), limits::layer))
+        .layer(middleware::from_fn_with_state(Arc::new(limits::gate(&config.limits)), gate::layer))
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready).with_state(relay))
         .layer(middleware::from_fn_with_state(listener, forwarded::layer))

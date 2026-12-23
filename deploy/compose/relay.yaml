@@ -30,12 +30,23 @@ services:
       KERNOID__HTTP__PUBLIC_PORT: "8080"
     ports:
       - "127.0.0.1:8080:8080"
+    # What the process needs, and no more: no root, no capabilities, nothing written but temporary files.
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # What runs is given 30 seconds to finish; Docker's own patience is 10.
+    stop_grace_period: 45s
     restart: unless-stopped
 
   # Brings the schema up to date before kernoid starts. Only this step knows the owner's password.
   migrate:
     image: ${KERNOID_IMAGE:-ghcr.io/kernoid/kernoid:0.10.0}
     pull_policy: missing
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     command: ["migrate"]
     depends_on:
       postgres: { condition: service_healthy }

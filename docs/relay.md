@@ -74,7 +74,7 @@ way, but tokens and founding keys are not.
 
 - **Behind a reverse proxy** (Caddy, nginx, Traefik) that has the certificate: leave `http.listen` as it is, let the proxy
   pass `/relay/` on, allow bodies of 64 MiB, and name the proxy in `http.trusted_proxies`. Otherwise all clients count as
-  one address.
+  one address. A proxy that sets `Forwarded` instead of `X-Forwarded-For` needs `http.forwarded_headers = "forwarded"`.
 - **By itself**: set `http.listen = "0.0.0.0:443"` and `http.tls`. The files are read again within a minute of a change.
   A key on an elliptic curve must name its curve, see below.
 
@@ -109,7 +109,8 @@ bytes = 53687091200   # 50 GiB
 | `founding` | `key` | who founds spaces: `key`, `anyone`, `nobody` |
 | `http.listen` | `127.0.0.1:8480` | the address and port |
 | `http.tls.certificate`, `http.tls.key` | – | HTTPS with these PEM files |
-| `http.trusted_proxies` | `[]` | networks whose `Forwarded` and `X-Forwarded-For` headers are believed |
+| `http.trusted_proxies` | `[]` | networks of reverse proxies whose forwarded headers are believed |
+| `http.forwarded_headers` | `x-forwarded` | which headers they set: `x-forwarded` (`X-Forwarded-For`) or `forwarded` (RFC 7239); the others are not read |
 | `database.url` | – | a PostgreSQL database instead of the file; its user owns the tables |
 | `database.max_connections` | `10` | connections to PostgreSQL |
 | `limits.bytes` | 10 GiB | what all spaces take together |

@@ -698,6 +698,10 @@
      "optional": true
     },
     {
+     "name": "http-body-util",
+     "optional": true
+    },
+    {
      "name": "hyper-util",
      "optional": true
     },
@@ -2227,7 +2231,8 @@
      "name": "node",
      "enables": [
       "kernoid-base/log",
-      "kernoid-crypt/seal"
+      "kernoid-crypt/seal",
+      "tokio/time"
      ],
      "note": "The server as one more node of spaces of streams (`node`, KPR 0012, 15): their state in the server's database, PostgreSQL or – with `sqlite` – SQLite."
     },
@@ -2271,10 +2276,6 @@
      "optional": false
     },
     {
-     "name": "http-body-util",
-     "optional": true
-    },
-    {
      "name": "ipnet",
      "optional": true
     },
@@ -2308,6 +2309,10 @@
     },
     {
      "name": "tokio-util",
+     "optional": true
+    },
+    {
+     "name": "tower",
      "optional": true
     },
     {
@@ -2541,6 +2546,10 @@
     },
     {
      "name": "futures-util",
+     "optional": false
+    },
+    {
+     "name": "http-body-util",
      "optional": false
     },
     {

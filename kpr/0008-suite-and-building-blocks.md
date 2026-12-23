@@ -191,11 +191,13 @@ default. Built without them it is identity alone: instances, tenants, accounts, 
 roles, projects, OpenID Connect and SAML (as provider and as client of other providers), SCIM, the login UI, account
 settings and administration. Nothing of mail, calendars, files or the relay is compiled in.
 
-A program starts it with `kernoid_server::embedded::Embedded::start` and puts its own router behind kernoid's layers
+A program starts it with `kernoid_server::embedded::Embedded::start_with` and puts its own router behind kernoid's layers
 (`docs/building-on-kernoid.md` shows how):
 
 - The program's routes pass through kernoid's layers: the client address from trusted proxies (which selects the
-  instance), request ids, tracing, limits.
+  instance), request ids, tracing, limits. Routes for large bodies or long requests are given apart (`router_with`):
+  they have the same layers but the bounds of a body and of the time, which the program sets. Requests without
+  credentials keep kernoid's bounds there.
 - **Configuration** is kernoid's (`kernoid_config::Config` with its tables `[http]`, `[database]`, `[blob]`, `[oidc]`
   …), as part of the program's configuration or in a file of its own.
 - **Permissions** of the program are kernoid's **project roles**: the program names a project (created once per tenant
@@ -207,6 +209,11 @@ A program starts it with `kernoid_server::embedded::Embedded::start` and puts it
   `mail.notification_from`; without them there is no mail channel.
 - **Jobs** (session clean-up, key rotation, notifications, webhooks) run in the program's process, as the role `worker`
   would run them; the program MAY add its own handlers and schedules to the same queue (KPR 0018).
+- **Privacy** (KPR 0020) runs over kernoid's data and the program's: the program gives its holders, or states that it
+  keeps nothing about people. If it does neither, privacy MUST stay off – its API answers `service-off` – and say so in
+  the log: an export or an erasure that leaves something out without a word is worse than none.
+- **Certificates** from an ACME CA (KPR 0024, 1) are ordered and served as in kernoid, with `[http.acme]`; a listener of
+  the program's own is given them.
 - **Mail kernoid sends** (codes for registration): with the service `mail` off, kernoid submits it directly to an SMTP
   relay the operator names (`[mail.notification_relay]`, over TLS, with or without login) through
   `kernoid_smtp::client`. Identity alone takes `kernoid-smtp` without its feature `server`. There is no queue and no
