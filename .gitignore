@@ -1,3 +1,5 @@
 .DS_Store
 __pycache__/
 target/
+# Secrets of a deployment, wherever its Compose file is.
+.env

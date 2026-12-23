@@ -1,6 +1,7 @@
 target/
 operator/target/
 .git/
+**/.env
 web/node_modules
 web/login/node_modules
 web/login/dist

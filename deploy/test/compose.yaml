@@ -49,15 +49,28 @@ services:
       - "993:5993"
     networks:
       kernoid: {}
+    # What the process needs, and no more: no root, no capabilities, nothing written but temporary files.
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # What runs is given 30 seconds to finish; Docker's own patience is 10.
+    stop_grace_period: 45s
     restart: unless-stopped
 
   # Brings the schema up to date before kernoid starts. Only this step knows the owner's password.
   migrate:
     image: ${KERNOID_IMAGE:-ghcr.io/kernoid/kernoid:main}
     pull_policy: missing
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     command: ["migrate"]
     depends_on:
       postgres: { condition: service_healthy }
+      # The list of who was erased lies there: whoever a restored backup brings back is erased again.
+      s3: { condition: service_healthy }
     environment:
       <<: *kernoid-env
       KERNOID__DATABASE__MIGRATE_URL: postgres://kernoid_owner:${KERNOID_OWNER_PASSWORD:?set in .env}@postgres/kernoid
