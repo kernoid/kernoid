@@ -10,18 +10,19 @@ import { client, currentSession } from "./session.js";
 
 /**
  * Where to go once logged in: a path of this origin from `?next=` (e.g. `/app/`, the web app), kept for the page's
- * session so that it survives the steps of logging in. Anything else – another origin, `//host` – is ignored.
+ * session so that it survives the steps of logging in. Anything else is ignored: another origin, however it is
+ * written – `//host`, `/\host`, or a tab in between, which browsers leave out.
  */
 const NEXT = "kernoid.next";
 
 export function rememberNext(): void {
   const next = new URLSearchParams(window.location.search).get("next");
   try {
-    if (next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\")) {
-      sessionStorage.setItem(NEXT, next);
-    }
+    // Resolved as the browser will resolve it, and kept resolved.
+    const target = next?.startsWith("/") ? new URL(next, window.location.origin) : undefined;
+    if (target && target.origin === window.location.origin) sessionStorage.setItem(NEXT, target.href);
   } catch {
-    // Private mode: the account page is where one lands.
+    // Private mode, or no address: the account page is where one lands.
   }
 }
 
