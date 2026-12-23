@@ -155,6 +155,11 @@ class FilesLocalizationsEn extends FilesLocalizations {
   String get openElsewhere => 'Open in another app';
 
   @override
+  String programSaved(String path) {
+    return 'This file can run programs or change settings and is not opened from here. Saved: $path';
+  }
+
+  @override
   String noAppFor(String name) {
     return 'No app on this device opens $name.';
   }

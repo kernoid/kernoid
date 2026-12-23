@@ -20,4 +20,16 @@ void main() {
     expect(viewKindOf('audio/mpeg', 'a.mp3'), ViewKind.other);
     expect(viewKindOf(null, 'archive'), ViewKind.other);
   });
+
+  test('what a desktop would run is known by its name, however that is written', () {
+    for (final name in [
+      'setup.exe', 'Invoice.pdf.exe', 'run.BAT', 'shortcut.lnk', 'macro.js', 'install.command', 'site.webloc', //
+      'tool.desktop', 'image.dmg', 'trick.exe.', 'trick.exe ', r'trick.exe::$DATA',
+    ]) {
+      expect(isProgram(name), isTrue, reason: name);
+    }
+    for (final name in ['Invoice.pdf', 'exe', 'letter.docx', 'film.mp4', 'page.html', 'my.exe.txt', 'archive.zip']) {
+      expect(isProgram(name), isFalse, reason: name);
+    }
+  });
 }

@@ -156,6 +156,11 @@ class FilesLocalizationsDe extends FilesLocalizations {
   String get openElsewhere => 'In anderer App öffnen';
 
   @override
+  String programSaved(String path) {
+    return 'Diese Datei kann Programme starten oder Einstellungen ändern und wird von hier nicht geöffnet. Gespeichert: $path';
+  }
+
+  @override
   String noAppFor(String name) {
     return 'Keine App auf diesem Gerät öffnet $name.';
   }

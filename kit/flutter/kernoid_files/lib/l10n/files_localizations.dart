@@ -362,6 +362,12 @@ abstract class FilesLocalizations {
   /// **'Open in another app'**
   String get openElsewhere;
 
+  /// No description provided for @programSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'This file can run programs or change settings and is not opened from here. Saved: {path}'**
+  String programSaved(String path);
+
   /// No description provided for @noAppFor.
   ///
   /// In en, this message translates to:

@@ -80,6 +80,14 @@
   "newName": "New name",
   "deleteFileForGood": "Delete for good",
   "openElsewhere": "Open in another app",
+  "programSaved": "This file can run programs or change settings and is not opened from here. Saved: {path}",
+  "@programSaved": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
   "noAppFor": "No app on this device opens {name}.",
   "@noAppFor": {
     "placeholders": {
