@@ -199,8 +199,7 @@ impl Context<'_> {
 
     pub async fn calendar_set(&mut self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
-        let groupware = self.groupware()?.clone();
-        let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
+        let (mut set, groupware) = Set::of_groupware(&args, owner, self.groupware()?).await?;
         for (creation, object) in set.creates() {
             let result = self.create_calendar(&groupware, &access, object).await;
             set.created(&mut self.created, creation, result);
@@ -431,8 +430,7 @@ impl Context<'_> {
 
     pub async fn event_set(&mut self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
-        let groupware = self.groupware()?.clone();
-        let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
+        let (mut set, groupware) = Set::of_groupware(&args, owner, self.groupware()?).await?;
         let schedule = args.get("sendSchedulingMessages").and_then(Value::as_bool).unwrap_or(false);
         let default = calendars(&groupware, owner).await?.into_iter().find(|c| c.is_default).map(|c| c.id);
         for (creation, object) in set.creates() {
@@ -651,8 +649,7 @@ impl Context<'_> {
     /// Only destroying is allowed (draft-ietf-jmap-calendars, CalendarEventNotification/set).
     pub async fn notification_set(&self, args: Object) -> MethodResult {
         let owner = self.own_groupware(&args).await?;
-        let groupware = self.groupware()?;
-        let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
+        let (mut set, groupware) = Set::of_groupware(&args, owner, self.groupware()?).await?;
         set.refuse_creates(&SetError::forbidden("notifications are made by kernoid"));
         set.refuse_updates(&SetError::forbidden("notifications do not change"));
         for id in set.destroys() {

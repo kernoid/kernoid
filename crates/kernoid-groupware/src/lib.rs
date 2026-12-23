@@ -110,8 +110,8 @@ impl From<MailError> for GroupwareError {
 
 pub type Result<T> = std::result::Result<T, GroupwareError>;
 
-/// Precondition of a write by resource (`If-Match` / `If-None-Match: *`, JMAP's `ifInState` is the caller's). It is
-/// checked under the store's lock, so whoever read a version, worked on it and names it here overwrites nobody.
+/// Precondition of a write by resource (`If-Match` / `If-None-Match: *`; JMAP's `ifInState`, of the whole store, is
+/// [`Groupware::expecting`]). It is checked under the store's lock, so whoever read a version, worked on it and names it here overwrites nobody.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Expect {
     #[default]
@@ -175,6 +175,11 @@ const DEFAULT_ADDRESSBOOK: &str = "Contacts";
 impl Groupware {
     pub fn new(mail: Mail, keys: Arc<TenantKeys>) -> Self {
         Self { mail, keys }
+    }
+
+    /// The same for one call that expects a state of an account's store ([`Mail::expecting`]).
+    pub fn expecting(&self, expected: kernoid_store::expected::Expected) -> Self {
+        Self { mail: self.mail.expecting(expected), ..self.clone() }
     }
 
     pub fn pool(&self) -> &PgPool {

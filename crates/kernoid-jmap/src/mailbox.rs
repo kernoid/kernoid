@@ -3,7 +3,7 @@
 
 use kernoid_accounts::role::Principal;
 use kernoid_mail::sending::LimitError;
-use kernoid_mail::{Access, MailError, MailboxInfo, MailboxUpdate, NewMailbox, Rights, Role};
+use kernoid_mail::{Access, Mail, MailError, MailboxInfo, MailboxUpdate, NewMailbox, Rights, Role};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -180,7 +180,13 @@ impl Context<'_> {
 
     /// Grants on one mailbox. Only the owner shares; sending as the account stays the administrators' (KPR 0002,
     /// 12.2).
-    async fn share_mailbox(&self, access: &Access, mailbox: Uuid, sharing: Sharing) -> Result<(), SetError> {
+    async fn share_mailbox(
+        &self,
+        mail: &Mail,
+        access: &Access,
+        mailbox: Uuid,
+        sharing: Sharing,
+    ) -> Result<(), SetError> {
         let identity = self.grants_keeper()?;
         if !access.owned {
             return Err(SetError::forbidden("only the owner shares a mailbox"));
@@ -200,6 +206,10 @@ impl Context<'_> {
                 Ok(Some(rights).filter(|rights| !rights.is_empty()))
             })
             .await?;
+        // Grants are not the store's: with `ifInState`, a change of the store comes first, which can be refused.
+        if mail.expects() {
+            mail.update_mailbox(owner, mailbox, MailboxUpdate::default()).await?;
+        }
         for (grantee, rights) in grants.set {
             identity.share_own_mail(owner, grantee, Some(mailbox), &rights.letters()).await.map_err(refused)?;
         }
@@ -246,14 +256,13 @@ impl Context<'_> {
     pub async fn mailbox_set(&mut self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
-        let mail = self.jmap.mail().clone();
-        let mut set = Set::new(&args, account, mail.state(account).await?)?;
+        let (mut set, mail) = Set::of_mail(&args, account, self.jmap.mail()).await?;
         for (creation, object) in parents_first(set.creates()) {
-            let result = self.create_mailbox(&access, &object).await;
+            let result = self.create_mailbox(&mail, &access, &object).await;
             set.created(&mut self.created, creation, result);
         }
         for (id, patch) in set.updates() {
-            let result = self.update_mailbox(&access, &id, patch).await;
+            let result = self.update_mailbox(&mail, &access, &id, patch).await;
             set.updated(id, result);
         }
         let remove_emails = args.get("onDestroyRemoveEmails").and_then(Value::as_bool).unwrap_or(false);
@@ -271,7 +280,7 @@ impl Context<'_> {
         set.finish("Mailbox/set", mail.state(account).await?)
     }
 
-    async fn create_mailbox(&self, access: &Access, object: &Object) -> Result<Value, SetError> {
+    async fn create_mailbox(&self, mail: &Mail, access: &Access, object: &Object) -> Result<Value, SetError> {
         let new = self.new_mailbox(object).map_err(SetError::invalid)?;
         let may = match new.parent_id {
             Some(parent) => access.mailbox(parent).contains(Rights::CREATE),
@@ -281,7 +290,7 @@ impl Context<'_> {
             return Err(SetError::forbidden("no right to create this mailbox"));
         }
         let is_subscribed = new.is_subscribed;
-        let id = self.jmap.mail().create_mailbox(access.owner, new).await?;
+        let id = mail.create_mailbox(access.owner, new).await?;
         Ok(json!({
             "id": id.to_string(),
             "totalEmails": 0, "unreadEmails": 0, "totalThreads": 0, "unreadThreads": 0,
@@ -289,11 +298,11 @@ impl Context<'_> {
         }))
     }
 
-    async fn update_mailbox(&self, access: &Access, id: &str, mut patch: Object) -> Result<(), SetError> {
+    async fn update_mailbox(&self, mail: &Mail, access: &Access, id: &str, mut patch: Object) -> Result<(), SetError> {
         let mailbox = self.id(id).ok_or_else(SetError::not_found)?;
         // Sharing first: `shareWith` and `shareWith/<principal>`.
         if let Some(sharing) = Sharing::take(&mut patch)? {
-            self.share_mailbox(access, mailbox, sharing).await?;
+            self.share_mailbox(mail, access, mailbox, sharing).await?;
             if patch.is_empty() {
                 return Ok(());
             }
@@ -313,7 +322,7 @@ impl Context<'_> {
         if !may {
             return Err(SetError::forbidden("no right to change this mailbox"));
         }
-        Ok(self.jmap.mail().update_mailbox(access.owner, mailbox, change).await?)
+        Ok(mail.update_mailbox(access.owner, mailbox, change).await?)
     }
 
     fn new_mailbox(&self, value: &Object) -> Result<NewMailbox, String> {

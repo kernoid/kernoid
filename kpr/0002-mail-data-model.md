@@ -342,6 +342,19 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   together, for every type (`requestTooLarge` before anything is written).
 - **States** are the account's `modseq` (section 6), one for all types. `*/queryChanges` and `Identity/changes` answer
   `cannotCalculateChanges`.
+- **`ifInState`** (RFC 8620, 5.3) is checked in the transaction of the call's first change, which holds the store's row as
+  every change does; so of several calls that want the same state one gets it, and nobody comes in between. A call that
+  finds another state answers `stateMismatch` and has changed nothing: grants (`shareWith`), which are not kept in the
+  store, are written after a change of it. A change that was rolled back does not count as the first. This holds for
+  mail, calendars, task lists and contacts (KPR 0004) and files (KPR 0005).
+  - No lock is held for the whole call: a call may have 500 objects, whose contents are read from and written to object
+    storage, and deliveries and other clients would wait for it. As every change takes the same lock as without
+    `ifInState`, and one at a time, calls cannot block each other.
+  - Every object is then a change of its own, as RFC 8620 has it: what others change after the first one does not stop
+    the rest. For events, tasks and contacts, KPR 0004, 8.2 says what becomes of two changes of the same object.
+  - `ifFromInState` of a `*/copy` is checked again once all originals are read, before the first copy is made, and
+    `destroyFromIfInState` like `ifInState` of the implicit `*/set`.
+  - `EmailSubmission/set` looks at the state once: sending is no change of the store.
 - **Queries** filter and sort in kernoid; text is found through the index of 13.1. The filter `header` (RFC 8621,
   4.4.1) reads the messages: one query opens at most 2000 that the rest of the filter leaves open, and answers
   `unsupportedFilter` beyond. A condition or sort a type does not know is refused (`unsupportedFilter`,

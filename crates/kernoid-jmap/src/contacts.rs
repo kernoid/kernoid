@@ -130,8 +130,7 @@ impl Context<'_> {
 
     pub async fn addressbook_set(&mut self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
-        let groupware = self.groupware()?.clone();
-        let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
+        let (mut set, groupware) = Set::of_groupware(&args, owner, self.groupware()?).await?;
         for (creation, object) in set.creates() {
             let result = self.create_book(&groupware, &access, object).await;
             set.created(&mut self.created, creation, result);
@@ -315,8 +314,7 @@ impl Context<'_> {
 
     pub async fn contact_set(&mut self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
-        let groupware = self.groupware()?.clone();
-        let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
+        let (mut set, groupware) = Set::of_groupware(&args, owner, self.groupware()?).await?;
         let default = groupware.addressbooks(owner).await?.into_iter().find(|book| book.is_default).map(|b| b.id);
         for (creation, object) in set.creates() {
             let result = self.create_contact(&groupware, &access, object, default).await;

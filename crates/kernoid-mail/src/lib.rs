@@ -45,7 +45,7 @@ pub use submission::{HELD_SUBMISSION, SendError};
 pub use uploads::{UPLOAD_LIFETIME, Upload};
 pub use vacation::VacationResponse;
 
-use kernoid_store::{BlobError, BlobStore, PgPool};
+use kernoid_store::{BlobError, BlobStore, PgPool, expected::Expected};
 use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -78,6 +78,9 @@ pub enum MailError {
     /// The account may send no more for now (KPR 0021), or nobody could say whether it may.
     #[error("sending: {0}")]
     Sending(#[from] kernoid_platform::limits::LimitError),
+    /// Somebody else changed the store before the call that expects a state of it did (JMAP `stateMismatch`).
+    #[error(transparent)]
+    Missed(#[from] kernoid_store::expected::Missed),
     #[error(transparent)]
     Store(#[from] sqlx::Error),
     #[error(transparent)]
@@ -110,21 +113,35 @@ pub struct Mail {
     blobs: BlobStore,
     limits: Limits,
     sending: Option<sending::Sending>,
+    expected: Option<Expected>,
 }
 
 /// An account's mail store as a transaction sees it after taking its row.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Locked {
     account: Uuid,
     tenant: Uuid,
     modseq: i64,
     used_bytes: i64,
     quota: Option<i64>,
+    /// The state the call expects, until its first change.
+    expected: Option<Expected>,
 }
 
 impl Mail {
     pub fn new(pool: PgPool, blobs: BlobStore, limits: Limits) -> Self {
-        Self { pool, blobs, limits, sending: None }
+        Self { pool, blobs, limits, sending: None, expected: None }
+    }
+
+    /// The same store for one call that expects a state of an account: until the call's first change of it, every change
+    /// is refused with [`MailError::Missed`] once somebody else changed it.
+    pub fn expecting(&self, expected: Expected) -> Self {
+        Self { expected: Some(expected), ..self.clone() }
+    }
+
+    /// Whether this is for a call that expects a state.
+    pub fn expects(&self) -> bool {
+        self.expected.is_some()
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -180,7 +197,11 @@ impl Mail {
             modseq: row.modseq,
             used_bytes: row.used_bytes,
             quota: row.mail_quota,
+            expected: self.expected.clone(),
         };
+        if let Some(expected) = &self.expected {
+            expected.check::<MailError>(tx, account, locked.modseq).await?;
+        }
         // Looked at with the row in hand, so that they are made once. An account that keeps calendars or files alone has
         // no mailboxes until it gets mail (KPR 0003, 4).
         if mailbox::missing(tx, account).await? {
@@ -207,6 +228,7 @@ impl Mail {
                 modseq: row.modseq,
                 used_bytes: row.used_bytes,
                 quota: row.mail_quota,
+                expected: self.expected.clone(),
             }),
             None => self.lock(tx, account).await,
         }
@@ -240,6 +262,9 @@ impl Locked {
         )
         .fetch_one(&mut *connection)
         .await?;
+        if let Some(expected) = &self.expected {
+            expected.changing(connection, self.account).await?;
+        }
         kernoid_store::feed::publish(connection, self.account).await?;
         Ok(self.modseq)
     }

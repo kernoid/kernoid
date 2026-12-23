@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use bytes::Bytes;
 use jiff::Timestamp;
-use kernoid_mail::{Access, EmailInfo, Imported, Keyword, MailError, NewEmail, Rights};
+use kernoid_mail::{Access, EmailInfo, Imported, Keyword, Mail, MailError, NewEmail, Rights};
 use kernoid_mime::{DateTime, MessageBuilder, build::Address};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -141,16 +141,15 @@ impl Context<'_> {
     pub async fn email_set(&mut self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
-        let mail = self.jmap.mail().clone();
-        let mut set = Set::new(&args, account, mail.state(account).await?)?;
+        let (mut set, mail) = Set::of_mail(&args, account, self.jmap.mail()).await?;
         for (creation, object) in set.creates() {
-            let result = self.create_email(&access, &object).await;
+            let result = self.create_email(&mail, &access, &object).await;
             set.created(&mut self.created, creation, result);
         }
         for (id, patch) in set.updates() {
             let result = async {
                 let email = self.id(&id).ok_or_else(SetError::not_found)?;
-                self.update_email(&access, email, &patch).await
+                self.update_email(&mail, &access, email, &patch).await
             };
             let result = result.await;
             set.updated(id, result);
@@ -169,14 +168,14 @@ impl Context<'_> {
         set.finish("Email/set", mail.state(account).await?)
     }
 
-    async fn create_email(&self, access: &Access, object: &Object) -> Result<Value, SetError> {
+    async fn create_email(&self, mail: &Mail, access: &Access, object: &Object) -> Result<Value, SetError> {
         let mut new = self.new_email(object).map_err(SetError::invalid)?;
         if let Some(mailbox) = new.mailbox_ids.iter().find(|m| !access.mailbox(**m).contains(Rights::INSERT)) {
             return Err(SetError::invalid(format!("no right to add emails to mailbox {mailbox}")));
         }
         new.keywords = allowed_keywords(new.keywords, &new.mailbox_ids, access);
         let raw = self.build(access, object).await.map_err(SetError::invalid)?;
-        let imported = self.jmap.mail().import_email(access.owner, Bytes::from(raw), new).await?;
+        let imported = mail.import_email(access.owner, Bytes::from(raw), new).await?;
         Ok(made(&imported))
     }
 
@@ -190,9 +189,8 @@ impl Context<'_> {
     }
 
     /// A patch of keywords and mailboxes (RFC 8620, 5.3 and RFC 8621, 4.6); other properties are immutable.
-    pub(crate) async fn update_email(&self, access: &Access, email: Uuid, patch: &Object) -> Result<(), SetError> {
+    async fn update_email(&self, mail: &Mail, access: &Access, email: Uuid, patch: &Object) -> Result<(), SetError> {
         let account = access.owner;
-        let mail = self.jmap.mail();
         // What others may do depends on the mailboxes the email is in (KPR 0002, 12.2).
         let current = if access.owned {
             None
@@ -288,7 +286,6 @@ impl Context<'_> {
     pub async fn email_import(&mut self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
-        let mail = self.jmap.mail().clone();
         let Some(Value::Object(emails)) = args.get("emails") else {
             return Err(MethodError::invalid("emails is required"));
         };
@@ -296,9 +293,9 @@ impl Context<'_> {
         let mut import = args.clone();
         import.retain(|key, _| key == "ifInState");
         import.insert("create".into(), Value::Object(emails.clone()));
-        let mut set = Set::new(&import, account, mail.state(account).await?)?;
+        let (mut set, mail) = Set::of_mail(&import, account, self.jmap.mail()).await?;
         for (creation, object) in set.creates() {
-            let result = self.import_email(&access, &object).await;
+            let result = self.import_email(&mail, &access, &object).await;
             set.created(&mut self.created, creation, result);
         }
         let mut responses = set.finish("Email/import", mail.state(account).await?)?;
@@ -308,7 +305,7 @@ impl Context<'_> {
         Ok(responses)
     }
 
-    async fn import_email(&self, access: &Access, object: &Object) -> Result<Value, SetError> {
+    async fn import_email(&self, mail: &Mail, access: &Access, object: &Object) -> Result<Value, SetError> {
         let blob = object.get("blobId").and_then(Value::as_str).unwrap_or_default();
         let blob = self.created_or(blob);
         let raw = self
@@ -331,7 +328,7 @@ impl Context<'_> {
                     .ok_or_else(|| SetError::invalid("kernoid:encryptedSummary is base64"))?,
             ),
         };
-        Ok(made(&self.jmap.mail().import_email_with(access.owner, raw, new, summary).await?))
+        Ok(made(&mail.import_email_with(access.owner, raw, new, summary).await?))
     }
 }
 

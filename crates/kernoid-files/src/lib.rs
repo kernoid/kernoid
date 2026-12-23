@@ -30,7 +30,7 @@ pub use node::{
     Role, SetOptions, Written, check_media_type, check_name,
 };
 
-use kernoid_store::{BlobError, BlobStore, PgPool};
+use kernoid_store::{BlobError, BlobStore, PgPool, expected::Expected};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -60,6 +60,9 @@ pub enum FilesError {
     /// The state is older than the journal kept (JMAP `cannotCalculateChanges`).
     #[error("the changes since this state are no longer known")]
     CannotCalculateChanges,
+    /// Somebody else changed the store before the call that expects a state of it did (JMAP `stateMismatch`).
+    #[error(transparent)]
+    Missed(#[from] kernoid_store::expected::Missed),
     #[error(transparent)]
     Store(#[from] sqlx::Error),
     #[error(transparent)]
@@ -91,21 +94,35 @@ pub struct Files {
     pool: PgPool,
     blobs: BlobStore,
     limits: Limits,
+    expected: Option<Expected>,
 }
 
 /// An account's file store as a transaction sees it after taking its row.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Locked {
     account: Uuid,
     tenant: Uuid,
     modseq: i64,
     used_bytes: i64,
     quota: Option<i64>,
+    /// The state the call expects, until its first change.
+    expected: Option<Expected>,
 }
 
 impl Files {
     pub fn new(pool: PgPool, blobs: BlobStore, limits: Limits) -> Self {
-        Self { pool, blobs, limits }
+        Self { pool, blobs, limits, expected: None }
+    }
+
+    /// The same store for one call that expects a state of an account: until the call's first change of it, every change
+    /// is refused with [`FilesError::Missed`] once somebody else changed it.
+    pub fn expecting(&self, expected: Expected) -> Self {
+        Self { expected: Some(expected), ..self.clone() }
+    }
+
+    /// Whether this is for a call that expects a state.
+    pub fn expects(&self) -> bool {
+        self.expected.is_some()
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -157,7 +174,11 @@ impl Files {
             modseq: row.modseq,
             used_bytes: row.used_bytes,
             quota: row.files_quota,
+            expected: self.expected.clone(),
         };
+        if let Some(expected) = &self.expected {
+            expected.check::<FilesError>(tx, account, locked.modseq).await?;
+        }
         if created.is_some() {
             node::create_defaults(tx, &mut locked).await?;
         }
@@ -181,6 +202,7 @@ impl Files {
                 modseq: row.modseq,
                 used_bytes: row.used_bytes,
                 quota: row.files_quota,
+                expected: self.expected.clone(),
             }),
             None => self.lock_store(tx, account).await,
         }
@@ -236,6 +258,9 @@ impl Locked {
         )
         .fetch_one(&mut *connection)
         .await?;
+        if let Some(expected) = &self.expected {
+            expected.changing(connection, self.account).await?;
+        }
         kernoid_store::feed::publish(connection, self.account).await?;
         Ok(self.modseq)
     }

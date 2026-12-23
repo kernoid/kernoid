@@ -212,7 +212,8 @@ same state (one `modseq` per account) and push.
   object with it, and for received invitations and answers (section 7). A change of the content and of the collection
   in one patch is one change; with `sendSchedulingMessages` the object is moved first, then changed, and a change that
   scheduling refuses leaves it moved. An object others change without end answers `stateMismatch` in `notUpdated` or
-  `notDestroyed`. **OPEN:** `ifInState` is checked once, before the first change of the call.
+  `notDestroyed`. `ifInState`, for a call as a whole, is
+  checked with its first change (KPR 0002, 11.1).
 
 ## 9. Sharing and administration
 

@@ -182,6 +182,10 @@ impl Context<'_> {
     ) -> Result<(), SetError> {
         let identity = self.grants_keeper()?;
         let user = self.caller.account;
+        // Grants are not the store's: with `ifInState`, a change of the store comes first, which can be refused.
+        if groupware.mail().expects() {
+            groupware.touch_collection(owner, collection).await?;
+        }
         for (grantee, level) in grants.set {
             identity.share_collection(user, owner, collection, grantee, level.as_str()).await.map_err(refused)?;
         }
