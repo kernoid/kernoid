@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (coalesce((SELECT sum(size) FROM calendar_events WHERE account_id = $1 AND id = ANY($2)), 0)\n                     + coalesce((SELECT sum(size) FROM contacts WHERE account_id = $1 AND id = ANY($2)), 0))::bigint\n                      AS \"size!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8172802c82cb874d488ddaa50777282a0e84c34fd1e1684d89439a7c879730f0"
+}

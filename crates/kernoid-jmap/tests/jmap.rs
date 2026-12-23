@@ -36,6 +36,10 @@ struct Setup {
 }
 
 async fn setup(pool: PgPool) -> Setup {
+    setup_with(pool, Limits::default()).await
+}
+
+async fn setup_with(pool: PgPool, limits: Limits) -> Setup {
     let identity = Identity::new(EventStore::new(pool.clone()));
     let instance =
         identity.add_instance("Instance", &DomainName::parse("login.firma.example").unwrap(), WHO).await.unwrap();
@@ -50,7 +54,7 @@ async fn setup(pool: PgPool) -> Setup {
     identity.verify_tenant_domain(instance, tenant, &domain, &dns, WHO).await.unwrap();
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), MainKeys::new(Key::random().unwrap(), Vec::new())));
     let blobs = BlobStore::in_memory(keys);
-    let mail = Mail::new(pool.clone(), blobs, Limits::default());
+    let mail = Mail::new(pool.clone(), blobs, limits);
     Setup { pool, identity, jmap: Jmap::new(mail, 1_000_000, jiff::SignedDuration::from_hours(24 * 5)), tenant }
 }
 
@@ -530,6 +534,168 @@ async fn shared_accounts_follow_the_grants(pool: PgPool) {
     assert_eq!(set["notCreated"]["m"]["type"], "forbidden", "{set}");
     let (_, identities) = setup.one(&alice, "Identity/get", json!({ "accountId": id })).await;
     assert_eq!(identities["list"][0]["email"], "info@firma.example");
+}
+
+/// RFC 8620, 3.7: references to a large result copy it, and what is copied can be referred to again.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn references_do_not_multiply_without_end(pool: PgPool) {
+    let setup = setup_with(pool, Limits { max_message_size: 1_000_000, ..Limits::default() }).await;
+    let alice = setup.caller("alice").await;
+    let id = alice.account.to_string();
+    let refer = |of: &str, path: &str| json!({ "resultOf": of, "name": "Core/echo", "path": path });
+    let many = |of: &str| Value::Object((0..8).map(|n| (format!("#r{n}"), refer(of, ""))).collect());
+    let answers = setup
+        .call(
+            &alice,
+            json!([
+                ["Core/echo", { "text": "x".repeat(1024 * 1024) }, "0"],
+                ["Core/echo", many("0"), "1"],
+                ["Core/echo", many("1"), "2"],
+                ["Core/echo", many("2"), "3"],
+                ["Core/echo", { "#text": refer("0", "/text") }, "4"],
+                ["Mailbox/query", { "accountId": id }, "5"],
+            ]),
+        )
+        .await;
+    let kind = |call: &str| (answers[call][0].0.as_str(), answers[call][0].1["type"].as_str());
+    assert_eq!(kind("1").0, "Core/echo");
+    assert_eq!(answers["1"][0].1["r7"]["text"].as_str().unwrap().len(), 1024 * 1024);
+    assert_eq!(kind("2"), ("error", Some("requestTooLarge")));
+    // There is no result to refer to.
+    assert_eq!(kind("3"), ("error", Some("invalidResultReference")));
+    // What is small goes on working.
+    assert_eq!(kind("4").0, "Core/echo");
+    assert_eq!(kind("5").0, "Mailbox/query");
+}
+
+/// What a client names many times, or many of, is counted before it is loaded.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn contents_are_loaded_within_limits(pool: PgPool) {
+    let setup = setup_with(pool, Limits { max_message_size: 1_000_000, ..Limits::default() }).await;
+    let alice = setup.caller("alice").await;
+    let id = alice.account.to_string();
+    let session = setup.jmap.session(&alice, "https://login.firma.example").await.unwrap();
+    let mail = &session["accounts"][&id]["accountCapabilities"]["urn:ietf:params:jmap:mail"];
+    assert_eq!(mail["maxSizeAttachmentsPerEmail"], 1_000_000);
+    let upload = async |size: usize| {
+        let content = Bytes::from(vec![0xff; size]);
+        let kind = "application/octet-stream";
+        let made = setup.jmap.upload_bytes(&alice, &id, kind, content).await.unwrap();
+        made["blobId"].as_str().unwrap().to_owned()
+    };
+    let drafts = setup.jmap.mail().mailbox_with_role(alice.account, Role::Drafts).await.unwrap().to_string();
+    let blob = upload(300_000).await;
+    let email = |times: usize| {
+        let attachments = vec![json!({ "blobId": blob, "type": "application/octet-stream", "name": "a" }); times];
+        json!({ "mailboxIds": { &drafts: true }, "subject": "Large", "attachments": attachments })
+    };
+    let create = json!({ "accountId": id, "create": { "two": email(2), "many": email(1000) } });
+    let (_, set) = setup.one(&alice, "Email/set", create).await;
+    assert!(set["created"]["two"].is_object(), "{set}");
+    assert_eq!(set["notCreated"]["many"]["type"], "tooLarge", "{set}");
+
+    // Blobs with their data: some at once, not all of them.
+    let mut blobs = Vec::new();
+    for _ in 0..30 {
+        blobs.push(upload(1_000_000).await);
+    }
+    let get = |ids: &[String], properties: Value| json!({ "accountId": id, "ids": ids, "properties": properties });
+    let (_, some) = setup.one(&alice, "Blob/get", get(&blobs[..10], json!(["data"]))).await;
+    assert_eq!(some["list"].as_array().unwrap().len(), 10, "{}", some["type"]);
+    let (name, all) = setup.one(&alice, "Blob/get", get(&blobs, json!(["data"]))).await;
+    assert_eq!((name.as_str(), &all["type"]), ("error", &json!("requestTooLarge")));
+    // Without the data, any number.
+    let (_, sizes) = setup.one(&alice, "Blob/get", get(&blobs, json!(["size", "digest:sha-256"]))).await;
+    assert_eq!(sizes["list"].as_array().unwrap().len(), 30);
+
+    // One long header in every spelling there is of its name.
+    let raw = format!("From: a@x.example\r\nX-Long-Header-Name: {}\r\n\r\nHi\r\n", "y".repeat(400_000));
+    let new = NewEmail { mailbox_ids: vec![drafts.parse().unwrap()], ..Default::default() };
+    let long = setup.jmap.mail().import_email(alice.account, Bytes::from(raw), new).await.unwrap().id.to_string();
+    let spelled = |count: usize| -> Vec<String> {
+        let spell =
+            |n: usize, (at, c): (usize, char)| if at < 8 && n >> at & 1 == 1 { c.to_ascii_uppercase() } else { c };
+        let name = |n: usize| "xlonghea".char_indices().map(|c| spell(n, c)).collect::<String>();
+        let header = |name: String| format!("header:{}-{}-{}der-name", &name[..1], &name[1..5], &name[5..]);
+        (0..count).map(|n| header(name(n))).collect()
+    };
+    let headers = |count: usize| json!({ "accountId": id, "ids": [long], "properties": spelled(count) });
+    let (_, few) = setup.one(&alice, "Email/get", headers(3)).await;
+    assert_eq!(few["list"][0].as_object().unwrap().len(), 4, "{}", few["type"]);
+    assert!(few["list"][0]["header:x-long-header-name"].as_str().is_some_and(|value| value.len() >= 400_000));
+    let (name, error) = setup.one(&alice, "Email/get", headers(256)).await;
+    assert_eq!((name.as_str(), &error["type"]), ("error", &json!("requestTooLarge")));
+    let named = vec!["header:a"; 501];
+    let (_, error) = setup.one(&alice, "Email/get", json!({ "accountId": id, "ids": [], "properties": named })).await;
+    assert_eq!(error["type"], "requestTooLarge");
+    for (method, key) in [("Email/parse", "blobIds"), ("SearchSnippet/get", "emailIds")] {
+        let (_, error) = setup.one(&alice, method, json!({ "accountId": id, key: vec!["m-x"; 501] })).await;
+        assert_eq!(error["type"], "requestTooLarge", "{method}");
+    }
+
+    // A range that no number holds is outside, not a crash.
+    let piece = json!({ "blobId": blob, "offset": u64::MAX, "length": 2 });
+    let (_, joined) =
+        setup.one(&alice, "Blob/upload", json!({ "accountId": id, "create": { "j": { "data": [piece] } } })).await;
+    assert_eq!(joined["notCreated"]["j"]["type"], "invalidProperties", "{joined}");
+}
+
+/// RFC 8621, 7.5: `onSuccess…` names submissions, and only those that this call created or took back.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_follows_a_submission_is_about_its_email(pool: PgPool) {
+    use kernoid_accounts::role::Principal;
+    let setup = setup(pool).await;
+    let (alice, bob) = (setup.caller("alice").await, setup.caller("bob").await);
+    let id = alice.account.to_string();
+    let mail = setup.jmap.mail();
+    let drafts = mail.mailbox_with_role(alice.account, Role::Drafts).await.unwrap();
+    let raw = b"From: alice@firma.example\r\nTo: bob@firma.example\r\nSubject: Later\r\n\r\nHi\r\n";
+    let new = NewEmail { mailbox_ids: vec![drafts], ..Default::default() };
+    let email = mail.import_email(alice.account, Bytes::from_static(raw), new).await.unwrap().id.to_string();
+    let (_, identities) = setup.one(&alice, "Identity/get", json!({ "accountId": id })).await;
+    let held = json!({
+        "identityId": identities["list"][0]["id"],
+        "emailId": email,
+        "envelope": {
+            "mailFrom": { "email": "alice@firma.example", "parameters": { "HOLDFOR": "60" } },
+            "rcptTo": [{ "email": "bob@firma.example" }],
+        },
+    });
+    let (_, set) = setup.one(&alice, "EmailSubmission/set", json!({ "accountId": id, "create": { "s": held } })).await;
+    let submission = set["created"]["s"]["id"].as_str().unwrap_or_else(|| panic!("{set}")).to_owned();
+    let flagged = async || mail.email(alice.account, email.parse().unwrap()).await.unwrap().keywords;
+    let cancel = |follows: &str| {
+        json!({
+            "accountId": id,
+            "update": { &submission: { "undoStatus": "canceled" } },
+            "onSuccessUpdateEmail": { follows: { "keywords/$flagged": true } },
+        })
+    };
+
+    // Bob reads Alice's mail, but may not send as her: what she sent is not his to take back.
+    let identity = &setup.identity;
+    identity
+        .set_mail_access(alice.account, Principal::Account(bob.account), None, "lrswite", false, WHO)
+        .await
+        .unwrap();
+    let answers = setup.call(&bob, json!([["EmailSubmission/set", cancel(&submission), "0"]])).await;
+    assert_eq!(answers["0"][0].1["notUpdated"][&submission]["type"], "notFound", "{answers:?}");
+    assert_eq!(answers["0"].len(), 1);
+
+    // The id of an email is no submission; nothing follows.
+    let nothing = json!({ "accountId": id, "onSuccessUpdateEmail": { &email: { "keywords/$flagged": true } } });
+    let answers = setup.call(&alice, json!([["EmailSubmission/set", nothing, "0"]])).await;
+    assert_eq!(answers["0"].len(), 1, "{answers:?}");
+    assert!(flagged().await.is_empty());
+
+    // Taken back: its email follows. A second time it fails, and nothing does.
+    let answers = setup.call(&alice, json!([["EmailSubmission/set", cancel(&submission), "0"]])).await;
+    assert!(answers["0"][0].1["updated"].as_object().unwrap().contains_key(&submission), "{answers:?}");
+    assert_eq!(answers["0"][1].0, "Email/set");
+    assert_eq!(flagged().await, ["$flagged"]);
+    let answers = setup.call(&alice, json!([["EmailSubmission/set", cancel(&submission), "0"]])).await;
+    assert_eq!(answers["0"][0].1["notUpdated"][&submission]["type"], "cannotUnsend");
+    assert_eq!(answers["0"].len(), 1);
 }
 
 /// What the web app sends: the email moved to Sent with `mailboxIds` as a whole, `$draft` removed by a patch.

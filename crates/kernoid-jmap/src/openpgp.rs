@@ -17,7 +17,7 @@ use kernoid_accounts::{
     tenant::E2eRule,
 };
 use kernoid_codec::base64::STANDARD;
-use kernoid_groupware::Level;
+use kernoid_groupware::{GroupwareError, Level};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -339,7 +339,7 @@ impl Context<'_> {
     pub async fn sealed_item_get(&self, args: Object) -> MethodResult {
         let (owner, collection) = self.sealed_collection(&args, Level::Read).await?;
         let groupware = self.groupware()?;
-        let items = groupware.sealed_items(owner, collection).await.map_err(MethodError::server_fail)?;
+        let items = groupware.sealed_items(owner, collection).await?;
         let state = groupware.state(owner).await?;
         let found = self.get(&args)?.choose(
             &items,
@@ -395,17 +395,23 @@ impl Context<'_> {
         let groupware = self.groupware()?;
         let mut found = Found::default();
         for id in self.get(&args)?.required()? {
-            let Some(collection) = self.id(&id).filter(|c| access.allows(*c, Level::Read)) else {
-                found.not_found.push(id);
-                continue;
+            let collection = self.id(&id).filter(|c| access.allows(*c, Level::Read));
+            // The level says nothing about whose collection it is: the store does.
+            let keys = match collection {
+                Some(collection) => groupware.collection_keys(owner, collection, self.caller.account).await,
+                None => Err(GroupwareError::NotFound("the collection")),
             };
-            let sealed =
-                groupware.collection_key(collection, self.caller.account).await.map_err(MethodError::server_fail)?;
-            let members = groupware.collection_members(collection).await.map_err(MethodError::server_fail)?;
+            let keys = match keys {
+                Err(GroupwareError::NotFound(_)) => {
+                    found.not_found.push(id);
+                    continue;
+                }
+                keys => keys?,
+            };
             found.list.push(json!({
                 "id": id,
-                "sealed": b64_or_null(sealed.as_deref()),
-                "members": members.iter().map(uuid::Uuid::to_string).collect::<Vec<_>>(),
+                "sealed": b64_or_null(keys.sealed.as_deref()),
+                "members": keys.members.iter().map(uuid::Uuid::to_string).collect::<Vec<_>>(),
             }));
         }
         found.stateless("CollectionKey/get", owner)
@@ -426,10 +432,7 @@ impl Context<'_> {
                 if !access.allows(collection, Level::Admin) {
                     return Err(SetError::forbidden("only who administers the collection"));
                 }
-                for (member, sealed) in member_keys(&patch)? {
-                    groupware.set_collection_key(collection, member, sealed.as_deref()).await?;
-                }
-                Ok(())
+                Ok(groupware.set_collection_keys(owner, collection, &member_keys(&patch)?).await?)
             };
             let result = result.await;
             set.updated(id, result);

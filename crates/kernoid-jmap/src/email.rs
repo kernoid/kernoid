@@ -10,9 +10,10 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
-    blob::{BlobId, part_at, part_index},
+    blob::{BlobError, BlobId, part_at, part_index},
+    budget::{Budget, Exceeded},
     mailbox::mailbox_ids,
-    method::{Found, Object, all_ids, respond, strings, strings_or},
+    method::{Found, Object, all_ids, ids, properties_or, respond},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -53,7 +54,9 @@ fn needs_message(property: &str) -> bool {
 }
 
 /// How much of the body `Email/get` returns.
-pub(crate) struct BodyOptions {
+pub(crate) struct BodyOptions<'a> {
+    /// What the answer holds is counted as it is made: a client may ask for one header in many forms.
+    pub budget: &'a Budget,
     pub properties: Vec<String>,
     pub text: bool,
     pub html: bool,
@@ -61,10 +64,11 @@ pub(crate) struct BodyOptions {
     pub max_bytes: usize,
 }
 
-impl BodyOptions {
-    pub fn from(args: &Object) -> Result<Self, MethodError> {
+impl<'a> BodyOptions<'a> {
+    pub fn new(args: &Object, budget: &'a Budget) -> Result<Self, MethodError> {
         Ok(Self {
-            properties: strings_or(args, "bodyProperties", &BODY_PROPERTIES)?,
+            budget,
+            properties: properties_or(args, "bodyProperties", &BODY_PROPERTIES)?,
             text: args.get("fetchTextBodyValues").and_then(Value::as_bool).unwrap_or(false),
             html: args.get("fetchHTMLBodyValues").and_then(Value::as_bool).unwrap_or(false),
             all: args.get("fetchAllBodyValues").and_then(Value::as_bool).unwrap_or(false),
@@ -138,8 +142,13 @@ fn header_form(part: &PartRef<'_>, property: &str) -> Value {
 }
 
 /// One body part (RFC 8621, 4.1.4) with the properties asked for.
-fn body_part(message: &Message<'_>, part: PartRef<'_>, email: Option<Uuid>, options: &BodyOptions) -> Value {
-    let Some(index) = part_index(message, &part) else { return Value::Null };
+fn body_part(
+    message: &Message<'_>,
+    part: PartRef<'_>,
+    email: Option<Uuid>,
+    options: &BodyOptions<'_>,
+) -> Result<Value, Exceeded> {
+    let Some(index) = part_index(message, &part) else { return Ok(Value::Null) };
     let multipart = part.is_multipart();
     let mut out = Map::new();
     for property in &options.properties {
@@ -167,15 +176,14 @@ fn body_part(message: &Message<'_>, part: PartRef<'_>, email: Option<Uuid>, opti
             property if property.starts_with("header:") => header_form(&part, property),
             _ => continue,
         };
+        options.budget.hold_value(&value)?;
         out.insert(property.clone(), value);
     }
     if multipart {
-        out.insert(
-            "subParts".into(),
-            json!(part.children().map(|child| body_part(message, child, email, options)).collect::<Vec<_>>()),
-        );
+        let parts = part.children().map(|child| body_part(message, child, email, options));
+        out.insert("subParts".into(), Value::Array(parts.collect::<Result<_, _>>()?));
     }
-    Value::Object(out)
+    Ok(Value::Object(out))
 }
 
 /// The text of a part for `bodyValues`, cut at `max` bytes (on a character boundary) when `max` is set.
@@ -212,23 +220,24 @@ fn headers(part: &PartRef<'_>) -> Value {
     )
 }
 
-/// The properties of an email that come from its raw message.
+/// The properties of an email that come from its raw message; `None` for one that is not known.
 pub(crate) fn from_message(
     raw: &[u8],
     message: &Message<'_>,
     email: Option<Uuid>,
     property: &str,
-    options: &BodyOptions,
-) -> Option<Value> {
+    options: &BodyOptions<'_>,
+) -> Result<Option<Value>, Exceeded> {
     let list = |parts: Vec<PartRef<'_>>| {
-        json!(parts.into_iter().map(|part| body_part(message, part, email, options)).collect::<Vec<_>>())
+        let parts = parts.into_iter().map(|part| body_part(message, part, email, options));
+        parts.collect::<Result<_, _>>().map(Value::Array)
     };
     let root = message.root();
-    Some(match property {
-        "bodyStructure" => body_part(message, root.root_part(), email, options),
-        "textBody" => list(root.text_body()),
-        "htmlBody" => list(root.html_body()),
-        "attachments" => list(root.attachments()),
+    let value = match property {
+        "bodyStructure" => body_part(message, root.root_part(), email, options)?,
+        "textBody" => list(root.text_body())?,
+        "htmlBody" => list(root.html_body())?,
+        "attachments" => list(root.attachments())?,
         "headers" => headers(&root.root_part()),
         "bodyValues" => {
             let mut wanted: BTreeMap<usize, ()> = BTreeMap::new();
@@ -268,8 +277,10 @@ pub(crate) fn from_message(
         }
         "size" => json!(raw.len()),
         property if property.starts_with("header:") => header_form(&root.root_part(), property),
-        _ => return None,
-    })
+        _ => return Ok(None),
+    };
+    options.budget.hold_value(&value)?;
+    Ok(Some(value))
 }
 
 /// The properties of a stored email.
@@ -277,8 +288,8 @@ fn email_object(
     info: &EmailInfo,
     properties: &[String],
     raw: Option<(&[u8], &Message<'_>)>,
-    options: &BodyOptions,
-) -> Value {
+    options: &BodyOptions<'_>,
+) -> Result<Value, Exceeded> {
     let mut out = Map::new();
     for property in properties {
         let value = match property.as_str() {
@@ -310,7 +321,7 @@ fn email_object(
                 .as_deref()
                 .map_or(Value::Null, |s| json!(kernoid_codec::base64::STANDARD.encode(s))),
             property => match raw {
-                Some((raw, message)) => match from_message(raw, message, Some(info.id), property, options) {
+                Some((raw, message)) => match from_message(raw, message, Some(info.id), property, options)? {
                     Some(value) => value,
                     None => continue,
                 },
@@ -320,7 +331,7 @@ fn email_object(
         out.insert(property.clone(), value);
     }
     out.insert("id".into(), json!(info.id.to_string()));
-    Value::Object(out)
+    Ok(Value::Object(out))
 }
 
 impl Context<'_> {
@@ -334,7 +345,7 @@ impl Context<'_> {
             Some(ids) => ids,
             None => all_ids(mail.email_ids(account).await?)?,
         };
-        let options = BodyOptions::from(&args)?;
+        let options = BodyOptions::new(&args, &self.budget)?;
         let parse = properties.iter().any(|property| needs_message(property));
         let resolved: Vec<(String, Option<Uuid>)> = wanted.into_iter().map(|id| (id.clone(), self.id(&id))).collect();
         let mut found = mail.emails(account, &resolved.iter().filter_map(|(_, id)| *id).collect::<Vec<_>>()).await?;
@@ -355,9 +366,9 @@ impl Context<'_> {
                 let raw = mail.raw_email(account, info.id).await?;
                 let message =
                     Message::parse(&raw[..]).ok_or_else(|| MethodError::server_fail("an unparsable message"))?;
-                answer.list.push(email_object(info, &properties, Some((&raw, &message)), &options));
+                answer.list.push(email_object(info, &properties, Some((&raw, &message)), &options)?);
             } else {
-                answer.list.push(email_object(info, &properties, None, &options));
+                answer.list.push(email_object(info, &properties, None, &options)?);
             }
         }
         answer.answer("Email/get", account, mail.state(account).await?)
@@ -366,8 +377,8 @@ impl Context<'_> {
     pub async fn email_parse(&self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
-        let blobs = strings(&args, "blobIds")?;
-        let properties = strings_or(
+        let blobs = ids(&args, "blobIds")?;
+        let properties = properties_or(
             &args,
             "properties",
             &[
@@ -390,13 +401,20 @@ impl Context<'_> {
                 "attachments",
             ],
         )?;
-        let options = BodyOptions::from(&args)?;
+        let options = BodyOptions::new(&args, &self.budget)?;
         let (mut parsed, mut not_parsable, mut not_found) = (Map::new(), Vec::new(), Vec::new());
         for blob in blobs {
             let blob = self.created_or(&blob);
-            let Some(raw) = self.jmap.blob_bytes(&access, &blob).await else {
-                not_found.push(blob);
-                continue;
+            let raw = match self.jmap.blob_bytes(&access, &blob).await {
+                Ok(raw) => raw,
+                Err(BlobError::TooLarge(_)) => {
+                    not_parsable.push(blob);
+                    continue;
+                }
+                Err(_) => {
+                    not_found.push(blob);
+                    continue;
+                }
             };
             let Some(message) = Message::parse(&raw[..]) else {
                 not_parsable.push(blob);
@@ -404,7 +422,7 @@ impl Context<'_> {
             };
             let mut out = Map::new();
             for property in &properties {
-                if let Some(value) = from_message(&raw, &message, None, property, &options) {
+                if let Some(value) = from_message(&raw, &message, None, property, &options)? {
                     out.insert(property.clone(), value);
                 } else if matches!(
                     property.as_str(),

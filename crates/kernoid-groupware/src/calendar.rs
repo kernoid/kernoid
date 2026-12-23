@@ -5,6 +5,7 @@
 
 use kernoid_mail::StoreChange;
 use serde::Serialize;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
@@ -107,6 +108,8 @@ pub struct CalendarUpdate {
     pub is_subscribed: Option<bool>,
     pub is_visible: Option<bool>,
     pub task_alerts: Option<Option<serde_json::Value>>,
+    /// The properties clients set that kernoid does not know (WebDAV `PROPPATCH`), all of them.
+    pub dead_properties: Option<serde_json::Value>,
 }
 
 pub(crate) fn check_name(name: &str) -> Result<()> {
@@ -227,6 +230,19 @@ impl Groupware {
     /// Everything that takes events, tasks or journals, by sort order and name.
     pub async fn calendars(&self, account: Uuid) -> Result<Vec<CalendarInfo>> {
         let mut read = self.read(account).await?;
+        let tenant = read.tenant();
+        let calendars = self.calendars_on(read.connection(), tenant, account).await?;
+        read.finish().await?;
+        Ok(calendars)
+    }
+
+    /// The same, read on a connection the caller has.
+    pub(crate) async fn calendars_on(
+        &self,
+        connection: &mut PgConnection,
+        tenant: Uuid,
+        account: Uuid,
+    ) -> Result<Vec<CalendarInfo>> {
         let rows = sqlx::query!(
             r#"SELECT c.id, c.resource_name, c.dead_properties, c.name, c.description, c.color, c.sort_order, c.timezone, c.components, c.is_default,
                       c.is_default_tasks, c.is_subscribed, c.is_visible, c.task_alerts, c.collection_key,
@@ -236,10 +252,8 @@ impl Groupware {
                FROM calendars c WHERE c.account_id = $1 ORDER BY c.sort_order, c.name, c.id"#,
             account,
         )
-        .fetch_all(read.connection())
+        .fetch_all(connection)
         .await?;
-        let tenant = read.tenant();
-        read.finish().await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             let task_alerts = match &row.task_alerts {
@@ -410,7 +424,8 @@ impl Groupware {
                  is_subscribed = coalesce($12, is_subscribed),
                  is_visible = coalesce($13, is_visible),
                  is_default_tasks = coalesce($14, is_default_tasks),
-                 task_alerts = CASE WHEN $15 THEN $16 ELSE task_alerts END
+                 task_alerts = CASE WHEN $15 THEN $16 ELSE task_alerts END,
+                 dead_properties = coalesce($17, dead_properties)
              WHERE id = $1 AND account_id = $2",
             id,
             account,
@@ -428,6 +443,7 @@ impl Groupware {
             update.is_default_tasks,
             update.task_alerts.is_some(),
             task_alerts,
+            update.dead_properties,
         )
         .execute(change.connection())
         .await?;
@@ -435,29 +451,6 @@ impl Groupware {
         if touches_alerts {
             alerts::touch_list(change.connection(), id).await?;
         }
-        change.commit().await?;
-        Ok(())
-    }
-
-    /// Replaces the properties clients set that kernoid does not know (WebDAV `PROPPATCH`).
-    pub async fn set_calendar_dead_properties(
-        &self,
-        account: Uuid,
-        id: Uuid,
-        properties: serde_json::Value,
-    ) -> Result<()> {
-        let mut change = self.change(account).await?;
-        let modseq = change.next_modseq().await?;
-        let components = sqlx::query_scalar!(
-            "UPDATE calendars SET dead_properties = $3 WHERE id = $1 AND account_id = $2 RETURNING components",
-            id,
-            account,
-            properties
-        )
-        .fetch_optional(change.connection())
-        .await?
-        .ok_or(GroupwareError::NotFound("the calendar"))?;
-        record(&mut change, modseq, id, &components, Change::Updated).await?;
         change.commit().await?;
         Ok(())
     }

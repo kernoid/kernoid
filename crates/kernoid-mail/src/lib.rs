@@ -171,6 +171,11 @@ impl Mail {
         &self.pool
     }
 
+    /// The largest message the store takes.
+    pub fn max_message_size(&self) -> u64 {
+        self.limits.max_message_size
+    }
+
     /// How long the queue tries what the store sends itself.
     pub fn queue_lifetime(&self) -> jiff::SignedDuration {
         self.limits.queue_lifetime

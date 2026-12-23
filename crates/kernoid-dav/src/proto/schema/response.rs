@@ -24,6 +24,8 @@ fn status_line(status: StatusCode) -> String {
 pub enum Condition {
     /// `need-privileges` (RFC 3744, 7.1.1).
     NeedPrivileges,
+    /// `cannot-modify-protected-property` (RFC 4918, 16).
+    CannotModifyProtectedProperty,
     /// `quota-not-exceeded` (RFC 4331, 6).
     QuotaNotExceeded,
     /// `valid-sync-token` (RFC 6578, 3.2).
@@ -60,6 +62,7 @@ impl Condition {
         let card = |is_calendar: bool| if is_calendar { Namespace::CalDav } else { Namespace::CardDav };
         match self {
             Self::NeedPrivileges => (Namespace::Dav, "need-privileges"),
+            Self::CannotModifyProtectedProperty => (Namespace::Dav, "cannot-modify-protected-property"),
             Self::QuotaNotExceeded => (Namespace::Dav, "quota-not-exceeded"),
             Self::ValidSyncToken => (Namespace::Dav, "valid-sync-token"),
             Self::ValidResourceType => (Namespace::Dav, "valid-resourcetype"),

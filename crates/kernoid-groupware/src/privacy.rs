@@ -85,7 +85,7 @@ const ZONE: [&str; 9] =
     ["TZID", "LAST-MODIFIED", "TZURL", "DTSTART", "TZOFFSETFROM", "TZOFFSETTO", "RRULE", "RDATE", "TZNAME"];
 
 /// A component's own class; a value nobody knows counts as private (RFC 5545, 3.8.1.3), and the strictest counts.
-fn own_class(component: &Component) -> Class {
+pub(crate) fn own_class(component: &Component) -> Class {
     component
         .properties("CLASS")
         .map(|class| match class.as_text().trim().to_ascii_uppercase().as_str() {

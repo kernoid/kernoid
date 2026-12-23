@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `Thread/get`, `Identity/get`, `EmailSubmission/set` and `/get`, `SearchSnippet/get` (RFC 8621, 3, 6, 7 and 5).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use bytes::Bytes;
 use jiff_sqlx::ToSqlx;
@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    method::{Found, Object, Set, SetError, filter_texts, strings},
+    method::{Found, Object, Set, SetError, filter_texts},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -124,14 +124,21 @@ impl Context<'_> {
             });
             set.created(&mut self.created, creation, result);
         }
+        let mut canceled: Vec<Uuid> = Vec::new();
         // Taking back what is held (undoStatus "canceled"); nothing else of a submission changes.
         for (id, patch) in set.updates() {
+            // Who may not send as the account does not hear of what it sent either.
+            if !access.send_as {
+                set.updated(id, Err(SetError::not_found()));
+                continue;
+            }
             let cancels = patch.len() == 1 && patch.get("undoStatus").and_then(Value::as_str) == Some("canceled");
             let result = if !cancels {
                 Err(SetError::invalid("only undoStatus may change, to canceled"))
             } else if let Some(submission) = self.id(&id)
                 && mail.cancel_held(account, submission).await?
             {
+                canceled.push(submission);
                 Ok(())
             } else {
                 Err(SetError::new("cannotUnsend", "it was sent already, or never held"))
@@ -141,10 +148,29 @@ impl Context<'_> {
         set.refuse_destroys(&SetError::forbidden("submissions are kept"));
         let mut responses = set.finish("EmailSubmission/set", mail.state(account).await?)?;
 
-        // What follows on success (RFC 8621, 7.5): an implicit Email/set.
-        let email_of = |reference: &str| match reference.strip_prefix('#') {
-            Some(creation) => sent.iter().find(|(sent, _)| sent == creation).map(|(_, email)| *email),
-            None => self.id(reference),
+        // What follows on success (RFC 8621, 7.5): an implicit Email/set. It names submissions – by creation id, or by
+        // the id of one that was there –, and only what became of one here and now brings its email along.
+        let emails: HashMap<Uuid, Uuid> = match canceled.is_empty() {
+            true => HashMap::new(),
+            false => sqlx::query!(
+                "SELECT id, email_id FROM email_submissions WHERE account_id = $1 AND id = ANY($2)",
+                account,
+                &canceled
+            )
+            .fetch_all(mail.pool())
+            .await
+            .map_err(MethodError::server_fail)?
+            .into_iter()
+            .map(|row| (row.id, row.email_id))
+            .collect(),
+        };
+        let email_of = |reference: &str| {
+            let created = reference.strip_prefix('#');
+            let created = created.and_then(|creation| sent.iter().find(|(sent, _)| sent == creation));
+            match created {
+                Some((_, email)) => Some(*email),
+                None => emails.get(&self.id(reference)?).copied(),
+            }
         };
         let mut update = Object::new();
         for (reference, patch) in args.get("onSuccessUpdateEmail").and_then(Value::as_object).into_iter().flatten() {
@@ -342,7 +368,7 @@ impl Context<'_> {
     pub async fn snippet_get(&self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
-        let wanted = strings(&args, "emailIds")?;
+        let wanted = crate::method::ids(&args, "emailIds")?;
         let words = args.get("filter").map(filter_words).unwrap_or_default();
         let ids: Vec<Uuid> = wanted.iter().filter_map(|id| self.id(id)).collect();
         let emails = self.jmap.mail().emails(account, &ids).await?;
@@ -362,7 +388,7 @@ impl Context<'_> {
 }
 
 /// The words a filter searches for, lower case.
-fn filter_words(filter: &Value) -> Vec<String> {
+fn filter_words(filter: &Value) -> HashSet<String> {
     let mut texts = Vec::new();
     filter_texts(filter, &["text", "body", "subject"], &mut texts);
     let words = texts.iter().flat_map(|text| text.split(|c: char| !c.is_alphanumeric()));
@@ -370,7 +396,11 @@ fn filter_words(filter: &Value) -> Vec<String> {
 }
 
 /// `text` as HTML with the words that begin with one of `words` in `<mark>`; `None` if there is none.
-fn highlight(text: &str, words: &[String]) -> Option<String> {
+fn highlight(text: &str, words: &HashSet<String>) -> Option<String> {
+    let begins = |word: &str| {
+        let word = word.to_lowercase();
+        word.char_indices().any(|(at, c)| words.contains(&word[..at + c.len_utf8()]))
+    };
     let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let mut out = String::with_capacity(text.len() + 32);
     let mut marked = false;
@@ -381,7 +411,7 @@ fn highlight(text: &str, words: &[String]) -> Option<String> {
         rest = &rest[start..];
         let end = rest.find(|c: char| !c.is_alphanumeric()).unwrap_or(rest.len());
         let word = &rest[..end];
-        if !word.is_empty() && words.iter().any(|w| word.to_lowercase().starts_with(w.as_str())) {
+        if begins(word) {
             out.push_str("<mark>");
             out.push_str(&escape(word));
             out.push_str("</mark>");
@@ -406,7 +436,7 @@ mod tests {
             "From: a@x.example\r\nSubject: Hi\r\n\r\nBcc: stays in the body\r\n"
         );
         assert_eq!(identity_id("alice@firma.example").len(), 24);
-        let words = vec!["lun".to_owned()];
+        let words = HashSet::from(["lun".to_owned()]);
         assert_eq!(
             highlight("Lunch <today> & lunacy", &words).as_deref(),
             Some("<mark>Lunch</mark> &lt;today&gt; &amp; <mark>lunacy</mark>")

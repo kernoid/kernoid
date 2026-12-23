@@ -223,6 +223,7 @@ impl Context<'_> {
             sort_order: patch.get("sortOrder").and_then(Value::as_i64),
             is_default: patch.get("isDefault").and_then(Value::as_bool).filter(|_| access.owned),
             is_subscribed: patch.get("isSubscribed").and_then(Value::as_bool),
+            ..AddressBookUpdate::default()
         };
         Ok(groupware.update_addressbook(owner, book, update).await?)
     }
@@ -257,6 +258,7 @@ impl Context<'_> {
             )?,
         };
         let uuids: Vec<Uuid> = wanted.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect();
+        self.hold_stored(groupware, owner, &uuids).await?;
         let data: HashMap<String, (ContactInfo, String)> = groupware
             .contact_data(owner, &uuids)
             .await?
@@ -269,7 +271,7 @@ impl Context<'_> {
             let object =
                 data.get(&id).and_then(|(contact, text)| contact_object(contact, text, get.properties.as_deref()));
             match object {
-                Some(object) => found.list.push(object),
+                Some(object) => found.hold(&self.budget, object)?,
                 None => found.not_found.push(id),
             }
         }

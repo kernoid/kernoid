@@ -70,6 +70,15 @@ pub(crate) enum Put {
     Scheduled,
 }
 
+/// An event stays an event and a task a task: clients of either side know the resource as what it is, and one who may
+/// see it as something else would find it twice, or not at all.
+fn same_component(stored: &str, new: &str) -> Result<()> {
+    if stored == new {
+        return Ok(());
+    }
+    Err(GroupwareError::Invalid(format!("a resource with a {stored} does not become a {new}")))
+}
+
 /// What a write replaces.
 #[derive(Debug, Clone)]
 pub(crate) struct Old {
@@ -155,7 +164,7 @@ impl Groupware {
     ) -> Result<Vec<(EventInfo, String)>> {
         let rows: Vec<Row> = rows.into_iter().collect();
         let tasks: Vec<Uuid> = rows.iter().filter(|row| row.component == "VTODO").map(|row| row.id).collect();
-        let personal = self.personal(viewer, tenant, &tasks).await?;
+        let personal = self.personal(self.pool(), viewer, tenant, &tasks).await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             let own = personal.get(&row.id);
@@ -425,7 +434,7 @@ impl Groupware {
             return Err(GroupwareError::Component(parsed.component.to_string()));
         }
         let existing = sqlx::query!(
-            r#"SELECT e.id, e.size, e.uid, e.data, e.schedule_tag,
+            r#"SELECT e.id, e.size, e.uid, e.component, e.data, e.schedule_tag,
                       greatest(e.modseq, (SELECT p.modseq FROM task_personal p
                                           WHERE p.event_id = e.id AND p.account_id = $3)) AS "modseq!"
                FROM calendar_events e
@@ -461,6 +470,9 @@ impl Groupware {
         {
             // RFC 4791, 5.3.2.1: a resource keeps its UID.
             return Err(GroupwareError::UidConflict(name.to_owned()));
+        }
+        if let Some(row) = &existing {
+            same_component(&row.component, parsed.component)?;
         }
         let id = existing.as_ref().map_or_else(Uuid::now_v7, |row| row.id);
         // What programs keep about a task is not a calendar client's to change, nor to lose (KPR 0004, 20).
@@ -556,7 +568,7 @@ impl Groupware {
         let account = viewer.account();
         let mut change = self.change(account).await?;
         let row = sqlx::query!(
-            r#"SELECT e.calendar_id, e.resource_name, e.uid, e.size, e.data, e.schedule_tag, c.timezone,
+            r#"SELECT e.calendar_id, e.resource_name, e.uid, e.component, e.size, e.data, e.schedule_tag, c.timezone,
                       greatest(e.modseq, (SELECT p.modseq FROM task_personal p
                                           WHERE p.event_id = e.id AND p.account_id = $3)) AS "modseq!"
                FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id
@@ -576,6 +588,7 @@ impl Groupware {
             if parsed.uid != row.uid {
                 return Err(GroupwareError::Invalid("an event keeps its UID".into()));
             }
+            same_component(&row.component, parsed.component)?;
             let (calendar, name) = (row.calendar_id, &row.resource_name);
             event = Some(self.write(&mut change, viewer, calendar, id, name, text, &parsed, Some(old)).await?.event);
         }

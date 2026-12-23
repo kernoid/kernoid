@@ -117,28 +117,43 @@ fn condition(code: StatusCode, condition: Condition) -> DavResponse {
     xml(code, ErrorResponse(condition))
 }
 
-/// The ETag header value of an object or collection.
 /// The ETag of an event: a guest's reduced copy (KPR 0004, 9.1) is not the owner's.
 pub(crate) fn event_etag(event: &EventInfo) -> String {
     format!("\"{}{}\"", event.modseq, if event.reduced { "-r" } else { "" })
 }
 
+/// The ETag header value of an object or collection.
 fn etag(modseq: i64) -> HeaderValue {
     HeaderValue::from_str(&format!("\"{modseq}\"")).expect("digits")
 }
 
-/// `If-Match` / `If-None-Match: *` of a write (RFC 4918, 10.4; RFC 7232).
-fn expect(headers: &HeaderMap) -> Expect {
-    if headers.get(header::IF_NONE_MATCH).is_some_and(|value| value.as_bytes() == b"*") {
-        return Expect::New;
+/// Whether one of the entity tags of a header is that of `current`, or `*` and there is something (RFC 9110, 13.1);
+/// `None` without the header. Weak tags count too: what stands between compresses and weakens them.
+fn names(headers: &HeaderMap, name: header::HeaderName, current: Option<i64>) -> Option<bool> {
+    let mut values = headers.get_all(name).iter().peekable();
+    values.peek()?;
+    let current = current.map(|modseq| format!("\"{modseq}\""));
+    Some(values.any(|value| {
+        value.to_str().unwrap_or_default().split(',').map(str::trim).any(|tag| {
+            let tag = tag.trim_start_matches("W/");
+            current.as_deref().is_some_and(|current| tag == "*" || tag == current || tag == current.trim_matches('"'))
+        })
+    }))
+}
+
+/// `If-Match` and `If-None-Match` of a write (RFC 9110, 13.1.1 and 13.1.2) of what now is at `current`. What holds is
+/// checked once more under the store's lock, by the version it was found at.
+fn expect(headers: &HeaderMap, current: Option<i64>) -> Result<Expect, Error> {
+    let wanted = names(headers, header::IF_MATCH, current);
+    let unwanted = names(headers, header::IF_NONE_MATCH, current);
+    if wanted == Some(false) || unwanted == Some(true) {
+        return Err(Error::Status(StatusCode::PRECONDITION_FAILED));
     }
-    match headers.get(header::IF_MATCH).and_then(|value| value.to_str().ok()) {
-        Some("*") | None => Expect::Any,
-        Some(value) => value
-            .split(',')
-            .find_map(|tag| tag.trim().trim_start_matches("W/").trim_matches('"').parse().ok())
-            .map_or(Expect::Version(-1), Expect::Version),
-    }
+    Ok(match current {
+        _ if wanted.is_none() && unwanted.is_none() => Expect::Any,
+        Some(version) => Expect::Version(version),
+        None => Expect::New,
+    })
 }
 
 impl Dav {
@@ -219,7 +234,7 @@ impl Dav {
                     ),
                     other => other.into(),
                 })?;
-                self.report(&user, origin, node, &headers, report).await
+                self.report(&user, origin, node, report).await
             }
             "GET" | "HEAD" => {
                 let node = self.resolve(&user, &target).await?;
@@ -469,7 +484,6 @@ impl Dav {
             Target::CalendarObject(..) => Error::Condition(StatusCode::FORBIDDEN, Condition::SupportedCalendarData),
             _ => Error::Condition(StatusCode::FORBIDDEN, Condition::SupportedAddressData),
         })?;
-        let mut expect = expect(headers);
         let (status_code, modseq, schedule_tag, changed) = match target {
             Target::CalendarObject(home, segment, name) => {
                 if *home != user.id {
@@ -483,20 +497,20 @@ impl Dav {
                 if *level < Level::Write {
                     return Err(Error::Forbidden);
                 }
+                let old = self.groupware.event_by_name(viewer, info.id, name).await?;
+                let mut expect = expect(headers, old.as_ref().map(|event| event.modseq))?;
+                if old.as_ref().is_some_and(|event| event.reduced) {
+                    return Err(GroupwareError::Private.into());
+                }
                 if let Some(wanted) = headers.get("if-schedule-tag-match").and_then(|value| value.to_str().ok()) {
                     let tag = wanted.trim().trim_matches('"').parse().unwrap_or(-1_i64);
-                    let current = self.groupware.event_by_name(viewer, info.id, name).await?;
-                    if current.is_none_or(|event| event.schedule_tag != tag) {
+                    if old.as_ref().is_none_or(|event| event.schedule_tag != tag) {
                         return Err(Error::Status(StatusCode::PRECONDITION_FAILED));
                     }
                     // Checked once more under the store's lock; an ETag beside it already names one version.
                     if expect == Expect::Any {
                         expect = Expect::ScheduleTag(tag);
                     }
-                }
-                let old = self.groupware.event_by_name(viewer, info.id, name).await?;
-                if old.as_ref().is_some_and(|event| event.reduced) {
-                    return Err(GroupwareError::Private.into());
                 }
                 let taken = self.taken(viewer, origin, old.map(|event| event.id), text).await?;
                 let text = taken.as_deref().unwrap_or(text);
@@ -527,6 +541,7 @@ impl Dav {
                 }
                 let viewer = collection.viewer(user.id);
                 let old = self.groupware.contact_by_name(viewer.account(), info.id, name).await?;
+                let expect = expect(headers, old.as_ref().map(|contact| contact.modseq))?;
                 let taken = self.taken(viewer, origin, old.map(|contact| contact.id), text).await?;
                 let text = taken.as_deref().unwrap_or(text);
                 let (contact, created) = self.groupware.put_contact(viewer, info.id, name, text, expect).await?;
@@ -549,15 +564,12 @@ impl Dav {
     }
 
     async fn delete(&self, user: &PrincipalInfo, node: Node, headers: &HeaderMap) -> Result<DavResponse, Error> {
-        let expect = match expect(headers) {
-            Expect::New => return Err(Error::Status(StatusCode::PRECONDITION_FAILED)),
-            other => other,
-        };
         match node {
             Node::Event(collection, event) => {
                 if collection.level() < Level::Write {
                     return Err(Error::Forbidden);
                 }
+                let expect = expect(headers, Some(event.modseq))?;
                 // `Schedule-Reply: F` keeps an attendee's removal quiet (RFC 6638, 8.1).
                 if headers.get("schedule-reply").is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"F")) {
                     self.groupware.destroy_event(collection.viewer(user.id), event.id, expect).await?;
@@ -569,6 +581,7 @@ impl Dav {
                 if collection.level() < Level::Write {
                     return Err(Error::Forbidden);
                 }
+                let expect = expect(headers, Some(contact.modseq))?;
                 self.groupware.destroy_contact(collection.owner(), contact.id, expect).await?;
             }
             Node::Collection(Collection::Calendar { owner, info, level, .. }) => {
@@ -618,7 +631,8 @@ impl Dav {
                 }
                 let id = self.groupware.create_calendar(user.id, new).await?;
                 if !dead.is_empty() {
-                    self.groupware.set_calendar_dead_properties(user.id, id, dead.to_stored()).await?;
+                    let update = CalendarUpdate { dead_properties: Some(dead.to_stored()), ..Default::default() };
+                    self.groupware.update_calendar(user.id, id, update).await?;
                 }
             }
             Target::Addressbook(home, segment) if *home == user.id => {
@@ -665,12 +679,25 @@ impl Dav {
 
     async fn proppatch(&self, user: &PrincipalInfo, node: Node, update: PropertyUpdate) -> Result<DavResponse, Error> {
         let href = node.href(user.id);
-        let changed: Vec<DavPropertyValue> = update
-            .set
-            .iter()
-            .map(|prop| DavPropertyValue::empty(prop.property.clone()))
-            .chain(update.remove.iter().cloned().map(DavPropertyValue::empty))
-            .collect();
+        let set = update.set.iter().map(|prop| (&prop.property, true));
+        let named: Vec<_> = set.chain(update.remove.iter().map(|prop| (prop, false))).collect();
+        // All or nothing (RFC 4918, 9.2): one that cannot be changed, and the others stay as they are too.
+        let (kept, others): (Vec<_>, Vec<_>) =
+            named.iter().partition(|(property, is_set)| !changeable(&node, property, *is_set));
+        let list = |properties: Vec<&(&DavProperty, bool)>| {
+            PropStat::new_list(
+                properties.into_iter().map(|(property, _)| DavPropertyValue::empty((*property).clone())).collect(),
+            )
+        };
+        if !kept.is_empty() {
+            let mut refused = list(kept).with_status(StatusCode::FORBIDDEN);
+            refused.error = Some(Condition::CannotModifyProtectedProperty);
+            let mut stats = vec![refused];
+            if !others.is_empty() {
+                stats.push(list(others).with_status(StatusCode::FAILED_DEPENDENCY));
+            }
+            return Ok(xml(StatusCode::MULTI_STATUS, MultiStatus::new(vec![Response::new_propstat(href, stats)])));
+        }
         match node {
             Node::Collection(Collection::Calendar { owner, info, level, .. }) => {
                 if level < Level::Admin {
@@ -693,6 +720,9 @@ impl Dav {
                         DavProperty::CalDav(CalDavProperty::Named(CalDavName::CalendarDescription)) => {
                             new.description = None;
                         }
+                        DavProperty::CalDav(CalDavProperty::Named(
+                            CalDavName::TimezoneId | CalDavName::CalendarTimezone,
+                        )) => new.timezone = None,
                         DavProperty::Dead(name) => {
                             dead.remove(&name.ns, &name.name);
                             if name.name == "calendar-color" {
@@ -708,10 +738,10 @@ impl Dav {
                     color: Some(new.color),
                     sort_order: Some(new.sort_order),
                     timezone: Some(new.timezone),
+                    dead_properties: Some(dead.to_stored()),
                     ..Default::default()
                 };
                 self.groupware.update_calendar(owner, info.id, update).await?;
-                self.groupware.set_calendar_dead_properties(owner, info.id, dead.to_stored()).await?;
             }
             Node::Collection(Collection::Addressbook { owner, info, level, .. }) => {
                 if level < Level::Admin {
@@ -743,16 +773,12 @@ impl Dav {
                         _ => {}
                     }
                 }
+                update_.dead_properties = Some(dead.to_stored());
                 self.groupware.update_addressbook(owner, info.id, update_).await?;
-                self.groupware.set_addressbook_dead_properties(owner, info.id, dead.to_stored()).await?;
             }
-            _ => {
-                let response =
-                    Response::new_propstat(href, vec![PropStat::new_list(changed).with_status(StatusCode::FORBIDDEN)]);
-                return Ok(xml(StatusCode::MULTI_STATUS, MultiStatus::new(vec![response])));
-            }
+            _ => return Err(Error::Forbidden),
         }
-        let response = Response::new_propstat(href, vec![PropStat::new_list(changed)]);
+        let response = Response::new_propstat(href, vec![list(others)]);
         Ok(xml(StatusCode::MULTI_STATUS, MultiStatus::new(vec![response])))
     }
 
@@ -862,7 +888,6 @@ impl Dav {
         user: &PrincipalInfo,
         origin: &str,
         node: Node,
-        headers: &RequestHeaders,
         report: Report,
     ) -> Result<DavResponse, Error> {
         match report {
@@ -900,7 +925,8 @@ impl Dav {
                     if !query::calendar_matches(&parsed, &query.filters, &instances, default_tz.clone()) {
                         continue;
                     }
-                    contents.insert(event.id, Content { text: Some(text.clone()), instances: Some(instances) });
+                    let instances = Some((instances, default_tz.clone()));
+                    contents.insert(event.id, Content { text: Some(text.clone()), instances });
                     nodes.push(Node::Event(collection.clone(), event));
                 }
                 let multistatus = self.multistatus(user, origin, nodes, &query.properties, contents).await?;
@@ -1026,7 +1052,6 @@ impl Dav {
                     (WebDavProperty::DisplayName.into(), "Name"),
                     (CalDavName::CalendarUserAddressSet.into(), "Address"),
                 ]);
-                let _ = headers;
                 Ok(xml(StatusCode::OK, set))
             }
         }
@@ -1110,6 +1135,26 @@ fn timestamp(value: i64) -> Option<jiff::Timestamp> {
 
 /// A property of `MKCALENDAR` or `PROPPATCH` on a calendar: the known ones change the calendar, the rest are kept
 /// as dead properties. Apple's colour and order also set the calendar's own.
+/// Whether `PROPPATCH` may set (or else remove) a property of what `node` is: what kernoid does not know, and of a
+/// collection what belongs to its owner.
+fn changeable(node: &Node, property: &DavProperty, is_set: bool) -> bool {
+    match (node, property) {
+        (Node::Collection(Collection::Calendar { .. } | Collection::Addressbook { .. }), DavProperty::Dead(_)) => true,
+        // It always has a name.
+        (
+            Node::Collection(Collection::Calendar { .. } | Collection::Addressbook { .. }),
+            DavProperty::WebDav(WebDavProperty::DisplayName),
+        ) => is_set,
+        (Node::Collection(Collection::Calendar { .. }), DavProperty::CalDav(CalDavProperty::Named(name))) => {
+            matches!(name, CalDavName::CalendarDescription | CalDavName::CalendarTimezone | CalDavName::TimezoneId)
+        }
+        (Node::Collection(Collection::Addressbook { .. }), DavProperty::CardDav(CardDavProperty::Named(name))) => {
+            matches!(name, CardDavName::AddressbookDescription)
+        }
+        _ => false,
+    }
+}
+
 fn apply_calendar_prop(prop: &DavPropertyValue, new: &mut NewCalendar, dead: &mut DeadProperties) {
     match (&prop.property, &prop.value) {
         (DavProperty::WebDav(WebDavProperty::DisplayName), DavValue::String(name)) => new.name = name.clone(),

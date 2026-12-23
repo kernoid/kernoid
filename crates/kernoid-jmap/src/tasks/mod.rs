@@ -22,7 +22,7 @@ use crate::{
     instances,
     instances::{Named, Which},
     js,
-    method::{self, Found, Object, SetError, Since, account_id, account_not_found, all_ids, respond, strings},
+    method::{self, Found, Object, SetError, Since, account_id, account_not_found, all_ids, respond},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -329,6 +329,7 @@ impl Context<'_> {
         let mut bases: Vec<Uuid> = named.iter().filter_map(|(_, named)| Some(named.as_ref()?.base)).collect();
         bases.sort_unstable();
         bases.dedup();
+        self.hold_stored(groupware, tasks.owner, &bases).await?;
         let stored = self.stored(&tasks, &bases).await?;
         let mut found = Found::default();
         for (id, named) in named {
@@ -345,7 +346,7 @@ impl Context<'_> {
             };
             window.cut(&mut object);
             select(&mut object, get.properties.as_deref());
-            found.list.push(Value::Object(object));
+            found.hold(&self.budget, Value::Object(object))?;
         }
         found.answer("Task/get", tasks.owner, state)
     }
@@ -384,10 +385,7 @@ impl Context<'_> {
         owner: Uuid,
         keep: impl Fn(&mut Object) -> bool,
     ) -> MethodResult {
-        let ids = strings(args, "blobIds")?;
-        if ids.len() > crate::MAX_OBJECTS_IN_GET {
-            return Err(MethodError::new("requestTooLarge", "too many blobs"));
-        }
+        let ids = method::ids(args, "blobIds")?;
         let mut parsed = Object::new();
         let (mut not_parsable, mut not_found) = (Vec::new(), Vec::new());
         for blob in ids {
@@ -408,7 +406,9 @@ impl Context<'_> {
             if objects.is_empty() {
                 not_parsable.push(blob);
             } else {
-                parsed.insert(blob, json!(objects));
+                let objects = json!(objects);
+                self.budget.hold_value(&objects)?;
+                parsed.insert(blob, objects);
             }
         }
         let list = |ids: Vec<String>| if ids.is_empty() { Value::Null } else { json!(ids) };

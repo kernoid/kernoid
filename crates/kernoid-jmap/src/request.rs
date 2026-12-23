@@ -12,6 +12,7 @@ use crate::{
     CALENDARS, CONTACTS, CORE, Caller, FILE_LINKS, FILE_VERSIONS, FILENODE, Jmap, MAIL, MAX_CALLS_IN_REQUEST, OPENPGP,
     PRINCIPALS, SUBMISSION, VACATION,
     blob_methods::BLOB,
+    budget::{Budget, Exceeded, cost},
     method::{self, Object, Since, account_id, account_not_found, state_mismatch},
 };
 
@@ -110,6 +111,8 @@ pub(crate) struct Context<'a> {
     pub caller: &'a Caller,
     /// Creation ids of this request and the ids they became (RFC 8620, 5.3).
     pub created: HashMap<String, String>,
+    /// The bytes it may hold in memory.
+    pub budget: Budget,
 }
 
 impl Context<'_> {
@@ -156,6 +159,17 @@ impl Context<'_> {
         if access.any() { Ok((owner, access)) } else { Err(account_not_found()) }
     }
 
+    /// Counts what events, tasks or contacts of `owner` take, before they are read – all at once.
+    pub async fn hold_stored(
+        &self,
+        groupware: &kernoid_groupware::Groupware,
+        owner: Uuid,
+        ids: &[Uuid],
+    ) -> Result<(), MethodError> {
+        let bytes = groupware.stored_size(owner, ids).await?;
+        Ok(self.budget.hold(usize::try_from(bytes).unwrap_or(usize::MAX))?)
+    }
+
     /// An id, or `#creationId` of something created earlier in this request.
     pub fn id(&self, value: &str) -> Option<Uuid> {
         match value.strip_prefix('#') {
@@ -165,37 +179,57 @@ impl Context<'_> {
     }
 }
 
+/// What a pointer leads to, not copied yet.
+enum Pointed<'v> {
+    One(&'v Value),
+    Many(Vec<&'v Value>),
+}
+
+impl Pointed<'_> {
+    /// A copy, as far as the request may hold it: many references to one large result multiply it.
+    fn copy(self, budget: &Budget) -> Result<Value, Exceeded> {
+        match self {
+            Self::One(value) => {
+                budget.hold_value(value)?;
+                Ok(value.clone())
+            }
+            Self::Many(values) => {
+                budget.hold(values.iter().map(|value| cost(value)).sum())?;
+                Ok(Value::Array(values.into_iter().cloned().collect()))
+            }
+        }
+    }
+}
+
 /// Follows a JSON pointer, where `*` maps over an array and flattens arrays of arrays (RFC 8620, 3.7).
-fn pointer(value: &Value, path: &str) -> Option<Value> {
-    let Some(path) = path.strip_prefix('/') else { return if path.is_empty() { Some(value.clone()) } else { None } };
-    let (token, rest) = match path.split_once('/') {
-        Some((token, rest)) => (token, Some(rest)),
-        None => (path, None),
+fn pointer<'v>(value: &'v Value, path: &str) -> Option<Pointed<'v>> {
+    let Some(path) = path.strip_prefix('/') else { return path.is_empty().then_some(Pointed::One(value)) };
+    let (token, rest) = match path.find('/') {
+        Some(at) => (&path[..at], &path[at..]),
+        None => (path, ""),
     };
     let token = token.replace("~1", "/").replace("~0", "~");
-    let next = |value: &Value| match rest {
-        Some(rest) => pointer(value, &format!("/{rest}")),
-        None => Some(value.clone()),
-    };
     match value {
         Value::Array(items) if token == "*" => {
             let mut out = Vec::new();
             for item in items {
-                match next(item)? {
-                    Value::Array(inner) => out.extend(inner),
-                    other => out.push(other),
+                match pointer(item, rest)? {
+                    Pointed::One(Value::Array(inner)) => out.extend(inner),
+                    Pointed::One(other) => out.push(other),
+                    Pointed::Many(inner) => out.extend(inner),
                 }
             }
-            Some(Value::Array(out))
+            Some(Pointed::Many(out))
         }
-        Value::Array(items) => next(items.get(token.parse::<usize>().ok()?)?),
-        Value::Object(map) => next(map.get(&token)?),
+        Value::Array(items) => pointer(items.get(token.parse::<usize>().ok()?)?, rest),
+        Value::Object(map) => pointer(map.get(&token)?, rest),
         _ => None,
     }
 }
 
 /// Replaces `#name` arguments by what they refer to.
-fn resolve(args: &mut Object, responses: &[(String, Value, String)]) -> Result<(), MethodError> {
+fn resolve(args: &mut Object, responses: &[(String, Value, String)], budget: &Budget) -> Result<(), MethodError> {
+    budget.check()?;
     let references: Vec<String> = args.keys().filter(|key| key.starts_with('#')).cloned().collect();
     for key in references {
         let name = &key[1..];
@@ -215,7 +249,7 @@ fn resolve(args: &mut Object, responses: &[(String, Value, String)]) -> Result<(
             .find(|(response, _, call)| call == of && response == method)
             .and_then(|(_, result, _)| pointer(result, path))
             .ok_or_else(|| MethodError::new("invalidResultReference", format!("no result for #{name}")))?;
-        args.insert(name.to_owned(), found);
+        args.insert(name.to_owned(), found.copy(budget)?);
     }
     Ok(())
 }
@@ -292,7 +326,8 @@ impl Jmap {
         if calls.len() > MAX_CALLS_IN_REQUEST {
             return Err(RequestError::Limit("maxCallsInRequest"));
         }
-        let mut context = Context { jmap: self, caller, created: HashMap::new() };
+        let mut context =
+            Context { jmap: self, caller, created: HashMap::new(), budget: Budget::new(self.mail.max_message_size()) };
         if let Some(Value::Object(ids)) = request.get("createdIds") {
             for (creation, id) in ids {
                 if let Some(id) = id.as_str() {
@@ -308,12 +343,16 @@ impl Jmap {
                 return Err(RequestError::NotRequest("a method call is [name, arguments, id]".into()));
             };
             let mut args = args.clone();
-            let result = match resolve(&mut args, &responses) {
+            let before = context.budget.held();
+            let result = match resolve(&mut args, &responses, &context.budget) {
                 Ok(()) => self.call(&mut context, name, args).await,
                 Err(error) => Err(error),
             };
+            // What the call held is dropped with it; what it answered stays.
+            context.budget.back_to(before);
             match result {
                 Ok(results) => {
+                    context.budget.count(&results);
                     for (response, value) in results {
                         responses.push((response, value, id.to_owned()));
                     }
@@ -496,10 +535,15 @@ mod tests {
     #[test]
     fn pointers_map_over_arrays() {
         let result = json!({ "ids": ["a", "b"], "list": [{ "threadId": "t1", "emailIds": ["e1", "e2"] }, { "threadId": "t2", "emailIds": ["e3"] }] });
-        assert_eq!(pointer(&result, "/ids"), Some(json!(["a", "b"])));
-        assert_eq!(pointer(&result, "/list/*/threadId"), Some(json!(["t1", "t2"])));
-        assert_eq!(pointer(&result, "/list/*/emailIds"), Some(json!(["e1", "e2", "e3"])));
-        assert_eq!(pointer(&result, "/list/1/threadId"), Some(json!("t2")));
-        assert_eq!(pointer(&result, "/missing"), None);
+        let found = |path: &str| pointer(&result, path).map(|found| found.copy(&Budget::new(0)).unwrap());
+        assert_eq!(found("/ids"), Some(json!(["a", "b"])));
+        assert_eq!(found("/ids/*"), Some(json!(["a", "b"])));
+        assert_eq!(found("/list/*/threadId"), Some(json!(["t1", "t2"])));
+        assert_eq!(found("/list/*/emailIds"), Some(json!(["e1", "e2", "e3"])));
+        assert_eq!(found("/list/*/emailIds/*"), Some(json!(["e1", "e2", "e3"])));
+        assert_eq!(found("/list/1/threadId"), Some(json!("t2")));
+        assert_eq!(found(""), Some(result.clone()));
+        assert_eq!(found("ids"), None);
+        assert_eq!(found("/missing"), None);
     }
 }

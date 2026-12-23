@@ -7,6 +7,7 @@
 mod attached;
 pub mod blob;
 mod blob_methods;
+mod budget;
 mod calendars;
 mod contacts;
 mod email;
@@ -421,7 +422,7 @@ impl Jmap {
                 "maxMailboxesPerEmail": null,
                 "maxMailboxDepth": null,
                 "maxSizeMailboxName": 255,
-                "maxSizeAttachmentsPerEmail": self.max_size,
+                "maxSizeAttachmentsPerEmail": self.mail.max_message_size(),
                 "emailQuerySortOptions": query::SORT_PROPERTIES,
                 "mayCreateTopLevelMailbox": access.store.contains(kernoid_mail::Rights::CREATE),
             }),

@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{
     Attempts, EventChange, EventInfo, Expect, Groupware, GroupwareError, Result, Viewer, Written, attachments,
     event::Put,
-    scheduling::{self, ItipError, Received},
+    scheduling::{self, ItipError, Received, Sender},
 };
 
 /// What a write that may schedule did.
@@ -225,9 +225,6 @@ impl Groupware {
         }
         let uid =
             scheduling::uid(&itip).ok_or_else(|| GroupwareError::Invalid("an iTIP message without UID".into()))?;
-        if !scheduling::sender_allowed(&itip, &sender) {
-            return Err(GroupwareError::Invalid("the sender is neither organizer nor attendee".into()));
-        }
         let task = itip.schedulable().any(|component| component.is("VTODO"));
         let known = self.events_by_uid(viewer, &uid).await?;
         let (existing, stored) = match known.into_iter().find(|event| (event.component == "VTODO") == task) {
@@ -241,7 +238,8 @@ impl Groupware {
         if existing.is_none() && itip.method().as_deref() != Some("REQUEST") {
             return Err(GroupwareError::NotFound("the event"));
         }
-        match scheduling::receive(stored.as_ref(), &itip, &addresses, &sender).map_err(scheduling)? {
+        let from = Sender::new(&sender).with_aliases(self.addresses_beside(&sender).await?);
+        match scheduling::receive(stored.as_ref(), &itip, &addresses, &from).map_err(scheduling)? {
             Received::Store(object) => {
                 let text = object.to_string();
                 let change = EventChange {

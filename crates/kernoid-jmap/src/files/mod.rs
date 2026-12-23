@@ -187,7 +187,7 @@ impl Jmap {
                 }
             }
             BlobId::Email(_) | BlobId::Part(..) if caller.mail && access.owned => {
-                let bytes = self.blob_bytes(&kernoid_mail::Access::own(caller.account), blob).await?;
+                let bytes = self.blob_bytes(&kernoid_mail::Access::own(caller.account), blob).await.ok()?;
                 files.store_bytes(access.owner, bytes).await.ok()
             }
             BlobId::Email(_) | BlobId::Part(..) => None,

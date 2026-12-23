@@ -9,6 +9,7 @@ use kernoid_mail::StoreChange;
 use kernoid_pim::{Component, Property, ical, task::EXTERNAL_PROPERTY};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sqlx::PgExecutor;
 use uuid::Uuid;
 
 use crate::{
@@ -160,11 +161,16 @@ impl Groupware {
             self.ensure_task_list(account).await?;
         }
         let lists = self.calendars(account).await?.into_iter().filter(|calendar| calendar.takes(Side::Tasks)).collect();
-        self.as_seen(viewer, lists).await
+        self.as_seen(self.pool(), viewer, lists).await
     }
 
     /// Lists as the viewer has them: a guest with what they keep for themselves.
-    pub(crate) async fn as_seen(&self, viewer: Viewer, mut lists: Vec<CalendarInfo>) -> Result<Vec<CalendarInfo>> {
+    pub(crate) async fn as_seen(
+        &self,
+        connection: impl PgExecutor<'_>,
+        viewer: Viewer,
+        mut lists: Vec<CalendarInfo>,
+    ) -> Result<Vec<CalendarInfo>> {
         if viewer.is_owner() {
             return Ok(lists);
         }
@@ -176,7 +182,7 @@ impl Groupware {
             viewer.user(),
             viewer.account(),
         )
-        .fetch_all(self.pool())
+        .fetch_all(connection)
         .await?;
         for list in &mut lists {
             let row = own.iter().find(|row| row.calendar_id == list.id);
@@ -404,16 +410,19 @@ impl Groupware {
             )
             .execute(change.connection())
             .await?;
-            sqlx::query!(
+            let gone = sqlx::query_as!(
+                Gone,
                 "DELETE FROM task_notifications WHERE id IN (
                      SELECT id FROM task_notifications WHERE account_id = $1 AND recipient = $2
-                     ORDER BY created_at DESC, id DESC OFFSET $3)",
+                     ORDER BY created_at DESC, id DESC OFFSET $3)
+                 RETURNING id, recipient, calendar_id",
                 account,
                 person,
                 MAX_NOTIFICATIONS,
             )
-            .execute(change.connection())
+            .fetch_all(change.connection())
             .await?;
+            forget(change, modseq, &gone).await?;
             let entry = Entry {
                 only_for: Some(*person),
                 ..Entry::new(ObjectType::TaskNotification, id, Change::Created).in_collection(tell.list, None)
@@ -476,16 +485,57 @@ impl Groupware {
         change.commit().await?;
         Ok(())
     }
+
+    /// Removes notifications about tasks older than 30 days (KPR 0004, 16), told to whose they are as destroyed;
+    /// returns how many went. For the worker.
+    pub async fn prune_task_notifications(&self, limit: i64) -> Result<u64> {
+        let old = sqlx::query!(
+            r#"SELECT account_id, array_agg(id) AS "ids!" FROM (
+                   SELECT account_id, id FROM task_notifications WHERE created_at < now() - interval '30 days'
+                   LIMIT $1) AS old
+               GROUP BY account_id"#,
+            limit
+        )
+        .fetch_all(self.pool())
+        .await?;
+        let mut removed = 0;
+        for old in old {
+            let mut change = self.change(old.account_id).await?;
+            let gone = sqlx::query_as!(
+                Gone,
+                "DELETE FROM task_notifications WHERE id = ANY($1) RETURNING id, recipient, calendar_id",
+                &old.ids
+            )
+            .fetch_all(change.connection())
+            .await?;
+            if gone.is_empty() {
+                continue;
+            }
+            let modseq = change.next_modseq().await?;
+            forget(&mut change, modseq, &gone).await?;
+            change.commit().await?;
+            removed += gone.len() as u64;
+        }
+        Ok(removed)
+    }
 }
 
-/// Removes notifications about tasks older than 30 days (KPR 0004, 16); returns how many went. For the worker.
-pub async fn prune_task_notifications(pool: &kernoid_store::PgPool, limit: i64) -> Result<u64> {
-    let gone = sqlx::query!(
-        "DELETE FROM task_notifications WHERE id IN (
-             SELECT id FROM task_notifications WHERE created_at < now() - interval '30 days' LIMIT $1)",
-        limit
-    )
-    .execute(pool)
-    .await?;
-    Ok(gone.rows_affected())
+/// A notification that was removed, and whose it was.
+struct Gone {
+    id: Uuid,
+    recipient: Uuid,
+    calendar_id: Uuid,
+}
+
+/// Tells those whose notifications they were that they are destroyed.
+async fn forget(change: &mut StoreChange, modseq: i64, gone: &[Gone]) -> Result<()> {
+    let account = change.account();
+    for gone in gone {
+        let entry = Entry {
+            only_for: Some(gone.recipient),
+            ..Entry::new(ObjectType::TaskNotification, gone.id, Change::Destroyed).in_collection(gone.calendar_id, None)
+        };
+        changes::record(change.connection(), account, modseq, entry).await?;
+    }
+    Ok(())
 }

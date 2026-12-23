@@ -29,6 +29,14 @@ pub struct SealedItem {
     pub updated: Timestamp,
 }
 
+/// Who has the key of an encrypted collection.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CollectionKeys {
+    /// Wrapped for the member asked about.
+    pub sealed: Option<Vec<u8>>,
+    pub members: Vec<Uuid>,
+}
+
 /// Whether a collection of the account is encrypted, and whether it is one at all.
 async fn sealed_collection(connection: &mut PgConnection, account: Uuid, collection: Uuid) -> Result<bool> {
     let row = sqlx::query_scalar!(
@@ -241,56 +249,72 @@ impl Groupware {
         Ok(())
     }
 
-    /// The collection's secret key wrapped for `member`, if a member gave it to them.
-    pub async fn collection_key(&self, collection: Uuid, member: Uuid) -> Result<Option<Vec<u8>>> {
-        Ok(sqlx::query_scalar!(
-            "SELECT sealed FROM collection_keys WHERE collection_id = $1 AND account_id = $2",
+    /// The keys of a collection of `account`: its secret key wrapped for `member`, if it was given to them, and the
+    /// accounts that have it. A plain collection has none.
+    pub async fn collection_keys(&self, account: Uuid, collection: Uuid, member: Uuid) -> Result<CollectionKeys> {
+        let mut read = self.read(account).await?;
+        sealed_collection(read.connection(), account, collection).await?;
+        let rows = sqlx::query!(
+            r#"SELECT account_id, CASE WHEN account_id = $2 THEN sealed END AS sealed
+               FROM collection_keys WHERE collection_id = $1 ORDER BY account_id"#,
             collection,
             member,
         )
-        .fetch_optional(self.pool())
-        .await?)
-    }
-
-    /// The accounts that have the collection's key.
-    pub async fn collection_members(&self, collection: Uuid) -> Result<Vec<Uuid>> {
-        Ok(sqlx::query_scalar!(
-            "SELECT account_id FROM collection_keys WHERE collection_id = $1 ORDER BY account_id",
-            collection,
-        )
-        .fetch_all(self.pool())
-        .await?)
-    }
-
-    /// Gives a member the collection's key (or replaces it); `None` takes it away. Who may do it is checked by the
-    /// caller (the collection's owner or who shares it).
-    pub async fn set_collection_key(&self, collection: Uuid, member: Uuid, sealed: Option<&[u8]>) -> Result<()> {
-        match sealed {
-            Some(sealed) if sealed.is_empty() || sealed.len() > MAX_KEY => {
-                Err(GroupwareError::Invalid("a wrapped key has 1 to 65536 bytes".into()))
-            }
-            Some(sealed) => {
-                sqlx::query!(
-                    "INSERT INTO collection_keys (collection_id, account_id, sealed) VALUES ($1, $2, $3)
-                     ON CONFLICT (collection_id, account_id) DO UPDATE SET sealed = $3, created_at = now()",
-                    collection,
-                    member,
-                    sealed,
-                )
-                .execute(self.pool())
-                .await?;
-                Ok(())
-            }
-            None => {
-                sqlx::query!(
-                    "DELETE FROM collection_keys WHERE collection_id = $1 AND account_id = $2",
-                    collection,
-                    member
-                )
-                .execute(self.pool())
-                .await?;
-                Ok(())
-            }
+        .fetch_all(read.connection())
+        .await?;
+        read.finish().await?;
+        let mut keys = CollectionKeys::default();
+        for row in rows {
+            keys.members.push(row.account_id);
+            keys.sealed = row.sealed.or(keys.sealed);
         }
+        Ok(keys)
+    }
+
+    /// Gives members the key of an encrypted collection of `account` (or replaces it); `None` takes it away. All of it
+    /// or nothing, and the store's state moves: a new member hears that its key is there. Whether the caller
+    /// administers the collection – owns it, or shares it at `admin` – it has checked.
+    pub async fn set_collection_keys(
+        &self,
+        account: Uuid,
+        collection: Uuid,
+        members: &[(Uuid, Option<Vec<u8>>)],
+    ) -> Result<()> {
+        if members.iter().any(|(_, key)| key.as_ref().is_some_and(|key| key.is_empty() || key.len() > MAX_KEY)) {
+            return Err(GroupwareError::Invalid("a wrapped key has 1 to 65536 bytes".into()));
+        }
+        let mut change = self.change(account).await?;
+        if !sealed_collection(change.connection(), account, collection).await? {
+            return Err(GroupwareError::Invalid("the collection is not encrypted".into()));
+        }
+        for (member, key) in members {
+            match key {
+                Some(sealed) => {
+                    sqlx::query!(
+                        "INSERT INTO collection_keys (collection_id, account_id, sealed) VALUES ($1, $2, $3)
+                         ON CONFLICT (collection_id, account_id) DO UPDATE SET sealed = $3, created_at = now()",
+                        collection,
+                        member,
+                        sealed,
+                    )
+                    .execute(change.connection())
+                    .await?
+                }
+                None => {
+                    sqlx::query!(
+                        "DELETE FROM collection_keys WHERE collection_id = $1 AND account_id = $2",
+                        collection,
+                        member
+                    )
+                    .execute(change.connection())
+                    .await?
+                }
+            };
+        }
+        if !members.is_empty() {
+            changed(&mut change, collection).await?;
+        }
+        change.commit().await?;
+        Ok(())
     }
 }

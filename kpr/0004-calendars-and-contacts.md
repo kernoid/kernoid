@@ -59,6 +59,8 @@ PostgreSQL holds in the clear only what finding needs:
   whether the account organizes it;
 - **contacts:** the `UID`, the kind (`individual`, `group`, …) and the email addresses (lower case).
 
+A resource keeps its `UID` and its kind: an event does not become a task, nor the other way round.
+
 Everything else – text matches, exact times of recurring instances – is decided after opening the candidates the index
 finds. Recurrences are expanded in the calendar's time zone for floating times. An override with `RANGE=THISANDFUTURE`
 changes its instance and all later ones without an override of their own: they are moved by as much as it is – on the clock,
@@ -113,7 +115,7 @@ An event's **ETag** is the `modseq` of its last change.
 
 When scheduling changes an event (section 7), a **notification** records it for the account – which event, what
 changed, by whom – as JMAP's `CalendarEventNotification`. The account destroys notifications; they are removed after
-30 days.
+30 days, which `CalendarEventNotification/changes` tells like any other destruction.
 
 ## 7. Scheduling
 
@@ -127,15 +129,40 @@ Invitations follow iTIP (RFC 5546) carried by mail, iMIP (RFC 6047). The server 
   `SCHEDULE-AGENT=CLIENT` is left to the client. Recipients that are accounts of the installation get the email
   delivered at once and the message applied to their calendars.
 - **Receiving.** A delivered email (KPR 0002) with a `text/calendar` part carrying a method is applied to the
-  recipient's calendars only if **the sender is who the iTIP message names**: the `From` address is the organizer
-  (`REQUEST`, `ADD`, `CANCEL`) or the answering attendee (`REPLY`), and the email passed DMARC for that address or was
-  sent by an account of the instance. Then:
-  - a `REQUEST` for an unknown event adds it to the default calendar with the recipient's participation
-    `NEEDS-ACTION`; for a known one it updates it;
-  - a `REPLY` updates that attendee's participation in the organizer's event;
-  - a `CANCEL` marks the event or instance cancelled.
+  recipient's calendars only if the sender is authenticated – the email passed DMARC for its `From` address, or was sent
+  by an account of the instance – and **may do what the message asks**. What the account has stored decides that, never
+  what the message says of itself:
 
-  Each such change writes a notification. The email stays in the mailbox either way.
+  | Method | Without a stored copy | With one |
+  |---|---|---|
+  | `REQUEST` | the organizer the message names | the stored organizer |
+  | `ADD` | nobody | the stored organizer |
+  | `CANCEL` | nobody | the stored organizer |
+  | `REPLY`, `REFRESH` | nobody | a stored attendee, if the account organizes the event |
+
+  - A message is about one UID, one kind of component and one organizer; any other is refused.
+  - A stored copy keeps its organizer. An event the account organizes itself, or one without an organizer, is never
+    replaced or cancelled by a message.
+  - Any address of an account of the installation stands for the account: an attendee may answer from an alias, and an
+    organizer write from another of its addresses.
+  - `SENT-BY` counts only where the stored event already names it: a message cannot appoint its own sender. A first
+    invitation sent on somebody's behalf therefore stays an email.
+  - A message older than what is stored – by `SEQUENCE`, then by `DTSTAMP` (RFC 5546, 2.1.5) – changes nothing. For
+    answers, the `DTSTAMP` of an attendee's last one is kept as the parameter `X-KERNOID-ANSWERED` of their `ATTENDEE`
+    in the organizer's copy; it is not sent to others.
+
+  Then:
+  - a `REQUEST` for an unknown event adds it to the default calendar with the recipient's participation
+    `NEEDS-ACTION`; for a known one it updates it. The recipient's participation is theirs: a message neither answers
+    for them nor changes an answer they gave to the same version. So are alarms – those of a message are dropped –,
+    `TRANSP` and `CATEGORIES`; and `CLASS` never becomes less strict than what is stored;
+  - an `ADD` adds instances, a `CANCEL` marks the event or instance cancelled;
+  - a `REPLY` updates that attendee's participation in the organizer's event – for one instance only if the series has
+    it;
+  - a `REFRESH` is answered with what of the event the asking attendee attends.
+
+  Each such change writes a notification. The email stays in the mailbox either way. Messages between accounts of the
+  installation, delivered at once, follow the same rules.
 - **Without `mail`** an account has no address to be invited at. Others who name one of its addresses do not reach its
   calendars. CalDAV shows it no scheduling – neither the compliance classes, the inbox and the outbox nor
   `calendar-user-address-set` – and keeps what a client writes, participants included, without a message. JMAP refuses a
@@ -172,6 +199,12 @@ HTTP Basic over HTTPS.
 - **Tags:** an ETag is the `modseq` of the resource's last change; a collection's sync token is
   `urn:kernoid:sync:<modseq>`, its `getctag` the same number. A sync reads `groupware_changes` from the token; a token
   older than the journal answers `valid-sync-token` and the client starts over.
+- **Conditions:** `If-Match` and `If-None-Match` take `*` and lists of tags, weak ones too; what held is checked again in
+  the transaction of the change.
+- **Properties:** `PROPPATCH` changes a collection's name, description, time zone and what kernoid does not know, all or
+  nothing: with one that is protected or cannot be removed (`cannot-modify-protected-property`), the others answer 424.
+- **Expanded** calendar data (`expand`) has dates for all-day events, those of the calendar's time zone, and UTC for the
+  rest.
 - **Rights** show as WebDAV ACL (RFC 3744) properties (`current-user-privilege-set`, `acl`), read-only: sharing is
   changed through JMAP, the web app or the administration API.
 - **Attachments** (section 20) go out by an address, `/dav/attachments/<account>/<id>/<file name>` at the instance's host,
@@ -494,7 +527,7 @@ When someone else creates, changes or destroys a task in a list a person subscri
 it, kept 30 days like those of section 6. It never contains personal properties; a change of only those makes none.
 For `private` and `secret` tasks only the owner gets one.
 
-A person has at most 1000 per account; the oldest go first. A notification whose task or patch would be larger than
+A person has at most 1000 per account; the oldest go first; `TaskNotification/changes` tells of all that go. A notification whose task or patch would be larger than
 128 KiB says who changed which task, and leaves out how.
 
 ## 17. Encrypted task lists
@@ -756,8 +789,9 @@ log (KPR 0013, 2.1) once it is long; clearing a removed collection from the stor
 
 - **In a space nobody is kept from anything by the program:** a member who sees a collection reads all of it, `private`
   events included, and may claim to have seen changes it did not (section 23.4). Rights are the space's keys and roster.
-- Invitations change a recipient's calendar only when the sender is authenticated as the organizer or attendee the
-  iTIP message names (DMARC pass or a local account); otherwise the email is only mail.
+- Invitations change a recipient's calendar only when the sender is authenticated (DMARC pass or a local account) and
+  is the organizer or attendee of the event **as it is stored** (section 7); otherwise the email is only mail. A UID is
+  no secret – every attendee knows it –, so knowing it gives no right to the event.
 - An attachment is given only to whoever may read an object that names it, asked at each download; knowing its id, or
   writing it into an object of one's own, opens nothing (section 20).
 - Content is sealed with the tenant's key; only the index fields of section 3 are in the clear in the database.
