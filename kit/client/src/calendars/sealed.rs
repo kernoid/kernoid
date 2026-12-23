@@ -91,7 +91,8 @@ pub async fn create(client: &Client, e2e: &mut E2e, calendar: &Calendar, form: &
     e2e.add_sealed(client, of(calendar), &object).await
 }
 
-/// Changes an event as a whole; what the form does not know of it stays.
+/// Changes an event as a whole; what the form does not know of it stays, and what single instances of a series have of
+/// their own goes along as in [`calendars::update`](super::update).
 pub async fn update(client: &Client, e2e: &mut E2e, calendar: &Calendar, id: &str, form: &EventForm) -> Result<()> {
     let change = |event: &mut Object| {
         write(event, form);
@@ -101,17 +102,14 @@ pub async fn update(client: &Client, e2e: &mut E2e, calendar: &Calendar, id: &st
 }
 
 fn write(event: &mut Object, form: &EventForm) {
-    let repeats = |event: &Object| event.get("recurrenceRule").and_then(|rule| rule.get("frequency")).cloned();
-    let (rule, at) = (event.get("recurrenceRule").cloned(), event.get("start").cloned());
-    let before = repeats(event);
+    let before = event.clone();
     event.extend(properties(form));
-    if repeats(event) == before {
+    if instances::frequency(event) == instances::frequency(&before) {
         // A rule of another program that says more than how often.
-        event.insert("recurrenceRule".into(), rule.unwrap_or(Value::Null));
+        event.insert("recurrenceRule".into(), before.get("recurrenceRule").cloned().unwrap_or_default());
     }
-    if repeats(event) != before || event.get("start") != at.as_ref() {
-        // What single instances had belonged to the old times.
-        event.insert("recurrenceOverrides".into(), Value::Null);
+    if let Some(overrides) = instances::following(&before, event) {
+        event.insert("recurrenceOverrides".into(), overrides);
     }
     event.retain(|_, value| !value.is_null());
 }
@@ -190,6 +188,7 @@ mod tests {
             "timeZone": "Europe/Berlin", "showWithoutTime": false, "description": null,
             "virtualLocations": { "v1": { "uri": "https://meet.example" } },
             "recurrenceRule": { "@type": "RecurrenceRule", "frequency": "weekly", "interval": 2 },
+            "recurrenceOverrides": { "2026-11-16T12:00:00": { "excluded": true } },
         }));
         let told: Event = serde_json::from_value(Value::Object(instances::object("e", event.clone()))).unwrap();
         let mut form = EventForm::of(&told, &[]).unwrap();
@@ -199,8 +198,15 @@ mod tests {
         assert_eq!((&event["title"], &event["recurrenceRule"]["interval"]), (&json!("Late lunch"), &json!(2)));
         assert!(event.contains_key("virtualLocations"));
         assert!(!event.contains_key("participants") && !event.contains_key("description"));
-        form.repeat = None;
+        assert_eq!(event["recurrenceOverrides"], json!({ "2026-11-16T12:00:00": { "excluded": true } }));
+        form.start = "2026-11-03T13:00".parse().unwrap();
+        form.end = "2026-11-03T14:00".parse().unwrap();
+        assert_eq!(form.loses(&told), 0);
         write(&mut event, &form);
-        assert!(!event.contains_key("recurrenceRule"));
+        assert_eq!(event["recurrenceOverrides"], json!({ "2026-11-17T13:00:00": { "excluded": true } }));
+        form.repeat = None;
+        assert_eq!(form.loses(&told), 1);
+        write(&mut event, &form);
+        assert!(!event.contains_key("recurrenceRule") && !event.contains_key("recurrenceOverrides"));
     }
 }

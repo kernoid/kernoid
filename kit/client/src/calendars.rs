@@ -10,7 +10,10 @@ use jiff::{SignedDuration, Timestamp, civil::DateTime};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{CALENDARS, Client, Error, MAIL, Result};
+use crate::{
+    CALENDARS, Client, Error, MAIL, Result,
+    instances::{following, frequency},
+};
 
 pub mod sealed;
 
@@ -364,6 +367,14 @@ impl EventForm {
         })
     }
 
+    /// How many single changes of `series` – instances changed, removed or added one by one – are lost when it is saved
+    /// like this: all if it repeats otherwise, none if it only moves.
+    pub fn loses(&self, series: &Event) -> usize {
+        let was = series.recurrence_rule.as_ref().and_then(|rule| rule["frequency"].as_str());
+        let changes = series.recurrence_overrides.as_ref().map_or(0, serde_json::Map::len);
+        if self.repeat.as_deref() == was { 0 } else { changes }
+    }
+
     /// The JSCalendar object (without `calendarIds`); `own` is the organizer's address.
     pub fn object(&self, own: &str) -> Value {
         let (start, seconds) = if self.all_day {
@@ -469,13 +480,20 @@ pub async fn create(client: &Client, calendar: &Calendar, form: &EventForm, own:
 }
 
 /// Changes an event (all instances of a recurring one), and moves it to `calendar`. More participants need mail
-/// ([`can_invite`]).
+/// ([`can_invite`]). What single instances of a series have of their own goes along to another time; a series that repeats
+/// otherwise loses it ([`EventForm::loses`]). A rule that says more than how often stays while the frequency does.
 pub async fn update(client: &Client, calendar: &Calendar, id: &str, form: &EventForm, own: &str) -> Result<()> {
     let mut object = form.object(own);
     object["calendarIds"] = json!({ calendar.id.as_str(): true });
-    if !can_invite(client, &calendar.account) && !form.participants.is_empty() {
-        let before = Value::Object(raw_event(client, &calendar.account, id).await?);
-        refuse_uninvited(&object, Some(&before))?;
+    let before = raw_event(client, &calendar.account, id).await?;
+    if form.repeat.as_deref() == frequency(&before) {
+        object["recurrenceRule"] = before.get("recurrenceRule").cloned().unwrap_or_default();
+    }
+    if let Some(overrides) = object.as_object().and_then(|after| following(&before, after)) {
+        object["recurrenceOverrides"] = overrides;
+    }
+    if !can_invite(client, &calendar.account) {
+        refuse_uninvited(&object, Some(&Value::Object(before)))?;
     }
     change(client, &calendar.account, json!({ "update": { id: object } })).await?;
     Ok(())

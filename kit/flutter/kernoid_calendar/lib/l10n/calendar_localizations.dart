@@ -398,6 +398,18 @@ abstract class CalendarLocalizations {
   /// **'Delete this event?'**
   String get deleteEncryptedConfirm;
 
+  /// No description provided for @deleteWhichEncrypted.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete only this event or the whole series?'**
+  String get deleteWhichEncrypted;
+
+  /// No description provided for @instanceEditsOneEncrypted.
+  ///
+  /// In en, this message translates to:
+  /// **'Only this event of the series changes.'**
+  String get instanceEditsOneEncrypted;
+
   /// No description provided for @deleteRecurringEncryptedConfirm.
   ///
   /// In en, this message translates to:

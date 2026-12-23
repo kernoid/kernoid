@@ -19,6 +19,8 @@
   "doneTasks": "Erledigt ({count})",
   "complete": "{name} erledigen",
   "reopen": "{name} wieder öffnen",
+  "doneNote": "{count, plural, =0{„{name}“ ist erledigt.} =1{„{name}“ und die Unteraufgabe sind erledigt.} other{„{name}“ und {count} Unteraufgaben sind erledigt.}}",
+  "undo": "Rückgängig",
   "taskMenu": "Was mit {name} geschehen soll",
   "moveTask": "In eine andere Liste verschieben",
   "moveTo": "„{name}“ verschieben nach",

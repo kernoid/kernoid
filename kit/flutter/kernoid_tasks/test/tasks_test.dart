@@ -18,10 +18,11 @@ TaskList _list(
   bool encrypted = false,
   bool isDefault = false,
   Shut? shut,
+  String? name,
 }) => TaskList(
   id: id,
   accountId: sharedBy == null ? 'A' : 'S',
-  name: 'List $id',
+  name: name ?? 'List $id',
   isDefault: isDefault,
   writable: writable,
   deletable: sharedBy == null,
@@ -269,6 +270,11 @@ void main() {
     await tester.tap(_k('tick-p'));
     await tester.pumpAndSettle();
     expect(account.log, ['complete p c true']);
+    expect(find.text('“Task p” and the one below it are done.'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(account.log.last, 'complete p c false');
+    expect(_k('toast'), findsNothing);
 
     await tester.tap(_k('done-tasks'));
     await tester.pumpAndSettle();
@@ -277,6 +283,38 @@ void main() {
     expect(account.log.last, 'complete old false');
     expect(tester.widget<KCheckbox>(_k('tick-over')).onChanged, isNull);
     await _settle(tester);
+  });
+
+  testWidgets('ticking off can be undone after the page is gone', (tester) async {
+    final account = _Fake(tasks: [_task('t1')]);
+    await _show(tester, account);
+    await tester.tap(_k('tick-t1'));
+    await tester.pumpAndSettle();
+    expect(find.text('“Task t1” is done.'), findsOneWidget);
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .pushReplacement(KPageRoute<void>(builder: (_) => const SizedBox()));
+    await tester.pumpAndSettle();
+    expect(find.byType(TasksPage), findsNothing);
+    await tester.tap(_k('toast-action'));
+    await tester.pumpAndSettle();
+    expect(account.log, ['complete t1 true', 'complete t1 false']);
+  });
+
+  testWidgets("the default list bears its first name in the app's language", (tester) async {
+    tester.platformDispatcher.localesTestValue = const [Locale('de')];
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    final lists = [
+      _list('home', isDefault: true, name: 'Tasks'),
+      _list('work', name: 'Tasks'),
+      _list('theirs', sharedBy: 'Bob', isDefault: true, name: 'Tasks'),
+    ];
+    await _show(tester, _Fake(lists: lists));
+    String label(String id) => tester.widget<KSideItem>(_k('task-list-$id')).label;
+    expect([for (final list in lists) label(list.id)], ['Aufgaben', 'Tasks', 'Tasks (geteilt von Bob)']);
+    await tester.pumpWidget(const SizedBox());
+    await _show(tester, _Fake(lists: [_list('home', isDefault: true, name: 'Garten')]));
+    expect(label('home'), 'Garten');
   });
 
   testWidgets('a list is deleted after a question that says how many tasks go with it', (tester) async {

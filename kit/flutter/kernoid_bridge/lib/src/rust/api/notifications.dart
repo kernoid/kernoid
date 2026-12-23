@@ -120,6 +120,9 @@ class NoticeKind {
   final String programName;
   final String name;
 
+  /// What people choose it by, in the language asked for or another; none from a server older than 0.10.
+  final String? title;
+
   /// The account chose for itself; otherwise the kind's default shows, which the tenant may have set differently.
   final bool own;
   final NoticeChoice choice;
@@ -131,6 +134,7 @@ class NoticeKind {
     required this.program,
     required this.programName,
     required this.name,
+    this.title,
     required this.own,
     required this.choice,
     required this.security,
@@ -138,7 +142,13 @@ class NoticeKind {
 
   @override
   int get hashCode =>
-      program.hashCode ^ programName.hashCode ^ name.hashCode ^ own.hashCode ^ choice.hashCode ^ security.hashCode;
+      program.hashCode ^
+      programName.hashCode ^
+      name.hashCode ^
+      title.hashCode ^
+      own.hashCode ^
+      choice.hashCode ^
+      security.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -148,6 +158,7 @@ class NoticeKind {
           program == other.program &&
           programName == other.programName &&
           name == other.name &&
+          title == other.title &&
           own == other.own &&
           choice == other.choice &&
           security == other.security;

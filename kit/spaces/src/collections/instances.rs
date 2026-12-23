@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The instances of events and tasks in a window of time, as JMAP shows them (KPR 0004, 8.2 and 13.4).
 
-use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
-use kernoid_pim::{expand, ical::Component, jmap, jscalendar, task, time};
+use jiff::{Timestamp, tz::TimeZone};
+use kernoid_pim::{expand, ical::Component, jscalendar, task, time};
 use serde_json::{Value, json};
 
 use super::{Contents, Item, Result, merge::Object, object::to_calendar};
@@ -13,17 +13,13 @@ pub const MAX_INSTANCES: usize = 3000;
 /// More than any time zone is off, and the longest day.
 const DAY: i64 = 26 * 3600;
 
-/// The id of an instance: its series' and the time the series gives it.
-pub(super) fn instance_id(id: &str, key: &str) -> String {
-    let time: String = key.chars().filter(char::is_ascii_alphanumeric).collect();
-    format!("{id}_{time}")
-}
-
 /// An id taken apart: the object, and – for an instance – its key in `recurrenceOverrides`.
 pub(super) fn parts(id: &str) -> Result<(&str, Option<String>)> {
-    let Some((base, at)) = id.split_once('_') else { return Ok((id, None)) };
-    let at = DateTime::strptime("%Y%m%dT%H%M%S", at).map_err(|_| state_error(format!("no such instance: {id}")))?;
-    Ok((base, Some(time::format_local(at))))
+    if !id.contains('_') {
+        return Ok((id, None));
+    }
+    let (series, key) = jscalendar::instance_parts(id).ok_or_else(|| state_error(format!("no such instance: {id}")))?;
+    Ok((series, Some(key)))
 }
 
 /// Whether an object is a series.
@@ -31,28 +27,8 @@ fn repeats(object: &Object) -> bool {
     object.contains_key("recurrenceRule") || object.contains_key("recurrenceOverrides")
 }
 
-/// The series as its instance at `key`: the override applied, the recurrence gone.
 fn instance(series: &Item, key: &str) -> Object {
-    let mut object = series.object.clone();
-    let patch = jscalendar::override_at(&object, key);
-    object.retain(|name, _| !name.starts_with("recurrence") && name != "excludedRecurrenceRules");
-    let task = object.get("@type").and_then(Value::as_str) == Some("Task");
-    if task {
-        task::move_to(&mut object, key);
-    } else {
-        object.insert("start".into(), json!(key));
-    }
-    // An override that does not fit its series: somebody changed both at the same time. The series' instance stays.
-    if let Some(patch) = patch {
-        let mut patched = object.clone();
-        if jmap::patch(&mut patched, &patch).is_ok() {
-            object = patched;
-        }
-    }
-    object.insert("id".into(), json!(instance_id(&series.id, key)));
-    object.insert("recurrenceId".into(), json!(key));
-    object.insert(if task { "baseTaskId" } else { "baseEventId" }.into(), json!(series.id));
-    object
+    jscalendar::instance_at(&series.object, &series.id, key)
 }
 
 struct Found {

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
 import 'package:kernoid_ui/ui.dart';
+import 'package:kernoid_shell/widgets/e2e.dart';
 import 'package:kernoid_shell/widgets/states.dart';
 import 'package:kernoid_shell/app/events.dart';
 import 'package:kernoid_shell/app/format.dart';
@@ -14,8 +15,8 @@ import 'package:kernoid_mail/compose.dart';
 import 'contact_form.dart';
 import 'l10n/contacts_text.dart';
 
-/// The contacts of every address book the account reaches, with search; contacts are made, changed and deleted, and a
-/// contact's addresses start an email.
+/// The contacts of every address book the account reaches, with search – those of encrypted ones once the account's key
+/// is unlocked; contacts are made, changed and deleted, and a contact's addresses start an email.
 class ContactsPage extends StatefulWidget {
   const ContactsPage({super.key, required this.account});
 
@@ -30,6 +31,7 @@ class _ContactsPageState extends State<ContactsPage> {
   Timer? _debounce;
   late final ChangeListener _changes;
   List<Contact>? _contacts;
+  List<AddressBook> _books = const [];
   Object? _error;
   int _asked = 0;
 
@@ -55,13 +57,31 @@ class _ContactsPageState extends State<ContactsPage> {
     if (!silent) setState(() => _error = null);
     try {
       final contacts = await widget.account.contacts(search: _search.text);
+      final books = await widget.account.addressBooks();
       if (!mounted || ask != _asked) return;
       setState(() {
         _error = null;
+        _books = books;
         _contacts = contacts;
       });
     } catch (error) {
       if (mounted && ask == _asked && !(silent && _contacts != null)) setState(() => _error = error);
+    }
+  }
+
+  Future<void> _unlock() async {
+    if (await unlockKey(context, widget.account)) await _load();
+  }
+
+  /// Which encrypted address books are not among the contacts, and why.
+  Iterable<Widget> _shut(AppLocalizations l) sync* {
+    String names(Shut why) => _books.where((book) => book.shut == why).map((book) => book.name).join(', ');
+    final (locked, notGiven) = (names(Shut.locked), names(Shut.notGiven));
+    if (locked.isNotEmpty) {
+      yield LockedNote(name: 'books', text: l.contactsText.lockedBooks(locked), onUnlock: _unlock);
+    }
+    if (notGiven.isNotEmpty) {
+      yield LockedNote(name: 'books-not-given', text: l.contactsText.notGivenBooks(notGiven));
     }
   }
 
@@ -95,11 +115,20 @@ class _ContactsPageState extends State<ContactsPage> {
           ),
         ],
       ),
-      body: _body(l),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error == null) ..._shut(l),
+          Expanded(child: _body(l)),
+        ],
+      ),
       floating: KFloatingButton(
         key: const ValueKey('new-contact'),
         tooltip: l.contactsText.newContact,
-        onPressed: () => _show(ContactFormPage(account: widget.account), dialog: true),
+        onPressed: () => _show(
+          ContactFormPage(account: widget.account, books: [..._books.where((book) => book.writable)]),
+          dialog: true,
+        ),
         icon: KIcons.userPlus,
       ),
     );

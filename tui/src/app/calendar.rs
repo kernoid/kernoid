@@ -21,7 +21,7 @@ use kernoid_tui::{
 
 use super::{
     App, Edit, also_shut,
-    dialogs::{Destroy, Popup, Prompt},
+    dialogs::{Destroy, Popup, Prompt, Saving},
     disk::{file_name, write_new},
     select, step,
     text::{instant, local, today, utc_date},
@@ -339,13 +339,39 @@ impl App {
         id: Option<(String, String)>,
         instance: Option<String>,
     ) {
-        let own = self.own_addresses().into_iter().next().unwrap_or_default();
         let Some(calendar) = self.calendar.calendars.get(index).cloned() else { return };
         if calendar.is_encrypted() && !form.participants.is_empty() {
             let error = "nobody can be invited from an encrypted calendar: kernoid could not read whom".into();
             self.popup = Some(Popup::Unsaved { edit: Edit::Event { form, calendar: index, id, instance }, error });
             return;
         }
+        if let (Some(event), None) = (&id, &instance) {
+            // What cannot be read now is told by saving.
+            let series = if calendar.is_encrypted() {
+                block(sealed::event(&self.client, &mut self.e2e, &calendar, &event.1))
+            } else {
+                block(calendars::event(&self.client, &event.0, &event.1))
+            };
+            let changes = series.ok().flatten().map_or(0, |series| form.loses(&series));
+            if changes > 0 {
+                let saving = Saving::Event { form: Box::new(form), calendar: index, id: event.clone() };
+                self.popup = Some(Popup::Loses { saving, changes });
+                return;
+            }
+        }
+        self.store_event(form, index, id, instance);
+    }
+
+    /// Saves it, whatever single instances lose by that.
+    pub(super) fn store_event(
+        &mut self,
+        form: EventForm,
+        index: usize,
+        id: Option<(String, String)>,
+        instance: Option<String>,
+    ) {
+        let own = self.own_addresses().into_iter().next().unwrap_or_default();
+        let Some(calendar) = self.calendar.calendars.get(index).cloned() else { return };
         let result = match (&id, &instance) {
             _ if calendar.is_encrypted() => self.save_sealed_event(&calendar, &form, &id, &instance),
             (Some((account, event)), Some(recurrence_id)) => block(calendars::event(&self.client, account, event))

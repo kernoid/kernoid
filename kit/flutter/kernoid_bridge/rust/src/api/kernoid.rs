@@ -500,7 +500,7 @@ pub struct Calendar {
     pub color: Option<String>,
     /// The owner's name, for a calendar shared with the account.
     pub shared_by: Option<String>,
-    /// End-to-end encrypted: nobody is invited from it, a series changes only as a whole, and its events stay in it.
+    /// End-to-end encrypted: nobody is invited from it, and its events stay in it.
     pub encrypted: bool,
     /// Why its events cannot be read here, for an encrypted calendar; none if they can.
     pub shut: Option<Shut>,
@@ -576,6 +576,24 @@ pub struct ContactDraft {
     pub emails: Vec<LabelledValue>,
     pub phones: Vec<LabelledValue>,
     pub note: String,
+}
+
+/// An address book.
+#[derive(Debug, Clone)]
+pub struct AddressBook {
+    pub id: String,
+    pub account_id: String,
+    pub name: String,
+    /// The one new contacts go to unless another is named.
+    pub is_default: bool,
+    /// Contacts can be made and changed in it.
+    pub writable: bool,
+    /// The owner's name, for an address book shared with the account.
+    pub shared_by: Option<String>,
+    /// End-to-end encrypted: its contacts stay in it.
+    pub encrypted: bool,
+    /// Why its contacts cannot be read here, for an encrypted one; none if they can.
+    pub shut: Option<Shut>,
 }
 
 /// A contact card of one of the account's address books.
@@ -2198,6 +2216,16 @@ fn event_form(draft: EventDraft, earlier: Option<calendars::EventForm>) -> clien
     Ok(form)
 }
 
+/// Where a new contact goes unless told: the account's default address book, else one the server can read, else any.
+fn default_book<'a>(client: &Client, books: &'a [contacts::AddressBook]) -> Option<&'a contacts::AddressBook> {
+    let own = client.session.primary(client::CONTACTS);
+    let may = || books.iter().filter(|book| book.writable());
+    may()
+        .find(|book| Some(book.account.as_str()) == own && book.is_default && !book.is_encrypted())
+        .or_else(|| may().find(|book| !book.is_encrypted()))
+        .or_else(|| may().next())
+}
+
 fn stays() -> client::Error {
     client::Error::E2e("events do not move from or to an encrypted calendar".into())
 }
@@ -2300,10 +2328,8 @@ impl Kernoid {
                     continue;
                 };
                 let mut known = this.sealed.lock().unwrap();
-                for mut event in events {
+                for event in events {
                     known.entry(&calendar.account, &event.id, &calendar.id);
-                    // One instance alone does not change in an encrypted calendar: the web app would not show it.
-                    event.recurrence_id = None;
                     found.push(event);
                 }
             }
@@ -2411,14 +2437,20 @@ impl Kernoid {
         recurrence_id: String,
         draft: EventDraft,
     ) -> Result<(), KernoidError> {
-        let client = self.client.clone();
+        let this = self.here();
         run(async move {
-            let series = calendars::event(&client, &account_id, &event_id)
+            let client = &this.client;
+            let series = this
+                .one_event(&account_id, &event_id)
                 .await?
                 .ok_or_else(|| client::Error::Protocol("the event is gone".into()))?;
             let form = event_form(EventDraft { repeat: None, ..draft }, None)?;
-            let organizer = client.session.username.clone();
-            calendars::update_instance(&client, &series, &recurrence_id, &form, &organizer).await
+            if let Some(calendar) = this.sealed_calendar_of(&account_id, &event_id) {
+                let mut e2e = this.e2e.lock().await;
+                return calendars::sealed::update_instance(client, &mut e2e, &calendar, &series, &recurrence_id, &form)
+                    .await;
+            }
+            calendars::update_instance(client, &series, &recurrence_id, &form, &client.session.username).await
         })
         .await
     }
@@ -2430,12 +2462,18 @@ impl Kernoid {
         event_id: String,
         recurrence_id: String,
     ) -> Result<(), KernoidError> {
-        let client = self.client.clone();
+        let this = self.here();
         run(async move {
-            let series = calendars::event(&client, &account_id, &event_id)
+            let client = &this.client;
+            if let Some(calendar) = this.sealed_calendar_of(&account_id, &event_id) {
+                let mut e2e = this.e2e.lock().await;
+                return calendars::sealed::destroy_instance(client, &mut e2e, &calendar, &event_id, &recurrence_id)
+                    .await;
+            }
+            let series = calendars::event(client, &account_id, &event_id)
                 .await?
                 .ok_or_else(|| client::Error::Protocol("the event is gone".into()))?;
-            calendars::destroy_instance(&client, &series, &recurrence_id).await
+            calendars::destroy_instance(client, &series, &recurrence_id).await
         })
         .await
     }
@@ -2452,19 +2490,58 @@ impl Kernoid {
         .await
     }
 
-    /// Makes a contact in the account's default address book, or – with `account_id` and `contact_id` – changes one.
-    /// Addresses and numbers that stay keep their labels (work, home, mobile …).
+    /// The address books of every account with contacts – the one new contacts go to is marked.
+    pub async fn address_books(&self) -> Result<Vec<AddressBook>, KernoidError> {
+        let this = self.here();
+        run(async move {
+            let client = &this.client;
+            let books = contacts::address_books(client).await?;
+            let default = default_book(client, &books).map(|book| (book.account.clone(), book.id.clone()));
+            let mut out = Vec::new();
+            for book in books {
+                let shut = if book.is_encrypted() {
+                    contacts::sealed::shut(client, &mut *this.e2e.lock().await, &book).await?.map(Shut::from)
+                } else {
+                    None
+                };
+                out.push(AddressBook {
+                    is_default: default
+                        .as_ref()
+                        .is_some_and(|(account, id)| (account, id) == (&book.account, &book.id)),
+                    writable: book.writable() && shut.is_none(),
+                    encrypted: book.is_encrypted(),
+                    shut,
+                    id: book.id,
+                    account_id: book.account,
+                    name: book.name,
+                    shared_by: book.shared,
+                });
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    /// Makes a contact – in the address book `book_id` of `account_id`, or without these in the account's default one –,
+    /// or with `account_id` and `contact_id` changes one, which stays where it is. Addresses and numbers that stay keep
+    /// their labels (work, home, mobile …).
     pub async fn save_contact(
         &self,
         account_id: Option<String>,
         contact_id: Option<String>,
+        book_id: Option<String>,
         draft: ContactDraft,
     ) -> Result<(), KernoidError> {
-        let client = self.client.clone();
+        let this = self.here();
         run(async move {
-            let books = contacts::address_books(&client).await?;
+            let client = &this.client;
+            let sealed = match (&account_id, &contact_id) {
+                (Some(account), Some(id)) => this.sealed_book_of(account, id),
+                _ => None,
+            };
+            let books = contacts::address_books(client).await?;
             let earlier = match (&account_id, &contact_id) {
-                (Some(account), Some(id)) => contacts::cards(&client, "")
+                (Some(account), Some(id)) if sealed.is_none() => contacts::cards(client, "")
                     .await?
                     .into_iter()
                     .find(|c| &c.account == account && &c.id == id)
@@ -2491,24 +2568,33 @@ impl Kernoid {
                     .collect(),
                 note: draft.note.trim().to_owned(),
             };
+            if let (Some(book), Some(id)) = (sealed, &contact_id) {
+                return contacts::sealed::update(client, &mut *this.e2e.lock().await, &book, id, &form).await;
+            }
             match (account_id, contact_id, earlier) {
                 (Some(account), Some(id), Some((_, book))) => {
                     let book = books
                         .iter()
                         .find(|b| b.account == account && Some(&b.id) == book.as_ref())
                         .ok_or_else(|| client::Error::Protocol("the address book is gone".into()))?;
-                    contacts::update(&client, book, &id, &form).await
+                    contacts::update(client, book, &id, &form).await
                 }
                 (Some(_), Some(_), None) => Err(client::Error::Protocol("the contact is gone".into())),
-                _ => {
-                    let own = client.session.primary(client::CONTACTS);
-                    let book = books
-                        .iter()
-                        .filter(|b| b.writable())
-                        .find(|b| Some(b.account.as_str()) == own && b.is_default)
-                        .or_else(|| books.iter().find(|b| b.writable()))
-                        .ok_or_else(|| client::Error::Protocol("there is no address book to write to".into()))?;
-                    contacts::create(&client, book, &form).await
+                (account, _, _) => {
+                    let named = |b: &&contacts::AddressBook| {
+                        Some(&b.account) == account.as_ref() && Some(&b.id) == book_id.as_ref()
+                    };
+                    let book = match book_id {
+                        Some(_) => books.iter().find(named),
+                        None => default_book(client, &books),
+                    };
+                    let book =
+                        book.ok_or_else(|| client::Error::Protocol("there is no address book to write to".into()))?;
+                    if book.is_encrypted() {
+                        let mut e2e = this.e2e.lock().await;
+                        return contacts::sealed::create(client, &mut e2e, book, &form).await.map(drop);
+                    }
+                    contacts::create(client, book, &form).await
                 }
             }
         })
@@ -2516,14 +2602,35 @@ impl Kernoid {
     }
 
     pub async fn delete_contact(&self, account_id: String, contact_id: String) -> Result<(), KernoidError> {
-        let client = self.client.clone();
-        run(async move { contacts::destroy(&client, &account_id, &contact_id).await }).await
+        let this = self.here();
+        run(async move {
+            match this.sealed_book_of(&account_id, &contact_id) {
+                Some(book) => contacts::sealed::destroy(&this.client, &book, &contact_id).await,
+                None => contacts::destroy(&this.client, &account_id, &contact_id).await,
+            }
+        })
+        .await
     }
 
-    /// The contacts of every address book, `search` searching them; by name.
+    /// The contacts of every address book, `search` searching them; by name. Of encrypted address books those that can
+    /// be read here.
     pub async fn contacts(&self, search: String) -> Result<Vec<Contact>, KernoidError> {
-        let client = self.client.clone();
-        let cards = run(async move { contacts::cards(&client, search.trim()).await }).await?;
+        let this = self.here();
+        let cards = run(async move {
+            let (client, search) = (&this.client, search.trim());
+            let mut cards = contacts::cards(client, search).await?;
+            let books = contacts::address_books(client).await?;
+            for book in books.iter().filter(|book| book.is_encrypted()) {
+                let mut e2e = this.e2e.lock().await;
+                let Ok(found) = contacts::sealed::cards(client, &mut e2e, book, search).await? else { continue };
+                let mut known = this.sealed.lock().unwrap();
+                found.iter().for_each(|card| known.entry(&book.account, &card.id, &book.id));
+                cards.extend(found);
+                cards.sort_by_key(|card| card.full_name().to_lowercase());
+            }
+            Ok(cards)
+        })
+        .await?;
         Ok(cards
             .into_iter()
             .map(|c| {

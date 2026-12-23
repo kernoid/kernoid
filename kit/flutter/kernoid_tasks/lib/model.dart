@@ -128,9 +128,14 @@ String urgencyName(AppLocalizations l, Urgency urgency) => switch (urgency) {
   Urgency.low => l.tasksText.priorityLow,
 };
 
+/// A list's name as it is shown: the account's default one, as long as it bears the name the server gave it, in the
+/// language of the app.
+String ownName(AppLocalizations l, TaskList list) =>
+    list.isDefault && list.sharedBy == null && list.name == 'Tasks' ? l.tasksText.tasks : list.name;
+
 /// A list's name, and who shares it.
 String listName(AppLocalizations l, TaskList list) =>
-    list.sharedBy == null ? list.name : '${list.name} (${l.tasksText.sharedBy(list.sharedBy!)})';
+    list.sharedBy == null ? ownName(l, list) : '${list.name} (${l.tasksText.sharedBy(list.sharedBy!)})';
 
 /// One's own lists first, the default one on top.
 List<TaskList> orderedLists(List<TaskList> lists) => [...lists]

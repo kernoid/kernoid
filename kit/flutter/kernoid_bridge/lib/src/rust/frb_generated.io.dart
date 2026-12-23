@@ -100,6 +100,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Address dco_decode_address(dynamic raw);
 
   @protected
+  AddressBook dco_decode_address_book(dynamic raw);
+
+  @protected
   Attachment dco_decode_attachment(dynamic raw);
 
   @protected
@@ -224,6 +227,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Address> dco_decode_list_address(dynamic raw);
+
+  @protected
+  List<AddressBook> dco_decode_list_address_book(dynamic raw);
 
   @protected
   List<Attachment> dco_decode_list_attachment(dynamic raw);
@@ -511,6 +517,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Address sse_decode_address(SseDeserializer deserializer);
 
   @protected
+  AddressBook sse_decode_address_book(SseDeserializer deserializer);
+
+  @protected
   Attachment sse_decode_attachment(SseDeserializer deserializer);
 
   @protected
@@ -635,6 +644,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Address> sse_decode_list_address(SseDeserializer deserializer);
+
+  @protected
+  List<AddressBook> sse_decode_list_address_book(SseDeserializer deserializer);
 
   @protected
   List<Attachment> sse_decode_list_attachment(SseDeserializer deserializer);
@@ -931,6 +943,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_address(Address self, SseSerializer serializer);
 
   @protected
+  void sse_encode_address_book(AddressBook self, SseSerializer serializer);
+
+  @protected
   void sse_encode_attachment(Attachment self, SseSerializer serializer);
 
   @protected
@@ -1055,6 +1070,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_address(List<Address> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_address_book(List<AddressBook> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_attachment(List<Attachment> self, SseSerializer serializer);

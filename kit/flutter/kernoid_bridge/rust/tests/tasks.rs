@@ -6,10 +6,12 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use kernoid_bridge::api::kernoid::{Calendar, Event, EventDraft, Kernoid, Shut};
+use kernoid_bridge::api::kernoid::{
+    AddressBook, Calendar, ContactDraft, Event, EventDraft, Kernoid, LabelledValue, Shut,
+};
 use kernoid_bridge::api::tasks::{Task, TaskDraft, TaskList};
 use kernoid_client::push::{Heard, listen_with_alerts};
-use kernoid_client::{Client, Options, TASKS, calendars, e2e::E2e, files};
+use kernoid_client::{Client, Options, TASKS, calendars, contacts, e2e::E2e, files};
 use serde_json::json;
 
 fn setup() -> Option<(String, String, String, String)> {
@@ -229,6 +231,8 @@ async fn encrypted_collections_are_read_with_the_key_alone() {
     e2e.unlock(&code).unwrap();
     let calendar = calendars::sealed::create_calendar(&raw, &mut e2e, "Secret").await.unwrap();
     encrypted_calendar(&alice, &other, &login().await.unwrap(), calendar).await;
+    let book = contacts::sealed::create_book(&raw, &mut e2e, "Private").await.unwrap();
+    encrypted_address_book(&alice, &other, &login().await.unwrap(), book).await;
 }
 
 fn event(calendar: &Calendar, title: &str) -> EventDraft {
@@ -250,6 +254,37 @@ async fn events(app: &Kernoid) -> Vec<Event> {
     app.events("2027-01-01T00:00:00Z".into(), "2027-01-20T00:00:00Z".into()).await.unwrap()
 }
 
+fn titled_event<'a>(events: &'a [Event], title: &str) -> &'a Event {
+    events.iter().find(|event| event.title == title).unwrap()
+}
+
+/// Contacts of an encrypted address book are found, changed and deleted beside the others, where the key is unlocked.
+async fn encrypted_address_book(alice: &Kernoid, other: &Kernoid, locked: &Kernoid, id: String) {
+    let find = |books: Vec<AddressBook>| books.into_iter().find(|book| book.id == id).unwrap();
+    let books = alice.address_books().await.unwrap();
+    assert!(books.iter().any(|book| book.is_default && !book.encrypted));
+    let book = find(books);
+    assert!(book.encrypted && book.writable && !book.is_default && book.shut.is_none());
+    let mut draft = ContactDraft {
+        name: "Dora Geheim".into(),
+        organization: "Chess club".into(),
+        emails: vec![LabelledValue { value: "dora@x.example".into(), labels: vec!["work".into()] }],
+        phones: Vec::new(),
+        note: String::new(),
+    };
+    alice.save_contact(Some(book.account_id.clone()), None, Some(id.clone()), draft.clone()).await.unwrap();
+    let dora = other.contacts("chess".into()).await.unwrap().remove(0);
+    assert_eq!((dora.name.as_str(), &dora.emails[0].labels), ("Dora Geheim", &vec!["work".to_owned()]));
+    draft.note = "Plays white".into();
+    other.save_contact(Some(dora.account_id.clone()), Some(dora.id.clone()), None, draft).await.unwrap();
+    assert_eq!(alice.contacts("dora".into()).await.unwrap()[0].notes, ["Plays white"]);
+    let shut = find(locked.address_books().await.unwrap());
+    assert_eq!((shut.shut, shut.writable), (Some(Shut::Locked), false));
+    assert!(locked.contacts("dora geheim".into()).await.unwrap().is_empty());
+    other.delete_contact(dora.account_id, dora.id).await.unwrap();
+    assert!(alice.contacts("dora geheim".into()).await.unwrap().is_empty());
+}
+
 async fn encrypted_calendar(alice: &Kernoid, other: &Kernoid, locked: &Kernoid, id: String) {
     let find = |list: Vec<Calendar>| list.into_iter().find(|calendar| calendar.id == id).unwrap();
     let calendar = find(alice.calendars().await.unwrap());
@@ -262,7 +297,26 @@ async fn encrypted_calendar(alice: &Kernoid, other: &Kernoid, locked: &Kernoid, 
     let seen: Vec<_> = events(other).await.into_iter().filter(|e| e.title == "Lunch").collect();
     assert_eq!(seen.len(), 2);
     let one = seen[0].clone();
-    assert!(one.recurring && one.recurrence_id.is_none() && one.editable && one.location.as_deref() == Some("Café"));
+    assert!(one.recurring && one.editable && one.location.as_deref() == Some("Café"));
+
+    // One of the series alone: changed twice, then left out.
+    let (account, series) = (one.account_id.clone(), one.event_id.clone());
+    let at = seen[1].recurrence_id.clone().unwrap();
+    let mut alone = event(&calendar, "Dinner");
+    (alone.start, alone.end) = ("2027-01-15T19:00:00".into(), "2027-01-15T20:00:00".into());
+    other.save_instance(account.clone(), series.clone(), at.clone(), alone.clone()).await.unwrap();
+    alone.location = "Bistro".into();
+    assert_eq!(titled_event(&events(alice).await, "Dinner").event_id, series);
+    alice.save_instance(account.clone(), series.clone(), at.clone(), alone).await.unwrap();
+    let after = events(other).await;
+    let dinner = titled_event(&after, "Dinner");
+    assert_eq!((dinner.location.as_deref(), dinner.recurrence_id.as_ref()), (Some("Bistro"), Some(&at)));
+    assert_ne!(dinner.start, seen[1].start);
+    assert_eq!(after.iter().filter(|e| e.title == "Lunch").count(), 1);
+    alice.delete_instance(account, series.clone(), at).await.unwrap();
+    let left: Vec<_> = events(other).await.into_iter().filter(|e| e.event_id == series).collect();
+    assert_eq!(left.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Lunch"]);
+
     let mut change = other.event_draft(one.account_id.clone(), one.event_id.clone()).await.unwrap();
     assert_eq!((change.calendar_id.as_str(), change.repeat.as_deref()), (id.as_str(), Some("weekly")));
     (change.title, change.repeat) = ("Late lunch".into(), None);

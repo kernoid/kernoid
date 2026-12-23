@@ -52,6 +52,8 @@ pub struct NoticeKind {
     /// The program's name as people read it.
     pub program_name: String,
     pub name: String,
+    /// What people choose it by, in the language asked for or another; none from a server older than 0.10.
+    pub title: Option<String>,
     /// The account chose for itself; otherwise the kind's default shows, which the tenant may have set differently.
     pub own: bool,
     pub choice: NoticeChoice,
@@ -175,9 +177,9 @@ impl Kernoid {
         .await
     }
 
-    /// The kinds of notices and what the account chose for each. Only with a login of OpenID Connect
+    /// The kinds of notices, titled in `language` (`de`, `de-AT`), and what the account chose for each. Only with a login of OpenID Connect
     /// ([`Kernoid::settings_available`]).
-    pub async fn notice_kinds(&self) -> Result<Vec<NoticeKind>, KernoidError> {
+    pub async fn notice_kinds(&self, language: String) -> Result<Vec<NoticeKind>, KernoidError> {
         let client = self.client.clone();
         run(async move {
             let (kinds, own) = (inbox::kinds(&client).await?, inbox::preferences(&client).await?);
@@ -200,6 +202,7 @@ impl Kernoid {
                         own: setting.is_some(),
                         choice,
                         security: kind.security,
+                        title: (!kind.titles.is_empty()).then(|| kind.title(&language)),
                         program: kind.program,
                         program_name: kind.program_name,
                         name: kind.name,

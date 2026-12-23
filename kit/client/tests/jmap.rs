@@ -154,6 +154,12 @@ fn method(name: &str, arguments: &Value) -> Value {
             json!({ "accountId": account, "list": [{ "id": format!("c-{}", account.as_str().unwrap()), "name": "Calendar" }] })
         }
         "CalendarEvent/query" => json!({ "accountId": account, "ids": ["x"] }),
+        "CalendarEvent/get" if arguments["ids"] == json!(["ev7"]) => json!({ "accountId": account, "list": [
+            { "id": "ev7", "calendarIds": { "c-A": true }, "title": "Weekly", "start": "2026-11-02T10:00:00",
+              "timeZone": "Europe/Berlin", "duration": "PT1H",
+              "recurrenceRule": { "@type": "RecurrenceRule", "frequency": "weekly", "interval": 2 },
+              "recurrenceOverrides": { "2026-11-16T10:00:00": { "excluded": true } } },
+        ] }),
         "CalendarEvent/get" if account == "A" => json!({ "accountId": account, "list": [
             { "id": "ev2.1", "calendarIds": { "c-A": true }, "title": "Later", "start": "2026-11-02T10:00:00",
               "utcStart": "2026-11-02T09:00:00Z", "utcEnd": "2026-11-02T10:00:00Z", "locations": { "l": { "name": "Room 1" } } },
@@ -750,8 +756,8 @@ async fn events_made_changed_answered_and_removed() {
     let created = &calls[0].1["create"]["e"];
     assert_eq!(created["calendarIds"], json!({ "c-A": true }));
     assert_eq!(created["participants"]["p1"]["calendarAddress"], "mailto:bob@firma.example");
-    calendars::update(&client, calendar, "ev9", &form, "alice@firma.example").await.unwrap();
-    assert_eq!(server.api_requests().pop().unwrap().calls()[0].1["update"]["ev9"]["title"], "Plans");
+    calendars::update(&client, calendar, "ev2.1", &form, "alice@firma.example").await.unwrap();
+    assert_eq!(server.api_requests().pop().unwrap().calls()[0].1["update"]["ev2.1"]["title"], "Plans");
     calendars::answer(&client, "A", "ev2", "p3", "accepted").await.unwrap();
     let calls = server.api_requests().pop().unwrap().calls();
     assert_eq!(calls[0].1["update"], json!({ "ev2": { "participants/p3/participationStatus": "accepted" } }));
@@ -825,6 +831,34 @@ async fn one_instance_of_a_series_changed_and_left_out() {
     calendars::destroy_instance(&client, &series, "2026-11-23T10:00:00").await.unwrap();
     let calls = server.api_requests().pop().unwrap().calls();
     assert_eq!(calls[0].1["update"]["ev7"]["recurrenceOverrides"]["2026-11-23T10:00:00"], json!({ "excluded": true }));
+}
+
+/// The server leaves overrides where they are: the SDK takes them along.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_series_changed_as_a_whole_keeps_its_single_changes() {
+    let server = server();
+    let client = connect(&server).await;
+    let list = calendars::calendars(&client).await.unwrap();
+    let calendar = list.iter().find(|c| c.account == "A").unwrap();
+    let series = calendars::event(&client, "A", "ev7").await.unwrap().unwrap();
+    let form = calendars::EventForm::of(&series, &[]).unwrap();
+    let save = async |form: &calendars::EventForm| {
+        calendars::update(&client, calendar, "ev7", form, "alice@firma.example").await.unwrap();
+        server.api_requests().pop().unwrap().calls()[0].1["update"]["ev7"].clone()
+    };
+    let sent = save(&calendars::EventForm { title: "Fortnightly".into(), ..form.clone() }).await;
+    assert_eq!(sent["recurrenceRule"]["interval"], 2, "the form knows only how often");
+    assert!(sent.get("recurrenceOverrides").is_none(), "they stay: {sent}");
+    let at = |s: &str| jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M", s).unwrap();
+    let moved = calendars::EventForm { start: at("2026-11-03 09:00"), end: at("2026-11-03 10:00"), ..form.clone() };
+    let sent = save(&moved).await;
+    assert_eq!(sent["recurrenceOverrides"], json!({ "2026-11-17T09:00:00": { "excluded": true } }));
+    assert_eq!(moved.loses(&series), 0);
+    let daily = calendars::EventForm { repeat: Some("daily".into()), ..form };
+    assert_eq!(daily.loses(&series), 1);
+    let sent = save(&daily).await;
+    assert_eq!(sent.get("recurrenceOverrides"), Some(&serde_json::Value::Null));
+    assert!(sent["recurrenceRule"].get("interval").is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]

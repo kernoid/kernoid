@@ -14,6 +14,7 @@ use crate::{
     Client, Error, Result, TASKS,
     calendars::{format_duration, make_all, parse_duration},
     ids_of,
+    instances::following,
 };
 
 pub mod sealed;
@@ -131,6 +132,15 @@ pub struct Relation {
 }
 
 impl Task {
+    /// What says when it repeats, and what single instances have of their own.
+    fn series(&self) -> Map<String, Value> {
+        let all = json!({
+            "start": self.start, "due": self.due, "timeZone": self.time_zone, "recurrenceRule": self.recurrence_rule,
+            "recurrenceOverrides": self.recurrence_overrides,
+        });
+        all.as_object().cloned().unwrap_or_default()
+    }
+
     /// Whether nothing is left to do: completed, failed or cancelled.
     pub fn is_closed(&self) -> bool {
         self.progress.as_deref().is_some_and(is_closing)
@@ -217,9 +227,9 @@ pub async fn tasks(client: &Client, list: &TaskList) -> Result<Vec<Task>> {
 }
 
 /// The tasks of a list as someone at `now` wants to see them: like [`tasks`], but of a task that repeats the instances
-/// that count – to do, the last that has come if it is still open, else the next open one of the coming year; and done,
-/// the one ticked off last. So ticking one off brings the next, and of many missed ones only the last is asked for. A
-/// task that repeats and has none of them is over: it is shown itself, as completed.
+/// that count – to do, the last that has come unless it or a later one is done, else the next open one of the coming
+/// year; and done, the one ticked off last. So ticking one off brings the next, and of many missed ones only the last is
+/// asked for. A task that repeats and has none of them is over: it is shown itself, as completed.
 pub async fn current(client: &Client, list: &TaskList, now: &ZonedDateTime) -> Result<Vec<Task>> {
     let mut out = Vec::new();
     let (recurring, others): (Vec<_>, Vec<_>) =
@@ -269,9 +279,11 @@ pub async fn current(client: &Client, list: &TaskList, now: &ZonedDateTime) -> R
     Ok(out)
 }
 
-/// What [`current`] shows of a series: of the instance that has come last, the next open one, and the one ticked off last.
+/// What [`current`] shows of a series: of the instance that has come last, the next open one, and the one ticked off last
+/// – what was skipped before that one is not asked for again. Ids of instances of one series sort by their time.
 pub(crate) fn that_count(series: &Task, came: Option<Task>, next: Option<Task>, done: Option<Task>) -> Vec<Task> {
-    let open = came.filter(|task| !task.is_closed()).or(next);
+    let skipped = |task: &Task| done.as_ref().is_some_and(|done| task.id <= done.id);
+    let open = came.filter(|task| !task.is_closed() && !skipped(task)).or(next);
     let mut instances: Vec<Task> = open.into_iter().chain(done).collect();
     if instances.is_empty() {
         instances.push(Task { progress: Some("completed".into()), ..series.clone() });
@@ -575,6 +587,13 @@ impl TaskForm {
         Value::Object(self.changes(&Self::of(task, self.time_zone.clone()), Some(task)))
     }
 
+    /// How many single changes of the series `task` – tasks of it changed, ticked off or removed one by one – are lost when
+    /// it is saved like this: all if it repeats otherwise or not at all, none if it only moves.
+    pub fn loses(&self, task: &Task) -> usize {
+        let lost = self.patch(task).get("recurrenceOverrides").is_some_and(Value::is_null);
+        task.recurrence_overrides.as_ref().filter(|_| lost).map_or(0, BTreeMap::len)
+    }
+
     fn changes(&self, was: &Self, task: Option<&Task>) -> Map<String, Value> {
         let mut out = Map::new();
         let text = |text: &str| if text.trim().is_empty() { Value::Null } else { json!(text) };
@@ -633,9 +652,14 @@ impl TaskForm {
                 _ => None,
             };
         }
-        // A series with other times begins anew: what single instances had belonged to the old ones.
-        if (moved || repeats) && task.is_some_and(|task| task.recurrence_overrides.is_some()) {
-            out.insert("recurrenceOverrides".into(), Value::Null);
+        if let Some(before) = task.map(Task::series) {
+            // What single instances have goes along to another time.
+            let mut after = before.clone();
+            after.extend(out.clone());
+            after.retain(|_, value| !value.is_null());
+            if let Some(overrides) = following(&before, &after) {
+                out.insert("recurrenceOverrides".into(), overrides);
+            }
         }
         // A reminder needs the time it is before.
         let reminder = if due.is_none() && moved { Reminder::None } else { self.reminder };
@@ -730,7 +754,7 @@ mod tests {
         form.due = Some("2027-01-08T13:00".parse().unwrap());
         assert_eq!(form.patch(&one), json!({ "due": "2027-01-08T19:00:00", "start": "2027-01-08T19:00:00" }));
 
-        // A series due at another time begins anew; no longer one, it needs no start.
+        // A series due at another time takes along what its instances have; no longer one, it needs no start.
         let series = read(json!({
             "id": "t", "start": "2027-01-08T18:00:00", "due": "2027-01-08T18:00:00", "timeZone": "Europe/Berlin",
             "recurrenceRule": { "frequency": "daily" },
@@ -744,7 +768,17 @@ mod tests {
         form.repeat = Some("daily".into());
         form.due = Some("2027-01-08T19:00".parse().unwrap());
         let patch = form.patch(&series);
-        assert_eq!((&patch["start"], &patch["recurrenceOverrides"]), (&json!("2027-01-08T19:00:00"), &Value::Null));
+        assert_eq!(patch["start"], "2027-01-08T19:00:00");
+        assert_eq!(
+            patch["recurrenceOverrides"],
+            json!({ "2027-01-08T19:00:00": { "progress": "completed" }, "2027-01-09T19:00:00": { "title": "Later" } })
+        );
+        assert_eq!(form.loses(&series), 0);
+        // Another title leaves them alone; another repetition, or no due time, has other instances.
+        let same = TaskForm { title: "Water".into(), ..TaskForm::of(&series, berlin()) };
+        assert_eq!(same.patch(&series), json!({ "title": "Water" }));
+        assert_eq!(TaskForm { repeat: Some("weekly".into()), ..form.clone() }.loses(&series), 2);
+        assert_eq!(TaskForm { repeat: None, due: None, ..form }.loses(&series), 2);
 
         let bare = read(json!({ "id": "t", "title": "Bare", "due": "2027-01-08T00:00:00", "showWithoutTime": true }));
         let mut form = TaskForm::of(&bare, berlin());

@@ -25,7 +25,7 @@ use kernoid_tui::{
 
 use super::{
     App, Edit, Tab, also_shut,
-    dialogs::{Destroy, Popup, Prompt},
+    dialogs::{Destroy, Popup, Prompt, Saving},
     select, step,
     text::today,
 };
@@ -369,7 +369,18 @@ impl App {
                 return;
             }
         };
-        match self.save_task(&edit, &new, &list) {
+        let changes = edit.task.as_ref().map_or(0, |task| new.form.loses(task));
+        if changes > 0 {
+            let saving = Saving::Task { edit, new: Box::new(new), list: Box::new(list) };
+            self.popup = Some(Popup::Loses { saving, changes });
+            return;
+        }
+        self.store_task(edit, new, &list);
+    }
+
+    /// Saves it, whatever single tasks of a series lose by that.
+    pub(super) fn store_task(&mut self, edit: Box<TaskEdit>, new: TaskText, list: &TaskList) {
+        match self.save_task(&edit, &new, list) {
             Ok((done, made)) => {
                 self.info(done);
                 self.read_tasks();

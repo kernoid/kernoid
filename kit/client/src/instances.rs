@@ -3,7 +3,7 @@
 //! what the server cannot read.
 
 use jiff::{Timestamp, tz::TimeZone};
-use kernoid_pim::{expand, jmap, jscalendar, task, time};
+use kernoid_pim::{expand, jscalendar, time};
 use serde_json::{Value, json};
 
 use crate::{Error, Result, e2e::Object};
@@ -11,19 +11,9 @@ use crate::{Error, Result, e2e::Object};
 /// How many instances of one object are told at most.
 const MOST: usize = 3000;
 
-/// The id of an instance: its series' and the time the series gives it.
-fn instance_id(id: &str, key: &str) -> String {
-    let time: String = key.chars().filter(char::is_ascii_alphanumeric).collect();
-    format!("{id}_{time}")
-}
-
 /// An id taken apart: the object, and – for an instance – its key in `recurrenceOverrides`.
 pub(crate) fn parts(id: &str) -> (&str, Option<String>) {
-    let instance = id.split_once('_').and_then(|(base, at)| {
-        let at = jiff::civil::DateTime::strptime("%Y%m%dT%H%M%S", at).ok()?;
-        Some((base, Some(time::format_local(at))))
-    });
-    instance.unwrap_or((id, None))
+    jscalendar::instance_parts(id).map_or((id, None), |(series, key)| (series, Some(key)))
 }
 
 /// An entry as an object of its collection: with the id the server gave it, without what it says is not there.
@@ -52,34 +42,65 @@ pub(crate) fn set_override(series: &mut Object, key: &str, patch: Option<&Object
     Ok(())
 }
 
-/// The series as its instance at `key`: the override applied, the recurrence gone. None if it is left out.
-pub(crate) fn instance(series: &Object, key: &str) -> Option<Object> {
-    let mut object = series.clone();
-    let patch = jscalendar::override_at(&object, key);
-    if patch.as_ref().is_some_and(|patch| patch.get("excluded") == Some(&Value::Bool(true))) {
+/// What single instances of a series have of their own once `before` became `after`: the overrides by their new recurrence
+/// ids, null where the series has other instances now, none if they stay as they are. As the web app decides it
+/// (`following` in `web/app/src/calendar/model.ts`): each goes along with its instance to another time; a series that
+/// repeats otherwise, or not at all, has other instances. The server leaves them where they are.
+pub(crate) fn following(before: &Object, after: &Object) -> Option<Value> {
+    let overrides = before.get("recurrenceOverrides")?.as_object().filter(|all| !all.is_empty())?;
+    let text = |object: &Object, name: &str| object.get(name).and_then(Value::as_str).map(str::to_owned);
+    // What repeats, repeats from its start; a task may have only a due time.
+    let first = |object: &Object| text(object, "start").or_else(|| text(object, "due"));
+    if frequency(before) != frequency(after) || first(after).is_none() {
+        return Some(Value::Null);
+    }
+    let (from, to) = (time::parse_local(&first(before)?)?, time::parse_local(&first(after)?)?);
+    let zone = |object: &Object| text(object, "timeZone").and_then(|name| TimeZone::get(&name).ok());
+    // Another program may move the series to the zone where one is: its instances' own times stay the moments they were.
+    let zones = zone(before).zip(zone(after)).filter(|(was, is)| was != is);
+    if from == to && zones.is_none() {
         return None;
     }
-    object.retain(|name, _| !name.starts_with("recurrence") && name != "excludedRecurrenceRules");
-    let task = object.get("@type").and_then(Value::as_str) == Some("Task");
-    if task {
-        // What the series says of itself does not count for its instances.
-        object.remove("progress");
-        task::move_to(&mut object, key);
-    } else {
-        object.insert("start".into(), json!(key));
-    }
-    // An override that does not fit its series: the series' instance stays.
-    if let Some(patch) = patch {
-        let mut patched = object.clone();
-        if jmap::patch(&mut patched, &patch).is_ok() {
-            object = patched;
+    let by = to.duration_since(from);
+    let moved = overrides.iter().map(|(key, patch)| {
+        let Some(at) = time::parse_local(key).and_then(|at| at.checked_add(by).ok()) else {
+            return (key.clone(), patch.clone());
+        };
+        let (at, mut patch) = (time::format_local(at), patch.clone());
+        let own_zone = patch.get("timeZone").is_some();
+        for name in ["start", "due"] {
+            let Some(own) = patch.get_mut(name) else { continue };
+            if name == "start" && own == key {
+                *own = json!(at);
+            } else if let (Some((was, is)), false) = (&zones, own_zone)
+                && let Some(there) = own.as_str().and_then(time::parse_local)
+            {
+                *own = json!(time::format_local(is.to_datetime(time::to_timestamp(was, there))));
+            }
         }
+        (at, patch)
+    });
+    Some(Value::Object(moved.collect()))
+}
+
+/// How often a series repeats, as the forms tell it.
+pub(crate) fn frequency(object: &Object) -> Option<&str> {
+    object.get("recurrenceRule")?.get("frequency")?.as_str()
+}
+
+/// The series as its instance at `key`: the override applied, the recurrence gone. None if it is left out.
+pub(crate) fn instance(series: &Object, key: &str) -> Option<Object> {
+    let patch = jscalendar::override_at(series, key);
+    if patch.is_some_and(|patch| patch.get("excluded") == Some(&Value::Bool(true))) {
+        return None;
     }
     let id = series.get("id").and_then(Value::as_str).unwrap_or_default();
-    object.insert("id".into(), json!(instance_id(id, key)));
-    object.insert("recurrenceId".into(), json!(key));
-    object.insert(if task { "baseTaskId" } else { "baseEventId" }.into(), json!(id));
-    Some(object)
+    let mut series = series.clone();
+    if series.get("@type").and_then(Value::as_str) == Some("Task") {
+        // What the series says of itself does not count for its instances.
+        series.remove("progress");
+    }
+    Some(jscalendar::instance_at(&series, id, key))
 }
 
 /// An event or a task between two moments – what repeats by its instances –, by start; times without a zone are read in
@@ -143,6 +164,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The web app reads the same file.
+    #[test]
+    fn single_changes_go_along_as_in_the_web_app() {
+        let known: Value = serde_json::from_str(include_str!("../tests/data/events-and-their-instances.json")).unwrap();
+        for case in known["changes"].as_array().unwrap() {
+            let before = read(case["entry"].clone());
+            let mut after = before.clone();
+            after.extend(read(case["change"].clone()));
+            after.retain(|_, value| !value.is_null());
+            let found = following(&before, &after).unwrap_or_else(|| before["recurrenceOverrides"].clone());
+            assert_eq!(found, case["overrides"], "{}", case["about"]);
+        }
+    }
+
+    #[test]
+    fn single_changes_stay_the_moments_they_were_in_another_zone() {
+        let before = read(json!({
+            "start": "2026-10-19T12:00:00", "timeZone": "Europe/Berlin", "recurrenceRule": { "frequency": "weekly" },
+            "recurrenceOverrides": {
+                "2026-10-26T12:00:00": { "start": "2026-10-26T15:00:00" }, "2026-11-02T12:00:00": { "excluded": true },
+                "2026-11-09T12:00:00": { "start": "2026-11-09T08:00:00", "timeZone": "Asia/Tokyo" },
+            },
+        }));
+        let mut after = before.clone();
+        after.extend(read(json!({ "start": "2026-10-19T06:00:00", "timeZone": "America/New_York" })));
+        // On 26 October summer time is over in Berlin, not in New York.
+        let expected = json!({
+            "2026-10-26T06:00:00": { "start": "2026-10-26T10:00:00" }, "2026-11-02T06:00:00": { "excluded": true },
+            "2026-11-09T06:00:00": { "start": "2026-11-09T08:00:00", "timeZone": "Asia/Tokyo" },
+        });
+        assert_eq!(following(&before, &after), Some(expected));
+        // Without single changes there is nothing to say, and what nobody can read stays.
+        assert_eq!(following(&read(json!({ "start": "2026-10-19T12:00:00" })), &after), None);
+        let odd = read(json!({ "start": "2026-10-19T12:00:00", "recurrenceOverrides": { "soon": { "title": "x" } } }));
+        let later = read(json!({ "start": "2026-10-20T12:00:00" }));
+        assert_eq!(following(&odd, &later), Some(json!({ "soon": { "title": "x" } })));
     }
 
     #[test]

@@ -52,7 +52,7 @@ use self::{
     transfers::Transfer,
 };
 pub use self::{
-    dialogs::Popup,
+    dialogs::{Popup, Saving},
     files::{FilesFocus, store_title},
     mail::MailFocus,
     mouse::{Pane, PopupRegion, Regions},
