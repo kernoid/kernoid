@@ -11,9 +11,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use kernoid_base::cli::Stop;
-use kernoid_client::sync::device::{Access, Answer, Device, Happening, Question, Setup, Status, ask};
+use kernoid_client::sync::device::{Access, Answer, Device, Happening, Limited, Question, Setup, Status, ask};
 use kernoid_client::sync::keys::{Keep, Keys};
-use kernoid_client::sync::room::Usage;
+use kernoid_client::sync::room::{Others, Usage};
 use kernoid_client::sync::{Error, Report};
 use kernoid_tui::system::read_hidden;
 
@@ -124,6 +124,17 @@ kernoid_base::commands! {
             /// A number of days, or forever.
             days: Days,
         },
+        /// The most this device takes of what the others put into the folder (at first 100G).
+        ///
+        /// What is beyond it stays with them, and comes once there is room. Nothing that is here is removed.
+        Limit {
+            folder: PathBuf,
+            /// A size (500M, 50G, 2T), or none.
+            most: Most,
+            /// Of names, versions and who may what, not of contents (at first 1G).
+            #[arg(long)]
+            records: bool,
+        },
     }
 }
 
@@ -162,6 +173,26 @@ impl FromStr for Days {
     }
 }
 
+/// How many bytes are taken at most; none for no limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Most(Option<u64>);
+
+impl FromStr for Most {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        if text == "none" {
+            return Ok(Most(None));
+        }
+        let units = [("M", 20), ("G", 30), ("T", 40)];
+        let size = units.iter().find_map(|(unit, shift)| {
+            let number: u64 = text.strip_suffix(unit)?.parse().ok()?;
+            number.checked_mul(1 << shift)
+        });
+        size.map(|size| Most(Some(size))).ok_or_else(|| "a size like 500M, 50G or 2T, or none".into())
+    }
+}
+
 impl Command {
     fn folder(&self) -> &Path {
         match self {
@@ -176,7 +207,8 @@ impl Command {
             | Self::Restore { folder, .. }
             | Self::Usage { folder }
             | Self::Clean { folder }
-            | Self::Keep { folder, .. } => folder,
+            | Self::Keep { folder, .. }
+            | Self::Limit { folder, .. } => folder,
         }
     }
 }
@@ -348,6 +380,10 @@ pub fn run(sync: Sync) -> Result<(), String> {
             }
         }
         Command::Keep { days, .. } => done(Question::Keep { days: days.0 })?,
+        Command::Limit { most, records, .. } => {
+            let what = if records { Limited::Records } else { Limited::Contents };
+            done(Question::Limit { what, most: most.0 })?;
+        }
         Command::Remove { device, .. } => {
             done(Question::Remove { device })?;
             println!("removed; what it has already it keeps, what is written from now on it cannot read");
@@ -394,6 +430,7 @@ fn tell(happening: Happening, quiet: bool, last: &mut String) {
         Happening::Cleaned(removed) => {
             (format!("old versions and trash removed from this device: {}", size(removed.bytes)), false)
         }
+        Happening::Full(others) => (left(&others).join("; "), true),
         Happening::Round(report) => {
             let (line, wrong) = summed(&report);
             if line.is_empty() {
@@ -450,6 +487,24 @@ fn size(bytes: u64) -> String {
     format!("{amount:.1} {}", units[unit])
 }
 
+/// What was left with the others for want of room.
+fn left(others: &Others) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (left, what, taken, most, flag) in [
+        (others.contents_left, "contents", others.contents, others.most_contents, ""),
+        (others.records_left, "names and versions", others.records, others.most_records, " --records"),
+    ] {
+        if let (true, Some(most)) = (left, most) {
+            let (taken, most) = (size(taken), size(most));
+            lines.push(format!(
+                "full: {what} the others wrote are left with them, since {taken} of {most} are taken – see usage, clean \
+                 and limit{flag}"
+            ));
+        }
+    }
+    lines
+}
+
 fn show_usage(usage: &Usage) {
     for (what, bytes) in [
         ("files as they are", usage.files.bytes),
@@ -465,6 +520,15 @@ fn show_usage(usage: &Usage) {
         Some(days) => println!("old versions and trash are kept for {days} days in which another device is reached"),
         None => println!("old versions and trash are kept for ever"),
     }
+    let others = &usage.others;
+    for (what, taken, most) in [
+        ("contents", others.contents, others.most_contents),
+        ("names and versions", others.records, others.most_records),
+    ] {
+        let most = most.map_or_else(|| "without a limit".to_owned(), |most| format!("of at most {}", size(most)));
+        println!("{what} from the others: {} {most}", size(taken));
+    }
+    left(others).iter().for_each(|line| println!("{line}"));
 }
 
 fn show(status: &Status) {
@@ -514,6 +578,7 @@ fn show(status: &Status) {
     if status.missing > 0 {
         println!("{} records are missing that others refer to", status.missing);
     }
+    left(&status.others).iter().for_each(|line| println!("{line}"));
 }
 
 #[cfg(test)]
@@ -536,6 +601,15 @@ mod tests {
     fn sizes_are_said_in_the_unit_that_fits() {
         let said = [0, 1536, 5 << 20, 3 << 40, u64::MAX].map(size);
         assert_eq!(said, ["0.0 KiB", "1.5 KiB", "5.0 MiB", "3.0 TiB", "16777216.0 TiB"]);
+    }
+
+    #[test]
+    fn what_was_left_is_told() {
+        let mut others = Others { contents: 3 << 30, most_contents: Some(4 << 30), ..Others::default() };
+        assert!(left(&others).is_empty());
+        (others.contents_left, others.records_left, others.most_records) = (true, true, Some(1 << 30));
+        let lines = left(&others);
+        assert!(lines[0].contains("3.0 GiB of 4.0 GiB") && lines[1].ends_with("--records"), "{lines:?}");
     }
 
     /// `cargo test -- --ignored print_the_outline --nocapture`, for `testdata/sync-outline.txt`.

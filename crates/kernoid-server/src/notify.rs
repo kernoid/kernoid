@@ -133,9 +133,14 @@ impl kernoid_platform::notify::Recipients for AccountRecipients {
         Box::pin(async move {
             let Ok(account) = Uuid::parse_str(recipient) else { return Ok(None) };
             let row = sqlx::query!(
-                r#"SELECT a.tenant_id, a.primary_address, a.language AS "own?", t.language AS "tenant_language?",
+                r#"SELECT a.tenant_id, a.language AS "own?", t.language AS "tenant_language?",
                           (SELECT domain FROM instance_domains d WHERE d.instance_id = t.instance_id AND d.is_primary)
-                            AS "domain?"
+                            AS "domain?",
+                          -- Its mailbox here, if it has mail; else the address it confirmed; else what it is called by.
+                          CASE WHEN a.email_verified AND NOT (NOT 'mail' = ANY(t.services_off) AND EXISTS (
+                                        SELECT 1 FROM account_services s
+                                        WHERE s.account_id = a.id AND s.service = 'mail' AND s.state = 'on'))
+                               THEN coalesce(a.email, a.primary_address) ELSE a.primary_address END AS "address?"
                    FROM accounts a JOIN tenants t ON t.id = a.tenant_id
                    WHERE a.id = $1 AND a.active AND a.kind = 'person'"#,
                 account,
@@ -149,7 +154,7 @@ impl kernoid_platform::notify::Recipients for AccountRecipients {
                 None => format!("{}://{domain}", self.scheme),
             });
             let languages = [row.own, row.tenant_language].into_iter().flatten().collect();
-            let address = row.primary_address.filter(|address| address.contains('@'));
+            let address = row.address.filter(|address| address.contains('@'));
             Ok(Some(RecipientInfo {
                 tenant: Some(row.tenant_id),
                 address,

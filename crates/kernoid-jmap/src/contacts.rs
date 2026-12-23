@@ -33,6 +33,8 @@ impl From<GroupwareError> for SetError {
             GroupwareError::OverQuota => "overQuota",
             GroupwareError::TooLarge { .. } => "tooLarge",
             GroupwareError::NotEmpty => "addressBookHasContents",
+            // draft-ietf-jmap-calendars, 5.9: no method to send them by.
+            GroupwareError::NoMail => "noSupportedScheduleMethods",
             GroupwareError::GuestPrivacy => {
                 return Self::invalid(error.to_string()).with("properties", json!(["privacy"]));
             }

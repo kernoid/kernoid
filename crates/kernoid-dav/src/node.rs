@@ -216,8 +216,14 @@ impl Dav {
         Ok(Collection::Addressbook { owner: user, segment: segment.into(), level: Level::Admin, info })
     }
 
-    /// The collections in a home: the user's own and those shared with it at `read` or more.
-    pub(crate) async fn home_collections(&self, user: Uuid, calendars: bool) -> Result<Vec<Collection>, Error> {
+    /// The collections in a home: the user's own and those shared with it at `read` or more; the inbox and outbox of
+    /// scheduling with mail.
+    pub(crate) async fn home_collections(
+        &self,
+        principal: &PrincipalInfo,
+        calendars: bool,
+    ) -> Result<Vec<Collection>, Error> {
+        let user = principal.id;
         let mut collections = Vec::new();
         if calendars {
             for info in self.groupware.calendars(user).await?.into_iter().filter(|info| info.collection_key.is_none()) {
@@ -228,8 +234,10 @@ impl Dav {
                     info,
                 });
             }
-            collections.push(Collection::Inbox { owner: user });
-            collections.push(Collection::Outbox { owner: user });
+            if principal.mail {
+                collections.push(Collection::Inbox { owner: user });
+                collections.push(Collection::Outbox { owner: user });
+            }
         } else {
             for info in
                 self.groupware.addressbooks(user).await?.into_iter().filter(|info| info.collection_key.is_none())

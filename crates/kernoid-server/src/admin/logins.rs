@@ -26,7 +26,7 @@ use kernoid_accounts::AtMember;
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "AccountService")]
 pub(crate) struct ServiceView {
-    /// `mail` or `files`.
+    /// `mail`, `calendars` or `files`.
     pub(crate) service: String,
     /// `on`, or `requested` – waiting for an administrator.
     state: String,
@@ -143,12 +143,13 @@ impl From<(bool, Vec<String>)> for RegistrationView {
 #[derive(Debug, Deserialize, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "ServicePolicy")]
 pub(crate) struct ServicePolicyView {
-    /// `mail` or `files`; ignored in a request.
+    /// `mail`, `calendars` or `files`; ignored in a request.
     #[serde(default)]
     pub(crate) service: String,
-    /// Who gets it when an account is created: `none`, `native` or `all`.
+    /// Who gets it when an account is created: `none`, `native` or `all`; for `calendars` also `with_mail`, the
+    /// default: whoever gets `mail`, together with it.
     assign: String,
-    /// New accounts get it only as requested, until an administrator grants it.
+    /// New accounts get it only as requested, until an administrator grants it. Not with `with_mail`.
     approval: bool,
 }
 
@@ -200,7 +201,7 @@ pub(crate) async fn list_services(
 }
 
 /// Grants a service – also one an account requested (needs `accounts.manage`); `mail` only to an account with an
-/// address of the tenant.
+/// address of the tenant, and with it `calendars` while the tenant has no rule of its own for them.
 #[utoipa::path(put, path = "/v1/accounts/{id}/services/{service}", tag = "accounts", params(TenantHeader),
     responses((status = 204), (status = 400, body = Problem), (status = 404, body = Problem)))]
 pub(crate) async fn grant_service(
@@ -221,7 +222,8 @@ pub(crate) async fn grant_service(
     respond(result, no_content)
 }
 
-/// Takes a service away (needs `accounts.manage`); a mail store stays until the account is removed.
+/// Takes a service away (needs `accounts.manage`) – `mail` with its `calendars` while the tenant has no rule of its own
+/// for them; what it kept stays until the account is removed.
 #[utoipa::path(delete, path = "/v1/accounts/{id}/services/{service}", tag = "accounts", params(TenantHeader),
     responses((status = 204), (status = 404, body = Problem)))]
 pub(crate) async fn revoke_service(
@@ -387,7 +389,8 @@ pub(crate) async fn service_policy(
     show::<ServicePolicyView, _, _>(&state, &admin, thing, StatusCode::OK, load).await
 }
 
-/// Sets who gets a service when an account is created, and whether it needs approval (needs `policies.manage`).
+/// Sets who gets a service when an account is created, and whether it needs approval (needs `policies.manage`). A rule for
+/// `calendars` other than `with_mail` makes them a service apart: from then on `mail` is granted and revoked without them.
 #[utoipa::path(put, path = "/v1/tenant/service-policies/{service}", tag = "tenant", params(TenantHeader, IfMatchHeader),
     request_body = ServicePolicyView, responses((status = 204), (status = 400, body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn set_service_policy(

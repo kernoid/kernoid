@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use kernoid_client::sync::device::{Access, Answer, Device, Happening, Question, Setup, ask};
+use kernoid_client::sync::device::{Access, Answer, Device, Happening, Limited, Question, Setup, ask};
 use kernoid_client::sync::keys::{Keep, Keys};
 use kernoid_client::sync::room::{self, Usage};
 use kernoid_client::sync::space::SpaceFolder;
@@ -719,6 +719,9 @@ fn a_device_from_the_first_step_on() {
     // Not one of the devices yet, and nobody reached.
     drop(two);
     assert!(ask(&dir("two"), &Question::Clean).unwrap_err().to_string().contains("no other device"));
+    // It takes no contents of others yet.
+    let limit = |most| ask(&dir("two"), &Question::Limit { what: Limited::Contents, most: Some(most) }).unwrap();
+    limit(1);
     two = Device::open(&dir("two"), &keys).unwrap();
     let running_two = {
         let stop = stop.clone();
@@ -728,12 +731,22 @@ fn a_device_from_the_first_step_on() {
                 if matches!(happening, Happening::In) {
                     told.push("in");
                 }
+                if let Happening::Full(others) = happening {
+                    assert!(others.contents_left && others.most_contents == Some(1));
+                    told.push("full");
+                }
             });
             (told, result)
         })
     };
     let hello = place.0.join("two/hello.txt");
+    let is_full =
+        || matches!(ask(&dir("two"), &Question::Status), Ok(Answer::Status(status)) if status.others.is_full());
+    wait("it is full", &is_full);
+    assert!(!hello.exists());
+    limit(1 << 20);
     wait("the file arrives", &|| hello.exists());
+    assert!(!is_full());
     assert_eq!(std::fs::read_to_string(&hello).unwrap(), "hello");
     std::fs::remove_file(&hello).unwrap();
     wait("deleted there too", &|| !place.0.join("one/hello.txt").exists());
@@ -746,7 +759,7 @@ fn a_device_from_the_first_step_on() {
     assert!(ask(&dir("two"), &Question::Remove { device: "one".into() }).is_err());
     ask(&dir("one"), &Question::Remove { device: "two".into() }).unwrap();
     let (told, result) = running_two.join().unwrap();
-    assert_eq!(told, ["in"]);
+    assert_eq!(told, ["in", "full"]);
     assert!(result.unwrap_err().to_string().contains("removed"));
     assert!(hello.exists(), "its folder stays");
     // What this one kept: cleared on demand, and then not brought back by mistake.
@@ -765,6 +778,13 @@ fn a_device_from_the_first_step_on() {
     wait("deleted", &|| trash() == [("draft.txt".to_owned(), true)]);
     let Answer::Cleaned(cleaned) = ask(&dir("one"), &Question::Clean).unwrap() else { panic!() };
     assert!(cleaned.parts >= 1);
+    // A limit of what others wrote: told, kept, and nothing of one's own counts.
+    for (what, most) in [(Limited::Contents, Some(1 << 20)), (Limited::Records, None)] {
+        ask(&dir("one"), &Question::Limit { what, most }).unwrap();
+    }
+    let Answer::Usage(usage) = ask(&dir("one"), &Question::Usage).unwrap() else { panic!() };
+    assert_eq!((usage.others.most_contents, usage.others.most_records), (Some(1 << 20), None));
+    assert_eq!((usage.others.contents, usage.others.is_full()), (0, false));
     assert_eq!(trash(), [("draft.txt".to_owned(), false)]);
     let why = ask(&dir("one"), &Question::Restore { entry: "draft.txt".into() }).unwrap_err().to_string();
     assert!(why.contains("was cleared"), "{why}");

@@ -117,7 +117,7 @@ one of them is, it refuses.
 | `kernoid tenant mfa-grace <TENANT> <DAYS>` | accounts without a second factor may log in without one for DAYS |
 | `kernoid tenant login-policy <TENANT> --usernames <true\|false> --email-login <true\|false> [--password-reset <true\|false>]` | how the tenant's accounts log in; whether they may set a new password through their verified contact address (off if not given) |
 | `kernoid tenant registration <TENANT> --allowed <true\|false> [--domain <DOMAIN>]…` | opens registration; the domains new accounts may take an address on |
-| `kernoid tenant service-policy <TENANT> <mail\|files> --assign <none\|native\|all> [--approval]` | who gets a service when an account is created |
+| `kernoid tenant service-policy <TENANT> <mail\|calendars\|files> --assign <none\|native\|all\|with_mail> [--approval]` | who gets a service when an account is created; `with_mail`, only for `calendars`: whoever gets mail |
 | `kernoid tenant mail-quota <TENANT> <BYTES>` | the mail quota of every account without its own; `none` for no limit |
 | `kernoid tenant files-quota <TENANT> <BYTES>` | the files quota of every account without its own; `none` for no limit |
 | `kernoid tenant mail-retention <TENANT> --trash-days <DAYS> --junk-days <DAYS>` | empties Trash and Junk after so many days; `none` keeps them |
@@ -139,7 +139,7 @@ one of them is, it refuses.
 | `kernoid account username <ACCOUNT> <USERNAME>` | a username to log in with (`none` removes it); the tenant must use usernames |
 | `kernoid account contact <ACCOUNT> <ADDRESS> [--verified]` | the contact address, any domain (`none` removes it); a verified one logs in |
 | `kernoid account services <ACCOUNT>` | the account's services and their states |
-| `kernoid account grant-service <ACCOUNT> <mail\|files>` / `revoke-service` | grants a service – also a requested one – or takes it away |
+| `kernoid account grant-service <ACCOUNT> <mail\|calendars\|files>` / `revoke-service` | grants a service – also a requested one – or takes it away |
 | `kernoid account list <TENANT>` | with `person` or `shared` |
 | `kernoid account rename <ACCOUNT> <NAME>` | |
 | `kernoid account language <ACCOUNT> de\|en\|none` | the language of the emails kernoid writes for the account; `none` for the tenant's |

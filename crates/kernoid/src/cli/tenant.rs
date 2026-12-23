@@ -93,8 +93,8 @@ kernoid_base::commands! {
             #[arg(long = "domain")]
             domains: Vec<String>,
         },
-        /// Who gets a service (`mail`, `files`) when an account is created – `none`, `native` or `all` – and whether it
-        /// waits for approval.
+        /// Who gets a service (`mail`, `calendars`, `files`) when an account is created – `none`, `native` or `all`, for
+        /// `calendars` also `with_mail` (the default) – and whether it needs approval.
         ServicePolicy {
             tenant: Uuid,
             service: String,
@@ -231,7 +231,8 @@ pub(crate) async fn run(config: &Config, command: TenantCommand) -> error::Resul
         }
         TenantCommand::Remove { tenant, with_content } => {
             let stores = Stores::open(Arc::new(config.clone())).await?;
-            removal::remove_tenant(&stores.identity(), &stores.privacy()?, tenant, with_content, OPERATOR).await?;
+            let (identity, privacy, open_for) = (stores.identity(), stores.privacy()?, stores.open_tenant()?);
+            removal::remove_tenant(&identity, &privacy, open_for, tenant, with_content, OPERATOR).await?;
         }
         TenantCommand::Domains { tenant } => {
             for claim in identity.tenant_domains(tenant).await? {

@@ -367,7 +367,7 @@ async fn events_written_before_are_sealed_by_the_migration(pool: PgPool) {
     let bob = identity.events().load::<Account>(instance, &bob.to_string()).await.unwrap().state;
     assert_eq!(bob.display_name, "Bob Liddell");
     assert_eq!(bob.primary.unwrap().as_str(), "bob@firma.de");
-    assert_eq!(bob.services.len(), 1, "revision 1 gets the service mail");
+    assert_eq!(bob.services.len(), 2, "revision 1 gets the service mail, and with it calendars");
 
     // The append-only trigger is back, and a second run changes nothing.
     assert!(sqlx::query!("UPDATE events SET creator = 'x'").execute(&pool).await.is_err());

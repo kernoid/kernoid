@@ -83,6 +83,9 @@ pub enum GroupwareError {
     /// A guest's event with a `CLASS` other than `PUBLIC` in a calendar shared with it.
     #[error("only the owner of the calendar may have events in it that are not public")]
     GuestPrivacy,
+    /// Messages were asked for that can only go by mail (KPR 0004, 7).
+    #[error("this account has no mail: it neither sends nor receives invitations")]
+    NoMail,
     /// The state is older than the journal kept (JMAP `cannotCalculateChanges`, DAV `valid-sync-token`).
     #[error("the changes since this state are no longer known")]
     CannotCalculateChanges,

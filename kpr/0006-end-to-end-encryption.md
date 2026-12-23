@@ -280,7 +280,9 @@ used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal
     - Nothing is written through a symbolic link in the folder, and a folder that is gone, or empty and another one than
       before, deletes nothing.
 
-    **OPEN:** clearing old versions; permissions and links of files; a directory `emptied` in this way is still
+    Each device clears old versions and the trash of its own copy after a time, under the rules of KPR 0012, 22.
+
+    **OPEN:** clearing old versions of a vault behind a relay; permissions and links of files; a directory `emptied` in this way is still
     shown in the trash by `vault::list`, which looks at one directory only.
 12. **System file managers.** Each file-manager integration is a device of its own: the app hands it a sealed store,
     the login kept for it and a sealed file of codes, into which it writes the code of each vault it enters. An item

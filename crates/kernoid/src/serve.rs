@@ -175,7 +175,7 @@ async fn state(
         .with_limits(stores.limits())
         .with_services(services);
     if services.relay {
-        state = state.with_relay(stores.relay()?);
+        state = state.with_relay(stores.serving_relay().await?);
     }
     match DnsResolver::from_system() {
         Ok(dns) => state = state.with_dns(dns),

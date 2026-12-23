@@ -304,8 +304,7 @@ pub(crate) async fn remove_tenant(
 ) -> Answer<Response> {
     let tenant = id(&tenant, "the tenant")?;
     let state = known.on(&state, &admin, Versioned::tenant(tenant));
-    let privacy = crate::privacy::of(&state)?;
-    crate::removal::admin_remove_tenant(&state.identity, privacy, &admin, tenant, removal.with_content).await?;
+    crate::removal::admin_remove_tenant(&state, &admin, tenant, removal.with_content).await?;
     Ok(no_content(()))
 }
 

@@ -80,7 +80,7 @@ Programs and other folders:
 
 | Path | Content |
 |---|---|
-| `tui/` | the terminal app `kernoid-tui` – mail, files, calendars and contacts on the Rust SDK; AGPL, a Cargo workspace of its own |
+| `tui/` | the terminal app `kernoid-tui` – mail, files, calendars, contacts and tasks on the Rust SDK; AGPL, a Cargo workspace of its own |
 | `operator/` | the Kubernetes operator `kernoid-operator`; AGPL, a Cargo workspace of its own |
 | `web/` | the login UI served at `/login`, the web app at `/app` (mail, calendar, contacts, files, account, administration), and the WebAssembly packages `@kernoid/e2e` and `@kernoid/vault` – AGPL like the server |
 | `kpr/` | kernoid's specifications, KPR 0001–0021 ([index](kpr/README.md)) |

@@ -3,7 +3,7 @@
 //! text quoted, the thread kept (`In-Reply-To`, `References`), "reply to all" without the user's own addresses, and a
 //! forward carrying the attachments along. The words around the quote are the caller's ([`Phrases`]).
 
-use crate::mail::{Attachment, Draft, Email, EmailAddress, Identity, format_addresses};
+use crate::mail::{Draft, Email, EmailAddress, Identity, format_addresses};
 
 /// How a message refers to another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,19 +127,8 @@ pub fn start(kind: Kind, original: Option<(&Email, &str)>, identities: &[Identit
                 phrases.to,
                 format_addresses(email.summary.to.as_deref().unwrap_or_default()),
             );
-            // Parts on the server; those of an encrypted message are in the decrypted one only (OPEN: forwarding them).
-            draft.attachments = email
-                .attachments
-                .iter()
-                .filter_map(|part| {
-                    Some(Attachment {
-                        blob_id: part.blob_id.clone()?,
-                        kind: part.kind.clone(),
-                        name: part.name.clone().unwrap_or_else(|| "attachment".into()),
-                        size: part.size,
-                    })
-                })
-                .collect();
+            // Those of an encrypted message are in the decrypted one only: `Email::decrypted_attachments`.
+            draft.attachments = email.stored_attachments();
         }
         Kind::New => {}
     }

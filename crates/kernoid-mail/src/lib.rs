@@ -136,7 +136,7 @@ impl Mail {
         self.limits.queue_lifetime
     }
 
-    /// Creates the account's mail store with its default mailboxes, unless it exists.
+    /// Creates the account's mail store unless it exists – with its default mailboxes, if the account has mail.
     pub async fn ensure_account(&self, account: Uuid) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         self.lock(&mut tx, account).await?;
@@ -157,14 +157,13 @@ impl Mail {
 
     /// The same, also for an account that was erased.
     async fn lock_any(&self, tx: &mut Transaction<'static, Postgres>, account: Uuid) -> Result<Locked> {
-        let created = sqlx::query_scalar!(
+        sqlx::query!(
             "INSERT INTO mail_accounts (account_id, tenant_id)
              SELECT id, tenant_id FROM accounts WHERE id = $1
-             ON CONFLICT (account_id) DO NOTHING
-             RETURNING account_id",
+             ON CONFLICT (account_id) DO NOTHING",
             account,
         )
-        .fetch_optional(&mut **tx)
+        .execute(&mut **tx)
         .await?;
         let row = sqlx::query!(
             "SELECT m.tenant_id, m.modseq, m.used_bytes, coalesce(a.mail_quota, t.default_mail_quota) AS mail_quota
@@ -182,7 +181,9 @@ impl Mail {
             used_bytes: row.used_bytes,
             quota: row.mail_quota,
         };
-        if created.is_some() {
+        // Looked at with the row in hand, so that they are made once. An account that keeps calendars or files alone has
+        // no mailboxes until it gets mail (KPR 0003, 4).
+        if mailbox::missing(tx, account).await? {
             mailbox::create_defaults(tx, &mut locked).await?;
         }
         Ok(locked)
@@ -198,7 +199,8 @@ impl Mail {
         )
         .fetch_optional(&mut **tx)
         .await?;
-        match row {
+        let ready = row.is_some() && !mailbox::missing(tx, account).await?;
+        match row.filter(|_| ready) {
             Some(row) => Ok(Locked {
                 account,
                 tenant: row.tenant_id,

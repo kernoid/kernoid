@@ -483,6 +483,7 @@ impl Context<'_> {
         object.entry("uid").or_insert_with(|| json!(format!("{}@kernoid", Uuid::now_v7())));
         let text = js::json_to_event(&object).map_err(SetError::invalid)?;
         let event = if schedule {
+            groupware.refuse_unsent(access.owner, None, Some(&text)).await?;
             let uid = object.get("uid").and_then(Value::as_str).unwrap_or_default();
             let name = kernoid_groupware::resource_name(uid, Uuid::now_v7(), "ics");
             groupware
@@ -542,7 +543,11 @@ impl Context<'_> {
             if patch.keys().any(|key| key == "@type") {
                 check_type(&object)?;
             }
-            changed = Some(js::json_to_event(&object).map_err(SetError::invalid)?);
+            let new = js::json_to_event(&object).map_err(SetError::invalid)?;
+            if schedule {
+                groupware.refuse_unsent(access.owner, Some(&text), Some(&new)).await?;
+            }
+            changed = Some(new);
         }
         let read = Expect::Version(event.modseq);
         match changed {
@@ -586,6 +591,8 @@ impl Context<'_> {
         // It may be destroyed where it is now, not where it is moved to.
         let read = Expect::Version(event.modseq);
         if schedule {
+            let found = groupware.event_data(access.viewer(), &[id]).await?.pop();
+            groupware.refuse_unsent(access.owner, found.as_ref().map(|(_, text)| text.as_str()), None).await?;
             groupware.destroy_event_scheduled(access.viewer(), id, read).await?;
         } else {
             groupware.destroy_event(access.viewer(), id, read).await?;
@@ -666,7 +673,7 @@ impl Context<'_> {
         let state = groupware.state(owner).await?;
         self.get(&args)?
             .choose(
-                &principal.addresses,
+                principal.calendar_addresses(),
                 |address| (*address).clone(),
                 |address| {
                     json!({

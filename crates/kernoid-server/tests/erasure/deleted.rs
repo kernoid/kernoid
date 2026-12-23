@@ -164,8 +164,9 @@ async fn a_deleted_tenant_leaves_nothing_and_its_neighbour_is_whole(pool: PgPool
     let kept_before = containing(&objects(&gone.stores, &pool).await, KEPT);
     assert!(containing(&before, FIRM).len() >= 4, "{:?}", containing(&before, FIRM));
 
-    let remove =
-        async |with_content| removal::remove_tenant(&identity, &gone.privacy, gone.tenant, with_content, WHO).await;
+    let remove = async |with_content| {
+        removal::remove_tenant(&identity, &gone.privacy, None, gone.tenant, with_content, WHO).await
+    };
     let refused = |result: Result<(), IdentityError>| assert!(matches!(result, Err(IdentityError::Refused(_))));
     refused(remove(true).await);
     identity.set_tenant_active(instance, gone.tenant, false, WHO).await.unwrap();
@@ -253,10 +254,20 @@ async fn an_empty_tenant_is_deleted_without_more(pool: PgPool) {
     let empty = identity.add_tenant(world.instance, "Empty", WHO).await.unwrap();
     identity.set_registration_tenant(world.instance, Some(empty), WHO).await.unwrap();
     identity.set_tenant_active(world.instance, empty, false, WHO).await.unwrap();
-    let remove = async || removal::remove_tenant(&identity, &world.privacy, empty, false, WHO).await;
+    let open = async |open_for| removal::remove_tenant(&identity, &world.privacy, open_for, empty, false, WHO).await;
+    let remove = async || open(None).await;
     assert!(matches!(remove().await, Err(IdentityError::Refused(_))));
     identity.set_registration_tenant(world.instance, None, WHO).await.unwrap();
+    // The relay keeps the spaces anyone founds for it: not before the configuration names another.
+    let refused = open(Some(empty)).await.unwrap_err().to_string();
+    assert!(refused.contains("relay.open_for_tenant"), "{refused}");
+    let mut config = (*world.stores.config).clone();
+    config.relay.open_for_tenant = Some(empty.to_string());
+    let stores = Stores { config: Arc::new(config), ..world.stores.clone() };
+    assert_eq!(stores.serving_relay().await.unwrap().open_for(), Some(empty));
     remove().await.unwrap();
+    // Named all the same, by a configuration of later: the relay runs, open for no one.
+    assert_eq!(stores.serving_relay().await.unwrap().open_for(), None);
     removal::run(&world.stores, &world.privacy).await.unwrap();
     let cleared = sqlx::query_scalar!(r#"SELECT cleared_at IS NOT NULL AS "c!" FROM tenants WHERE id = $1"#, empty);
     assert!(cleared.fetch_one(&pool).await.unwrap());

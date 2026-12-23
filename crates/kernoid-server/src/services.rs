@@ -6,11 +6,12 @@ use serde::Serialize;
 
 use crate::AppState;
 
-/// Whether the installation runs what an account's service gives (KPR 0003, 4): `mail` brings mail and calendars,
-/// `files` files.
+/// Whether the installation runs what an account's service gives (KPR 0003, 4): `mail` brings mail and –
+/// unless a tenant says otherwise – calendars.
 pub(crate) fn runs(services: kernoid_config::Services, service: kernoid_accounts::services::Service) -> bool {
     match service {
         kernoid_accounts::services::Service::Mail => services.mail_store(),
+        kernoid_accounts::services::Service::Calendars => services.calendars,
         kernoid_accounts::services::Service::Files => services.files,
     }
 }

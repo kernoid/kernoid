@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.collection_id, c.level\n             FROM collection_access c JOIN accounts a ON a.id = c.owner_id\n             WHERE c.owner_id = $2 AND a.active\n               AND EXISTS (SELECT 1 FROM account_services s WHERE s.account_id = a.id AND s.service = 'mail' AND s.state = 'on')\n               AND (c.grantee_account = $1\n                    OR c.grantee_group IN (SELECT group_id FROM group_members WHERE account_id = $1))",
+  "query": "SELECT c.collection_id, c.level\n             FROM collection_access c JOIN accounts a ON a.id = c.owner_id\n             WHERE c.owner_id = $2 AND a.active\n               AND EXISTS (SELECT 1 FROM account_services s WHERE s.account_id = a.id AND s.service = 'calendars' AND s.state = 'on')\n               AND (c.grantee_account = $1\n                    OR c.grantee_group IN (SELECT group_id FROM group_members WHERE account_id = $1))",
   "describe": {
     "columns": [
       {
@@ -37,5 +37,5 @@
       false
     ]
   },
-  "hash": "f67da76e2a97960f169805df3c4e4c0fe46b19e4a6920f62fc903161b6e03d23"
+  "hash": "f6b66d4e0442b8c1dccfef3e12a0ae6747ad6829d084af614ba3d97d3fcc15b9"
 }

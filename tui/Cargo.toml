@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# kernoid's terminal app: mail, files, calendars and contacts over JMAP, on kernoid's Rust SDK (`../client`, MIT). AGPL
+# kernoid's terminal app: mail, files, calendars, contacts and tasks over JMAP, on kernoid's Rust SDK (`../client`, MIT). AGPL
 # like the server, but a workspace of its own, apart from the server's, so it shares neither code nor the lock file with
 # it: only the protocols connect them. Dependencies are exact (`=`) and at least two weeks old when taken
 # (`scripts/check-age.py`).
@@ -12,7 +12,7 @@ edition = "2024"
 rust-version = "1.94"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/kernoid/kernoid"
-description = "kernoid in the terminal: mail, files, calendars and contacts over JMAP"
+description = "kernoid in the terminal: mail, files, calendars, contacts and tasks over JMAP"
 homepage = "https://kernoid.dev"
 
 [[bin]]

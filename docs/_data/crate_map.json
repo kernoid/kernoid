@@ -502,8 +502,10 @@
     },
     {
      "name": "keystore",
-     "enables": [],
-     "note": "The system's key store (`kernoid_client::keystore`), for the terminal app and the bridge of kernoid's apps."
+     "enables": [
+      "kernoid-crypt/keystore"
+     ],
+     "note": "The system's key store (`kernoid_crypt::keystore`, here as `kernoid_client::keystore`), for the terminal app and the bridge of kernoid's apps."
     },
     {
      "name": "peer",
@@ -556,10 +558,6 @@
      "optional": true
     },
     {
-     "name": "security-framework",
-     "optional": true
-    },
-    {
      "name": "serde",
      "optional": false
     },
@@ -574,10 +572,6 @@
     {
      "name": "url",
      "optional": false
-    },
-    {
-     "name": "windows-sys",
-     "optional": true
     }
    ],
    "kprs": [
@@ -806,6 +800,13 @@
      "note": "JOSE (`jose`): JWS, JWK and JWK Sets with thumbprints, the checks of JWT claims, JWE with ECDH-ES – the one implementation of the server and the kit (identity's tokens, ACME, VAPID, Jitsi, providers' tokens, credentials)."
     },
     {
+     "name": "keystore",
+     "enables": [
+      "kernoid-codec/percent"
+     ],
+     "note": "The system's key store (`keystore`): secrets kept by a service and an account in the Keychain, the Credential Manager or the Secret Service. A program that wants nothing else takes the crate with `default-features = false`."
+    },
+    {
      "name": "openpgp",
      "enables": [
       "kernoid-codec/percent",
@@ -927,6 +928,10 @@
      "optional": true
     },
     {
+     "name": "security-framework",
+     "optional": true
+    },
+    {
      "name": "serde",
      "optional": false
     },
@@ -952,6 +957,10 @@
     },
     {
      "name": "wasm-bindgen",
+     "optional": true
+    },
+    {
+     "name": "windows-sys",
      "optional": true
     },
     {
@@ -3042,7 +3051,7 @@
    "number": "0003",
    "title": "Accounts, logins and sessions",
    "status": "Partly implemented",
-   "abstract": "This document separates **who someone is** (the account), **how they log in** (logins) and **what they use** (services). An account is an id; it may be a mailbox, a login and a file owner, but need not be. The document defines the kinds of accounts, the login names that find an account, linking external identities, the services `mail` and `files`, registration, the session API every login runs on, second factors, the login UI with the account area, and recovery. How other software and other providers take part – OpenID Connect, SAML, SCIM, LDAP, service accounts – is KPR 0023.",
+   "abstract": "This document separates **who someone is** (the account), **how they log in** (logins) and **what they use** (services). An account is an id; it may be a mailbox, a login and a file owner, but need not be. The document defines the kinds of accounts, the login names that find an account, linking external identities, the services `mail`, `calendars` and `files`, registration, the session API every login runs on, second factors, the login UI with the account area, and recovery. How other software and other providers take part – OpenID Connect, SAML, SCIM, LDAP, service accounts – is KPR 0023.",
    "file": "kpr/0003-accounts-logins-services.md",
    "crates": [
     "kernoid-accounts",

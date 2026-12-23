@@ -7,17 +7,25 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0150). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0152). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 **Behind a reverse proxy, name it in `http.trusted_proxies`:** requests without a login are now bounded per client address
 (below), and a proxy kernoid does not know makes all clients one.
+**Set a rule for the new service `calendars`, or grant it alone, only once every process runs the new version:** 0.9 cannot
+read either. Nothing else about services needs care while both run.
 Clients of calendars shared with someone fetch these once anew. Accounts restricted by 0.9.0 (an erasure in its grace
 period or held) count as deactivated: if such a request is withdrawn or released afterwards, an administrator
 reactivates the account.
 
 ### Added
 
+- **`calendars` is an account's service of its own** (KPR 0003, 4; migration 0152) beside `mail` and `files`: calendars, tasks
+  and contacts, for people without a mailbox too – who registered with an address from elsewhere or came through a provider.
+  A tenant gives it to everybody with the rule `calendars: all`. Who has or gets mail keeps calendars as before: by default
+  they go with it (`with_mail`), also when `mail` is granted or revoked; with a rule of their own the two are apart. Without
+  mail there are no invitations: JMAP refuses a change that would send one with `noSupportedScheduleMethods`. Emails for
+  reminders and notices reach people without a mailbox here at the address they confirmed.
 - **Deleting accounts and tenants for good** (KPR 0024, 4; migration 0150): `DELETE /v1/accounts/{id}`,
   `/v1/service-accounts/{id}` and `/v1/instance/tenants/{id}`, GraphQL `removeAccount`, `removeServiceAccount`,
   `removeTenant`, `kernoid account remove` and `kernoid tenant remove`. Only what is deactivated can be deleted, and not
@@ -76,6 +84,13 @@ reactivates the account.
   pages; `Kernoid.watch` also tells of a connection that is back and of reminders), and in `kernoid_client::tasks` the
   form of a task (`TaskForm`), `current` – of a series the instance to do and the one done last –, `move_to` and the
   management of lists; `push::listen_with_alerts` hears `TaskAlert`.
+- **Tasks in the terminal app** (KPR 0004), its fifth area: what is due today over all lists, each list, one's own,
+  shared and end-to-end encrypted ones; adding, ticking off, subtasks, moving, series, privacy, and managing lists;
+  reminders while the app is open. `!` lists notices (KPR 0019). The help shows the area one is in first.
+- The terminal app forwards the attachments of end-to-end encrypted emails, and opens drafts to go on writing them
+  (`e`), encrypted ones too.
+- The Rust SDK reads and writes the tasks of end-to-end encrypted lists (`kernoid_client::tasks::sealed`), as the web
+  app stores them, and opens a draft for changing (`mail::draft`).
 - **Notifications in the app kit:** `kernoid_shell` has the inbox of notices behind a bell with the number of unread
   ones – on a phone behind the account –, where they are marked read or unread, deleted and opened: a feature answers
   `KFeature.pageFor` with its page for what a notice is about (tasks and files do), otherwise the notice's link opens in
@@ -180,13 +195,16 @@ reactivates the account.
   space, over a relay, among peers and offline – `kernoid_spaces::collections` and, with the types and names of the calls
   to a server, `kernoid_client::collections` (each with the feature `collections`). Simultaneous changes to different
   properties both hold; to the same one the last holds and the other is shown as a conflict; a change beats a deletion.
-  iCalendar and vCard files go in and out. kernoid's apps do not show them yet.
+  iCalendar and vCard files go in and out; `kernoid_client::tasks::raw_tasks` and `import` take tasks from a server and
+  back. kernoid's apps do not show them yet.
 - **A folder kept in step without a server:** `kernoid-tui sync` (found, invite, join, run as a service …; new page
   [Folders without a server](https://kernoid.dev/peer-sync/)), `kernoid_client::sync::space` and `sync::device` in the
   SDK (the feature `peer`), `kernoid_spaces::vault::tree`; `scripts/peer-check.sh` runs it with real processes. Each device
   clears old versions and trash of its own copy after 30 days in which it reached another one (`sync usage`, `clean`,
   `keep`; `sync::room`), and its keys are sealed with a key in the system's key store, a file or under a passphrase
-  (`--key`; `sync::keys`); folders set up before are taken over.
+  (`--key`; `sync::keys`); folders set up before are taken over. What a device takes of what others put in has a limit,
+  100 GiB of contents and 1 GiB of names and versions at first (`sync limit`; `peer::Room`): what is beyond it is left with
+  them, told, and fetched once there is room.
 - **`RANGE=THISANDFUTURE`** (RFC 5545, 3.2.13): an override of a series that stands for all later instances, too, is
   applied everywhere – times, free/busy, CalDAV's expansion, JMAP's instances –, and a cancellation of "this and all that
   follow" calls off all of them, not only the first. `kernoid_pim::jscalendar::override_at`.
@@ -208,6 +226,9 @@ reactivates the account.
 - **A relay without kernoid** (KPR 0025, 2): `kernoid_relay::Relay::alone` serves the relay's protocol from a program of its own, in
   PostgreSQL or, with the feature `sqlite`, from one file of SQLite; `kernoid_relay::migrate` makes its tables. The program `kernoid`
   itself needs PostgreSQL as before.
+- **The system's key store on its own:** `kernoid-crypt` with `default-features = false` and the feature `keystore` keeps a
+  program's secrets in the Keychain, the Credential Manager or the Secret Service, without OpenPGP and the SDK around it. In
+  `kernoid-client` the feature `keystore` and `kernoid_client::keystore` stay as they are.
 
 ### Changed
 
@@ -251,7 +272,7 @@ reactivates the account.
   - For programs: `kernoid_auth::{outbound, provider}` take and give `kernoid_http::Client`; `outbound::client` takes a
     `Reach`; `relying::Settings` has a field `trust_proxy`;
     `kernoid_client::Error::from` takes `kernoid_http::Error`.
-- New streams are named after their first key (KPR 0012, 19), at a relay too. The store of a device goes to version 5 when it is opened.
+- New streams are named after their first key (KPR 0012, 19), at a relay too. The store of a device goes to version 6 when it is opened.
 - `kernoid_client::e2e::Vaults::open` takes that key: no store of vaults is written in the clear any more. A program's
   own `StreamBackend` gets `set_purging`, `StreamState` the field `purging`.
 - **`kernoid_platform::jobs`:** `Queue::new` takes a pool of either database or a `Db`, `add` and `schedule` a connection or
@@ -367,6 +388,10 @@ reactivates the account.
 
 ### Fixed
 
+- A tenant the relay is open for (`relay.open_for_tenant`) cannot be deleted while the configuration names it; a relay that
+  finds it deleted says so in the log and is open for no one.
+- Deleting an account, a service account or a tenant where the installation has no privacy answers 403 to whoever may not
+  delete, not that the service is off.
 - **Notices could not be deleted, nor expired ones cleaned up, where kernoid runs as a role of its own** (Compose, Helm, the
   operator): the statement needed a right on `notify_destroyed` the role never had.
 - **The relay could lose a large original**: of two uploads of the same one at the same time, the second left the object marked for
@@ -426,6 +451,7 @@ reactivates the account.
   calendar or address book is one change. Two CalDAV writes with the same `If-Schedule-Tag-Match` could both be stored
   and send their messages; one gets 412 now. In Rust: `Groupware::change_event` and `change_contact`,
   `GroupwareError::Changed`.
+- The terminal app no longer locks an unlocked key again when something arrives while another area is open.
 
 ### Security
 

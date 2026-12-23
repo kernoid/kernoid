@@ -22,6 +22,8 @@ use crate::streams::exchange::{Cursor, Offer, Portion, Pulled, Standing};
 const BUSY: Duration = Duration::from_secs(60);
 /// How long until someone who did not have a part of an original is asked again.
 const LACKING: Duration = Duration::from_secs(30);
+/// How long until an original there was no room for is looked at again: nobody else is asked for that.
+const NO_ROOM: Duration = Duration::from_secs(5);
 /// How many streams are offered at once, and how many unknown ones are remembered on a connection.
 const OFFERS: usize = 4096;
 const PENDING: usize = 100_000;
@@ -675,6 +677,11 @@ fn ask_for_news(shared: &Shared, channel: &mut Channel, space: &SpaceId, peer: &
     let exporter = channel.exporter;
     let mut offered: BTreeSet<StreamId> = BTreeSet::new();
     let mut opened: BTreeSet<StreamId> = BTreeSet::new();
+    // Records are left there for want of room: the size of the smallest, the place read on from meanwhile, so that what
+    // makes room and the roster still come, and the streams of which some are left from before the place kept.
+    let mut left: Option<u64> = None;
+    let mut beyond: Option<Cursor> = None;
+    let mut waiting: BTreeSet<StreamId> = BTreeSet::new();
     let news = |report: &crate::streams::PeerReport| {
         if report.is_news() {
             shared.news();
@@ -700,7 +707,13 @@ fn ask_for_news(shared: &Shared, channel: &mut Channel, space: &SpaceId, peer: &
         // What they hold already.
         let (cursor, mut missing) = {
             let streams = held(&shared.streams);
-            let all: Vec<StreamId> = opened.iter().cloned().collect();
+            if let Some(size) = left
+                && streams.has_room_again(space, size).map_err(failed)?
+            {
+                (left, beyond) = (None, None);
+                waiting.clear();
+            }
+            let all: Vec<StreamId> = opened.difference(&waiting).cloned().collect();
             let cursor = streams.cursor(space, peer).map_err(failed)?;
             (cursor, streams.to_backfill(space, peer, &all).map_err(failed)?)
         };
@@ -718,19 +731,28 @@ fn ask_for_news(shared: &Shared, channel: &mut Channel, space: &SpaceId, peer: &
             if done > asked || (done == 0 && next <= after) {
                 return Err(unexpected());
             }
-            let done: Vec<StreamId> = missing.drain(..done).collect();
+            let read: Vec<StreamId> = missing.drain(..done).collect();
             after = next;
             let records = part(&records, &bytes)?;
+            let done: Vec<StreamId> = read.iter().filter(|stream| !waiting.contains(stream)).cloned().collect();
             let report = shared
                 .with(|streams| streams.take_backfilled(space, peer, cursor.as_ref(), &done, records))
                 .map_err(failed)?;
             news(&report);
+            if report.left.is_some() {
+                // Which of them, is not told; the one it stopped in, too.
+                waiting.extend(read.into_iter().chain(missing.first().filter(|_| after > 0).cloned()));
+                if left.is_none() {
+                    shared.news();
+                }
+                left = left.into_iter().chain(report.left).min();
+            }
             set_back = report.again;
         }
         if again {
             continue;
         }
-        let ask = Ask::Pull { cursor: cursor.clone() };
+        let ask = Ask::Pull { cursor: beyond.clone().or_else(|| cursor.clone()) };
         let (Answer::Pulled { reset, cursor: next, roster, records, more, opened: known }, bytes) =
             request(channel, &ask, &[])?
         else {
@@ -738,11 +760,11 @@ fn ask_for_news(shared: &Shared, channel: &mut Channel, space: &SpaceId, peer: &
         };
         let mut of_roster = part_all(&roster, &records, &bytes)?;
         let records = of_roster.split_off(roster.len());
-        let pulled = Pulled { reset, cursor: next, roster: of_roster, records, more };
+        let pulled = Pulled { reset, cursor: next.clone(), roster: of_roster, records, more };
         let all: Vec<StreamId> = opened.iter().cloned().collect();
         let report = shared
             .with(|streams| {
-                let report = streams.take_pulled(space, peer, cursor.as_ref(), &all, pulled)?;
+                let report = streams.take_pulled(space, peer, cursor.as_ref(), beyond.is_some(), &all, pulled)?;
                 if !more {
                     streams.settle(space)?;
                 }
@@ -750,6 +772,11 @@ fn ask_for_news(shared: &Shared, channel: &mut Channel, space: &SpaceId, peer: &
             })
             .map_err(failed)?;
         news(&report);
+        if report.left.is_some() && left.is_none() {
+            shared.news();
+        }
+        left = left.into_iter().chain(report.left).min();
+        beyond = (left.is_some() && !report.again).then_some(next);
         opened.extend(known.into_iter().filter(|stream| offered.contains(stream)));
         if !more {
             let record = held(&shared.streams).amendment(space, peer).map_err(failed)?;
@@ -811,7 +838,7 @@ fn ask_for_originals(shared: &Shared, channel: &mut Channel, space: &SpaceId, pe
         if shared.stopping() {
             return Ok(());
         }
-        lacking.retain(|_, since| since.elapsed() < LACKING);
+        lacking.retain(|_, until| *until > Instant::now());
         let want = {
             let mut ledger = held(&shared.ledger);
             let index = ledger.wants.iter().position(|want| want.space == *space && !lacking.contains_key(want));
@@ -841,13 +868,14 @@ fn ask_for_originals(shared: &Shared, channel: &mut Channel, space: &SpaceId, pe
         // Not wanted any more meanwhile: it is not put back.
         let wanted = ledger.known.contains(&want);
         match result {
-            Ok(true) => {
+            Ok(Fetched::Kept) => {
                 ledger.known.remove(&want);
                 drop(ledger);
                 shared.news();
             }
-            Ok(false) => {
-                lacking.insert(want.clone(), Instant::now());
+            Ok(not) => {
+                let time = if matches!(not, Fetched::NoRoom) { NO_ROOM } else { LACKING };
+                lacking.insert(want.clone(), Instant::now() + time);
                 if wanted {
                     ledger.wants.push_back(want);
                 }
@@ -866,25 +894,44 @@ fn ask_for_originals(shared: &Shared, channel: &mut Channel, space: &SpaceId, pe
     }
 }
 
-/// Fetches a part of an original in ranges, from where it stopped; whether the other side has it.
-fn fetch(shared: &Shared, channel: &mut Channel, want: &Want) -> io::Result<bool> {
+enum Fetched {
+    Kept,
+    /// The other side does not have it.
+    Lacking,
+    /// It is more than this device takes in ([`crate::streams::Room`]).
+    NoRoom,
+}
+
+/// Fetches a part of an original in ranges, from where it stopped; whether it is here now.
+fn fetch(shared: &Shared, channel: &mut Channel, want: &Want) -> io::Result<Fetched> {
     let offer = {
         let streams = held(&shared.streams);
         if streams.missing_originals(&[want.part]).map_err(failed)?.is_empty() {
             streams.note_originals(&want.space, &want.stream, &[want.part]).map_err(failed)?;
-            return Ok(true);
+            return Ok(Fetched::Kept);
         }
         streams.offer(&want.space, &want.stream, &channel.exporter).map_err(failed)?
     };
     // A stream that is gone from here: nothing to wait for.
-    let Some(offer) = offer else { return Ok(true) };
+    let Some(offer) = offer else { return Ok(Fetched::Kept) };
+    let has_room = |size: Option<u64>| {
+        let has = held(&shared.streams).has_room_for_part(&want.space, &want.stream, &want.part, size);
+        has.map_err(failed)
+    };
+    if !has_room(None)? {
+        return Ok(Fetched::NoRoom);
+    }
     let (mut partial, mut length) = Partial::open(shared, want)?;
     loop {
         let ask = Ask::Original { offer: offer.clone(), part: want.part, from: length };
         let (Answer::Original { size }, bytes) = request(channel, &ask, &[])? else { return Err(unexpected()) };
-        let Some(size) = size else { return Ok(false) };
+        let Some(size) = size else { return Ok(Fetched::Lacking) };
         if size > shared.limits.bytes as u64 {
             return Err(failed("a part of an original longer than allowed"));
+        }
+        if !has_room(Some(size))? {
+            shared.news();
+            return Ok(Fetched::NoRoom);
         }
         partial.add(&bytes)?;
         length += bytes.len() as u64;
@@ -894,7 +941,7 @@ fn fetch(shared: &Shared, channel: &mut Channel, want: &Want) -> io::Result<bool
                 .finish(|sealed| {
                     held(&shared.streams).keep_original(&want.space, &want.stream, &want.part, length, sealed)
                 })
-                .map(|()| true);
+                .map(|()| Fetched::Kept);
         }
         if bytes.is_empty() {
             return Err(unexpected());

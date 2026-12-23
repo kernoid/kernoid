@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT assign FROM tenant_service_policies WHERE tenant_id = $1 AND service = 'calendars'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "assign",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tenant_service_policies",
+            "name": "assign"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e41f6cf8e7afe5cc1cccd6ace8491bf4085dc9cb726b362832cf391eb84d13be"
+}

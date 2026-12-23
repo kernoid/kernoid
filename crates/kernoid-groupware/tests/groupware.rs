@@ -525,3 +525,55 @@ async fn invitations_past_the_limit_stay_unsent(pool: PgPool) {
     }
     assert_eq!(setup.groupware.mail().queue(10).await.unwrap().len(), 1);
 }
+
+/// An account with calendars alone (KPR 0004, 2): calendars and address books, no mailboxes, no invitations either way;
+/// mail that comes later brings its mailboxes.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn calendars_need_no_mail(pool: PgPool) {
+    use kernoid_accounts::services::Service;
+    let setup = setup(pool.clone()).await;
+    let groupware = &setup.groupware;
+    let bob = setup.account("bob").await;
+    let guest = Some(("erika@elsewhere.example", true));
+    let erika = setup.identity.add_external_account(setup.tenant, "Erika", guest, WHO).await.unwrap();
+    setup.identity.grant_service(erika, Service::Calendars, WHO).await.unwrap();
+
+    let calendar = groupware.default_calendar(erika).await.unwrap().id;
+    assert!(groupware.mail().mailboxes(erika).await.unwrap().is_empty());
+    let me = groupware.principal(erika).await.unwrap();
+    assert!(!me.mail && me.calendar_addresses().is_empty());
+    let shared =
+        event("own@erika", "20261110T100000Z", "", "Dentist").replace("ORGANIZER:mailto:alice@firma.example\r\n", "");
+    let own = Viewer::owner(erika);
+    groupware.refuse_unsent(erika, None, Some(&shared)).await.unwrap();
+    groupware.put_event_scheduled(own, calendar, "own.ics", &shared, Expect::New).await.unwrap().unwrap();
+
+    // Naming others asks for messages: refused where they are asked for, kept as written where a client only stores.
+    let meeting = shared.replace("own@erika", "meeting@erika").replace(
+        "SUMMARY:",
+        "ORGANIZER:mailto:erika@elsewhere.example\r\nATTENDEE:mailto:bob@firma.example\r\nSUMMARY:",
+    );
+    let refused = groupware.refuse_unsent(erika, None, Some(&meeting)).await;
+    assert!(matches!(refused, Err(GroupwareError::NoMail)), "{refused:?}");
+    let refused = groupware.refuse_unsent(erika, Some(&meeting), Some(&shared)).await;
+    assert!(matches!(refused, Err(GroupwareError::NoMail)), "{refused:?}");
+    groupware.refuse_unsent(bob, None, Some(&meeting)).await.unwrap();
+    let kept = groupware.put_event_scheduled(own, calendar, "m.ics", &meeting, Expect::New).await.unwrap().unwrap();
+    assert_eq!(kept.sent, 0);
+    assert!(groupware.events_by_uid(Viewer::owner(bob), "meeting@erika").await.unwrap().is_empty());
+    assert!(groupware.mail().queue(10).await.unwrap().is_empty());
+
+    // Mail later: the mailboxes come with it, the calendars stay. Mail without calendars takes no invitation in.
+    let alice = setup.account("alice").await;
+    setup.identity.revoke_service(alice, Service::Mail, WHO).await.unwrap();
+    setup.identity.grant_service(alice, Service::Calendars, WHO).await.unwrap();
+    groupware.default_calendar(alice).await.unwrap();
+    assert!(groupware.mail().mailboxes(alice).await.unwrap().is_empty());
+    setup.identity.grant_service(alice, Service::Mail, WHO).await.unwrap();
+    assert!(!groupware.mail().mailboxes(alice).await.unwrap().is_empty());
+    assert_eq!(groupware.calendars(alice).await.unwrap().len(), 2);
+    setup.identity.revoke_service(alice, Service::Calendars, WHO).await.unwrap();
+    let request = meeting.replace("bob@", "alice@").replace("VERSION:2.0", "VERSION:2.0\r\nMETHOD:REQUEST");
+    assert_eq!(groupware.receive_itip(alice, "erika@elsewhere.example", &request).await.unwrap(), 0);
+    assert!(groupware.events_by_uid(Viewer::owner(alice), "meeting@erika").await.unwrap().is_empty());
+}

@@ -50,3 +50,7 @@ clean
 keep
   <folder> required
   <days> required
+limit
+  <folder> required
+  <most> required
+  --records switch

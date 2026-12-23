@@ -76,6 +76,12 @@ pub(crate) fn of(state: &AppState) -> Answer<&Privacy> {
     state.privacy.as_ref().ok_or_else(|| Failure::new(Code::ServiceOff, "this installation has no privacy"))
 }
 
+/// The same for whoever may do what it is needed for: nobody else is told what the installation has.
+pub(crate) fn needed<'a>(state: &'a AppState, admin: &Admin, permission: Permission) -> Answer<&'a Privacy> {
+    admin.require(permission)?;
+    of(state)
+}
+
 // --- views ----------------------------------------------------------------------------------------------------------
 
 /// A request about what is kept of an account.

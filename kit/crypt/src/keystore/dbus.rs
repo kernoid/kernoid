@@ -3,8 +3,7 @@
 //! ([`super`]) – kernoid's own, written from the D-Bus Specification (wire format, authentication with `EXTERNAL`) and
 //! the Secret Service API draft 0.2 (sessions, searching, unlocking with prompts, reading, creating and deleting
 //! items). It needs nothing but the standard library, so that it can be tested alone against a real bus
-//! (`rustc --test src/keystore/dbus.rs`, see `tests` below). Moved here from kernoid's terminal app, which uses it
-//! through [`super`] as kernoid's apps do.
+//! (see `tests` below).
 //!
 //! Secrets travel with the algorithm `plain`, which the API allows: the session bus is local to the user, and anyone
 //! who can read it can ask the store for the secret as well.

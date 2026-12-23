@@ -809,3 +809,45 @@ async fn changes_at_the_same_moment_are_all_kept(pool: PgPool) {
         assert!(card.contains(part), "{part}: {card}");
     }
 }
+
+/// Without mail nothing is sent (KPR 0004, 7): asked for, it is an error and nothing is kept; other changes go through.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn without_mail_scheduling_is_refused(pool: PgPool) {
+    use kernoid_accounts::services::Service;
+    let setup = setup(pool).await;
+    let mut alice = setup.caller("alice").await;
+    setup.identity.revoke_service(alice.account, Service::Mail, WHO).await.unwrap();
+    setup.identity.grant_service(alice.account, Service::Calendars, WHO).await.unwrap();
+    alice.mail = false;
+    let account = alice.account.to_string();
+    let session = setup.jmap.session(&alice, "https://login.firma.example").await.unwrap();
+    let capabilities = &session["accounts"][&account]["accountCapabilities"];
+    assert!(capabilities["urn:ietf:params:jmap:mail"].is_null(), "{capabilities}");
+    let set = async |args: Value| {
+        let mut args = args;
+        args["accountId"] = json!(account);
+        setup.one(&alice, "CalendarEvent/set", args).await
+    };
+    let plain = json!({ "@type": "Event", "title": "Dentist", "start": "2026-11-10T10:00:00",
+        "timeZone": "Europe/Berlin", "duration": "PT1H" });
+    let made = set(json!({ "create": { "e": plain }, "sendSchedulingMessages": true })).await;
+    let id = made["created"]["e"]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    let guests = json!({ "b": { "@type": "Participant", "calendarAddress": "mailto:bob@firma.example",
+        "roles": { "attendee": true } } });
+    let mut meeting = plain.clone();
+    meeting["participants"] = guests.clone();
+    let refused = set(json!({ "create": { "e": meeting }, "sendSchedulingMessages": true })).await;
+    let error = &refused["notCreated"]["e"];
+    assert_eq!(error["type"], "noSupportedScheduleMethods", "{refused}");
+    assert!(error["description"].as_str().unwrap().contains("no mail"), "{refused}");
+    let invite = json!({ &id: { "participants": guests } });
+    let refused = set(json!({ "update": invite, "sendSchedulingMessages": true })).await;
+    assert_eq!(refused["notUpdated"][&id]["type"], "noSupportedScheduleMethods", "{refused}");
+    // Kept without a message, changed and destroyed as one's own.
+    let kept = set(json!({ "update": invite })).await;
+    assert!(kept["updated"].as_object().is_some_and(|updated| updated.contains_key(&id)), "{kept}");
+    let renamed = set(json!({ "update": { &id: { "title": "Meeting" } }, "sendSchedulingMessages": true })).await;
+    assert!(renamed["updated"].as_object().is_some_and(|updated| updated.contains_key(&id)), "{renamed}");
+    let gone = set(json!({ "destroy": [id], "sendSchedulingMessages": true })).await;
+    assert_eq!(gone["destroyed"], json!([id]), "{gone}");
+}

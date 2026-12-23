@@ -8,8 +8,8 @@
 
 This document separates **who someone is** (the account), **how they log in** (logins) and **what they use**
 (services). An account is an id; it may be a mailbox, a login and a file owner, but need not be. The document defines
-the kinds of accounts, the login names that find an account, linking external identities, the services `mail` and
-`files`, registration, the session API every login runs on, second factors, the login UI with the account area, and
+the kinds of accounts, the login names that find an account, linking external identities, the services `mail`,
+`calendars` and `files`, registration, the session API every login runs on, second factors, the login UI with the account area, and
 recovery. How other software and other providers take part – OpenID Connect, SAML, SCIM, LDAP, service accounts – is
 KPR 0023.
 
@@ -75,18 +75,28 @@ A phone number is not a login name: whoever takes over the number would take ove
 
 ## 4. Services
 
-What an account uses: `mail` (a mailbox, KPR 0002) and `files` (a file store, KPR 0005).
+What an account uses: `mail` (a mailbox, KPR 0002), `calendars` (calendars, tasks and contacts, KPR 0004) and `files`
+(a file store, KPR 0005).
 
 - Each service of an account is **off**, **requested** or **on** (`account.service_requested`,
-  `account.service_granted`, `account.service_revoked`). `mail` needs a native account; `files` does not.
+  `account.service_granted`, `account.service_revoked`). `mail` needs a native account; `calendars` and `files` do
+  not.
 - **Tenant rules** (`tenant.service_policy_set`, per service): who gets it on creation – `none`, `native` or `all` –
   and whether that needs an administrator's approval (then it is *requested* until granted). Defaults: `mail` for
-  `native` without approval; `files` for `none`.
+  `native` without approval; `calendars` `with_mail`; `files` for `none`. A rule holds for accounts created from then on.
+- **Calendars with mail.** `with_mail`, which only `calendars` has and which takes no approval of its own, makes the two one:
+  whoever gets, waits for or loses `mail` gets, waits for or loses `calendars` with it – on creation and by an
+  administrator's hand. With any other rule for `calendars` the two are apart, and granting or revoking `mail` says nothing
+  about them. `calendars` alone MAY always be granted and revoked.
 - Administrators grant and revoke services (`accounts.manage`). Revoking `mail` stops delivery and the mail protocols;
-  the mail store stays until the account is removed.
-- Shared mailboxes always have `mail`. `account.added` of revision 1 is read as granting `mail`.
+  what a service kept stays until the account is removed, and is there again when it is granted again.
+- Shared mailboxes always have `mail` and `calendars`. Drives and service accounts have neither.
+- **In events**, `mail` stands for both unless the event says `alone`: so events from before `calendars` was a service are
+  read as they were meant. `account.added` of revision 1 is read as granting `mail` this way.
 - **Mail without the service:** the MX refuses the account's addresses as unknown (`550 5.1.1`); IMAP, POP3, JMAP mail
   and submission refuse its logins; grants on its store have no effect.
+- **Calendars without the service:** CalDAV and CardDAV refuse the account (403, `service-off`), its JMAP session has no
+  calendars, contacts or tasks, others cannot share theirs with it nor reach its own, and invitations stay email.
 
 ## 5. Registration
 
@@ -99,7 +109,7 @@ What an account uses: `mail` (a mailbox, KPR 0002) and `files` (a file store, KP
   code is entered; the pending registration is a row in `registrations`, removed after a day. Codes go out through the
   queue from the installation's `mail.notification_from`; without it, registration works only with providers.
 - **A native address:** in the same step the person picks an address on one of the tenant's registration domains; the
-  account is native, and `mail` follows the tenant's rule.
+  account is native; `mail` and the other services follow the tenant's rules.
 - **Duplicates:** an address, username or verified contact address that is taken is refused before anything is sent;
   a verified contact address that is taken leads to the login of that account instead.
 - Attempts are limited per client address like logins (section 11).
@@ -110,7 +120,8 @@ What an account uses: `mail` (a mailbox, KPR 0002) and `files` (a file store, KP
 - External identity providers (KPR 0023, 2) may serve logins without domains, with registration and the linking proposal
   of section 3.
 - SCIM's `userName` (KPR 0023, 3) is a native address, or a username if the tenant allows usernames.
-- A mail store (KPR 0002) exists only for accounts with `mail`.
+- A mail store (KPR 0002) exists for accounts with `mail`, `calendars` or both; it has mailboxes once the account has
+  `mail`.
 
 ## 7. Removing accounts
 

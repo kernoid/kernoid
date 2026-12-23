@@ -445,15 +445,15 @@ impl Dav {
                 }
                 (CalDavName::CalendarUserAddressSet, Node::Principal(principal)) => {
                     let mut hrefs: Vec<String> =
-                        principal.addresses.iter().map(|address| format!("mailto:{address}")).collect();
+                        principal.calendar_addresses().iter().map(|address| format!("mailto:{address}")).collect();
                     hrefs.push(path::principal(principal.id));
                     Some(DavValue::Hrefs(hrefs))
                 }
                 (CalDavName::CalendarUserType, Node::Principal(_)) => Some("INDIVIDUAL".into()),
-                (CalDavName::ScheduleInboxUrl, Node::Principal(principal)) => {
+                (CalDavName::ScheduleInboxUrl, Node::Principal(principal)) if principal.mail => {
                     Some(DavValue::href(format!("{}inbox/", path::calendar_home(principal.id))))
                 }
-                (CalDavName::ScheduleOutboxUrl, Node::Principal(principal)) => {
+                (CalDavName::ScheduleOutboxUrl, Node::Principal(principal)) if principal.mail => {
                     Some(DavValue::href(format!("{}outbox/", path::calendar_home(principal.id))))
                 }
                 (CalDavName::CalendarDescription, Node::Collection(Collection::Calendar { info, .. })) => {

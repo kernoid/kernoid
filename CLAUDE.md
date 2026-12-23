@@ -64,10 +64,10 @@ window and the key store (`darwin/`, `android/` in Java, Linux and Windows throu
 `kit/client` (MIT) is kernoid's Rust SDK `kernoid-client`, async on tokio with `kernoid-http` (rustls on AWS-LC, post-quantum
 key exchange preferred): the session, method calls, uploads, downloads and push (`lib.rs`, `push.rs`); mail with
 threads, files with versions, sharing and links, calendars with scheduling, contacts (`mail`, `files`, `calendars`,
-`contacts`); HTML mail as text at the screen's width (`Email::text`, through kernoid-markup's `html`); the account's everyday settings over kernoid's own API (`account`); end-to-end encrypted mail and vaults on `kernoid_crypt::openpgp` (`e2e`, `e2e/vault.rs`), vaults on spaces through the foundation's streams (`e2e/spaces.rs`, `Vaults`: their store on the device, members by a recovery code sealed to the account's key, moving an OpenPGP vault onto a space); finding the server through `_jmap._tcp` (`srv`, DNS
+`contacts`), tasks (`tasks`; those of encrypted lists in `tasks/sealed.rs`, on `e2e/sealed.rs`: entries stored as the web app's `web/app/src/tasks` stores them – change both together); HTML mail as text at the screen's width (`Email::text`, through kernoid-markup's `html`); the account's everyday settings over kernoid's own API (`account`); end-to-end encrypted mail and vaults on `kernoid_crypt::openpgp` (`e2e`, `e2e/vault.rs`), vaults on spaces through the foundation's streams (`e2e/spaces.rs`, `Vaults`: their store on the device, members by a recovery code sealed to the account's key, moving an OpenPGP vault onto a space); finding the server through `_jmap._tcp` (`srv`, DNS
 messages by hickory-proto, over tokio's sockets); iCalendar and vCard files through kernoid-pim (`transfer`); logging in with OpenID Connect as kernoid's apps do –
 PKCE, the built-in client of the apps, the scope `urn:kernoid:data`, refresh (`oidc`; `Client::connect_with_token`,
-`set_access_token`). With the feature `keystore`, the system's key store (`keystore`: Keychain, Credential Manager, Secret Service; Android's Keystore is Java in kernoid_native) – the terminal app and the bridge of the apps keep their logins there. Tests run
+`set_access_token`). With the feature `keystore`, the system's key store (`kernoid_crypt::keystore`, re-exported: Keychain, Credential Manager, Secret Service; Android's Keystore is Java in kernoid_native) – the terminal app and the bridge of the apps keep their logins there. Tests run
 against a recording HTTP server (`tests/`).
 
 **The kit** (`kit/`, KPR 0008, 1) is a **Cargo workspace of its own** with one `Cargo.lock` – the SDK,
@@ -92,7 +92,8 @@ environment `crates-io`); the apps of `kernoid/apps` take them from there.
 
 The feature `peer` of `kernoid-spaces` is spaces among devices without a relay (KPR 0012, 16 to 22): what is proven and how a
 forked roster becomes one line in `kernoid_crypt::stream` (`peer.rs`); the engine beside the relay's in `streams/`
-(`peers.rs`: founding, inviting, keys; `judging.rs`: which records are taken; `exchange.rs`: what is asked and answered),
+(`peers.rs`: founding, inviting, keys; `judging.rs`: which records are taken; `exchange.rs`: what is asked and answered;
+`room.rs`: how much of others' is taken – what does not fit is left, never refused or marked as read),
 its tables in `store/peers.rs`; connections in `peer/` (`PeerNode`, threads, no runtime). A rule here has to hold for any
 order of arrival: `streams/peers_tests.rs` tries random ones (`KERNOID_TEST_SEED`, `KERNOID_TEST_SEEDS`), and
 `kit/client/tests/space.rs` the same for folders. The SDK's feature `peer` is a folder on such a space (`sync/space.rs`, with
@@ -107,7 +108,7 @@ the times always together), `instances.rs` (recurrences through kernoid-pim). Wh
 depend on validation that could change between versions: checks are the writer's. `kernoid_client::collections` (feature
 `collections`) offers it with the types and names of `calendars`, `tasks` and `contacts`; a change there is due here too.
 Tests: `collections/tests.rs` (random devices among peers), `kit/spaces/tests/collections.rs` (the relay, in
-`client-check.sh`), `kit/client/tests/collections.rs`.
+`client-check.sh`), `kit/client/tests/collections.rs`; `kit/spaces/tests/guide.rs` is the example the docs show.
 
 The feature `vault` of `kernoid-spaces` (`kernoid_spaces::vault`) is kernoid's vaults on spaces (KPR 0006, 10) on the foundation's streams: the model
 (directories and files as streams, `entry`/`gone`/`version` events) and its operations, synchronous. The SDK runs it
@@ -146,9 +147,9 @@ SDK's, its and the TypeScript SDK's tests against a real kernoid (this checkout'
 the job `rust`.
 
 `tui` (AGPL) is the terminal app `kernoid-tui` (ratatui; `docs/tui.md`) on the SDK: what the user writes in their
-editor – messages (`src/compose.rs`), events and contacts (`src/forms.rs`) – is a library with tests; the screen is
+editor – messages (`src/compose.rs`), events, tasks and contacts (`src/forms.rs`) – and the order of tasks (`src/tasks.rs`) are a library with tests; the screen is
 `src/app/` (state and keys: `mod.rs` holds what all share and which keys go where, each area – mail, files, vaults,
-sharing, calendar, contacts, dialogs, mouse … – has a file of its own) and `src/ui.rs` (drawing). The SDK's calls run on a runtime of the app's own
+sharing, calendar, contacts, tasks, notices, dialogs, mouse … – has a file of its own) and `src/ui.rs` (drawing). The SDK's calls run on a runtime of the app's own
 (`kernoid_tui::RUNTIME`): the screen waits for each with `block`, the push stream and transfers run on it in the
 background. A **Cargo workspace of its own** like the kit – its dependencies are its own (and stay out of the server's
 image: `.dockerignore`), and CI checks it in a job of its own. The password comes from `KERNOID_PASSWORD`, a command or
