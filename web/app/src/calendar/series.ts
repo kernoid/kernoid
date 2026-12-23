@@ -20,6 +20,15 @@ export function lengthOf(value: string | undefined): { days: number; rest: numbe
   return { days: w * 7 + d, rest: ((h * 60 + m) * 60 + s) * 1000 };
 }
 
+/** Where a timed event lies on a day, in minutes from midnight as the clock says – a day has 23 or 25 hours when it is
+ * changed –: its start and end, cut to the day, at least 20 minutes apart. */
+export function minutesOn(event: Pick<CalendarEvent, "start" | "utcStart" | "utcEnd">, day: Date): [number, number] {
+  const midnight = (days: number): Date => new Date(day.getFullYear(), day.getMonth(), day.getDate() + days);
+  const at = (time: Date): number => (time < midnight(0) ? 0 : time >= midnight(1) ? 1440 : time.getHours() * 60 + time.getMinutes());
+  const from = at(new Date(event.utcStart ?? event.start));
+  return [from, Math.max(at(new Date(event.utcEnd ?? event.utcStart ?? event.start)), from + 20)];
+}
+
 /** On how many days an all-day event is. */
 export const daysOf = (event: Pick<CalendarEvent, "duration">): number => Math.max(1, lengthOf(event.duration).days);
 

@@ -14,7 +14,7 @@
   import EventDialog, { type EventStart } from "./EventDialog.svelte";
   import PrivateEvent from "./PrivateEvent.svelte";
   import { type Calendar, type CalendarEvent, LEVELS, calendars, encrypted, instances, level, shareCalendar, withheld } from "./model.js";
-  import { daysOf } from "./series.js";
+  import { daysOf, minutesOn } from "./series.js";
   import { current, e2e, refresh as refreshE2e } from "../e2e/e2e.svelte.js";
   import { createSealedCollection } from "../e2e/sealed.js";
   import Unlock from "../e2e/Unlock.svelte";
@@ -54,21 +54,11 @@
   const calendarOf = (event: CalendarEvent) =>
     (list.value ?? []).find((calendar) => calendar.accountId === event.accountId && event.calendarIds[calendar.id]);
 
-  /** Where a timed instance lies on a day, in minutes from midnight (local time): its start and end, cut to the day. */
-  function minutes(event: CalendarEvent, day: Date): [number, number] {
-    const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-    const start = new Date(event.utcStart ?? event.start).getTime();
-    const end = new Date(event.utcEnd ?? event.utcStart ?? event.start).getTime();
-    const from = Math.max(0, (start - dayStart) / 60_000);
-    const to = Math.min(1440, (end - dayStart) / 60_000);
-    return [from, Math.max(to, from + 20)];
-  }
-
   /** Side by side what overlaps: each timed instance of a day with its lane and the number of lanes it shares. */
   function lanes(events: CalendarEvent[], day: Date): { event: CalendarEvent; from: number; to: number; lane: number; of: number }[] {
     const placed = events
       .map((event) => {
-        const [from, to] = minutes(event, day);
+        const [from, to] = minutesOn(event, day);
         return { event, from, to, lane: 0, of: 1 };
       })
       .sort((a, b) => a.from - b.from || b.to - a.to);
