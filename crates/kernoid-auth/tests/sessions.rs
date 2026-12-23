@@ -126,7 +126,7 @@ async fn in_sqlite() {
     };
     let pool = open().await;
     a_database_keeps_them(pool.clone().into()).await;
-    DbSessions::new(pool.clone()).put(SECRET, session("ada", "login-5", HOUR)).await;
+    DbSessions::new(pool.clone()).put(SECRET, session("ada", "login-5", HOUR)).await.unwrap();
     pool.close().await;
     // Opened again as after a restart.
     let pool = open().await;
