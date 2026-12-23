@@ -28,7 +28,8 @@ reactivates the account.
   reminders and notices reach people without a mailbox here at the address they confirmed. An installation with calendars
   but `services.mail = false` treats all its accounts so, whatever services they have. The web app, `kernoid-client` and
   what builds on it ask for invitations only where the account has mail, and say so where nobody can be invited
-  (`can_invite`; `canInvite` in both SDKs).
+  (`can_invite`; `canInvite` in both SDKs). Over CalDAV and CardDAV such people are found and shared with by that address
+  too, as over JMAP; service accounts are no longer among JMAP's principals.
 - **Deleting accounts and tenants for good** (KPR 0024, 4; migration 0150): `DELETE /v1/accounts/{id}`,
   `/v1/service-accounts/{id}` and `/v1/instance/tenants/{id}`, GraphQL `removeAccount`, `removeServiceAccount`,
   `removeTenant`, `kernoid account remove` and `kernoid tenant remove`. Only what is deactivated can be deleted, and not

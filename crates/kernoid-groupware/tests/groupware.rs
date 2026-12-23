@@ -526,6 +526,44 @@ async fn invitations_past_the_limit_stay_unsent(pool: PgPool) {
     assert_eq!(setup.groupware.mail().queue(10).await.unwrap().len(), 1);
 }
 
+/// People without an address here are found by what JMAP shows of them: the username, else the contact address.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn people_from_elsewhere_are_found_by_their_contact_address(pool: PgPool) {
+    use kernoid_accounts::{services::Service, tenant::LoginPolicy};
+    let setup = setup(pool).await;
+    let (identity, groupware, tenant) = (&setup.identity, &setup.groupware, setup.tenant);
+    let names = LoginPolicy { usernames: true, email_login: true, password_reset: false };
+    identity.set_login_policy(tenant, names, WHO).await.unwrap();
+    let external = async |name: &str, email: &str, verified: bool| {
+        let account = identity.add_external_account(tenant, name, Some((email, verified)), WHO).await.unwrap();
+        identity.grant_service(account, Service::Calendars, WHO).await.unwrap();
+        account
+    };
+    let erika = external("Erika", "erika@elsewhere.example", true).await;
+    let max = external("Max", "max@elsewhere.example", false).await;
+    let nora = external("Nora", "nora@elsewhere.example", true).await;
+    identity.set_username(nora, Some("nono"), WHO).await.unwrap();
+    let alice = setup.account("alice").await;
+    identity.set_contact_email(alice, Some("alice@elsewhere.example"), true, WHO).await.unwrap();
+    let search = async |text: &str| -> Vec<Uuid> {
+        groupware.search_principals(tenant, text, 50).await.unwrap().into_iter().map(|found| found.id).collect()
+    };
+    assert_eq!(search("ERIKA@else").await, [erika]);
+    assert_eq!(search("elsewhere.example").await, [erika, max], "not whose contact address JMAP does not show");
+    assert_eq!(search("nono").await, [nora]);
+    assert_eq!(search("alice@firma").await, [alice]);
+
+    let by = async |address: &str| groupware.account_by_address(tenant, address).await.unwrap();
+    assert_eq!(by("Erika@elsewhere.example").await, Some(erika));
+    assert_eq!(by("alice@firma.example").await, Some(alice));
+    for unknown in ["max@elsewhere.example", "nora@elsewhere.example", "alice@elsewhere.example", "nono"] {
+        assert_eq!(by(unknown).await, None, "{unknown}");
+    }
+    // Neither without the service.
+    identity.revoke_service(erika, Service::Calendars, WHO).await.unwrap();
+    assert_eq!((search("erika").await, by("erika@elsewhere.example").await), (vec![], None));
+}
+
 /// An installation with calendars but without mail (KPR 0008, 4): the service `mail` its accounts were given does
 /// nothing – no mailboxes, nothing queued, the refusals of an account without it – until the installation runs mail.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
