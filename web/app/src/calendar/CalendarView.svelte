@@ -12,7 +12,8 @@
   import { ask } from "../ui/ask.svelte.js";
   import { identities } from "../mail/model.js";
   import EventDialog, { type EventStart } from "./EventDialog.svelte";
-  import { type CalendarEvent, calendars, encrypted, instances } from "./model.js";
+  import PrivateEvent from "./PrivateEvent.svelte";
+  import { type CalendarEvent, calendars, encrypted, instances, withheld } from "./model.js";
   import { current, e2e, refresh as refreshE2e } from "../e2e/e2e.svelte.js";
   import { createSealedCollection } from "../e2e/sealed.js";
   import Unlock from "../e2e/Unlock.svelte";
@@ -45,6 +46,9 @@
       return "month";
     }
   }
+
+  const calendarOf = (event: CalendarEvent) =>
+    (list.value ?? []).find((calendar) => calendar.accountId === event.accountId && event.calendarIds[calendar.id]);
 
   /** Where a timed instance lies on a day, in minutes from midnight (local time): its start and end, cut to the day. */
   function minutes(event: CalendarEvent, day: Date): [number, number] {
@@ -210,7 +214,12 @@
     }}
   >
     <span class="time">{time(event)}</span>
-    {event.title || t("(no subject)")}
+    {#if withheld(event, calendarOf(event))}
+      <Icon icon={Lock} size={12} />
+      {event.freeBusyStatus === "free" ? t("Private") : t("Busy (private)")}
+    {:else}
+      {event.title || t("(no subject)")}
+    {/if}
   </button>
 {/snippet}
 
@@ -321,7 +330,9 @@
       {/each}
     </div>
   {/if}
-  {#if dialog}
+  {#if dialog?.event && withheld(dialog.event, calendarOf(dialog.event))}
+    <PrivateEvent event={dialog.event} calendar={calendarOf(dialog.event)} onclose={() => (dialog = undefined)} />
+  {:else if dialog}
     <EventDialog
       start={dialog}
       calendars={list.value ?? []}

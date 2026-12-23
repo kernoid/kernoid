@@ -37,6 +37,7 @@ reactivates the account.
   Linux, macOS, Windows and the web, kept in the system's key store –, `JmapClient` with `sync` and `listen`, and a
   kernoid in memory for an app's tests. Dart alone, nothing native to build. It comes with the same to-do app. The app
   kit's packages do not change.
+- The web app shows private events in shared calendars as busy instead of as events without a subject.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
 - **`kernoid bootstrap`** (KPR 0024, 7): the first instance, tenant and administrator of an empty installation – and, if
   asked, a service account with `instance_admin` – in one step and one transaction; run again it changes nothing. The

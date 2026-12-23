@@ -965,6 +965,10 @@ const de: Record<string, string> = {
   "Whether wallets that ask for the tenant's credentials must show an attestation of their provider, and which providers are trusted.":
     "Ob Wallets, die Nachweise des Mandanten abholen, eine Attestierung ihres Anbieters zeigen müssen, und welchen Anbietern vertraut wird.",
   "Certification authorities of the wallet providers (PEM)": "Zertifizierungsstellen der Wallet-Anbieter (PEM)",
+  // Private events of others.
+  "Private event": "Privater Termin",
+  "Busy (private)": "Beschäftigt (privat)",
+  "Whoever shares this calendar keeps this event private: you see when it is, nothing else.": "Dieser Termin ist im geteilten Kalender privat: Sie sehen, wann er ist, sonst nichts.",
 };
 
 const lang = (navigator.languages?.[0] ?? navigator.language ?? "en").toLowerCase().startsWith("de") ? "de" : "en";
