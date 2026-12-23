@@ -3,6 +3,7 @@
 
 import { putSealed, removeSealed, sealedEntries } from "../e2e/sealed.js";
 import { CONTACTS, type Jmap } from "../jmap.js";
+import { brought } from "../ui/attachments.js";
 
 /** What one may do in an address book (RFC 9610, 2.1): kernoid takes the sets of `LEVELS` and no others. */
 export interface Rights {
@@ -50,7 +51,31 @@ export interface Card {
   phones?: Record<string, { number: string }>;
   organizations?: Record<string, { name?: string }>;
   notes?: Record<string, { note: string }>;
+  media?: Record<string, Medium> | null;
   accountId: string;
+}
+
+/** A picture or a sound of a contact (RFC 9553, 2.6.4). */
+export interface Medium {
+  "@type"?: "Media";
+  kind: string;
+  uri?: string;
+  blobId?: string;
+  mediaType?: string;
+}
+
+/** The photo of a contact, if kernoid keeps it: one that is somewhere else is not loaded, as that would tell them. */
+export function photoOf(card: Pick<Card, "media">): Medium | undefined {
+  return Object.values(card.media ?? {}).find((medium) => medium.kind === "photo" && medium.blobId);
+}
+
+/** What a contact has of pictures and sounds with another photo, or – `null` – without one. */
+export function withPhoto(media: Card["media"], photo: Pick<Medium, "blobId" | "mediaType"> | null): Record<string, Medium> | null {
+  const kept = Object.entries(media ?? {}).filter(([, medium]) => medium.kind !== "photo");
+  let n = 1;
+  while (kept.some(([id]) => id === `p${n}`)) n++;
+  if (photo) kept.push([`p${n}`, { "@type": "Media", kind: "photo", ...photo }]);
+  return kept.length > 0 ? Object.fromEntries(kept) : null;
 }
 
 export function fullName(card: Card): string {
@@ -102,6 +127,8 @@ export interface CardForm {
   phone: string;
   organization: string;
   note: string;
+  /** Another photo, or none; without it, the photo stays as it is. */
+  photo?: Pick<Medium, "blobId" | "mediaType"> | null;
 }
 
 function object(form: CardForm): Record<string, unknown> {
@@ -119,8 +146,10 @@ export async function create(jmap: Jmap, form: CardForm): Promise<string> {
   if (encryptedBook(form.book)) {
     return putSealed(jmap, CONTACTS, form.book.accountId, form.book.id, undefined, { "@type": "Card", version: "1.0", ...object(form) });
   }
-  const result = await jmap.set([CONTACTS], "ContactCard", form.book.accountId, {
-    create: { c: { "@type": "Card", version: "1.0", ...object(form), addressBookIds: { [form.book.id]: true } } },
+  const { accountId } = form.book;
+  const media = form.photo ? await brought(jmap, { media: withPhoto(null, form.photo) }, accountId, accountId) : {};
+  const result = await jmap.set([CONTACTS], "ContactCard", accountId, {
+    create: { c: { "@type": "Card", version: "1.0", ...object(form), ...media, addressBookIds: { [form.book.id]: true } } },
   });
   return (result.created as Record<string, { id: string }>).c?.id ?? "";
 }
@@ -144,7 +173,7 @@ export async function update(jmap: Jmap, card: Card, form: CardForm, books: Addr
     return;
   }
   await jmap.set([CONTACTS], "ContactCard", form.book.accountId, {
-    update: { [card.id]: { ...object(form), addressBookIds: { [form.book.id]: true } } },
+    update: { [card.id]: { ...object(form), ...(form.photo === undefined ? {} : { media: withPhoto(card.media, form.photo) }), addressBookIds: { [form.book.id]: true } } },
   });
 }
 

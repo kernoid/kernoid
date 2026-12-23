@@ -71,6 +71,9 @@ read either. Nothing else about services needs care while both run.
   Linux, macOS, Windows and the web, kept in the system's key store –, `JmapClient` with `sync` and `listen`, and a
   kernoid in memory for an app's tests. Dart alone, nothing native to build. It comes with the same to-do app. The app
   kit's packages do not change.
+- **Attachments in the web app** (KPR 0004, 20): events and tasks show what is attached to them, take files by choosing or
+  dropping them, and lose them again; also one event of a series alone. An event moved to a calendar of another account takes
+  its files along. A contact's picture is shown, set and removed. Encrypted collections do not offer it and say why.
 - **Tasks in the web app** (KPR 0004): lists, one's own and shared ones, with everything the tasks of kernoid have,
   end-to-end encrypted lists among it; reminders on the page, through the browser and by email.
 - **Notifications in the web app** (KPR 0019, 5): the inbox behind a bell, and on the account page how one hears of each
@@ -470,7 +473,6 @@ read either. Nothing else about services needs care while both run.
   events, tasks, contacts, their collections and files, also when sharing is all that changes; such a call answers
   `stateMismatch` and changes nothing. `ifFromInState` of `Task/copy` and `FileNode/copy` holds for what is copied, and
   `FileNode/copy` reads `destroyFromIfInState`, which it ignored.
-- A `blobId` in an event's `links` or a contact's `media` was dropped unsaid; it is kept now (Added).
 - The entries of an event's `links` keep their ids over JMAP; they were numbered anew with each change.
 - A tenant the relay is open for (`relay.open_for_tenant`) cannot be deleted while the configuration names it; a relay that
   finds it deleted says so in the log and is open for no one.

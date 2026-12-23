@@ -7,6 +7,7 @@
   import Failure from "../Failure.svelte";
   import { counted, t } from "../i18n.js";
   import SeenChoice from "../calendar/Seen.svelte";
+  import Attachments from "../ui/Attachments.svelte";
   import { sure } from "../ui/sure.svelte.js";
   import { services } from "../services.svelte.js";
   import {
@@ -79,6 +80,7 @@
   const offered = $derived(form.time ? REMINDERS.timed : REMINDERS.day);
   let error = $state<unknown>();
   let busy = $state(false);
+  let uploading = $state(0);
 
   /** The reminders of a day are others than those of a time: the nearest one takes the place. */
   function redate(patch: Partial<TaskForm>): void {
@@ -306,6 +308,7 @@
         <span>{t("Notes")}</span>
         <textarea name="notes" rows={4} bind:value={form.description} disabled={!canEdit}></textarea>
       </label>
+      <Attachments bind:links={form.links} bind:uploading accountId={entry.accountId} {canEdit} {sealed} />
       <div class="field">
         {#if canEdit || sorted.length > 0}<span>{t("Subtasks")}</span>{/if}
         <ul class="steps">
@@ -354,7 +357,7 @@
       <span class="grow"></span>
       <button type="button" class="quiet" onclick={() => onclose(false)}>{canRemind ? t("Cancel") : t("Close")}</button>
       {#if canRemind}
-        <button type="submit" class="primary" disabled={busy}>{t("Save")}</button>
+        <button type="submit" class="primary" disabled={busy || uploading > 0}>{t("Save")}</button>
       {/if}
     </div>
   </form>

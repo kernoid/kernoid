@@ -5,6 +5,7 @@
 import { changeSealed, putSealed, removeSealed, sealedEntries } from "../e2e/sealed.js";
 import { problemOf } from "../errors.js";
 import { t } from "../i18n.js";
+import { type Links, brought, hasAttachments, sameLinks } from "../ui/attachments.js";
 import { CALENDARS, type Jmap, JmapError, MAIL } from "../jmap.js";
 import type { Seen } from "./seen.js";
 import { following } from "./following.js";
@@ -97,6 +98,7 @@ export interface CalendarEvent {
   recurrenceOverrides?: Record<string, Record<string, unknown>> | null;
   locations?: Record<string, { name?: string }>;
   virtualLocations?: Record<string, { uri?: string; name?: string }>;
+  links?: Links | null;
   organizerCalendarAddress?: string;
   participants?: Record<string, Participant>;
   isOrigin?: boolean;
@@ -179,6 +181,8 @@ export interface EventForm {
   description: string;
   participants: string[];
   repeat: "" | "daily" | "weekly" | "monthly" | "yearly";
+  /** What is attached, and links to somewhere (KPR 0004, 20). */
+  links?: Links;
   /** What others see of it, if that changes. */
   seen: { privacy?: Seen | null };
   /** How it repeated so far: kept, with its interval and end, while the frequency stays. */
@@ -212,6 +216,7 @@ function object(form: EventForm, own: string): Record<string, unknown> {
     locations: form.location ? { l1: { "@type": "Location", name: form.location } } : null,
     virtualLocations: form.meeting ? { v1: { "@type": "VirtualLocation", name: "Video", uri: form.meeting } } : null,
     recurrenceRule: form.repeat ? (form.rule?.frequency === form.repeat ? form.rule : { "@type": "RecurrenceRule", frequency: form.repeat }) : null,
+    ...(form.links && Object.keys(form.links).length > 0 ? { links: form.links } : {}),
     ...form.seen,
   };
   const others = form.participants.map((address) => address.trim().toLowerCase()).filter((address) => address && address !== own);
@@ -269,6 +274,8 @@ export function changes(shown: CalendarEvent, form: EventForm, own: string): Rec
   if (form.location === (Object.values(shown.locations ?? {})[0]?.name ?? "")) drop("locations");
   if (form.meeting === (Object.values(shown.virtualLocations ?? {})[0]?.uri ?? "")) drop("virtualLocations");
   if (form.repeat === (shown.recurrenceRule?.frequency ?? "")) drop("recurrenceRule");
+  if (!form.links || sameLinks(form.links, shown.links)) drop("links");
+  else value.links = Object.keys(form.links).length > 0 ? form.links : null;
   drop("@type");
   return value;
 }
@@ -321,7 +328,9 @@ export async function create(jmap: Jmap, form: EventForm, own: string): Promise<
     await putSealed(jmap, CALENDARS, form.calendar.accountId, form.calendar.id, undefined, sealedObject(form, own));
     return;
   }
-  await change(jmap, form.calendar.accountId, { create: { e: { ...object(form, own), calendarIds: { [form.calendar.id]: true } } } });
+  const { accountId } = form.calendar;
+  const value = await brought(jmap, object(form, own), accountId, accountId);
+  await change(jmap, accountId, { create: { e: { ...value, calendarIds: { [form.calendar.id]: true } } } });
 }
 
 /** Changes an event as a whole; `shown` is what the form was filled with. */
@@ -343,7 +352,8 @@ const key = (calendar: Calendar): string => `${calendar.accountId}/${calendar.id
 /**
  * The calendars an event can go to. Within an account all; anywhere else it is made anew, which goes for what the page
  * can carry over: an event with participants stays in its account, where their answers arrive, one that is not public
- * with its owner (KPR 0004, 9.1), and into an encrypted calendar go only series the page can repeat (`series.ts`).
+ * with its owner (KPR 0004, 9.1), and into an encrypted calendar go only series the page can repeat (`series.ts`), and
+ * nothing with attachments (20).
  */
 export function places(event: CalendarEvent, from: Calendar, writable: Calendar[]): Calendar[] {
   const rich = Boolean(event.recurrenceRule) && !followed(event.recurrenceRule);
@@ -351,7 +361,7 @@ export function places(event: CalendarEvent, from: Calendar, writable: Calendar[
   const open = (event.privacy ?? "public") === "public";
   return writable.filter((to) => {
     if (key(to) === key(from)) return true;
-    if (encrypted(to)) return !meeting && !rich;
+    if (encrypted(to)) return !meeting && !rich && !hasAttachments(event);
     return (to.accountId === from.accountId && !encrypted(from)) || (!meeting && (open || !to.shared));
   });
 }
@@ -375,7 +385,8 @@ export async function move(jmap: Jmap, event: CalendarEvent, from: Calendar, for
   if (encrypted(to)) {
     made = await putSealed(jmap, CALENDARS, to.accountId, to.id, undefined, value);
   } else {
-    const create = { e: { ...value, calendarIds: { [to.id]: true } } };
+    const there = to.accountId === event.accountId ? value : await brought(jmap, value, event.accountId, to.accountId);
+    const create = { e: { ...there, calendarIds: { [to.id]: true } } };
     const result = await change(jmap, to.accountId, { create });
     made = (result.created as Record<string, { id: string }>).e?.id ?? "";
   }

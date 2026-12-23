@@ -11,7 +11,7 @@
   import { sure } from "../ui/sure.svelte.js";
   import { ask } from "../ui/ask.svelte.js";
   import CardDialog from "./CardDialog.svelte";
-  import { type AddressBook, type Card, addressBooks, cards, LEVELS, encryptedBook, fullName, level, remove, shareBook } from "./model.js";
+  import { type AddressBook, type Card, addressBooks, cards, LEVELS, encryptedBook, fullName, photoOf, level, remove, shareBook } from "./model.js";
   import { current, e2e, refresh as refreshE2e } from "../e2e/e2e.svelte.js";
   import { createSealedCollection } from "../e2e/sealed.js";
   import ShareCollection from "../e2e/ShareCollection.svelte";
@@ -57,6 +57,12 @@
     } catch (failure) {
       making = failure;
     }
+  }
+
+  /** Where the photo kernoid keeps of a contact is. */
+  function photoUrl(card: Card): string | undefined {
+    const photo = photoOf(card);
+    return photo?.blobId && jmap.downloadPath(card.accountId, photo.blobId, "photo", photo.mediaType ?? "image/png");
   }
 </script>
 
@@ -126,7 +132,7 @@
       {#each list.value ?? [] as card (`${card.accountId}/${card.id}`)}
         <li>
           <button type="button" class:active={open?.id === card.id} onclick={() => (open = card)}>
-            <Avatar name={fullName(card)} address={Object.values(card.emails ?? {})[0]?.address ?? ""} size={36} />
+            <Avatar name={fullName(card)} address={Object.values(card.emails ?? {})[0]?.address ?? ""} src={photoUrl(card)} size={36} />
             <span class="text">
               <span class="who">{fullName(card)}</span>
               <span class="preview">{Object.values(card.emails ?? {})[0]?.address ?? ""}</span>
@@ -150,7 +156,7 @@
           {/if}
         </div>
         <div class="sender contact-head">
-          <Avatar name={fullName(card)} address={Object.values(card.emails ?? {})[0]?.address ?? ""} size={56} />
+          <Avatar name={fullName(card)} address={Object.values(card.emails ?? {})[0]?.address ?? ""} src={photoUrl(card)} size={56} />
           <h2>{fullName(card)}</h2>
         </div>
         <dl class="headers">
