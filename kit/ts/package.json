@@ -1,6 +1,6 @@
 {
   "name": "@kernoid/sdk",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "The TypeScript SDK of kernoid: logging in with OpenID Connect, a typed JMAP client for mail, calendars, contacts, files and tasks with synchronisation and push, and the session API for login UIs",
   "keywords": ["kernoid", "jmap", "openid-connect", "oidc", "pkce", "mail", "calendar", "contacts", "tasks", "sdk"],
   "homepage": "https://kernoid.dev/sdk/",

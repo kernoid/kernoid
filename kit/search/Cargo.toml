@@ -35,16 +35,16 @@ rusqlite = { version = "0.42.0", features = ["bundled"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
-kernoid-base = { version = "0.9.0", path = "../base", optional = true }
-kernoid-crypt = { version = "0.9.0", path = "../crypt", optional = true }
-kernoid-spaces = { version = "0.9.0", path = "../spaces", default-features = false, features = ["sqlite"], optional = true }
-kernoid-mime = { version = "0.9.0", path = "../mime", optional = true }
+kernoid-base = { version = "0.10.0", path = "../base", optional = true }
+kernoid-crypt = { version = "0.10.0", path = "../crypt", optional = true }
+kernoid-spaces = { version = "0.10.0", path = "../spaces", default-features = false, features = ["sqlite"], optional = true }
+kernoid-mime = { version = "0.10.0", path = "../mime", optional = true }
 
 [dev-dependencies]
-kernoid-blob = { version = "0.9.0", path = "../blob" }
-kernoid-crypt = { version = "0.9.0", path = "../crypt" }
+kernoid-blob = { version = "0.10.0", path = "../blob" }
+kernoid-crypt = { version = "0.10.0", path = "../crypt" }
 # The store as bytes, to see what is left in it.
-kernoid-spaces = { version = "0.9.0", path = "../spaces", default-features = false, features = ["sqlite", "serialize", "vault"] }
+kernoid-spaces = { version = "0.10.0", path = "../spaces", default-features = false, features = ["sqlite", "serialize", "vault"] }
 
 [[test]]
 name = "vault"

@@ -23,7 +23,7 @@ json = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
 bytes = "1.11.0"
-kernoid-codec = { version = "0.9.0", path = "../codec", features = ["base64", "percent"] }
+kernoid-codec = { version = "0.10.0", path = "../codec", features = ["base64", "percent"] }
 # TLS on AWS-LC; `prefer-post-quantum`: the key exchange X25519MLKEM768 first (KPR 0006, 2) – named here for everyone
 # who takes this crate.
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }

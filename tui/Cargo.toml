@@ -7,7 +7,7 @@
 
 [package]
 name = "kernoid-tui"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.94"
 license = "AGPL-3.0-or-later"
@@ -25,11 +25,11 @@ getrandom = "=0.3.4"
 # Dates and times in the system's time zone (Unlicense OR MIT) – in place of chrono (RUSTSEC-2026-0543).
 jiff = "=1.0.1"
 # How the program reads its arguments.
-kernoid-base = { version = "0.9.0", path = "../kit/base", features = ["cli"] }
+kernoid-base = { version = "0.10.0", path = "../kit/base", features = ["cli"] }
 # kernoid's Rust SDK (MIT): JMAP, push, end-to-end encryption, DNS, iCalendar and vCard files – async; the app waits for
 # it on a runtime of its own (`block`); with the system's key store (`keystore`: Keychain, Credential Manager, Secret
 # Service), shared with kernoid's apps.
-kernoid-client = { version = "0.9.0", path = "../kit/client", features = ["keystore", "peer"] }
+kernoid-client = { version = "0.10.0", path = "../kit/client", features = ["keystore", "peer"] }
 ratatui = "=0.30.2"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.157"
@@ -38,8 +38,8 @@ toml = { version = "=1.1.6", default-features = false, features = ["parse", "ser
 
 # The tests' key for end-to-end encryption, made as the web app makes it.
 [dev-dependencies]
-kernoid-codec = { version = "0.9.0", path = "../kit/codec", features = ["base64"] }
-kernoid-crypt = { version = "0.9.0", path = "../kit/crypt", features = ["openpgp"] }
+kernoid-codec = { version = "0.10.0", path = "../kit/codec", features = ["base64"] }
+kernoid-crypt = { version = "0.10.0", path = "../kit/crypt", features = ["openpgp"] }
 
 # The terminal's echo and the console (`src/system.rs`): termios through libc, the console through windows-sys (both
 # MIT OR Apache-2.0).

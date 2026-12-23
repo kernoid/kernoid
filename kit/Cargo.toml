@@ -8,7 +8,7 @@ resolver = "3"
 members = ["client", "base", "codec", "blob", "crypt", "spaces", "pim", "mime", "markup", "proof", "access", "search", "db", "jobs", "privacy", "credentials", "http"]
 
 [workspace.package]
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT"

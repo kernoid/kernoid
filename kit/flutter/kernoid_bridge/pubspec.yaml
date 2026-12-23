@@ -4,7 +4,7 @@
 # kernoid's app, a program's own package builds its crate on this one into its app (KPR 0008, 21).
 name: kernoid_bridge
 description: "The Rust side of kernoid's apps: the kit's SDK, called from Dart"
-version: 0.9.0
+version: 0.10.0
 publish_to: 'none'
 repository: https://github.com/kernoid/kernoid
 

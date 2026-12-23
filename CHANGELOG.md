@@ -7,6 +7,8 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+## [0.10.0] – DATE
+
 **Upgrading:** run `kernoid migrate` (migrations 0114 to 0170; from 0.9.0 also 0113, see 0.9.1). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
@@ -66,7 +68,7 @@ read either. Nothing else about services needs care while both run.
   times a second without a login, 600 at once (`429` with `Retry-After`). Tenants set their own limits up to these and
   stop an account's sending: `/v1/limits`, GraphQL, `kernoid limits`. The building block is the feature `limits` of
   `kernoid-platform`, for PostgreSQL and SQLite.
-- **`kernoid_sdk`, the Flutter SDK, for apps by anyone** (`kit/flutter/kernoid_sdk`, MIT, to be on pub.dev from this
+- **`kernoid_sdk`, the Flutter SDK, for apps by anyone** (`kit/flutter/kernoid_sdk`, MIT, on pub.dev from this
   release), with the parts and names of the TypeScript one: `AppLogin` – login in the system's browser on Android, iOS,
   Linux, macOS, Windows and the web, kept in the system's key store –, `JmapClient` with `sync` and `listen`, and a
   kernoid in memory for an app's tests. Dart alone, nothing native to build. It comes with the same to-do app. The app
@@ -224,7 +226,7 @@ read either. Nothing else about services needs care while both run.
 - **JMAP: calendars and address books are shared through `shareWith`** (KPR 0004, 8.2; RFC 9670), by the owner and by
   grantees with `admin` – so far only an administrator could.
 - **JMAP: the filter `header` of `Email/query`** (RFC 8621, 4.4.1), over at most 2000 messages opened per query.
-- **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
+- **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, on npm from this release):
   `BrowserLogin` – login with PKCE, tokens in memory, the tab or the browser, renewed once over all tabs –; `JmapClient`,
   typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,
   uploads and downloads with progress, the server's limits; a copy kept in step (`sync`); push for pages of any origin
@@ -1960,7 +1962,8 @@ Marked `OPEN` in the documentation, among them: public links to files, resumable
 OAUTHBEARER and LDAP, IMAP `SORT` and `THREAD`, a week and a day view, an audit log in the web app, a Kubernetes
 operator – planned for 0.2.
 
-[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/kernoid/kernoid/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/kernoid/kernoid/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/kernoid/kernoid/compare/v0.8.6...v0.9.0
 [0.8.6]: https://github.com/kernoid/kernoid/compare/v0.8.5...v0.8.6

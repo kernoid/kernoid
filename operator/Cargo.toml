@@ -8,7 +8,7 @@
 
 [package]
 name = "kernoid-operator"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.94"
 license = "AGPL-3.0-or-later"
@@ -26,11 +26,11 @@ all = { level = "warn", priority = -1 }
 [dependencies]
 futures-util = { version = "=0.3.34", default-features = false }
 # How the program reads its arguments.
-kernoid-base = { version = "=0.9.0", path = "../kit/base", features = ["cli"] }
-kernoid-codec = { version = "=0.9.0", path = "../kit/codec", features = ["base64"] }
+kernoid-base = { version = "=0.10.0", path = "../kit/base", features = ["cli"] }
+kernoid-codec = { version = "=0.10.0", path = "../kit/codec", features = ["base64"] }
 # kernoid's error type and logger, shared by its programs (from the server's workspace by path, as the terminal
 # app takes the kit's crates).
-kernoid-config = { version = "=0.9.0", path = "../crates/kernoid-config", features = ["log"] }
+kernoid-config = { version = "=0.10.0", path = "../crates/kernoid-config", features = ["log"] }
 k8s-openapi = { version = "=0.28.0", default-features = false, features = ["v1_32", "schemars", "std"] }
 kube = { version = "=4.2.1", default-features = false, features = ["client", "rustls-tls", "aws-lc-rs", "derive", "runtime"] }
 # Only for its feature: kube's TLS prefers the post-quantum X25519MLKEM768 over X25519 (KPR 0006, 2).

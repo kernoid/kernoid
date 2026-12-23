@@ -1710,7 +1710,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-base"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "getrandom 0.4.3",
  "kernoid-codec",
@@ -1722,7 +1722,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-blob"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "kernoid-base",
  "sha2 0.11.1",
@@ -1731,7 +1731,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-client"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1754,14 +1754,14 @@ dependencies = [
 
 [[package]]
 name = "kernoid-codec"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "kernoid-credentials"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aws-lc-rs",
  "kernoid-codec",
@@ -1773,7 +1773,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-crypt"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -1803,7 +1803,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-http"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bytes",
  "kernoid-codec",
@@ -1819,11 +1819,11 @@ dependencies = [
 
 [[package]]
 name = "kernoid-markup"
-version = "0.9.0"
+version = "0.10.0"
 
 [[package]]
 name = "kernoid-mime"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "encoding_rs",
  "kernoid-codec",
@@ -1832,7 +1832,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-pim"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "jiff",
  "kernoid-codec",
@@ -1841,7 +1841,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-spaces"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "js-sys",
  "kernoid-base",

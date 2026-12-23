@@ -14,9 +14,7 @@ the login window and the system's key store – no Rust, no native library, noth
 New here? [Connect your app]({{ '/connect-your-app/' | relative_url }}) goes through it from the start, and the
 [to-do app](https://github.com/kernoid/kernoid/tree/main/kit/flutter/kernoid_sdk/example) shows it at work.
 
-{: .note }
-**OPEN:** the package is not on pub.dev yet; it goes there with kernoid 0.10.0 (`flutter pub add kernoid_sdk`). Until
-then take it from a checkout of the repository, by `path`.
+The package is on pub.dev since kernoid 0.10.0: `flutter pub add kernoid_sdk`.
 
 It has the parts of the [TypeScript SDK]({{ '/sdk/' | relative_url }}) under the same names, as far as the languages allow:
 

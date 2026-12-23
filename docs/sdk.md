@@ -15,9 +15,7 @@ New here? [Connect your app]({{ '/connect-your-app/' | relative_url }}) goes thr
 [to-do app](https://github.com/kernoid/kernoid/tree/main/kit/ts/examples/todo) shows it at work. For apps on phones and desktops there is the
 [Flutter SDK]({{ '/flutter/' | relative_url }}) with the same parts.
 
-{: .note }
-**OPEN:** the package is not on npm yet; it goes there with kernoid 0.10.0 (`npm install --save-exact @kernoid/sdk`).
-Until then build it from the repository: `cd kit/ts && pnpm install && pnpm run build`.
+The package is on npm since kernoid 0.10.0: `npm install --save-exact @kernoid/sdk`.
 
 | Class | For |
 |---|---|
