@@ -2,6 +2,8 @@
 // The pictures of the tenant's accounts (GET /v1/avatars): loaded once, again after one's own changes; Avatar.svelte
 // finds a person's picture by address. Who has none shows initials.
 
+import { problemOf } from "./errors.js";
+
 interface AvatarEntry {
   account: string;
   version: string;
@@ -61,14 +63,13 @@ export async function setAvatar(picture: Blob): Promise<void> {
     body: picture,
   });
   if (!response.ok) {
-    const problem = (await response.json().catch(() => ({}))) as { detail?: string; title?: string };
-    throw new Error(problem.detail ?? problem.title ?? `${response.status}`);
+    throw problemOf(response.status, await response.text());
   }
   await loadAvatars();
 }
 
 export async function removeAvatar(): Promise<void> {
   const response = await fetch("/v1/account/avatar", { method: "DELETE", credentials: "same-origin", headers: { "kernoid-csrf": "1" } });
-  if (!response.ok) throw new Error(`${response.status}`);
+  if (!response.ok) throw problemOf(response.status, await response.text());
   await loadAvatars();
 }

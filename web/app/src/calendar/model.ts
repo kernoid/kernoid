@@ -3,6 +3,7 @@
 // 2.0 as kernoid writes them, invitations and answers (`sendSchedulingMessages`).
 
 import { putSealed, removeSealed, sealedEntries } from "../e2e/sealed.js";
+import { problemOf } from "../errors.js";
 import { CALENDARS, type Jmap } from "../jmap.js";
 import type { Seen } from "./seen.js";
 
@@ -397,6 +398,6 @@ export async function meetingsOffered(): Promise<boolean> {
 /** A new video meeting; its link. */
 export async function newMeeting(): Promise<string> {
   const response = await fetch("/modules/jitsi/meetings", { method: "POST", headers: { "kernoid-csrf": "1" }, credentials: "same-origin" });
-  if (!response.ok) throw new Error(`${response.status}`);
+  if (!response.ok) throw problemOf(response.status, await response.text());
   return ((await response.json()) as { url: string }).url;
 }

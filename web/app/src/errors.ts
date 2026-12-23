@@ -121,7 +121,8 @@ const REFUSALS: Record<string, Meaning> = {
 export function explain(failure: unknown): { text: string; detail?: string } {
   if (failure instanceof JmapError) return said(REFUSALS[failure.type], failure.description, failure.message);
   if (failure instanceof ProblemError) return said(PROBLEMS[failure.type ?? ""] ?? STATUSES[failure.status], failure.detail, failure.message);
-  return { text: failure instanceof Error ? failure.message : String(failure) };
+  // Of this app, or its OpenPGP: those someone can meet have a text.
+  return { text: t(failure instanceof Error ? failure.message : String(failure)) };
 }
 
 function said(meaning: Meaning | undefined, detail: string | undefined, otherwise: string): { text: string; detail?: string } {
