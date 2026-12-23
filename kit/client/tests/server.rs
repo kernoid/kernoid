@@ -646,6 +646,92 @@ async fn collections_go_into_a_space_and_back() {
     contacts::destroy(&client, &there.account, &made[0].id).await.unwrap();
 }
 
+/// A server's tasks into a space and back (KPR 0004, 23.5): a series with an instance ticked off, a task with parts, and
+/// reminders, which nobody sets off in a space.
+#[cfg(feature = "collections")]
+#[tokio::test]
+async fn tasks_go_into_a_space_and_back() {
+    use kernoid_client::{collections, e2e::Vaults};
+    use serde_json::{Map, Value, json};
+    let Some(client) = client().await else { return };
+    let spaces = Vaults::in_memory("laptop").unwrap().collections();
+    let space = spaces.with(|streams| Ok(streams.found_local(None, Some("Alice"))?.0.to_string())).await.unwrap();
+    let here = collections::tasks::create_list(&spaces, &space, "Trip", None).await.unwrap();
+    let here = collections::tasks::lists(&spaces).await.unwrap().into_iter().find(|list| list.id == here).unwrap();
+    let there = tasks::create_list(&client, "Trip", None).await.unwrap();
+    let there = tasks::lists(&client).await.unwrap().into_iter().find(|list| list.id == there).unwrap();
+
+    let zone = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+    let mut water = tasks::TaskForm::new("Water", zone.clone());
+    water.due = Some("2027-01-04T18:00".parse().unwrap());
+    water.repeat = Some("daily".into());
+    water.reminder = tasks::Reminder::Before(jiff::SignedDuration::from_mins(15));
+    let id = tasks::create(&client, &there, water.properties()).await.unwrap();
+    let ticked = format!("{id}_20270105T180000");
+    tasks::complete(&client, &there.account, &ticked, true).await.unwrap();
+    let pack = tasks::TaskForm::new("Pack", zone.clone());
+    let pack = tasks::create(&client, &there, pack.properties()).await.unwrap();
+    let pack = tasks::task(&client, &there.account, &pack).await.unwrap().unwrap().uid;
+    let mut socks = tasks::TaskForm::new("Socks", zone.clone()).properties();
+    socks.insert("relatedTo".into(), json!({ pack.as_str(): { "relation": { "parent": true } } }));
+    let socks = tasks::create(&client, &there, socks).await.unwrap();
+    tasks::complete(&client, &there.account, &socks, true).await.unwrap();
+
+    // What a person sees of each: title, uid, parent, progress, and when it was so.
+    let now: jiff::ZonedDateTime = "2027-01-06T12:00[Europe/Berlin]".parse().unwrap();
+    let seen = |tasks: Vec<tasks::Task>| {
+        let mut seen: Vec<_> = tasks
+            .into_iter()
+            .map(|task| {
+                let alerts = task.alerts.clone().map(Value::Object).unwrap_or_default();
+                let offset = alerts.pointer("/1/trigger/offset").cloned();
+                let parent = task.parent().map(str::to_owned);
+                (task.title.clone(), task.uid.clone(), parent, task.due.clone(), task.is_closed(), offset)
+            })
+            .collect();
+        seen.sort_by_key(|(title, _, _, due, ..)| (title.clone(), due.clone()));
+        seen
+    };
+    let on_server = seen(tasks::current(&client, &there, &now).await.unwrap());
+    assert_eq!(on_server.len(), 4);
+    assert_eq!(on_server[1].2.as_deref(), Some(pack.as_str()));
+    assert_eq!((on_server[2].3.as_deref(), on_server[2].4), (Some("2027-01-05T18:00:00"), true));
+    assert_eq!((on_server[3].3.as_deref(), on_server[3].4), (Some("2027-01-06T18:00:00"), false));
+    assert_eq!(on_server[3].5, Some(json!("-PT15M")));
+    // Nothing a task has is lost: all but what a server or a list gives it.
+    let bare = |tasks: Vec<Map<String, Value>>| {
+        let mut tasks: Vec<_> = tasks
+            .into_iter()
+            .map(|mut task| {
+                for own in ["id", "updated", "taskListIds", "sequence"] {
+                    task.remove(own);
+                }
+                task.retain(|_, value| !value.is_null() && *value != json!(false));
+                task
+            })
+            .collect();
+        tasks.sort_by_key(|task| task["title"].to_string());
+        tasks
+    };
+    let ids: Vec<String> = tasks::tasks(&client, &there).await.unwrap().into_iter().map(|task| task.id).collect();
+    let raw = tasks::raw_tasks(&client, &there.account, &ids).await.unwrap();
+    let before = bare(raw.clone());
+
+    assert_eq!(collections::tasks::import(&spaces, &here, raw).await.unwrap(), (3, vec![]));
+    tasks::destroy_all(&client, &there.account, &ids).await.unwrap();
+    assert_eq!(seen(collections::tasks::current(&spaces, &here, &now).await.unwrap()), on_server);
+    let ids: Vec<String> =
+        collections::tasks::tasks(&spaces, &here).await.unwrap().into_iter().map(|task| task.id).collect();
+    let raw = collections::tasks::raw_tasks(&spaces, &space, &ids).await.unwrap();
+    assert_eq!(bare(raw.clone()), before);
+
+    assert_eq!(tasks::import(&client, &there, raw).await.unwrap(), (3, vec![]));
+    assert_eq!(seen(tasks::current(&client, &there, &now).await.unwrap()), on_server);
+    let ids: Vec<String> = tasks::tasks(&client, &there).await.unwrap().into_iter().map(|task| task.id).collect();
+    assert_eq!(bare(tasks::raw_tasks(&client, &there.account, &ids).await.unwrap()), before);
+    tasks::destroy_list(&client, &there, true).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_task_list_with_what_a_person_writes() {
     let Some(client) = client().await else { return };

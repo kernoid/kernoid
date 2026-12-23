@@ -94,30 +94,41 @@ impl Contents {
     /// in `zone`. Events have `utcStart` and `utcEnd`. A task counts by when it is due – without a due time, by when it
     /// starts –; one without either is not there. At most [`MAX_INSTANCES`] of each object, and of all together.
     pub fn between(&self, after: Timestamp, before: Timestamp, zone: &TimeZone) -> Vec<Object> {
-        let mut out: Vec<(Timestamp, Object)> = Vec::new();
-        for item in self.items() {
-            let Ok(calendar) = to_calendar(&item.object) else { continue };
-            let task = item.object.get("@type").and_then(Value::as_str) == Some("Task");
-            for found in expanded(&calendar, zone, Some((after, before)), MAX_INSTANCES) {
-                let mut object = match &found.key {
-                    Some(key) if repeats(&item.object) => instance(item, key),
-                    _ => item.object.clone(),
-                };
-                if task {
-                    let (start, due) = task::instants(&object, zone);
-                    let (Some(from), Some(to)) = (start.or(due), due.or(start)) else { continue };
-                    if to < after.as_second() || from >= before.as_second() {
-                        continue;
-                    }
-                } else {
-                    object.insert("utcStart".into(), json!(time::format_utc(found.start)));
-                    object.insert("utcEnd".into(), json!(time::format_utc(found.end)));
-                }
-                out.push((found.start, object));
-            }
-        }
-        out.sort_by_key(|(start, _)| *start);
-        out.truncate(MAX_INSTANCES);
-        out.into_iter().map(|(_, object)| object).collect()
+        in_order(self.items().flat_map(|item| within(item, after, before, zone)).collect())
     }
+
+    /// The same of one object alone; of the id of an instance, its series.
+    pub fn between_of(&self, id: &str, after: Timestamp, before: Timestamp, zone: &TimeZone) -> Vec<Object> {
+        in_order(self.item(id).map(|item| within(item, after, before, zone)).unwrap_or_default())
+    }
+}
+
+fn in_order(mut found: Vec<(Timestamp, Object)>) -> Vec<Object> {
+    found.sort_by_key(|(start, _)| *start);
+    found.truncate(MAX_INSTANCES);
+    found.into_iter().map(|(_, object)| object).collect()
+}
+
+fn within(item: &Item, after: Timestamp, before: Timestamp, zone: &TimeZone) -> Vec<(Timestamp, Object)> {
+    let Ok(calendar) = to_calendar(&item.object) else { return Vec::new() };
+    let task = item.object.get("@type").and_then(Value::as_str) == Some("Task");
+    let mut out = Vec::new();
+    for found in expanded(&calendar, zone, Some((after, before)), MAX_INSTANCES) {
+        let mut object = match &found.key {
+            Some(key) if repeats(&item.object) => instance(item, key),
+            _ => item.object.clone(),
+        };
+        if task {
+            let (start, due) = task::instants(&object, zone);
+            let (Some(from), Some(to)) = (start.or(due), due.or(start)) else { continue };
+            if to < after.as_second() || from >= before.as_second() {
+                continue;
+            }
+        } else {
+            object.insert("utcStart".into(), json!(time::format_utc(found.start)));
+            object.insert("utcEnd".into(), json!(time::format_utc(found.end)));
+        }
+        out.push((found.start, object));
+    }
+    out
 }
