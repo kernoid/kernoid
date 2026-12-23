@@ -270,25 +270,25 @@ impl App {
             return;
         };
         let in_trash = self.files.path.iter().any(|n| n.role.as_deref() == Some("trash"));
-        let trash = if in_trash || node.role.is_some() {
-            None
-        } else {
-            block(files::trash(&self.client, &store)).ok().flatten()
-        };
-        match trash {
-            Some(trash) => {
-                if self.attempt(|app| block(files::move_to(&app.client, &store, &node.id, Some(&trash.id)))).is_some() {
+        if !in_trash && node.role.is_none() {
+            let Some(trashed) = self.attempt(|app| block(files::to_trash(&app.client, &store, &node.id))) else {
+                return;
+            };
+            match trashed {
+                files::Trashed::Moved { .. } | files::Trashed::OutOfSight => {
                     self.info(format!("{} moved to the trash", node.name));
                     self.load_nodes();
+                    return;
                 }
-            }
-            None => {
-                self.popup = Some(Popup::Confirm {
-                    text: format!("Delete {} and all it holds for good? (y/n)", node.name),
-                    what: Destroy::Node { id: node.id, name: node.name },
-                })
+                files::Trashed::NotAllowed => return self.fail(format!("you may not delete {} here", node.name)),
+                // For good, then – only when asked.
+                files::Trashed::NoTrash => {}
             }
         }
+        self.popup = Some(Popup::Confirm {
+            text: format!("Delete {} and all it holds for good? (y/n)", node.name),
+            what: Destroy::Node { id: node.id, name: node.name },
+        });
     }
 
     /// Opens where to copy or move the selected file or folder: at first the folder shown.

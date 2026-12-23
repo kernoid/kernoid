@@ -45,6 +45,7 @@
   "newName": "Neuer Name",
   "deleteFileForGood": "Endgültig löschen",
   "openElsewhere": "In anderer App öffnen",
+  "inTrashOf": "{name} liegt im Papierkorb von {store}.",
   "programSaved": "Diese Datei kann Programme starten oder Einstellungen ändern und wird von hier nicht geöffnet. Gespeichert: {path}",
   "noAppFor": "Keine App auf diesem Gerät öffnet {name}.",
   "textCut": "Nur das erste Megabyte wird gezeigt – speichere die Datei, um alles zu sehen.",

@@ -172,7 +172,8 @@ shared with it (`isPersonal` false), and the tenant's drives it has rights on (`
   `replace` and `rename`, `compareCaseInsensitively`, `shareWith`), `/query` (with `depth`), `/queryChanges` (answers
   `cannotCalculateChanges`), `/copy`. Principals are those of KPR 0002, 12.
 - **Rights and visibility** follow the draft's section 5: `myRights` on directories; nodes the user can discover but
-  not read have their other properties null; `FileNode/changes` reports as destroyed what the user no longer sees; a
+  not read have their other properties null – `role` too says what it is, so that the trash is known as such where only
+  something in it shows; `FileNode/changes` reports as destroyed what the user no longer sees; a
   change of sharing is a change of everything it covers.
 - **Queries:** filters `isTopLevel`, `parentId`, `ancestorId`, `descendantId`, `nodeType`, `role`, `hasAnyRole`,
   `blobId`, `isExecutable`, `created…`, `modified…`, `accessed…`, `minSize`, `maxSize`, `name`, `nameMatch`,
@@ -252,7 +253,7 @@ The draft's rights (section 5): `mayRead`, `mayAddChildren`, `mayRename`, `mayDe
   ancestors; inherited rights are a floor. The owner has all rights; a drive has no owner. Files carry no grants of
   their own: they have their directory's rights.
 - A node is **discoverable** if the user may read it, or if it or a node below it is granted to them; discoverable
-  nodes above what is granted show their name only.
+  nodes above what is granted show their name only, and their role.
 - Creating at the top of a store needs `mayAddChildren` on the whole store (`mayCreateTopLevelFileNode`). Moving needs
   `mayRename`, and `mayAddChildren` where it goes; changing the encrypted name of a node in a vault is a rename; destroying a directory with what it holds needs `mayDelete` and
   `mayRead` on it.

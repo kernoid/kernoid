@@ -128,7 +128,7 @@ if command -v flutter >/dev/null; then flutter_sdk; else echo "no flutter here: 
 # builds of the same crates and fail with "multiple versions" – give it a directory of its own then.
 bridge_target=${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/bridge}
 (cd "$root/kit/flutter/kernoid_bridge/rust" && CARGO_TARGET_DIR=${bridge_target:-target} \
-    cargo test --locked --test provider -- a_vault_on_a_space) \
+    cargo test --locked --test provider -- a_vault_on_a_space a_deletion_in_a_share) \
     || { tail -n 30 "$work/server.log"; fail "the file shells' core"; }
 (cd "$root/kit/flutter/kernoid_bridge/rust" && CARGO_TARGET_DIR=${bridge_target:-target} \
     cargo test --locked --test tasks --test notifications --test attachments) \

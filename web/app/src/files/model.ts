@@ -43,6 +43,8 @@ export interface Store {
   name: string;
   kind: "own" | "shared" | "drive";
   mayCreateTopLevel: boolean;
+  /** What is deleted goes into the store's trash even where this account does not see it. */
+  trashesUnseen: boolean;
 }
 
 export interface Version {
@@ -123,10 +125,12 @@ export function stores(jmap: Jmap): Store[] {
   const own = jmap.session.primaryAccounts[FILENODE];
   const out: Store[] = [];
   for (const [id, account] of Object.entries(jmap.session.accounts)) {
-    const capability = account.accountCapabilities[FILENODE] as { mayCreateTopLevelFileNode?: boolean } | undefined;
+    const capability = account.accountCapabilities[FILENODE] as
+      | { mayCreateTopLevelFileNode?: boolean; "kernoid:trash"?: boolean }
+      | undefined;
     if (!capability) continue;
     const kind = id === own ? "own" : account["kernoid:drive"] ? "drive" : "shared";
-    out.push({ id, name: account.name, kind, mayCreateTopLevel: capability.mayCreateTopLevelFileNode ?? false });
+    out.push({ id, name: account.name, kind, mayCreateTopLevel: capability.mayCreateTopLevelFileNode ?? false, trashesUnseen: capability["kernoid:trash"] === true });
   }
   const rank = { own: 0, drive: 1, shared: 2 };
   return out.sort((a, b) => rank[a.kind] - rank[b.kind] || a.name.localeCompare(b.name));
@@ -216,6 +220,24 @@ export async function copyTo(jmap: Jmap, from: string, to: string, node: FileNod
   });
   const failed = result.notCreated?.c;
   if (failed) throw new JmapError(failed.type, failed.description);
+}
+
+/** Whether deleting a node takes it away for good: in the trash, or the trash itself – or where this account sees none
+ * and the server cannot put it there unseen. */
+export function deletesForGood(node: FileNode, store: Store | undefined, inTrash: boolean, trash: FileNode | undefined): boolean {
+  return inTrash || Boolean(node.role) || !(store?.trashesUnseen || trash);
+}
+
+/** Puts a node, with all it holds, into the trash of its store, whether this account sees that or not. One that is gone
+ * already is no error: the answer to an earlier request may have been lost. */
+export async function toTrash(jmap: Jmap, store: Store, node: FileNode, trash: FileNode | undefined): Promise<void> {
+  try {
+    if (store.trashesUnseen) await set(jmap, store.id, { update: { [node.id]: { "kernoid:trash": true } } });
+    else if (trash) await move(jmap, store.id, node, trash.id);
+    else throw new JmapError("forbidden", "no trash");
+  } catch (failure) {
+    if (!(failure instanceof JmapError && failure.type === "notFound")) throw failure;
+  }
 }
 
 /** Destroys a node and all it holds, for good. */

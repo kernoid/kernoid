@@ -43,17 +43,18 @@
     type Rights,
     type Store,
     children,
+    deletesForGood,
     destroy,
     downloadPath,
     formatSize,
     isDirectory,
     linksAvailable,
-    move,
     path,
     rename,
     search,
     sortNodes,
     stores,
+    toTrash,
     trash,
   } from "./model.js";
   import ShareDialog from "./ShareDialog.svelte";
@@ -175,7 +176,8 @@
 
   const inTrash = $derived.by(() => {
     const id = bin.value?.id;
-    return id !== undefined && (trail.value ?? []).some((node) => node.id === id);
+    // Of somebody else's store only a trash that shows, with what one deleted, has its role.
+    return (trail.value ?? []).some((node) => node.role === "trash" || node.id === id);
   });
 
   async function run(work: () => Promise<void>): Promise<void> {
@@ -249,13 +251,20 @@
 
   async function remove(node: FileNode): Promise<void> {
     const at = account;
+    const from = store;
     const target = bin.value;
-    if (inTrash || !target || node.role) {
+    if (!from || forGood(node)) {
       if (await sure(t("Delete this for good?"), t("Delete for good"))) void run(() => destroy(jmap, at, node));
     } else {
-      void run(() => move(jmap, at, node, target.id));
+      void run(async () => {
+        await toTrash(jmap, from, node, target);
+        // That trash may be out of this account's sight: who has it can bring the file back.
+        if (from.kind !== "own") toast(t("{name} is in the trash of {store}.", { name: label(node), store: storeName(from) }));
+      });
     }
   }
+
+  const forGood = (node: FileNode) => deletesForGood(node, store, inTrash, bin.value);
 
   const label = (node: FileNode) =>
     node.role === "trash" ? t("Trash") : node["kernoid:space"] ? (spaceNames[node.id] ?? t("Vault")) : node.name;
@@ -459,8 +468,8 @@
                     type="button"
                     class="quiet icon small danger"
                     disabled={busy}
-                    aria-label={inTrash || !bin.value ? t("Delete for good") : t("Delete")}
-                    data-tip={inTrash || !bin.value ? t("Delete for good") : t("Delete")}
+                    aria-label={forGood(node) ? t("Delete for good") : t("Delete")}
+                    data-tip={forGood(node) ? t("Delete for good") : t("Delete")}
                     onclick={() => remove(node)}
                   >
                     <Icon icon={Trash2} size={17} />

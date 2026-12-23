@@ -390,6 +390,32 @@ async fn a_node_goes_into_a_trash_that_does_not_show(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn the_trash_is_known_as_such_to_whoever_sees_something_in_it(pool: PgPool) {
+    let setup = setup(pool).await;
+    let (alice, bob) = (setup.caller("alice", true).await, setup.caller("bob", true).await);
+    let blob = setup.upload(&alice, b"plan").await;
+    let create = json!({
+        "p": { "@type": "Directory", "parentId": null, "name": "Project",
+               "shareWith": { bob.account.to_string(): { "mayRead": true } } },
+        "a": { "@type": "File", "parentId": "#p", "name": "a.txt", "blobId": blob },
+    });
+    let (_, set) = setup.one(&alice, "FileNode/set", json!({ "create": create })).await;
+    let file = set["created"]["a"]["id"].as_str().unwrap().to_owned();
+    let (_, found) = setup.one(&alice, "FileNode/query", json!({ "filter": { "role": "trash" } })).await;
+    let trash = found["ids"][0].as_str().unwrap().to_owned();
+    let into = json!({ "update": { file.clone(): { "parentId": trash } } });
+    let (_, set) = setup.one(&alice, "FileNode/set", into).await;
+    assert!(set["updated"].get(&file).is_some(), "{set}");
+
+    let (_, get) = setup.in_account(&bob, alice.account, "FileNode/get", json!({ "ids": [trash, file] })).await;
+    let node = |id: &str| get["list"].as_array().unwrap().iter().find(|node| node["id"] == json!(id)).unwrap();
+    assert_eq!((&node(&file)["name"], &node(&file)["parentId"]), (&json!("a.txt"), &json!(trash)));
+    let bin = node(&trash);
+    assert_eq!((&bin["role"], &bin["name"], &bin["modified"]), (&json!("trash"), &json!("Trash"), &Value::Null));
+    assert_eq!(bin["myRights"]["mayRead"], false);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_drive_is_shared_by_its_members(pool: PgPool) {
     let setup = setup(pool).await;
     let one = setup.caller("one", true).await;

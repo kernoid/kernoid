@@ -475,6 +475,10 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// open, else the next open one – and the one done last.
   Future<List<Task>> tasks({required String accountId, required String listId});
 
+  /// Puts a node, with all it holds, into the trash of its store, whether this account sees that or not. An error
+  /// where that cannot be: nothing goes for good.
+  Future<void> trashFile({required String accountId, required String id});
+
   /// Unlocks the key with the recovery code; it stays in this process's memory only.
   Future<E2eStatus> unlockKey({required String code});
 
@@ -1554,17 +1558,26 @@ class FileStore {
   /// Whether the user may add at the top of the store.
   final bool mayCreateTopLevel;
 
+  /// What is deleted goes into the store's trash even where this account does not see it.
+  final bool trashesUnseen;
+
   const FileStore({
     required this.accountId,
     required this.name,
     required this.isPersonal,
     required this.isDrive,
     required this.mayCreateTopLevel,
+    required this.trashesUnseen,
   });
 
   @override
   int get hashCode =>
-      accountId.hashCode ^ name.hashCode ^ isPersonal.hashCode ^ isDrive.hashCode ^ mayCreateTopLevel.hashCode;
+      accountId.hashCode ^
+      name.hashCode ^
+      isPersonal.hashCode ^
+      isDrive.hashCode ^
+      mayCreateTopLevel.hashCode ^
+      trashesUnseen.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1575,7 +1588,8 @@ class FileStore {
           name == other.name &&
           isPersonal == other.isPersonal &&
           isDrive == other.isDrive &&
-          mayCreateTopLevel == other.mayCreateTopLevel;
+          mayCreateTopLevel == other.mayCreateTopLevel &&
+          trashesUnseen == other.trashesUnseen;
 }
 
 /// The content of a file: the current one or an earlier version.

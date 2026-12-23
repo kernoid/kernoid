@@ -7,6 +7,511 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+What a review of 0.10.0 found, and what the programs built on kernoid asked for.
+
+**Upgrading:** stop the old workers, run `kernoid migrate` (migrations 0171 to 0200), then start the new version: old workers
+do not know the leases of the mail queue (0181).
+**Whoever ever changed the main key:** put the old one back into `encryption.previous_main_keys` and run `kernoid keys rewrap`
+again before removing it. Not everything it sealed was sealed again (below); `kernoid keys status` now counts all of it.
+**Behind a reverse proxy** kernoid reads `X-Forwarded-*` alone unless told otherwise (below).
+**Applications that use `mail`, `urn:kernoid:data` or `urn:kernoid:data:tasks`** – all but kernoid's own – need the consent of
+each person. Sessions stay, and access tokens already issued work until they end, an hour at most. At its next refresh an
+application without a recorded consent to these scopes gets `invalid_grant` and sends the person through the login once,
+where they are asked. `prompt=none` answers `consent_required` until then. Whose consent covers the scopes notices nothing.
+**Own login pages:** the browser must send kernoid's cookies with `/v1/idp-logins/…` (`credentials: "include"`); a page on
+another site gets none and keeps its own mark of the login it started (docs/login.md). An own account page has to handle
+`#link=…` with `own: true`, and `mfa-required` where the account has a second factor. Logins at a provider that are under way
+during the upgrade start again.
+**Tenants with a "Sign in with …" provider of their own:** new people whose address is not on a verified domain of the
+tenant have it as an unverified contact address: they do not log in with it, and get no messages there, until an
+administrator marks it as verified. Accounts that exist are not changed.
+**SAML providers** that send no `InResponseTo` in `SubjectConfirmationData`, or conditions beyond audience, one-time use and
+proxy restriction, are refused. With transient NameIDs, `register` creates no accounts.
+**Mail:** emails that IMAP programs marked `\Deleted` before the upgrade and had not expunged keep the mark only where it can
+only have been meant for that one mailbox; all others lose it and are simply there again.
+**JMAP clients that send large attachments:** `maxSizeAttachmentsPerEmail` is now the size of the largest message
+(`mail.max_message_size`, 50 MiB by default), no longer that of the largest file.
+**Programs built on the crates:** those with a queue of their own run `jobs::migrate` (or `MIGRATOR`) and grant the runtime
+role again (`jobs_grant_runtime`); `kernoid-auth`'s `Sessions::put`, `remove` and `remove_logins` return a `Result`, and
+`Principal::email` is empty unless the provider says that the address is verified; writing into a full relay no longer
+fails, the entry waits and `StreamsReport::queued` counts it. The work directory of `kernoid-runner` must belong to its user
+or root, and nobody else may write in it.
+
+### Security
+
+- **Redirect URIs:** the exception for loopback addresses (any port) compared text, so that
+  `http://127.0.0.1:1@evil.example/…` counted as the registered `http://127.0.0.1/…` and an authorization code could be
+  sent to a foreign host. A loopback redirect URI is now parsed, and only its port may differ; redirect URIs with a
+  userinfo, a backslash, white space or control characters are refused everywhere, in the wallet's checks, too.
+  Affects 0.2.0 to 0.10.0, for applications with a registered loopback redirect URI.
+- **Consent for mail and data:** an application gets `mail`, `urn:kernoid:data` and `urn:kernoid:data:tasks` only once
+  the person agreed to exactly these scopes – with a code, a device, a refresh token and `prompt=none` alike, whatever
+  the application's settings say. Only kernoid's own built-in application is exempt.
+- **SAML:** canonicalizing a signed document took quadratic work before its signature was checked, so that one request
+  could keep a worker busy for a minute. It is linear now, bounded, and does not run on the async runtime.
+- **Logins at a provider belong to the browser that started them** (OpenID Connect and SAML): a foreign login could be
+  slipped to somebody's browser, or linked to their account. The login starts at `/idp/start`, which leaves a cookie;
+  the answer is taken only with it. Linking from the account page is confirmed with the account's own session.
+- **Addresses claimed by a tenant's own provider** at registration count as verified only on the tenant's verified
+  domains.
+- **Tokens of a deactivated application** open nothing any more: neither userinfo nor JMAP, DAV, IMAP and SMTP.
+- **LDAP:** a bound connection ends when its account is deactivated (at the next search) or its login is taken away
+  (within five minutes).
+- **SAML:** each `AudienceRestriction` must name kernoid, unknown conditions refuse the assertion, the subject
+  confirmation must name the request, and a session that is over at the provider begins none. A transient NameID
+  registers nobody.
+- **Credentials (OpenID4VCI):** one access token issues once, also for requests at the same moment; a revocation can no
+  longer be overwritten by another change of the status made at the same time.
+- **Login page:** `?next=` leads only to the page's own origin.
+- **Changing how an account logs in needs its second factor** (KPR 0003, 12). Once an account has TOTP or a passkey,
+  recovery codes, TOTP, passkeys, linked providers and credentials, app passwords and the password change only in a recent
+  session that passed a second factor; `401` with `urn:kernoid:problem:mfa-required` otherwise, whatever the tenant requires.
+  Until now the password alone was enough to make recovery codes of one's own and pass as multi-factor with them. The first
+  factor is still set up with the password; the account page and the login page ask for the factor.
+- **What a stronger account keeps is as well guarded as its password** (KPR 0002, 12.3). Giving access to an account's mail,
+  calendars, address books and files, its Sieve scripts, exporting and importing its mailboxes and collections, and the copy
+  of its encryption key need, besides `accounts.manage`, every permission the account holds – over REST and GraphQL. Letting
+  someone join a group such an account shares with needs them too, over SCIM as well. **Who loses what:** a `user_manager`, and
+  any role with `accounts.manage` but not all of the other person's permissions, no longer does this for tenant and instance
+  administrators or other accounts with more permissions than their own. Unchanged: accounts without permissions,
+  shared mailboxes, drives, one's own account, taking access away, quotas and lists, and the operator's CLI.
+- **Aliases and linked providers of a stronger account** need every permission it holds to change (KPR 0001, 7.4), over
+  SCIM the primary address too: a `user_manager` could move an administrator's alias to their own account, and a directory
+  rename an administrator's login.
+- **Guessing side by side is bounded.** An attempt at a password or code is booked before it is checked, so that many at
+  once get no further than one after another; right logins at the same moment wait for each other instead of being
+  refused. Programs (IMAP, SMTP, DAV, LDAP) count unknown names like known ones and answer them equally slowly. An IPv6
+  client counts as its /64 network.
+- **Requests without a login leave less behind:** starts of a passkey login are counted per client address; a contact
+  address gets at most five registration codes per 15 minutes; a new registration no longer ends one under way for the same
+  address.
+- **Over HTTPS only the cookie `__Host-kernoid-session` counts.** The name without the prefix, which a sister domain
+  could set, is ignored.
+- **`kernoid-auth`:** `next` leads only to paths of the program (a backslash or tab led elsewhere); an unknown key id fetches
+  the provider's keys at most every 30 seconds; a logout token counts once and until it expires; an email address counts
+  only if the provider says that it is verified.
+- **A sender check that DNS did not answer is no failed one, and no passed one** (KPR 0002, 9.3). DMARC gives `temperror` if an
+  aligned SPF or DKIM check had no answer; with `p=reject` the client is asked to try again (`451 4.7.0`) instead of being
+  refused for good.
+- **More than one `From`:** a message with several `From` headers is refused (`550 5.6.0`), as is one with addresses of more than
+  ten domains in it; with several domains each is checked by DMARC and the strictest outcome counts. Until now only the
+  first was.
+- **Forged `Authentication-Results`** that claim kernoid's host name are removed however they are folded, quoted or commented.
+- **DANE cannot be switched off by disturbing DNS** (10.4): if nobody can say whether a domain's MX records are signed, its mail
+  waits instead of going out as if there was no DANE.
+- **Parsers that took quadratic or exponential time:** a message with very many header parameters, and IMAP `LIST` with many
+  wildcards, could each keep a processor busy for hours. A header section of more than 1 MiB is refused (`552 5.3.4`).
+- **IMAP, POP3 and submission check access again** (11.2): a session of an account that was deactivated or lost its mail ends,
+  and shares withdrawn or reduced count at once. Until now they held until the program disconnected.
+- **Names of attachments bring no line break** (`kernoid-mime`): CR, LF and NUL in a parameter – percent-encoded (RFC 2231), in
+  pieces, or plain – become a space, as in encoded words. When a message is written, a part's media type and `Content-ID`,
+  which JMAP takes from the client, cannot add a field to its header any more.
+- **IMAP before the login** reads at most 64 KiB for a command; an `APPEND` of the largest message size was read from anyone.
+- **Invitations by mail: what is stored decides who may change an event** (KPR 0004, 7). Who knew the `UID` of an event could
+  replace it with a `REQUEST` or remove it with a `CANCEL`, naming themselves as its organizer, from outside or from
+  another account of the installation. Now only the organizer of the stored event may, or who that event names as their
+  secretary (`SENT-BY`); events the account organizes itself, or that have no organizer, are never changed by a message.
+  `REPLY` and `REFRESH` count from attendees of the stored event only.
+- **Keys of encrypted collections** (KPR 0006): `CollectionKey/get` and `/set` checked the right to a collection against
+  the account named in the call, but not that the collection is in it, so that one's own account opened the way to
+  the members and sealed keys of anybody's collection. Now both are bound to the account in the transaction.
+- **Memory of JMAP requests** (KPR 0002, 11.1): result references, contents of blobs, attachments and the answers of a request
+  share one budget of bytes – twice the largest message, at least 64 MiB –, counted before anything is copied or loaded.
+  A small request could fill the memory of the server before. Beyond it a method answers `requestTooLarge`, a single
+  email or upload `tooLarge`. Attachments of one email are at most `mail.max_message_size` together, and lists of ids
+  and properties 500 long.
+- **Held emails are canceled by who may send:** guests who may only read a mailbox could cancel its owner's submissions.
+- **WebDAV and JMAP: what one may not rename in a vault keeps its encrypted name** (KPR 0005, 11.1): changing
+  `kernoid:encryptedName` needs `mayRename`, like any other name.
+- **A public link gives no right its maker does not have:** one that reads needs `mayRead` on the node, as one that adds
+  already needed `mayAddChildren`.
+- **Passwords of public links:** attempts are counted before they are checked, so that many at once are no more than ten in
+  a window.
+- **WebDAV keeps its locks and conditions:** `If-Match`, `If-None-Match` and `If` are heeded by every method that writes,
+  and a lock covers what lies below it.
+- Checking a chain of certificates (DANE, credentials, evidence packages) takes at most 100 signature checks and 64
+  certificates: a peer that sent a handful of certificates of the same name and key could keep a thread busy for
+  minutes.
+- `kernoid-proof` prints text of a package in quotation marks and on one line: a claim could contain what looked like a
+  line of the report. `verify` exits with 1 for a package without events, and reads a file no further than `--max-size`.
+- After somebody left a space, the mark that a stream needs a new key is kept in the same step as the roster's record. It
+  was lost when the device was interrupted in between, and the device went on writing under the key the removed one knew.
+- The relay checks once more, with the space locked, that a device is still a member and its token still the newest: a
+  request on its way while its device was removed could still be taken.
+- An invitation to a space at a relay is good for 24 hours; the inviting device admitted whoever came later, too.
+- A device's store of spaces (`Store::open`) is readable by its user alone (`0600`), an existing one from its next
+  opening on.
+- **The limit of requests without a login** (`requests.anonymous`, KPR 0021) was lifted by any `Authorization` header on
+  routes that do not answer 401, GraphQL among them. Requests are now counted unless a check recognised their login; an
+  address that is refused is served only what comes with a session or token that holds, or with credentials recognised in
+  the last ten minutes.
+- **Secrets of container jobs** stood on the command line of podman or docker, which every user of the machine reads.
+  `kernoid-runner` now gives the tool their names alone and the values through its environment or a private file.
+- **A runner's job ended only its first process** at its time limit or when cancelled; what that had started, and
+  containers, ran on. The whole process group now gets `SIGTERM`, `SIGKILL` five seconds later, and a container is
+  removed by its name. The directory of an attempt is private to the runner's user, and a result that is a link is refused.
+- **Assertions of access schemas** (KPR 0016, 10) let through a tuple that breaks them only later, and tuples for everyone
+  (`t:*`) where a named subject broke them. Both are refused now – a schema or change that was accepted may be refused.
+- **The kinds of notifications** an account sees are kernoid's and those of programs its tenant runs or was granted; it
+  saw those of every tenant of the installation.
+- Metrics count methods that nobody serves as `other`: every invented one made series that stayed.
+- **Only the headers the reverse proxy sets are believed.** A trusted proxy that sets `X-Forwarded-*` passes a
+  `Forwarded` header on as the client wrote it, and kernoid (and `kernoid-relay`) preferred that one: a client could choose
+  the host – and with it the instance – and the address that limits and logs go by. The new setting
+  `http.forwarded_headers` says which family the proxies in `http.trusted_proxies` set: `x-forwarded` (the default) or
+  `forwarded` (RFC 7239); the other is never read. An address before a hop that cannot be read (`for=unknown`) no longer
+  counts as the client either.
+- `kernoid check-config` no longer prints the secrets of modules (`[modules.jitsi] app_secret`): of a module it shows the names
+  of the settings and whether it is on. Whoever kept or sent such an output should change the secret.
+- NixOS: the files of `services.kernoid.environmentFiles` are read as `KEY=value` lines and no longer run by the shell: a
+  value with `$(…)`, backticks or `$` was evaluated, as the user the service runs as.
+- The containers of the Compose examples run with a read-only file system, without capabilities and without new privileges;
+  the pods of the Kubernetes operator get no token of the cluster's API.
+- A `.env` anywhere in the repository is ignored by Git and left out of the image build, not only that of
+  `deploy/compose`.
+- SDK and apps: an encrypted message is shown to be from the address it was delivered from. Another sender named inside
+  is only a claim: the app warns of it, answers do not go to it, and the signature counts only for the sender shown.
+- SDK: a server address with a user part, a backslash or white space is refused; whether a host is this device – the
+  only one allowed without TLS – is asked of the address as it is connected to.
+- Folder sync: nothing is written, replaced or deleted through a symbolic link in the folder.
+- Apps on desktops: a file that would run a program or change settings is saved, not opened, and on Windows what is
+  opened is marked as coming from elsewhere. Copies opened in other apps, files of vaults among them, are removed at the
+  next start and when signing out.
+- Apps: signing out takes the stores out of Finder, the Files app and Explorer and ends the logins made for them.
+- **An encrypted email is shown from the address it was delivered from** (KPR 0006, 5.4). The web app checked the signature
+  against that sender's keys, but showed the `From` inside the encryption as the one who signed: anybody with a key could
+  write in another name and have it confirmed. It now warns of a sender named only inside, and replies do not go there.
+- **The login leads to pages of its own origin only**: `/login/account?next=` took addresses with a tab, a line break or a
+  backslash for paths of the instance and led to another site after logging in.
+- **An email goes out as the lock in the web app says**: with a recipient without a key added just before sending, it
+  went out unencrypted while the lock still showed. Now neither it nor its attachments leave the page until one agrees.
+- **A name with a comma in an email address stays one recipient** in the web app: replying to `"Smith, eve@example.org"
+  <…>` added an address of the sender's choice.
+- **Files dropped on the web app while a vault on a space is open go into the vault**: they went into the folder around it,
+  unencrypted. If the vault does not take them – still opening, read only, busy –, the app says so.
+- **Encrypted mail names the sender it was delivered from.** The `From` inside the encryption was shown as the sender,
+  with a signature checked against the keys of the one outside – so anyone with a key of their own could write in
+  somebody else's name, "signed by the sender". One function decides now for every client
+  (`kernoid_crypt::openpgp::mime::sender`, in the browser `Decrypted.sender`; KPR 0006, 5.4): the sender outside is
+  shown, "signed" is said only of that one, and another one inside is a warning (`Email::claimed_from` in the Rust SDK).
+  An entry of a `From` without an address, or with an address twice, never counts as verified.
+- **Terminal app: nothing of a message becomes a header line of the answer.** A line break in a subject, a display name
+  or an attachment's name (through encoded words) could add `Bcc:` or `Attach:` – a file of your computer – to the text
+  the editor opens. Values are written on one line, in the forms of events, tasks and contacts too; decoded words bring
+  no line break into a header field anywhere (`kernoid-mime`).
+- **Terminal app: DNS alone no longer decides where the password goes.** A server that `_jmap._tcp` names outside the
+  domain of the address is confirmed on the terminal, once (kept in `$XDG_STATE_HOME/kernoid/servers`); none is tried
+  when the TLS handshake with the domain fails; the questions to DNS have a random id. *Upgrading:* scripts without a
+  terminal name such a server with `--server`.
+- **Markdown: the output is bounded.** 32 KB of short table rows became 160 MB of HTML, 64 KB of references 256 MB.
+  Rows are filled up, and references resolved, up to the length of the document (at least 100 000 cells or bytes).
+- Object identifiers with an arc of more than 128 bits are refused; one could pass for another in `Oid::is`.
+- HTML as text: an `<svg>` or `<math>` left open no longer hides what a browser shows after it, nor does a `<head>`.
+- TypeScript SDK: an ID token without `exp` is refused.
+
+### Added
+
+- **`kernoid-auth`: where people go after logging out** – `Auth::with_after_logout(url)`, an address registered with
+  the application (`post_logout_redirect_uris`).
+- **Into the trash of a store one cannot see** (KPR 0005, 4 and 9): `FileNode/set` takes `"kernoid:trash": true` as the only
+  change of a node; the capability says so with `"kernoid:trash": true`. It needs `mayDelete`. What somebody deletes
+  in a share goes to the owner's trash this way. Who cannot see the
+  trash learns nothing of it: the node is gone for them.
+- **`[blob] kind = "folder"`** (KPR 0008, 5): on a single machine, content as files below one directory instead of S3,
+  also mail and files. In the kit `kernoid_blob::objects::FolderObjects`.
+- **A relay alone with a place for large originals** (KPR 0025, 2): `Relay::with_blobs` and `remove_unneeded_objects`, and
+  `[blob]` in the configuration of `kernoid-relay` – a folder or S3 for those above 64 KiB. What its database has stays
+  readable. `kernoid_relay::migrate` makes one more table; the program does it when it starts.
+- `kernoid-spaces`: `Transport::send_dated` (with a default), `transport::read_date`, `Streams::delayed`,
+  `Streams::recovery_codes`, `Store::written_with`, `StreamBackend::add_roster_records` and `persist` (with defaults).
+- **Handing over a job** (KPR 0018, 4.4): a program may answer for each job before a runner gets it (`Handover`,
+  `router_with_handover`): complete the payload – which is neither stored nor logged –, refuse the job with a reason, or
+  put it off.
+- **Jobs bound to accounts** (KPR 0018, 4.2): `NewJob::accounts` names the accounts whose runners may have a job; the server
+  compares them with the account the runner logged in as. Also with `StaticTokens`, in PostgreSQL and SQLite.
+- `kernoid-db`: the condition `holds` (a list column contains a value).
+- **Privacy in programs that build kernoid in:** `Embedded::start_with(config, Program, shutdown)`. `Program` takes the program's
+  jobs and a `Holder` for each of its stores; exports, erasures and the deletion of accounts and tenants then run over
+  kernoid's data and the program's. A program that keeps nothing about people says so (`without_personal_data`). With
+  neither, as with `start` and `start_with_jobs`, privacy stays off as before, and the log says so.
+- `Embedded::router_with(program, transfers)` (and `kernoid_server::router_with`): routes for large or long requests, with all
+  layers but the bounds of 2 MiB and 30 seconds, which the program sets; requests without credentials keep them.
+- **ACME in programs that build kernoid in:** `Embedded` honours `[http.acme]` – orders, renews, answers the CA –,
+  `Embedded::certificates` has the certificates for a listener of the program's own, `Embedded::serve` serves with
+  them. **Upgrading:** a program whose configuration has `[http.acme]`, which was ignored so far, now listens on
+  `http.acme.http_listen` (port 80) and orders certificates; take the table out where that is not wanted.
+- `kernoid_config::serve::gate`: what one address may ask of a program on the internet – requests, the size, time and memory
+  of bodies –, so far private to `kernoid-relay`.
+- `kernoid_relay::node::InProcess`: a node reaches a relay in the same process without a port; `node::OnlyInProcess`: only that process
+  founds spaces there.
+- NixOS: `kernoid-owner` runs commands as the owner of the database (`kernoid-owner keys rewrap`).
+- Documentation: how to run the owner's commands with Compose, NixOS and Kubernetes, how to go back to the version before,
+  backing up with Compose, and what an order of backups does not cover.
+- App kit: an app that works without an account can leave the login out of its bars (`runKernoidApp(…, offersLogin:
+  false)`); the settings of the device – the appearance – stand in its place. `KernoidApp.signIn(context)` offers the
+  login elsewhere. Without either, nothing changes (KPR 0008, 19).
+- App kit: `KTokens.accentSmall`, the colour of text and icons in the accent, for a brand whose accent is hard to read at
+  that size. It is the accent unless a brand sets it (KPR 0008, 20).
+
+### Changed
+
+- `POST /v1/idp-logins` answers with an address of kernoid (`/idp/start?login=…`), not of the provider.
+- Link proposals (REST, GraphQL, `@kernoid/sdk`) have the field `own`: started on the account's own page, to be confirmed
+  with that session (`POST /v1/idp-logins/link`).
+- `kernoid_passport::ldap::Settings` has the field `recheck`.
+- **`kernoid_auth::sessions::Sessions`:** `put`, `remove` and `remove_logins` return `Result<_, Unavailable>`. A login whose
+  session cannot be stored ends with `503` instead of leading back to the login for ever; the browser's earlier session
+  ends with the new login.
+- **Resetting an account's second factors ends its sessions**, in the same step.
+- **Deactivating a tenant, or changing whether it requires a second factor,** needs every permission its accounts hold at
+  the instance, as removing it does.
+- **SMTP answers** (9.2, 9.4): a message some recipients have and others cannot have is accepted, and the sender gets a bounce for
+  the others – if SPF confirms the sender and the mail is not junk; otherwise it is refused (`452`, `552` or `550`). `RCPT TO` is
+  answered `452 4.2.2` when the size declared with `SIZE` does not fit, and for a group none of whose members has room.
+  Bounces carry the status code of the failure.
+- **JMAP: `$deleted` is no keyword any more** (KPR 0002, 11.1): emails marked by IMAP programs are shown without it, and
+  setting or removing it is refused with `invalidProperties`.
+- **Only an invitation that names the account enters its calendar by itself** (KPR 0004, 7): one of its addresses, aliases
+  included, the shared mailbox it was delivered to, or a group the account is a member of. Forwarded invitations, those of
+  mailing lists elsewhere and unasked-for ones stay emails, from outside as within the installation. Updates and
+  cancellations of what is in the calendar are applied as before.
+- **Web app: the event of an email is shown with it, and "Add to my calendar" adds it.** Nobody is told, and nobody becomes an
+  attendee by it. An event that names the reader as its organizer, but is not in the calendar, is added without its
+  participants. Not for end-to-end encrypted emails, and not into encrypted calendars.
+- Web app: who forwards an email about an event they organize is told that this invites nobody, and can open the event to add
+  people to it.
+- Web app: somebody else's event one is not invited to can be deleted from the calendar; nobody is told.
+- A scheduled change (CalDAV, or JMAP with `sendSchedulingMessages`) that makes the account the organizer of somebody else's
+  event it is not invited to is refused.
+- `kernoid-groupware`: `prune_notifications` and `prune_task_notifications` are methods of `Groupware`;
+  `set_calendar_dead_properties` and `set_addressbook_dead_properties` are now `dead_properties` of `CalendarUpdate` and
+  `AddressBookUpdate`; `collection_keys` and `set_collection_keys` take the account.
+- **WebDAV's `DELETE` moves into the trash** (KPR 0005, 9) – of the store the file lies in, in one's own store too, where it
+  was gone for good; in the folder Trash it deletes for good. What lies in the trash still counts against the quota,
+  so deleting files makes room only once the trash is emptied. What `MOVE` and `COPY` replace is still destroyed.
+- **Room for uploads** (KPR 0005, 5; migration 0196): the uploads of an account together take at most four times the largest
+  upload; the oldest go first, except what a file took of them. Nothing limited them before, and one `Blob/upload` could make
+  many large ones. What fails is garbage at once, what is cut off within an hour.
+- `[blob] kind = "database"` takes objects up to 64 MiB instead of 4: originals of the relay, which come in parts of up to
+  16 MiB, were refused.
+- `kernoid keys status` counts everything the main key seals, kind by kind.
+- In the crates: `Identity::admin_set_file_access` and `admin_remove_file_access` take what tells the file store
+  (`Files::touching`), `BlobError` and `ObjectError` say `Service` for a bucket that is not there, `FilesError::TooMany`
+  is new.
+- `kernoid-platform` (`jobs`): `NewJob`, `JobView`, `LogView` and `ResultView` have new fields; a log's `seq` is a position
+  across attempts. `kernoid-runner`: the client's calls name the attempt.
+- `kernoid-platform` (`notify`): `NotifyError::Mandatory`, `Effective::required`.
+- `kernoid-accounts`: `admin_change_login_policy` with `LoginPolicyUpdate` replaces `admin_set_login_policy`.
+  `kernoid-passport`: `change_identity_provider_in_part` and `admin_change_identity_provider` with `IdpUpdate`.
+- **Behind a trusted proxy only `X-Forwarded-*` counts by default**, `Forwarded` only with
+  `http.forwarded_headers = "forwarded"` (`KERNOID__HTTP__FORWARDED_HEADERS`, for the relay by itself
+  `KERNOID_RELAY__HTTP__FORWARDED_HEADERS`). **Upgrading:** whoever runs a proxy that sets only `Forwarded` must set this
+  before the new version starts. Without it every client has the proxy's address – limits count them all as one, and logs
+  and sessions name the proxy –, and the host is the one the proxy connects with: if that is not the instance's domain,
+  every request is answered `404`. kernoid warns of it once in its log. With a proxy that sets `X-Forwarded-*` (Caddy,
+  nginx, Traefik, HAProxy as usually configured) nothing is to be done.
+- The Kubernetes example no longer trusts the forwarded headers of the whole network `10.0.0.0/8`: it asks for the network
+  of the ingress controller, and shows a NetworkPolicy.
+- Containers and pods get 45 seconds to stop: kernoid lets running requests finish for 30.
+- `kernoid-relay` answers `too many large requests at once: try again` (503) where it said that the relay is busy.
+- Crates: `kernoid_config::Config::modules` is of the type `Modules`, which dereferences to the map it was;
+  `kernoid_server::jobs::stores::privacy` takes the `Privacy` it works with.
+- `kernoid-client`: `Error::Refused` and `sync::Folder::confirm`; `Email::claimed_from`; `mail::move_from` and
+  `mail::remove_from` beside `move_all` and `destroy_all`; `E2e` is `Clone`.
+- `kernoid-client`: `files::to_trash` says what became of a file (`Trashed`), `files::trashes_unseen` whether the server
+  finds a trash the account does not see. `kernoid_bridge`: `trashFile`, `FileStore.trashesUnseen`.
+- `kernoid_bridge`: `sendDraft` takes `plain` and returns `Sending`; `moveEmails` and `destroyEmails` take the mailbox the
+  emails are shown in (`fromId`); `Email.claimedFrom`.
+- `kernoid_shell`: the shell calls `KFeature.signingOutOf(account)`, which by default calls `signingOut()`.
+- Terminal app: the store of vaults on spaces is named by a hash of server and address, and so is its key's entry in the
+  key store. *Upgrading:* the store of a version before is taken over at the first use, with its key.
+
+### Fixed
+
+- The token endpoint needs one database connection at a time; many logins at once could wait for each other until the
+  pool's timeout.
+- A refresh for fewer `scope`s no longer takes the others from the next refresh token (RFC 6749, 6).
+- A confirmed device code expires with its time, too (`expired_token`).
+- `/oauth/v2/authorize` takes `POST` (OpenID Connect Core 3.1.2.1).
+- LDAP: names with a comma or hex pairs in a DN are found (RFC 4514); an unknown critical control is answered
+  `unavailableCriticalExtension`.
+- Credentials: if issuing fails, the access token or the approved request is not used up.
+- **Sessions end with the password they began with,** in the same transaction; a login under way with the old password gets
+  none. The same for deactivating an account and resetting its second factors.
+- **SCIM lists people only,** without drives, shared mailboxes, service accounts and removed accounts; `totalResults` is
+  right beyond the last page. A user or group is created whole or not at all, one with `active: false` never active in
+  between. Usernames, `emails` and filters follow KPR 0023, 3.
+- **Changing one's password** works also where the tenant's rules do not take the address shown as a login name, and nobody
+  else can block it by failing to log in.
+- **An account registered** is created in one step, by the rules that hold when the code is entered.
+- **Reactivating a restricted account** changes nothing when it is refused.
+- **A username or contact address taken at the same moment** is a conflict (`409`), not `503`.
+- **A role whose last holder was erased** can be deleted.
+- **A project role given while the project's grant or the role is taken away** no longer remains; one of the two is refused.
+- **A late first answer** no longer replaces the one kept for an idempotency key that another request took over.
+- **IMAP: expunging a mailbox no longer destroys copies in another** (KPR 0002, 11.2; migration 0180). `\Deleted` was kept
+  per email, so that after moving by `COPY`, `STORE +FLAGS \Deleted` and `EXPUNGE` – as programs without `MOVE` do – the copy
+  was marked too, and the next `EXPUNGE` or `CLOSE` of its mailbox destroyed it for good. The mark now belongs to the email in
+  one mailbox, and copies never carry it.
+- **No mail is lost on its way** (9.4, 10.2, 11.1; migration 0181):
+  - a mail to oneself arrives in the inbox; the copy in Sent made it look like a duplicate;
+  - a held submission goes to the recipients that are left when one is gone, and waits when storage fails – it went to nobody;
+  - a Sieve `redirect` that could not be queued fails the delivery, which is tried again; the message was gone. Nor is it sent
+    on once more with every try;
+  - bounces reach whoever sent the message: also of mail sent as a group, and of mail a script sent on; and a bounce that
+    could not be stored is made again until it is;
+  - one full mailbox no longer keeps a message from the recipients after it;
+  - a queue worker renews its lease, so that a slow delivery is not done twice; a slow server no longer holds up mail for
+    others.
+- **Messages that could never be stored are** (4; migration 0182): with more words than a `tsvector` holds, with NUL in subject
+  or text, with very long `Message-ID` or `References`, or sorted by a script into a mailbox that cannot exist. They were
+  answered `451` until the sender gave up.
+- **End-to-end encryption of mail stored before** goes on past an email it cannot read (KPR 0006).
+- **SMTP:** replies of other servers in another character set than UTF-8 are read; a server that offers `STARTTLS` and refuses
+  it gets the message in plain text, as without `STARTTLS`; `<postmaster>` without a domain is taken; sender and recipient
+  addresses may have a local part of up to 255 bytes; after a message that was too large, the transaction is over.
+- **DKIM:** a new key gets a selector that was never used, also when older keys were removed; changing keys could run for ever.
+- **IMAP:** `STORE` with `UNCHANGEDSINCE` no longer overwrites a change made at the same moment.
+- **An organizer's update keeps what is the attendee's own:** `CLASS`, `TRANSP`, `CATEGORIES` and alarms – a private event
+  became public to guests of the calendar. New invitations come without the sender's alarms, and unanswered.
+- Answers and cancellations older than what is stored (`SEQUENCE`, then `DTSTAMP`) are not applied, nor answers to
+  instances a series does not have.
+- CalDAV `expand` gives all-day events their own dates; in time zones east of UTC they were a day early.
+- An event is not replaced by a task with the same `UID`, nor the other way round; it stayed in the index as what it was.
+- Notifications of scheduling and tasks that are removed for their age or number are told by `*/changes`.
+- CalDAV and CardDAV: `If-Match` and `If-None-Match` take lists of tags, and `If-Match: *` needs something there.
+- `PROPPATCH` refuses protected properties (`cannot-modify-protected-property`) and changes all or nothing; it answered 200
+  and changed nothing.
+- `onSuccessUpdateEmail` and `onSuccessDestroyEmail` find the email by its submission, and only of submissions made or
+  canceled in the same call; ids of others were taken for those of emails.
+- `Blob/upload` refuses a range whose offset and length overflow.
+- Alerts of tasks are looked up on one database connection; several workers with a small pool could wait for each other.
+- **Changing the main key** (KPR 0001, 6): `kernoid keys rewrap` sealed tenant keys, signing keys and the secrets of webhooks and
+  privacy again, but not those of authenticator apps, DKIM, identity providers, SAML, digital credentials, ACME, TLS, Web Push
+  and notices without a tenant, nor the list of erased subjects – and `keys status` said nothing was left. Removing the old
+  key then made them unreadable. Both now work through one list of everything the main key seals. Whoever changed
+  the main key before: put the old one back into `previous_main_keys` and run `kernoid keys rewrap` again.
+- Commands of the owner (`keys rewrap`, `privacy bring-back`) end with a clear message where `database.migrate_url` is
+  missing.
+- **WebDAV `COPY` and `MOVE` are one change:** onto itself or a directory above it is refused instead of destroying the
+  source; an overwritten target goes only when the copy is there; a move between stores loses nothing written meanwhile
+  and keeps the metadata; rights and quota are checked before the content is stored; a directory with a vault one cannot see is not
+  deleted; the names of stores no longer depend on the order of the list.
+- `FileNode/changes` tells the children of a directory moved out of or into a share, and asks for a new start when the
+  journal was cut while it was read.
+- **After a restore with `pg_dump`** webhooks and other followers of the events went on behind everything that happened since the backup, or stood
+  still: `kernoid migrate` numbers restored events anew, and followers refuse to run before.
+- **Uploads longer than an hour** failed at their end, because their first parts were already garbage.
+- **Malware scans:** a stored file whose content cannot be read no longer stops the scan of all others; it is noted and
+  tried again.
+- Text files whose content could not be read for a moment are indexed later instead of never.
+- The retention of a trash also clears directories with more than 10,000 nodes, in parts.
+- An object that cannot be deleted no longer keeps all others from being deleted; S3's answer that the bucket is missing
+  counts as a failure.
+- Changes made while the connection for announcements was lost are noticed when it is back.
+- Content of a tenant whose key was not at hand could hold up every connection to PostgreSQL until they timed out, when much was
+  written at once.
+- A grant on files and its entry in the journal are one transaction.
+- `kernoid-blob`: storing an original again mends one that was cut off.
+- Downloads: a reversed range and a range of an empty file get the whole.
+- Spaces: a new generation of a stream that breaks off – the network, the program – goes on where it stopped. The key is
+  kept before the relay hears of it; before, a lost answer left a stream nobody could write to, and a break after it one
+  other devices could not open. Streams locked that way before stay so.
+- Spaces: what is written while another device renews a stream, or while the relay is full or too slow (403, 408, 413),
+  waits in the outbox instead of being given up. `Streams::delayed` names what waits and why. (An original put without a
+  store of originals, `Streams::with_blobs`, is sent at once as before and refused at once.)
+- Spaces: more than 1000 streams synchronise, and a synchronisation reads streams of more than 1000 records to their end.
+- Spaces: a wrong clock is reported as one, not as having been removed from the space. A vault is no longer forgotten
+  while something written in it was not sent; it is sent once the device is in again.
+- Spaces: `join`, `recover` and `add_person` keep keys and codes before they send, and go on after a break. A recovery
+  code is kept until a device came in with it (`Streams::recovery_codes`), so that changing the level of several members
+  leaves nobody without one.
+- Spaces among peers: an invitation is used up only together with the device it adds.
+- The sealed store of vaults is written to the disk before it takes the old one's place; the steps of a store's upgrade are
+  one transaction.
+- The relay's answers hold at most about 64 MiB of records; the rest follows with the next request.
+- The relay quota of a tenant counts rosters, streams and generations, too, and is kept in the transaction that writes.
+- A JSON Web Key with `alg` `Ed25519` verifies tokens signed as `EdDSA`, and the other way round.
+- `kernoid-runner`: heartbeats go on until the last result is uploaded, so that a long upload no longer loses the job; a
+  process that keeps the output open does not hold up the end; lines without an end are cut at 16 KiB; `SIGTERM` ends the
+  runner and gives its jobs back.
+- **Logs and results of a job's second attempt** were lost or mixed with the first's. They are kept per attempt, and an
+  overwritten result has the hash and size of its new bytes.
+- **The queue on a device** (`kernoid-jobs` on SQLite) stood still after a retry whose dedupe key was taken again; it now does what
+  PostgreSQL does. A worker no longer asks every 10 ms for a due job it cannot have.
+- **Cron:** a step over all days (`*/2` in the field of days or weekdays) counted as a restriction when both day fields were
+  given; now both have to hold, as crontab has it, and a step beyond the field ends instead of running over. **Schedules
+  that combine the two run at other times.**
+- **ACME:** ten or more domains for local use (`*.localhost`, `.test` …) kept every other domain from getting a certificate.
+- **Web Push** is tried again when the push service cannot be reached or answers 408, 429 or 5xx (KPR 0019, 10.2).
+- A missing file under `/assets/` of the web app and the login page is 404 and not cached; it was the page, kept for a
+  year under the file's name.
+- Mail of a kind the tenant made mandatory carries no unsubscribe link, and an old link says that nothing changed.
+- Changes of an identity provider or of the login policy made at the same time keep each other.
+- A question of access at a revision that is pruned while it is answered is refused instead of answered wrongly.
+- **`kernoid migrate` waits for the object storage** – up to two minutes –, which it has needed since 0.10.0. The Compose files
+  and the NixOS module start it after Garage; a first `docker compose up` could fail there.
+- **Kubernetes operator:** a migration or first set-up that failed can be corrected in the `Kernoid`: any change of what the
+  Job runs makes a new Job, where only a new image did. The Jobs have the `volumes` and `volumeMounts` of the
+  `Kernoid`, so that a CA certificate from a volume works there, too. What keeps the operator from going on is in the
+  condition `Ready` (`Error`, `NameTaken`), not only in its log. It neither removes nor takes over a Deployment, Service or
+  Ingress of the same name that it did not make. **Upgrading:** apply `deploy/kubernetes/operator.yaml` or the chart of this
+  version; a first set-up that is done is not repeated, and a migration runs with the next image.
+- Settings from environment variables that are text take the value as it is: a password of digits only, `true` or a date was
+  an error (`invalid type: integer`). In the tables of modules such a value still needs quotes of its own.
+- NixOS: `openFirewall` and the capability for low ports know the port of `[http.acme]`.
+- The client's scheme is HTTPS for a listener with certificates from ACME alone, without `http.tls`.
+- Folder sync: a folder that is missing, not mounted, another one or empty no longer counts as "everything deleted": the
+  round is refused until the person says whether the files were deleted or are to be fetched again. Folders in step
+  before the upgrade are taken over when something they held is still there; a mark `.kernoid-folder` appears in them.
+- Folder sync: what is changed here during a round is no longer overwritten; names differing only in case or in how
+  letters are composed no longer replace each other; an interrupted round, or a folder that already holds the files,
+  makes no conflict copies of files that are the same; what others change during a round is fetched in the next one; a
+  folder replaced by a file, and a file by a folder, keep what changed; long names and files that vanish during the scan
+  no longer stop a round.
+- Folder sync, app, web app and terminal app: what is deleted in a folder somebody shared goes into the owner's trash, also
+  where that does not show, and is no longer destroyed for the owner. Without the right to delete, or with an older
+  server, a folder kept in step leaves it at kernoid and the round says so; the apps ask before anything goes for good.
+- JMAP: `FileNode/get` gives the `role` of a directory that shows only for what is in it, so that clients know the trash of a
+  store of others; a folder kept in step no longer fetches it.
+- Folder sync in the app: one folder that fails no longer keeps the others from being synced.
+- Explorer: a deletion at kernoid no longer takes along files changed or made here and not uploaded yet.
+- Finder, Files app and Explorer: what is deleted in a share goes into the owner's trash; what cannot is not deleted.
+- The app no longer waits for a round of folder sync, an upload or a download of a vault with everything that needs the
+  end-to-end key.
+- The app sends a message unencrypted only if it showed that, or after asking; an unsent message is discarded only after
+  asking.
+- SDK, app and terminal app: emptying a mailbox, moving and deleting concern the mailbox shown; mail that is in others stays there.
+- SDK and app: changing a contact keeps labels, further values and what other programs wrote; changing an event keeps
+  the answers, names and roles of those invited.
+- SDK: only `invalid_grant` ends a kept login, not every error a token endpoint answers with.
+- App: days in the calendar begin at midnight across changes of the clock.
+- App: the store of vaults of the system's file manager is made anew only when it is sealed under another key, not on
+  every error.
+- **Web app, contacts**: saving a contact kept only its first email, phone, organization and note, without their labels.
+  What the form does not show stays, in encrypted address books and when it is moved to another one – of another
+  account, too. Pressing Save twice makes one contact.
+- **Web app, calendar**: saving an event with participants reset everybody's answer. "All events of the series" saved title,
+  place, description and participants of the one event into all of them, and lost the times typed; the form now shows the
+  series, with what was typed. An end before the start is refused. On the day the clock is changed events lie at their time.
+- **Web app, files**: files still uploading went to the folder opened meanwhile – unencrypted, if they were for a vault –, and
+  could replace a file of the same name there. An open vault is left when another store is chosen, and one that did not
+  open is tried again without loading the page anew.
+- **Web app, sharing**: the dialog for folders could be saved before it had loaded with whom the folder is shared, and took it
+  from all of them. Whom the server does not tell of stays, for calendars, task lists and address books too, and so do
+  rights another program gave while the level is not changed.
+- **Web app, mail**: moving, deleting and emptying take an email out of the mailbox shown only; in others it stays. All
+  emails of a mailbox or a search can be reached ("Show more"), not the newest 100 alone. Closing the writing window,
+  reloading or going elsewhere asks before what is written is lost.
+- **Web app**: changes arrive again after the server was away or started anew. A dialog does not close when a selection made with
+  the mouse ends beside it. An email is notified of once; logging out ends Web Push for the browser. Decrypted files and
+  exported keys do not stay in memory after they were saved.
+- Terminal app: the store of vaults is never deleted when it does not open: read errors are shown, and a store the key
+  does not fit is set aside. Two addresses such as `a.b@…` and `a-b@…` no longer share one file.
+- Terminal app: what was written is kept when the editor ends with an error.
+- TypeScript SDK: an error page or an empty answer at the token endpoint is an `OidcError` (`http_<status>`,
+  `invalid_response`), not a `SyntaxError`.
+
 ## [0.10.0] – 2026-12-23
 
 **Upgrading:** run `kernoid migrate` (migrations 0114 to 0170; from 0.9.0 also 0113, see 0.9.1). Migration 0117 stops, and changes

@@ -355,10 +355,13 @@ impl App {
             return;
         }
         let trash = self.mail.mailboxes.iter().find(|m| m.role.as_deref() == Some("trash")).map(|m| m.id.clone());
-        let in_trash = self.mailbox().map(|m| Some(&m.id) == trash.as_ref()).unwrap_or(false);
+        let mailbox = self.mailbox().map(|m| m.id.clone());
+        let in_trash = mailbox.is_some() && mailbox == trash;
         match trash {
             Some(trash) if !in_trash => {
-                if self.attempt(|app| block(mail::move_all(&app.client, &account, &ids, &trash))).is_some() {
+                // Further mailboxes an email is in keep it.
+                let from = mailbox.as_deref();
+                if self.attempt(|app| block(mail::move_from(&app.client, &account, &ids, from, &trash))).is_some() {
                     self.info(if ids.len() == 1 {
                         "moved to the trash".to_owned()
                     } else {
@@ -373,7 +376,7 @@ impl App {
                 } else {
                     format!("Delete these {} emails for good? (y/n)", ids.len())
                 };
-                self.popup = Some(Popup::Confirm { what: Destroy::Emails { ids }, text })
+                self.popup = Some(Popup::Confirm { what: Destroy::Emails { ids, mailbox }, text })
             }
         }
     }
@@ -394,7 +397,10 @@ impl App {
             return;
         };
         let Some(mailbox) = self.mail.mailboxes.get(to).cloned() else { return };
-        if self.attempt(|app| block(mail::move_all(&app.client, &account, &emails, &mailbox.id))).is_some() {
+        let from = self.mailbox().map(|m| m.id.clone());
+        let moved =
+            self.attempt(|app| block(mail::move_from(&app.client, &account, &emails, from.as_deref(), &mailbox.id)));
+        if moved.is_some() {
             self.info(format!("moved to {}", mailbox.name));
             self.after_email_left(&emails);
         }

@@ -29,13 +29,34 @@ FileNode _node(String name) => FileNode(
 class _Fake implements Kernoid {
   List<FileNode> found = [];
   bool refuse = false;
+
+  /// Bob's store instead of the own one: whether its server finds the trash that does not show.
+  bool? shared;
+  final gone = <String>[];
   final pushes = StreamController<AccountEvent>.broadcast();
 
   @override
   Stream<AccountEvent> watch() => pushes.stream;
   @override
-  List<FileStore> fileStores() => const [
-    FileStore(accountId: 'A', name: 'alice', isPersonal: true, isDrive: false, mayCreateTopLevel: true),
+  List<FileStore> fileStores() => [
+    if (shared case final trashesUnseen?)
+      FileStore(
+        accountId: 'B',
+        name: 'Bob',
+        isPersonal: false,
+        isDrive: false,
+        mayCreateTopLevel: true,
+        trashesUnseen: trashesUnseen,
+      )
+    else
+      const FileStore(
+        accountId: 'A',
+        name: 'alice',
+        isPersonal: true,
+        isDrive: false,
+        mayCreateTopLevel: true,
+        trashesUnseen: true,
+      ),
   ];
   @override
   bool linksAvailable() => true;
@@ -56,6 +77,11 @@ class _Fake implements Kernoid {
     if (refuse) throw const KernoidError(unauthorized: false, message: 'no way');
     return found;
   }
+
+  @override
+  Future<void> trashFile({required String accountId, required String id}) async => gone.add('trashed $accountId/$id');
+  @override
+  Future<void> destroyFile({required String accountId, required String id}) async => gone.add('destroyed $id');
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -97,5 +123,33 @@ void main() {
     account.refuse = true;
     await _push(tester, account, ['FileNode']);
     expect(find.text('Pushed'), findsOneWidget);
+  });
+
+  testWidgets('deleting in a store of somebody else goes into its trash, for good only when asked', (tester) async {
+    Future<_Fake> delete(String label, {required bool trashesUnseen}) async {
+      final account = _Fake()
+        ..shared = trashesUnseen
+        ..found = [_node('Plan')];
+      await tester.pumpWidget(const SizedBox());
+      await _show(tester, account);
+      await tester.longPress(find.text('Plan'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      return account;
+    }
+
+    final known = await delete('Delete', trashesUnseen: true);
+    expect(known.gone, ['trashed B/Plan']);
+    expect(find.text('Plan is in the trash of Bob.'), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 10));
+
+    // An older server: nothing before the answer.
+    final older = await delete('Delete for good', trashesUnseen: false);
+    expect(older.gone, isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(older.gone, isEmpty);
   });
 }

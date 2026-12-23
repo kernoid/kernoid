@@ -261,6 +261,8 @@ pub struct FileStore {
     pub is_drive: bool,
     /// Whether the user may add at the top of the store.
     pub may_create_top_level: bool,
+    /// What is deleted goes into the store's trash even where this account does not see it.
+    pub trashes_unseen: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1587,6 +1589,7 @@ impl Kernoid {
                     is_personal: s.kind == files::StoreKind::Own,
                     is_drive: s.kind == files::StoreKind::Drive,
                     may_create_top_level,
+                    trashes_unseen: files::trashes_unseen(&self.client, &s.id),
                     account_id: s.id,
                     name: s.name,
                 }
@@ -1668,6 +1671,13 @@ impl Kernoid {
             }
         })
         .await
+    }
+
+    /// Puts a node, with all it holds, into the trash of its store, whether this account sees that or not. An error
+    /// where that cannot be: nothing goes for good.
+    pub async fn trash_file(&self, account_id: String, id: String) -> Result<(), KernoidError> {
+        let client = self.client.clone();
+        run(async move { Ok(crate::provider::trashed(&client, &account_id, &id).await) }).await?
     }
 
     /// Removes a node and all it holds, for good.

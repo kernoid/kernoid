@@ -34,7 +34,8 @@ fn session() -> Value {
             "D": { "name": "Team", "isPersonal": false, "isReadOnly": false, "kernoid:drive": true,
                    "accountCapabilities": { "urn:ietf:params:jmap:filenode": {} } },
             "S": { "name": "bob@firma.example", "isPersonal": false, "isReadOnly": false,
-                   "accountCapabilities": { "urn:ietf:params:jmap:filenode": {}, "urn:ietf:params:jmap:calendars": {} } },
+                   "accountCapabilities": { "urn:ietf:params:jmap:filenode": { "kernoid:trash": true },
+                                            "urn:ietf:params:jmap:calendars": {} } },
         },
         "primaryAccounts": {
             "urn:ietf:params:jmap:mail": "A", "urn:ietf:params:jmap:submission": "A",
@@ -124,6 +125,10 @@ fn method(name: &str, arguments: &Value) -> Value {
         "FileNode/query" if arguments["filter"].get("text").is_some() => {
             json!({ "accountId": account, "ids": ["n5", "n2"] })
         }
+        // The own store has a trash, the drive none that shows.
+        "FileNode/query" if arguments["filter"].get("role").is_some() => {
+            json!({ "accountId": account, "ids": if account == "A" { json!(["n1"]) } else { json!([]) } })
+        }
         "FileNode/query" => json!({ "accountId": account, "ids": ["n1", "n2", "n3"] }),
         "FileNode/changes" if arguments["sinceState"] == "0" => json!({ "type": "cannotCalculateChanges" }),
         "FileNode/changes" => json!({ "accountId": account, "oldState": "4", "newState": "6", "hasMoreChanges": false,
@@ -140,6 +145,16 @@ fn method(name: &str, arguments: &Value) -> Value {
             { "@type": "Directory", "id": "n2", "parentId": null, "name": "Projects", "shareWith": { "p2": { "mayRead": true } } },
             { "@type": "File", "id": "n3", "parentId": null, "name": "a.pdf", "blobId": "F3", "size": 9 },
         ] }),
+        "FileNode/set" if arguments["update"].get("seen").is_some() => json!({ "accountId": account, "newState": "2",
+            "updated": { "seen": { "parentId": "t", "name": "plan (2).txt" } } }),
+        "FileNode/set" if arguments["update"].get("unseen").is_some() => json!({ "accountId": account, "newState": "2",
+            "updated": { "unseen": null }, "destroyed": ["unseen"] }),
+        "FileNode/set" if arguments["update"].get("gone").is_some() => json!({ "accountId": account, "newState": "2",
+            "notUpdated": { "gone": { "type": "notFound" } } }),
+        "FileNode/set" if arguments["update"].get("kept").is_some() => json!({ "accountId": account, "newState": "2",
+            "notUpdated": { "kept": { "type": "forbidden" } } }),
+        "FileNode/set" if arguments["update"].get("locked").is_some() => json!({ "accountId": account, "newState": "2",
+            "notUpdated": { "locked": { "type": "invalidProperties", "description": "locked" } } }),
         "FileNode/set" => {
             json!({ "accountId": account, "newState": "2", "created": { "f": { "id": "n4" } }, "updated": {} })
         }
@@ -251,12 +266,18 @@ fn server() -> Server {
             ("GET", "/.well-known/jmap") => Answer::redirect("/jmap/session"),
             ("GET", "/jmap/session") => Answer::json(200, session()),
             ("POST", "/jmap/api") => {
+                let mut nothing_found = false;
                 let responses: Vec<Value> = request
                     .calls()
                     .iter()
                     .zip(request.json()["methodCalls"].as_array().unwrap())
                     .map(|((name, arguments), call)| {
                         let mut answer = method(name, arguments);
+                        if name.ends_with("/query") {
+                            nothing_found = answer["ids"] == json!([]);
+                        } else if nothing_found && arguments.get("#ids").is_some() {
+                            answer["list"] = json!([]);
+                        }
                         // A get with ids gives only those; one with a result reference gives all.
                         if let (Some(ids), Some(list)) =
                             (arguments["ids"].as_array(), answer["list"].as_array().cloned())
@@ -434,6 +455,37 @@ async fn stores_directories_and_downloads() {
 
     let people = files::principals(&client, &["p2"]).await.unwrap();
     assert_eq!(people[0].email.as_deref(), Some("bob@firma.example"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn into_the_trash_seen_or_not_and_never_for_good() {
+    let server = server();
+    let client = connect(&server).await;
+    let sets = |server: &Server| -> Vec<Value> {
+        let calls = server.api_requests().into_iter().flat_map(|request| request.calls());
+        calls.filter(|(name, _)| name == "FileNode/set").map(|(_, arguments)| arguments).collect()
+    };
+    let moved =
+        |parent: &str, name: &str| files::Trashed::Moved { parent: Some(parent.into()), name: Some(name.into()) };
+
+    // A server that puts it there unseen: asked for nothing else, and the name is the one it gave.
+    assert!(files::trashes_unseen(&client, "S") && !files::trashes_unseen(&client, "A"));
+    assert_eq!(files::to_trash(&client, "S", "seen").await.unwrap(), moved("t", "plan (2).txt"));
+    assert_eq!(sets(&server), [json!({ "accountId": "S", "update": { "seen": { "kernoid:trash": true } } })]);
+    assert_eq!(files::to_trash(&client, "S", "unseen").await.unwrap(), files::Trashed::OutOfSight);
+    // Sent again after a lost answer.
+    assert_eq!(files::to_trash(&client, "S", "gone").await.unwrap(), files::Trashed::OutOfSight);
+    assert_eq!(files::to_trash(&client, "S", "kept").await.unwrap(), files::Trashed::NotAllowed);
+    assert!(matches!(files::to_trash(&client, "S", "locked").await, Err(Error::Set { .. })));
+
+    // An older one: into the trash that shows, and where none does, nothing is sent.
+    assert_eq!(files::to_trash(&client, "A", "seen").await.unwrap(), moved("t", "plan (2).txt"));
+    let last = sets(&server).pop().unwrap();
+    assert_eq!((&last["update"], &last["onExists"]), (&json!({ "seen": { "parentId": "n1" } }), &json!("rename")));
+    let before = sets(&server).len();
+    assert_eq!(files::to_trash(&client, "D", "seen").await.unwrap(), files::Trashed::NoTrash);
+    assert_eq!(sets(&server).len(), before);
+    assert!(sets(&server).iter().all(|arguments| arguments.get("destroy").is_none()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

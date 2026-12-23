@@ -24,7 +24,7 @@
 //! parent}`; `changes {session, store, since}` → `{items, deleted, anchor, more}` (no `since`: everything); `item
 //! {session, store, id}`; `fetch {session, store, id, to}` (the content into a file); `create {session, store, parent,
 //! name, directory, from}`; `modify {session, store, id, name, parent, from}` (each optional; `parent: null` is the
-//! top); `delete {session, store, id, forever}` (into the store's Trash, refused where this account sees none; `forever: true`
+//! top); `delete {session, store, id, forever}` (into the store's Trash, seen or not; refused where the server cannot do that; `forever: true`
 //! destroys it).
 
 use std::collections::HashMap;
@@ -218,16 +218,22 @@ async fn answer(request: &Value) -> Result<Value, KernoidError> {
             let forever = request.get("forever").and_then(Value::as_bool).unwrap_or(false);
             if forever {
                 files::destroy(&client, store, id).await?;
-            } else if let Some(trash) = files::trash(&client, store).await? {
-                files::move_to(&client, store, id, Some(&trash.id)).await?;
             } else {
-                // Of a folder shared with the user the trash may be out of sight: nothing goes for good unasked.
-                return Err(error("not deleted: this account cannot reach the trash of this store"));
+                trashed(&client, store, id).await?;
             }
             json!({})
         }
         other => return Err(error(&format!("no operation `{other}`"))),
     })
+}
+
+/// Puts a node into the trash of its store, seen or not – or says why it stays: nothing goes for good unasked.
+pub(crate) async fn trashed(client: &Client, store: &str, id: &str) -> Result<(), KernoidError> {
+    match files::to_trash(client, store, id).await? {
+        files::Trashed::Moved { .. } | files::Trashed::OutOfSight => Ok(()),
+        files::Trashed::NotAllowed => Err(error("not deleted: this account may not delete it")),
+        files::Trashed::NoTrash => Err(error("not deleted: this account cannot reach the trash of this store")),
+    }
 }
 
 fn stores(client: &Client) -> Value {
@@ -377,19 +383,50 @@ async fn store_changes(client: &Client, store: &str, since: Option<&str>) -> Res
         return Ok(json!({ "items": items, "deleted": [], "anchor": snapshot.state, "more": false, "reset": true }));
     };
     match files::changes(client, store, since, MAX_CHANGES).await {
-        Ok(changes) => Ok(json!({
-            "items": items(client, store, &changes.changed).await?,
-            "deleted": changes.destroyed,
-            "anchor": changes.new_state,
-            "more": changes.has_more_changes,
-            "reset": false,
-        })),
+        Ok(mut changes) => {
+            trash_come_to_light(client, store, &mut changes.changed).await?;
+            Ok(json!({
+                "items": items(client, store, &changes.changed).await?,
+                "deleted": changes.destroyed,
+                "anchor": changes.new_state,
+                "more": changes.has_more_changes,
+                "reset": false,
+            }))
+        }
         // Too old: the shell starts over with everything.
         Err(kernoid_client::Error::Method { kind, .. }) if kind == "cannotCalculateChanges" => {
             Ok(json!({ "items": [], "deleted": [], "anchor": "", "more": false, "reset": true, "expired": true }))
         }
         Err(other) => Err(other.into()),
     }
+}
+
+/// The trash of somebody else's store shows once something in it does, which is no change of the trash: it is told along
+/// with what lies in it, as the whole store would, so that no shell is given an item in a directory it never heard of.
+async fn trash_come_to_light(
+    client: &Client,
+    store: &str,
+    changed: &mut Vec<files::FileNode>,
+) -> Result<(), KernoidError> {
+    if files::stores(client).iter().any(|s| s.id == store && s.kind == files::StoreKind::Own) {
+        return Ok(());
+    }
+    let mut above: Vec<String> = changed.iter().filter_map(|n| n.parent_id.clone()).collect();
+    above.sort();
+    above.dedup();
+    above.retain(|id| changed.iter().all(|n| n.id != *id));
+    if above.is_empty() {
+        return Ok(());
+    }
+    // By their ids: a search for the role finds only what the account may read, and the trash gives no rights.
+    let result = client.call(&[FILENODE], "FileNode/get", json!({ "accountId": store, "ids": above })).await?;
+    for found in result.get("list").and_then(Value::as_array).into_iter().flatten() {
+        if found["role"] == "trash" {
+            let trash = serde_json::from_value(found.clone());
+            changed.push(trash.map_err(|e| error(&format!("an item the core cannot read: {e}")))?);
+        }
+    }
+    Ok(())
 }
 
 /// A vault on a space the shell has: named as in its space, open.

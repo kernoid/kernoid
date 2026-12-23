@@ -362,6 +362,12 @@ abstract class FilesLocalizations {
   /// **'Open in another app'**
   String get openElsewhere;
 
+  /// No description provided for @inTrashOf.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is in the trash of {store}.'**
+  String inTrashOf(String name, String store);
+
   /// No description provided for @programSaved.
   ///
   /// In en, this message translates to:

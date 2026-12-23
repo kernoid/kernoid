@@ -46,8 +46,10 @@ pub(crate) fn capability(access: &FileAccess) -> Value {
     })
 }
 
-/// What `FileNode/get` shows of a node the user can discover but not read (draft, section 5).
-const VISIBLE_UNREADABLE: [&str; 7] = ["@type", "id", "name", "parentId", "myRights", "isSubscribed", "shareWith"];
+/// What `FileNode/get` shows of a node the user can discover but not read (draft, section 5) – with its role: whoever still
+/// sees what they deleted must be able to tell the trash it lies in from any other directory.
+const VISIBLE_UNREADABLE: [&str; 8] =
+    ["@type", "id", "name", "parentId", "role", "myRights", "isSubscribed", "shareWith"];
 
 impl From<FilesError> for SetError {
     fn from(error: FilesError) -> Self {

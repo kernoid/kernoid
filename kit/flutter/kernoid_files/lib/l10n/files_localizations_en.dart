@@ -155,6 +155,11 @@ class FilesLocalizationsEn extends FilesLocalizations {
   String get openElsewhere => 'Open in another app';
 
   @override
+  String inTrashOf(String name, String store) {
+    return '$name is in the trash of $store.';
+  }
+
+  @override
   String programSaved(String path) {
     return 'This file can run programs or change settings and is not opened from here. Saved: $path';
   }

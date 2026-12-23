@@ -108,8 +108,8 @@ kernoid's apps copies one into a new vault beside it and keeps the old one until
   (plain text, Markdown, CSV, JSON, XML, source code, …) – by their content; JMAP's `FileNode/query` takes `body`
   (content only) and `text` (name, media type and content). The worker indexes contents in PostgreSQL's full-text
   search (`simple`, as mail) within ten minutes of their upload.
-- **The trash:** what is deleted in the web app or over WebDAV goes to the trash first – of the store it lies in, also
-  where whoever deletes it cannot see that trash. Deleting it there, in the folder **Trash**, is for good.
+- **The trash:** what is deleted in the web app, the apps, the terminal app, a folder kept in step or over WebDAV goes to
+  the trash first – of the store it lies in, also where whoever deletes it cannot see that trash. Deleting it there, in the folder **Trash**, is for good.
   - **Room:** what lies in the trash still counts against the quota. Deleting files to make room helps only once the
     trash is emptied.
   - What a file manager's hidden files (`.DS_Store`, `._…`), lock files (`~$…`) and the old copies of programs that save by

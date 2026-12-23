@@ -193,7 +193,7 @@ class _FilesPageState extends State<FilesPage> {
       final trash = await widget.account.fileTrash(accountId: store.accountId);
       if (mounted && _store == store) setState(() => _trash = trash);
     } catch (_) {
-      // Without a trash, deleting asks and removes for good.
+      // Without a trash, deleting asks and removes for good – unless the server finds it by itself.
     }
   }
 
@@ -224,7 +224,7 @@ class _FilesPageState extends State<FilesPage> {
     _load();
   }
 
-  bool get _inTrash => _trash != null && _path.any((d) => d.id == _trash!.id);
+  bool get _inTrash => _path.any((d) => d.role == 'trash' || d.id == _trash?.id);
 
   /// The rights here: the directory's, or at the top whether the user may add there.
   _Rights get _here {
@@ -402,8 +402,7 @@ class _FilesPageState extends State<FilesPage> {
   Future<void> _delete(FileNode node) async {
     final l = AppLocalizations.of(context);
     final store = _store!;
-    final trash = _trash;
-    if (trash == null || _inTrash || node.role != null) {
+    if (_deletesForGood(node)) {
       final sure = await confirmAction(
         context,
         text: l.filesText.deleteFileConfirm(node.role == 'trash' ? l.trash : node.name),
@@ -413,17 +412,19 @@ class _FilesPageState extends State<FilesPage> {
       if (!sure) return;
       await _run(() => widget.account.destroyFile(accountId: store.accountId, id: node.id));
     } else {
-      await _run(
-        () => widget.account.copyFile(
-          fromAccountId: store.accountId,
-          toAccountId: store.accountId,
-          id: node.id,
-          parentId: trash.id,
-          moveIt: true,
-        ),
-      );
+      final messenger = KToast.of(context);
+      await _run(() async {
+        await widget.account.trashFile(accountId: store.accountId, id: node.id);
+        // That trash may be out of this account's sight: who has it can bring the file back.
+        if (!store.isPersonal) messenger.show(l.filesText.inTrashOf(node.name, storeName(l, store)));
+      });
     }
   }
+
+  /// Whether deleting a node here takes it away for good: in the trash – or where the server cannot put it into one
+  /// this account does not see.
+  bool _deletesForGood(FileNode node) =>
+      _inTrash || node.role != null || (_trash == null && !(_store?.trashesUnseen ?? false));
 
   Future<void> _copy(FileNode node) async {
     final store = _store!;
@@ -524,7 +525,7 @@ class _FilesPageState extends State<FilesPage> {
     final l = AppLocalizations.of(context);
     final rights = _rightsOf(node, path);
     final store = _store!;
-    final deleteForGood = _trash == null || _inTrash || node.role != null;
+    final deleteForGood = _deletesForGood(node);
     // In a vault: no links, versions or copies (KPR 0006, 6); a vault is shared as a whole; locked, only deleting.
     final plain = node.vault == null;
     final open = !node.locked;

@@ -156,6 +156,11 @@ class FilesLocalizationsDe extends FilesLocalizations {
   String get openElsewhere => 'In anderer App öffnen';
 
   @override
+  String inTrashOf(String name, String store) {
+    return '$name liegt im Papierkorb von $store.';
+  }
+
+  @override
   String programSaved(String path) {
     return 'Diese Datei kann Programme starten oder Einstellungen ändern und wird von hier nicht geöffnet. Gespeichert: $path';
   }

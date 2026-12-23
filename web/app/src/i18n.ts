@@ -178,6 +178,7 @@ const de: Record<string, string> = {
   "New name": "Neuer Name",
   "Delete for good": "Endgültig löschen",
   "Delete this for good?": "Endgültig löschen?",
+  "{name} is in the trash of {store}.": "{name} liegt im Papierkorb von {store}.",
   "The trash is empty": "Der Papierkorb ist leer",
   "No files yet – drop some here": "Noch keine Dateien – ziehen Sie welche hierher",
   "Nothing here": "Hier ist nichts",
