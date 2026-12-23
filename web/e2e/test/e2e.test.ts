@@ -47,6 +47,29 @@ describe('@kernoid/e2e', () => {
     expect(summary).toEqual({ subject: 'The plan', preview: 'Meet at noon.', hasAttachment: false });
   });
 
+  it('names the sender it was delivered from, and only warns of another one inside', () => {
+    const eve = new Keyring();
+    const bob = new Keyring();
+    const eveKey = eve.generate('compatible', ['eve@example.net']);
+    const bobKey = bob.generate('compatible', ['bob@example.org']);
+    eve.addPublic(bob.publicKey(bobKey));
+    bob.addPublic(eve.publicKey(eveKey));
+    const [outside, inside] = [{ name: null, email: 'eve@example.net' }, { name: 'Ada', email: 'ada@example.org' }];
+    const open = (from: string) => {
+      const text = `From: ${from}\r\nTo: bob@example.org\r\nSubject: Hello\r\n\r\nPay this.\r\n`;
+      return bob.decryptMessage(eve.encryptMessage(new TextEncoder().encode(text), [bobKey], eveKey), [eveKey]);
+    };
+
+    // Signed by Eve, delivered from Eve, and says it is Ada's.
+    expect(JSON.parse(open('Ada <ada@example.org>').sender(JSON.stringify([outside])))).toEqual({ from: [outside], verified: true, claimed: [inside] });
+    // The same address, whatever its case: with the name inside.
+    const same = { name: 'Eve', email: 'EVE@example.net' };
+    expect(JSON.parse(open('Eve <EVE@example.net>').sender(JSON.stringify([outside])))).toEqual({ from: [same], verified: true, claimed: null });
+    // Delivered from nobody: signed by nobody one can name.
+    expect(JSON.parse(open('Ada <ada@example.org>').sender('[]'))).toEqual({ from: [], verified: false, claimed: [inside] });
+    expect(() => open('ada@example.org').sender('nothing')).toThrow();
+  });
+
   it('recovers a key through the tenant', () => {
     // The administrator's recovery key, its secret kept as a file.
     const admin = new Keyring();

@@ -43,6 +43,7 @@
     type Email,
     type EmailSummary,
     type Mailbox,
+    answered,
     bodyHtml,
     bodyText,
     destroy,
@@ -230,8 +231,7 @@
   }
 
   function reply(current: Email, all: boolean): void {
-    const to = current.replyTo?.length ? current.replyTo : (current.from ?? []);
-    const cc = all ? [...(current.to ?? []), ...(current.cc ?? [])] : [];
+    const { to, cc } = answered(current, all);
     const subject = current.subject ?? "";
     composing = {
       to: formatAddresses(to),
@@ -538,6 +538,13 @@
               {t("Stored encrypted to your key. Not signed: it may have arrived in plain text.")}
             {/if}
           </p>
+          {#if current.sealed.claimed}
+            <p class="error" role="alert">
+              {t("This message names another sender inside: {names}. Do not trust it: it came from the address shown here, and that is where a reply goes.", {
+                names: formatAddresses(current.sealed.claimed),
+              })}
+            </p>
+          {/if}
           {#if current.sealed.locked}
             <Unlock onunlock={() => void message.refetch()} />
           {/if}

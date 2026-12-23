@@ -43,7 +43,7 @@ export interface BodyPart {
   type: string;
   name: string | null;
   size: number;
-  /** A part decrypted here: its content as a `blob:` URL, never sent anywhere. */
+  /** A part decrypted here: its content, never sent anywhere. */
   content?: Blob;
 }
 
@@ -58,8 +58,9 @@ export interface Email extends EmailSummary {
   attachments: BodyPart[];
   bodyValues: Record<string, { value: string }>;
   blobId?: string;
-  /** For an encrypted email: locked (the key is not unlocked here), or decrypted – and whose signature it carries. */
-  sealed?: { locked: boolean; signed: boolean; verified: boolean };
+  /** For an encrypted email: locked (the key is not unlocked here), or decrypted – signed at all, by the sender in
+   * `from` (`verified`), and whom it names inside instead of them, only for a warning. */
+  sealed?: { locked: boolean; signed: boolean; verified: boolean; claimed: Address[] | null };
 }
 
 export interface Identity {
@@ -183,16 +184,25 @@ interface Parsed {
   attachments: { index: number; name: string | null; type: string; size: number; cid: string | null; inline: boolean }[];
 }
 
+/** Whom an encrypted message is shown to be from (KPR 0006, 5.4), as the one function for it says. */
+interface Sender {
+  from: Address[];
+  verified: boolean;
+  claimed: Address[] | null;
+}
+
 /** An encrypted email read here: its message downloaded, decrypted and read into parts in this page – the text never
  * goes back to the server. Locked if the key is not unlocked. */
 async function decrypted(jmap: Jmap, accountId: string, found: Email): Promise<Email> {
   const ring = await unlockedRing();
-  const locked: Email = { ...found, textBody: [], htmlBody: [], attachments: [], bodyValues: {}, sealed: { locked: true, signed: false, verified: false } };
+  const locked: Email = { ...found, textBody: [], htmlBody: [], attachments: [], bodyValues: {}, sealed: { locked: true, signed: false, verified: false, claimed: null } };
   if (!ring || !found.blobId) return locked;
   const response = await fetch(jmap.downloadPath(accountId, found.blobId, "message.eml", "message/rfc822"), { credentials: "same-origin" });
   if (!response.ok) return locked;
   const raw = new Uint8Array(await response.arrayBuffer());
-  const senders = found.from?.length ? [...(await lookup(jmap, found.from.map((a) => a.email))).values()].flat() : [];
+  // The signature is checked against the keys of whom the email was delivered from, and only of them is it said then.
+  const outer = found.from ?? [];
+  const senders = outer.length ? [...(await lookup(jmap, outer.map((a) => a.email))).values()].flat() : [];
   let opened;
   try {
     opened = ring.decryptMessage(raw, senders);
@@ -202,6 +212,7 @@ async function decrypted(jmap: Jmap, accountId: string, found: Email): Promise<E
   const module = await import("@kernoid/e2e");
   const inner = opened.data;
   const parsed = JSON.parse(module.parseMessage(inner)) as Parsed;
+  const sender = JSON.parse(opened.sender(JSON.stringify(outer))) as Sender;
   const bodyValues: Record<string, { value: string }> = {};
   const textBody: BodyPart[] = [];
   const htmlBody: BodyPart[] = [];
@@ -222,10 +233,11 @@ async function decrypted(jmap: Jmap, accountId: string, found: Email): Promise<E
   return {
     ...found,
     subject: parsed.subject,
-    from: parsed.from.length ? parsed.from : found.from,
+    from: sender.from,
     to: parsed.to.length ? parsed.to : found.to,
     cc: parsed.cc,
-    replyTo: parsed.replyTo,
+    // Of a message that is not what it says, not where it wants the answer either.
+    replyTo: sender.claimed ? null : parsed.replyTo,
     sentAt: parsed.sentAt,
     messageId: parsed.messageId ? [parsed.messageId] : found.messageId,
     references: parsed.references.length ? parsed.references : found.references,
@@ -233,8 +245,18 @@ async function decrypted(jmap: Jmap, accountId: string, found: Email): Promise<E
     htmlBody,
     attachments,
     bodyValues,
-    sealed: { locked: false, signed: opened.signed, verified: Boolean(opened.verifiedBy) },
+    sealed: { locked: false, signed: opened.signed, verified: sender.verified, claimed: sender.claimed },
   };
+}
+
+/** Whom an answer goes to: `to`, and with `all` the other recipients as `cc` – but for a sender only claimed inside an
+ * encrypted message, who might be there to be written to by mistake. */
+export function answered(email: Email, all: boolean): { to: Address[]; cc: Address[] } {
+  const to = email.replyTo?.length ? email.replyTo : (email.from ?? []);
+  const lower = (address: Address): string => address.email.trim().toLowerCase();
+  const claimed = new Set((email.sealed?.claimed ?? []).map(lower));
+  for (const address of email.from ?? []) claimed.delete(lower(address));
+  return { to, cc: all ? [...(email.to ?? []), ...(email.cc ?? [])].filter((address) => !claimed.has(lower(address))) : [] };
 }
 
 /** The HTML of an email, if it has an HTML body. */
