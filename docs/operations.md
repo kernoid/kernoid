@@ -191,6 +191,10 @@ kernoid uses two PostgreSQL roles:
 Migrations do not run when kernoid starts: run `kernoid migrate` before starting a new version. Connections carry a
 statement timeout and an idle-in-transaction timeout (see [Configuration]({{ '/configuration/' | relative_url }})).
 
+Give kernoid a PostgreSQL server of its own if you can. What follows from events – webhooks above all – waits until no
+older transaction is open anywhere on the same server, in other databases too: a program beside kernoid that keeps a
+transaction open for hours delays them that long. Nothing is lost, and logins, mail and files do not wait.
+
 ### Upgrading
 
 Read the release's section in the [changelog](https://github.com/kernoid/kernoid/blob/main/CHANGELOG.md) first –

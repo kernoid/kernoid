@@ -67,8 +67,9 @@ async fn project(identity: &Identity, pool: &PgPool) {
     for _ in 0..600 {
         while runner.catch_up().await.unwrap() != CatchUp::Applied(0) {}
         let left = sqlx::query_scalar!(
-            r#"SELECT count(*) AS "left!" FROM events e, projection_cursors c
-               WHERE (e.transaction_id, e.position) > (c.transaction_id::text::xid8, c.position)"#
+            r#"SELECT count(*) AS "left!" FROM events e WHERE NOT EXISTS (
+                   SELECT FROM projection_cursors c
+                   WHERE (e.transaction_id, e.position) <= (c.transaction_id::text::xid8, c.position))"#
         );
         if left.fetch_one(pool).await.unwrap() == 0 {
             return;
