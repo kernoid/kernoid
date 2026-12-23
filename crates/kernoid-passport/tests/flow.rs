@@ -558,6 +558,24 @@ async fn refresh_tokens_rotate(pool: PgPool) {
     assert!(matches!(setup.oidc.token(&setup.instance, &wider).await, Err(OidcError::InvalidScope)));
 }
 
+/// RFC 6749, 6: an access token may ask for less than was granted; the next refresh token still stands for all of it.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_access_token_with_fewer_scopes_leaves_the_grant_as_it_was(pool: PgPool) {
+    let setup = setup(&pool, Key::random().unwrap()).await;
+    let code = code(&setup, "openid email profile").await;
+    let first = setup.oidc.token(&setup.instance, &token_request(&setup, &code)).await.unwrap();
+    let refresh = refresh_request(&setup, first.refresh_token.as_ref().unwrap());
+    let narrow = TokenRequest { scope: Some("openid".into()), ..refresh };
+    let second = setup.oidc.token(&setup.instance, &narrow).await.unwrap();
+    assert_eq!(second.scope, "openid");
+    let third = setup
+        .oidc
+        .token(&setup.instance, &refresh_request(&setup, second.refresh_token.as_ref().unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(third.scope, "openid email profile");
+}
+
 /// Who switches an application off stops what it holds at once – not when its access tokens end.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_deactivated_applications_tokens_open_nothing(pool: PgPool) {

@@ -158,7 +158,10 @@ pub(crate) struct Grant {
     pub(crate) offline: bool,
     /// The auth request: every token of one login belongs to it.
     pub(crate) family: String,
+    /// The access token's scopes.
     pub(crate) scopes: Vec<String>,
+    /// All that was granted: the refresh token's. More than `scopes` if the application asked for less this time.
+    pub(crate) granted: Vec<String>,
     pub(crate) nonce: Option<String>,
     pub(crate) auth_time: Timestamp,
     pub(crate) checks: Vec<String>,
@@ -249,7 +252,7 @@ pub(crate) async fn issue(
         client.id,
         grant.account,
         grant.session,
-        &grant.scopes,
+        &grant.granted,
         expires.to_sqlx(),
         grant.offline,
         grant.auth_time.to_sqlx(),
@@ -764,6 +767,7 @@ impl Oidc {
             session: Some(found.session_id),
             offline: found.scopes.iter().any(|scope| scope == OFFLINE_SCOPE),
             family: found.auth_request,
+            granted: found.scopes.clone(),
             scopes: found.scopes,
             nonce: found.nonce,
             auth_time: found.created_at.to_jiff(),
@@ -853,7 +857,7 @@ impl Oidc {
             return Err(OidcError::InvalidGrant("the account has no role in the application's project".into()));
         }
         let scopes = match request.scope.as_deref() {
-            None => found.scopes,
+            None => found.scopes.clone(),
             Some(asked) => {
                 let asked = scopes(asked);
                 if asked.iter().any(|scope| !found.scopes.contains(scope)) {
@@ -868,6 +872,7 @@ impl Oidc {
             offline: found.offline,
             family: found.family,
             scopes,
+            granted: found.scopes,
             nonce: None,
             auth_time: found.auth_time.to_jiff(),
             checks: found.checks,

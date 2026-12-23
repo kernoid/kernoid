@@ -175,6 +175,7 @@ impl Oidc {
                     session: Some(login.session),
                     offline: login.scopes.iter().any(|scope| scope == OFFLINE_SCOPE),
                     family: login.id,
+                    granted: login.scopes.clone(),
                     scopes: login.scopes,
                     nonce: None,
                     auth_time: login.created_at.to_jiff(),
