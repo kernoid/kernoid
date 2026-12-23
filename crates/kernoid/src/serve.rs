@@ -4,7 +4,7 @@
 
 use std::{net::SocketAddr, sync::Arc};
 
-use kernoid_accounts::{DnsResolver, Identity};
+use kernoid_accounts::DnsResolver;
 use kernoid_config::error::{self, Context};
 use kernoid_config::{Config, Http, Role, format_err};
 use kernoid_mail::proxy::Proxies;
@@ -96,10 +96,7 @@ pub(crate) async fn run(config: Arc<Config>) -> error::Result<()> {
         stores.blobs = stores.blobs.with_scanner(scanner);
     }
     // Checked at the start, so that a wrong ACME configuration stops the process instead of failing later.
-    let orderer = match &config.http.acme {
-        Some(settings) => Some(acme::Orderer::new(stores.db.clone(), stores.main_keys.clone(), settings.clone())?),
-        None => None,
-    };
+    let orderer = acme::serving::orderer(&stores)?;
     let notify = if config.services.notifications { Some(stores.notify().await?) } else { None };
     // Changes of mail stores, from PostgreSQL – for JMAP's push and IMAP's IDLE.
     let mail_events = Feed::default();
@@ -131,7 +128,7 @@ pub(crate) async fn run(config: Arc<Config>) -> error::Result<()> {
         process.spawn(async move { events.listen(db, stop).await });
     }
     if config.has_role(Role::Api) {
-        api(&mut process, state, &certificates);
+        api(&mut process, state, &certificates).await?;
     }
     if config.has_role(Role::Smtp) {
         smtp(&mut process, &certificates).await?;
@@ -219,14 +216,9 @@ async fn certificates(process: &mut Process) -> error::Result<Certificates> {
         || (config.has_role(Role::Ldap) && config.ldap.is_some());
     let mut certificates = Certificates { acme: None, mail: None };
     // Certificates from ACME serve HTTPS and STARTTLS alike.
-    if config.http.acme.is_some() && (config.has_role(Role::Api) || mail_protocols) {
-        let fallback = match &config.http.tls {
-            Some(tls) => Some(Arc::new(acme::static_certificate(&tls.certificate, &tls.key)?)),
-            None => None,
-        };
-        let (db, main_keys) = (process.stores.db.clone(), process.stores.main_keys.clone());
-        let served = Arc::new(acme::Certificates::new(db, main_keys, fallback));
-        served.refresh().await.context("loading certificates")?;
+    if (config.has_role(Role::Api) || mail_protocols)
+        && let Some(served) = acme::serving::certificates(&process.stores).await.context("loading certificates")?
+    {
         let (fresh, stop) = (served.clone(), process.shutdown.clone().cancelled_owned());
         process.spawn(async move { fresh.keep_fresh(stop).await });
         certificates.acme = Some(served);
@@ -258,21 +250,19 @@ fn dns() -> error::Result<kernoid_smtp::Dns> {
 }
 
 /// The role `api`: HTTP, and with ACME the port the CA asks.
-fn api(process: &mut Process, state: AppState, certificates: &Certificates) {
+async fn api(process: &mut Process, state: AppState, certificates: &Certificates) -> error::Result<()> {
     let http = process.config().http.clone();
     let router = kernoid_server::router(state, process.modules.routes(process.module_context()), &http);
-    if let Some(acme) = &http.acme {
-        // The CA's HTTP-01 requests, and HTTP to HTTPS for everyone else.
-        let identity = Identity::new(process.stores.events.clone());
-        let challenges = acme::http_router(process.stores.db.clone(), identity);
-        let plain = Http { listen: acme.http_listen, tls: None, acme: None, ..Http::default() };
-        let stop = process.shutdown.clone().cancelled_owned();
-        process.tasks.spawn(async move { kernoid_server::serve(&plain, challenges, stop).await.context("acme http") });
+    // The CA's HTTP-01 requests, and HTTP to HTTPS for everyone else.
+    let stop = process.shutdown.clone().cancelled_owned();
+    if let Some(challenges) = acme::serving::challenges(&process.stores, stop).await.context("http.acme.http_listen")? {
+        process.tasks.spawn(async move { challenges.await.context("acme http") });
     }
     let (certificates, stop) = (certificates.acme.clone(), process.shutdown.clone().cancelled_owned());
     process.tasks.spawn(async move {
         kernoid_server::serve_with(&http, router, stop, certificates).await.context("http server")
     });
+    Ok(())
 }
 
 /// The role `smtp`: mail from other servers, and – with certificates – submission from the accounts' programs.

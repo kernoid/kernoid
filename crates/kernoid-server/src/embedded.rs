@@ -6,18 +6,20 @@
 //! ```no_run
 //! # async fn example(config: kernoid_config::Config) -> Result<(), Box<dyn std::error::Error>> {
 //! use axum::{Router, routing::get};
-//! use kernoid_server::embedded::{Embedded, Session};
+//! use kernoid_server::embedded::{Embedded, Program, Session};
 //!
 //! let shutdown = tokio_util::sync::CancellationToken::new();
-//! // The program's own jobs run in kernoid's worker beside identity's (KPR 0018, 3.4).
+//! // The program's own jobs run in kernoid's worker beside identity's (KPR 0018, 3.4). It keeps nothing about people
+//! // here; one that does gives its holders, so that exports and erasures reach it (KPR 0020, 3).
 //! let jobs = kernoid_platform::jobs::worker::Handlers::new().on("music.digest", |_job: kernoid_platform::jobs::worker::JobContext, _payload: serde_json::Value| async {
 //!     kernoid_platform::jobs::kernoid_jobs::Outcome::Done
 //! });
-//! let kernoid = Embedded::start_with_jobs(config, jobs, shutdown.clone()).await?;
-//! let program = Router::new()
+//! let program = Program::new().jobs(jobs).without_personal_data();
+//! let kernoid = Embedded::start_with(config, program, shutdown.clone()).await?;
+//! let routes = Router::new()
 //!     .route("/music/me", get(|session: Session| async move { session.account.display_name }))
 //!     .with_state(kernoid.state().clone());
-//! let app = kernoid.router(program);
+//! let app = kernoid.router(routes);
 //! # let _ = app; Ok(()) }
 //! ```
 
@@ -31,11 +33,12 @@ use axum::{
 };
 use kernoid_accounts::{Identity, InstanceInfo, account::AccountInfo};
 use kernoid_config::Config;
+use kernoid_platform::{jobs::worker::Handlers, privacy::kernoid_privacy::holder::Holder};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
-    AppState,
+    AppState, acme,
     instance::CurrentInstance,
     jobs,
     sessions::SessionToken,
@@ -45,6 +48,50 @@ use crate::{
 /// Why kernoid did not start in the program.
 pub type EmbedError = StartError;
 
+/// What a program gives kernoid to run with.
+#[derive(Default)]
+#[must_use]
+pub struct Program {
+    jobs: Handlers,
+    /// None: the program has not said whether it keeps any.
+    holders: Option<Vec<Arc<dyn Holder>>>,
+}
+
+impl std::fmt::Debug for Program {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let holders = self.holders.iter().flatten().map(|holder| holder.name()).collect::<Vec<_>>();
+        f.debug_struct("Program").field("jobs", &self.jobs).field("holders", &holders).finish()
+    }
+}
+
+impl Program {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Handlers of the program's own jobs, for kernoid's worker: those it adds through [`Embedded::queue`], in its
+    /// transactions on kernoid's database.
+    pub fn jobs(mut self, jobs: Handlers) -> Self {
+        self.jobs = self.jobs.merge(jobs);
+        self
+    }
+
+    /// A holder of what the program keeps about people (KPR 0020, 3); a program has one for each of its stores. The
+    /// subjects are accounts: `Subject::owner` is the tenant's id, `Subject::id` the account's. With it, kernoid runs
+    /// privacy – requests, holds, retention, and the deletion of accounts and tenants – over its own data and the
+    /// program's. A holder left out is data that exports lack and erasures leave behind: kernoid cannot know of it.
+    pub fn holder(mut self, holder: Arc<dyn Holder>) -> Self {
+        self.holders.get_or_insert_default().push(holder);
+        self
+    }
+
+    /// States that the program keeps nothing about people beside kernoid: privacy runs over kernoid's data alone.
+    pub fn without_personal_data(mut self) -> Self {
+        self.holders.get_or_insert_default();
+        self
+    }
+}
+
 /// kernoid's identity, running in a program's process.
 #[derive(Debug, Clone)]
 pub struct Embedded {
@@ -52,20 +99,32 @@ pub struct Embedded {
     config: Arc<Config>,
     queue: kernoid_platform::jobs::Queue,
     notify: Option<kernoid_platform::notify::Notify>,
+    certificates: Option<Arc<acme::Certificates>>,
 }
 
 impl Embedded {
     /// Migrates kernoid's schema, connects, and starts the background work of identity, notifications and webhooks (as the
-    /// role `worker` would) until `shutdown`. The services of `config` that this build does not have stay off.
+    /// role `worker` would) until `shutdown`. The services of `config` that this build does not have stay off. Without
+    /// privacy, since the program does not say what it keeps: see [`start_with`](Self::start_with).
     pub async fn start(config: Config, shutdown: CancellationToken) -> Result<Self, EmbedError> {
-        Self::start_with_jobs(config, kernoid_platform::jobs::worker::Handlers::new(), shutdown).await
+        Self::start_with(config, Program::new(), shutdown).await
     }
 
-    /// As `start`, with the program's own handlers of jobs in the same worker – the jobs the program adds through
-    /// [`Embedded::queue`], in its transactions on kernoid's database.
+    /// As `start`, with the program's own handlers of jobs in the same worker ([`Program::jobs`]).
     pub async fn start_with_jobs(
+        config: Config,
+        jobs: Handlers,
+        shutdown: CancellationToken,
+    ) -> Result<Self, EmbedError> {
+        Self::start_with(config, Program::new().jobs(jobs), shutdown).await
+    }
+
+    /// As `start`, with what the `program` gives. Privacy (KPR 0020) – its API, its work, the deletion of accounts and
+    /// tenants – runs only where the program gave its holders or stated that it needs none: an export or an erasure
+    /// that silently leaves out the program's data would be worse than none.
+    pub async fn start_with(
         mut config: Config,
-        jobs: kernoid_platform::jobs::worker::Handlers,
+        program: Program,
         shutdown: CancellationToken,
     ) -> Result<Self, EmbedError> {
         config.services = crate::compiled_services(config.services);
@@ -101,19 +160,64 @@ impl Embedded {
             oidc,
             db: stores.db.clone(),
             config: config.oidc.clone(),
-            orderer: None,
+            orderer: acme::serving::orderer(&stores)?,
         };
-        // Privacy requests are not worked on: the holders of the program's own data would be missing (KPR 0020).
-        let mut work =
-            identity.work().and(jobs::stores::garbage(&stores)).and(jobs::stores::limits(&stores)).handling(jobs);
+        let mut work = identity
+            .work()
+            .and(jobs::stores::garbage(&stores))
+            .and(jobs::stores::limits(&stores))
+            .handling(program.jobs);
+        match program.holders {
+            Some(holders) => {
+                let privacy = stores.privacy_with(holders)?;
+                // Whoever was erased since the backup that was restored is erased again before anything is served.
+                let again = crate::removal::after_restore(&stores, &privacy).await?;
+                if again > 0 {
+                    tracing::warn!(subjects = again, "subjects erased after the backup was taken were erased again");
+                }
+                state = state.with_privacy(privacy.clone());
+                work = work.and(jobs::stores::privacy(&stores, privacy));
+            }
+            None => tracing::warn!(
+                "privacy is off: the program does not say what it keeps about people (Program::holder, \
+                 Program::without_personal_data)"
+            ),
+        }
         if let Some(notify) = &notify {
             work = work.and(jobs::stores::notifications(notify));
         }
         // Services outside hear of the administration here, too (KPR 0024, 3).
         work = work.and(crate::webhooks::work(&stores, notify.as_ref())?);
         let queue = jobs::stores::queue(&stores);
-        tokio::spawn(work.start(queue.clone(), shutdown).await?);
-        Ok(Self { state, config: stores.config, queue, notify })
+        // The CA asks on a port of its own, the certificates are the program's listener's.
+        let certificates = acme::serving::certificates(&stores).await?;
+        let challenges = acme::serving::challenges(&stores, shutdown.clone().cancelled_owned()).await?;
+        tokio::spawn(work.start(queue.clone(), shutdown.clone()).await?);
+        if let Some(challenges) = challenges {
+            tokio::spawn(async move {
+                if let Err(error) = challenges.await {
+                    tracing::error!(%error, "the listener for ACME's challenges stopped");
+                }
+            });
+        }
+        if let Some(certificates) = &certificates {
+            tokio::spawn(certificates.clone().keep_fresh(shutdown.cancelled_owned()));
+        }
+        Ok(Self { state, config: stores.config, queue, notify, certificates })
+    }
+
+    /// The certificates of the instances' domains, with `[http.acme]`: kernoid orders and renews them, and answers the
+    /// CA on `http.acme.http_listen`. For a listener of the program's own –
+    /// `kernoid_config::serve::https(|builder| Ok(builder.with_cert_resolver(certificates)))`; [`serve`](Self::serve)
+    /// has them already. A certificate for a new domain is there within minutes, without a restart.
+    pub fn certificates(&self) -> Option<Arc<acme::Certificates>> {
+        self.certificates.clone()
+    }
+
+    /// Serves `app` – what [`router`](Self::router) returned – as kernoid serves itself: on `http.listen`, over TLS with
+    /// the certificates of ACME or of `http.tls`, until `shutdown`; what runs then has half a minute to finish.
+    pub async fn serve(&self, app: Router, shutdown: CancellationToken) -> Result<(), crate::ServeError> {
+        crate::serve_with(&self.config.http, app, shutdown.cancelled_owned(), self.certificates()).await
     }
 
     /// The queue in kernoid's database: the program adds its jobs here (`Queue::add` in its own transaction).
@@ -139,7 +243,17 @@ impl Embedded {
     /// through trusted proxies, which [`Session`] needs to find the instance; request ids, tracing, limits). kernoid's
     /// paths are its own (KPR 0008, 9); the program's must be others.
     pub fn router(&self, program: Router) -> Router {
-        crate::router(self.state.clone(), program, &self.config.http)
+        self.router_with(program, Router::new())
+    }
+
+    /// As [`router`](Self::router), with the routes of the program that take large bodies or take long apart: `transfers`
+    /// have the same layers, but neither the bound of 2 MiB nor that of 30 seconds. The program sets its own –
+    /// `tower_http::limit::RequestBodyLimitLayer`, `tower_http::timeout::TimeoutLayer`, and
+    /// `axum::extract::DefaultBodyLimit` where an extractor reads the body –, or streams it. Requests without credentials
+    /// keep kernoid's bounds. Credentials may be wrong: take [`Session`], or whatever says who is asking, before the
+    /// body, as an extractor does by its place.
+    pub fn router_with(&self, program: Router, transfers: Router) -> Router {
+        crate::router_with(self.state.clone(), program, transfers, &self.config.http)
     }
 }
 

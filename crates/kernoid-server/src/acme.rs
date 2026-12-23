@@ -36,6 +36,7 @@ use rustls::{
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 
 pub mod client;
+pub mod serving;
 
 use client::{Account, Ca, Credentials, Status};
 
