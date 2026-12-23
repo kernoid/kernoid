@@ -44,7 +44,8 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **Token:** `/oauth/v2/token` (client authentication by Basic header or form) checks code, client, redirect URI and
   PKCE verifier, and issues an **ID token** (RS256 JWT: `iss`, `sub` = account id, `aud`, `azp`, `exp`, `iat`,
   `auth_time`, `nonce`, `sid`, `amr`) and an **access token** (1 hour, stored as SHA-256). A code presented a second
-  time revokes the tokens issued for it. Ending the session ends its access tokens.
+  time revokes the tokens issued for it. Ending the session ends its access tokens, and deactivating the application
+  stops them: they open neither userinfo nor the person's data.
 - **Userinfo** (`/oidc/v1/userinfo`): claims follow the scopes (`profile`: `name`, `preferred_username`; `email`:
   `email`, `email_verified`).
 - **Device authorization grant** (RFC 8628): `/oauth/v2/device_authorization` parks an auth request of its own kind
@@ -53,7 +54,7 @@ RFC 8174) when, and only when, they appear in all capitals.
   wrong codes throttled per account), then answers the auth request as any other – log in, second factor – always with
   consent. Finishing records the session instead of a code. The device polls the token endpoint with its device code
   (`authorization_pending`, `slow_down` adding five seconds, `access_denied` once declined, `expired_token`) and gets
-  tokens as from a code, once; a device code that comes back revokes them.
+  tokens as from a code, once and before the device code expires; a device code that comes back revokes them.
 - An application serves accounts of its own tenant and of tenants its project is granted to (KPR 0001, 7.5);
   `urn:kernoid:tenant:id:<id>` restricts a login further.
 - The **issuer** is `<public_scheme>://<primary domain>` of the instance, never taken from a request.
@@ -63,7 +64,8 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **Signing keys** are one aggregate per instance; the first login creates and activates one.
 - **Refresh tokens** (`krt1.…`) come with every code exchange and live as long as the session they came from. Each
   refresh hands out the next one and uses up the old (rotation); a used refresh token that comes back was copied, and
-  every token of that login is revoked (RFC 9700, 4.14.2). A refresh may ask for fewer scopes, not more. Clients revoke
+  every token of that login is revoked (RFC 9700, 4.14.2). A refresh may ask for fewer scopes, not more; that is
+  for its access token, and the next refresh token still stands for all that was granted (RFC 6749, 6). Clients revoke
   tokens at `/oauth/v2/revoke` (RFC 7009): a refresh token with its whole login, an access token alone.
 - **`prompt` and `max_age`** reach the login UI with the auth request (`GET /v1/auth-requests/{id}`). The server
   enforces: `prompt=login` needs a session newer than the request, `max_age` one at most that old – otherwise finishing

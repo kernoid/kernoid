@@ -292,9 +292,9 @@ impl Identity {
     }
 
     /// An app's login to the account's data (JMAP, CalDAV, CardDAV, WebDAV) with an OpenID Connect access token of
-    /// kernoid: valid, of an active account of an active tenant, with the scope [`DATA_SCOPE`], its session – if it
-    /// has one – not ended. Which services the account has is the caller's to check. The second factor was asked
-    /// for when the token was issued.
+    /// kernoid: valid, of an active application and an active account of an active tenant, with the scope
+    /// [`DATA_SCOPE`], its session – if it has one – not ended. Which services the account has is the caller's to
+    /// check. The second factor was asked for when the token was issued.
     pub async fn data_token_login(&self, token: &str) -> Result<AccountInfo> {
         let login = self.app_token_login(token).await?;
         if login.tasks_only { Err(IdentityError::InvalidCredentials) } else { Ok(login.account) }
@@ -310,7 +310,8 @@ impl Identity {
                JOIN accounts a ON a.id = k.account_id
                JOIN tenants t ON t.id = a.tenant_id
                LEFT JOIN sessions s ON s.id = k.session_id
-               WHERE k.token_hash = $1 AND k.expires_at > now() AND k.scopes && ARRAY[$2, $3] AND a.active AND t.active
+               WHERE k.token_hash = $1 AND k.expires_at > now() AND k.scopes && ARRAY[$2, $3]
+                 AND p.active AND a.active AND t.active
                  AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))"#,
             &secret::lookup_hash(token)[..],
             DATA_SCOPE,
@@ -323,16 +324,18 @@ impl Identity {
     }
 
     /// A mail program's login with an OpenID Connect access token of kernoid (`OAUTHBEARER`, `XOAUTH2`): valid, of
-    /// an active account with mail, with the scope [`MAIL_SCOPE`] – and, if the program names a user, that user's
-    /// address. The token is too long to guess: there is no counting of failures.
+    /// an active application and an active account with mail, with the scope [`MAIL_SCOPE`] – and, if the program
+    /// names a user, that user's address. The token is too long to guess: there is no counting of failures.
     pub async fn token_login(&self, token: &str, user: Option<&str>) -> Result<AccountInfo> {
         let account = sqlx::query_scalar!(
             r#"SELECT k.account_id
                FROM access_tokens k
+               JOIN applications p ON p.id = k.application_id
                JOIN accounts a ON a.id = k.account_id
                JOIN tenants t ON t.id = a.tenant_id
                LEFT JOIN sessions s ON s.id = k.session_id
-               WHERE k.token_hash = $1 AND k.expires_at > now() AND $2 = ANY(k.scopes) AND a.active AND t.active
+               WHERE k.token_hash = $1 AND k.expires_at > now() AND $2 = ANY(k.scopes)
+                 AND p.active AND a.active AND t.active
                  AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))
                  AND EXISTS (SELECT 1 FROM account_services v
                              WHERE v.account_id = a.id AND v.service = 'mail' AND v.state = 'on')

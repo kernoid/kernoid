@@ -558,6 +558,25 @@ async fn refresh_tokens_rotate(pool: PgPool) {
     assert!(matches!(setup.oidc.token(&setup.instance, &wider).await, Err(OidcError::InvalidScope)));
 }
 
+/// Who switches an application off stops what it holds at once – not when its access tokens end.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_deactivated_applications_tokens_open_nothing(pool: PgPool) {
+    let setup = setup(&pool, Key::random().unwrap()).await;
+    let scope = "openid email mail urn:kernoid:data";
+    let code = query(&finish_with(&setup, scope, None, true).await.unwrap())["code"].clone();
+    let token = setup.oidc.token(&setup.instance, &token_request(&setup, &code)).await.unwrap().access_token;
+    let alice = setup.identity.session(setup.instance.id, &setup.session).await.unwrap().account.id;
+    assert_eq!(setup.identity.data_token_login(&token).await.unwrap().id, alice);
+    assert_eq!(setup.identity.token_login(&token, None).await.unwrap().id, alice);
+    setup.oidc.userinfo(&setup.instance, &token).await.unwrap();
+
+    let off = ApplicationUpdate { active: Some(false), ..Default::default() };
+    setup.oidc.update_application(setup.app, &off, "test").await.unwrap();
+    assert!(setup.identity.data_token_login(&token).await.is_err(), "JMAP and DAV");
+    assert!(setup.identity.token_login(&token, None).await.is_err(), "IMAP and SMTP");
+    assert!(matches!(setup.oidc.userinfo(&setup.instance, &token).await, Err(OidcError::InvalidToken)));
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_reused_refresh_token_revokes_the_login(pool: PgPool) {
     let setup = setup(&pool, Key::random().unwrap()).await;

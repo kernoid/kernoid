@@ -1237,10 +1237,12 @@ impl Oidc {
                       CASE WHEN a.email IS NOT NULL THEN a.email_verified ELSE a.primary_address IS NOT NULL END AS "email_verified!",
                       k.scopes, k.application_id, a.tenant_id
                FROM access_tokens k
+               JOIN applications p ON p.id = k.application_id
                JOIN accounts a ON a.id = k.account_id
                JOIN tenants t ON t.id = a.tenant_id
                LEFT JOIN sessions s ON s.id = k.session_id
                WHERE k.token_hash = $1 AND k.instance_id = $2 AND k.expires_at > now() AND a.active AND t.active
+                 AND p.active
                  AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))"#,
             &lookup_hash(access_token)[..],
             instance.id,
