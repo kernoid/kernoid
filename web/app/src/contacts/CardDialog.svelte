@@ -4,6 +4,7 @@
   import { useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { t } from "../i18n.js";
+  import { modal } from "../ui/modal.js";
   import { type AddressBook, type Card, type CardForm, create, fullName, update } from "./model.js";
 
   let { card, books, onclose }: { card: Card | undefined; books: AddressBook[]; onclose: (saved: boolean) => void } =
@@ -42,9 +43,11 @@
       error = failure;
     }
   }
+
+  const keyboard = modal(() => onclose(false));
 </script>
 
-<div class="overlay" role="dialog" aria-modal="true" aria-label={t("New contact")}>
+<div {@attach keyboard} class="overlay" role="dialog" aria-modal="true" aria-label={t("New contact")}>
   <form class="dialog" onsubmit={(event) => void save(event)}>
     <label>
       <span>{t("Name")}</span>

@@ -83,6 +83,24 @@ async fn as_runtime(pool: &PgPool) -> PgPool {
         .unwrap()
 }
 
+/// Has the webhooks hear of every event there is.
+async fn tell_webhooks(identity: &kernoid_accounts::Identity, runtime: &PgPool, owner: &PgPool) {
+    let runner = Runner::new(runtime.clone(), WebhookProjection::new(identity.webhooks().unwrap()));
+    // Events wait until no older transaction of the whole PostgreSQL server is open – other tests', here.
+    for _ in 0..600 {
+        while runner.catch_up().await.unwrap() != CatchUp::Applied(0) {}
+        let left = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "left!" FROM events e WHERE NOT EXISTS (
+                   SELECT FROM projection_cursors c
+                   WHERE (e.transaction_id, e.position) <= (c.transaction_id::text::xid8, c.position))"#
+        );
+        if left.fetch_one(owner).await.unwrap() == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 /// Every table with its rows as text, lower case.
 async fn tables(pool: &PgPool) -> BTreeMap<String, String> {
     let rows = sqlx::query!(
@@ -393,20 +411,7 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
     let owner = WebhookOwner::Tenant(world.tenant);
     let (webhook, _) = identity.add_webhook(owner, settings, true, WHO).await.unwrap();
     let hear = async || {
-        let runner = Runner::new(runtime.clone(), WebhookProjection::new(identity.webhooks().unwrap()));
-        // Events wait until no older transaction of the whole PostgreSQL server is open – other tests', here.
-        for _ in 0..600 {
-            while runner.catch_up().await.unwrap() != CatchUp::Applied(0) {}
-            let left = sqlx::query_scalar!(
-                r#"SELECT count(*) AS "left!" FROM events e WHERE NOT EXISTS (
-                       SELECT FROM projection_cursors c
-                       WHERE (e.transaction_id, e.position) <= (c.transaction_id::text::xid8, c.position))"#
-            );
-            if left.fetch_one(&pool).await.unwrap() == 0 {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
+        tell_webhooks(&identity, &runtime, &pool).await;
         let page = kernoid_accounts::page::Page::new(Some(500), None).unwrap();
         identity.webhook_deliveries(owner, webhook, None, &page).await.unwrap().items
     };

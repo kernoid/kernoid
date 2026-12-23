@@ -29,6 +29,8 @@ pub enum StartError {
     Queue(#[from] kernoid_platform::jobs::QueueError),
     #[error("limits: {0}")]
     Limits(#[from] kernoid_platform::limits::LimitError),
+    #[error("privacy: {0}")]
+    Privacy(#[from] kernoid_platform::privacy::PrivacyError),
     #[error("notifications: {0}")]
     Notify(#[from] kernoid_platform::notify::NotifyError),
     #[error("webhooks: {0}")]
@@ -56,12 +58,13 @@ pub fn main_keys(config: &Config) -> Result<MainKeys, StartError> {
 /// made, as the `owner` of the schema. `separated`: the server works under a role of its own (`database.url`), which gets
 /// what it needs of those kernoid's migrations do not know.
 pub async fn migrate_parts(owner: &PgPool, config: &Config, separated: bool) -> Result<(), StartError> {
-    use kernoid_platform::{jobs, limits, notify, webhooks};
+    use kernoid_platform::{jobs, limits, notify, privacy, webhooks};
     let db = jobs::kernoid_db::postgres::PostgresDb::new(owner.clone());
     jobs::migrate(&db.clone().into()).await?;
     limits::migrate(&db.clone().into()).await?;
     webhooks::migrate(&db.clone().into()).await?;
     notify::migrate(&db.clone().into()).await?;
+    privacy::migrate(&db.clone().into()).await?;
     if separated {
         let runtime = kernoid_store::runtime_role(&config.database)?;
         limits::grant(owner, &runtime).await?;

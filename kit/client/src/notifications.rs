@@ -96,13 +96,29 @@ pub struct Kind {
     pub program: String,
     /// The program's name as people read it.
     pub program_name: String,
+    /// The technical name, such as `ticket.assigned`: what [`set_preference`] takes.
     pub name: String,
+    /// What people choose it by, by language; empty if the program gave none ([`Kind::title`]).
+    pub titles: BTreeMap<String, String>,
     /// The channels besides the inbox: `push`, `mail`.
     pub channels: Vec<String>,
     /// When mail goes: `now`, `hourly`, `daily` or `weekly`.
     pub every: String,
     /// About the account's security: always sent by mail.
     pub security: bool,
+}
+
+impl Kind {
+    /// What people choose it by, in `language` (`de`, `de-AT`), else in English; without a title the program's name with
+    /// the kind's own.
+    pub fn title(&self, language: &str) -> String {
+        let main = language.split(['-', '_']).next().unwrap_or(language);
+        [language, main, "en"]
+            .iter()
+            .find_map(|language| self.titles.get(*language))
+            .cloned()
+            .unwrap_or_else(|| format!("{}: {}", self.program_name, self.name))
+    }
 }
 
 /// Whether the server keeps notifications for the user.
@@ -224,6 +240,7 @@ pub async fn kinds(client: &Client) -> Result<Vec<Kind>> {
         program: text(&kind["program"]),
         program_name: text(&kind["program_name"]),
         name: text(&kind["spec"]["name"]),
+        titles: serde_json::from_value(kind["spec"]["title"].clone()).unwrap_or_default(),
         channels: strings(&kind["spec"]["channels"]),
         every: text(&kind["spec"]["delivery"]["every"]),
         security: kind["spec"]["security"].as_bool().unwrap_or(false),

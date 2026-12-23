@@ -116,7 +116,7 @@
               {#if details(delivery)}<span class="muted">· {details(delivery)}</span>{/if}
             </small>
           </summary>
-          <pre class="small">{pretty(delivery.body)}</pre>
+          <pre class="payload">{pretty(delivery.body)}</pre>
         </details>
         {#if canRedeliver(delivery)}
           <button

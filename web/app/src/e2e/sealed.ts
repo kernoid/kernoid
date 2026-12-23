@@ -4,7 +4,9 @@
 // the app describes them – encrypted to the collection's key and signed (`SealedItem`); kernoid stores them blind.
 
 import { type Jmap, JmapError } from "../jmap.js";
+import type { Principal } from "../files/model.js";
 import { base64, e2e, OPENPGP, unlockedRing } from "./e2e.svelte.js";
+import { wrap } from "./hand.js";
 
 const binary = (text: string): Uint8Array => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
@@ -64,7 +66,8 @@ export async function changeSealed<T>(jmap: Jmap, using: string, accountId: stri
     const { state, list } = await jmap.call<{ state: string; list: { data: string }[] }>([using, OPENPGP], "SealedItem/get", args);
     const fingerprint = await collectionKey(jmap, using, accountId, collection);
     const ring = await unlockedRing();
-    if (!fingerprint || !ring) throw new JmapError("locked", "unlock your key first (account page)");
+    if (!ring) throw new JmapError("locked");
+    if (!fingerprint) throw new JmapError("noKey");
     if (!list[0]) throw new JmapError("notFound");
     const value = change(JSON.parse(new TextDecoder().decode(ring.decrypt(binary(list[0].data), []).data)) as T);
     try {
@@ -89,7 +92,8 @@ export async function putSealed(
 ): Promise<string> {
   const fingerprint = await collectionKey(jmap, using, accountId, collection);
   const ring = await unlockedRing();
-  if (!fingerprint || !ring) throw new JmapError("locked", "unlock your key first (account page)");
+  if (!ring) throw new JmapError("locked");
+  if (!fingerprint) throw new JmapError("noKey");
   const data = base64(ring.encrypt(new TextEncoder().encode(JSON.stringify(value)), [fingerprint], e2e.unlocked, false));
   const change = id ? { update: { [id]: { data } } } : { create: { e: { data } } };
   const result = await jmap.call<{ created?: Record<string, { id: string }> | null; notCreated?: Record<string, { type: string; description?: string }> | null; notUpdated?: Record<string, { type: string; description?: string }> | null }>(
@@ -118,7 +122,7 @@ export async function createSealedCollection(
 ): Promise<string> {
   const ring = await unlockedRing();
   const own = e2e.unlocked;
-  if (!ring || !own) throw new JmapError("locked", "unlock your key first (account page)");
+  if (!ring || !own) throw new JmapError("locked");
   const fingerprint = ring.generate("pqc", [`collection-${crypto.randomUUID()}@vault.invalid`]);
   const secret = new TextEncoder().encode(ring.exportSecret(fingerprint));
   const result = await jmap.set([using, OPENPGP], type, accountId, {
@@ -129,4 +133,33 @@ export async function createSealedCollection(
   const id = (result.created as Record<string, { id: string }> | undefined)?.c?.id;
   if (id) unlocked.set(id, fingerprint);
   return id ?? "";
+}
+
+/**
+ * Shares an encrypted collection with exactly `people` (KPR 0006, 7): `grant` sets who may use it, and everyone gets the
+ * collection's key who has none of it, whoever it is not shared with any more loses theirs. Those returned wait: they
+ * have no key of their own. What cannot be wrapped is found out before anything is changed.
+ */
+export async function shareSealed(
+  jmap: Jmap,
+  using: string,
+  accountId: string,
+  collection: string,
+  people: Principal[],
+  grant: () => Promise<void>,
+): Promise<Principal[]> {
+  const known = await jmap.call<{ list: { members: string[] }[] }>([using, OPENPGP], "CollectionKey/get", { accountId, ids: [collection] });
+  const members = known.list[0]?.members ?? [];
+  const { update, waiting, everyone } = await wrap(jmap, people, new Set(members), async () => {
+    const fingerprint = await collectionKey(jmap, using, accountId, collection);
+    const ring = await unlockedRing();
+    if (!ring) throw new JmapError("locked");
+    if (!fingerprint) throw new JmapError("noKey");
+    return { ring, key: new TextEncoder().encode(ring.exportSecret(fingerprint)) };
+  });
+  const gone = everyone ? members.filter((member) => member !== accountId && !everyone.has(member)) : [];
+  const keys = { ...update, ...Object.fromEntries(gone.map((member) => [`members/${member}`, null])) };
+  await grant();
+  if (Object.keys(keys).length > 0) await jmap.set([using, OPENPGP], "CollectionKey", accountId, { update: { [collection]: keys } });
+  return waiting;
 }

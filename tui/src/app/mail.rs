@@ -17,7 +17,7 @@ use kernoid_tui::{
 };
 
 use super::{
-    App, Edit,
+    App, Edit, Tab,
     dialogs::{Destroy, Popup, Prompt},
     select, step,
 };
@@ -90,9 +90,15 @@ impl App {
     }
 
     /// The account's keys for end-to-end encryption; unlocked with `KERNOID_RECOVERY_CODE` if it is set.
-    fn load_keys(&mut self) {
+    pub(super) fn load_keys(&mut self) {
+        if self.keys_loaded {
+            return;
+        }
         match block(E2e::load(&self.client)) {
-            Ok(e2e) => self.e2e = e2e,
+            Ok(e2e) => {
+                self.e2e = e2e;
+                self.keys_loaded = true;
+            }
             Err(error) => self.fail(format!("the keys for end-to-end encryption: {error}")),
         }
         if let Some(code) = self.recovery.take()
@@ -104,18 +110,20 @@ impl App {
     }
 
     /// Asks for the recovery code; `reopen` the emails open once the key is unlocked.
-    fn ask_unlock(&mut self, reopen: bool) {
+    pub(super) fn ask_unlock(&mut self, reopen: bool) {
         self.prompt_secret(Prompt::Unlock { reopen }, "Recovery code (unlocks your key for this run)");
     }
 
     /// `K`: unlocks the key, or locks it again.
-    fn toggle_lock(&mut self) {
+    pub(super) fn toggle_lock(&mut self) {
+        self.load_keys();
         if !self.e2e.has_key() {
             self.info("your account has no key for end-to-end encryption (made in the web app)");
         } else if self.e2e.is_unlocked() {
             self.e2e.lock();
             self.close_reader();
             self.load_emails(false);
+            self.tasks_readable();
             self.info("your key is locked again");
         } else {
             self.ask_unlock(false);
@@ -135,7 +143,13 @@ impl App {
         if reopen && !self.mail.open.is_empty() {
             self.open_email();
         }
+        self.tasks_readable();
         self.info("your key is unlocked – for this run only");
+    }
+
+    /// The key was unlocked or locked: other tasks can be read.
+    fn tasks_readable(&mut self) {
+        if self.tab == Tab::Tasks { self.read_tasks() } else { self.tasks.loaded = false }
     }
 
     fn switch_mail_account(&mut self, index: usize) {
@@ -381,13 +395,47 @@ impl App {
             return;
         }
         let text = self.mail.texts.last().cloned().unwrap_or_default();
-        let message = compose::start(
+        let mut message = compose::start(
             kind,
             original.as_ref().map(|e| (e, text.as_str())),
             identity.as_ref(),
             &self.mail.identities,
         );
+        if let Some(original) = original.filter(|_| kind == Kind::Forward) {
+            // What was attached to an encrypted message is in memory only.
+            let Some(inline) = self.attempt(|_| original.decrypted_attachments()) else { return };
+            message.inline = inline;
+        }
         self.edit = Some(Edit::Message(message));
+    }
+
+    /// Opens a draft to go on writing it: the open one, or the selected.
+    fn edit_draft(&mut self) {
+        if self.mail.open.is_empty() || self.mail_focus != MailFocus::Reader {
+            self.open_email();
+        }
+        let is_draft = |email: &&Email| email.summary.keywords.get("$draft").copied().unwrap_or(false);
+        let Some(email) = self.mail.open.iter().rev().find(is_draft).cloned() else {
+            return self.fail("this is no draft");
+        };
+        let Some(account) = self.mail_account().map(str::to_owned) else { return };
+        if email.sealed.is_some_and(|sealed| sealed.locked) {
+            // Opening it asked for the code, if there is a key; then `e` again.
+            return;
+        }
+        let Some(draft) = self.attempt(|app| block(mail::draft(&app.client, &account, &email))) else { return };
+        let Some(inline) = self.attempt(|_| email.decrypted_attachments()) else { return };
+        let identity = compose::identity_for(None, &self.mail.identities);
+        let from = draft.from.as_ref().map(ToString::to_string).or(identity.map(compose::sender)).unwrap_or_default();
+        let replaces = Some(email.summary.id.clone());
+        self.edit = Some(Edit::Message(Message { from, draft, inline, files: Vec::new(), replaces }));
+    }
+
+    /// What was written of a draft is stored or sent: the draft it was goes.
+    fn drop_replaced(&mut self, account: &str, message: &Message) {
+        let Some(id) = &message.replaces else { return };
+        self.close_reader();
+        self.attempt(|app| block(mail::destroy(&app.client, account, id)));
     }
 
     /// Opens the vacation response in the editor.
@@ -442,19 +490,33 @@ impl App {
                 boxes: &boxes,
             };
             let result = if keep {
-                block(self.e2e.keep(&self.client, outgoing, &keys)).map(|()| "kept in Drafts, end-to-end encrypted")
+                block(self.e2e.keep_with(&self.client, outgoing, &message.inline, &keys))
+                    .map(|()| "kept in Drafts, end-to-end encrypted")
             } else {
-                block(self.e2e.send(&self.client, outgoing, &keys)).map(|()| "sent end-to-end encrypted")
+                block(self.e2e.send_with(&self.client, outgoing, &message.inline, &keys))
+                    .map(|()| "sent end-to-end encrypted")
             };
             match result {
                 Ok(done) => {
                     self.info(done);
+                    self.drop_replaced(&account, &message);
                     self.load_mailboxes();
                     self.load_emails(false);
                 }
                 Err(error) => self.popup = Some(self.written(message, Some(error.to_string()))),
             }
             return;
+        }
+        // Not encrypted – the dialog said so –, and so is what was attached to an encrypted message.
+        for file in &message.inline {
+            match block(mail::attach_bytes(&self.client, &account, file)) {
+                Ok(attachment) => draft.attachments.push(attachment),
+                Err(error) => {
+                    let error = format!("{}: {error}", file.name);
+                    self.popup = Some(self.written(message, Some(error)));
+                    return;
+                }
+            }
         }
         for path in &message.files {
             match block(mail::attach(&self.client, &account, path)) {
@@ -478,6 +540,7 @@ impl App {
         match result {
             Ok(done) => {
                 self.info(done);
+                self.drop_replaced(&account, &message);
                 self.load_mailboxes();
                 self.load_emails(false);
             }
@@ -558,6 +621,7 @@ impl App {
             (MailFocus::List | MailFocus::Reader, KeyCode::Char('r')) => self.reply(Kind::Reply),
             (MailFocus::List | MailFocus::Reader, KeyCode::Char('R')) => self.reply(Kind::ReplyAll),
             (MailFocus::List | MailFocus::Reader, KeyCode::Char('f')) => self.reply(Kind::Forward),
+            (MailFocus::List | MailFocus::Reader, KeyCode::Char('e')) => self.edit_draft(),
             (MailFocus::List | MailFocus::Reader, KeyCode::Char('u')) => self.toggle_keyword("$seen"),
             (MailFocus::List | MailFocus::Reader, KeyCode::Char('s')) => self.toggle_keyword("$flagged"),
             (MailFocus::List | MailFocus::Reader, KeyCode::Char('d') | KeyCode::Delete) => self.delete_email(),

@@ -373,6 +373,36 @@ abstract class CalendarLocalizations {
   /// In en, this message translates to:
   /// **'List'**
   String get listView;
+
+  /// No description provided for @lockedCalendars.
+  ///
+  /// In en, this message translates to:
+  /// **'{names}: end-to-end encrypted. Its events show once your key is unlocked.'**
+  String lockedCalendars(String names);
+
+  /// No description provided for @notGivenCalendars.
+  ///
+  /// In en, this message translates to:
+  /// **'{names}: end-to-end encrypted, and you were not given the key yet.'**
+  String notGivenCalendars(String names);
+
+  /// No description provided for @noInvitations.
+  ///
+  /// In en, this message translates to:
+  /// **'No invitations from an encrypted calendar yet'**
+  String get noInvitations;
+
+  /// No description provided for @deleteEncryptedConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this event?'**
+  String get deleteEncryptedConfirm;
+
+  /// No description provided for @deleteRecurringEncryptedConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this event with all its repetitions?'**
+  String get deleteRecurringEncryptedConfirm;
 }
 
 class _CalendarLocalizationsDelegate extends LocalizationsDelegate<CalendarLocalizations> {

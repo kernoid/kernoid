@@ -5026,7 +5026,10 @@ export interface components {
             secret: string;
         };
         DeclareBody: {
-            /** @description The kinds (KPR 0019, 1.1): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`. */
+            /**
+             * @description The kinds (KPR 0019, 1.1): `name`, `title`, `channels`, `delivery`, `urgency`,
+             *     `mayBeMandatory`, `group`; `title` and `group` are texts by language, at least `en`.
+             */
             kinds: Record<string, never>[];
             /** @description The program's name, as mail and the settings show it; the project's when left out. */
             name?: string | null;
@@ -5936,8 +5939,10 @@ export interface components {
                 account?: string | null;
                 end?: components["schemas"]["DateTime"] | null;
                 id: string;
-                /** @description … or the kind of data, in the whole tenant. */
+                /** @description … or the kind of data, in the whole tenant … */
                 kind?: string | null;
+                /** @description … or one object, by its id. Programs set these; what is of the same kind and account is kept with it. */
+                object?: string | null;
                 reason: string;
                 set_at: components["schemas"]["DateTime"];
                 set_by: string;
@@ -5951,7 +5956,7 @@ export interface components {
                 basis: string;
                 /** @description As holds name it. */
                 kind: string;
-                /** @description `server`, `device` or `encrypted` – end to end, unreadable for the server. */
+                /** @description `server`, `device` or `end_to_end` – on the server, but encrypted end to end and unreadable for it. */
                 location: string;
                 purpose: string;
                 /** @description How long it is kept. */
@@ -6789,8 +6794,10 @@ export interface components {
             account?: string | null;
             end?: components["schemas"]["DateTime"] | null;
             id: string;
-            /** @description … or the kind of data, in the whole tenant. */
+            /** @description … or the kind of data, in the whole tenant … */
             kind?: string | null;
+            /** @description … or one object, by its id. Programs set these; what is of the same kind and account is kept with it. */
+            object?: string | null;
             reason: string;
             set_at: components["schemas"]["DateTime"];
             set_by: string;
@@ -6800,7 +6807,7 @@ export interface components {
             basis: string;
             /** @description As holds name it. */
             kind: string;
-            /** @description `server`, `device` or `encrypted` – end to end, unreadable for the server. */
+            /** @description `server`, `device` or `end_to_end` – on the server, but encrypted end to end and unreadable for it. */
             location: string;
             purpose: string;
             /** @description How long it is kept. */

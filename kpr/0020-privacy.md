@@ -27,7 +27,7 @@ described in BCP 14 (RFC 2119, RFC 8174) when, and only when, they appear in all
 
 | Function | What it does |
 |---|---|
-| **inventory** | which kinds of data a holder keeps, for what purpose, on what basis (as the program states it), where (server, device, end-to-end encrypted), for how long |
+| **inventory** | which kinds of data a holder keeps, for what purpose, on what basis (as the program states it), where (`server`, `device`, or `end_to_end` – on the server, but encrypted end to end), for how long |
 | **export** | everything kept about a subject, as an archive in open formats with a manifest |
 | **erase** | a subject's data removed or made unreadable for good (section 2), with a record that holds no personal data |
 | **restrict** | a subject's data kept but no longer used – not shown, searched or processed – until erased or released |
@@ -105,6 +105,7 @@ A `Holder` has a name and answers these about a subject:
 - **export** – everything about the subject, as entries of the archive (section 4.2);
 - **erase** – erase what is not held, and report what was held back and why;
 - **restrict** – stop using, or use again, what is kept about the subject;
+- **objects** – which of the objects a hold names are the subject's, and of which kind each is;
 - **objection** – whether there is a reason, whatever holds say, not to erase or restrict the subject at all.
 
 The server keeps a registry of holders; a program registers its own. kernoid's are, in this order: accounts,
@@ -170,7 +171,9 @@ Over kernoid's API a subject is the account of a person in the tenant; programs 
 Requests, holds, retention rules, periods, what people may ask for themselves, and consents are reached through REST (`/v1/privacy/…`,
 `/v1/account/privacy/…`), GraphQL and the command `kernoid privacy`, and are events of their own aggregates with inline
 read models. Every command is checked in the transaction that writes it. Fetching an archive is an event, too.
-The worker carries requests forward on the schedule `kernoid.privacy.requests` (KPR 0018), every five minutes.
+The worker carries a request forward as soon as it is made or a hold is lifted, as far as it goes: the subject of an erasure
+or a restriction is out of use first, before anything that takes long. The schedule `kernoid.privacy.requests` (KPR 0018)
+looks every five minutes for what has become due and for what was interrupted.
 
 ### 4.2 Export
 
@@ -202,12 +205,15 @@ requested → checked → waiting (grace) → erasing → done
 3. **erasing**: each holder's `erase` runs, then the subject keys are destroyed (section 2), then the subject is entered
    in the list of erased subjects. Each holder's step is retried until it succeeds; one that cannot finish is shown to
    the administrators. Objections and holds are asked for again before anything is erased, and exports of the subject
-   made before go, too. Objects are handed to the garbage collection of object storage and gone within a quarter of an
+   made before go, too. An erasure is done only once the list with the subject is stored (section 4.4); until then it is
+   carried on. Objects are handed to the garbage collection of object storage and gone within a quarter of an
    hour.
 4. Data under a hold is **restricted** instead (section 5.3) and erased when the hold ends; kinds no
    hold covers are erased at once.
+   A hold on one object holds back the kind it is of, for the subject it belongs to.
    **An account that is deleted** (KPR 0024, 4) begins here, in the transaction that deletes it: its deactivation was the
-   grace period, and a hold on it or on a kind of data in the tenant refuses the deletion as a whole. The request, under the
+   grace period, and a hold on it or on a kind of data in the tenant refuses the deletion as a whole; a hold
+   on an object does not, but keeps its kind as in step 4. The request, under the
    name of who deleted the account, takes over an open one for the account's erasure and can no longer be withdrawn. A hold set
    afterwards keeps what is left, as in step 4. The accounts of a deleted tenant, drives among them, follow as the
    worker reaches them; when all are done, it removes what the tenant itself still has.
@@ -220,10 +226,30 @@ requested → checked → waiting (grace) → erasing → done
 A backup restored from before an erasure would bring the subject back. The **list of erased subjects** – their keyed
 hashes and when – is kept apart from the database, in object storage, sealed with the main key
 (`tenants/<instance>/privacy/erased-subjects.json`). It carries the sealed instance secret, so that a restore older than
-the secret can still compute the hashes. After a restore, `kernoid migrate` (and the worker on start) applies every
+the secret can still compute the hashes. One write MAY enter many subjects: a store is asked for no more than one a
+minute while many are erased. After a restore, `kernoid migrate` (and the worker on start) applies every
 erasure on the list that the restored data does not show as done, before the process serves – through every holder, without a grace period. A hold the restore
-brought back is respected. A tenant deleted since comes back without the content of its accounts, which are on the list, but
-with its names and settings; it has to be deleted again (**OPEN**). A subject erased once is not erased by a second request.
+brought back is respected. **A deleted tenant** is on the list, too, under its id: the worker deletes it
+again, with everything the backup brought back, as soon as nothing refuses it – a hold that came back does, until it is
+lifted. Who restores a backup to have a deleted tenant or an erased person back removes the list first,
+and with it what it knows of everybody else. A subject erased once is not erased by a second request.
+
+### 4.5 Programs without kernoid
+
+The feature `privacy` of `kernoid-platform` works for a program that has no installation of kernoid, in PostgreSQL and in
+SQLite (KPR 0025, 2), with the same functions, flows and tables (`Privacy::alone`). Different are:
+
+| | with kernoid | alone |
+|---|---|---|
+| requests, holds, rules, periods, consents | events of the instance's event store | entries of an append-only log of the part's own (`privacy_log`), numbered per aggregate |
+| subject keys | wrapped with the tenant's key | wrapped with the program's main key |
+| who may ask | checked by kernoid in the transaction | the program's matter: it calls these functions itself |
+| conditions of the caller in the transaction (`guarded`) | yes | refused |
+| archives and the list of erased subjects | kernoid's object storage | any storage the program gives; without one, no export, and no list – a restored backup brings subjects back |
+| changing the main key | `kernoid keys rewrap` | `Privacy::rewrap` |
+
+kernoid's event store itself is PostgreSQL's (KPR 0001) and is not needed here. The program declares its holders at start
+and calls `run_due` on a schedule, and `apply_erased_list` before it serves.
 
 ## 5. Retention and holds
 
@@ -239,12 +265,13 @@ kinds; rules of other kinds are those of programs, which read and apply them. A 
 
 A hold names what it covers (an object, a kind in a tenant, or a subject), a reason in words, an end or none until it
 is lifted, and who set it. kernoid's stores know holds on a subject and on a kind; a hold on a kind none of them keeps is
-refused, as it would hold nothing. Objects are for programs. Setting and lifting holds requires `privacy.manage` and is an event of the tenant.
+refused, as it would hold nothing. Holds on an object – by the id its store gives it – are set by programs
+(`kernoid_platform::privacy`); kernoid's stores respect them, its API shows and lifts them but sets none. Setting and lifting holds requires `privacy.manage` and is an event of the tenant.
 
 ### 5.3 Effects
 
-- Erasing what a hold covers is refused – by a person, a program, a retention maximum or an erasure request. **OPEN:** in
-  kernoid's stores a hold stops erasure requests and retention; people and programs can still delete single messages,
+- Erasing what a hold covers is refused – by a person, a program, a retention maximum or an erasure request. A retention
+  maximum passes over the object that is held, and the directories it lies in. **OPEN:** in kernoid's stores a hold stops erasure requests and retention; people and programs can still delete single messages,
   files and entries.
 - A request on held data restricts it: the holders' `restrict` hides it from the subject's views, search and
   processing. Only an administrator's export for the reason of the hold reads it.
@@ -287,8 +314,6 @@ erased is expressed as retention. Consents are events, with the subject's name i
 
 ## Open questions
 
-- Whether a tenant can keep its accounts from asking for their own erasure; today it sees such requests and can withdraw
-  them in the grace period.
 - Telling administrators of a new request by a notice (KPR 0019) rather than only in the list.
 - Erasable members of group, invitation and registration events that name a person.
 - Applying a retention minimum to erasure requests.

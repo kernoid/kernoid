@@ -4,6 +4,7 @@
 // details (RFC 9457).
 
 import type { components, paths } from "./api-types.js";
+import { ProblemError, problemOf } from "../errors.js";
 import { createClient } from "./client.js";
 
 /** The tenant an instance administrator works on; none for one's own. */
@@ -15,21 +16,6 @@ export function tenant(): string | undefined {
 
 export function setTenant(id: string | undefined): void {
   chosen.tenant = id;
-}
-
-export class AdminError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-/** kernoid's problem details as an error. */
-function failure(status: number, problem: unknown): AdminError {
-  const details = (problem ?? {}) as { title?: string; detail?: string };
-  return new AdminError(status, details.detail ?? details.title ?? `${status}`);
 }
 
 /** Sends a browser that is no longer logged in to the login, and back here after. */
@@ -51,10 +37,10 @@ export const admin = createClient<paths>({
   onResponse: relogin,
 });
 
-/** The answer of a request, or its problem as an `AdminError`. */
+/** The answer of a request, or its problem as a `ProblemError`. */
 export async function need<T>(request: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
   const { data, error, response } = await request;
-  if (!response.ok) throw failure(response.status, error);
+  if (!response.ok) throw new ProblemError(response.status, error);
   return data as T;
 }
 
@@ -83,13 +69,7 @@ export async function send(method: string, path: string, body?: { type: string; 
   const response = await fetch(path, init);
   relogin(response);
   if (!response.ok) {
-    let problem: unknown;
-    try {
-      problem = await response.json();
-    } catch {
-      // No problem details: the status says it.
-    }
-    throw failure(response.status, problem);
+    throw problemOf(response.status, await response.text());
   }
   return response;
 }

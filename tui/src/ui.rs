@@ -10,12 +10,16 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, List, ListItem, ListState, Paragraph, Tabs, Wrap},
 };
 
-use kernoid_tui::jmap::{
-    files::{LinkMode, StoreKind},
-    mail::{Conversation, Sealed, format_addresses},
+use kernoid_tui::{
+    jmap::{
+        e2e::Shut,
+        files::{LinkMode, StoreKind},
+        mail::{Conversation, Sealed, format_addresses},
+    },
+    tasks::{Row, due_text, is_overdue, is_withheld, list_name, title},
 };
 
-use crate::app::{self, App, FilesFocus, MailFocus, Pane, Popup, PopupRegion, Tab, local, utc_date};
+use crate::app::{self, App, FilesFocus, MailFocus, Pane, Popup, PopupRegion, Tab, TasksFocus, local, utc_date};
 
 /// Mint of the brand, for what is selected and focused.
 const ACCENT: Color = Color::Rgb(0x3D, 0xDC, 0x97);
@@ -40,6 +44,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         Tab::Files => draw_files(frame, app, main),
         Tab::Calendar => draw_calendar(frame, app, main),
         Tab::Contacts => draw_contacts(frame, app, main),
+        Tab::Tasks => draw_tasks(frame, app, main),
     }
     draw_status(frame, app, status);
     if let Some(popup) = app.popup.clone() {
@@ -57,14 +62,20 @@ fn reachable(app: &mut App, area: Rect, pane: Pane, offset: usize) {
 fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
     // Where each title lands, as Tabs draws them: a space, the title, a space, the divider.
     let mut x = area.x;
-    for (i, tab) in Tab::ALL.iter().enumerate() {
+    let all = app.tabs();
+    for (i, tab) in all.iter().enumerate() {
         let width = format!("{} {}", i + 1, tab.title()).chars().count() as u16 + 2;
         app.regions.tabs.push((Rect::new(x, area.y, width, 1), *tab));
         x += width + 1;
     }
-    let titles = Tab::ALL.iter().enumerate().map(|(i, tab)| format!("{} {}", i + 1, tab.title()));
-    let index = Tab::ALL.iter().position(|t| *t == app.tab).unwrap_or(0);
-    let user = format!("{} {} ", if app.online { "●" } else { "○" }, app.client.session.username);
+    let titles = all.iter().enumerate().map(|(i, tab)| format!("{} {}", i + 1, tab.title()));
+    let index = all.iter().position(|t| *t == app.tab).unwrap_or(0);
+    let notices = match app.unread_notices {
+        0 => String::new(),
+        1 => "1 notice (!)  ".to_owned(),
+        many => format!("{many} notices (!)  "),
+    };
+    let user = format!("{notices}{} {} ", if app.online { "●" } else { "○" }, app.client.session.username);
     let [left, right] =
         Layout::horizontal([Constraint::Min(10), Constraint::Length(user.chars().count() as u16)]).areas(area);
     let tabs = Tabs::new(titles).select(index).highlight_style(Style::new().fg(ACCENT).bold()).divider("│");
@@ -106,6 +117,9 @@ fn hint(app: &App) -> &'static str {
             MailFocus::Reader => {
                 "r reply  R all  f forward  A attachments  m move  d delete  n/p next/prev  Esc back  ? help"
             }
+            _ if app.mailbox().is_some_and(|m| m.role.as_deref() == Some("drafts")) => {
+                "Enter open  e go on writing  c write  / search  m move  d delete  t threads  ? help"
+            }
             _ => "Enter open  c write  / search  r reply  m move  d delete  u read  s flag  t threads  ? help",
         },
         Tab::Files => {
@@ -115,6 +129,12 @@ fn hint(app: &App) -> &'static str {
             "Enter details  n new  e edit  E edit this one  D delete  a accept  m maybe  x decline  [ ] week  t today"
         }
         Tab::Contacts => "/ search  n new  e edit  D delete  c write to  X save .vcf  I import  ? help",
+        Tab::Tasks => match app.tasks_focus {
+            TasksFocus::Lists => "Enter to the tasks  a add  n new list  N encrypted list  R rename  D delete  ? help",
+            TasksFocus::Tasks => {
+                "Space done/open  a add  s subtask  n new  e edit  E edit this one  m move  D delete  z completed  ← lists  ? help"
+            }
+        },
     }
 }
 
@@ -428,6 +448,109 @@ fn draw_contacts(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(pane("Card", false)).wrap(Wrap { trim: false }), right);
 }
 
+fn draw_tasks(frame: &mut Frame, app: &mut App, area: Rect) {
+    let [left, right] = Layout::horizontal([Constraint::Length(28), Constraint::Min(20)]).areas(area);
+    let mut items = vec![ListItem::new("Today").bold()];
+    items.extend(app.tasks.lists.iter().map(|list| {
+        let shared = if list.shared.is_some() { "⇆ " } else { "" };
+        let lock = if list.is_encrypted() { " 🔒" } else { "" };
+        ListItem::new(format!("{shared}{}{lock}", list_name(list)))
+    }));
+    let lists =
+        List::new(items).block(pane("Tasks", app.tasks_focus == TasksFocus::Lists)).highlight_style(highlight());
+    frame.render_stateful_widget(lists, left, &mut app.tasks.chosen);
+    let offset = app.tasks.chosen.offset();
+    reachable(app, left, Pane::TaskLists, offset);
+
+    let now = jiff::ZonedDateTime::now().datetime();
+    let width = right.width.saturating_sub(2) as usize;
+    let today = app.task_list().is_none();
+    let rows = app.tasks.rows.iter().map(|row| task_line(app, *row, now, width, today));
+    let mut items: Vec<ListItem> = rows.collect();
+    if items.is_empty() {
+        let empty = if today { "nothing is due today" } else { "nothing to do here" };
+        // What could not be read is not nothing.
+        let text = match (app.tasks.shut.is_some(), today) {
+            (true, false) => "",
+            _ => empty,
+        };
+        items.push(ListItem::new(Line::from(text).fg(DIM)));
+    }
+    let name = app.task_list().map_or_else(|| now.strftime("Today, %a %d %b").to_string(), list_name);
+    let mut block = pane(&name, app.tasks_focus == TasksFocus::Tasks);
+    if let Some(shut) = app.tasks.shut {
+        let what = if today { "an encrypted list is left out" } else { "this list is end-to-end encrypted" };
+        let why = match shut {
+            Shut::NotGiven => "you were not given its key yet",
+            Shut::Locked if app.e2e.has_key() => "K unlocks your key",
+            Shut::Locked => "your account has no key",
+        };
+        block = block.title_bottom(Line::from(format!(" {what}: {why} ")).fg(Color::Yellow));
+    }
+    let list = List::new(items).block(block).highlight_style(highlight());
+    frame.render_stateful_widget(list, right, &mut app.tasks.list);
+    let offset = app.tasks.list.offset();
+    reachable(app, right, Pane::Tasks, offset);
+}
+
+fn task_line(app: &App, row: Row, now: jiff::civil::DateTime, width: usize, today: bool) -> ListItem<'static> {
+    let (index, depth) = match row {
+        Row::Task { index, depth } => (index, depth),
+        Row::Completed(count) => {
+            let mark = if app.tasks.unfolded { "▾" } else { "▸" };
+            return ListItem::new(Line::from(format!("{mark} Completed ({count})")).fg(DIM));
+        }
+    };
+    let Some(task) = app.tasks.tasks.get(index) else { return ListItem::new("") };
+    let list = app.list_of(task);
+    let mark = if task.is_closed() { "[x] " } else { "[ ] " };
+    let priority = match task.priority {
+        Some(1..=4) => Span::from("! ").fg(Color::Red).bold(),
+        Some(5) => Span::from("! ").fg(Color::Yellow),
+        _ => Span::from("  "),
+    };
+    let mut after = String::new();
+    if task.is_recurring() {
+        after.push_str(" ↻");
+    }
+    if task.is_private() && !is_withheld(task, list) {
+        after.push_str(" (private)");
+    }
+    if task.description.as_deref().is_some_and(|notes| !notes.trim().is_empty()) {
+        after.push_str(" ≡");
+    }
+    // Among today's: which list it is in.
+    let place = list.filter(|_| today).map(|list| format!("  {}", list_name(list))).unwrap_or_default();
+    let due = due_text(task, now.date()).unwrap_or_default();
+    let indent = "  ".repeat(depth);
+    let used = indent.len() + 6 + [&after, &place, &due].map(|part| part.chars().count()).iter().sum::<usize>() + 2;
+    let room = width.saturating_sub(used);
+    let whole = title(task, list);
+    let mut name: String = whole.chars().take(room).collect();
+    if whole.chars().count() > room && room > 0 {
+        name.pop();
+        name.push('…');
+    }
+    let pad = room.saturating_sub(name.chars().count()) + 2;
+    let name = if task.is_closed() {
+        Span::from(name).crossed_out().fg(DIM)
+    } else if is_withheld(task, list) {
+        Span::from(name).italic().fg(DIM)
+    } else {
+        Span::from(name)
+    };
+    let overdue = is_overdue(task, now);
+    ListItem::new(Line::from(vec![
+        Span::from(format!("{indent}{mark}")).fg(if task.is_closed() { DIM } else { ACCENT }),
+        priority,
+        name,
+        Span::from(after).fg(DIM),
+        Span::from(place).fg(DIM),
+        Span::from(" ".repeat(pad)),
+        if overdue { Span::from(due).fg(Color::Red).bold() } else { Span::from(due).fg(DIM) },
+    ]))
+}
+
 fn centered(area: Rect, width: u16, height: u16) -> Rect {
     let [area] = Layout::horizontal([Constraint::Length(width.min(area.width))]).flex(Flex::Center).areas(area);
     let [area] = Layout::vertical([Constraint::Length(height.min(area.height))]).flex(Flex::Center).areas(area);
@@ -454,7 +577,7 @@ fn list_popup(
 
 fn text_popup(frame: &mut Frame, region: &mut Option<PopupRegion>, title: &str, text: Text, footer: &str) {
     let height = text.lines.len() as u16 + 2;
-    let area = centered(frame.area(), 76, height.clamp(5, 30));
+    let area = centered(frame.area(), 76, height.clamp(5, 45));
     *region = Some(PopupRegion { area, ..PopupRegion::default() });
     frame.render_widget(Clear, area);
     let block = pane(title, true).title_bottom(Line::from(format!(" {footer} ")).fg(DIM));
@@ -463,11 +586,36 @@ fn text_popup(frame: &mut Frame, region: &mut Option<PopupRegion>, title: &str, 
 
 fn draw_popup(frame: &mut Frame, app: &App, popup: &Popup, region: &mut Option<PopupRegion>) {
     match popup {
-        Popup::Help => text_popup(frame, region, "Keys", Text::raw(HELP), "any key closes"),
+        Popup::Help => text_popup(frame, region, "Keys", Text::raw(help(app.tab)), "any key closes"),
         Popup::Info { title, text } => text_popup(frame, region, title, Text::raw(text.clone()), "any key closes"),
         Popup::Move { selected, .. } => {
             let items = app.mail.mailboxes.iter().map(|m| ListItem::new(m.name.clone())).collect();
             list_popup(frame, region, "Move to", items, *selected, "Enter move  Esc cancel");
+        }
+        Popup::MoveTask { lists, selected, .. } => {
+            let items = lists.iter().map(|list| ListItem::new(list_name(list))).collect();
+            list_popup(frame, region, "Move to", items, *selected, "Enter move  Esc cancel");
+        }
+        Popup::Notices { list, selected } => {
+            let mut items: Vec<ListItem> = list
+                .iter()
+                .map(|notice| {
+                    let mark = if notice.is_read { "  " } else { "● " };
+                    let title = Line::from(vec![
+                        Span::from(mark).fg(ACCENT),
+                        Span::from(app::notice_title(notice)),
+                        Span::from(format!("  {}", app::time_text(&notice.created))).fg(DIM),
+                    ]);
+                    let mut lines = vec![if notice.is_read { title } else { title.bold() }];
+                    let more = notice.text.iter().chain(&notice.link).flat_map(|text| text.lines());
+                    lines.extend(more.take(4).map(|text| Line::from(format!("  {text}")).fg(DIM)));
+                    ListItem::new(lines)
+                })
+                .collect();
+            if items.is_empty() {
+                items.push(ListItem::new(Line::from("no notices").fg(DIM)));
+            }
+            list_popup(frame, region, "Notices", items, *selected, "Enter read/unread  a archive  x remove  Esc close");
         }
         Popup::Attachments { selected } => {
             let items = app
@@ -517,7 +665,7 @@ fn draw_popup(frame: &mut Frame, app: &App, popup: &Popup, region: &mut Option<P
                 lines.push(Line::from(format!("Bcc:     {}", format_addresses(&message.draft.bcc))));
             }
             lines.push(Line::from(format!("Subject: {}", message.draft.subject)));
-            let files = message.draft.attachments.len() + message.files.len();
+            let files = message.draft.attachments.len() + message.inline.len() + message.files.len();
             if files > 0 {
                 lines.push(Line::from(format!("Files:   {files}")));
             }
@@ -544,6 +692,7 @@ fn draw_popup(frame: &mut Frame, app: &App, popup: &Popup, region: &mut Option<P
                 app::Edit::Message(_) => "message",
                 app::Edit::Event { .. } => "event",
                 app::Edit::Card { .. } => "contact",
+                app::Edit::Task(_) => "task",
                 app::Edit::Vacation(_) => "vacation response",
             };
             let text = Text::from(vec![Line::from(error.clone()).fg(Color::Red)]);
@@ -646,15 +795,26 @@ fn draw_popup(frame: &mut Frame, app: &App, popup: &Popup, region: &mut Option<P
     }
 }
 
+/// The help, what is said of the area shown first: a small terminal does not show all of it.
+fn help(tab: Tab) -> String {
+    let mut parts: Vec<&str> = HELP.split("\n\n").collect();
+    if let Some(index) = parts.iter().position(|part| part.starts_with(tab.title())) {
+        let part = parts.remove(index);
+        parts.insert(1, part);
+    }
+    parts.join("\n\n")
+}
+
 const HELP: &str = "\
-Everywhere   1–4 or Tab: Mail, Files, Calendar, Contacts    g or F5: load again
-             ?: this help    q or Ctrl-C: quit    Esc: back
+Everywhere   1–5 or Tab: Mail, Files, Calendar, Contacts, Tasks    g or F5: load again
+             !: notices (Enter read/unread, a archive, x remove)    ?: this help    q or Ctrl-C: quit    Esc: back
 Lists        j/k or ↑/↓ move, Enter or l open, h or ← back, PgUp/PgDn
 Mouse        a click chooses (a second one opens), the wheel moves; Shift+drag selects text
 
 Mail         c write   / search (Esc clears)   r reply   R reply to all
              f forward   m move   d delete (to the trash; there: for good)
              u read/unread   s flag   t conversations or single emails
+             e go on writing a draft
              a next account (in the mailboxes)   V vacation response
              K unlock your key with the recovery code (end-to-end
                encrypted mail; again: lock it)
@@ -674,5 +834,13 @@ Files        Enter open folder / versions of a file   ← or Backspace up
 
 Calendar     [ ] or ←/→ a week back/on   t today   Enter details
              n new   e edit   E edit one of a series   D delete   a accept   m maybe   x decline
+
 Contacts     / search   n new   e or Enter edit   D delete   c write to
-Events and contacts are written in the editor like messages.";
+
+Tasks        Space or x done/open (with what is open below)   Enter details
+             a add in one line   s add a subtask   n new, in the editor
+             e edit   E edit one of a series   m move   D delete
+             z show or fold the completed   K unlock your key (encrypted lists)
+Task lists   ← or h to them   n new   N new, encrypted   R rename   D delete
+
+Events, contacts and tasks are written in the editor like messages.";

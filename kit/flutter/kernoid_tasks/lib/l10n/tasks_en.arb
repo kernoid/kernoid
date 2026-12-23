@@ -12,13 +12,11 @@
       "name": {"type": "String"}
     }
   },
-  "deleteEncryptedConfirm": "Delete the task list {name} with everything in it? It is encrypted; how many tasks it holds is not known here.",
-  "@deleteEncryptedConfirm": {"placeholders": {"name": {"type": "String"}}},
   "listMenu": "What to do with this list",
   "sharedBy": "shared by {name}",
   "@sharedBy": {"placeholders": {"name": {"type": "String"}}},
   "noTaskLists": "No task lists",
-  "encryptedList": "This list is end-to-end encrypted. The app does not show its tasks yet.",
+  "encryptedList": "This list is end-to-end encrypted. Its tasks show once your key is unlocked.",
   "readOnlyList": "You may read this list, not change it. A reminder is your own.",
   "addTask": "Add a task",
   "addSubtask": "Add a subtask",
@@ -86,5 +84,9 @@
   "deleteWhich": "Delete only this task or the whole series?",
   "deleteTaskConfirm": "{count, plural, =0{Delete this task?} =1{Delete this task and the one below it?} other{Delete this task and the {count} below it?}}",
   "@deleteTaskConfirm": {"placeholders": {"count": {"type": "int"}}},
-  "taskGone": "This task is no longer there."
+  "taskGone": "This task is no longer there.",
+  "encryptedNotGiven": "This list is end-to-end encrypted, and you were not given its key yet.",
+  "newEncryptedList": "New encrypted list",
+  "newEncryptedListNote": "Only you can read its tasks. No reminders, and calendar programs do not show it.",
+  "noEncryptedReminders": "No reminders from an encrypted list: kernoid cannot read when something in it is due."
 }

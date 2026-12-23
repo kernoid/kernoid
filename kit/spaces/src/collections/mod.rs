@@ -149,6 +149,8 @@ pub struct Collection {
     pub properties: Properties,
     /// Whether this device may change it and what is in it.
     pub writable: bool,
+    /// Whether this device may remove it ([`remove_collection`]).
+    pub removable: bool,
     /// Other names and colours given at the same time ([`set_properties`] with any of them decides).
     pub conflicts: Vec<Conflict>,
 }
@@ -270,6 +272,7 @@ fn no_collection(stream: &StreamId) -> SyncError {
 /// The collections this device sees in a space, by name. Other streams – a vault's, another program's – are passed over.
 pub fn list<B: StreamBackend>(streams: &Streams<B>, space: &SpaceId) -> Result<Vec<Collection>> {
     let writable = may(streams, space, Permission::Write);
+    let removable = may(streams, space, Permission::Purge);
     let removed = removed(streams, space)?;
     let mut out = Vec::new();
     for state in streams.streams(space)? {
@@ -279,7 +282,7 @@ pub fn list<B: StreamBackend>(streams: &Streams<B>, space: &SpaceId) -> Result<V
         let found = merge(&changes_but(streams, space, &state.stream, &removed)?.itself);
         let Some(object) = found.object.filter(|_| !found.seen.is_empty()) else { continue };
         let (properties, conflicts) = (Properties::read(&object), found.conflicts);
-        out.push(Collection { stream: state.stream, properties, writable, conflicts });
+        out.push(Collection { stream: state.stream, properties, writable, removable, conflicts });
     }
     out.sort_by_cached_key(|found| (found.properties.name.to_lowercase(), found.stream.to_string()));
     Ok(out)
@@ -575,7 +578,7 @@ pub fn import<B: StreamBackend>(
     let contents = read(streams, space, stream)?;
     let mut done = Imported::default();
     let mut had: HashSet<String> = HashSet::new();
-    let (mut batch, mut full) = (Vec::new(), 0);
+    let mut batch = Vec::new();
     for object in objects {
         let name = object.get("title").or_else(|| object.get("uid")).and_then(Value::as_str).unwrap_or("?").to_owned();
         let made = creation(&contents, stream, object).and_then(|(uid, change)| {
@@ -583,33 +586,36 @@ pub fn import<B: StreamBackend>(
         });
         match made {
             Err(error) => done.refused.push(format!("{name}: {error}")),
-            Ok(change) => {
-                let size = change.to_string().len();
-                if !batch.is_empty() && full + size > MAX_BATCH {
-                    done.made += batch.len();
-                    write(streams, space, stream, std::mem::take(&mut batch))?;
-                    full = 0;
-                }
-                full += size;
-                batch.push(change);
-            }
+            Ok(change) => batch.push(change),
         }
     }
-    if !batch.is_empty() {
-        done.made += batch.len();
-        write(streams, space, stream, batch)?;
-    }
+    done.made = batch.len();
+    write_all(streams, space, stream, batch)?;
     Ok(done)
 }
 
-/// Writes what makes `wanted` of `shown`; nothing if that is nothing.
-fn write_difference<B: StreamBackend>(
+/// Writes changes, several in one event as far as they fit.
+fn write_all<B: StreamBackend>(
     streams: &mut Streams<B>,
     space: &SpaceId,
     stream: &StreamId,
-    shown: &Item,
-    wanted: Object,
+    changes: Vec<Value>,
 ) -> Result<()> {
+    let (mut batch, mut full) = (Vec::new(), 0);
+    for change in changes {
+        let size = change.to_string().len();
+        if !batch.is_empty() && full + size > MAX_BATCH {
+            write(streams, space, stream, std::mem::take(&mut batch))?;
+            full = 0;
+        }
+        full += size;
+        batch.push(change);
+    }
+    if batch.is_empty() { Ok(()) } else { write(streams, space, stream, batch) }
+}
+
+/// What makes `wanted` of `shown`; none if that is nothing.
+fn difference(takes: &BTreeSet<Kind>, shown: &Item, wanted: Object) -> Result<Option<Value>> {
     let (before, mut wanted) = (own(shown.object.clone()), own(wanted));
     if wanted.get("uid") != before.get("uid") || wanted.get("@type") != before.get("@type") {
         return Err(state_error("uid and @type stay as they are"));
@@ -619,11 +625,10 @@ fn write_difference<B: StreamBackend>(
     }
     let difference = writes(Some(&before), &wanted);
     if difference == Writes::default() {
-        return Ok(());
+        return Ok(None);
     }
-    let takes = read(streams, space, stream)?.properties.takes;
-    check(&wanted, &takes, size(&before))?;
-    write(streams, space, stream, vec![change_of(&shown.uid, &shown.seen, difference, false)])
+    check(&wanted, takes, size(&before))?;
+    Ok(Some(change_of(&shown.uid, &shown.seen, difference, false)))
 }
 
 /// Changes an object from how it was shown to how it is wanted, both whole. What arrived meanwhile stays: only the
@@ -635,7 +640,8 @@ pub fn change<B: StreamBackend>(
     shown: &Item,
     wanted: Object,
 ) -> Result<()> {
-    write_difference(streams, space, stream, shown, wanted)
+    let takes = read(streams, space, stream)?.properties.takes;
+    write_all(streams, space, stream, difference(&takes, shown, wanted)?.into_iter().collect())
 }
 
 /// Changes an object as it is now by a patch (RFC 8620, 5.3) – with the id of an instance only that one.
@@ -649,7 +655,70 @@ pub fn patch<B: StreamBackend>(
     let contents = read(streams, space, stream)?;
     let item = contents.wanted(id)?;
     let wanted = patched(&contents, item, id, patch)?;
-    write_difference(streams, space, stream, item, wanted)
+    write_all(streams, space, stream, difference(&contents.properties.takes, item, wanted)?.into_iter().collect())
+}
+
+/// Changes objects of any collections of a space by one patch, like [`patch`]; those of one collection in one event. What
+/// cannot be changed does not stop the rest: the first reason comes back once the others are done.
+pub fn patch_all<B: StreamBackend>(
+    streams: &mut Streams<B>,
+    space: &SpaceId,
+    ids: &[String],
+    patch: &Object,
+) -> Result<()> {
+    on_all(streams, space, ids, Some(patch))
+}
+
+/// Deletes objects of any collections of a space, like [`remove`]; as [`patch_all`] changes them.
+pub fn remove_all<B: StreamBackend>(streams: &mut Streams<B>, space: &SpaceId, ids: &[String]) -> Result<()> {
+    on_all(streams, space, ids, None)
+}
+
+/// Patches objects, or removes them. Several instances of one series are one change of it.
+fn on_all<B: StreamBackend>(
+    streams: &mut Streams<B>,
+    space: &SpaceId,
+    ids: &[String],
+    patch: Option<&Object>,
+) -> Result<()> {
+    let left_out = Object::from_iter([("excluded".to_owned(), json!(true))]);
+    let mut wanted: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for id in ids {
+        wanted.entry(id.split_once('_').map_or(id.as_str(), |(id, _)| id)).or_default().push(id);
+    }
+    let mut failed = None;
+    for collection in list(streams, space)? {
+        if wanted.is_empty() {
+            break;
+        }
+        let contents = read(streams, space, &collection.stream)?;
+        let mut changes = Vec::new();
+        wanted.retain(|whole, ids| {
+            let Some(item) = contents.item(whole) else { return true };
+            if patch.is_none() && ids.contains(whole) {
+                let gone = Written { seen: item.seen.clone(), gone: true, ..Written::default() };
+                changes.push(with_uid(&item.uid, &gone));
+                return false;
+            }
+            let mut changed = item.clone();
+            for id in ids {
+                match patched(&contents, &changed, id, patch.unwrap_or(&left_out)) {
+                    Ok(object) => changed.object = object,
+                    Err(error) => drop(failed.get_or_insert(error)),
+                }
+            }
+            match difference(&contents.properties.takes, item, changed.object) {
+                Ok(change) => changes.extend(change),
+                Err(error) => drop(failed.get_or_insert(error)),
+            }
+            false
+        });
+        write_all(streams, space, &collection.stream, changes)?;
+    }
+    if let Some(id) = wanted.into_values().flatten().next() {
+        failed.get_or_insert_with(|| state_error(format!("no such object: {id}")));
+    }
+    failed.map_or(Ok(()), Err)
 }
 
 /// The object `id` is of, as `patch` makes it: for an instance its series with another override.
@@ -717,7 +786,8 @@ pub fn remove<B: StreamBackend>(streams: &mut Streams<B>, space: &SpaceId, strea
 }
 
 /// Moves an object into another collection of the space, first made there and then deleted here; its new id. With `patch`
-/// it is changed on the way.
+/// it is changed on the way. One that is there already as it would be made is only deleted here: a move that stopped
+/// halfway can be made again.
 pub fn move_to<B: StreamBackend>(
     streams: &mut Streams<B>,
     space: &SpaceId,
@@ -732,9 +802,62 @@ pub fn move_to<B: StreamBackend>(
     let contents = read(streams, space, from)?;
     let item = contents.wanted(id)?;
     let object = patched(&contents, item, id, patch)?;
-    let made = create(streams, space, to, object)?;
+    let made = match read(streams, space, to)?.item(&id_of(to, &item.uid)) {
+        Some(there) if there.plain() == own(object.clone()) => there.id.clone(),
+        _ => create(streams, space, to, object)?,
+    };
     remove(streams, space, from, id)?;
     Ok(made)
+}
+
+/// Moves objects – what repeats as a whole, also by the id of an instance – into a collection of this space or another
+/// one, as they show: all are first made there and only then deleted here. What is not here any more is passed over, and
+/// what is there already as it is here is only deleted here: a move that stopped halfway can be made again. An object
+/// there with the same uid and other contents is left, and so is the one here; the reason comes back once the others are
+/// done.
+pub fn move_all<B: StreamBackend>(
+    streams: &mut Streams<B>,
+    from: &SpaceId,
+    ids: &[String],
+    to: (&SpaceId, &StreamId),
+) -> Result<()> {
+    let (space, stream) = to;
+    if !may(streams, from, Permission::Write) {
+        return Err(state_error("this device may not move anything out of the space"));
+    }
+    let there = read(streams, space, stream)?;
+    let wanted: BTreeSet<&str> = ids.iter().map(|id| id.split_once('_').map_or(id.as_str(), |(id, _)| id)).collect();
+    let (mut made, mut gone, mut failed) = (Vec::new(), Vec::new(), None);
+    let mut had: HashSet<String> = HashSet::new();
+    for collection in list(streams, from)? {
+        if (from, &collection.stream) == to {
+            continue;
+        }
+        let contents = read(streams, from, &collection.stream)?;
+        let mut leaves = Vec::new();
+        for item in wanted.iter().filter_map(|id| contents.item(id)) {
+            let known = there.item(&id_of(stream, &item.uid));
+            let new = match known {
+                Some(known) if known.plain() == item.plain() => Ok(None),
+                _ if !had.insert(item.uid.clone()) => Err(state_error(format!("twice: {}", item.uid))),
+                _ => creation(&there, stream, item.plain()).map(|(_, change)| Some(change)),
+            };
+            match new {
+                Ok(change) => {
+                    made.extend(change);
+                    let left = Written { seen: item.seen.clone(), gone: true, ..Written::default() };
+                    leaves.push(with_uid(&item.uid, &left));
+                }
+                Err(error) => drop(failed.get_or_insert(error)),
+            }
+        }
+        gone.push((collection.stream, leaves));
+    }
+    write_all(streams, space, stream, made)?;
+    for (stream, leaves) in gone {
+        write_all(streams, from, &stream, leaves)?;
+    }
+    failed.map_or(Ok(()), Err)
 }
 
 /// The collection an object is in, by its id or an instance's.

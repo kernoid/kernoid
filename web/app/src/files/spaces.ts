@@ -76,7 +76,7 @@ function spaceOf(node: FileNode): string {
 
 async function sealCode(code: Uint8Array, to: string[]): Promise<string> {
   const ring = await unlockedRing();
-  if (!ring) throw new JmapError("locked", "unlock your key first (account page)");
+  if (!ring) throw new JmapError("locked");
   return base64(ring.encrypt(code, to, undefined, false));
 }
 
@@ -84,7 +84,7 @@ async function sealCode(code: Uint8Array, to: string[]): Promise<string> {
  * sealed to its own key, the directory naming the space. Returns the directory's id. */
 export async function create(jmap: Jmap, accountId: string, parent: string | null, name: string): Promise<string> {
   const own = e2e.unlocked;
-  if (!own) throw new JmapError("locked", "unlock your key first (account page)");
+  if (!own) throw new JmapError("locked");
   await vaults(jmap);
   const me = jmap.account(FILENODE);
   const founded = await call<{ space: string; code: Uint8Array }>("found", relay(jmap), null, "web", me, name);
@@ -111,7 +111,7 @@ export async function enter(jmap: Jmap, accountId: string, node: FileNode): Prom
   // A page removed from the vault – its member came in again at another level – forgets it and comes in anew.
   if ((await call<boolean>("hasSpace", space)) && (await call<boolean>("sync", space))) return true;
   const ring = await unlockedRing();
-  if (!ring) throw new JmapError("locked", "unlock your key first (account page)");
+  if (!ring) throw new JmapError("locked");
   const result = await jmap.call<{ list: { sealed: string | null }[] }>(USING, "VaultKey/get", { accountId, ids: [node.id] });
   const sealed = result.list[0]?.sealed;
   if (!sealed) return false;
@@ -284,7 +284,7 @@ export async function removeMember(jmap: Jmap, accountId: string, node: FileNode
 /** Copies an OpenPGP vault (KPR 0006, 6) into a new vault on a space beside it – name, directories, files, members –;
  * returns the new vault's id. The old one stays until it is removed. */
 export async function moveVault(jmap: Jmap, accountId: string, old: FileNode): Promise<string> {
-  if (old.locked || !old["kernoid:vault"]) throw new JmapError("locked", "the vault's key is not at hand");
+  if (old.locked || !old["kernoid:vault"]) throw new JmapError("locked");
   const id = await create(jmap, accountId, old.parentId, old.name);
   const got = await jmap.call<{ list: FileNode[] }>([FILENODE], "FileNode/get", { accountId, ids: [id], properties: ["kernoid:space"] });
   const target: FileNode = { ...old, id, "kernoid:space": got.list[0]?.["kernoid:space"] ?? null };

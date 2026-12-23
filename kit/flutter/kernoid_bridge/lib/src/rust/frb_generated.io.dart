@@ -130,6 +130,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ReplyPhrases dco_decode_box_autoadd_reply_phrases(dynamic raw);
 
   @protected
+  Shut dco_decode_box_autoadd_shut(dynamic raw);
+
+  @protected
   Task dco_decode_box_autoadd_task(dynamic raw);
 
   @protected
@@ -352,6 +355,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoticeChoice? dco_decode_opt_box_autoadd_notice_choice(dynamic raw);
 
   @protected
+  Shut? dco_decode_opt_box_autoadd_shut(dynamic raw);
+
+  @protected
   Task? dco_decode_opt_box_autoadd_task(dynamic raw);
 
   @protected
@@ -386,6 +392,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SendPlan dco_decode_send_plan(dynamic raw);
+
+  @protected
+  Shut dco_decode_shut(dynamic raw);
 
   @protected
   SyncReport dco_decode_sync_report(dynamic raw);
@@ -530,6 +539,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReplyPhrases sse_decode_box_autoadd_reply_phrases(SseDeserializer deserializer);
+
+  @protected
+  Shut sse_decode_box_autoadd_shut(SseDeserializer deserializer);
 
   @protected
   Task sse_decode_box_autoadd_task(SseDeserializer deserializer);
@@ -754,6 +766,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NoticeChoice? sse_decode_opt_box_autoadd_notice_choice(SseDeserializer deserializer);
 
   @protected
+  Shut? sse_decode_opt_box_autoadd_shut(SseDeserializer deserializer);
+
+  @protected
   Task? sse_decode_opt_box_autoadd_task(SseDeserializer deserializer);
 
   @protected
@@ -788,6 +803,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SendPlan sse_decode_send_plan(SseDeserializer deserializer);
+
+  @protected
+  Shut sse_decode_shut(SseDeserializer deserializer);
 
   @protected
   SyncReport sse_decode_sync_report(SseDeserializer deserializer);
@@ -941,6 +959,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_reply_phrases(ReplyPhrases self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_shut(Shut self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_task(Task self, SseSerializer serializer);
@@ -1165,6 +1186,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_notice_choice(NoticeChoice? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_shut(Shut? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_task(Task? self, SseSerializer serializer);
 
   @protected
@@ -1199,6 +1223,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_send_plan(SendPlan self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shut(Shut self, SseSerializer serializer);
 
   @protected
   void sse_encode_sync_report(SyncReport self, SseSerializer serializer);

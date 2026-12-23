@@ -16,7 +16,10 @@ use std::{
 
 use kernoid_tui::{
     block, config,
-    jmap::{self, Client, push},
+    jmap::{
+        self, Client,
+        push::{self, Heard},
+    },
 };
 use ratatui::crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind},
@@ -26,7 +29,7 @@ use ratatui::crossterm::{
 use crate::app::{App, Background};
 
 kernoid_base::commands! {
-    /// kernoid in the terminal: mail, files, calendars and contacts.
+    /// kernoid in the terminal: mail, files, calendars, contacts and tasks.
     ///
     /// The password is an app password (made in the account settings); it comes from KERNOID_PASSWORD, from
     /// --password-command, or is asked for – never give it as an argument. With --device, no password: the app shows a
@@ -125,7 +128,13 @@ fn run(args: Args) -> Result<(), String> {
     let pushed = sender.clone();
     {
         let _runtime = kernoid_tui::RUNTIME.enter();
-        push::listen(client.clone(), move |event| pushed.send(Background::Push(event)).is_ok());
+        push::listen_with_alerts(client.clone(), move |heard| {
+            let event = match heard {
+                Heard::Push(push) => Background::Push(push),
+                Heard::TaskAlert(alert) => Background::Alert(alert),
+            };
+            pushed.send(event).is_ok()
+        });
     }
     let mut app = App::new(client, downloads, sender, config::recovery_code());
     let mut terminal = ratatui::try_init().map_err(|e| e.to_string())?;
@@ -151,6 +160,7 @@ fn run(args: Args) -> Result<(), String> {
             while let Ok(event) = receiver.try_recv() {
                 app.background(event);
             }
+            app.check_day();
             if event::poll(Duration::from_millis(150)).map_err(|e| e.to_string())? {
                 match event::read().map_err(|e| e.to_string())? {
                     Event::Key(key) if key.kind == KeyEventKind::Press => app.key(key),
@@ -228,7 +238,7 @@ fn log_in_as_device(session_url: &str, forget: bool, options: &jmap::Options) ->
     Ok(client)
 }
 
-/// Opens a text – a message, an event, a contact – in `$VISUAL` or `$EDITOR` (`vi` without either); what the user
+/// Opens a text – a message, an event, a contact, a task – in `$VISUAL` or `$EDITOR` (`vi` without either); what the user
 /// wrote, once the editor closed.
 fn edit(text: &str) -> Result<String, String> {
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();

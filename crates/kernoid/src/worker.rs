@@ -46,6 +46,12 @@ pub(crate) async fn start(process: &mut Process) -> error::Result<()> {
         let callers = kernoid_server::Callers::new(stores.identity(), config.services);
         process.spawn(async move { pusher.run(events, jmap, callers, stop).await });
     }
+    // As `kernoid migrate` does after a restore; without object storage the work goes on, and the next start asks again.
+    match kernoid_server::removal::after_restore(&stores, &stores.privacy()?).await {
+        Ok(0) => {}
+        Ok(subjects) => tracing::warn!(subjects, "subjects erased after the backup was taken are erased again"),
+        Err(error) => tracing::error!(%error, "the list of erased subjects could not be applied"),
+    }
     let running = work.start(jobs::stores::queue(&stores), process.shutdown.clone()).await;
     process.spawn(running.context("the schedules of kernoid's work")?);
     for (module, job) in process.modules.jobs(process.module_context()) {

@@ -189,26 +189,34 @@ impl<B: StreamBackend> Streams<B> {
         Ok(opened.iter().filter(|stream| !known.contains(stream)).cloned().collect())
     }
 
-    /// Takes what a peer answered to a `pull` asked with `asked`.
+    /// Takes what a peer answered to a `pull`, with `kept` the cursor kept of it. `beyond`: it was asked from a later
+    /// place, since what comes before is left there for want of room ([`PeerReport::left`]); then, and if records are
+    /// left now, the place kept stays, but for the roster.
     pub(crate) fn take_pulled(
         &mut self,
         space: &SpaceId,
         peer: &DeviceKeyId,
-        asked: Option<&Cursor>,
+        kept: Option<&Cursor>,
+        beyond: bool,
         opened: &[StreamId],
         pulled: Pulled,
     ) -> Result<PeerReport, SyncError> {
         self.whole(space, |streams| {
             let mut report = streams.absorb_canonical(space, pulled.roster, pulled.records)?;
             // Another connection, or what was just taken, may have set the place back.
-            if streams.cursor(space, peer)?.as_ref() == asked && !report.again {
-                if pulled.reset && asked.is_some() {
+            if streams.cursor(space, peer)?.as_ref() == kept && !report.again {
+                if pulled.reset && kept.is_some() {
                     streams.peers()?.reset_peers(space, Some(peer))?;
                     for stream in opened {
                         streams.peers()?.add_peer_opened(space, peer, stream)?;
                     }
                 }
-                let text = serde_json::to_string(&pulled.cursor).expect("JSON");
+                let mut cursor = pulled.cursor;
+                if beyond || report.left.is_some() {
+                    let place = kept.filter(|_| !pulled.reset).map(|kept| (kept.at, kept.record.clone()));
+                    (cursor.at, cursor.record) = place.unwrap_or_default();
+                }
+                let text = serde_json::to_string(&cursor).expect("JSON");
                 streams.peers()?.set_peer_cursor(space, peer, &text)?;
             } else {
                 report.again = true;
@@ -217,7 +225,7 @@ impl<B: StreamBackend> Streams<B> {
         })
     }
 
-    /// Takes what a peer answered to a `backfill`; `done` are the streams complete with it.
+    /// Takes what a peer answered to a `backfill`; `done` are the streams complete with it – unless records are left.
     pub(crate) fn take_backfilled(
         &mut self,
         space: &SpaceId,
@@ -229,7 +237,7 @@ impl<B: StreamBackend> Streams<B> {
         self.whole(space, |streams| {
             let mut report = streams.absorb_canonical(space, Vec::new(), records)?;
             if streams.cursor(space, peer)?.as_ref() == asked && !report.again {
-                for stream in done {
+                for stream in done.iter().filter(|_| report.left.is_none()) {
                     streams.peers()?.add_peer_opened(space, peer, stream)?;
                 }
             } else {
@@ -396,14 +404,15 @@ impl<B: StreamBackend> Streams<B> {
         }
         // Noted first: after a break in between it is only fetched again. The other way round it would be here, and
         // nobody would get it from this device.
-        self.peers()?.add_peer_original(space, stream, part)?;
+        self.peers()?.add_peer_original(space, stream, part, Some(size))?;
+        self.rooms.recount_originals();
         Ok(blobs.put_verified(part, size, sealed)?)
     }
 
     /// Notes that parts held already belong to a stream (too), so that this device hands them on to who reads it.
     pub fn note_originals(&self, space: &SpaceId, stream: &StreamId, parts: &[Sha256Hash]) -> Result<(), SyncError> {
         for part in parts {
-            self.peers()?.add_peer_original(space, stream, part)?;
+            self.peers()?.add_peer_original(space, stream, part, None)?;
         }
         Ok(())
     }

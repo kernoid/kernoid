@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Events, contacts and the vacation response written in the user's editor, like messages (`compose`): header
-//! lines, a blank line, then the text – the description of an event, the note of a contact, the reply. Lines starting
-//! with `#` are hints and are ignored.
+//! Events, tasks, contacts and the vacation response written in the user's editor, like messages (`compose`): header
+//! lines, a blank line, then the text – the description of an event, the notes of a task or a contact, the reply. Lines
+//! starting with `#` are hints and are ignored.
 
-use jiff::civil::{Date, DateTime};
+use jiff::{
+    SignedDuration,
+    civil::{Date, DateTime},
+};
 
 use crate::jmap::{
     calendars::{EventForm, FREQUENCIES},
     contacts::{CONTEXTS, CardForm, FEATURES, Labelled},
     mail::Vacation,
+    tasks::{Reminder, TaskForm},
 };
+use crate::tasks::priority_name;
 
 /// The header lines and the text after the first blank line; `#` lines left out.
 fn split(text: &str) -> Result<(Vec<(String, String)>, String), String> {
@@ -106,6 +111,204 @@ pub fn parse_event(text: &str, form: &EventForm) -> Result<(EventForm, String), 
     }
     out.description = body;
     Ok((out, calendar))
+}
+
+/// A task in the editor: the SDK's form, and what that leaves out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskText {
+    pub form: TaskForm,
+    /// What those the list is shared with see of it: `public`, `private` or `secret`; `None` where that is not one's to
+    /// say.
+    pub privacy: Option<String>,
+    /// One instance of a task that repeats: always due, on a day or at a time as the others.
+    pub instance: bool,
+    /// Whether the server reminds of it: not of what it cannot read.
+    pub reminds: bool,
+}
+
+/// On the day at 9:00, and the day before: the reminders of a task due on a day, whose due time is its midnight.
+const ON_THE_DAY: SignedDuration = SignedDuration::from_hours(-9);
+const THE_DAY_BEFORE: SignedDuration = SignedDuration::from_hours(15);
+const AS_SET: &str = "as set in another program";
+const UNITS: [(&str, i64); 4] = [("week", 7 * 86_400), ("day", 86_400), ("hour", 3600), ("minute", 60)];
+
+/// A reminder as people write it.
+pub fn reminder_text(reminder: Reminder, all_day: bool) -> String {
+    match reminder {
+        Reminder::None => "none".into(),
+        Reminder::Other => AS_SET.into(),
+        Reminder::Before(ON_THE_DAY) if all_day => "on the day at 9:00".into(),
+        Reminder::Before(THE_DAY_BEFORE) if all_day => "the day before at 9:00".into(),
+        Reminder::Before(before) if before.is_zero() => "when due".into(),
+        Reminder::Before(before) => {
+            let seconds = before.as_secs().abs();
+            let side = if before.is_negative() { "after" } else { "before" };
+            let unit = UNITS.into_iter().find(|(_, length)| seconds % length == 0);
+            let (name, length) = unit.unwrap_or(("second", 1));
+            let many = if seconds / length == 1 { "" } else { "s" };
+            format!("{} {name}{many} {side}", seconds / length)
+        }
+    }
+}
+
+fn parse_reminder(text: &str, all_day: bool, was: Reminder) -> Result<Reminder, String> {
+    let text = text.trim().to_ascii_lowercase();
+    let wrong = || format!("not a reminder (none, when due, 10 minutes before …): {text}");
+    let before = match text.as_str() {
+        "" | "none" | "no" => return Ok(Reminder::None),
+        AS_SET if was == Reminder::Other => return Ok(was),
+        // The one of the other kind of due time is the nearest of this kind.
+        "when due" | "on the day" | "on the day at 9:00" => {
+            if all_day {
+                ON_THE_DAY
+            } else {
+                SignedDuration::ZERO
+            }
+        }
+        "the day before" | "the day before at 9:00" => {
+            if all_day {
+                THE_DAY_BEFORE
+            } else {
+                SignedDuration::from_hours(24)
+            }
+        }
+        text => {
+            let digits = text.chars().take_while(char::is_ascii_digit).count();
+            let count: i64 = text[..digits].parse().map_err(|_| wrong())?;
+            let (unit, side) = text[digits..].trim().split_once(' ').ok_or_else(wrong)?;
+            let unit = unit.trim_end_matches('s');
+            let length = match unit {
+                "min" | "minute" => 60,
+                "second" => 1,
+                "h" => 3600,
+                _ => UNITS.into_iter().find(|(name, _)| *name == unit).ok_or_else(wrong)?.1,
+            };
+            let seconds =
+                count.checked_mul(length).filter(|seconds| *seconds < 100 * 366 * 86_400).ok_or_else(wrong)?;
+            match side.trim() {
+                "before" => SignedDuration::from_secs(seconds),
+                "after" => SignedDuration::from_secs(-seconds),
+                _ => return Err(wrong()),
+            }
+        }
+    };
+    Ok(Reminder::Before(before))
+}
+
+/// The text the editor opens with for a task in `list`; `lists` are the names to choose from.
+pub fn render_task(task: &TaskText, list: &str, lists: &[String]) -> String {
+    let form = &task.form;
+    let mut out = format!("Title: {}\n", form.title);
+    let format = if form.all_day { "%Y-%m-%d" } else { "%Y-%m-%d %H:%M" };
+    out.push_str(&format!("Due: {}\n", form.due.map(|due| due.strftime(format).to_string()).unwrap_or_default()));
+    out.push_str("# Due: YYYY-MM-DD, or with a time: YYYY-MM-DD HH:MM\n");
+    out.push_str(&format!("Priority: {}\n", priority_name(form.priority)));
+    out.push_str("# Priority: none, high, medium, low\n");
+    if task.reminds {
+        out.push_str(&format!("Reminder: {}\n", reminder_text(form.reminder, form.all_day)));
+        out.push_str(
+            "# Reminder: none, when due, 10 minutes before, 1 hour before, 1 day before; without a time also\n",
+        );
+        out.push_str("#   on the day, the day before (both at 9:00)\n");
+    } else {
+        out.push_str("# No reminders from an encrypted list: kernoid cannot read when something in it is due.\n");
+    }
+    if !task.instance {
+        out.push_str(&format!("Repeat: {}\n", form.repeat.clone().unwrap_or_else(|| "none".into())));
+        out.push_str(&format!("# Repeat: none, {}\n", FREQUENCIES.join(", ")));
+        if form.repeat.is_some() {
+            out.push_str("# If you change the date or the repetition, the series begins anew on the date above.\n");
+        }
+        if let Some(privacy) = &task.privacy {
+            out.push_str(&format!("Privacy: {privacy}\n"));
+            out.push_str(
+                "# Privacy: what those you share the list with see – public: everything, private: only when it\n",
+            );
+            out.push_str("#   is, secret: nothing, not even that it is there\n");
+        }
+        out.push_str(&format!("List: {list}\n"));
+        if lists.len() > 1 {
+            out.push_str(&format!("# Lists: {}\n", lists.join(", ")));
+        }
+    }
+    out.push_str("# Notes follow the blank line.\n\n");
+    out.push_str(&form.description);
+    if !form.description.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
+/// Reads back a task, and the name of the list chosen.
+pub fn parse_task(text: &str, task: &TaskText) -> Result<(TaskText, String), String> {
+    let (fields, body) = split(text)?;
+    let mut out = task.clone();
+    let form = &mut out.form;
+    let mut list = String::new();
+    let mut reminder = None;
+    for (name, value) in fields {
+        match name.as_str() {
+            "title" => form.title = value,
+            "due" if value.is_empty() => (form.due, form.all_day) = (None, false),
+            "due" => (form.due, form.all_day) = (Some(time(&value)?), Date::strptime("%Y-%m-%d", &value).is_ok()),
+            "priority" => {
+                let value = value.to_ascii_lowercase();
+                // One of the numbers between stays while the word does.
+                if value != priority_name(form.priority) {
+                    form.priority = match value.as_str() {
+                        "none" | "" => 0,
+                        "high" => 1,
+                        "medium" => 5,
+                        "low" => 9,
+                        other => return Err(format!("priority: none, high, medium or low, not {other}")),
+                    };
+                }
+            }
+            "reminder" if task.reminds => reminder = Some(value),
+            "repeat" if !task.instance => {
+                let value = value.to_ascii_lowercase();
+                let known = |value: &str| FREQUENCIES.contains(&value) || task.form.repeat.as_deref() == Some(value);
+                form.repeat = match value.as_str() {
+                    "" | "none" | "no" => None,
+                    frequency if known(frequency) => Some(value),
+                    other => return Err(format!("repeat: none or {}, not {other}", FREQUENCIES.join(", "))),
+                }
+            }
+            "privacy" if task.privacy.is_some() && !task.instance => match value.to_ascii_lowercase().as_str() {
+                "" => out.privacy = Some("public".into()),
+                value if ["public", "private", "secret"].contains(&value) || task.privacy.as_deref() == Some(value) => {
+                    out.privacy = Some(value.to_owned())
+                }
+                other => return Err(format!("privacy: public, private or secret, not {other}")),
+            },
+            "list" if !task.instance => list = value,
+            other => return Err(format!("unknown header: {other}")),
+        }
+    }
+    if form.title.trim().is_empty() {
+        return Err("the task needs a title".into());
+    }
+    if let Some(text) = reminder {
+        form.reminder = parse_reminder(&text, form.all_day, task.form.reminder)?;
+    }
+    if form.due.is_none() {
+        if task.instance {
+            return Err("one task of a series is always due".into());
+        }
+        if form.repeat.is_some() {
+            return Err("a task that repeats needs a date it is due".into());
+        }
+        // One taken away with the date is no mistake, one newly set is.
+        if form.reminder != Reminder::None && form.reminder != task.form.reminder {
+            return Err("a reminder needs a date the task is due".into());
+        }
+        form.reminder = Reminder::None;
+    } else if task.instance && form.all_day != task.form.all_day {
+        let as_all = if task.form.all_day { "on a day" } else { "at a time" };
+        return Err(format!("this task of the series is due {as_all}, as the others"));
+    }
+    form.description = body;
+    Ok((out, list))
 }
 
 /// The text the editor opens with for the vacation response.
@@ -268,6 +471,114 @@ mod tests {
         assert!(parse_event(&edited.replace("Start: 2026-10-29 10:00", "Start: tomorrow"), &form()).is_err());
         assert!(parse_event(&edited.replace("Start: 2026-10-29 10:00", "Start: 2026-10-30 10:00"), &form()).is_err());
         assert!(parse_event(&edited.replace("Repeat: Weekly", "Repeat: hourly"), &form()).is_err());
+    }
+
+    fn task() -> TaskText {
+        let form = TaskForm::new("Water the plants", jiff::tz::TimeZone::UTC);
+        TaskText { form, privacy: Some("public".into()), instance: false, reminds: true }
+    }
+
+    #[test]
+    fn tasks() {
+        let lists = vec!["Tasks".to_owned(), "Garden".to_owned()];
+        let text = render_task(&task(), "Tasks", &lists);
+        assert!(text.contains("# Lists: Tasks, Garden\n"));
+        assert_eq!(parse_task(&text, &task()).unwrap(), (task(), "Tasks".into()));
+        let edited = text
+            .replace("Due: \n", "Due: 2026-12-24 18:00\n")
+            .replace("Priority: none", "Priority: High")
+            .replace("Reminder: none", "Reminder: 10 min before")
+            .replace("Repeat: none", "Repeat: Weekly")
+            .replace("Privacy: public", "Privacy: secret")
+            .replace("List: Tasks", "List: Garden")
+            + "Also the roses.\n";
+        let (parsed, list) = parse_task(&edited, &task()).unwrap();
+        assert_eq!((list.as_str(), parsed.privacy.as_deref()), ("Garden", Some("secret")));
+        let form = &parsed.form;
+        assert_eq!((form.priority, form.repeat.as_deref(), form.all_day), (1, Some("weekly"), false));
+        assert_eq!(form.reminder, Reminder::Before(SignedDuration::from_mins(10)));
+        assert_eq!(form.description, "Also the roses.");
+        // Written and read again it is the same; a number between the words stays.
+        let mut other = parsed.clone();
+        other.form.priority = 3;
+        assert_eq!(parse_task(&render_task(&other, "Garden", &lists), &other).unwrap().0, other);
+
+        // On a day: the reminder is the one of a day.
+        let day = edited.replace("2026-12-24 18:00", "2026-12-24").replace("10 min before", "the day before");
+        let (parsed, _) = parse_task(&day, &task()).unwrap();
+        assert!(parsed.form.all_day);
+        assert_eq!(parsed.form.reminder, Reminder::Before(THE_DAY_BEFORE));
+        assert!(render_task(&parsed, "Garden", &lists).contains("Due: 2026-12-24\n"));
+
+        for (from, to) in [
+            ("Title: Water the plants", "Title: "),
+            ("2026-12-24 18:00", "tomorrow"),
+            ("Priority: High", "Priority: urgent"),
+            ("10 min before", "sometimes"),
+            ("10 min before", "as set in another program"),
+            ("Repeat: Weekly", "Repeat: hourly"),
+            ("Privacy: secret", "Privacy: friends"),
+            // What repeats is due sometime, and so is what one is reminded of.
+            ("2026-12-24 18:00", ""),
+            ("List: Garden", "Place: Garden"),
+        ] {
+            assert!(edited.contains(from), "{from}");
+            assert!(parse_task(&edited.replace(from, to), &task()).is_err(), "{to}");
+        }
+        let reminded = edited.replace("2026-12-24 18:00", "").replace("Repeat: Weekly", "Repeat: none");
+        assert!(parse_task(&reminded, &task()).unwrap_err().contains("reminder"));
+    }
+
+    #[test]
+    fn one_task_of_a_series() {
+        let mut one = TaskText { instance: true, ..task() };
+        one.form.due = Some(DateTime::strptime("%Y-%m-%d %H:%M", "2026-12-24 18:00").unwrap());
+        one.form.reminder = Reminder::Other;
+        let text = render_task(&one, "Tasks", &[]);
+        assert!(!text.contains("Repeat:") && !text.contains("List:") && !text.contains("Privacy:"));
+        assert_eq!(parse_task(&text, &one).unwrap().0, one);
+        assert!(parse_task(&text.replace("Due: 2026-12-24 18:00", "Due: 2026-12-25"), &one).is_err());
+        assert!(parse_task(&text.replace("Due: 2026-12-24 18:00", "Due: "), &one).is_err());
+        assert!(parse_task(&text.replace("Title:", "Repeat: daily\nTitle:"), &one).is_err());
+        // Of an encrypted list: no reminder is offered or taken.
+        let sealed = TaskText { reminds: false, privacy: None, ..task() };
+        let text = render_task(&sealed, "Secret", &[]);
+        assert!(!text.contains("Reminder:") && !text.contains("Privacy:"));
+        assert!(parse_task(&text.replace("Title:", "Reminder: when due\nTitle:"), &sealed).is_err());
+        assert!(parse_task(&text.replace("Title:", "Privacy: secret\nTitle:"), &sealed).is_err());
+    }
+
+    #[test]
+    fn reminders() {
+        for (all_day, texts) in [
+            (false, ["none", "when due", "10 minutes before", "1 hour before", "1 day before", "2 weeks before"]),
+            (
+                true,
+                [
+                    "none",
+                    "on the day at 9:00",
+                    "the day before at 9:00",
+                    "1 hour before",
+                    "3 days before",
+                    "90 minutes after",
+                ],
+            ),
+        ] {
+            for text in texts {
+                let reminder = parse_reminder(text, all_day, Reminder::None).unwrap();
+                assert_eq!(reminder_text(reminder, all_day), text);
+            }
+        }
+        assert_eq!(parse_reminder(AS_SET, false, Reminder::Other), Ok(Reminder::Other));
+        // The other kind of due time.
+        assert_eq!(parse_reminder("when due", true, Reminder::None), Ok(Reminder::Before(ON_THE_DAY)));
+        assert_eq!(
+            reminder_text(parse_reminder("the day before", false, Reminder::None).unwrap(), false),
+            "1 day before"
+        );
+        for wrong in ["10", "10 min", "minutes before", "99999999999999 weeks before", "5 moons before"] {
+            assert!(parse_reminder(wrong, false, Reminder::None).is_err(), "{wrong}");
+        }
     }
 
     #[test]

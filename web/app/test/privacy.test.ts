@@ -43,7 +43,9 @@ describe("a request about one's data", () => {
     expect(isOpen(request({ state: "restricted" }))).toBe(true);
     expect(isOpen(request({ state: "done" }))).toBe(false);
     expect(stateText(request({ state: "restricted" }))).toBe("kept by a hold, out of use");
-    expect(stateText(request({ state: "waiting", grace_ends: "2026-12-15T10:00:00Z" }))).toMatch(/^out of use; erased for good on .*2026/);
+    const waiting = request({ state: "waiting", grace_ends: "2026-12-15T10:00:00Z" });
+    expect(stateText(waiting, Date.parse("2026-12-15T10:00:00Z"))).toBe("out of use; erased for good within minutes");
+    expect(stateText(waiting, Date.parse("2026-12-14T10:00:00Z"))).toMatch(/^out of use; erased for good on .*2026/);
     expect(stateText(request({ kind: "restrict", state: "done" }))).toBe("out of use");
   });
 });

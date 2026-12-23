@@ -193,6 +193,11 @@ the collection's key, which is shared like a vault's key.
 - JMAP: `kernoid:collectionKey` on `Calendar` and `AddressBook`; `kernoid:newEncrypted` (`publicKey`, `sealed`) on
   create; `SealedItem/get`, `SealedItem/set` (`collectionId`; `data`) – reading needs `read`, writing `write`;
   `CollectionKey/get`, `CollectionKey/set` (`members/<account id>`, for who administers the collection).
+- **Sharing** (KPR 0004, 9 and 14): a member's app that administers the collection grants access and wraps the key for
+  each account that has none, each member of a group too; an account without an OpenPGP key gets it when it is shared
+  again. Whoever it is not shared with any more loses access, and the app removes their copy of the key. The
+  collection's key stays the same, so a copy someone kept still opens entries they would get by other ways. **OPEN:** a
+  new key once someone is taken out – the server would have to replace the public key and all entries in one change.
 - CalDAV and CardDAV do not show such collections. The server cannot know when an event takes place: instances,
   free/busy and queries by time are computed by the apps, and no invitations are sent from such a calendar.
 
@@ -275,7 +280,9 @@ used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal
     - Nothing is written through a symbolic link in the folder, and a folder that is gone, or empty and another one than
       before, deletes nothing.
 
-    **OPEN:** clearing old versions; permissions and links of files; a directory `emptied` in this way is still
+    Each device clears old versions and the trash of its own copy after a time, under the rules of KPR 0012, 22.
+
+    **OPEN:** clearing old versions of a vault behind a relay; permissions and links of files; a directory `emptied` in this way is still
     shown in the trash by `vault::list`, which looks at one directory only.
 12. **System file managers.** Each file-manager integration is a device of its own: the app hands it a sealed store,
     the login kept for it and a sealed file of codes, into which it writes the code of each vault it enters. An item

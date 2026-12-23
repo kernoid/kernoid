@@ -2,6 +2,7 @@
 
 import 'package:flutter/services.dart';
 
+import 'package:kernoid_shell/app/events.dart';
 import 'package:kernoid_shell/app/format.dart';
 import 'package:kernoid_shell/app/save.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
@@ -23,7 +24,8 @@ const _pageSize = 50;
 
 /// Mail: the user's mailbox and the shared ones granted to them, each a tree of folders; a folder's messages – or,
 /// searched, the whole mailbox's –, chosen one by one or several at once to mark, move or delete; one message read.
-/// Side by side on wide screens, one after another on narrow ones.
+/// Side by side on wide screens, one after another on narrow ones. New mail, and what another device did, shows by
+/// itself.
 class MailPage extends StatefulWidget {
   const MailPage({super.key, required this.account});
 
@@ -62,11 +64,15 @@ class _MailPageState extends State<MailPage> {
   @override
   void initState() {
     super.initState();
+    _changes = ChangeListener(widget.account, const {'Email', 'Mailbox'}, _changed);
     _loadMailboxes();
   }
 
+  late final ChangeListener _changes;
+
   @override
   void dispose() {
+    _changes.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -86,6 +92,40 @@ class _MailPageState extends State<MailPage> {
       await _loadEmails(reset: true);
     } catch (error) {
       if (mounted) setState(() => _error = error);
+    }
+  }
+
+  /// Something changed elsewhere: the folders and what is shown of the list again, as far as it was scrolled, with what
+  /// is chosen. When that fails all stays: the next change, or pulling, asks again.
+  Future<void> _changed() async {
+    if (_boxes.length < _accounts.length) return _loadMailboxes();
+    final (account, mailbox, query, loaded) = (_accountId, _mailbox, _query, _emails.length);
+    try {
+      final boxes = {for (final a in _accounts) a.id: await widget.account.mailboxes(accountId: a.id)};
+      if (!mounted) return;
+      setState(() => _boxes.addAll(boxes));
+      if (mailbox == null || !boxes[account]!.any((b) => b.id == mailbox.id)) return await _loadMailboxes();
+      final page = await widget.account.emails(
+        accountId: account,
+        mailboxId: query.isEmpty ? mailbox.id : null,
+        search: query,
+        position: 0,
+        limit: loaded < _pageSize ? _pageSize : loaded,
+      );
+      if (!mounted || _accountId != account || _mailbox?.id != mailbox.id || _query != query) return;
+      // More was loaded meanwhile.
+      if (_loading || _emails.length != loaded) return await _changed();
+      setState(() {
+        _emails
+          ..clear()
+          ..addAll(page.emails);
+        _chosen.retainAll([for (final e in page.emails) e.id]);
+        _anchor = null;
+        _total = page.total;
+        _error = null;
+      });
+    } catch (_) {
+      // See above.
     }
   }
 

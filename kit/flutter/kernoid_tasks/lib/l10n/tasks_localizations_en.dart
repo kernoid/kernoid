@@ -37,11 +37,6 @@ class TasksLocalizationsEn extends TasksLocalizations {
   }
 
   @override
-  String deleteEncryptedConfirm(String name) {
-    return 'Delete the task list $name with everything in it? It is encrypted; how many tasks it holds is not known here.';
-  }
-
-  @override
   String get listMenu => 'What to do with this list';
 
   @override
@@ -53,7 +48,7 @@ class TasksLocalizationsEn extends TasksLocalizations {
   String get noTaskLists => 'No task lists';
 
   @override
-  String get encryptedList => 'This list is end-to-end encrypted. The app does not show its tasks yet.';
+  String get encryptedList => 'This list is end-to-end encrypted. Its tasks show once your key is unlocked.';
 
   @override
   String get readOnlyList => 'You may read this list, not change it. A reminder is your own.';
@@ -257,4 +252,17 @@ class TasksLocalizationsEn extends TasksLocalizations {
 
   @override
   String get taskGone => 'This task is no longer there.';
+
+  @override
+  String get encryptedNotGiven => 'This list is end-to-end encrypted, and you were not given its key yet.';
+
+  @override
+  String get newEncryptedList => 'New encrypted list';
+
+  @override
+  String get newEncryptedListNote => 'Only you can read its tasks. No reminders, and calendar programs do not show it.';
+
+  @override
+  String get noEncryptedReminders =>
+      'No reminders from an encrypted list: kernoid cannot read when something in it is due.';
 }

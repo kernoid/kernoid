@@ -4,6 +4,7 @@
   import { emptyText, resource, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
+  import { modal } from "../ui/modal.js";
   import { type FileNode, children, copyTo, isDirectory, move, sortNodes, stores } from "./model.js";
 
   let {
@@ -54,9 +55,11 @@
       busy = false;
     }
   }
+
+  const keyboard = modal(() => onclose(false));
 </script>
 
-<div class="overlay" role="dialog" aria-modal="true" aria-label={t("Copy or move")}>
+<div {@attach keyboard} class="overlay" role="dialog" aria-modal="true" aria-label={t("Copy or move")}>
   <form class="dialog" onsubmit={(event) => void submit(event)}>
     <h2>„{node.name}“</h2>
     <label>

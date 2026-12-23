@@ -2,7 +2,7 @@
 // Mail over JMAP (RFC 8621): mailboxes, the emails of one, one email to read, and sending.
 
 import { base64, e2e, lookup, OPENPGP, unlockedRing } from "../e2e/e2e.svelte.js";
-import { type Jmap, MAIL, SUBMISSION } from "../jmap.js";
+import { type Jmap, JmapError, MAIL, SUBMISSION } from "../jmap.js";
 
 export interface Mailbox {
   id: string;
@@ -386,7 +386,7 @@ export async function send(jmap: Jmap, draft: Draft, holdSeconds = 0): Promise<S
     for (const result of results) {
       const failed = (result.notCreated ?? {}) as Record<string, { type: string; description?: string }>;
       const first = Object.values(failed)[0];
-      if (first) throw new Error(first.description ?? first.type);
+      if (first) throw new JmapError(first.type, first.description);
     }
   }
   const created = (key: string, name: string) =>
@@ -427,7 +427,7 @@ function rfc5322Date(date: Date): string {
 async function sendSealed(jmap: Jmap, draft: Draft, recipients: string[], drafts: Mailbox, sent: Mailbox | undefined, holdSeconds: number): Promise<Sent> {
   const ring = await unlockedRing();
   const own = e2e.unlocked;
-  if (!ring || !own) throw new Error("the key is locked");
+  if (!ring || !own) throw new JmapError("locked");
   const module = await import("@kernoid/e2e");
   const accountId = draft.identity.accountId;
   const domain = draft.identity.email.split("@")[1] ?? "localhost";
@@ -490,7 +490,7 @@ async function sendSealed(jmap: Jmap, draft: Draft, recipients: string[], drafts
     for (const result of results) {
       const failed = (result.notCreated ?? {}) as Record<string, { type: string; description?: string }>;
       const first = Object.values(failed)[0];
-      if (first) throw new Error(first.description ?? first.type);
+      if (first) throw new JmapError(first.type, first.description);
     }
   }
   const created = (key: string, name: string) =>

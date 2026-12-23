@@ -277,8 +277,8 @@ fn server() -> Server {
             ("GET", "/v1/account/notification-preferences") => Answer::json(
                 200,
                 json!({ "preferences": [], "kinds": [{ "program": "kernoid", "program_name": "kernoid", "spec": {
-                    "name": "link.arrivals", "channels": ["mail", "push"], "delivery": { "every": "hourly" },
-                    "urgency": "normal", "may_be_mandatory": true, "security": false, "group": { "en": "{n}" } } }] }),
+                    "name": "link.arrivals", "title": { "en": "Files added", "de": "Dateien" }, "channels": ["mail", "push"], "delivery": { "every": "hourly" },
+                    "urgency": "normal", "mayBeMandatory": true, "security": false, "group": { "en": "{n}" } } }] }),
             ),
             ("POST", "/jmap/upload/A/") | ("POST", "/jmap/upload/D/") => Answer::json(
                 201,
@@ -635,6 +635,9 @@ async fn notifications_read_marked_and_their_preferences() {
     assert_eq!(preferences[0].setting["channels"], json!(["push"]));
     let kinds = notifications::kinds(&client).await.unwrap();
     assert_eq!((kinds[0].program.as_str(), kinds[0].name.as_str()), ("kernoid", "link.arrivals"));
+    assert_eq!((kinds[0].title("de-AT"), kinds[0].title("fr")), ("Dateien".into(), "Files added".into()));
+    let plain = notifications::Kind { titles: Default::default(), ..kinds[0].clone() };
+    assert_eq!(plain.title("de"), "kernoid: link.arrivals");
     assert_eq!(
         (kinds[0].channels.join(" "), kinds[0].every.as_str(), kinds[0].security),
         ("mail push".into(), "hourly", false)

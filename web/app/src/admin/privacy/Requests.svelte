@@ -72,6 +72,15 @@
     await action.run(() => need(admin.POST("/v1/privacy/requests/{id}/withdraw", { params: { path: { id: request.id } } })), t("The request is withdrawn."));
     await requests.refetch();
   }
+
+  const isErased = (request: Request): boolean => request.kind === "erase" && request.state === "done";
+
+  function askedText(request: Request): string {
+    const date = when(request.requested_at);
+    // Of an erased account the name is gone.
+    if (isErased(request) && request.requested_by === `account:${request.account}`) return t("asked for {date} by the person", { date });
+    return t("asked for {date} by {name}", { date, name: who(request.requested_by) });
+  }
 </script>
 
 <div class="toolbar">
@@ -88,8 +97,8 @@
     {#each shown as request (request.id)}
       <tr>
         <td class="name">
-          {request.kind === "erase" && request.state === "done" ? t("an erased account") : directory.name("account", request.account)}
-          <div class="small muted">{kindText(request.kind)} · {t("asked for {date} by {name}", { date: when(request.requested_at), name: who(request.requested_by) })}</div>
+          {isErased(request) ? t("an erased account") : directory.name("account", request.account)}
+          <div class="small muted">{kindText(request.kind)} · {askedText(request)}</div>
         </td>
         <td class="small">
           {stateText(request)}

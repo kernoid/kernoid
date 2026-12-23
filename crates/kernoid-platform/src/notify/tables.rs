@@ -168,6 +168,8 @@ fn versions() -> Vec<Vec<Step>> {
             add("notify_notices", Index::new("archived").up("archived_at").only(Only::present("archived_at"))),
             add("notify_destroyed", Index::new("old").up("at")),
         ],
+        // Beside `spec`, not in it: processes of 0.9 refuse a specification with a field they do not know.
+        vec![Step::AddField { to: "notify_kinds", field: Field::json("title").optional() }],
     ]
 }
 

@@ -13,6 +13,7 @@ use super::{
     files::FilesFocus,
     mail::MailFocus,
     select,
+    tasks::TasksFocus,
 };
 
 /// A list a click or the wheel can reach.
@@ -24,6 +25,8 @@ pub enum Pane {
     Nodes,
     Events,
     Cards,
+    TaskLists,
+    Tasks,
 }
 
 /// Where the last frame drew what the mouse can reach – written by the drawing, read by clicks.
@@ -68,7 +71,7 @@ impl App {
         if delta == 0
             && let Some(&(_, tab)) = self.regions.tabs.iter().find(|(area, _)| area.contains(at))
         {
-            let index = Tab::ALL.iter().position(|t| *t == tab).unwrap_or(0);
+            let index = self.tabs().iter().position(|t| *t == tab).unwrap_or(0);
             self.key(KeyEvent::from(KeyCode::Char((b'1' + index as u8) as char)));
             return;
         }
@@ -110,6 +113,8 @@ impl App {
             Pane::Nodes => (&self.files.list, self.files.nodes.len()),
             Pane::Events => (&self.calendar.list, self.calendar.events.len()),
             Pane::Cards => (&self.contacts.list, self.contacts.cards.len()),
+            Pane::TaskLists => (&self.tasks.chosen, self.tasks.lists.len() + 1),
+            Pane::Tasks => (&self.tasks.list, self.tasks.rows.len()),
         }
     }
 
@@ -120,6 +125,8 @@ impl App {
             Pane::Emails if self.mail_focus != MailFocus::Reader => self.mail_focus = MailFocus::List,
             Pane::Stores => self.files_focus = FilesFocus::Stores,
             Pane::Nodes => self.files_focus = FilesFocus::Nodes,
+            Pane::TaskLists => self.tasks_focus = TasksFocus::Lists,
+            Pane::Tasks => self.tasks_focus = TasksFocus::Tasks,
             _ => {}
         }
     }
@@ -150,6 +157,8 @@ impl App {
             Pane::Nodes => select(&mut self.files.list, self.files.nodes.len(), index),
             Pane::Events => select(&mut self.calendar.list, self.calendar.events.len(), index),
             Pane::Cards => select(&mut self.contacts.list, self.contacts.cards.len(), index),
+            Pane::TaskLists => self.choose_task_list(index),
+            Pane::Tasks => select(&mut self.tasks.list, self.tasks.rows.len(), index),
         }
     }
 

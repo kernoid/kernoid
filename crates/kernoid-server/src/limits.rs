@@ -21,6 +21,7 @@ use jiff::Timestamp;
 use kernoid_accounts::{
     AtMember, Identity, IdentityError,
     limits::{LimitDefaults, LimitScope, MAIL_REFUSED, MAIL_SENT},
+    page::{Page, Paged},
     role::{Admin, Permission},
     version::Versioned,
 };
@@ -32,7 +33,7 @@ use uuid::Uuid;
 use crate::{
     AppState, Problem,
     admin::{
-        AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, id, no_content, part, show,
+        AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, id, listed, no_content, part, show,
         tenant::TenantHeader,
     },
     cookie,
@@ -411,13 +412,16 @@ pub(crate) async fn remove(state: &AppState, admin: &Admin, name: &str, scope: &
     stands_now(state, admin, name, scope).await
 }
 
-pub(crate) async fn blocks(state: &AppState, admin: &Admin) -> Answer<Vec<SendingBlockView>> {
+pub(crate) async fn blocks(state: &AppState, admin: &Admin, page: &Page) -> Answer<Paged<SendingBlockView>> {
     admin.require(Permission::DirectoryRead)?;
-    let blocks = of(state)?.limits.blocks(&LimitScope::Tenant.key(admin.tenant())).await?;
-    let of_accounts = |block: &Block| block.meter == MAIL_SENT && block.scope.starts_with("account:");
-    let mut blocks: Vec<SendingBlockView> = blocks.into_iter().filter(of_accounts).map(Into::into).collect();
-    blocks.sort_by_key(SendingBlockView::key);
-    Ok(blocks)
+    // Accounts' scopes lie together, in the order of the accounts' ids.
+    const ACCOUNT: &str = "account:";
+    let after = page.after_id()?.map_or_else(|| ACCOUNT.to_owned(), |account| format!("{ACCOUNT}{account}"));
+    let within = LimitScope::Tenant.key(admin.tenant());
+    let rows = u32::try_from(page.rows()).unwrap_or(u32::MAX);
+    let mut found = of(state)?.limits.blocks(&within, Some((MAIL_SENT, &after)), rows).await?;
+    found.retain(|block| block.meter == MAIL_SENT && block.scope.starts_with(ACCOUNT));
+    Ok(page.of(found.into_iter().map(Into::into).collect(), SendingBlockView::key))
 }
 
 /// The block of an account of the tenant administered, if there is one.
@@ -539,7 +543,7 @@ pub(crate) async fn list_blocks(
     AdminSession(admin): AdminSession,
     PageQuery(page): PageQuery,
 ) -> Response {
-    part(&page, blocks(&state, &admin).await, SendingBlockView::key)
+    listed::<SendingBlockView, _>(blocks(&state, &admin, &page).await)
 }
 
 /// That an account may not send for now, and why (needs `directory.read`); `404` if it may.

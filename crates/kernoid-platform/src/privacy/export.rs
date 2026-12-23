@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exports (KPR 0020, 4.2): the archive is written while it is stored, in parts of 8 MiB (`kernoid_store::parts`), so
-//! that a mailbox or a file store larger than memory can be handed over. Its parts are garbage from the start, due
-//! when its link expires – nobody has to remember to remove it.
+//! that a mailbox or a file store larger than memory can be handed over. In kernoid its parts are garbage from the start,
+//! due when its link expires; a program without kernoid has [`Privacy::run_due`] remove them then.
 
 use std::{
     io::{self, Write},
@@ -9,17 +9,28 @@ use std::{
 };
 
 use bytes::Bytes;
-use futures_util::{Stream, stream};
+use futures_util::{Stream, StreamExt, TryStreamExt, stream};
 use jiff::Timestamp;
+use kernoid_db::{
+    Changes,
+    op::{at_most, is, present},
+};
 use kernoid_privacy::{
     archive::{ExportWriter, Manifest},
     holder::{ArchiveWriter, BoxFuture, Subject},
 };
-use kernoid_store::{BlobError, parts};
+use kernoid_store::parts;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use super::{Privacy, PrivacyError, RequestView, Result, events, events::RequestEvent, refused};
+use super::{
+    Privacy, PrivacyError, RequestView, Result, events,
+    events::RequestEvent,
+    log::Log,
+    objects::Outside,
+    refused,
+    tables::{of_owner, requests},
+};
 
 /// The archive of an export, ready to be handed over.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,32 +117,37 @@ impl Privacy {
         subject: &Subject,
         now: Timestamp,
     ) -> Result<()> {
-        let blobs = self.blobs.as_ref().ok_or(PrivacyError::NoObjectStorage)?;
+        if matches!(self.outside, Outside::Nothing) {
+            return Err(PrivacyError::NoObjectStorage);
+        }
         let object = format!("privacy/exports/{}", request.id);
         let expires = self.periods(instance, request.owner).await?.link_expires(now);
         let (out, taken) = mpsc::channel(2);
         let content = stream::unfold(taken, async |mut taken: mpsc::Receiver<_>| {
             taken.recv().await.map(|piece: Result<Bytes, String>| (piece, taken))
         });
-        let store = parts::put_unscanned(blobs, self.pool(), request.owner, &object, content, expires);
-        let (manifest, stored) = tokio::join!(self.write_archive(subject, now, out), store);
-        let (manifest, stored) = (manifest?, stored?);
+        let store = async {
+            match (&self.outside, &self.log) {
+                (Outside::Kernoid(blobs), Log::Kernoid(events)) => {
+                    let owner = request.owner;
+                    let stored = parts::put_unscanned(blobs, events.pool(), owner, &object, content, expires).await?;
+                    Ok(stored.size)
+                }
+                (Outside::Alone(sealed), _) => sealed.put_parts(&object, content).await,
+                _ => Err(PrivacyError::NoObjectStorage),
+            }
+        };
+        let (manifest, size) = tokio::join!(self.write_archive(subject, now, out), store);
+        let (manifest, size) = (manifest?, size?);
         let event = RequestEvent::Exported {
             object,
             manifest: kernoid_privacy::erasable::hash_hex(&manifest.to_canonical()),
             expires,
-            size: stored.size,
+            size,
         };
-        self.events()
-            .execute_with::<events::Request, String>(
-                instance,
-                request.owner,
-                &request.id.to_string(),
-                "system",
-                |_| Ok(vec![event.clone()]),
-                events::project_requests,
-            )
-            .await?;
+        let (owned, id) = ((instance, request.owner), request.id.to_string());
+        let exported = |_: &events::Request| Ok(vec![event.clone()]);
+        self.command(owned, &id, "system", exported, events::project_requests).await?;
         Ok(())
     }
 
@@ -169,28 +185,24 @@ impl Privacy {
     /// The archive of a finished export, while its link has not expired. The caller checks that whoever asks is the
     /// subject after a fresh login, or may manage privacy.
     pub async fn export_file(&self, id: Uuid, now: Timestamp) -> Result<ExportFile> {
-        let row = sqlx::query!(
-            "SELECT owner, subject, export_object, export_expires_at, export_size, export_manifest
-             FROM privacy_requests WHERE id = $1 AND kind = 'export' AND state = 'done'",
-            id
-        )
-        .fetch_optional(self.pool())
-        .await?
-        .ok_or(PrivacyError::NotFound)?;
-        let (Some(object), Some(expires), Some(size), Some(manifest)) =
-            (row.export_object, row.export_expires_at, row.export_size, row.export_manifest)
-        else {
-            return Err(PrivacyError::NotFound);
-        };
-        let expires = expires.to_jiff();
+        let done = requests().at([id]).when(is("kind", "export")).when(is("state", "done"));
+        let mut row = self.db.get(done).await?.ok_or(PrivacyError::NotFound)?;
+        let expires: Timestamp = row.get::<Option<_>>("export_expires_at")?.ok_or(PrivacyError::NotFound)?;
         if expires <= now {
             return Err(refused("the link has expired"));
         }
+        let (Some(object), Some(size), Some(manifest)) = (
+            row.take::<Option<String>>("export_object")?,
+            row.get::<Option<u64>>("export_size")?,
+            row.take::<Option<String>>("export_manifest")?,
+        ) else {
+            return Err(PrivacyError::NotFound);
+        };
         Ok(ExportFile {
             request: id,
-            owner: row.owner,
-            subject: row.subject,
-            size: size as u64,
+            owner: row.get("owner")?,
+            subject: row.take("subject")?,
+            size,
             manifest,
             expires,
             object,
@@ -198,42 +210,79 @@ impl Privacy {
     }
 
     /// The archive's bytes, part by part.
-    pub fn read_export(
-        &self,
-        file: &ExportFile,
-    ) -> Result<impl Stream<Item = Result<Bytes, BlobError>> + Send + use<>> {
-        let blobs = self.blobs.as_ref().ok_or(PrivacyError::NoObjectStorage)?;
-        let parts = file.size.div_ceil(parts::PART_SIZE as u64) as u32;
-        Ok(parts::read(blobs, file.owner, &file.object, parts, 0, file.size))
+    pub fn read_export(&self, file: &ExportFile) -> Result<impl Stream<Item = Result<Bytes>> + Send + use<>> {
+        Ok(match &self.outside {
+            Outside::Nothing => return Err(PrivacyError::NoObjectStorage),
+            Outside::Kernoid(blobs) => {
+                let parts = file.size.div_ceil(parts::PART_SIZE as u64) as u32;
+                let content = parts::read(blobs, file.owner, &file.object, parts, 0, file.size);
+                content.map_err(PrivacyError::from).boxed()
+            }
+            Outside::Alone(sealed) => sealed.read_parts(&file.object, file.size).boxed(),
+        })
     }
 
     /// The archive whole – for one known to be small.
     pub async fn export_archive(&self, id: Uuid, now: Timestamp) -> Result<Bytes> {
         let file = self.export_file(id, now).await?;
-        let blobs = self.blobs.as_ref().ok_or(PrivacyError::NoObjectStorage)?;
-        let parts = file.size.div_ceil(parts::PART_SIZE as u64) as u32;
-        Ok(parts::read_all(blobs, file.owner, &file.object, parts, file.size).await?)
+        let content: Vec<Bytes> = self.read_export(&file)?.try_collect().await?;
+        Ok(content.concat().into())
     }
 
-    /// The archives of `subject` are garbage at once, and their links lead nowhere.
-    pub(super) async fn forget_exports(&self, instance: Uuid, tenant: Uuid, subject: &str) -> Result<()> {
-        let mut tx = self.pool().begin().await?;
-        let exports = sqlx::query!(
-            "UPDATE privacy_requests SET export_expires_at = least(export_expires_at, now())
-             WHERE instance_id = $1 AND owner = $2 AND subject = $3 AND export_object IS NOT NULL
-             RETURNING export_object, export_size",
-            instance,
-            tenant,
-            subject,
-        )
-        .fetch_all(&mut *tx)
-        .await?;
-        for export in exports {
-            let (Some(object), Some(size)) = (export.export_object, export.export_size) else { continue };
-            let parts = (size as u64).div_ceil(parts::PART_SIZE as u64) as u32;
-            parts::mark_now(&mut tx, tenant, &object, parts).await?;
+    /// The archives of `subject` go, and their links lead nowhere.
+    pub(super) async fn forget_exports(
+        &self,
+        instance: Uuid,
+        tenant: Uuid,
+        subject: &str,
+        now: Timestamp,
+    ) -> Result<()> {
+        let theirs = of_owner(requests().by("by_subject"), instance, tenant).when(is("subject", subject));
+        let theirs = theirs.when(present("export_object"));
+        // Over for whoever asks from now on, however far ahead the flows are run.
+        let now = now.min(Timestamp::now());
+        let ended = Changes::new().set("export_expires_at", now);
+        let Log::Kernoid(events) = &self.log else {
+            self.db.change_all(theirs.clone().when(kernoid_db::op::above("export_expires_at", now)), ended).await?;
+            return self.remove_archives(theirs).await;
+        };
+        // Garbage in the same transaction, collected right after.
+        let mut both = events.pool().begin().await?;
+        let mut tx = self.db.lend(&mut both)?;
+        let exports = tx.find(theirs).await?;
+        for export in &exports {
+            let still = requests().at(export.key()?).when(kernoid_db::op::above("export_expires_at", now));
+            tx.change(still, ended.clone()).await?;
         }
-        tx.commit().await?;
+        drop(tx);
+        for export in &exports {
+            let object: String = export.get("export_object")?;
+            let size = export.get::<Option<u64>>("export_size")?.unwrap_or(0);
+            let parts = size.div_ceil(parts::PART_SIZE as u64) as u32;
+            parts::mark_now(&mut both, tenant, &object, parts).await?;
+        }
+        both.commit().await?;
+        Ok(())
+    }
+
+    /// In a program without kernoid: removes the archives whose links have expired.
+    pub(super) async fn remove_expired(&self, now: Timestamp) -> Result<()> {
+        if !matches!(self.outside, Outside::Alone(_)) {
+            return Ok(());
+        }
+        self.remove_archives(
+            requests().by("expiring").when(present("export_object")).when(at_most("export_expires_at", now)),
+        )
+        .await
+    }
+
+    async fn remove_archives(&self, of: kernoid_db::Find) -> Result<()> {
+        let Outside::Alone(sealed) = &self.outside else { return Ok(()) };
+        for export in self.db.find(of).await? {
+            sealed.remove(&export.get::<String>("export_object")?).await?;
+            // Only now: what was interrupted is found again.
+            self.db.change(requests().at(export.key()?), Changes::new().clear("export_object")).await?;
+        }
         Ok(())
     }
 }

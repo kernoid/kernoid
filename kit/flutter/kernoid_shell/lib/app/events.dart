@@ -24,6 +24,26 @@ abstract final class AccountEvents {
   }
 }
 
+/// Loads a page again when another device, another person or a program changed what it shows. Several changes at once
+/// – an import, a sync – load it once.
+class ChangeListener {
+  ChangeListener(Kernoid account, Set<String> shown, void Function() reload) {
+    _events = AccountEvents.of(account).listen((event) {
+      if (!event.concerns(shown)) return;
+      _soon?.cancel();
+      _soon = Timer(const Duration(milliseconds: 300), reload);
+    });
+  }
+
+  late final StreamSubscription<AccountEvent> _events;
+  Timer? _soon;
+
+  void dispose() {
+    _events.cancel();
+    _soon?.cancel();
+  }
+}
+
 /// Whether an event may have changed what is shown of these types.
 extension Concerns on AccountEvent {
   bool concerns(Set<String> shown) => reconnected || types.any(shown.contains);

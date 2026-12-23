@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+  import Failure from "../Failure.svelte";
   import { Ellipsis, FolderInput, FolderPlus, Pencil, Plus, Trash2, UserRound, UsersRound } from "../ui/icons.js";
   import Icon from "../ui/Icon.svelte";
 
@@ -256,7 +257,7 @@
         <input bind:value={naming} maxlength="64" placeholder={address} autofocus />
         <small class="muted">{t("Only you see it. Empty shows the address {address}.", { address })}</small>
       </label>
-      {#if namingError}<p class="error">{namingError instanceof Error ? namingError.message : String(namingError)}</p>{/if}
+      <Failure error={namingError} />
       <div class="actions end">
         <button type="button" onclick={() => (naming = undefined)}>{t("Cancel")}</button>
         <button type="submit" class="primary">{t("Save")}</button>
