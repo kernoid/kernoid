@@ -114,6 +114,8 @@ const de: Record<string, string> = {
   Mailboxes: "Postfächer",
   "Show new emails, reminders and notices on this device – also while the app is closed, as long as the browser runs":
     "Neue E-Mails, Erinnerungen und Hinweise auf diesem Gerät anzeigen – auch wenn die App geschlossen ist, solange der Browser läuft",
+  "Show reminders and notices on this device – also while the app is closed, as long as the browser runs":
+    "Erinnerungen und Hinweise auf diesem Gerät anzeigen – auch wenn die App geschlossen ist, solange der Browser läuft",
   "The browser does not allow notifications for this page.": "Der Browser erlaubt dieser Seite keine Benachrichtigungen.",
   "New email": "Neue E-Mail",
   "Copy to": "Nach",
@@ -750,6 +752,7 @@ const de: Record<string, string> = {
   "Only you see it. Empty shows the address {address}.": "Nur Sie sehen ihn. Leer zeigt wieder die Adresse {address}.",
   "End-to-end encryption": "Ende-zu-Ende-Verschlüsselung",
   "With it, mail is stored so that only you can read it – not the operator, not kernoid. Programs without OpenPGP can then no longer read that mail, and without your key it is lost.": "Damit wird E-Mail so gespeichert, dass nur Sie sie lesen können – nicht der Betreiber, nicht kernoid. Programme ohne OpenPGP können diese E-Mail dann nicht mehr lesen, und ohne Ihren Schlüssel ist sie verloren.",
+  "With it, you can make calendars, task lists and address books that only you and those you share them with can read – not the operator, not kernoid. Without your key they are lost.": "Damit können Sie Kalender, Aufgabenlisten und Adressbücher anlegen, die nur Sie und die, mit denen Sie sie teilen, lesen können – nicht der Betreiber, nicht kernoid. Ohne Ihren Schlüssel sind sie verloren.",
   "Your organisation can recover your key: end to end then means you and your organisation.": "Ihre Organisation kann Ihren Schlüssel wiederherstellen: Ende zu Ende heißt dann Sie und Ihre Organisation.",
   "Your recovery code": "Ihr Wiederherstellungscode",
   "Keep it somewhere safe. It is shown only now, and it is the only way back if you lose every passkey.": "Bewahren Sie ihn sicher auf. Er wird nur jetzt gezeigt und ist der einzige Weg zurück, wenn Sie alle Passkeys verlieren.",

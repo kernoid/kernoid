@@ -22,6 +22,7 @@
     type EventForm,
     address,
     answer,
+    canInvite,
     create,
     event as load,
     localInput,
@@ -310,6 +311,8 @@
     </div>
     {#if sealedChoice}
       <p class="muted small">{t("No invitations from an encrypted calendar yet")}</p>
+    {:else if chosen && !canInvite(jmap, chosen.accountId)}
+      <p class="muted small">{t("Nobody can be invited or told from this calendar: its account has no mail")}</p>
     {:else}
       <label>
         <span>{t("Participants")}</span>

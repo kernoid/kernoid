@@ -288,7 +288,7 @@ export function withChanges<T extends Pick<CalendarEvent, "start" | "recurrenceO
 
 /** Whether invitations and answers can be sent from an account's calendars: they are email, and the user's own account may
  * be without mail. Of one that shares a calendar the session does not say it; the server refuses then. */
-function canInvite(jmap: Jmap, accountId: string): boolean {
+export function canInvite(jmap: Jmap, accountId: string): boolean {
   const account = jmap.session.accounts[accountId];
   return !account?.isPersonal || MAIL in account.accountCapabilities;
 }
