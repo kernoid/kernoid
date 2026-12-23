@@ -59,6 +59,7 @@ mod registration;
 #[cfg(feature = "relay")]
 pub mod relay;
 pub mod removal;
+pub mod rewrap;
 mod scim;
 mod services;
 mod sessions;

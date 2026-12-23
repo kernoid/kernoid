@@ -464,8 +464,8 @@ async fn signing_keys_follow_a_new_main_key(pool: PgPool) {
 
     let events = EventStore::new(pool.clone());
     let new = Key::random().unwrap();
-    let rotated = Oidc::new(events.clone(), MainKeys::new(new.clone(), vec![old]), "https");
-    assert_eq!(rotated.rewrap_signing_keys().await.unwrap(), 1);
+    let both = MainKeys::new(new.clone(), vec![old]);
+    assert_eq!(kernoid_passport::keys::under_main_key(&pool).seal_again(&both).await.unwrap().again, 1);
     let only_new = Oidc::new(events, MainKeys::new(new, Vec::new()), "https");
     let code = code(&setup, "openid").await;
     let again = only_new.token(&setup.instance, &token_request(&setup, &code)).await.unwrap();

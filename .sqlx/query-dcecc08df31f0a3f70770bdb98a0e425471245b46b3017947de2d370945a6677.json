@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE web_push_keys SET private_sealed = $2 WHERE instance_id = $1 AND private_sealed = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dcecc08df31f0a3f70770bdb98a0e425471245b46b3017947de2d370945a6677"
+}

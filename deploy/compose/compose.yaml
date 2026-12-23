@@ -26,6 +26,8 @@ services:
       KERNOID__BLOB__ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set in .env}
       KERNOID__BLOB__SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?set in .env}
       KERNOID__ENCRYPTION__MAIN_KEY: ${KERNOID_MAIN_KEY:?set in .env}
+      # Only while the main key changes: the one before it, as ["<key>"].
+      KERNOID__ENCRYPTION__PREVIOUS_MAIN_KEYS: ${KERNOID_PREVIOUS_MAIN_KEYS:-[]}
       # Reached over plain HTTP here; put kernoid behind TLS (or set [http.tls]) and remove this for real use.
       KERNOID__HTTP__PUBLIC_SCHEME: http
       # Reached on port 8080 of this machine: issuer and links name it. Behind a proxy on 443, remove it and name the

@@ -49,11 +49,15 @@ pub use kernoid_privacy::{
     request::{Kind, Periods, Standing, State},
     retention::{Covers, Hold, Rule},
 };
-use kernoid_store::events::{
-    AggregateId, EventStore, Guard,
-    aggregate::{Aggregate, CommandError, DomainEvent},
+use kernoid_store::{
+    BlobStore, MainKeys, Purpose,
+    events::{
+        AggregateId, EventStore, Guard,
+        aggregate::{Aggregate, CommandError, DomainEvent},
+    },
+    objects::Objects,
+    rewrap::{Place, RewrapError, Tally},
 };
-use kernoid_store::{BlobStore, MainKeys, objects::Objects};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -348,11 +352,61 @@ impl Privacy {
     /// archives of exports without kernoid, which expire, needs the main keys before. In kernoid, `kernoid keys rewrap`
     /// does this as the owner of the schema.
     pub async fn rewrap(&self) -> Result<u64> {
-        let again = self.keys.rewrap().await?;
-        for row in self.db.find(tables::secrets().all().read(&["instance_id"])).await? {
-            self.write_erased_list(row.get("instance_id")?, true).await?;
+        let mut again = 0;
+        for place in self.under_main_key() {
+            let tally =
+                place.seal_again(self.keys.main()).await.map_err(|error| PrivacyError::Refused(error.to_string()))?;
+            if tally.unknown > 0 {
+                return Err(PrivacyError::Refused(format!(
+                    "no main key opens {} {}",
+                    tally.unknown,
+                    place.purpose().name()
+                )));
+            }
+            if place.purpose() != Purpose::ErasedList {
+                again += tally.again;
+            }
         }
         Ok(again)
+    }
+
+    /// What the main key seals here ([`kernoid_store::rewrap`]). The lists of erased subjects come last: each holds a copy
+    /// of its instance's secret as it is sealed in the database.
+    pub fn under_main_key(&self) -> Vec<Place> {
+        let mut places = self.keys.under_main_key();
+        let privacy = self.clone();
+        places.push(Place::new(Purpose::ErasedList, move |_, again| {
+            let privacy = privacy.clone();
+            async move { privacy.lists_under_main_key(again).await.map_err(RewrapError::other) }
+        }));
+        places
+    }
+
+    async fn lists_under_main_key(&self, again: bool) -> Result<Tally> {
+        let mut tally = Tally::default();
+        for row in self.db.find(tables::secrets().all().read(&["instance_id"])).await? {
+            let instance = row.get("instance_id")?;
+            let previous = match self.outside.read_list(instance).await {
+                Ok(None | Some(None)) => continue,
+                Ok(Some(Some((list, previous)))) => {
+                    let copy = serde_json::from_slice::<ErasedList>(&list).ok().and_then(|list| unhex(&list.secret));
+                    copy.and_then(|copy| self.keys.is_previous(instance, &copy).ok()).map(|copy| previous || copy)
+                }
+                Err(PrivacyError::Crypto(_) | PrivacyError::Blob(kernoid_store::BlobError::Crypto(_))) => None,
+                Err(error) => return Err(error),
+            };
+            match previous {
+                Some(false) => tally.current += 1,
+                Some(true) if again => {
+                    self.write_erased_list(instance, true).await?;
+                    tally.current += 1;
+                    tally.again += 1;
+                }
+                Some(true) => tally.previous += 1,
+                None => tally.unknown += 1,
+            }
+        }
+        Ok(tally)
     }
 
     /// What every registered holder keeps.
@@ -1318,7 +1372,7 @@ impl Privacy {
     /// Reads the list in object storage and enters in the database whom only it knows; none without object storage.
     async fn adopt_list(&self, instance: Uuid) -> Result<Option<BTreeMap<String, Timestamp>>> {
         let Some(stored) = self.outside.read_list(instance).await? else { return Ok(None) };
-        let Some(bytes) = stored else { return Ok(Some(BTreeMap::new())) };
+        let Some((bytes, _)) = stored else { return Ok(Some(BTreeMap::new())) };
         let corrupt = || PrivacyError::Corrupt("the list of erased subjects");
         let list: ErasedList = serde_json::from_slice(&bytes).map_err(|_| corrupt())?;
         let sealed = unhex(&list.secret).ok_or(PrivacyError::Corrupt("the secret of the list"))?;

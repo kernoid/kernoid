@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notify_kinds (program, kind, program_name, spec) VALUES ('p', 'k', 'P', '{}')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "74bcc7b3043a23fb3b2fb305104ada8ff764420d2a830bffa63a6161003a1e4c"
+}

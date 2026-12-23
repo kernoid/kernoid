@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO file_contents (id, account_id, node_id, prefix, parts, size, sha256, media_type, modified)\n         SELECT m.content, $1, m.new, c.prefix, c.parts, c.size, c.sha256, c.media_type, c.modified\n         FROM unnest($2::uuid[], $3::uuid[], $4::uuid[]) AS m (old, new, content)\n         JOIN file_nodes n ON n.id = m.old JOIN file_contents c ON c.id = n.content_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0a3f09c3f94d5b8d7060ad507867733adce9e25b1f6ac9f011187912ebfc86e1"
+}

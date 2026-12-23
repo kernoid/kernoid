@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE acme_accounts SET credentials_sealed = $2 WHERE directory = $1 AND credentials_sealed = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "115b6ac20a8d1a04faaed4e76e50f16454345522f42020aaedc2d4def41126eb"
+}

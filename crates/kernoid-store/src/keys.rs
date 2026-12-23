@@ -3,8 +3,8 @@
 //!
 //! **Rotation.** A tenant key is rotated by adding the next number ([`TenantKeys::rotate`]); new content is sealed
 //! with it, older content stays readable through the number in its header. The main key is rotated by configuring a
-//! new one, keeping the old ones as previous keys until [`rewrap`] – run as the owner of the schema, since the runtime
-//! role may not change keys – has wrapped every tenant key with the new one.
+//! new one, keeping the old ones as previous keys until everything sealed with them is sealed again ([`crate::rewrap`]) –
+//! by the owner of the schema, since the runtime role may not change keys.
 
 use std::{
     collections::HashMap,
@@ -15,7 +15,10 @@ use std::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::crypto::{self, Key, SealError};
+use crate::{
+    crypto::{self, Key, SealError},
+    rewrap::{Again, Place, Purpose, Sealed},
+};
 use kernoid_crypt::{seal, secret};
 
 /// How long a process keeps using the tenant key it knows as current; after a rotation in another process, new
@@ -45,13 +48,15 @@ impl MainKeys {
     }
 
     /// Seals a secret with the current main key, bound to `context` – what it is and whose it is – so that it cannot
-    /// be used for something else (`kernoid_crypt::seal::seal`: nonce followed by ciphertext and tag).
-    pub fn seal_secret(&self, context: &[u8], secret: &[u8]) -> Result<Vec<u8>, SealError> {
+    /// be used for something else (`kernoid_crypt::seal::seal`: nonce followed by ciphertext and tag). What a purpose
+    /// seals is found again when the main key changes ([`crate::rewrap`]); its contexts all begin alike.
+    pub fn seal_secret(&self, purpose: Purpose, context: &[u8], secret: &[u8]) -> Result<Vec<u8>, SealError> {
+        debug_assert!(context.starts_with(purpose.prefix()), "not a context of {purpose:?}");
         seal::seal(&self.current, context, secret)
     }
 
-    /// Opens a secret sealed with the current or a previous main key; tells whether it was a previous one (and the
-    /// secret should be sealed again).
+    /// Opens a secret sealed with the current or a previous main key; tells whether it was a previous one (as
+    /// long as `kernoid keys rewrap` has not sealed it again).
     pub fn open_secret(&self, context: &[u8], sealed: &[u8]) -> Result<(zeroize::Zeroizing<Vec<u8>>, bool), SealError> {
         if let Ok(secret) = seal::open(&self.current, context, sealed) {
             return Ok((secret, false));
@@ -183,69 +188,40 @@ impl TenantKeys {
     }
 }
 
-/// How many tenant keys are wrapped with which main key.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct WrapStatus {
-    pub current: i64,
-    pub previous: i64,
-    /// Written before fingerprints were kept, or with a main key that is no longer configured.
-    pub unknown: i64,
-}
-
-/// Counts the tenant keys by the main key that wrapped them.
-pub async fn wrap_status(pool: &PgPool, main: &MainKeys) -> Result<WrapStatus, KeyError> {
-    let rows = sqlx::query!(r#"SELECT main_key, count(*) AS "count!" FROM tenant_keys GROUP BY main_key"#)
-        .fetch_all(pool)
-        .await?;
+/// The tenant keys, as something the main key seals. Sealing them again needs the owner of the schema: the runtime role
+/// may not change keys.
+pub fn under_main_key(pool: &PgPool, main: &MainKeys) -> Place {
     let current = crypto::fingerprint(&main.current);
-    let previous: Vec<_> = main.previous.iter().map(crypto::fingerprint).collect();
-    let mut status = WrapStatus::default();
-    for row in rows {
-        match row.main_key.as_deref() {
-            Some(fingerprint) if fingerprint == current => status.current += row.count,
-            Some(fingerprint) if previous.iter().any(|p| p == fingerprint) => status.previous += row.count,
-            _ => status.unknown += row.count,
-        }
-    }
-    Ok(status)
-}
-
-/// Wraps every tenant key that is not wrapped with the current main key again with it. Needs the owner of the schema
-/// (the runtime role may not change keys). Stops at the first key no configured main key can unwrap; returns the
-/// number of keys rewrapped.
-pub async fn rewrap(owner: &PgPool, main: &MainKeys) -> Result<u64, KeyError> {
-    let current = crypto::fingerprint(&main.current);
-    let rows = sqlx::query!(
-        "SELECT tenant_id, number, wrapped, main_key FROM tenant_keys
-         WHERE main_key IS DISTINCT FROM $1 ORDER BY tenant_id, number",
-        &current[..],
+    Place::rows(
+        pool,
+        Purpose::TenantKey,
+        |pool| async move {
+            let rows = sqlx::query!("SELECT tenant_id, number, wrapped FROM tenant_keys ORDER BY tenant_id, number")
+                .fetch_all(&pool)
+                .await?;
+            let sealed = |tenant, number: i32, sealed| Sealed {
+                key: (tenant, number),
+                context: crypto::wrap_aad(tenant, number as u32),
+                sealed,
+            };
+            Ok(rows.into_iter().map(|row| sealed(row.tenant_id, row.number, row.wrapped)).collect())
+        },
+        move |pool, again: Again<(Uuid, i32)>| async move {
+            let (tenant, number) = again.key;
+            Ok(sqlx::query!(
+                "UPDATE tenant_keys SET wrapped = $3, main_key = $4
+                 WHERE tenant_id = $1 AND number = $2 AND wrapped = $5",
+                tenant,
+                number,
+                again.new,
+                &current[..],
+                again.old,
+            )
+            .execute(&pool)
+            .await?
+            .rows_affected())
+        },
     )
-    .fetch_all(owner)
-    .await?;
-    let mut rewrapped = 0;
-    for row in rows {
-        let (tenant, number) = (row.tenant_id, row.number as u32);
-        let key = main.unwrap(tenant, number, &row.wrapped, row.main_key.as_deref())?;
-        let wrapped = crypto::wrap(&main.current, tenant, number, &key).map_err(|source| KeyError::Crypto {
-            tenant,
-            number,
-            source,
-        })?;
-        // Only if unchanged since it was read; a concurrent rewrap has done the work otherwise.
-        rewrapped += sqlx::query!(
-            "UPDATE tenant_keys SET wrapped = $3, main_key = $4
-             WHERE tenant_id = $1 AND number = $2 AND wrapped = $5",
-            tenant,
-            row.number,
-            wrapped,
-            &current[..],
-            row.wrapped,
-        )
-        .execute(owner)
-        .await?
-        .rows_affected();
-    }
-    Ok(rewrapped)
 }
 
 #[cfg(test)]

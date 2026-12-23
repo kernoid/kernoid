@@ -12,7 +12,7 @@ use aws_lc_rs::{
     rsa::{KeyPair, KeySize},
     signature::{Ed25519KeyPair, KeyPair as _},
 };
-use kernoid_store::{MainKeys, PgPool};
+use kernoid_store::{MainKeys, PgPool, Purpose, rewrap::{Again, Place, Sealed}};
 
 use crate::auth::dkim::SigningKey;
 
@@ -121,7 +121,7 @@ async fn add_key(
     state: &str,
 ) -> Result<bool, DkimError> {
     let (private, public) = generate(algorithm).await?;
-    let sealed = main.seal_secret(&context(domain), &private).map_err(|e| DkimError::Key(e.to_string()))?;
+    let sealed = main.seal_secret(Purpose::DkimKey, &context(domain), &private).map_err(|e| DkimError::Key(e.to_string()))?;
     let made = sqlx::query_scalar!(
         "SELECT count(*) AS \"count!\" FROM dkim_keys WHERE domain = $1 AND algorithm = $2",
         domain,
@@ -285,4 +285,19 @@ pub async fn sign(pool: &PgPool, main: &MainKeys, domain: &str, raw: &[u8]) -> R
         headers.push(header);
     }
     Ok(headers)
+}
+
+/// The DKIM keys of domains, as something the main key seals.
+pub fn under_main_key(pool: &PgPool) -> Place {
+    Place::rows(
+        pool,
+        Purpose::DkimKey,
+        |pool| async move {
+            let rows = sqlx::query!("SELECT domain, selector, private_sealed FROM dkim_keys").fetch_all(&pool).await?;
+            Ok(rows.into_iter().map(|row| Sealed { context: context(&row.domain), key: (row.domain, row.selector), sealed: row.private_sealed }).collect())
+        },
+        |pool, again: Again<(String, String)>| async move {
+            Ok(sqlx::query!("UPDATE dkim_keys SET private_sealed = $3 WHERE domain = $1 AND selector = $2 AND private_sealed = $4", again.key.0, again.key.1, again.new, again.old).execute(&pool).await?.rows_affected())
+        },
+    )
 }

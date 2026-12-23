@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dkim_keys SET private_sealed = $3 WHERE domain = $1 AND selector = $2 AND private_sealed = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1bf933cd8a5fd669add19df79074da8f1cc158843d901e243d86cc4a9c5d1b02"
+}

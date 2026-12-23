@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO credential_purposes (id, instance_id, tenant_id, name, use, query, trust)\n         VALUES ($1, $2, $3, 'age', 'check', '{}', '{}')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b4eb7c3598e4e135c63d88915f12c609c71baaddcf9ec4f9f5b1ecd2de72655f"
+}

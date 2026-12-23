@@ -35,8 +35,8 @@ use crate::{Oidc, OidcError};
 pub use link::LinkProposal;
 pub use login::IdpLoginResult;
 #[cfg(feature = "saml")]
-pub use saml_keys::SamlKeyInfo;
-pub use settings::{IdentityProvider, IdpEvent, IdpSettings, SamlSettings};
+pub use saml_keys::{SamlKeyInfo, under_main_key as saml_keys_under_main_key};
+pub use settings::{IdentityProvider, IdpEvent, IdpSettings, SamlSettings, under_main_key as secrets_under_main_key};
 
 /// How long a login at a provider may take, from start to the exchange of its result.
 const LOGIN_LIFETIME: Duration = Duration::from_secs(10 * 60);

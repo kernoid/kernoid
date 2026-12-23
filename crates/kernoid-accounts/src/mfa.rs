@@ -11,7 +11,11 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kernoid_crypt::{otp::Totp, secret};
-use kernoid_store::events::{InlineFuture, inline};
+use kernoid_store::{
+    PgPool, Purpose,
+    events::{InlineFuture, inline},
+    rewrap::{Again, Place, Sealed},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -72,7 +76,7 @@ impl Identity {
         kernoid_crypt::secret::fill(secret.as_mut())?;
         let sealed = self
             .secrets()?
-            .seal_secret(&context(account), secret.as_ref())
+            .seal_secret(Purpose::Totp, &context(account), secret.as_ref())
             .map_err(|error| IdentityError::Refused(format!("cannot seal the secret: {error}")))?;
         let replaced = sqlx::query!(
             "INSERT INTO account_totp (account_id, secret_sealed) VALUES ($1, $2)
@@ -362,6 +366,32 @@ impl Identity {
             .map(drop)
             .map_err(IdentityError::from)
     }
+}
+
+/// The secrets of authenticator apps, as something the main key seals.
+pub fn under_main_key(pool: &PgPool) -> Place {
+    Place::rows(
+        pool,
+        Purpose::Totp,
+        |pool| async move {
+            let rows = sqlx::query!("SELECT account_id, secret_sealed FROM account_totp").fetch_all(&pool).await?;
+            Ok(rows
+                .into_iter()
+                .map(|row| Sealed { key: row.account_id, context: context(row.account_id), sealed: row.secret_sealed })
+                .collect())
+        },
+        |pool, again: Again<Uuid>| async move {
+            Ok(sqlx::query!(
+                "UPDATE account_totp SET secret_sealed = $2 WHERE account_id = $1 AND secret_sealed = $3",
+                again.key,
+                again.new,
+                again.old
+            )
+            .execute(&pool)
+            .await?
+            .rows_affected())
+        },
+    )
 }
 
 #[cfg(test)]

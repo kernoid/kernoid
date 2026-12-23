@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::{
     crypto::{self, SealError},
     keys::{KeyError, TenantKeys},
+    rewrap::Purpose,
     scan::Scanner,
 };
 
@@ -182,7 +183,7 @@ impl BlobStore {
     /// (KPR 0020, 4.4). Kept apart from the database's backups only where objects are not kept in PostgreSQL.
     pub async fn put_under_main_key(&self, owner: Uuid, key: &str, content: Bytes) -> Result<(), BlobError> {
         let path = path(owner, key)?;
-        let sealed = self.keys.main_keys().seal_secret(path.as_bytes(), &content)?;
+        let sealed = self.keys.main_keys().seal_secret(Purpose::ErasedList, path.as_bytes(), &content)?;
         match &self.inner {
             Backend::Objects(store) => store.put(&path, Bytes::from(sealed)).await?,
             Backend::Database(db) => {
@@ -199,8 +200,9 @@ impl BlobStore {
         Ok(())
     }
 
-    /// What [`put_under_main_key`](Self::put_under_main_key) stored at `key` of `owner`; none if nothing is there.
-    pub async fn get_under_main_key(&self, owner: Uuid, key: &str) -> Result<Option<Bytes>, BlobError> {
+    /// What [`put_under_main_key`](Self::put_under_main_key) stored at `key` of `owner`, and whether a previous
+    /// main key sealed it; none if nothing is there.
+    pub async fn get_under_main_key(&self, owner: Uuid, key: &str) -> Result<Option<(Bytes, bool)>, BlobError> {
         let path = path(owner, key)?;
         let sealed = match &self.inner {
             Backend::Objects(store) => match store.read(&path).await {
@@ -219,8 +221,8 @@ impl BlobStore {
                 }
             }
         };
-        let (content, _) = self.keys.main_keys().open_secret(path.as_bytes(), &sealed)?;
-        Ok(Some(Bytes::from(content.to_vec())))
+        let (content, previous) = self.keys.main_keys().open_secret(path.as_bytes(), &sealed)?;
+        Ok(Some((Bytes::from(content.to_vec()), previous)))
     }
 
     /// Checks that object storage answers, the bucket exists and the credentials may list it.

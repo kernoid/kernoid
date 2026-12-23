@@ -8,12 +8,15 @@ use std::{collections::HashMap, sync::Arc};
 
 use kernoid_crypt::{seal, secret};
 use kernoid_db::{
-    Changes, Db, Isolation, Object, Row, Tx, Value,
+    Changes, Db, Isolation, Object, One, Row, Tx, Value,
     op::{is, one_of},
     transaction,
 };
 use kernoid_privacy::erasable::SubjectKey;
-use kernoid_store::{MainKeys, TenantKeys};
+use kernoid_store::{
+    MainKeys, Purpose, TenantKeys,
+    rewrap::{Again, Place, RewrapError, Sealed},
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -124,7 +127,7 @@ impl SubjectKeys {
                 let (tenant_key, sealing) = tenants.current(owner).await?;
                 (tenant_key, seal::seal(&sealing, &context, key.as_bytes())?)
             }
-            Wrapping::Main => (MAIN, self.main.seal_secret(&context, key.as_bytes())?),
+            Wrapping::Main => (MAIN, self.main.seal_secret(Purpose::SubjectKey, &context, key.as_bytes())?),
         })
     }
 
@@ -190,7 +193,7 @@ impl SubjectKeys {
                 return self.open(instance, &row.get::<Vec<u8>>("sealed")?);
             }
             let made = SubjectKey::generate();
-            let sealed = self.main.seal_secret(&secret_context(instance), made.as_bytes())?;
+            let sealed = self.main.seal_secret(Purpose::PrivacySecret, &secret_context(instance), made.as_bytes())?;
             tx.insert(secrets(), secret_row(instance, &sealed)).await?;
         }
     }
@@ -221,41 +224,64 @@ impl SubjectKeys {
         Ok(secret::keyed(&secret, subject.as_bytes()).to_vec())
     }
 
-    /// Seals what an earlier main key sealed with the current one; returns how many. Subject keys under a tenant's key stay
-    /// as they are: that key is sealed again.
-    pub(super) async fn rewrap(&self) -> Result<u64> {
-        let mut again = if matches!(self.wrapping, Wrapping::Main) { self.rewrap_keys().await? } else { 0 };
-        for row in self.db.find(secrets().all()).await? {
-            let (instance, sealed): (Uuid, Vec<u8>) = (row.get("instance_id")?, row.get("sealed")?);
-            if let (secret, true) = self.main.open_secret(&secret_context(instance), &sealed)? {
-                let new = self.main.seal_secret(&secret_context(instance), &secret)?;
-                self.db.change(secrets().at([instance]), Changes::new().set("sealed", new)).await?;
-                again += 1;
-            }
-        }
-        Ok(again)
+    /// Whether a previous main key sealed `sealed`, the secret of `instance`.
+    pub(super) fn is_previous(&self, instance: Uuid, sealed: &[u8]) -> Result<bool> {
+        Ok(self.main.open_secret(&secret_context(instance), sealed)?.1)
     }
 
-    async fn rewrap_keys(&self) -> Result<u64> {
-        let mut again = 0;
-        let mut after: Option<Vec<Value>> = None;
-        loop {
-            let mut page = subject_keys().all().limit(PAGE);
-            page.after = after.take();
-            let rows = self.db.find(page).await?;
-            let Some(last) = rows.last() else { return Ok(again) };
-            after = Some(last.key()?);
-            for row in &rows {
-                let (instance, subject): (Uuid, String) = (row.get("instance_id")?, row.get("subject")?);
-                let sealed: Vec<u8> = row.get("sealed")?;
-                let context = key_context(instance, &subject, row.get("number")?);
-                if let (key, true) = self.main.open_secret(&context, &sealed)? {
-                    let new = Changes::new().set("sealed", self.main.seal_secret(&context, &key)?);
+    /// What the main key seals here: the secrets of instances and, in a program without kernoid, the subject keys. Under a
+    /// tenant's key those stay as they are: that key is sealed again.
+    pub(super) fn under_main_key(&self) -> Vec<Place> {
+        let mut places = vec![Place::rows(
+            &self.db,
+            Purpose::PrivacySecret,
+            |db| async move {
+                let rows = db.find(secrets().all()).await.map_err(RewrapError::other)?;
+                rows.iter().map(secret_of).collect::<Result<_>>().map_err(RewrapError::other)
+            },
+            |db, again: Again<Uuid>| async move {
+                let same = secrets().at([again.key]).when(is("sealed", again.old));
+                replaced(&db, same, again.new).await
+            },
+        )];
+        if matches!(self.wrapping, Wrapping::Main) {
+            places.push(Place::rows(
+                &self.db,
+                Purpose::SubjectKey,
+                |db| async move { all_subject_keys(&db).await.map_err(RewrapError::other) },
+                |db, again: Again<Vec<Value>>| async move {
                     // Only as it was read: destroyed meanwhile, it stays so.
-                    let same = subject_keys().at(row.key()?).when(is("sealed", sealed));
-                    again += u64::from(self.db.change(same, new).await?.is_some());
-                }
-            }
+                    let same = subject_keys().at(again.key).when(is("sealed", again.old));
+                    replaced(&db, same, again.new).await
+                },
+            ));
+        }
+        places
+    }
+}
+
+fn secret_of(row: &Row) -> Result<Sealed<Uuid>> {
+    let instance: Uuid = row.get("instance_id")?;
+    Ok(Sealed { key: instance, context: secret_context(instance), sealed: row.get("sealed")? })
+}
+
+async fn replaced(db: &Db, same: One, new: Vec<u8>) -> std::result::Result<u64, RewrapError> {
+    let changed = db.change(same, Changes::new().set("sealed", new)).await.map_err(RewrapError::other)?;
+    Ok(u64::from(changed.is_some()))
+}
+
+async fn all_subject_keys(db: &Db) -> Result<Vec<Sealed<Vec<Value>>>> {
+    let mut found = Vec::new();
+    let mut after: Option<Vec<Value>> = None;
+    loop {
+        let mut page = subject_keys().all().limit(PAGE);
+        page.after = after.take();
+        let rows = db.find(page).await?;
+        let Some(last) = rows.last() else { return Ok(found) };
+        after = Some(last.key()?);
+        for row in &rows {
+            let context = key_context(row.get("instance_id")?, &row.get::<String>("subject")?, row.get("number")?);
+            found.push(Sealed { key: row.key()?, context, sealed: row.get("sealed")? });
         }
     }
 }

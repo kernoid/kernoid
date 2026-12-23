@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE account_totp SET secret_sealed = $2 WHERE account_id = $1 AND secret_sealed = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7eb01c7380181153d517c50f5e086b39c8fd1aeee2875f705a946793cba47ee7"
+}

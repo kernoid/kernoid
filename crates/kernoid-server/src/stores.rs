@@ -21,6 +21,8 @@ pub enum StartError {
     Migrate(#[from] kernoid_store::MigrateError),
     #[error("connecting to PostgreSQL: {0}")]
     Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    Owner(#[from] kernoid_store::OwnerError),
     #[error("object storage: {0}")]
     Blob(#[from] kernoid_store::BlobError),
     #[error("sealing account events: {0}")]

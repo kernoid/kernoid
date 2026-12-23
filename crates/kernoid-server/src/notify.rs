@@ -22,7 +22,10 @@ use kernoid_platform::notify::{
     MailFailure, Mark, Notify, NotifyError, RecipientInfo,
     policy::{Cadence, Channel, KindSpec, Setting, Urgency},
 };
-use kernoid_store::{MainKeys, PgPool, TenantKeys, crypto};
+use kernoid_store::{
+    MainKeys, PgPool, Purpose, TenantKeys, crypto,
+    rewrap::{Again, Place, Sealed},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -222,7 +225,10 @@ impl kernoid_platform::notify::Sealer for TenantSealer {
                     let (number, key) = self.keys.current(tenant).await.map_err(|error| error.to_string())?;
                     crypto::seal(&key, number, &sealed_path(notice), plain).map_err(|error| error.to_string())
                 }
-                None => self.main.seal_secret(sealed_path(notice).as_bytes(), plain).map_err(|error| error.to_string()),
+                None => self
+                    .main
+                    .seal_secret(Purpose::Notice, sealed_path(notice).as_bytes(), plain)
+                    .map_err(|error| error.to_string()),
             }
         })
     }
@@ -876,4 +882,33 @@ pub(crate) async fn unsubscribe(State(state): State<AppState>, Path(token): Path
 
 fn html_escape(text: &str) -> String {
     text.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect()
+}
+
+/// Notices to somebody without a tenant – those of tenants are under their keys, and what a device sealed is as it came, as something the main key seals.
+pub fn under_main_key(pool: &PgPool) -> Place {
+    Place::rows(
+        pool,
+        Purpose::Notice,
+        |pool| async move {
+            let rows =
+                sqlx::query!("SELECT id, content FROM notify_notices WHERE tenant_id IS NULL AND sealed IS NULL")
+                    .fetch_all(&pool)
+                    .await?;
+            Ok(rows
+                .into_iter()
+                .map(|row| Sealed { key: row.id, context: sealed_path(row.id).into_bytes(), sealed: row.content })
+                .collect())
+        },
+        |pool, again: Again<Uuid>| async move {
+            Ok(sqlx::query!(
+                "UPDATE notify_notices SET content = $2 WHERE id = $1 AND content = $3",
+                again.key,
+                again.new,
+                again.old
+            )
+            .execute(&pool)
+            .await?
+            .rows_affected())
+        },
+    )
 }

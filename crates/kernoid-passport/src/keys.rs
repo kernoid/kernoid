@@ -16,10 +16,14 @@ use std::{
 use jiff::Timestamp;
 use kernoid_accounts::IdentityError;
 use kernoid_crypt::jose::{Algorithm, SigningKey};
-use kernoid_store::events::{
-    Error, Event, InlineFuture,
-    aggregate::{Aggregate, DomainEvent},
-    inline,
+use kernoid_store::{
+    PgPool, Purpose,
+    events::{
+        Error, Event, InlineFuture,
+        aggregate::{Aggregate, DomainEvent},
+        inline,
+    },
+    rewrap::{Again, Place, Sealed},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -188,7 +192,7 @@ impl Oidc {
             .map_err(internal)?
             .map_err(internal)?;
         let pkcs8 = key.to_pkcs8();
-        let sealed = self.main.seal_secret(&context(instance, &kid), pkcs8).map_err(internal)?;
+        let sealed = self.main.seal_secret(Purpose::SigningKey, &context(instance, &kid), pkcs8).map_err(internal)?;
         let jwk = public_jwk(&kid, &key);
         let stored_kid = kid.clone();
         let store = inline(move |connection, _| {
@@ -351,35 +355,37 @@ impl Oidc {
         }
         Err(OidcError::Internal("no signing key could be made active".into()))
     }
+}
 
-    /// Seals every signing key that is sealed with a previous main key again with the current one (after changing
-    /// the main key, with `kernoid keys rewrap`); returns how many.
-    pub async fn rewrap_signing_keys(&self) -> Result<u64> {
-        let rows = sqlx::query!("SELECT kid, instance_id, private_sealed FROM signing_keys")
-            .fetch_all(self.pool())
-            .await
-            .map_err(internal)?;
-        let mut count = 0;
-        for row in rows {
-            let context = context(row.instance_id, &row.kid);
-            let (private, previous) = self.main.open_secret(&context, &row.private_sealed).map_err(internal)?;
-            if !previous {
-                continue;
-            }
-            let sealed = self.main.seal_secret(&context, &private).map_err(internal)?;
-            count += sqlx::query!(
+/// The signing keys of instances, as something the main key seals.
+pub fn under_main_key(pool: &PgPool) -> Place {
+    Place::rows(
+        pool,
+        Purpose::SigningKey,
+        |pool| async move {
+            let rows =
+                sqlx::query!("SELECT kid, instance_id, private_sealed FROM signing_keys").fetch_all(&pool).await?;
+            Ok(rows
+                .into_iter()
+                .map(|row| Sealed {
+                    context: context(row.instance_id, &row.kid),
+                    key: row.kid,
+                    sealed: row.private_sealed,
+                })
+                .collect())
+        },
+        |pool, again: Again<String>| async move {
+            Ok(sqlx::query!(
                 "UPDATE signing_keys SET private_sealed = $2 WHERE kid = $1 AND private_sealed = $3",
-                row.kid,
-                sealed,
-                row.private_sealed,
+                again.key,
+                again.new,
+                again.old
             )
-            .execute(self.pool())
-            .await
-            .map_err(internal)?
-            .rows_affected();
-        }
-        Ok(count)
-    }
+            .execute(&pool)
+            .await?
+            .rows_affected())
+        },
+    )
 }
 
 #[cfg(test)]

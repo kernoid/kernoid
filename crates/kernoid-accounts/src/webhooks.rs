@@ -10,12 +10,13 @@ use std::{sync::Arc, time::Duration};
 
 use kernoid_crypt::{secret, webhook::Secret};
 use kernoid_platform::webhooks::{
-    Delivery, DeliveryState, Endpoint, MAX_ENDPOINTS, MAX_OVERLAP, MAX_URL, Message, Sealer, Settings, WebhookError,
-    Webhooks,
+    Delivery, DeliveryState, Endpoint, MAX_ENDPOINTS, MAX_OVERLAP, MAX_URL, Message, SealedSecret, Sealer, Settings,
+    WebhookError, Webhooks,
 };
 use kernoid_store::{
-    MainKeys,
+    MainKeys, PgPool, Purpose,
     events::{Event, InlineFuture, projection::Projection},
+    rewrap::{Again, Place, RewrapError, Sealed},
 };
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -300,7 +301,7 @@ fn context(endpoint: Uuid) -> String {
 
 impl Sealer for MainKeySealer {
     fn seal(&self, endpoint: Uuid, secret: &[u8]) -> std::result::Result<Vec<u8>, String> {
-        self.0.seal_secret(context(endpoint).as_bytes(), secret).map_err(|error| error.to_string())
+        self.0.seal_secret(Purpose::Webhook, context(endpoint).as_bytes(), secret).map_err(|error| error.to_string())
     }
 
     fn open(&self, endpoint: Uuid, sealed: &[u8]) -> std::result::Result<Vec<u8>, String> {
@@ -889,6 +890,27 @@ fn known(there: bool) -> Result<()> {
 
 fn existing(instance: &Instance) -> Result<()> {
     if instance.exists { Ok(()) } else { Err(IdentityError::NotFound("the instance")) }
+}
+
+/// The secrets of webhooks, as something the main key seals.
+pub fn under_main_key(pool: &PgPool, main: &MainKeys) -> Place {
+    let webhooks = Webhooks::new(pool.clone(), Arc::new(MainKeySealer(main.clone())));
+    Place::rows(
+        &webhooks,
+        Purpose::Webhook,
+        |webhooks| async move {
+            let secrets = webhooks.sealed_secrets().await.map_err(RewrapError::other)?;
+            let sealed = |secret: SealedSecret| Sealed {
+                context: context(secret.endpoint).into_bytes(),
+                sealed: secret.sealed.clone(),
+                key: secret,
+            };
+            Ok(secrets.into_iter().map(sealed).collect())
+        },
+        |webhooks, again: Again<SealedSecret>| async move {
+            Ok(u64::from(webhooks.replace_sealed(&again.key, again.new).await.map_err(RewrapError::other)?))
+        },
+    )
 }
 
 #[cfg(test)]

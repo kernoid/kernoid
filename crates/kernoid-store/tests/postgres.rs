@@ -7,7 +7,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use kernoid_config::Blob;
 use kernoid_store::{
-    BlobError, BlobStore, KeyError, MainKeys, MemoryObjects, Objects, TenantKeys, WrapStatus, crypto::Key,
+    BlobError, BlobStore, KeyError, MainKeys, MemoryObjects, Objects, TenantKeys, crypto::Key, rewrap::Tally,
+    under_main_key,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -348,15 +349,13 @@ async fn main_key_rotation_rewraps_everything(pool: PgPool) {
 
     // New main key configured, old one kept as previous: everything stays readable before the rewrap.
     let both = MainKeys::new(new.clone(), vec![old.clone()]);
-    let status = kernoid_store::wrap_status(&pool, &both).await.unwrap();
-    assert_eq!(status, WrapStatus { current: 0, previous: 3, unknown: 0 });
+    let keys = under_main_key(&pool, &both);
+    assert_eq!(keys.count(&both).await.unwrap(), Tally { previous: 3, ..Tally::default() });
     let during = BlobStore::new(memory.clone(), Arc::new(TenantKeys::with_main_keys(pool.clone(), both.clone())));
     assert_eq!(during.get(Uuid::from_u128(1), "mail/1").await.unwrap(), "tenant 1");
 
-    assert_eq!(kernoid_store::rewrap(&pool, &both).await.unwrap(), 3);
-    assert_eq!(kernoid_store::rewrap(&pool, &both).await.unwrap(), 0);
-    let status = kernoid_store::wrap_status(&pool, &both).await.unwrap();
-    assert_eq!(status, WrapStatus { current: 3, previous: 0, unknown: 0 });
+    assert_eq!(keys.seal_again(&both).await.unwrap(), Tally { current: 3, again: 3, ..Tally::default() });
+    assert_eq!(keys.seal_again(&both).await.unwrap(), Tally { current: 3, ..Tally::default() });
 
     // The old main key is no longer needed – and no longer enough.
     let after = BlobStore::new(memory.clone(), Arc::new(TenantKeys::new(pool.clone(), new)));
@@ -368,13 +367,14 @@ async fn main_key_rotation_rewraps_everything(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn rewrap_stops_at_a_key_it_cannot_unwrap(pool: PgPool) {
+async fn a_key_no_main_key_opens_is_counted_and_left(pool: PgPool) {
     let tenant = Uuid::from_u128(1);
     TenantKeys::new(pool.clone(), Key::random().unwrap()).current(tenant).await.unwrap();
     // A main key that never wrapped anything: the existing key is "unknown" and cannot be rewrapped.
     let unrelated = MainKeys::new(Key::random().unwrap(), Vec::new());
-    assert_eq!(kernoid_store::wrap_status(&pool, &unrelated).await.unwrap().unknown, 1);
-    assert!(matches!(kernoid_store::rewrap(&pool, &unrelated).await, Err(KeyError::Crypto { .. })));
+    let keys = under_main_key(&pool, &unrelated);
+    assert_eq!(keys.count(&unrelated).await.unwrap(), Tally { unknown: 1, ..Tally::default() });
+    assert_eq!(keys.seal_again(&unrelated).await.unwrap(), Tally { unknown: 1, ..Tally::default() });
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

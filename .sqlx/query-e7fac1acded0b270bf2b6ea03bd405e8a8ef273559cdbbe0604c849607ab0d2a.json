@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM file_nodes WHERE name IN ('copy', 'moved') AND created = '2001-01-01Z'\n           AND modified = '2002-02-02Z' AND executable",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e7fac1acded0b270bf2b6ea03bd405e8a8ef273559cdbbe0604c849607ab0d2a"
+}
