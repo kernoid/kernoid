@@ -693,3 +693,59 @@ async fn a_hold_keeps_messages(pool: PgPool) {
     client.command("DELE 1").await;
     assert!(client.command("QUIT").await.starts_with("+OK"));
 }
+
+/// `\Deleted` is a mark in one mailbox: moving by COPY, STORE and EXPUNGE, as clients without MOVE do, leaves the copy
+/// alone, whoever expunges next.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_copy_is_not_deleted_with_its_original(pool: PgPool) {
+    let setup = setup(pool).await;
+    setup.deliver("first", "One").await;
+    setup.deliver("second", "Two").await;
+    let mut one = setup.logged_in(Protocol::Imap).await;
+    let mut two = setup.logged_in(Protocol::Imap).await;
+    assert!(one.run("a CREATE Work").await.starts_with("a OK"));
+    assert!(one.run("b SELECT INBOX").await.contains("* 2 EXISTS"));
+    assert!(one.run("c UID COPY 1:2 Work").await.contains("[COPYUID "));
+    assert!(two.run("d ENABLE CONDSTORE").await.contains("ENABLED"));
+    assert!(two.run("e SELECT Work").await.contains("* 2 EXISTS"));
+    let mut three = setup.logged_in(Protocol::Imap).await;
+    assert!(three.run("f SELECT INBOX").await.contains("* 2 EXISTS"));
+
+    let store = one.run("g UID STORE 1 +FLAGS (\\Deleted)").await;
+    assert!(store.contains("FLAGS (\\Deleted)"), "{store}");
+    // Another session on the same mailbox hears of the mark; one on the copy's mailbox has nothing to hear.
+    let noop = three.run("h NOOP").await;
+    assert!(noop.contains("* 1 FETCH (UID 1 FLAGS (\\Deleted))"), "{noop}");
+    assert_eq!(three.run("i UID SEARCH DELETED").await, "* SEARCH 1\r\ni OK UID SEARCH completed\r\n");
+    assert_eq!(two.run("j NOOP").await, "j OK NOOP completed\r\n");
+    assert!(two.run("k FETCH 1 FLAGS").await.contains("FLAGS ()"));
+    assert_eq!(two.run("l UID SEARCH DELETED").await, "* SEARCH\r\nl OK UID SEARCH completed\r\n");
+    assert!(two.run("m STATUS INBOX (DELETED)").await.contains("(DELETED 1)"));
+    assert!(two.run("n STATUS Work (DELETED)").await.contains("(DELETED 0)"));
+
+    // Expunging where the copy is removes nothing, before and after the original went.
+    assert_eq!(two.run("o EXPUNGE").await, "o OK EXPUNGE completed\r\n");
+    assert!(one.run("p EXPUNGE").await.contains("* 1 EXPUNGE"));
+    let expunged = two.run("q UID EXPUNGE 1:*").await;
+    assert!(expunged.contains("q OK") && !expunged.contains(" EXPUNGE\r\n"), "{expunged}");
+    assert!(two.run("r CLOSE").await.starts_with("r OK"));
+    assert!(two.run("s SELECT Work").await.contains("* 2 EXISTS"));
+    let body = two.run("t FETCH 1:2 BODY.PEEK[TEXT]").await;
+    assert!(body.contains("One") && body.contains("Two"), "{body}");
+
+    // A copy of a marked email is not marked, and putting an email where it lies marked takes the mark off.
+    assert!(two.run("u STORE 1:2 +FLAGS.SILENT (\\Deleted \\Flagged)").await.contains("u OK"));
+    assert!(two.run("v COPY 1 Archive").await.contains("[COPYUID "));
+    assert!(two.run("w STATUS Archive (MESSAGES DELETED)").await.contains("(MESSAGES 1 DELETED 0)"));
+    assert!(one.run("x SELECT Archive").await.contains("* 1 EXISTS"));
+    assert!(one.run("y FETCH 1 FLAGS").await.contains("FLAGS (\\Flagged)"));
+    assert!(one.run("z MOVE 1 Work").await.contains("z OK"));
+    assert!(two.run("a1 EXPUNGE").await.contains("* 2 EXPUNGE"));
+    assert!(two.run("a2 STATUS Work (MESSAGES DELETED)").await.contains("(MESSAGES 1 DELETED 0)"));
+
+    // APPEND may mark what it adds, there.
+    let message = "Subject: marked\r\n\r\nx\r\n";
+    one.send(&format!("a3 APPEND Drafts (\\Deleted \\Draft) {{{}+}}\r\n{message}\r\n", message.len())).await;
+    assert!(one.until("a3").await.contains("[APPENDUID "));
+    assert!(one.run("a4 STATUS Drafts (MESSAGES DELETED)").await.contains("(MESSAGES 1 DELETED 1)"));
+}

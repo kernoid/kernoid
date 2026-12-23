@@ -471,7 +471,7 @@ impl Session {
                 StoreMode::Add => (keywords.clone(), Vec::new()),
                 StoreMode::Remove => (Vec::new(), keywords.clone()),
             };
-            match self.inner.mail.update_keywords(account, entry.email, &add, &remove).await {
+            match self.inner.mail.update_flags(account, selected.id, entry.email, &add, &remove).await {
                 Ok(()) => {
                     touched.insert(entry.uid);
                 }
@@ -608,7 +608,8 @@ async fn copy_between_stores(
             let keywords = entry
                 .keywords
                 .iter()
-                .filter(|keyword| target.rights.contains(flags::right(keyword)))
+                // As within a store, a copy is not marked for the next EXPUNGE.
+                .filter(|keyword| *keyword != Keyword::DELETED && target.rights.contains(flags::right(keyword)))
                 .filter_map(|keyword| Keyword::parse(keyword).ok())
                 .collect();
             let new = NewEmail { mailbox_ids: vec![target.info.id], keywords, received_at: Some(entry.received_at) };

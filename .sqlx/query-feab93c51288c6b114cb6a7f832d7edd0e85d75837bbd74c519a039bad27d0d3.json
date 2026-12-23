@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE email_mailboxes SET deleted = false WHERE email_id = $1 AND mailbox_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "feab93c51288c6b114cb6a7f832d7edd0e85d75837bbd74c519a039bad27d0d3"
+}

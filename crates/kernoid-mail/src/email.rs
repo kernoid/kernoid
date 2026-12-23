@@ -29,6 +29,9 @@ impl Keyword {
     pub const DRAFT: &'static str = "$draft";
     pub const FLAGGED: &'static str = "$flagged";
     pub const ANSWERED: &'static str = "$answered";
+    /// IMAP's `\Deleted` – no keyword of the email but a mark on it in one mailbox (KPR 0002, 11.2): [`NewEmail`] and
+    /// [`Mail::update_flags`] take it, [`MailboxEntry`](crate::MailboxEntry) shows it, everything else refuses it.
+    pub const DELETED: &'static str = "$deleted";
 
     pub fn parse(keyword: &str) -> Result<Self> {
         let valid = (1..=255).contains(&keyword.len())
@@ -49,6 +52,7 @@ impl Keyword {
 pub struct NewEmail {
     /// At least one mailbox of the account.
     pub mailbox_ids: Vec<Uuid>,
+    /// With [`Keyword::DELETED`], it is marked in each of these mailboxes.
     pub keywords: Vec<Keyword>,
     /// When it was received; now if not given (JMAP `Email/import` may set it).
     pub received_at: Option<Timestamp>,
@@ -111,6 +115,23 @@ fn unique(ids: &[Uuid]) -> Vec<Uuid> {
 /// Whether a set of keywords counts the email as unread (RFC 8621, 2).
 fn unread(keywords: &BTreeSet<String>) -> bool {
     !keywords.contains(Keyword::SEEN) && !keywords.contains(Keyword::DRAFT)
+}
+
+fn replace(current: &mut BTreeSet<String>, add: &[Keyword], remove: &[Keyword]) {
+    for keyword in remove {
+        current.remove(keyword.as_str());
+    }
+    for keyword in add {
+        current.insert(keyword.as_str().to_owned());
+    }
+}
+
+/// Refuses `$deleted` among keywords of an email as a whole: which mailbox it is to be expunged from, nobody said.
+fn no_mark(keywords: &[Keyword]) -> Result<()> {
+    if keywords.iter().any(|keyword| keyword.as_str() == Keyword::DELETED) {
+        return Err(MailError::Invalid("$deleted marks an email in one mailbox and is no keyword of it".into()));
+    }
+    Ok(())
 }
 
 /// Those of `emails` that a hold keeps from being destroyed: all of them, or those held as such, by their thread or by a
@@ -367,10 +388,12 @@ impl Mail {
         let keywords: Vec<String> = new
             .keywords
             .iter()
+            .filter(|keyword| keyword.as_str() != Keyword::DELETED)
             .map(|keyword| keyword.as_str().to_owned())
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        let deleted = new.keywords.iter().any(|keyword| keyword.as_str() == Keyword::DELETED);
         sqlx::query!(
             r#"INSERT INTO emails (id, account_id, thread_id, size, received_at, sent_at, message_id, in_reply_to,
                                    "references", subject, from_addresses, to_addresses, cc_addresses, bcc_addresses,
@@ -407,11 +430,12 @@ impl Mail {
         for mailbox in mailboxes {
             let uid = next_uid(&mut tx, *mailbox).await?;
             sqlx::query!(
-                "INSERT INTO email_mailboxes (email_id, mailbox_id, uid, modseq) VALUES ($1, $2, $3, $4)",
+                "INSERT INTO email_mailboxes (email_id, mailbox_id, uid, modseq, deleted) VALUES ($1, $2, $3, $4, $5)",
                 id,
                 mailbox,
                 uid,
                 modseq,
+                deleted,
             )
             .execute(&mut *tx)
             .await?;
@@ -430,6 +454,14 @@ impl Mail {
             if !kept(&mut tx, &held, &[old]).await?.is_empty() {
                 return Err(MailError::Held);
             }
+            sqlx::query!(
+                "UPDATE email_mailboxes n SET deleted = true FROM email_mailboxes o
+                 WHERE n.email_id = $1 AND o.email_id = $2 AND o.mailbox_id = n.mailbox_id AND o.deleted",
+                id,
+                old,
+            )
+            .execute(&mut *tx)
+            .await?;
             destroy_in(&mut tx, &mut locked, modseq, old).await?;
         }
         tx.commit().await?;
@@ -438,21 +470,16 @@ impl Mail {
 
     /// Replaces the keywords of an email.
     pub async fn set_keywords(&self, account: Uuid, email: Uuid, keywords: &[Keyword]) -> Result<()> {
+        no_mark(keywords)?;
         let keywords: BTreeSet<String> = keywords.iter().map(|keyword| keyword.as_str().to_owned()).collect();
         self.change_keywords(account, email, |current| *current = keywords).await
     }
 
     /// Adds and removes keywords of an email; the others stay.
     pub async fn update_keywords(&self, account: Uuid, email: Uuid, add: &[Keyword], remove: &[Keyword]) -> Result<()> {
-        self.change_keywords(account, email, |current| {
-            for keyword in remove {
-                current.remove(keyword.as_str());
-            }
-            for keyword in add {
-                current.insert(keyword.as_str().to_owned());
-            }
-        })
-        .await
+        no_mark(add)?;
+        no_mark(remove)?;
+        self.change_keywords(account, email, |current| replace(current, add, remove)).await
     }
 
     async fn change_keywords(
@@ -461,30 +488,79 @@ impl Mail {
         email: Uuid,
         change: impl FnOnce(&mut BTreeSet<String>),
     ) -> Result<()> {
+        self.change_flags(account, email, None, change).await
+    }
+
+    /// Adds and removes flags of an email as `mailbox` shows them (IMAP `STORE`): keywords belong to the email,
+    /// [`Keyword::DELETED`] to it in this mailbox alone.
+    pub async fn update_flags(
+        &self,
+        account: Uuid,
+        mailbox: Uuid,
+        email: Uuid,
+        add: &[Keyword],
+        remove: &[Keyword],
+    ) -> Result<()> {
+        self.change_flags(account, email, Some(mailbox), |current| replace(current, add, remove)).await
+    }
+
+    /// Changes the keywords of an email and, seen from `mailbox`, its mark there – which `change` finds and leaves
+    /// among the keywords.
+    async fn change_flags(
+        &self,
+        account: Uuid,
+        email: Uuid,
+        mailbox: Option<Uuid>,
+        change: impl FnOnce(&mut BTreeSet<String>),
+    ) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         let mut locked = self.lock(&mut tx, account).await?;
         let row = sqlx::query!(
-            r#"SELECT keywords, array(SELECT mailbox_id FROM email_mailboxes WHERE email_id = e.id) AS "mailboxes!"
+            r#"SELECT keywords, array(SELECT mailbox_id FROM email_mailboxes WHERE email_id = e.id) AS "mailboxes!",
+                      (SELECT deleted FROM email_mailboxes WHERE email_id = e.id AND mailbox_id = $3) AS deleted
                FROM emails e WHERE id = $1 AND account_id = $2"#,
             email,
             account,
+            mailbox,
         )
         .fetch_optional(&mut *tx)
         .await?
+        .filter(|row| mailbox.is_none() || row.deleted.is_some())
         .ok_or(MailError::NotFound("the email"))?;
         let before: BTreeSet<String> = row.keywords.into_iter().collect();
         let mut after = before.clone();
+        let was_marked = row.deleted == Some(true);
+        if was_marked {
+            after.insert(Keyword::DELETED.to_owned());
+        }
         change(&mut after);
-        if after == before {
+        let marked = after.remove(Keyword::DELETED);
+        if after == before && marked == was_marked {
             return Ok(());
         }
         let modseq = locked.next_modseq(&mut tx).await?;
-        let keywords: Vec<String> = after.iter().cloned().collect();
-        sqlx::query!("UPDATE emails SET keywords = $2 WHERE id = $1", email, &keywords).execute(&mut *tx).await?;
-        sqlx::query!("UPDATE email_mailboxes SET modseq = $2 WHERE email_id = $1", email, modseq)
+        if let Some(mailbox) = mailbox
+            && marked != was_marked
+        {
+            // Nothing for the journal: only IMAP knows the mark, and it reads the entry's modseq.
+            sqlx::query!(
+                "UPDATE email_mailboxes SET deleted = $3, modseq = $4 WHERE email_id = $1 AND mailbox_id = $2",
+                email,
+                mailbox,
+                marked,
+                modseq,
+            )
             .execute(&mut *tx)
             .await?;
-        record(&mut tx, account, modseq, ObjectType::Email, email, Change::Updated).await?;
+        }
+        if after != before {
+            let keywords: Vec<String> = after.iter().cloned().collect();
+            sqlx::query!("UPDATE emails SET keywords = $2 WHERE id = $1", email, &keywords).execute(&mut *tx).await?;
+            sqlx::query!("UPDATE email_mailboxes SET modseq = $2 WHERE email_id = $1", email, modseq)
+                .execute(&mut *tx)
+                .await?;
+            record(&mut tx, account, modseq, ObjectType::Email, email, Change::Updated).await?;
+        }
         if unread(&before) != unread(&after) {
             // The unread counts of its mailboxes changed.
             for mailbox in row.mailboxes {

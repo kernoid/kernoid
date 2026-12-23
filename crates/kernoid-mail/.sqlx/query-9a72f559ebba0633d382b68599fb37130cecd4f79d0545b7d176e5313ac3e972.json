@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE email_mailboxes SET deleted = $3, modseq = $4 WHERE email_id = $1 AND mailbox_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9a72f559ebba0633d382b68599fb37130cecd4f79d0545b7d176e5313ac3e972"
+}

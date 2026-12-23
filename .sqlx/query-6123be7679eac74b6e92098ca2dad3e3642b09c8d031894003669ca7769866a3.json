@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE email_mailboxes n SET deleted = true FROM email_mailboxes o\n                 WHERE n.email_id = $1 AND o.email_id = $2 AND o.mailbox_id = n.mailbox_id AND o.deleted",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6123be7679eac74b6e92098ca2dad3e3642b09c8d031894003669ca7769866a3"
+}

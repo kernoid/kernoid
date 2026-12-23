@@ -17,12 +17,18 @@ use crate::{
     request::{Context, MethodError, MethodResult},
 };
 
+/// A keyword a client sets or removes: `$deleted` is none (RFC 8621, 4.1.1: JMAP has no delete and expunge).
+fn keyword(name: &str) -> Result<Keyword, String> {
+    let keyword = Keyword::parse(name).map_err(|error| error.to_string())?;
+    if keyword.as_str() == Keyword::DELETED {
+        return Err("$deleted is IMAP's; destroy the email, or take it out of a mailbox".into());
+    }
+    Ok(keyword)
+}
+
 fn keyword_list(value: &Value) -> Result<Vec<Keyword>, String> {
     let map = value.as_object().ok_or("keywords is an object")?;
-    map.iter()
-        .filter(|(_, set)| set.as_bool() == Some(true))
-        .map(|(keyword, _)| Keyword::parse(keyword).map_err(|error| error.to_string()))
-        .collect()
+    map.iter().filter(|(_, set)| set.as_bool() == Some(true)).map(|(name, _)| keyword(name)).collect()
 }
 
 fn received_at(value: Option<&Value>) -> Result<Option<Timestamp>, String> {
@@ -208,7 +214,7 @@ impl Context<'_> {
             if key == "keywords" {
                 keywords = Some(keyword_list(value).map_err(SetError::invalid)?);
             } else if let Some(keyword) = key.strip_prefix("keywords/") {
-                let keyword = Keyword::parse(keyword).map_err(|error| SetError::invalid(error.to_string()))?;
+                let keyword = self::keyword(keyword).map_err(SetError::invalid)?;
                 match value {
                     Value::Bool(true) => add.push(keyword),
                     Value::Null | Value::Bool(false) => remove.push(keyword),

@@ -763,3 +763,115 @@ async fn a_hold_keeps_emails(pool: PgPool) {
         .unwrap();
     mail.destroy_email(alice, three).await.unwrap();
 }
+
+/// `$deleted` is a mark in a mailbox (KPR 0002, 11.2): no keyword of the email, whoever asks.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn deleted_is_no_keyword_of_the_email(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let mail = &setup.mail;
+    mail.ensure_account(alice).await.unwrap();
+    let inbox = mail.mailbox_with_role(alice, Role::Inbox).await.unwrap();
+    let archive = mail.mailbox_with_role(alice, Role::Archive).await.unwrap();
+    let new = NewEmail { mailbox_ids: vec![inbox, archive], ..NewEmail::default() };
+    let email = mail.import_email(alice, message("Plans", "a@x", None, "Lunch?"), new).await.unwrap().id;
+    let deleted = [keyword("$deleted")];
+    for refused in [
+        mail.set_keywords(alice, email, &deleted).await,
+        mail.update_keywords(alice, email, &deleted, &[]).await,
+        mail.update_keywords(alice, email, &[], &deleted).await,
+    ] {
+        assert!(matches!(refused, Err(MailError::Invalid(_))));
+    }
+    let state = mail.state(alice).await.unwrap();
+    mail.update_flags(alice, inbox, email, &[keyword("$deleted"), keyword("$flagged")], &[]).await.unwrap();
+    assert_eq!(mail.email(alice, email).await.unwrap().keywords, ["$flagged"]);
+    assert_eq!(mail.mailbox_entries(alice, inbox).await.unwrap()[0].keywords, ["$deleted", "$flagged"]);
+    assert_eq!(mail.mailbox_entries(alice, archive).await.unwrap()[0].keywords, ["$flagged"]);
+    // The keyword is for everybody to hear of, the mark for the sessions of its mailbox.
+    let changes = mail.changes(alice, ObjectType::Email, state, None).await.unwrap();
+    assert_eq!(changes.updated, [email]);
+    let state = mail.state(alice).await.unwrap();
+    mail.update_flags(alice, inbox, email, &[], &deleted).await.unwrap();
+    assert!(mail.changes(alice, ObjectType::Email, state, None).await.unwrap().updated.is_empty());
+    assert!(mail.mailbox_entries(alice, inbox).await.unwrap()[0].modseq > state);
+    assert!(mail.mailbox_entries(alice, archive).await.unwrap()[0].modseq <= state);
+    // Replacing the keywords, as JMAP does, leaves the mark.
+    mail.update_flags(alice, inbox, email, &deleted, &[]).await.unwrap();
+    mail.set_keywords(alice, email, &[]).await.unwrap();
+    assert_eq!(mail.mailbox_entries(alice, inbox).await.unwrap()[0].keywords, ["$deleted"]);
+    let gone = mail.expunge(alice, archive, None).await.unwrap();
+    assert!(gone.uids.is_empty());
+    assert_eq!(mail.expunge(alice, inbox, None).await.unwrap().uids, [1]);
+    assert!(mail.email(alice, email).await.is_ok(), "the copy in the archive stays");
+    assert!(matches!(
+        mail.update_flags(alice, inbox, email, &deleted, &[]).await,
+        Err(MailError::NotFound("the email"))
+    ));
+}
+
+/// What was marked before 0.11 keeps the mark only where no other mailbox can have been meant.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+#[allow(clippy::disallowed_methods, reason = "runs a migration's own statements")]
+async fn old_marks_stay_only_where_they_were_certain(pool: PgPool) {
+    let setup = setup(pool.clone(), Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let mail = &setup.mail;
+    mail.ensure_account(alice).await.unwrap();
+    let inbox = mail.mailbox_with_role(alice, Role::Inbox).await.unwrap();
+    let archive = mail.mailbox_with_role(alice, Role::Archive).await.unwrap();
+    let add = async |id: &str| {
+        let new = NewEmail { mailbox_ids: vec![inbox], ..NewEmail::default() };
+        mail.import_email(alice, message(id, id, None, "x"), new).await.unwrap().id
+    };
+    let old = add("old@x").await;
+    let floor = mail.state(alice).await.unwrap();
+    let (alone, both, moved, unmarked) = (add("a@x").await, add("b@x").await, add("c@x").await, add("d@x").await);
+    // Read: its mailbox's counts changed, no other's.
+    mail.update_keywords(alice, alone, &[keyword("$seen")], &[]).await.unwrap();
+    mail.copy_to_mailbox(alice, &[both, moved], archive).await.unwrap();
+    mail.update_flags(alice, inbox, moved, &[keyword("$deleted")], &[]).await.unwrap();
+    mail.expunge(alice, inbox, None).await.unwrap();
+
+    // As the version before kept them.
+    sqlx::raw_sql(
+        "ALTER TABLE email_mailboxes DROP COLUMN deleted;
+         ALTER TABLE emails DROP CONSTRAINT emails_deleted_is_no_keyword",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE emails SET keywords = keywords || '{$deleted}' WHERE id = ANY($1)")
+        .bind(vec![old, alone, both, moved])
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The journal no longer says where `old` came from.
+    sqlx::query("UPDATE mail_accounts SET changes_floor = $1").bind(floor as i64).execute(&pool).await.unwrap();
+    let before = mail.state(alice).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::raw_sql(include_str!("../../kernoid-store/migrations/0180_deleted_per_mailbox.sql"))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let marked = async |mailbox| -> Vec<Uuid> {
+        let entries = mail.mailbox_entries(alice, mailbox).await.unwrap();
+        entries.into_iter().filter(|e| e.keywords.iter().any(|k| k == "$deleted")).map(|e| e.email).collect()
+    };
+    assert_eq!(marked(inbox).await, [alone]);
+    assert!(marked(archive).await.is_empty());
+    let mut changed = mail.changes(alice, ObjectType::Email, before, None).await.unwrap().updated;
+    changed.sort();
+    assert_eq!(changed, [old, alone, both, moved]);
+    for entry in mail.mailbox_entries(alice, inbox).await.unwrap() {
+        assert_eq!(entry.modseq > before, entry.email != unmarked);
+    }
+    mail.expunge(alice, inbox, None).await.unwrap();
+    mail.expunge(alice, archive, None).await.unwrap();
+    assert!(matches!(mail.email(alice, alone).await, Err(MailError::NotFound(_))));
+    for kept in [old, both, moved] {
+        mail.email(alice, kept).await.unwrap();
+    }
+}

@@ -84,12 +84,13 @@ account in its own transaction.
 
 An email is in **one or more mailboxes** (`email_mailboxes`, JMAP `mailboxIds`) with a UID in each – a new UID
 whenever it is added to a mailbox, so IMAP clients see a move as an expunge plus a new message. An email in no mailbox
-does not exist: removing it from the last one destroys it.
+does not exist: removing it from the last one destroys it. IMAP's `\Deleted` is kept there too
+(`email_mailboxes.deleted`), as a mark of the email in that one mailbox (11.2).
 
 - **Import** parses the message, refuses what exceeds `mail.max_message_size` or the quota, writes the sealed object,
   then the rows. Delivery and JMAP `Email/import` both import.
 - **Keywords** follow IMAP's flag syntax (RFC 9051, `atom`): 1–255 printable ASCII characters without
-  `( ) { ] % * " \` and space.
+  `( ) { ] % * " \` and space. `$deleted` is not one of them: the mark belongs to a mailbox, not to the email.
 - **Destroying** an email removes its rows and hands its object to garbage collection (section 7).
 - Copying an email to **another account** (JMAP `Email/copy`) imports the raw message again: an object belongs to one
   account, and tenants have different keys.
@@ -375,6 +376,8 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   queue (KPR 0018), added in the transaction that holds it and due at `send_at`, sends it and sets it `final` – with
   the row locked, so that it does not go out twice; a schedule looks every minute for submissions left behind. A
   submission sent at once is `final` from the start.
+- **`\Deleted`** is no keyword in JMAP: emails marked with it are shown without it, and setting or removing `$deleted`
+  is refused (`invalidProperties`). **OPEN:** whether such emails should be hidden instead (RFC 8621, 4.1.1).
 - **Push:** an EventSource stream (`/jmap/eventsource`) sends a `StateChange` whenever a state moves – of the
   account's own stores or of those shared with it (KPR 0019, 10.4) –, as does JMAP over WebSocket (RFC 8887, `/jmap/ws`),
   which also carries requests. Every change to an account's mail,
@@ -402,8 +405,12 @@ certificates there is no IMAP.
   wherever it lies. `CREATE` makes missing parents; `DELETE` removes the mailbox's emails (an email in no other mailbox
   is destroyed) and refuses a mailbox with children.
 - **Flags** are JMAP keywords: `\Seen` is `$seen`, `\Flagged` `$flagged`, `\Answered` `$answered`, `\Draft` `$draft`;
-  `\Deleted` is kept as `$deleted` until `EXPUNGE` removes the email from the mailbox (and destroys it if it is in no
-  other). `\Recent` is never set.
+  they belong to the email and are the same in every mailbox it is in. `\Recent` is never set.
+- **`\Deleted`** belongs to the email in one mailbox: `STORE` sets it in the selected mailbox only, and `EXPUNGE` removes
+  from a mailbox only what is marked there (and destroys an email that is in no other). `COPY` and `MOVE` do not carry it
+  along, so that a client that moves by `COPY`, `STORE` and `EXPUNGE` never leaves a copy marked for deletion; copying an
+  email to a mailbox it is in already removes the mark there. The mark changes the email's `MODSEQ` in that mailbox and
+  wakes other sessions; the journal of section 6 does not have it, as JMAP does not show it.
 - **UIDs** are those of section 3; `MODSEQ` is the email's modification sequence in the mailbox, `HIGHESTMODSEQ` the
   account's state; `VANISHED` reads `mailbox_expunged`.
 - `IDLE` waits for the same notifications as JMAP push. A session silent for `imap.timeout_seconds` (30 minutes) is
@@ -503,7 +510,8 @@ A mailbox is exported and imported as **mbox** (mboxrd: lines starting with `Fro
 
 - The `From ` line carries the sender and the time of receipt; an import sets the received time from it.
 - Keywords travel in headers added at export and read and removed at import: `Status: RO` for `$seen`, `X-Status`
-  with `A` (`$answered`), `F` (`$flagged`), `T` (`$draft`) and `D` (`$deleted`), and `X-Keywords` for the others.
+  with `A` (`$answered`), `F` (`$flagged`), `T` (`$draft`) and `D` (`\Deleted` in this mailbox), and `X-Keywords` for the
+  others.
 - Operators export and import with the CLI (a whole account as one mbox file per mailbox); administrators with the API
   (`accounts.manage`), one mailbox at a time.
 
