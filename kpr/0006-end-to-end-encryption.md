@@ -159,6 +159,8 @@ inside the encryption, which nobody checked. The signature is checked against th
   addresses, or there is none inside, the sender is theirs.
 - If they differ, the app MUST show the sender outside, MUST NOT show the one inside as the sender, and SHOULD warn that
   the message names another one.
+- Each entry of a field needs an address of its own. A field with an entry that has none, or with an address twice,
+  puts a name beside the sender's that nobody vouches for: inside, it counts as differing; outside, as not verified.
 - "Signed by the sender" is said only of the sender shown, and only if that is a single address, one of whose keys made
   the signature. A message without a `From` outside is signed by nobody the app can name.
 

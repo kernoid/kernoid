@@ -248,9 +248,66 @@ fn of_several_senders_none_is_verified() {
     let shown = sender(std::slice::from_ref(&bob), &both, &good());
     assert_eq!((shown.from, shown.verified), (vec![bob.clone()], true));
     assert!(shown.claimed.is_some());
-    // The same address twice is one sender.
-    let shown = sender(&[bob.clone(), bob.clone()], &[bob], &good());
-    assert!(shown.verified && shown.claimed.is_none());
+}
+
+/// An entry without an address of its own is somebody the signature says nothing about, whatever its name looks like.
+#[test]
+fn an_entry_without_an_address_of_its_own_is_no_verified_sender() {
+    let bob = mailbox("Bob", "bob@example.org");
+    let boss = "The Boss <boss@example.org>";
+    let mut entries: Vec<Mailbox> = ["", " ", "boss", "@example.org", "boss@", "boss@example org", "a@b\nc", "bo\0b@x"]
+        .into_iter()
+        .map(|email| mailbox(boss, email))
+        .collect();
+    // The verified address once more, under another name or the same one.
+    entries.extend([mailbox(boss, "bob@example.org"), mailbox(boss, " BOB@example.org "), bob.clone()]);
+    for entry in entries {
+        for list in [[entry.clone(), bob.clone()], [bob.clone(), entry.clone()]] {
+            let shown = sender(std::slice::from_ref(&bob), &list, &good());
+            assert_eq!(shown.from, std::slice::from_ref(&bob), "{list:?}");
+            assert!(shown.verified, "Bob alone is shown, and it is Bob's signature");
+            assert_eq!(shown.claimed.as_deref(), Some(&list[..]));
+            // Outside, nothing makes such a list verified – and no inner one is the same.
+            for inner in [&[][..], std::slice::from_ref(&bob), &list] {
+                let shown = sender(&list, inner, &good());
+                assert_eq!((&shown.from[..], shown.verified), (&list[..], false), "{list:?} {inner:?}");
+                assert_eq!(shown.claimed.is_some(), !inner.is_empty());
+            }
+        }
+    }
+    // Alone, too.
+    let nobody = [mailbox(boss, "")];
+    let shown = sender(std::slice::from_ref(&bob), &nobody, &good());
+    assert_eq!((shown.from, shown.verified, shown.claimed), (vec![bob], true, Some(nobody.to_vec())));
+    assert!(!sender(&nobody, &nobody, &good()).verified);
+}
+
+/// The same with what `compose::parse` makes of a broken `From` – it leaves out what has no address – and of groups.
+#[test]
+fn a_broken_from_brings_no_name_beside_the_verified_one() {
+    let bob = "From: Bob <bob@example.org>\r\n";
+    for from in [
+        "\"The Boss <boss@example.org>\", bob@example.org",
+        "The Boss, Bob <bob@example.org>",
+        "The Boss <>, Bob <bob@example.org>",
+        "The Boss <boss>, Bob <bob@example.org>",
+        "Bob <bob@example.org>, The Boss",
+        "Board: The Boss, bob@example.org;",
+        "The Boss <bob@example.org>, Bob <bob@example.org>",
+        "=?utf-8?q?The_Boss_=3Cboss=40example.org=3E?=, bob@example.org",
+    ] {
+        let broken = format!("From: {from}\r\n");
+        for (inner, outer) in [(&broken[..], bob), (bob, &broken), (&broken, &broken)] {
+            let (_, shown) = delivered(inner, outer);
+            let boss = shown.from.iter().any(|m| m.name.as_deref().is_some_and(|name| name.contains("Boss")));
+            assert!(!shown.verified || (shown.from.len() == 1 && !boss), "{inner}{outer}{shown:?}");
+        }
+    }
+    // A group is no sender: its members are, and its name is not shown. An empty one names nobody.
+    let (_, shown) = delivered("From: The Boss: bob@example.org;\r\n", bob);
+    assert_eq!(shown, Sender { from: vec![mailbox("", "bob@example.org")], verified: true, claimed: None });
+    let (outside, shown) = delivered("From: The Boss:;\r\n", bob);
+    assert_eq!(shown, Sender { from: outside, verified: true, claimed: None });
 }
 
 #[test]

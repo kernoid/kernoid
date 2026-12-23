@@ -102,7 +102,8 @@ RS256 signature against the instance's keys, issuer, audience, expiry, nonce –
 | `logoutUrl({ idToken, postLogoutRedirectUri })` | logs out at kernoid and sends the browser back |
 | `verifyIdToken(idToken, nonce?)` | verifies an ID token from elsewhere |
 
-Errors from the protocol's endpoints are thrown as `OidcError` with the OAuth `error`. The flow keeps its state in
+Errors from the protocol's endpoints are thrown as `OidcError` with the OAuth `error` – or `http_<status>` where the
+answer names none, such as a proxy's error page while kernoid is away: try again later. The flow keeps its state in
 `sessionStorage` unless you pass a `storage`.
 
 ## Data over JMAP
