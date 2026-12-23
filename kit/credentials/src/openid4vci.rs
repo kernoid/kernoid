@@ -459,7 +459,7 @@ pub fn read_authorization_request(form: &std::collections::BTreeMap<String, Stri
 }
 
 /// Where a wallet may be sent back: HTTPS (or HTTP to this machine), or a scheme of its own (an app's link, RFC 8252,
-/// 7.1) – never `javascript:`, `data:`, `file:` or the like, and never with a fragment.
+/// 7.1) – never `javascript:`, `data:`, `file:` or the like, never with a fragment, and never with a userinfo.
 pub fn redirect_allowed(uri: &str) -> bool {
     if uri.contains('#') {
         return false;
@@ -472,7 +472,10 @@ pub fn redirect_allowed(uri: &str) -> bool {
         && scheme.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
         && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
         && scheme.contains('.');
-    own && !rest.is_empty()
+    // `scheme://user@host`: the host is another than it seems.
+    let authority = rest.strip_prefix("//").map_or("", |rest| rest.split(['/', '?']).next().unwrap_or(""));
+    let hidden = |c: char| c == '\\' || c.is_whitespace() || c.is_control();
+    own && !rest.is_empty() && !authority.contains('@') && !rest.contains(hidden)
 }
 
 /// The authorization request a wallet pushes, as form parameters.
@@ -675,7 +678,17 @@ mod tests {
         bare.remove("authorization_details");
         assert!(read_authorization_request(&bare).is_err());
         assert!(redirect_allowed("eu.europa.ec.eudi.wallet:/authorization"));
-        assert!(!redirect_allowed("data:text/html,x"));
+        for bad in [
+            "data:text/html,x",
+            "https://wallet.example@evil.example/cb",
+            "http://127.0.0.1:80@evil.example/cb",
+            "http://[::1]@evil.example/cb",
+            "https://wallet.example\\@evil.example/cb",
+            "org.example.wallet://user@host/cb",
+            "org.example.wallet:/cb\n",
+        ] {
+            assert!(!redirect_allowed(bad), "{bad}");
+        }
 
         let mut token: BTreeMap<String, String> = BTreeMap::new();
         token.insert("grant_type".into(), AUTHORIZATION_CODE.into());
