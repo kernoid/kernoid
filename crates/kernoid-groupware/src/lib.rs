@@ -263,6 +263,20 @@ impl Groupware {
         Ok(state)
     }
 
+    /// How many bytes events, tasks and contacts of an account take together; what is not there takes none.
+    pub async fn stored_size(&self, account: Uuid, ids: &[Uuid]) -> Result<u64> {
+        let size = sqlx::query_scalar!(
+            r#"SELECT (coalesce((SELECT sum(size) FROM calendar_events WHERE account_id = $1 AND id = ANY($2)), 0)
+                     + coalesce((SELECT sum(size) FROM contacts WHERE account_id = $1 AND id = ANY($2)), 0))::bigint
+                      AS "size!""#,
+            account,
+            ids,
+        )
+        .fetch_one(self.pool())
+        .await?;
+        Ok(size.try_into().unwrap_or(0))
+    }
+
     /// Seals an iCalendar object or vCard with the tenant's current key, bound to its path (KPR 0004, 3).
     async fn seal(&self, tenant: Uuid, path: &str, text: &str) -> Result<Vec<u8>> {
         let (number, key) = self.keys.current(tenant).await.map_err(|_| GroupwareError::Unreadable)?;

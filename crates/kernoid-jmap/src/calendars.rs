@@ -332,6 +332,7 @@ impl Context<'_> {
             named.iter().filter_map(|(_, named)| named.as_ref()).map(|named| named.base).collect();
         bases.sort_unstable();
         bases.dedup();
+        self.hold_stored(groupware, owner, &bases).await?;
         let data: HashMap<Uuid, (EventInfo, String)> = groupware
             .event_data(access.viewer(), &bases)
             .await?
@@ -352,7 +353,8 @@ impl Context<'_> {
             if let Some(selected) = &get.properties {
                 object.retain(|key, _| key == "id" || selected.contains(key));
             }
-            found.list.push(Value::Object(object));
+            // Many instances of one event are many times the event.
+            found.hold(&self.budget, Value::Object(object))?;
         }
         found.answer("CalendarEvent/get", owner, state)
     }
@@ -645,6 +647,7 @@ impl Context<'_> {
                 "event": event,
                 "eventPatch": null,
             });
+            self.budget.hold_value(&object)?;
             notes.push((id, object));
         }
         get.choose(notes, |(id, _)| id.clone(), |(_, object)| object.clone()).answer(

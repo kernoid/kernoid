@@ -339,7 +339,15 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   `EmailSubmission/set`, `/get`; `SearchSnippet/get`; `VacationResponse/get`, `/set`; `Blob/copy`,
   `/upload`, `/get`, `/lookup`; `Principal/get`, `/query`. Result references follow RFC 8620, 3.7.
 - **Limits:** 500 objects in one `*/get`, and in one `*/set`, `*/copy` or `*/import` – created, changed and destroyed
-  together, for every type (`requestTooLarge` before anything is written).
+  together, for every type (`requestTooLarge` before anything is written). A call names at most 500 properties.
+- **Memory:** what a request holds at one time – the values its result references copy, the contents its methods load and
+  the answers collected so far – has one budget: twice the largest message (`mail.max_message_size`), at least 64 MiB. It
+  is counted before anything is copied or loaded. A method that would go over it answers `requestTooLarge`, one object of
+  a `*/set` `tooLarge`; so does every call after answers that used it up. A client asks for less at once.
+- **Attachments** of an email together have at most `maxSizeAttachmentsPerEmail` bytes, the size of the largest message; a
+  blob attached twice counts twice.
+- **`onSuccessUpdateEmail`** and `onSuccessDestroyEmail` name submissions (RFC 8621, 7.5): those this call created or
+  took back; others are ignored. To take one back needs the right to send as the account, as seeing it does.
 - **States** are the account's `modseq` (section 6), one for all types. `*/queryChanges` and `Identity/changes` answer
   `cannotCalculateChanges`.
 - **`ifInState`** (RFC 8620, 5.3) is checked in the transaction of the call's first change, which holds the store's row as

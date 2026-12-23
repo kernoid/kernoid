@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    blob::BlobId,
+    blob::{BlobError, BlobId},
     method::{Object, Set, SetError},
     request::{Context, MethodError, MethodResult},
 };
@@ -56,31 +56,33 @@ impl Context<'_> {
     }
 
     /// The raw message for an `Email/set` create (RFC 8621, 4.6).
-    async fn build(&self, access: &Access, object: &Object) -> Result<Vec<u8>, String> {
+    async fn build(&self, access: &Access, object: &Object) -> Result<Vec<u8>, SetError> {
         let mut builder = MessageBuilder::new();
-        if let Some(from) = addresses(object.get("from"))? {
+        if let Some(from) = addresses(object.get("from")).map_err(SetError::invalid)? {
             builder = builder.from_list(from);
         }
-        if let Some(to) = addresses(object.get("to"))? {
+        if let Some(to) = addresses(object.get("to")).map_err(SetError::invalid)? {
             builder = builder.to(to);
         }
-        if let Some(cc) = addresses(object.get("cc"))? {
+        if let Some(cc) = addresses(object.get("cc")).map_err(SetError::invalid)? {
             builder = builder.cc(cc);
         }
-        if let Some(bcc) = addresses(object.get("bcc"))? {
+        if let Some(bcc) = addresses(object.get("bcc")).map_err(SetError::invalid)? {
             builder = builder.bcc(bcc);
         }
-        if let Some(reply_to) = addresses(object.get("replyTo"))? {
+        if let Some(reply_to) = addresses(object.get("replyTo")).map_err(SetError::invalid)? {
             builder = builder.reply_to(reply_to);
         }
-        if let Some(sender) = addresses(object.get("sender"))? {
+        if let Some(sender) = addresses(object.get("sender")).map_err(SetError::invalid)? {
             builder = builder.sender(sender);
         }
         if let Some(subject) = object.get("subject").and_then(Value::as_str) {
             builder = builder.subject(subject);
         }
         let sent = match object.get("sentAt").and_then(Value::as_str) {
-            Some(date) => date.parse::<jiff::Timestamp>().map_err(|_| "sentAt is a date")?.as_second(),
+            Some(date) => {
+                date.parse::<jiff::Timestamp>().map_err(|_| SetError::invalid("sentAt is a date"))?.as_second()
+            }
             None => Timestamp::now().as_second(),
         };
         builder = builder.date(DateTime::from_timestamp(sent));
@@ -116,15 +118,29 @@ impl Context<'_> {
                 .ok_or_else(|| format!("no bodyValue {id}"))
         };
         if let Some(part) = object.get("textBody").and_then(Value::as_array).and_then(|list| list.first()) {
-            builder = builder.text_body(value_of(part)?);
+            builder = builder.text_body(value_of(part).map_err(SetError::invalid)?);
         }
         if let Some(part) = object.get("htmlBody").and_then(Value::as_array).and_then(|list| list.first()) {
-            builder = builder.html_body(value_of(part)?);
+            builder = builder.html_body(value_of(part).map_err(SetError::invalid)?);
         }
+        // RFC 8621, 4.6: `maxSizeAttachmentsPerEmail`, counted with every copy of the same blob.
+        let limit = self.jmap.mail().max_message_size();
+        let mut attached = 0u64;
         for attachment in object.get("attachments").and_then(Value::as_array).into_iter().flatten() {
-            let blob = attachment.get("blobId").and_then(Value::as_str).ok_or("an attachment needs blobId")?;
-            let content =
-                self.jmap.blob_bytes(access, &self.created_or(blob)).await.ok_or_else(|| format!("no blob {blob}"))?;
+            let blob = attachment.get("blobId").and_then(Value::as_str);
+            let blob = blob.ok_or_else(|| SetError::invalid("an attachment needs blobId"))?;
+            let content = self.jmap.blob_bytes(access, &self.created_or(blob)).await.map_err(|error| match error {
+                BlobError::TooLarge(why) => SetError::new("tooLarge", format!("{blob}: {why}")),
+                _ => SetError::invalid(format!("no blob {blob}")),
+            })?;
+            attached += content.len() as u64;
+            if attached > limit {
+                return Err(SetError::new(
+                    "tooLarge",
+                    format!("the attachments of an email have at most {limit} bytes"),
+                ));
+            }
+            self.budget.hold(content.len())?;
             let kind = attachment.get("type").and_then(Value::as_str).unwrap_or("application/octet-stream").to_owned();
             let name = attachment.get("name").and_then(Value::as_str).unwrap_or("attachment").to_owned();
             match attachment.get("cid").and_then(Value::as_str) {
@@ -174,7 +190,11 @@ impl Context<'_> {
             return Err(SetError::invalid(format!("no right to add emails to mailbox {mailbox}")));
         }
         new.keywords = allowed_keywords(new.keywords, &new.mailbox_ids, access);
-        let raw = self.build(access, object).await.map_err(SetError::invalid)?;
+        let before = self.budget.held();
+        let raw = self.build(access, object).await;
+        // The attachments are in the message now.
+        self.budget.back_to(before);
+        let raw = raw?;
         let imported = mail.import_email(access.owner, Bytes::from(raw), new).await?;
         Ok(made(&imported))
     }
@@ -308,11 +328,10 @@ impl Context<'_> {
     async fn import_email(&self, mail: &Mail, access: &Access, object: &Object) -> Result<Value, SetError> {
         let blob = object.get("blobId").and_then(Value::as_str).unwrap_or_default();
         let blob = self.created_or(blob);
-        let raw = self
-            .jmap
-            .blob_bytes(access, &blob)
-            .await
-            .ok_or_else(|| SetError::of("blobNotFound").with("notFound", json!([blob])))?;
+        let raw = self.jmap.blob_bytes(access, &blob).await.map_err(|error| match error {
+            BlobError::TooLarge(why) => SetError::new("tooLarge", why),
+            _ => SetError::of("blobNotFound").with("notFound", json!([blob])),
+        })?;
         let mut new = self.new_email(object).map_err(SetError::invalid)?;
         if new.mailbox_ids.iter().any(|mailbox| !access.mailbox(*mailbox).contains(Rights::INSERT)) {
             return Err(SetError::forbidden("no right to add emails to these mailboxes"));

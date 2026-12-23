@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `Thread/get`, `Identity/get`, `EmailSubmission/set` and `/get`, `SearchSnippet/get` (RFC 8621, 3, 6, 7 and 5).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use bytes::Bytes;
 use jiff_sqlx::ToSqlx;
@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    method::{Found, Object, Set, SetError, filter_texts, strings},
+    method::{Found, Object, Set, SetError, filter_texts},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -342,7 +342,7 @@ impl Context<'_> {
     pub async fn snippet_get(&self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
-        let wanted = strings(&args, "emailIds")?;
+        let wanted = crate::method::ids(&args, "emailIds")?;
         let words = args.get("filter").map(filter_words).unwrap_or_default();
         let ids: Vec<Uuid> = wanted.iter().filter_map(|id| self.id(id)).collect();
         let emails = self.jmap.mail().emails(account, &ids).await?;
@@ -362,7 +362,7 @@ impl Context<'_> {
 }
 
 /// The words a filter searches for, lower case.
-fn filter_words(filter: &Value) -> Vec<String> {
+fn filter_words(filter: &Value) -> HashSet<String> {
     let mut texts = Vec::new();
     filter_texts(filter, &["text", "body", "subject"], &mut texts);
     let words = texts.iter().flat_map(|text| text.split(|c: char| !c.is_alphanumeric()));
@@ -370,7 +370,11 @@ fn filter_words(filter: &Value) -> Vec<String> {
 }
 
 /// `text` as HTML with the words that begin with one of `words` in `<mark>`; `None` if there is none.
-fn highlight(text: &str, words: &[String]) -> Option<String> {
+fn highlight(text: &str, words: &HashSet<String>) -> Option<String> {
+    let begins = |word: &str| {
+        let word = word.to_lowercase();
+        word.char_indices().any(|(at, c)| words.contains(&word[..at + c.len_utf8()]))
+    };
     let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let mut out = String::with_capacity(text.len() + 32);
     let mut marked = false;
@@ -381,7 +385,7 @@ fn highlight(text: &str, words: &[String]) -> Option<String> {
         rest = &rest[start..];
         let end = rest.find(|c: char| !c.is_alphanumeric()).unwrap_or(rest.len());
         let word = &rest[..end];
-        if !word.is_empty() && words.iter().any(|w| word.to_lowercase().starts_with(w.as_str())) {
+        if begins(word) {
             out.push_str("<mark>");
             out.push_str(&escape(word));
             out.push_str("</mark>");
@@ -406,7 +410,7 @@ mod tests {
             "From: a@x.example\r\nSubject: Hi\r\n\r\nBcc: stays in the body\r\n"
         );
         assert_eq!(identity_id("alice@firma.example").len(), 24);
-        let words = vec!["lun".to_owned()];
+        let words = HashSet::from(["lun".to_owned()]);
         assert_eq!(
             highlight("Lunch <today> & lunacy", &words).as_deref(),
             Some("<mark>Lunch</mark> &lt;today&gt; &amp; <mark>lunacy</mark>")

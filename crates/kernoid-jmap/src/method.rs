@@ -35,6 +35,7 @@ use uuid::Uuid;
 
 use crate::{
     MAX_OBJECTS_IN_GET,
+    budget::{Budget, Exceeded},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -132,12 +133,35 @@ pub(crate) fn strings(args: &Object, key: &str) -> Result<Vec<String>, MethodErr
     }
 }
 
-/// A list of strings argument that has a default.
-pub(crate) fn strings_or(args: &Object, key: &str, default: &[&str]) -> Result<Vec<String>, MethodError> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(default.iter().map(|value| (*value).to_owned()).collect()),
-        Some(_) => strings(args, key),
+/// The most properties one call may name: each is worked out for every object.
+const MAX_PROPERTIES: usize = 500;
+
+/// A required list of ids, each once, as many as a `*/get` takes.
+pub(crate) fn ids(args: &Object, key: &str) -> Result<Vec<String>, MethodError> {
+    let mut ids = strings(args, key)?;
+    if ids.len() > MAX_OBJECTS_IN_GET {
+        return Err(MethodError::new("requestTooLarge", format!("at most {MAX_OBJECTS_IN_GET} at once")));
     }
+    let mut seen = HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    Ok(ids)
+}
+
+/// The names of properties an argument lists, if it does.
+pub(crate) fn properties(args: &Object, key: &str) -> Result<Option<Vec<String>>, MethodError> {
+    if matches!(args.get(key), None | Some(Value::Null)) {
+        return Ok(None);
+    }
+    let names = strings(args, key)?;
+    if names.len() > MAX_PROPERTIES {
+        return Err(MethodError::new("requestTooLarge", format!("at most {MAX_PROPERTIES} {key}")));
+    }
+    Ok(Some(names))
+}
+
+/// Such a list that has a default.
+pub(crate) fn properties_or(args: &Object, key: &str, default: &[&str]) -> Result<Vec<String>, MethodError> {
+    Ok(properties(args, key)?.unwrap_or_else(|| default.iter().map(|value| (*value).to_owned()).collect()))
 }
 
 /// One response of a method.
@@ -179,19 +203,11 @@ impl Context<'_> {
 
 impl Get {
     pub fn new(args: &Object) -> Result<Self, MethodError> {
-        let list = |key: &str| match args.get(key) {
-            None | Some(Value::Null) => Ok(None),
-            Some(_) => strings(args, key).map(Some),
+        let ids = match args.get("ids") {
+            None | Some(Value::Null) => None,
+            Some(_) => Some(ids(args, "ids")?),
         };
-        let mut ids = list("ids")?;
-        if let Some(ids) = &mut ids {
-            if ids.len() > MAX_OBJECTS_IN_GET {
-                return Err(MethodError::new("requestTooLarge", format!("at most {MAX_OBJECTS_IN_GET} at once")));
-            }
-            let mut seen = HashSet::new();
-            ids.retain(|id| seen.insert(id.clone()));
-        }
-        Ok(Self { ids, properties: list("properties")? })
+        Ok(Self { ids, properties: properties(args, "properties")? })
     }
 
     /// The ids, where a type cannot give all of its objects at once.
@@ -252,6 +268,13 @@ pub(crate) struct Found {
 }
 
 impl Found {
+    /// Adds an object, if the request may hold it.
+    pub fn hold(&mut self, budget: &Budget, object: Value) -> Result<(), Exceeded> {
+        budget.hold_value(&object)?;
+        self.list.push(object);
+        Ok(())
+    }
+
     pub fn answer(self, name: &str, account: impl ToString, state: impl ToString) -> MethodResult {
         respond(
             name,

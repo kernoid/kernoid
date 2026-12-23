@@ -89,7 +89,9 @@ impl Context<'_> {
             if let Some(properties) = &get.properties {
                 object.retain(|key, _| key == "id" || properties.contains(key));
             }
-            objects.push((id, Value::Object(object)));
+            let object = Value::Object(object);
+            self.budget.hold_value(&object)?;
+            objects.push((id, object));
         }
         get.choose(objects, |(id, _)| id.clone(), |(_, object)| object.clone()).answer(
             "TaskNotification/get",

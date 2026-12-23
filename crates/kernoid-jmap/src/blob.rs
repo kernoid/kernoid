@@ -397,30 +397,47 @@ impl Jmap {
         email_view(&raw, index).ok_or(BlobError::NotFound)
     }
 
-    /// The raw content of a blob the caller may use as a message (`Email/import`, `Email/parse`).
-    pub(crate) async fn blob_bytes(&self, access: &Access, blob: &str) -> Option<Bytes> {
+    /// The raw content of a blob the caller may use as a message or attach to one (`Email/set`, `/import`, `/parse`):
+    /// up to the size of a message, however large files and uploads may be.
+    pub(crate) async fn blob_bytes(&self, access: &Access, blob: &str) -> Result<Bytes, BlobError> {
+        let limit = self.mail().max_message_size();
+        let too_large = || BlobError::TooLarge(format!("larger than {limit} bytes, the largest message"));
+        let failed = |error: kernoid_mail::MailError| match error {
+            kernoid_mail::MailError::NotFound(_) => BlobError::NotFound,
+            kernoid_mail::MailError::TooLarge { .. } => too_large(),
+            other => BlobError::Mail(other),
+        };
         let account = access.owner;
-        let blob = BlobId::parse(blob)?;
+        let blob = BlobId::parse(blob).ok_or(BlobError::NotFound)?;
         if let BlobId::Email(id) | BlobId::Part(id, _) = blob
-            && !self.may_read(access, id).await.ok()?
+            && !self.may_read(access, id).await?
         {
-            return None;
+            return Err(BlobError::NotFound);
         }
         match blob {
-            BlobId::Email(id) => self.mail().raw_email(account, id).await.ok(),
-            BlobId::Part(id, part) => part_content(&self.mail().raw_email(account, id).await.ok()?, part),
-            BlobId::Upload(id) => self.mail().upload(account, id).await.ok().map(|(content, _)| content),
+            BlobId::Email(id) => self.mail().raw_email(account, id).await.map_err(failed),
+            BlobId::Part(id, part) => {
+                let raw = self.mail().raw_email(account, id).await.map_err(failed)?;
+                part_content(&raw, part).ok_or(BlobError::NotFound)
+            }
+            BlobId::Upload(id) => Ok(self.mail().upload(account, id).await.map_err(failed)?.0),
             BlobId::File(content) if access.owned => {
-                let files = self.files()?;
-                let readable = files.readable(&kernoid_files::FileAccess::own(account), content).await.ok()?;
-                files.read_all(&readable.content, self.max_size).await.ok()
+                let files = self.files().ok_or(BlobError::NotFound)?;
+                let readable = files.readable(&kernoid_files::FileAccess::own(account), content).await;
+                let readable = readable.map_err(|error| match error {
+                    kernoid_files::FilesError::NotFound(_) => BlobError::NotFound,
+                    other => other.into(),
+                })?;
+                if readable.content.stored.size > limit {
+                    return Err(too_large());
+                }
+                Ok(files.read_all(&readable.content, limit).await?)
             }
-            BlobId::File(_) => None,
             BlobId::Attachment(_) | BlobId::Inline(..) if access.owned => {
-                let found = Box::pin(self.attached(account, account, AttachedTo::ANY, blob, None)).await.ok()?;
-                if found.size > self.max_size { None } else { found.collect().await.ok() }
+                let found = Box::pin(self.attached(account, account, AttachedTo::ANY, blob, None)).await?;
+                if found.size > limit { Err(too_large()) } else { Ok(found.collect().await?) }
             }
-            BlobId::Attachment(_) | BlobId::Inline(..) => None,
+            BlobId::File(_) | BlobId::Attachment(_) | BlobId::Inline(..) => Err(BlobError::NotFound),
         }
     }
 }

@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::{
     MAX_SIZE_REQUEST,
     blob::{BlobError, BlobId},
-    method::{Found, Object, Set, SetError, account_id, account_not_found, or_null, respond, strings, strings_or},
+    method::{Found, Object, Set, SetError, account_id, account_not_found, or_null, properties_or, respond, strings},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -80,15 +80,22 @@ impl Context<'_> {
                 Some(value) => value.as_u64().map(Some).ok_or_else(|| SetError::invalid(format!("{key} is a number"))),
             };
             let (offset, length) = (number("offset")?.unwrap_or(0), number("length")?);
-            let range = match length {
-                Some(0) => continue,
-                Some(length) => Some((offset, Some(offset + length - 1))),
+            let outside = || SetError::invalid("the range is outside the blob");
+            let end = length.map(|length| offset.checked_add(length).ok_or_else(outside)).transpose()?;
+            let range = match end {
+                _ if length == Some(0) => continue,
+                Some(end) => Some((offset, Some(end - 1))),
                 None if offset > 0 => Some((offset, None)),
                 None => None,
             };
-            let download = self.jmap.download(self.caller, account, &self.created_or(blob), range).await?;
-            if offset > download.size || length.is_some_and(|length| offset + length > download.size) {
-                return Err(SetError::invalid("the range is outside the blob"));
+            let blob = self.created_or(blob);
+            let download = self.jmap.download(self.caller, account, &blob, range).await?;
+            if offset > download.size || end.is_some_and(|end| end > download.size) {
+                return Err(outside());
+            }
+            // What is part of something else is in memory as a whole, until the pieces are joined; the rest is streamed.
+            if matches!(BlobId::parse(&blob), Some(BlobId::Email(_) | BlobId::Part(..) | BlobId::Inline(..))) {
+                self.budget.hold(usize::try_from(download.size).unwrap_or(usize::MAX))?;
             }
             pieces.push(download.content);
         }
@@ -103,7 +110,9 @@ impl Context<'_> {
         uploads.retain(|key, _| key == "create");
         let mut set = Set::stateless(&uploads, account)?;
         for (creation, object) in set.creates() {
+            let before = self.budget.held();
             let result = self.join(&account.to_string(), &object).await;
+            self.budget.back_to(before);
             set.created(&mut self.created, creation, result);
         }
         let mut responses = set.finish_stateless("Blob/upload")?;
@@ -191,7 +200,7 @@ impl Context<'_> {
     pub async fn blob_get(&self, args: Object) -> MethodResult {
         let account = account_id(&args)?;
         // The digests and the forms of the data are asked for by name; what is told is composed here.
-        let properties = strings_or(&args, "properties", &["data", "size"])?;
+        let properties = properties_or(&args, "properties", &["data", "size"])?;
         let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0);
         let length = args.get("length").and_then(Value::as_u64);
         let wants = |name: &str| properties.iter().any(|property| property == name);
@@ -212,6 +221,12 @@ impl Context<'_> {
                 let start = offset.min(size);
                 let end = length.map_or(size, |length| start.saturating_add(length).min(size));
                 let limit = start + (end - start).min(MAX_SIZE_REQUEST as u64);
+                if data_wanted {
+                    // Read, and as text or in base64 in the answer.
+                    let bytes = usize::try_from(limit - start).unwrap_or(usize::MAX);
+                    let base64 = !wants("data:asText") || wants("data:asBase64");
+                    self.budget.hold(bytes.saturating_mul(if base64 { 3 } else { 2 }))?;
+                }
                 let mut hasher = Sha256::new();
                 let mut data = Vec::new();
                 let mut at = 0u64;
@@ -238,7 +253,7 @@ impl Context<'_> {
                     object["digest:sha-256"] = json!(STANDARD.encode(hasher.finalize()));
                 }
                 if data_wanted {
-                    let text = String::from_utf8(data.clone()).ok();
+                    let text = std::str::from_utf8(&data).ok();
                     if wants("data:asText") || (wants("data") && text.is_some()) {
                         match &text {
                             Some(text) => object["data:asText"] = json!(text),
