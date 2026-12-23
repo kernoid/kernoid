@@ -51,7 +51,7 @@
     <button type="button" onclick={() => (creating = "external")}>{t("New external account")}</button>
   </Head>
   <Outcome {action} />
-  <input type="search" class="filter" placeholder={t("Search")} bind:value={search} />
+  <input type="search" class="filter" placeholder={t("Search")} aria-label={t("Search")} bind:value={search} />
   <table class="nodes">
     <tbody>
       {#each shown as account (account.id)}

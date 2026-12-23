@@ -203,6 +203,8 @@
   }
   // Known once their events were asked for (`instances`).
   const withoutKey = $derived(events.value ? (list.value ?? []).filter((calendar) => calendar.locked) : []);
+
+  const weeks = $derived(Array.from({ length: Math.ceil(grid.length / 7) }, (_, week) => grid.slice(week * 7, week * 7 + 7)));
 </script>
 
 {#snippet eventButton(day: Date, event: CalendarEvent, place?: { from: number; to: number; lane: number; of: number })}
@@ -229,7 +231,7 @@
   </button>
 {/snippet}
 
-<div class="calendar">
+<main class="calendar">
   <div class="toolbar">
     <button type="button" class="icon" onclick={() => step(-1)} aria-label={t("Earlier")} data-tip={t("Earlier")}><Icon icon={ChevronLeft} size={18} /></button>
     <button type="button" onclick={() => (anchor = new Date())}>{t("Today")}</button>
@@ -291,22 +293,29 @@
     {/if}
   </div>
   {#if view === "month"}
-    <div class="month" role="grid">
-      {#each grid.slice(0, 7) as day (day.getTime())}
-        <div class="weekday">{day.toLocaleDateString(locale, { weekday: "short" })}</div>
-      {/each}
-      {#each grid as day (day.getTime())}
-        <div
-          class="day"
-          role="gridcell"
-          tabindex="-1"
-          class:other={day.getMonth() !== month.getMonth()}
-          class:today={sameDay(day, new Date())}
-          ondblclick={() => writable.length > 0 && (dialog = { day })}
-        >
-          <span class="date">{day.getDate()}</span>
-          {#each (events.value ?? []).filter((event) => onDay(event, day)) as event, index (index)}
-            {@render eventButton(day, event)}
+    <div class="month" role="grid" aria-label={title}>
+      <div class="week" role="row">
+        {#each grid.slice(0, 7) as day (day.getTime())}
+          <div class="weekday" role="columnheader">{day.toLocaleDateString(locale, { weekday: "short" })}</div>
+        {/each}
+      </div>
+      {#each weeks as week (week[0]?.getTime())}
+        <div class="week" role="row">
+          {#each week as day (day.getTime())}
+            <div
+              class="day"
+              role="gridcell"
+              tabindex="-1"
+              class:other={day.getMonth() !== month.getMonth()}
+              class:today={sameDay(day, new Date())}
+              aria-current={sameDay(day, new Date()) ? "date" : undefined}
+              ondblclick={() => writable.length > 0 && (dialog = { day })}
+            >
+              <span class="date">{day.getDate()}</span>
+              {#each (events.value ?? []).filter((event) => onDay(event, day)) as event, index (index)}
+                {@render eventButton(day, event)}
+              {/each}
+            </div>
           {/each}
         </div>
       {/each}
@@ -364,7 +373,7 @@
       }}
     />
   {/if}
-</div>
+</main>
 
 {#if sharing}
   {@const calendar = sharing}

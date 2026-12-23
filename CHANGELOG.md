@@ -436,6 +436,8 @@ reactivates the account.
   `/v1/account/privacy` tells the days (`grace_days`).
 - The web app works for accounts without mail: they can make a key for encrypted calendars, task lists and address books,
   which failed, and are offered neither participants nor settings for mail.
+- Accessibility of the web app: enough contrast for faint text, placeholders and initials in both themes; the month is read
+  out in weeks and days; each area has a heading and is the page's main part.
 - An all-day event has no time of day in the web app's dialog, which showed the day before west of UTC.
 - The web app moves an event to a calendar of another account or an encrypted one: it asked the wrong account to change it,
   which failed. It is made there and removed here now; calendars that cannot take it as it is – with participants, or
