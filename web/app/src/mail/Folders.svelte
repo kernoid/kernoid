@@ -71,7 +71,9 @@
 
   function act(run: () => Promise<void>): void {
     menu = undefined;
-    run().then(onchanged, onerror);
+    onerror(undefined);
+    // Some of it may have been done although it failed.
+    run().catch(onerror).finally(onchanged);
   }
 
   async function remove(box: Mailbox): Promise<void> {

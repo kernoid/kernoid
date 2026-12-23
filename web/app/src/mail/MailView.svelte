@@ -27,6 +27,7 @@
   import Viewer from "../files/Viewer.svelte";
   import { kindOf } from "../files/kind.js";
   import { formatSize } from "../files/model.js";
+  import { NotDestroyed } from "../errors.js";
   import { counted, locale, t } from "../i18n.js";
   import { sure } from "../ui/sure.svelte.js";
   import Avatar from "../ui/Avatar.svelte";
@@ -148,10 +149,17 @@
 
   function act(run: () => Promise<void>): void {
     error = undefined;
-    run().then(
-      () => touch("Email", "Mailbox"),
-      (failure: unknown) => (error = failure),
-    );
+    run()
+      .catch((failure: unknown) => {
+        error = failure;
+        // What is still there stays chosen.
+        if (!(failure instanceof NotDestroyed)) return;
+        const left = (id: string) => failure.ids.includes(id);
+        chosen = chosen.filter(left);
+        if (open && !left(open)) open = undefined;
+      })
+      // Some of it may have been done all the same.
+      .finally(() => touch("Email", "Mailbox"));
   }
 
   const here = $derived(boxes.find((box) => box.id === selected));
@@ -177,8 +185,8 @@
       // As it is now: the question leaves time for the page to change.
       const account = store;
       if (!trash || inTrash) {
-        if (inTrash && !(await sure(t("Delete {count} emails for good?", { count: ids.length }), t("Delete for good")))) return;
-        for (const id of ids) await destroy(jmap, account, id);
+        if (inTrash && !(await sure(counted(ids.length, "Delete this email for good?", "Delete {count} emails for good?"), t("Delete for good")))) return;
+        await destroy(jmap, account, ids);
       } else {
         await moveMany(jmap, store, ids, trash.id);
       }
@@ -273,6 +281,7 @@
   }
 
   function choose(account: string, box: string): void {
+    error = undefined;
     store = account;
     selected = box;
     open = undefined;
@@ -372,6 +381,8 @@
       </div>
     {/if}
     <Failure error={list.error} />
+    <!-- A phone shows the list or what is read, not both. -->
+    <div class="phone"><Failure {error} /></div>
     {#if list.value?.list.length === 0}
       <p class="muted pad empty">{inTrash ? t("The Trash is empty") : t("No messages")}</p>
     {/if}

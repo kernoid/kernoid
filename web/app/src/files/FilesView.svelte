@@ -176,10 +176,11 @@
     error = undefined;
     try {
       await work();
-      touch("FileNode");
     } catch (failure) {
       error = failure;
     } finally {
+      // Some of it may have been done although it failed.
+      touch("FileNode");
       busy = false;
       uploads = [];
     }

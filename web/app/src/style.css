@@ -685,7 +685,9 @@ a.button.icon:hover { background: var(--hover); color: var(--text); }
 .ProseMirror-separator { display: inline !important; border: none !important; margin: 0 !important; }
 
 /* Mail on a phone: the list, or what is read – with a way back. */
+.mail .phone { display: none; }
 @media (max-width: 760px) {
+  .mail .phone { display: block; }
   .mail.reading .list { display: none; }
   .mail:not(.reading) .read { display: none; }
   .mail .read { padding-top: 0; }

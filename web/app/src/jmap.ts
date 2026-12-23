@@ -4,7 +4,7 @@
 
 import type { TaskAlert } from "@kernoid/sdk";
 
-import { JmapError, problemOf } from "./errors.js";
+import { JmapError, NotDestroyed, problemOf } from "./errors.js";
 
 export const CORE = "urn:ietf:params:jmap:core";
 export const MAIL = "urn:ietf:params:jmap:mail";
@@ -110,6 +110,36 @@ export class Jmap {
   async call<T = Record<string, unknown>>(using: string[], name: string, args: Record<string, unknown>): Promise<T> {
     const responses = await this.request(using, [[name, args, "0"]]);
     return responses.get("0")?.[0] as T;
+  }
+
+  /** Destroys what it can of `ids`, however many; what is still there then – kept by a hold, say – is thrown at the end. */
+  async destroy(using: string[], type: string, accountId: string, ids: string[], extra: Record<string, unknown> = {}): Promise<void> {
+    const refused: [string, { type: string; description?: string }][] = [];
+    for (let start = 0; start < ids.length; start += 500) {
+      const args = { accountId, destroy: ids.slice(start, start + 500), ...extra };
+      const result = await this.call<{ notDestroyed?: Record<string, { type: string; description?: string }> | null }>(using, `${type}/set`, args);
+      refused.push(...Object.entries(result.notDestroyed ?? {}));
+    }
+    // Gone already is as good as destroyed, if it was one of several.
+    const left = ids.length > 1 ? refused.filter(([, why]) => why.type !== "notFound") : refused;
+    if (left[0]) throw new NotDestroyed(left[0][1].type, left[0][1].description, left.map(([id]) => id));
+  }
+
+  /** Moves objects into another account: copied there, then destroyed here. What cannot be destroyed – a hold keeps it, say –
+   * stays here alone: its copy goes again, and the refusal is thrown. `create` names each by its `id`. */
+  async moveOver(using: string[], type: string, from: string, to: string, create: Record<string, { id: string } & Record<string, unknown>>, extra: Record<string, unknown> = {}): Promise<void> {
+    const responses = await this.request(using, [[`${type}/copy`, { fromAccountId: from, accountId: to, create, onSuccessDestroyOriginal: true, ...extra }, "0"]]);
+    const [copied, removed] = (responses.get("0") ?? []) as [
+      { created?: Record<string, { id: string }> | null; notCreated?: Record<string, { type: string; description?: string }> | null },
+      { notDestroyed?: Record<string, { type: string; description?: string }> | null } | undefined,
+    ];
+    const refused = Object.values(copied.notCreated ?? {})[0];
+    if (refused) throw new JmapError(refused.type, refused.description);
+    const kept = Object.entries(removed?.notDestroyed ?? {});
+    if (!kept[0]) return;
+    const copies = Object.entries(create).flatMap(([key, { id }]) => (kept.some(([left]) => left === id) ? (copied.created?.[key]?.id ?? []) : []));
+    await this.destroy(using, type, to, copies, type === "FileNode" ? { onDestroyRemoveChildren: true } : {}).catch(() => undefined);
+    throw new NotDestroyed(kept[0][1].type, kept[0][1].description, kept.map(([id]) => id));
   }
 
   /** `*\/set` with one change; throws the SetError if it was refused. */

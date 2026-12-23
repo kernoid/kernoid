@@ -105,11 +105,12 @@
     error = undefined;
     try {
       await action();
-      touch("Task");
       if (close) onclose(true);
     } catch (failure) {
       error = failure;
     } finally {
+      // Some of it may have been done although it failed.
+      touch("Task");
       busy = false;
     }
   }

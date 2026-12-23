@@ -114,22 +114,29 @@ function object(form: CardForm): Record<string, unknown> {
   };
 }
 
-export async function create(jmap: Jmap, form: CardForm): Promise<void> {
+/** Makes a contact; its id. */
+export async function create(jmap: Jmap, form: CardForm): Promise<string> {
   if (encryptedBook(form.book)) {
-    await putSealed(jmap, CONTACTS, form.book.accountId, form.book.id, undefined, { "@type": "Card", version: "1.0", ...object(form) });
-    return;
+    return putSealed(jmap, CONTACTS, form.book.accountId, form.book.id, undefined, { "@type": "Card", version: "1.0", ...object(form) });
   }
-  await jmap.set([CONTACTS], "ContactCard", form.book.accountId, {
+  const result = await jmap.set([CONTACTS], "ContactCard", form.book.accountId, {
     create: { c: { "@type": "Card", version: "1.0", ...object(form), addressBookIds: { [form.book.id]: true } } },
   });
+  return (result.created as Record<string, { id: string }>).c?.id ?? "";
 }
 
 export async function update(jmap: Jmap, card: Card, form: CardForm, books: AddressBook[] = []): Promise<void> {
   // Into or out of an encrypted address book: made anew there, removed here.
   const from = books.find((entry) => entry.accountId === card.accountId && card.addressBookIds[entry.id]);
   if (from && from.id !== form.book.id && (encryptedBook(from) || encryptedBook(form.book))) {
-    await create(jmap, form);
-    await remove(jmap, card, books);
+    const id = await create(jmap, form);
+    try {
+      await remove(jmap, card, books);
+    } catch (failure) {
+      // It stays where it was – kept by a hold, say –, and not in both.
+      await remove(jmap, { ...card, id, accountId: form.book.accountId, addressBookIds: { [form.book.id]: true } }, books).catch(() => undefined);
+      throw failure;
+    }
     return;
   }
   if (encryptedBook(form.book)) {
@@ -147,5 +154,5 @@ export async function remove(jmap: Jmap, card: Card, books: AddressBook[] = []):
     await removeSealed(jmap, CONTACTS, card.accountId, book.id, card.id);
     return;
   }
-  await jmap.set([CONTACTS], "ContactCard", card.accountId, { destroy: [card.id] });
+  await jmap.destroy([CONTACTS], "ContactCard", card.accountId, [card.id]);
 }
