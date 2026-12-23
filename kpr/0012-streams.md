@@ -416,6 +416,9 @@ server, on the database interface (KPR 0025, 3): in PostgreSQL or, with the feat
   sealed under the node's key, a secret of the program's, bound to node, space, stream and kind (the outbox to space
   and position). The roster and records are as public as at the relay.
 - One database holds several nodes, by name (tables `node_*`).
+- A node MAY reach a relay in its own process without a port, by the relay's public URL (`node::InProcess`). A relay for the
+  spaces of its process alone lets only such requests found spaces (`node::OnlyInProcess`): they are marked where a
+  request from outside cannot be.
 - What a node does for a program – acting for people without devices, evaluating a program's rules – is the program's.
 
 Spaces MAY be founded on a device without a relay and published later; writing is local first and sent from an outbox

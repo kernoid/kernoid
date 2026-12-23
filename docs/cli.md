@@ -115,6 +115,8 @@ one of them is, it refuses.
 | `kernoid tenant module <TENANT> <MODULE> --enabled <true\|false>` | switches a compiled-in module on or off for the tenant |
 | `kernoid tenant service <TENANT> [<SERVICE> --enabled <true\|false>]` | the installation's services the tenant gets (`mail`, `calendars`, `files`, `relay`); switches one on or off for it – its accounts keep what they have |
 | `kernoid tenant require-mfa <TENANT> --required <true\|false>` | requires a second factor for logins to applications |
+| `kernoid tenant recovery-key <TENANT> < key.asc` | the tenant's recovery key for end-to-end encryption: an OpenPGP public key on standard input; its secret key stays with the administrators |
+| `kernoid tenant e2e-policy <TENANT> [--mail <RULE>] [--vaults <RULE>] [--collections <RULE>] [--recovery <true\|false>]` | what the accounts may encrypt end to end, each `allowed` (unless given), `required` or `forbidden`; `--recovery`: secret keys can be recovered with the tenant's recovery key, which is set first |
 | `kernoid tenant mfa-grace <TENANT> <DAYS>` | accounts without a second factor may log in without one for DAYS |
 | `kernoid tenant login-policy <TENANT> --usernames <true\|false> --email-login <true\|false> [--password-reset <true\|false>]` | how the tenant's accounts log in; whether they may set a new password through their verified contact address (off if not given) |
 | `kernoid tenant registration <TENANT> --allowed <true\|false> [--domain <DOMAIN>]…` | opens registration; the domains new accounts may take an address on |
@@ -188,6 +190,14 @@ one of them is, it refuses.
 | `kernoid files access <ACCOUNT>` | who may use an account's files or a drive, and where |
 | `kernoid files grant <ACCOUNT> <GRANTEE> <RIGHTS> [--node <DIRECTORY>]` | grants an address or `$group` of the tenant rights – letters of `randws` – on a folder, or on the whole store |
 | `kernoid files revoke <ACCOUNT> <GRANTEE> [--node <DIRECTORY>]` | removes the grant |
+
+## Relay
+
+| Command | Does |
+|---|---|
+| `kernoid relay spaces <TENANT>` | the tenant's end-to-end encrypted spaces on this relay, newest first: id, program, founder, bytes, last written |
+| `kernoid relay remove <TENANT> <SPACE>` | removes a space with everything it holds |
+| `kernoid relay quota <TENANT> [--bytes <BYTES> \| --unlimited]` | what the tenant's spaces may take together: shown, or set |
 
 ## Privacy
 
