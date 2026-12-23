@@ -286,6 +286,9 @@ describe.skipIf(!server)("against kernoid", { timeout: 60_000 }, () => {
     const kept = await attached();
     expect(kept).toMatchObject({ title: "Minutes.txt", contentType: "text/plain", size: minutes.size });
     expect(await (await client.download(account, kept?.blobId ?? "")).text()).toBe("What we agreed on");
+    const copies = await client.call("Blob/copy", { fromAccountId: account, accountId: account, blobIds: [kept?.blobId ?? "", "a-0"] });
+    expect(copies.notCopied).toEqual({ "a-0": { type: "notFound" } });
+    expect(await (await client.download(account, Object.values(copies.copied ?? {})[0] ?? "")).text()).toBe("What we agreed on");
     await client.update("Task", account, child.id, { "links/a": null });
     expect(await attached()).toBeUndefined();
 

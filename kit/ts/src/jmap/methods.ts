@@ -59,6 +59,8 @@ import type {
   TaskSort,
 } from "./tasks.js";
 import {
+  type BlobCopyArgs,
+  type BlobCopyResult,
   CALENDARS,
   type ChangesArgs,
   type ChangesResult,
@@ -187,6 +189,8 @@ export interface DataTypes {
 /** Methods that are not one of the standard ones. */
 export interface OtherMethods {
   "Core/echo": { args: Record<string, unknown>; result: Record<string, unknown> };
+  /** Copies blobs one may read into another account, where they are uploads (RFC 8620, 6.3). */
+  "Blob/copy": { args: BlobCopyArgs; result: BlobCopyResult };
   "Email/import": {
     args: EmailImportArgs;
     result: Pick<SetResult<Email>, "accountId" | "oldState" | "newState" | "created" | "notCreated">;

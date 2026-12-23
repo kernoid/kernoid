@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What is attached to events, tasks and contacts (KPR 0004, 20).
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { type Calendar, type CalendarEvent, type EventForm, changes, places, times, updateInstance } from "../src/calendar/model.js";
 import { type Card, photoOf, withPhoto } from "../src/contacts/model.js";
 import { explain, JmapError, problemOf } from "../src/errors.js";
-import type { Jmap } from "../src/jmap.js";
+import { Jmap } from "../src/jmap.js";
 import { changes as taskChanges, formOf } from "../src/tasks/model.js";
 import { brought, followable, sameLinks, showable, upload, withFile } from "../src/ui/attachments.js";
 
@@ -25,8 +25,6 @@ const form = (links: EventForm["links"]): EventForm => ({
   ...(links ? { links } : {}),
 });
 const file = { name: "Notes.txt", type: "text/plain", size: 5 };
-
-afterEach(() => vi.unstubAllGlobals());
 
 describe("attachments", () => {
   it("are written only when they changed, and taken away with the last", () => {
@@ -66,21 +64,24 @@ describe("attachments", () => {
   });
 
   it("are sent to the account the object goes to, each once", async () => {
-    const sent: string[] = [];
-    const jmap = {
-      downloadPath: (account: string, blob: string) => `/${account}/${blob}`,
-      upload: async (account: string) => ({ blobId: `${account}-${sent.push(account)}` }),
-      uploadInPieces: async () => ({ blobId: "fresh", size: 5 }),
-    } as unknown as Jmap;
-    const read = vi.fn(async (path: string) => new Response(path));
-    vi.stubGlobal("fetch", read);
+    const copied = vi.fn(async (_from: string, to: string, ids: string[]) => Object.fromEntries(ids.map((id, n) => [id, `${to}-${n + 1}`])));
+    const jmap = { copyBlobs: copied, uploadInPieces: async () => ({ blobId: "fresh", size: 5 }) } as unknown as Jmap;
     await upload(jmap, "b", new File(["12345"], "x"), 5, () => undefined);
     await expect(upload(jmap, "b", new File(["123456"], "x"), 5, () => undefined)).rejects.toMatchObject({ type: "tooLarge" });
     const value = { blobId: "whole", links: { a: plan, b: { href: "https://x.example" }, c: { ...plan, blobId: "fresh" } }, recurrenceOverrides: { x: { links: { a: plan } } } };
     const there = await brought(jmap, value, "a", "b");
     expect(there).toMatchObject({ blobId: "whole", links: { a: { blobId: "b-1" }, c: { blobId: "fresh" } }, recurrenceOverrides: { x: { links: { a: { blobId: "b-1" } } } } });
-    expect(read.mock.calls.map(([path]) => path)).toEqual(["/a/a-1"]);
+    expect(copied.mock.calls).toEqual([["a", "b", ["a-1"]]]);
     expect(value.links.a.blobId).toBe("a-1");
+    expect(await brought(jmap, value, "b", "b")).toEqual(value);
+    expect(copied).toHaveBeenCalledTimes(1);
+  });
+
+  it("are not taken along when the server refuses one", async () => {
+    const jmap = Object.assign(Object.create(Jmap.prototype) as Jmap, {
+      call: async () => ({ copied: { x: "u" }, notCopied: { y: { type: "notFound" } } }),
+    });
+    await expect(jmap.copyBlobs("a", "b", ["x", "y"])).rejects.toMatchObject({ type: "blobNotFound" });
   });
 
   it("are links to follow only where that is safe", () => {

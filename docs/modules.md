@@ -25,7 +25,7 @@ the module on, before it keeps the content:
 
 | What | When | Refused with |
 |---|---|---|
-| uploads (JMAP, also joined pieces with `Blob/upload`) | while they are stored | HTTP 422, or `forbidden` in `Blob/upload` |
+| uploads (JMAP, also joined pieces with `Blob/upload` and copies with `Blob/copy`) | while they are stored | HTTP 422, or `forbidden` in `Blob/upload` and `Blob/copy` |
 | files written directly or over WebDAV (`PUT`) | while they are stored | HTTP 422 (direct write), 403 (WebDAV) |
 | mail to an account of the tenant, at the MX | before it is accepted | `554 5.7.1` – the sender's server bounces it |
 | mail from an account of the tenant (submission) | before it is accepted | `554 5.7.1` |

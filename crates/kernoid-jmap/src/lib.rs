@@ -36,7 +36,7 @@ use uuid::Uuid;
 
 pub use blob::{BlobId, Download};
 pub use files::FileDownload;
-pub use request::RequestError;
+pub use request::{RequestError, moves_contents};
 
 pub const CORE: &str = "urn:ietf:params:jmap:core";
 pub const MAIL: &str = "urn:ietf:params:jmap:mail";

@@ -216,6 +216,20 @@ export interface QueryChangesResult {
   added: { id: Id; index: number }[];
 }
 
+export interface BlobCopyArgs {
+  fromAccountId: Id;
+  accountId: Id;
+  blobIds: readonly Id[];
+}
+
+export interface BlobCopyResult {
+  fromAccountId: Id;
+  accountId: Id;
+  /** The new id of each blob that was copied. */
+  copied: Record<Id, Id> | null;
+  notCopied: Record<Id, SetErrorDetails> | null;
+}
+
 export interface ParseArgs {
   accountId: Id;
   blobIds: readonly Id[];

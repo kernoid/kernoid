@@ -162,7 +162,8 @@ password of an account without a second factor – or with a kernoid session.
 - Blobs: an email's raw message and each of its parts can be downloaded; an HTML part is also a page of its own at
   `/jmap/view/<account>/<blob>` – its embedded images (`cid:`) as `data:`, served with a policy that runs no script,
   submits no form, loads nothing from elsewhere and lets only the web app frame it; uploads are kept a day. JMAP Blob
-  Management (RFC 9404) joins uploads (`Blob/upload`) and reads and looks up blobs (`Blob/get`, `Blob/lookup`).
+  Management (RFC 9404) joins uploads (`Blob/upload`) and reads and looks up blobs (`Blob/get`, `Blob/lookup`);
+  `Blob/copy` copies them into another account.
 - **Push:** `/jmap/eventsource` sends a `StateChange` as soon as the account's mail – or mail shared with it – changes; over a WebSocket
   ([RFC 8887](https://www.rfc-editor.org/rfc/rfc8887), `/jmap/ws`, subprotocol `jmap`) requests and push share one
   connection (with the session cookie only from a page of the instance).

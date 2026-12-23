@@ -277,6 +277,21 @@ impl Mail {
         tx.commit().await?;
         Ok((locked.used_bytes as u64, locked.quota.map(|quota| quota as u64)))
     }
+
+    /// Like [`Mail::quota`], without creating the store: nothing used for an account that has none.
+    pub async fn usage(&self, account: Uuid) -> Result<(u64, Option<u64>)> {
+        let row = sqlx::query!(
+            r#"SELECT coalesce(m.used_bytes, 0) AS "used_bytes!", coalesce(a.mail_quota, t.default_mail_quota) AS quota
+               FROM accounts a JOIN tenants t ON t.id = a.tenant_id
+               LEFT JOIN mail_accounts m ON m.account_id = a.id
+               WHERE a.id = $1"#,
+            account,
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(MailError::NotFound("the account"))?;
+        Ok((row.used_bytes as u64, row.quota.map(|quota| quota as u64)))
+    }
 }
 
 impl Locked {

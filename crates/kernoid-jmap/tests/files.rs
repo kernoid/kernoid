@@ -629,6 +629,15 @@ async fn malware_is_refused_where_the_tenant_scans(pool: PgPool) {
     assert_eq!(answer["notCreated"]["whole"]["type"], "forbidden");
     assert!(answer["created"]["clean"]["id"].is_string());
 
+    // A copy is an upload.
+    setup.identity.set_tenant_module(setup.instance, setup.tenant, "clamav", false, &["clamav"], WHO).await.unwrap();
+    let infected = setup.upload(&carol, EICAR).await;
+    setup.identity.set_tenant_module(setup.instance, setup.tenant, "clamav", true, &["clamav"], WHO).await.unwrap();
+    let args = json!({ "fromAccountId": own, "blobIds": [infected, first] });
+    let (_, answer) = setup.one(&carol, "Blob/copy", args).await;
+    assert_eq!(answer["notCopied"][&infected]["type"], "forbidden", "{answer}");
+    assert!(answer["copied"][&first].is_string());
+
     // Writing a file directly.
     let blob = setup.upload(&carol, b"notes").await;
     let (_, created) = setup
@@ -679,7 +688,7 @@ async fn malware_is_refused_where_the_tenant_scans(pool: PgPool) {
     .fetch_one(&setup.pool)
     .await
     .unwrap();
-    assert_eq!(due, Some(3), "the two refused uploads and the joined one");
+    assert_eq!(due, Some(4), "the two refused uploads, the joined one and the copy");
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

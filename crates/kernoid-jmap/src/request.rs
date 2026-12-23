@@ -232,9 +232,10 @@ fn within_limits(name: &str, args: &Object) -> Result<(), MethodError> {
         _ => 0,
     };
     // What a submission does to emails afterwards is an `Email/set` of its own (RFC 8621, 7.5), refused before sending.
-    let over = [&["create", "update", "destroy", "emails"][..], &["onSuccessUpdateEmail", "onSuccessDestroyEmail"]]
-        .into_iter()
-        .any(|keys| keys.iter().map(|key| count(key)).sum::<usize>() > crate::MAX_OBJECTS_IN_SET);
+    let over =
+        [&["create", "update", "destroy", "emails", "blobIds"][..], &["onSuccessUpdateEmail", "onSuccessDestroyEmail"]]
+            .into_iter()
+            .any(|keys| keys.iter().map(|key| count(key)).sum::<usize>() > crate::MAX_OBJECTS_IN_SET);
     if over {
         return Err(MethodError::new(
             "requestTooLarge",
@@ -242,6 +243,14 @@ fn within_limits(name: &str, args: &Object) -> Result<(), MethodError> {
         ));
     }
     Ok(())
+}
+
+/// Whether a request may take as long as a transfer: it has the server join or copy contents of any size.
+pub fn moves_contents(body: &[u8]) -> bool {
+    // As JSON may write the names; one written yet otherwise gets the time of any other request.
+    ["Blob/copy", "Blob\\/copy", "Blob/upload", "Blob\\/upload"]
+        .iter()
+        .any(|name| body.windows(name.len()).any(|at| at == name.as_bytes()))
 }
 
 impl Jmap {
@@ -439,6 +448,7 @@ impl Jmap {
             "FileVersion/get" => context.file_versions(args).await,
             "VaultKey/get" => context.vault_key_get(args).await,
             "VaultKey/set" => context.vault_key_set(args).await,
+            "Blob/copy" => context.blob_copy(args).await,
             "Blob/upload" => context.blob_upload(args).await,
             "Blob/get" => context.blob_get(args).await,
             "Blob/lookup" => context.blob_lookup(args).await,
@@ -467,6 +477,21 @@ impl Context<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_moves_contents_is_told_from_the_rest() {
+        let request = |name: &str| format!(r#"{{ "using": [], "methodCalls": [["{name}", {{}}, "0"]] }}"#);
+        for (name, moves) in [
+            ("Blob/copy", true),
+            ("Blob\\/copy", true),
+            ("Blob/upload", true),
+            ("Blob/get", false),
+            ("Task/copy", false),
+        ] {
+            assert_eq!(moves_contents(request(name).as_bytes()), moves, "{name}");
+        }
+        assert!(!moves_contents(b""));
+    }
 
     #[test]
     fn pointers_map_over_arrays() {

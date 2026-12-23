@@ -808,6 +808,10 @@ async fn tasks_of_the_account() {
     let blob = link.blob_id.as_deref().unwrap();
     client.download(&list.account, blob, "m", "text/plain", &mut content, &mut |_, _| {}).await.unwrap();
     assert_eq!(content, minutes);
+    let copied = client.copy_blobs(&list.account, &list.account, &[blob.to_owned()]).await.unwrap();
+    assert!(copied[blob] != blob && copied.len() == 1);
+    let refused = client.copy_blobs(&list.account, &list.account, &["a-nothing".to_owned()]).await;
+    assert!(matches!(refused, Err(kernoid_client::Error::Set { ref kind, .. }) if kind == "notFound"));
     let raw = tasks::raw_tasks(&client, &list.account, std::slice::from_ref(&pack)).await.unwrap();
     let href = raw[0]["links"][&links[0]]["href"].as_str().unwrap();
     assert!(href.starts_with("data:text/plain;base64,"), "{href}");

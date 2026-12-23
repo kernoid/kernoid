@@ -9,7 +9,7 @@ use std::{convert::Infallible, time::Duration};
 use axum::{
     Json,
     body::Bytes,
-    extract::{FromRef, FromRequestParts, Path, Query, State},
+    extract::{FromRef, FromRequest, FromRequestParts, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     response::{
         IntoResponse, Redirect, Response,
@@ -257,7 +257,22 @@ pub(crate) async fn session(State(state): State<AppState>, JmapCaller(caller, ba
     }
 }
 
-pub(crate) async fn api(State(state): State<AppState>, JmapCaller(caller, _): JmapCaller, body: Bytes) -> Response {
+/// A JMAP request. It has the time of every other request, unless it has the server copy or join contents
+/// (`Blob/copy`, `Blob/upload`), which takes as long as a transfer.
+pub(crate) async fn api(State(state): State<AppState>, request: Request) -> Response {
+    let too_late = |_| Problem::new(StatusCode::REQUEST_TIMEOUT).into_response();
+    let arriving = async {
+        let (mut parts, body) = request.into_parts();
+        let JmapCaller(caller, _) = JmapCaller::from_request_parts(&mut parts, &state).await?;
+        let body = Bytes::from_request(Request::from_parts(parts, body), &state).await;
+        Ok((caller, body.map_err(IntoResponse::into_response)?))
+    };
+    let begun = tokio::time::Instant::now();
+    let (caller, body) = match tokio::time::timeout(crate::REQUEST_TIMEOUT, arriving).await {
+        Ok(Ok(arrived)) => arrived,
+        Ok(Err(response)) => return response,
+        Err(late) => return too_late(late),
+    };
     let jmap = match jmap(&state) {
         Ok(jmap) => jmap,
         Err(response) => return response,
@@ -266,13 +281,15 @@ pub(crate) async fn api(State(state): State<AppState>, JmapCaller(caller, _): Jm
         return (StatusCode::BAD_REQUEST, Json(kernoid_jmap::RequestError::Limit("maxSizeRequest").problem()))
             .into_response();
     }
-    match jmap.api(&caller, &body).await {
-        Ok(response) => Json(response).into_response(),
-        Err(error) => {
+    let time = if kernoid_jmap::moves_contents(&body) { crate::TRANSFER_TIMEOUT } else { crate::REQUEST_TIMEOUT };
+    match tokio::time::timeout_at(begun + time, jmap.api(&caller, &body)).await {
+        Ok(Ok(response)) => Json(response).into_response(),
+        Ok(Err(error)) => {
             let mut response = (StatusCode::BAD_REQUEST, Json(error.problem())).into_response();
             response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/problem+json"));
             response
         }
+        Err(late) => too_late(late),
     }
 }
 

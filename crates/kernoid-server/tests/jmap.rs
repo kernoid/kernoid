@@ -144,6 +144,18 @@ async fn mail_programs_log_in_and_talk_jmap(pool: PgPool) {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body.contains("urn:ietf:params:jmap:error:notJSON"));
 
+    // Requests of the API do not take what uploads do, and any page may call it.
+    let large = Request::post("/jmap/api")
+        .header("host", HOST)
+        .header("origin", "https://elsewhere.example")
+        .header(header::AUTHORIZATION, basic("alice@firma.de", &app_password))
+        .header(header::CONTENT_LENGTH, 73 * 1024 * 1024)
+        .body(Body::empty())
+        .unwrap();
+    let (status, headers, _) = send(&app, large).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(), "*");
+
     // Upload, then download.
     let upload = Request::post(format!("/jmap/upload/{account}/"))
         .header("host", HOST)
@@ -161,6 +173,16 @@ async fn mail_programs_log_in_and_talk_jmap(pool: PgPool) {
     .await;
     assert_eq!((status, body.as_str()), (StatusCode::OK, "hello"));
     assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "text/plain");
+    let args = json!({ "fromAccountId": account, "accountId": account, "blobIds": [blob] });
+    let copy = Request::post("/jmap/api")
+        .header("host", HOST)
+        .header(header::AUTHORIZATION, basic("alice@firma.de", &app_password))
+        .body(Body::from(
+            json!({ "using": ["urn:ietf:params:jmap:core"], "methodCalls": [["Blob/copy", args, "0"]] }).to_string(),
+        ))
+        .unwrap();
+    let copied: Value = serde_json::from_str(&send(&app, copy).await.2).unwrap();
+    assert!(copied["methodResponses"][0][1]["copied"][&blob].is_string(), "{copied}");
 
     // The push stream: the current state, then it closes as asked.
     let (status, headers, body) = send(
