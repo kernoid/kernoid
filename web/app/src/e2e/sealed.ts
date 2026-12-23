@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Encrypted calendars and address books in the web app (KPR 0006, 7): a collection with a key of its own, made here,
-// its secret wrapped for each member's key (`CollectionKey`). Its entries are JSON objects – events and contacts as
+// Encrypted calendars, task lists and address books in the web app (KPR 0006, 7): a collection with a key of its own, made here,
+// its secret wrapped for each member's key (`CollectionKey`). Its entries are JSON objects – events, tasks and contacts as
 // the app describes them – encrypted to the collection's key and signed (`SealedItem`); kernoid stores them blind.
 
 import { type Jmap, JmapError } from "../jmap.js";
@@ -51,28 +51,71 @@ export async function sealedEntries<T>(
   return { locked: false, entries };
 }
 
-/** Stores an entry – new, or replacing `id` – encrypted to the collection and signed with the account's key. */
-export async function putSealed(jmap: Jmap, using: string, accountId: string, collection: string, id: string | undefined, value: unknown): Promise<void> {
+/** How many entries an encrypted collection has, readable here or not. */
+export async function sealedSize(jmap: Jmap, using: string, accountId: string, collection: string): Promise<number> {
+  const args = { accountId, collectionId: collection, properties: ["id"] };
+  return (await jmap.call<{ list: unknown[] }>([using, OPENPGP], "SealedItem/get", args)).list.length;
+}
+
+/** Changes an entry as it is now, and not as this page knew it – if something changed in between, again; what it is then. */
+export async function changeSealed<T>(jmap: Jmap, using: string, accountId: string, collection: string, id: string, change: (value: T) => T): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    const args = { accountId, collectionId: collection, ids: [id] };
+    const { state, list } = await jmap.call<{ state: string; list: { data: string }[] }>([using, OPENPGP], "SealedItem/get", args);
+    const fingerprint = await collectionKey(jmap, using, accountId, collection);
+    const ring = await unlockedRing();
+    if (!fingerprint || !ring) throw new JmapError("locked", "unlock your key first (account page)");
+    if (!list[0]) throw new JmapError("notFound");
+    const value = change(JSON.parse(new TextDecoder().decode(ring.decrypt(binary(list[0].data), []).data)) as T);
+    try {
+      await putSealed(jmap, using, accountId, collection, id, value, state);
+      return value;
+    } catch (failure) {
+      if (!(failure instanceof JmapError) || failure.type !== "stateMismatch" || attempt >= 4) throw failure;
+    }
+  }
+}
+
+/** Stores an entry – new, or replacing `id` – encrypted to the collection and signed with the account's key; its id. With
+ * `state`, only if nothing changed since. */
+export async function putSealed(
+  jmap: Jmap,
+  using: string,
+  accountId: string,
+  collection: string,
+  id: string | undefined,
+  value: unknown,
+  state?: string,
+): Promise<string> {
   const fingerprint = await collectionKey(jmap, using, accountId, collection);
   const ring = await unlockedRing();
   if (!fingerprint || !ring) throw new JmapError("locked", "unlock your key first (account page)");
   const data = base64(ring.encrypt(new TextEncoder().encode(JSON.stringify(value)), [fingerprint], e2e.unlocked, false));
   const change = id ? { update: { [id]: { data } } } : { create: { e: { data } } };
-  const result = await jmap.call<{ notCreated?: Record<string, { type: string; description?: string }> | null; notUpdated?: Record<string, { type: string; description?: string }> | null }>(
+  const result = await jmap.call<{ created?: Record<string, { id: string }> | null; notCreated?: Record<string, { type: string; description?: string }> | null; notUpdated?: Record<string, { type: string; description?: string }> | null }>(
     [using, OPENPGP],
     "SealedItem/set",
-    { accountId, collectionId: collection, ...change },
+    { accountId, collectionId: collection, ...change, ...(state === undefined ? {} : { ifInState: state }) },
   );
   const failed = Object.values(result.notCreated ?? {})[0] ?? Object.values(result.notUpdated ?? {})[0];
   if (failed) throw new JmapError(failed.type, failed.description);
+  return id ?? result.created?.e?.id ?? "";
 }
 
 export async function removeSealed(jmap: Jmap, using: string, accountId: string, collection: string, id: string): Promise<void> {
   await jmap.call([using, OPENPGP], "SealedItem/set", { accountId, collectionId: collection, destroy: [id] });
 }
 
-/** Makes an encrypted calendar or address book: its key here, the secret wrapped for the account's own key. */
-export async function createSealedCollection(jmap: Jmap, using: string, type: "Calendar" | "AddressBook", accountId: string, name: string): Promise<void> {
+/** Makes an encrypted calendar, task list or address book: its key here, the secret wrapped for the account's own key.
+ * Its id. */
+export async function createSealedCollection(
+  jmap: Jmap,
+  using: string,
+  type: "Calendar" | "TaskList" | "AddressBook",
+  accountId: string,
+  name: string,
+  more: Record<string, unknown> = {},
+): Promise<string> {
   const ring = await unlockedRing();
   const own = e2e.unlocked;
   if (!ring || !own) throw new JmapError("locked", "unlock your key first (account page)");
@@ -80,9 +123,10 @@ export async function createSealedCollection(jmap: Jmap, using: string, type: "C
   const secret = new TextEncoder().encode(ring.exportSecret(fingerprint));
   const result = await jmap.set([using, OPENPGP], type, accountId, {
     create: {
-      c: { name, "kernoid:newEncrypted": { publicKey: base64(ring.publicKey(fingerprint)), sealed: base64(ring.encrypt(secret, [own], undefined, false)) } },
+      c: { ...more, name, "kernoid:newEncrypted": { publicKey: base64(ring.publicKey(fingerprint)), sealed: base64(ring.encrypt(secret, [own], undefined, false)) } },
     },
   });
   const id = (result.created as Record<string, { id: string }> | undefined)?.c?.id;
   if (id) unlocked.set(id, fingerprint);
+  return id ?? "";
 }

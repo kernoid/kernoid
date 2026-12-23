@@ -4,6 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded, resource } from "../../app.svelte.js";
   import { t } from "../../i18n.js";
+  import { sure } from "../../ui/sure.svelte.js";
   import { admin, every, need } from "../api.svelte.js";
   import { Action, useDirectory, when } from "../ui.svelte.js";
   import Head from "../ui/Head.svelte";
@@ -70,8 +71,8 @@
               type="button"
               class="quiet danger"
               disabled={action.busy}
-              onclick={() =>
-                window.confirm(t("Revoke this credential for good? It cannot be made valid again; the account needs a new one.")) &&
+              onclick={async () =>
+                (await sure(t("Revoke this credential for good? It cannot be made valid again; the account needs a new one."), t("Revoke"))) &&
                 status(credential, REVOKED, t("The credential is revoked."))}
             >
               {t("Revoke")}

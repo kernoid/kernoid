@@ -4,6 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { type DomainView, type Schema, admin, every, need } from "./api.svelte.js";
   import { Action } from "./ui.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
@@ -30,8 +31,8 @@
       await need(admin.POST("/v1/tenant/domains/{domain}/dkim-rotate", { params: { path: { domain } }, body: { algorithm } }));
       await dns.refetch();
     }, t("A new key waits: publish its DKIM record, listed below as missing. It signs once DNS shows it, and the old key stops."));
-  const remove = (domain: string) => {
-    if (!window.confirm(t("Remove {domain}? Addresses on it stop working.", { domain }))) return;
+  const remove = async (domain: string) => {
+    if (!(await sure(t("Remove {domain}? Addresses on it stop working.", { domain }), t("Remove")))) return;
     void action.run(async () => {
       await need(admin.DELETE("/v1/tenant/domains/{domain}", { params: { path: { domain } } }));
       await tenant.refetch();

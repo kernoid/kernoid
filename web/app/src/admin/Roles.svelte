@@ -4,6 +4,7 @@
 <script lang="ts">
   import { loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { type Schema, admin, every, need } from "./api.svelte.js";
   import { Action, principal, useDirectory } from "./ui.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
@@ -103,7 +104,7 @@
           type="button"
           class="quiet danger"
           disabled={action.busy}
-          onclick={() => window.confirm(t("Delete the role {name}?", { name: role.name })) && void change(() => remove(role.name))}
+          onclick={async () => (await sure(t("Delete the role {name}?", { name: role.name }), t("Delete"))) && void change(() => remove(role.name))}
           >{t("Delete")}</button
         >
       {/if}

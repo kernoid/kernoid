@@ -13,6 +13,8 @@
   --muted: #8b9ea4;
   --faint: #5f7076;
   --mint: #3ddc97;
+  /* On a ground of the other theme, as a toast has it. */
+  --mint-inverse: #0f7f52;
   --accent: #3ddc97;
   --accent-soft: rgb(61 220 151 / 0.12);
   --accent-text: #06120c;
@@ -58,6 +60,7 @@
     --muted: #4f6472;
     --faint: #8496a1;
     --mint: #0f7f52;
+    --mint-inverse: #3ddc97;
     --accent: #0f7f52;
     --accent-soft: rgb(15 127 82 / 0.1);
     --accent-text: #ffffff;
@@ -82,6 +85,7 @@
   --muted: #4f6472;
   --faint: #8496a1;
   --mint: #0f7f52;
+  --mint-inverse: #3ddc97;
   --accent: #0f7f52;
   --accent-soft: rgb(15 127 82 / 0.1);
   --accent-text: #ffffff;
@@ -352,6 +356,9 @@ input[type="checkbox"], input[type="radio"] { min-height: 0; accent-color: var(-
 .dialog ul.folders { list-style: none; padding: 0; margin: 0 0 10px; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
 .dialog ul.folders li button { width: 100%; text-align: left; padding: 6px 10px; }
 .dialog fieldset.choice { border: 0; padding: 0; margin: 0 0 10px; display: flex; gap: 16px; flex-wrap: wrap; }
+.events { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.events fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.events legend { padding: 0; margin-bottom: 4px; font-size: 0.85rem; font-weight: 600; }
 .dialog fieldset.choice legend { padding: 0; margin-bottom: 4px; font-size: 0.85rem; }
 .dialog fieldset.choice label.inline { margin: 0; white-space: nowrap; }
 .dialog .field > span:first-child { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 3px; }
@@ -508,6 +515,7 @@ a.button { display: inline-block; text-decoration: none; color: inherit; padding
 .tenant-pick { display: grid; gap: 3px; margin-bottom: 8px; }
 .tenant-pick select { width: 100%; }
 .page.admin > * { max-width: 980px; }
+.page.admin > .overlay { max-width: none; }
 .head { margin-bottom: 4px; flex-wrap: wrap; }
 .head h1 { margin: 0; }
 .page .stack label:not(.inline) input:not([type="checkbox"]):not([type="radio"]), .page .stack label select, .page .stack label textarea,
@@ -588,6 +596,12 @@ a.button.primary { background: var(--accent); color: var(--accent-text); border-
 .nodes tr:hover td { background: var(--hover); }
 .nodes td.end { opacity: 0.55; transition: opacity 120ms; }
 .nodes tr:hover td.end, .nodes td.end:focus-within { opacity: 1; }
+/* The search and the buttons stay together: in a row below the path if both do not fit in one. */
+.files .toolbar { flex-wrap: wrap; }
+.files .toolbar .trail { min-width: 0; }
+.files .toolbar .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.files .toolbar .trail button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files .toolbar .tools > button, .files .toolbar .tools > label { flex: none; white-space: nowrap; }
 .files .toolbar form[role="search"] { position: relative; }
 .files .toolbar form[role="search"] svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
 .files .toolbar input[type="search"] { padding-left: 32px; }
@@ -710,11 +724,11 @@ input.days { width: 90px; min-width: 0; flex: none !important; }
 /* Toasts (ui/Toasts.svelte). */
 .toasts { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40; display: grid; gap: 8px; width: min(440px, calc(100vw - 32px)); pointer-events: none; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: var(--radius); background: var(--text); color: var(--bg); box-shadow: var(--shadow); font-weight: 520; }
-.toast > svg { color: var(--mint); }
+.toast > svg { color: var(--mint-inverse); }
 .toast.error > svg { color: var(--error); }
 .toast button.icon { color: inherit; opacity: 0.7; }
 .toast button.icon:hover:not(:disabled) { background: rgb(127 127 127 / 0.2); opacity: 1; }
-.toast-action { background: none; border: 0; color: var(--mint); font-weight: 650; min-height: 30px; padding: 0 8px; }
+.toast-action { background: none; border: 0; color: var(--mint-inverse); font-weight: 650; min-height: 30px; padding: 0 8px; }
 .toast-action:hover:not(:disabled) { background: rgb(127 127 127 / 0.2); }
 .toast-action .muted { color: inherit; opacity: 0.7; font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) { .toasts { bottom: 76px; } }

@@ -4,6 +4,7 @@
 
 import { putSealed, removeSealed, sealedEntries } from "../e2e/sealed.js";
 import { CALENDARS, type Jmap } from "../jmap.js";
+import type { Seen } from "./seen.js";
 
 export interface Calendar {
   id: string;
@@ -154,6 +155,8 @@ export interface EventForm {
   description: string;
   participants: string[];
   repeat: "" | "daily" | "weekly" | "monthly" | "yearly";
+  /** What others see of it, if that changes. */
+  seen: { privacy?: Seen | null };
 }
 
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -183,6 +186,7 @@ function object(form: EventForm, own: string): Record<string, unknown> {
     locations: form.location ? { l1: { "@type": "Location", name: form.location } } : null,
     virtualLocations: form.meeting ? { v1: { "@type": "VirtualLocation", name: "Video", uri: form.meeting } } : null,
     recurrenceRule: form.repeat ? { "@type": "RecurrenceRule", frequency: form.repeat } : null,
+    ...form.seen,
   };
   const others = form.participants.map((address) => address.trim().toLowerCase()).filter((address) => address && address !== own);
   if (others.length > 0) {
@@ -204,7 +208,7 @@ function object(form: EventForm, own: string): Record<string, unknown> {
 /** An event of an encrypted calendar as the app stores it: no participants – the server cannot invite anyone to what it
  * cannot read (**OPEN**: invitations sent by the app). */
 function sealedObject(form: EventForm, own: string): Record<string, unknown> {
-  const value = object({ ...form, participants: [] }, own);
+  const value = object({ ...form, participants: [], seen: {} }, own);
   delete value.participants;
   delete value.organizerCalendarAddress;
   return value;

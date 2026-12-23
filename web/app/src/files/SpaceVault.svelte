@@ -11,6 +11,7 @@
   import { touch, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { ask } from "../ui/ask.svelte.js";
   import FileIcon from "../ui/FileIcon.svelte";
   import { kindOf } from "./kind.js";
@@ -194,7 +195,7 @@
               disabled={busy}
               aria-label={t("Delete for good")}
               data-tip={t("Delete for good")}
-              onclick={() => window.confirm(t("Delete this for good?")) && void run(() => spaces.remove(jmap, vault, here, entry.id))}
+              onclick={async () => (await sure(t("Delete this for good?"), t("Delete for good"))) && void run(() => spaces.remove(jmap, vault, here, entry.id))}
             ><Icon icon={Trash2} size={17} /></button>
           {:else}
             <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Move to …")} data-tip={t("Move to …")} onclick={() => void chooseTarget(entry)}><Icon icon={FolderInput} size={17} /></button>

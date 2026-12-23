@@ -4,6 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded, resource } from "../../app.svelte.js";
   import { t } from "../../i18n.js";
+  import { sure } from "../../ui/sure.svelte.js";
   import { admin, every, need } from "../api.svelte.js";
   import { Action, useDirectory, when } from "../ui.svelte.js";
   import Head from "../ui/Head.svelte";
@@ -65,7 +66,7 @@
               type="button"
               class="quiet danger"
               disabled={action.busy}
-              onclick={() => window.confirm(t("Decline this request? The wallet is told it is refused.")) && decide(request, false)}
+              onclick={async () => (await sure(t("Decline this request? The wallet is told it is refused."), t("Decline request"))) && decide(request, false)}
             >
               {t("Decline request")}
             </button>

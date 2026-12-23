@@ -585,6 +585,13 @@ export const ShieldCheck: IconNode = [
   ["path", { d: "m9 12 2 2 4-4" }],
 ];
 
+/** lucide.dev/icons/shield-user */
+export const ShieldUser: IconNode = [
+  ["path", { d: "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" }],
+  ["path", { d: "M6.376 18.91a6 6 0 0 1 11.249.003" }],
+  ["circle", { cx: "12", cy: "11", r: "4" }],
+];
+
 /** lucide.dev/icons/square-pen */
 export const SquarePen: IconNode = [
   ["path", { d: "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" }],
@@ -666,6 +673,13 @@ export const UsersRound: IconNode = [
   ["path", { d: "M18 21a8 8 0 0 0-16 0" }],
   ["circle", { cx: "10", cy: "8", r: "5" }],
   ["path", { d: "M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3" }],
+];
+
+/** lucide.dev/icons/webhook */
+export const Webhook: IconNode = [
+  ["path", { d: "M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2" }],
+  ["path", { d: "m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06" }],
+  ["path", { d: "m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8" }],
 ];
 
 /** lucide.dev/icons/x */

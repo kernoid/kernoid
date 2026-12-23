@@ -26,14 +26,7 @@
 
 {#snippet form(label: string, value: string, answer: (text: string | null) => void)}
   <Dialog title={label} onClose={() => answer(null)}>
-    <!-- Escape answers here, so that a dialog beneath – the message being written – stays open. -->
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <form
-      onkeydown={(event) => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        answer(null);
-      }}
       onsubmit={(event) => {
         event.preventDefault();
         answer(String(new FormData(event.currentTarget).get("text") ?? ""));

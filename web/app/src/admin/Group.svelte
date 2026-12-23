@@ -3,6 +3,7 @@
      as the group. -->
 <script lang="ts">
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { ask } from "../ui/ask.svelte.js";
   import { type GroupView, admin, need } from "./api.svelte.js";
   import Form from "./ui/Form.svelte";
@@ -33,8 +34,8 @@
       type="button"
       class="quiet danger"
       disabled={busy}
-      onclick={() =>
-        window.confirm(t("Delete the group {name}?", { name: group.name })) && void change(() => need(admin.DELETE("/v1/groups/{id}", { params: { path: id } })))}
+      onclick={async () =>
+        (await sure(t("Delete the group {name}?", { name: group.name }), t("Delete"))) && void change(() => need(admin.DELETE("/v1/groups/{id}", { params: { path: id } })))}
     >
       {t("Delete")}
     </button>

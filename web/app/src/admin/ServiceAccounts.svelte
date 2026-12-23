@@ -5,6 +5,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { type Schema, admin, every, need } from "./api.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
   import Dialog from "./ui/Dialog.svelte";
@@ -32,6 +33,16 @@
       await secrets.refetch();
     }
   }
+
+  async function remove(gone: string, name: string): Promise<void> {
+    const question = t("Delete the service account {name} for good? This cannot be undone. Its secrets and roles go with it.", { name });
+    if (!(await sure(question, t("Delete for good"), { typed: name }))) return;
+    const done = await action.run(() => need(admin.DELETE("/v1/service-accounts/{id}", { params: { path: { id: gone } } })));
+    if (done) {
+      directory.reload();
+      go("service-accounts");
+    }
+  }
 </script>
 
 {#if id}
@@ -41,13 +52,16 @@
       <button
         type="button"
         disabled={action.busy}
-        onclick={() => {
+        onclick={async () => {
           const active = !account.active;
-          if (active || window.confirm(t("Deactivate {name}? Its programs stop working at once.", { name: account.display_name }))) {
+          if (active || (await sure(t("Deactivate {name}? Its programs stop working at once.", { name: account.display_name }), t("Deactivate")))) {
             void change(() => need(admin.PATCH("/v1/accounts/{id}", { params: { path: { id } }, body: { active } })));
           }
         }}>{account.active ? t("Deactivate") : t("Activate")}</button
       >
+      {#if !account.active}
+        <button type="button" class="danger" disabled={action.busy} onclick={() => void remove(account.id, account.display_name)}>{t("Delete for good")}</button>
+      {/if}
     {/if}
   </Head>
   <Outcome {action} />
@@ -73,8 +87,8 @@
           type="button"
           class="quiet danger"
           disabled={action.busy}
-          onclick={() =>
-            window.confirm(t("Remove this secret? What uses it stops working at once.")) &&
+          onclick={async () =>
+            (await sure(t("Remove this secret? What uses it stops working at once."), t("Remove"))) &&
             void change(() =>
               need(admin.DELETE("/v1/service-accounts/{id}/secrets/{secret}", { params: { path: { id, secret: secret.id } } })),
             )}>{t("Remove")}</button

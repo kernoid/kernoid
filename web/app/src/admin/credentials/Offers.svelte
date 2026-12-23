@@ -5,6 +5,7 @@
 <script lang="ts">
   import { emptyText, loaded, resource } from "../../app.svelte.js";
   import { t } from "../../i18n.js";
+  import { sure } from "../../ui/sure.svelte.js";
   import { type Schema, admin, every, need } from "../api.svelte.js";
   import { Action, useDirectory, when } from "../ui.svelte.js";
   import Buttons from "../ui/Buttons.svelte";
@@ -101,8 +102,8 @@
               type="button"
               class="quiet danger"
               disabled={action.busy}
-              onclick={() =>
-                window.confirm(t("Withdraw this offer? Its link no longer works.")) &&
+              onclick={async () =>
+                (await sure(t("Withdraw this offer? Its link no longer works."), t("Withdraw the offer"))) &&
                 void change(() => need(admin.DELETE("/v1/credentials/offers/{id}", { params: { path: { id: offer.id } } })), t("The offer is withdrawn."))}
             >
               {t("Withdraw the offer")}

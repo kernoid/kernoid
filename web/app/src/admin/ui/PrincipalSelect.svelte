@@ -4,7 +4,15 @@
   import { t } from "../../i18n.js";
   import { useDirectory } from "../ui.svelte.js";
 
-  let { name, label, groups = true, programs = false, optional = false }: { name: string; label: string; groups?: boolean; programs?: boolean; optional?: boolean } = $props();
+  let { name, label, groups = true, shared = true, programs = false, optional = false }: {
+    name: string;
+    label: string;
+    groups?: boolean;
+    /** Shared mailboxes, too. */
+    shared?: boolean;
+    programs?: boolean;
+    optional?: boolean;
+  } = $props();
 
   const directory = useDirectory();
 </script>
@@ -14,7 +22,7 @@
   <select {name} required={!optional}>
     <option value="">{optional ? t("nobody yet") : t("Choose …")}</option>
     <optgroup label={t("Accounts")}>
-      {#each directory.accounts as account (account.id)}
+      {#each directory.accounts.filter((account) => shared || !account.shared) as account (account.id)}
         <option value={`account:${account.id}`}>{`${account.display_name} <${account.address}>`}</option>
       {/each}
     </optgroup>
