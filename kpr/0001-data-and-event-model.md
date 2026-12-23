@@ -178,13 +178,16 @@ Connect), 7.7 (external identity providers) and 7.8 (SCIM) are KPR 0023, 1 to 3.
   administered requires a second factor, so does administration. Events name the administrator as creator
   (`account:<id>`).
 - **No escalation:** nobody gives, takes away or defines what they do not hold themselves, at the same level – a role
-  with all its permissions, the members of a group with what the group's roles give. Granting roles needs `roles.manage` (instance roles `instance_roles.manage`, project roles
-  `authorizations.manage`); changing the members of a group needs, besides `groups.manage`, the permission to grant
-  what the group holds. Changing how another account logs in – its password or a link to set one, second factors,
-  sessions, addresses, username, contact address, whether it is active, a service account's secrets – needs every
-  permission that account holds. The same holds for SCIM tokens and identity providers (KPR 0023) and for software
-  (KPR 0024, 6). An application's requirement of a second factor only adds to
-  the tenant's.
+  with all its permissions, the members of a group with what the group's roles give. Granting roles needs `roles.manage`
+  (instance roles `instance_roles.manage`, project roles `authorizations.manage`); changing the members of a group
+  needs, besides `groups.manage`, the permission to grant what the group holds. Changing how another account logs in –
+  its password or a link to set one, second factors, sessions, addresses (aliases too), username, contact address,
+  linked providers, whether it is active, a service account's secrets – needs every permission that account holds. So
+  does getting at what it keeps, or letting others: its mail, calendars, address books, files and the copy of its
+  encryption key (KPR 0002, 12.3). Letting someone join a group needs every permission of the people who share any of
+  that with the group. Deactivating a tenant, or changing whether it requires a second factor, needs the instance's
+  permissions its accounts hold. The same holds for SCIM tokens and identity providers (KPR 0023) and for software
+  (KPR 0024, 6). An application's requirement of a second factor only adds to the tenant's.
 - **Someone must stay in charge:** the last `tenant_admin` assignment of a tenant and the last `instance_admin`
   assignment of an instance cannot be revoked, nor can anything be done that would leave no **active** account
   administering – only active people of active tenants count, never service accounts, directly or through a group, and no service

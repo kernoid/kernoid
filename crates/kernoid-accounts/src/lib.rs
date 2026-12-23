@@ -55,6 +55,7 @@ pub mod services;
 pub mod session;
 pub mod shared;
 pub mod tenant;
+pub mod throttle;
 pub mod token;
 pub mod version;
 pub mod webhooks;

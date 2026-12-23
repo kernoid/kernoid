@@ -116,8 +116,11 @@ async fn sessions_expire_and_follow_deactivation(pool: PgPool) {
         identity.create_session(instance, "alice@firma.de", PASSWORD, None, &ClientMeta::default()).await.unwrap();
     identity.set_account_active(account, false, WHO).await.unwrap();
     assert!(matches!(identity.session(instance, &long.token).await, Err(IdentityError::InvalidSession)));
+    // Deactivating ended it: it does not come back with the account.
     identity.set_account_active(account, true, WHO).await.unwrap();
-    identity.session(instance, &long.token).await.unwrap();
+    assert!(matches!(identity.session(instance, &long.token).await, Err(IdentityError::InvalidSession)));
+    let long =
+        identity.create_session(instance, "alice@firma.de", PASSWORD, None, &ClientMeta::default()).await.unwrap();
     identity.set_tenant_active(instance, tenant, false, WHO).await.unwrap();
     assert!(matches!(identity.session(instance, &long.token).await, Err(IdentityError::InvalidSession)));
 }
@@ -251,4 +254,124 @@ async fn known_devices_get_in_while_others_lock_the_name(pool: PgPool) {
     // Expired devices are cleaned up.
     sqlx::query!("UPDATE known_devices SET expires_at = now() - interval '1 second'").execute(&pool).await.unwrap();
     assert_eq!(identity.clean_up().await.unwrap().devices, 1);
+}
+
+/// However many guesses come at once, no more of them are checked than the limit leaves.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn guesses_at_once_get_no_further_than_one_after_another(pool: PgPool) {
+    let identity = identity(pool);
+    let (instance, _, _) = alice(&identity).await;
+    let guesses = (0..25).map(|guess| {
+        let identity = identity.clone();
+        tokio::spawn(async move {
+            let from = client(&format!("192.0.2.{guess}"));
+            identity.create_session(instance, "alice@firma.de", &format!("wrong password {guess}"), None, &from).await
+        })
+    });
+    let mut checked = 0;
+    for guess in guesses.collect::<Vec<_>>() {
+        match guess.await.unwrap() {
+            Err(IdentityError::InvalidCredentials) => checked += 1,
+            Err(IdentityError::TooManyAttempts { .. }) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(checked, FAILURES_PER_NAME);
+}
+
+/// A mail program opens many connections at once, all with the right password: that is no attack.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn many_right_logins_at_once_all_get_in(pool: PgPool) {
+    let identity = identity(pool);
+    let (instance, _, account) = alice(&identity).await;
+    // One mistake short of the limit: only one attempt at a time fits.
+    for _ in 1..FAILURES_PER_NAME {
+        let _ = identity.program_login("alice@firma.de", "wrong password!!", None, &[], Some(instance)).await;
+    }
+    let logins = (0..12).map(|_| {
+        let identity = identity.clone();
+        tokio::spawn(async move {
+            let from = Some("192.0.2.1".parse().unwrap());
+            identity.program_login("alice@firma.de", PASSWORD, from, &[], Some(instance)).await
+        })
+    });
+    for login in logins.collect::<Vec<_>>() {
+        assert_eq!(login.await.unwrap().unwrap().id, account);
+    }
+}
+
+/// An attempt whose process ended before it knew the answer blocks nobody for long.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn attempts_never_settled_are_forgotten(pool: PgPool) {
+    let identity = identity(pool.clone());
+    let (instance, _, _) = alice(&identity).await;
+    let keys = [("name:alice@firma.de".to_owned(), FAILURES_PER_NAME)];
+    for _ in 0..FAILURES_PER_NAME {
+        let _lost = identity.begin_attempt(instance, &keys).await.unwrap();
+    }
+    sqlx::query!("UPDATE login_failures SET booked_at = now() - interval '1 minute'").execute(&pool).await.unwrap();
+    identity.create_session(instance, "alice@firma.de", PASSWORD, None, &ClientMeta::default()).await.unwrap();
+}
+
+/// One client of an IPv6 network has as many addresses as it likes.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_ipv6_client_counts_as_its_network(pool: PgPool) {
+    let identity = identity(pool);
+    let (instance, _, _) = alice(&identity).await;
+    for attempt in 0..FAILURES_PER_ADDRESS {
+        let from = client(&format!("2001:db8::{:x}", attempt + 1));
+        let _ = identity.create_session(instance, &format!("guess{attempt}@firma.de"), "wrong!!", None, &from).await;
+    }
+    let from = async |address: &str| {
+        identity.create_session(instance, "alice@firma.de", PASSWORD, None, &client(address)).await
+    };
+    assert!(matches!(from("2001:db8::ffff").await, Err(IdentityError::TooManyAttempts { .. })));
+    from("2001:db8:0:1::1").await.unwrap();
+}
+
+/// A new password ends the sessions in the same step, and none begins with the old one meanwhile.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn no_session_outlives_the_password_it_began_with(pool: PgPool) {
+    let identity = identity(pool.clone());
+    let (instance, _, account) = alice(&identity).await;
+    for round in 0..6 {
+        let (old, new) = (format!("old password {round}"), format!("new password {round}"));
+        identity.set_password(account, &old, WHO).await.unwrap();
+        let logins = (0..4).map(|_| {
+            let (identity, old) = (identity.clone(), old.clone());
+            tokio::spawn(async move {
+                identity.create_session(instance, "alice@firma.de", &old, None, &ClientMeta::default()).await
+            })
+        });
+        let logins: Vec<_> = logins.collect();
+        identity.set_password(account, &new, WHO).await.unwrap();
+        for login in logins {
+            if let Ok(session) = login.await.unwrap() {
+                assert!(identity.session(instance, &session.token).await.is_err(), "it outlived its password");
+            }
+        }
+        sqlx::query!("DELETE FROM login_failures").execute(&pool).await.unwrap();
+    }
+    let open = identity.account_sessions(account).await.unwrap();
+    assert!(open.is_empty());
+}
+
+/// Whoever changes their password stays logged in where they did; everywhere else they are out.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn changing_ones_password_keeps_this_session_only(pool: PgPool) {
+    let identity = identity(pool);
+    let (instance, _, account) = alice(&identity).await;
+    let login = async || {
+        identity.create_session(instance, "alice@firma.de", PASSWORD, None, &ClientMeta::default()).await.unwrap()
+    };
+    let (here, there) = (login().await, login().await);
+    identity.change_own_password(instance, &here.token, PASSWORD, "another long password").await.unwrap();
+    identity.session(instance, &here.token).await.unwrap();
+    assert!(identity.session(instance, &there.token).await.is_err());
+    // Guesses at the login name by others do not keep someone from changing it.
+    for _ in 0..FAILURES_PER_NAME {
+        let _ = identity.create_session(instance, "alice@firma.de", "wrong!!", None, &ClientMeta::default()).await;
+    }
+    identity.change_own_password(instance, &here.token, "another long password", PASSWORD).await.unwrap();
+    assert_eq!(identity.account_sessions(account).await.unwrap().len(), 1);
 }

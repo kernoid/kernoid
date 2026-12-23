@@ -282,7 +282,8 @@ impl LoginsMutation {
         Ok(true)
     }
 
-    /// Gives an account a username, or takes it away with null (needs `accounts.manage`).
+    /// Gives an account a username, or takes it away with null (needs `accounts.manage` and every permission the
+    /// account holds).
     async fn set_username(
         &self,
         context: &Context<'_>,
@@ -297,7 +298,7 @@ impl LoginsMutation {
         Ok(true)
     }
 
-    /// Sets an account's contact address (needs `accounts.manage`).
+    /// Sets an account's contact address (needs `accounts.manage` and every permission the account holds).
     async fn set_contact_email(
         &self,
         context: &Context<'_>,

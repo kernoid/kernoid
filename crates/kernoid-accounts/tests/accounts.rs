@@ -372,3 +372,20 @@ async fn shared_mailboxes_and_grants(pool: PgPool) {
     identity.set_default_mail_quota(tenant, Some(1000), WHO).await.unwrap();
     assert_eq!(identity.default_mail_quota(tenant).await.unwrap(), Some(1000));
 }
+
+/// Nothing tells a program that guesses which accounts there are: unknown names are counted like known ones.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn unknown_names_are_counted_for_programs_too(pool: PgPool) {
+    let identity = identity(pool);
+    let (_, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let alice = identity.add_account(tenant, &address("alice@firma.de"), "Alice", WHO).await.unwrap();
+    identity.set_password(alice, PASSWORD, WHO).await.unwrap();
+    for name in ["alice@firma.de", "nobody@firma.de", "nobody@elsewhere.example"] {
+        for _ in 0..5 {
+            let answer = identity.mail_login(name, "wrong", None).await;
+            assert!(matches!(answer, Err(IdentityError::InvalidCredentials)), "{name}: {answer:?}");
+        }
+        let answer = identity.mail_login(name, "wrong", None).await;
+        assert!(matches!(answer, Err(IdentityError::TooManyAttempts { .. })), "{name}: {answer:?}");
+    }
+}

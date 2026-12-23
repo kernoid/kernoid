@@ -365,3 +365,71 @@ async fn a_process_of_the_version_before_brings_calendars_with_mail(pool: PgPool
     before("INSERT INTO account_services (account_id, service, state) VALUES ($1, 'files', 'on')").await;
     assert_eq!(on(&identity, guest).await, ["files"]);
 }
+
+/// Two at once who want the same username or contact address: one gets it, the other is told that it is taken.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_name_taken_at_the_same_moment_is_a_conflict(pool: PgPool) {
+    let identity = identity(pool);
+    let (_, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let policy = LoginPolicy { usernames: true, email_login: true, ..LoginPolicy::default() };
+    identity.set_login_policy(tenant, policy, WHO).await.unwrap();
+    let first = identity.add_external_account(tenant, "First", None, WHO).await.unwrap();
+    let second = identity.add_external_account(tenant, "Second", None, WHO).await.unwrap();
+    for round in 0..10 {
+        let (name, email) = (format!("name{round}"), format!("mail{round}@home.example"));
+        let names = tokio::join!(
+            identity.set_username(first, Some(&name), WHO),
+            identity.set_username(second, Some(&name), WHO)
+        );
+        let emails = tokio::join!(
+            identity.set_contact_email(first, Some(&email), true, WHO),
+            identity.set_contact_email(second, Some(&email), true, WHO)
+        );
+        for (one, other) in [names, emails] {
+            let results = [one, other].map(|result| result.map_err(IdentityError::into_cause));
+            assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1, "{results:?}");
+            assert!(results.iter().any(|result| matches!(result, Err(IdentityError::Exists(_)))), "{results:?}");
+        }
+    }
+}
+
+/// Codes go to whoever asked for an account – but nobody has someone else's mailbox flooded with them, or ends the
+/// registration someone else began.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn registrations_beside_each_other(pool: PgPool) {
+    use kernoid_accounts::registration::NewRegistration;
+    let identity = identity(pool.clone());
+    let (instance, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    identity.set_registration(tenant, true, &[common::domain("firma.de")], WHO).await.unwrap();
+    identity.set_registration_tenant(instance, Some(tenant), WHO).await.unwrap();
+    let new = |email, native| NewRegistration {
+        email,
+        password: PASSWORD,
+        display_name: "Max",
+        native_address: native,
+        username: None,
+    };
+    let from = |n: u8| Some(std::net::IpAddr::from([192, 0, 2, n]));
+    let mine = identity.start_registration(instance, new("max@gmail.com", None), from(1)).await.unwrap();
+    let mut refused = 0;
+    for n in 2..12 {
+        match identity.start_registration(instance, new("max@gmail.com", None), from(n)).await {
+            Ok(_) => {}
+            Err(IdentityError::TooManyAttempts { .. }) => refused += 1,
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+    assert!(refused >= 5, "from many addresses, still only a few codes to one mailbox: {refused}");
+    identity.finish_registration(instance, mine.id, &mine.code).await.unwrap();
+
+    // What the tenant allows counts when the account comes to be, not when it was asked for.
+    let erika = new("erika@gmail.com", Some("erika@firma.de"));
+    let started = identity.start_registration(instance, erika, from(20)).await.unwrap();
+    let fritz = identity.start_registration(instance, new("fritz@gmail.com", None), from(21)).await.unwrap();
+    identity.set_registration(tenant, true, &[], WHO).await.unwrap();
+    assert!(identity.finish_registration(instance, started.id, &started.code).await.is_err());
+    identity.set_registration(tenant, false, &[], WHO).await.unwrap();
+    assert!(identity.finish_registration(instance, fritz.id, &fritz.code).await.is_err());
+    let accounts = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM accounts"#).fetch_one(&pool).await.unwrap();
+    assert_eq!(accounts, 1);
+}

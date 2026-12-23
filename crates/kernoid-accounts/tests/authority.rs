@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use common::{WHO, identity, tenant_with};
 use jiff::{SignedDuration, Timestamp};
 use kernoid_accounts::{
-    Address, Identity, IdentityError,
+    Address, Identity, IdentityError, TenantUpdate,
     account::AccountUpdate,
     group::GroupUpdate,
     provisioning::ScimClient,
@@ -168,6 +168,10 @@ async fn managing_people_leads_nowhere_else(pool: PgPool) {
     );
     refused(identity.admin_set_contact_email(&clerk_admin, boss, Some("clerk@elsewhere.example"), true).await);
     refused(identity.admin_set_username(&clerk_admin, boss, Some("clerk2")).await);
+    refused(identity.admin_add_alias(&clerk_admin, boss, &Address::parse("ceo@firma.de").unwrap()).await);
+    identity.add_alias(boss, &Address::parse("chief@firma.de").unwrap(), WHO).await.unwrap();
+    refused(identity.admin_remove_alias(&clerk_admin, boss, &Address::parse("chief@firma.de").unwrap()).await);
+    refused(identity.admin_unlink_account(&clerk_admin, boss, Uuid::now_v7(), "subject").await);
     // Nor into a program that holds more.
     refused(identity.admin_add_service_secret(&clerk_admin, robot, soon()).await.map(drop));
     // No role that gives more, no such role redefined, no membership that gives more.

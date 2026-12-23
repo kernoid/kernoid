@@ -150,11 +150,15 @@ async fn passkeys_over_http(pool: PgPool) {
     // The same answer again: the challenge is gone.
     assert_eq!(call(&app, "POST", "/v1/sessions/passkey/finish", None, Some(answer)).await.0, StatusCode::UNAUTHORIZED);
 
-    let id = created["id"].as_str().unwrap();
+    // The password alone does not remove what is asked for beside it.
+    let passkey = format!("/v1/account/passkeys/{}", created["id"].as_str().unwrap());
+    let (status, problem) = call(&app, "DELETE", &passkey, Some(&token), None).await;
     assert_eq!(
-        call(&app, "DELETE", &format!("/v1/account/passkeys/{id}"), Some(&token), None).await.0,
-        StatusCode::NO_CONTENT
+        (status, problem["type"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("urn:kernoid:problem:mfa-required"))
     );
+    let strong = session["token"].as_str();
+    assert_eq!(call(&app, "DELETE", &passkey, strong, None).await.0, StatusCode::NO_CONTENT);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

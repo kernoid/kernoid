@@ -234,8 +234,8 @@ impl Identity {
     }
 
     /// Changes several things of an account at once. A new password and deactivating it end its sessions; what
-    /// touches how someone gets in needs every permission the account holds. Reactivating is refused where the account
-    /// stays inactive because it is restricted: no administrator lifts that here.
+    /// touches how someone gets in needs every permission the account holds. Reactivating is refused – and nothing
+    /// changes – where the account stays inactive because it is restricted: no administrator lifts that here.
     pub async fn admin_update_account(&self, admin: &Admin, account: Uuid, change: &AccountUpdate) -> Result<()> {
         let identity = if change.touches_access() {
             self.over_account(admin, account).await?
@@ -243,24 +243,17 @@ impl Identity {
             self.managed_account(admin, account).await?;
             self.acting(admin, Permission::AccountsManage)
         };
-        identity.update_account(account, change, &admin.creator()).await?;
-        if change.password.is_some() || change.active == Some(false) {
-            self.terminate_account_sessions(account, &admin.creator()).await?;
-        } else if change.active == Some(true) && !self.account(account).await?.active {
-            let refused = "the account is restricted; it is active again once that ends";
-            return Err(IdentityError::Refused(refused.into()).at("active"));
-        }
-        Ok(())
+        identity.change_account(account, change, true, &admin.creator()).await
     }
 
     pub async fn admin_add_alias(&self, admin: &Admin, account: Uuid, address: &Address) -> Result<()> {
-        self.managed_account(admin, account).await?;
-        self.acting(admin, Permission::AccountsManage).add_alias(account, address, &admin.creator()).await
+        let identity = self.over_account(admin, account).await?;
+        identity.add_alias(account, address, &admin.creator()).await
     }
 
     pub async fn admin_remove_alias(&self, admin: &Admin, account: Uuid, address: &Address) -> Result<()> {
-        self.managed_account(admin, account).await?;
-        self.acting(admin, Permission::AccountsManage).remove_alias(account, address, &admin.creator()).await
+        let identity = self.over_account(admin, account).await?;
+        identity.remove_alias(account, address, &admin.creator()).await
     }
 
     /// Removes all TOTP, passkeys and recovery codes of an account – when someone lost their devices.
@@ -282,11 +275,14 @@ impl Identity {
     // Groups
 
     pub async fn admin_groups(&self, admin: &Admin, page: &Page) -> Result<Paged<GroupInfo>> {
+    /// Gives an account a further address – which is also a login name, so it takes every permission the account holds,
+    /// as every change of how someone gets in.
         admin.require(Permission::DirectoryRead)?;
         self.groups_page(admin.tenant(), page).await
     }
 
     pub async fn admin_add_group(&self, admin: &Admin, name: &str) -> Result<Uuid> {
+    /// Takes an address away; the same holds.
         admin.require(Permission::GroupsManage)?;
         self.acting(admin, Permission::GroupsManage).add_group(admin.tenant(), name, &admin.creator()).await
     }
@@ -663,9 +659,12 @@ impl Identity {
                 IdentityError::Refused("an administrator cannot deactivate their own tenant".into()).at("active")
             );
         }
-        self.acting(admin, Permission::TenantsManage)
-            .update_tenant(admin.instance(), tenant, change, &admin.creator())
-            .await
+        let mut identity = self.acting(admin, Permission::TenantsManage);
+        // Whoever holds more in the instance and has their account there is not locked out by someone holding less.
+        if change.active == Some(false) || change.mfa_required.is_some() || change.mfa_grace_days.is_some() {
+            identity = identity.under(|c| c.over_tenant = Some(tenant));
+        }
+        identity.update_tenant(admin.instance(), tenant, change, &admin.creator()).await
     }
 
     pub async fn admin_instance_role_assignments(&self, admin: &Admin) -> Result<Vec<Assignment>> {

@@ -28,10 +28,14 @@ use webauthn::{Assertion, Credential};
 use crate::{
     Identity, IdentityError, Result,
     account::{Account, AccountEvent, AccountInfo, project},
-    session::{CHECK_PASSKEY, ClientMeta, FAILURES_PER_ADDRESS, NewSession, SessionInfo},
+    session::{CHECK_PASSKEY, ClientMeta, NewSession, SessionInfo},
+    throttle::{FAILURES_PER_ADDRESS, Outcome, address_key},
 };
 
 const CHALLENGE_LIFETIME: Duration = Duration::from_secs(5 * 60);
+/// Logins begun per client address in a window: the login page begins one each time it opens, and an office may share
+/// one address.
+const STARTS_PER_ADDRESS: i32 = 300;
 
 /// Who the passkeys are for: the instance.
 #[derive(Debug, Clone)]
@@ -333,7 +337,9 @@ impl Identity {
     ) -> Result<Challenge> {
         usable(rp)?;
         if let Some(address) = client.address {
-            self.refuse_if_throttled(instance, &format!("address:{address}"), FAILURES_PER_ADDRESS).await?;
+            // Each keeps a challenge for five minutes, though nobody logged in.
+            let key = format!("passkey-start:{}", address_key(address));
+            self.count_request(instance, &key, STARTS_PER_ADDRESS).await?;
         }
         let challenge = new_challenge()?;
         let options = webauthn::request_options(rp, &challenge, &[], true);
@@ -351,16 +357,14 @@ impl Identity {
         lifetime: Option<Duration>,
         client: &ClientMeta,
     ) -> Result<NewSession> {
-        let attempt = self.passkey_login(rp, instance, challenge, credential).await;
-        let (id, passkey, changed, account) = match attempt {
-            Ok(found) => found,
-            Err(error) => {
-                if let Some(address) = client.address {
-                    self.count_failure(instance, &format!("address:{address}")).await?;
-                }
-                return Err(error);
-            }
-        };
+        let keys: Vec<_> =
+            client.address.map(|address| (address_key(address), FAILURES_PER_ADDRESS)).into_iter().collect();
+        let attempt = self.begin_attempt(instance, &keys).await?;
+        let found = self.passkey_login(rp, instance, challenge, credential).await;
+        // One right passkey does not make up for the failures of the same address.
+        let failed = matches!(&found, Err(error) if !matches!(error.cause(), IdentityError::Store(_)));
+        self.settle(attempt, if failed { Outcome::Failed } else { Outcome::Undecided }).await?;
+        let (id, passkey, changed, account) = found?;
         self.note_use(id, &passkey, changed).await?;
         if !account.active {
             return Err(IdentityError::AccountDeactivated);
@@ -420,28 +424,38 @@ impl Identity {
         Ok((row.id, passkey, changed, account))
     }
 
-    /// Removes every TOTP secret, passkey, recovery code and app password of an account – for operators, when someone
-    /// has lost their devices.
+    /// Removes every TOTP secret, passkey, recovery code and app password of an account and ends its sessions, in one
+    /// command – when someone has lost their devices.
     pub async fn reset_second_factors(&self, account: Uuid, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
-        self.remove_totp_of(instance, tenant, account, creator).await?;
-        self.remove_recovery_codes_of(instance, tenant, account, creator).await?;
+        // A proposed, unconfirmed secret is no factor yet, and no event says it is there.
+        sqlx::query!("DELETE FROM account_totp WHERE account_id = $1 AND confirmed_at IS NULL", account)
+            .execute(self.pool())
+            .await?;
+        let (store, by) = (self.events.clone(), creator.to_owned());
+        let reset = inline(move |connection, events| {
+            let (store, by) = (store.clone(), by.clone());
+            Box::pin(async move {
+                project(connection, events).await?;
+                crate::session::end_sessions(&store, connection, (instance, tenant), account, None, &by).await
+            }) as InlineFuture<'_>
+        });
         self.events
             .execute_with(
                 instance,
                 tenant,
                 &account.to_string(),
                 creator,
-                // The devices are lost: their app passwords go with the passkeys.
                 |state: &Account| {
-                    Ok(state
-                        .passkeys
-                        .iter()
-                        .map(|id| AccountEvent::PasskeyRemoved { id: *id })
-                        .chain(state.app_passwords.iter().map(|id| AccountEvent::AppPasswordRemoved { id: *id }))
-                        .collect::<Vec<_>>())
+                    let mut events = Vec::new();
+                    events.extend(state.totp.then_some(AccountEvent::TotpRemoved));
+                    events.extend(state.recovery_codes.then_some(AccountEvent::RecoveryCodesRemoved));
+                    events.extend(state.passkeys.iter().map(|id| AccountEvent::PasskeyRemoved { id: *id }));
+                    // The devices are lost: their app passwords go with the passkeys.
+                    events.extend(state.app_passwords.iter().map(|id| AccountEvent::AppPasswordRemoved { id: *id }));
+                    Ok::<_, IdentityError>(events)
                 },
-                |c, e| Box::pin(project(c, e)),
+                reset,
             )
             .await
             .map(drop)

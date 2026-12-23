@@ -150,8 +150,20 @@ tasks, contacts, files and spaces (KPR 0020, 3.1) – and keeps the id.
 - **Lifetime** 8 hours unless asked otherwise, at most 30 days. A session stops working when its account or tenant is
   deactivated. Ended and expired sessions are removed by the worker a day later.
 - **Failed attempts** are counted in a table: per login name as typed (5 per 15 minutes) – whether it exists or not –
-  and per client address (50 per 15 minutes). Above a limit, attempts are refused with `429` and `Retry-After` before
-  the password is checked; a success clears the count of the name.
+  and per client address (50 per 15 minutes; an IPv6 client is its /64 network, KPR 0021). Above a limit, attempts are
+  refused with `429` and `Retry-After` before the password is checked; a success clears the count of the name.
+  - An attempt is **booked before it is checked**, in one statement, and settled after: however many come at once, no
+    more are checked than the limit leaves. One that finds only others under way in its place waits for them, up to ten
+    seconds – the connections a mail program opens at once with the right password all get in. A booking whose process
+    ended is forgotten after 30 seconds.
+  - Mail programs, DAV clients, codes of a second factor and of a registration, links to set a password and user codes
+    of the device flow are counted the same way.
+- **Without an attempt to fail**, requests are counted themselves within the same window: passkey logins begun per client
+  address (300), registrations per client address, and codes sent to one contact address (5). A registration does not
+  end another one that is under way for the same address.
+- **Ended with what they rest on:** a new password (except the session that set it), resetting the second factors,
+  deactivating or removing the account end its sessions in the same transaction. A login under way with the old
+  password gets no session.
 - Every failure that could tell whether an account exists is `401` with the same text; `403` only after the right
   password (deactivated); an invalid or expired token is `401` with `WWW-Authenticate: Bearer`.
 - **Known devices:** a successful password login answers with a device token (`kdt1.…`, stored as SHA-256 in

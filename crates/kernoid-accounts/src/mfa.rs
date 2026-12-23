@@ -180,8 +180,12 @@ impl Identity {
     /// Accepts `code` once, for a confirmed secret (`confirmed`) or the proposed one; counts failures.
     async fn consume_code(&self, instance: Uuid, session: &SessionInfo, code: &str, confirmed: bool) -> Result<()> {
         let account = session.account.id;
-        let key = format!("totp:{account}");
-        self.refuse_if_throttled(instance, &key, FAILURES_PER_NAME).await?;
+        let keys = [(format!("totp:{account}"), FAILURES_PER_NAME)];
+        let wrong = |error: &IdentityError| matches!(error, IdentityError::InvalidCode);
+        self.attempt(instance, &keys, wrong, self.accept_code(account, code, confirmed)).await
+    }
+
+    async fn accept_code(&self, account: Uuid, code: &str, confirmed: bool) -> Result<()> {
         let sealed = sqlx::query_scalar!(
             "SELECT secret_sealed FROM account_totp WHERE account_id = $1 AND (confirmed_at IS NOT NULL) = $2",
             account,
@@ -210,14 +214,7 @@ impl Identity {
             }
             None => false,
         };
-        if !accepted {
-            self.count_failure(instance, &key).await?;
-            return Err(IdentityError::InvalidCode);
-        }
-        sqlx::query!("DELETE FROM login_failures WHERE instance_id = $1 AND key = $2", instance, key)
-            .execute(self.pool())
-            .await?;
-        Ok(())
+        if accepted { Ok(()) } else { Err(IdentityError::InvalidCode) }
     }
 }
 
@@ -299,21 +296,21 @@ impl Identity {
     pub async fn check_recovery_code(&self, instance: Uuid, token: &str, code: &str) -> Result<SessionInfo> {
         let session = self.session(instance, token).await?;
         let account = session.account.id;
-        let key = format!("recovery:{account}");
-        self.refuse_if_throttled(instance, &key, FAILURES_PER_NAME).await?;
-        let used = sqlx::query!(
-            "UPDATE account_recovery_codes SET used_at = now()
-             WHERE code_hash = $1 AND account_id = $2 AND used_at IS NULL",
-            &recovery_hash(account, code)[..],
-            account,
-        )
-        .execute(self.pool())
-        .await?
-        .rows_affected();
-        if used != 1 {
-            self.count_failure(instance, &key).await?;
-            return Err(IdentityError::InvalidCode);
-        }
+        let keys = [(format!("recovery:{account}"), FAILURES_PER_NAME)];
+        let wrong = |error: &IdentityError| matches!(error, IdentityError::InvalidCode);
+        self.attempt(instance, &keys, wrong, async {
+            let used = sqlx::query!(
+                "UPDATE account_recovery_codes SET used_at = now()
+                 WHERE code_hash = $1 AND account_id = $2 AND used_at IS NULL",
+                &recovery_hash(account, code)[..],
+                account,
+            )
+            .execute(self.pool())
+            .await?
+            .rows_affected();
+            if used == 1 { Ok(()) } else { Err(IdentityError::InvalidCode) }
+        })
+        .await?;
         self.add_session_check(instance, &session, crate::session::CHECK_RECOVERY).await?;
         self.session(instance, token).await
     }
@@ -338,30 +335,6 @@ impl Identity {
             required: status.required,
             setup_due: status.grace_until,
         })
-    }
-
-    /// Removes the recovery codes of an account (with the other second factors, by an operator).
-    pub(crate) async fn remove_recovery_codes_of(
-        &self,
-        instance: Uuid,
-        tenant: Uuid,
-        account: Uuid,
-        creator: &str,
-    ) -> Result<()> {
-        self.events
-            .execute_with(
-                instance,
-                tenant,
-                &account.to_string(),
-                creator,
-                |state: &Account| {
-                    Ok(if state.recovery_codes { vec![AccountEvent::RecoveryCodesRemoved] } else { Vec::new() })
-                },
-                |c, e| Box::pin(project(c, e)),
-            )
-            .await
-            .map(drop)
-            .map_err(IdentityError::from)
     }
 }
 

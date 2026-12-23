@@ -218,16 +218,51 @@ impl Identity {
     }
 
     pub async fn add_group(&self, tenant: Uuid, name: &str, creator: &str) -> Result<Uuid> {
+        self.add_group_with(tenant, name, None, &BTreeSet::new(), creator).await
+    }
+
+    /// The same, at once with its identifier in a directory and its members: what is refused leaves no group behind.
+    pub async fn add_group_with(
+        &self,
+        tenant: Uuid,
+        name: &str,
+        external_id: Option<&str>,
+        members: &BTreeSet<Uuid>,
+        creator: &str,
+    ) -> Result<Uuid> {
         let name = valid_name(name).at("name")?;
+        let external_id = crate::provisioning::valid_external_id(external_id)?;
+        self.all_of_tenant(tenant, members).await?;
         let id = Uuid::now_v7();
         self.group_command(tenant, id, creator, |group| {
             if group.exists {
                 return Err(IdentityError::Exists("the group"));
             }
-            Ok(vec![GroupEvent::Added { name: name.clone() }])
+            let mut events = vec![GroupEvent::Added { name: name.clone() }];
+            if external_id.is_some() {
+                events.push(GroupEvent::ExternalIdSet { external_id: external_id.clone() });
+            }
+            events.extend(members.iter().map(|account| GroupEvent::MemberAdded { account: *account }));
+            Ok(events)
         })
         .await?;
         Ok(id)
+    }
+
+    /// Refuses a list of members naming an account that is not the tenant's.
+    async fn all_of_tenant(&self, tenant: Uuid, members: &BTreeSet<Uuid>) -> Result<()> {
+        let wanted: Vec<Uuid> = members.iter().copied().collect();
+        let theirs = sqlx::query_scalar!(
+            "SELECT id FROM accounts WHERE tenant_id = $1 AND id = ANY($2) AND removed_at IS NULL",
+            tenant,
+            &wanted,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        match wanted.iter().find(|account| !theirs.contains(account)) {
+            Some(unknown) => Err(IdentityError::NotFound("the account").at_item("members", unknown)),
+            None => Ok(()),
+        }
     }
 
     pub async fn rename_group(&self, tenant: Uuid, group: Uuid, name: &str, creator: &str) -> Result<()> {
@@ -249,17 +284,7 @@ impl Identity {
         };
         self.group_of(tenant, group).await?;
         if let Some(members) = &change.members {
-            let wanted: Vec<Uuid> = members.iter().copied().collect();
-            let theirs = sqlx::query_scalar!(
-                "SELECT id FROM accounts WHERE tenant_id = $1 AND id = ANY($2) AND removed_at IS NULL",
-                tenant,
-                &wanted,
-            )
-            .fetch_all(self.pool())
-            .await?;
-            if let Some(unknown) = wanted.iter().find(|account| !theirs.contains(account)) {
-                return Err(IdentityError::NotFound("the account").at_item("members", unknown));
-            }
+            self.all_of_tenant(tenant, members).await?;
         }
         let instance = self.tenant_instance(tenant).await?;
         let identity = self.under(|c| {

@@ -10,7 +10,7 @@
 //!   tenant is deactivated.
 //! - **Failed attempts** are counted per login name (as typed – whether it exists or not, so the count tells nothing)
 //!   and per client address, in windows of 15 minutes; above the limit, attempts are refused before the password is
-//!   checked. The counts are kept in a table, not as events.
+//!   checked. The counts are kept in a table, not as events ([`crate::throttle`]).
 
 use std::{net::IpAddr, time::Duration};
 
@@ -18,23 +18,19 @@ use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use kernoid_crypt::secret::{self, lookup_hash};
 use kernoid_store::events::{
-    InlineFuture,
+    AggregateId, Error, EventStore, Expected, InlineFuture,
     aggregate::{Aggregate, DomainEvent},
     inline,
 };
 use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Identity, IdentityError, Result, account::AccountInfo};
+pub use crate::throttle::{FAILURE_WINDOW, FAILURES_PER_ADDRESS, FAILURES_PER_NAME};
+use crate::{Identity, IdentityError, Result, account::AccountInfo, throttle::name_key};
 
 pub const DEFAULT_LIFETIME: Duration = Duration::from_secs(8 * 60 * 60);
 pub const MAX_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-/// Failed attempts counted in one window.
-pub const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
-/// Failed attempts per login name in a window before further attempts are refused.
-pub const FAILURES_PER_NAME: i32 = 5;
-/// Failed attempts per client address in a window before further attempts are refused.
-pub const FAILURES_PER_ADDRESS: i32 = 50;
 const TOKEN_PREFIX: &str = "ks1";
 /// Device tokens: `kdt1.` and 256 random bits.
 const DEVICE_PREFIX: &str = "kdt1.";
@@ -162,16 +158,6 @@ fn new_token(id: Uuid) -> Result<String> {
     Ok(format!("{TOKEN_PREFIX}.{id}.{}", secret::token()?))
 }
 
-/// The counting key of a login name: as typed, trimmed and lower case, cut to a sane length.
-pub(crate) fn name_key(login: &str) -> String {
-    let name: String = login.trim().to_lowercase().chars().take(320).collect();
-    format!("name:{name}")
-}
-
-pub(crate) fn address_key(address: IpAddr) -> String {
-    format!("address:{address}")
-}
-
 /// The counting key of a known device: failures with its token count against the device, not the login name.
 fn device_key(hash: &[u8; 32]) -> String {
     let hex: String = hash[..16].iter().map(|byte| format!("{byte:02x}")).collect();
@@ -180,6 +166,50 @@ fn device_key(hash: &[u8; 32]) -> String {
 
 fn new_device_token() -> Result<String> {
     Ok(format!("{DEVICE_PREFIX}{}", secret::token()?))
+}
+
+/// Ends the sessions of an account in the transaction of the change they must not outlive – a new password,
+/// deactivation, the removal of its second factors –, but for `except`.
+pub(crate) async fn end_sessions(
+    store: &EventStore,
+    connection: &mut PgConnection,
+    (instance, tenant): (Uuid, Uuid),
+    account: Uuid,
+    except: Option<Uuid>,
+    creator: &str,
+) -> std::result::Result<(), Error> {
+    let sessions = sqlx::query_scalar!(
+        "SELECT id FROM sessions
+         WHERE account_id = $1 AND terminated_at IS NULL AND expires_at > now() AND id IS DISTINCT FROM $2
+         ORDER BY id",
+        account,
+        except,
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    for id in sessions {
+        // The event's lock before the row's, as when a session ends by itself.
+        kernoid_store::events::lock(&mut *connection, &AggregateId::new(instance, Session::TYPE, id.to_string()))
+            .await?;
+        let ended =
+            sqlx::query!("UPDATE sessions SET terminated_at = now() WHERE id = $1 AND terminated_at IS NULL", id)
+                .execute(&mut *connection)
+                .await?
+                .rows_affected();
+        if ended == 1 {
+            store
+                .append_on::<Session>(
+                    &mut *connection,
+                    (instance, tenant),
+                    &id.to_string(),
+                    creator,
+                    Expected::Any,
+                    &[SessionEvent::Terminated],
+                )
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 impl Identity {
@@ -228,24 +258,14 @@ impl Identity {
         };
         let mut keys = vec![(first, FAILURES_PER_NAME)];
         if let Some(address) = client.address {
-            keys.push((address_key(address), FAILURES_PER_ADDRESS));
+            keys.push((crate::throttle::address_key(address), FAILURES_PER_ADDRESS));
         }
-        for (key, limit) in &keys {
-            self.refuse_if_throttled(instance, key, *limit).await?;
-        }
-
-        let account = match self.authenticate(instance, login, password).await {
-            Ok(account) => account,
-            Err(IdentityError::InvalidCredentials) => {
-                for (key, _) in &keys {
-                    self.count_failure(instance, key).await?;
-                }
-                return Err(IdentityError::InvalidCredentials);
-            }
-            Err(error) => return Err(error),
-        };
-        sqlx::query!("DELETE FROM login_failures WHERE instance_id = $1 AND key = $2", instance, keys[0].0)
-            .execute(self.pool())
+        let wrong = |error: &IdentityError| matches!(error, IdentityError::InvalidCredentials);
+        let (account, password_set) = self
+            .attempt(instance, &keys, wrong, async {
+                let account = self.find_login(instance, login).await?;
+                self.check_password(account, password).await
+            })
             .await?;
 
         let device_token = match (known, device_token) {
@@ -276,8 +296,16 @@ impl Identity {
                 token
             }
         };
-        let mut session =
-            self.open_session(instance, account, vec![CHECK_PASSWORD.to_owned()], lifetime, client).await?;
+        let mut session = self
+            .open_session_after(
+                instance,
+                account,
+                vec![CHECK_PASSWORD.to_owned()],
+                lifetime,
+                client,
+                Some(password_set),
+            )
+            .await?;
         session.device_token = Some(device_token);
         Ok(session)
     }
@@ -309,6 +337,20 @@ impl Identity {
         lifetime: Duration,
         client: &ClientMeta,
     ) -> Result<NewSession> {
+        self.open_session_after(instance, account, checks, lifetime, client, None).await
+    }
+
+    /// The same, after the password set at `password_set` was right: refused if another one was set meanwhile, whose
+    /// change ends the sessions there are then.
+    async fn open_session_after(
+        &self,
+        instance: Uuid,
+        account: AccountInfo,
+        checks: Vec<String>,
+        lifetime: Duration,
+        client: &ClientMeta,
+        password_set: Option<Timestamp>,
+    ) -> Result<NewSession> {
         let id = Uuid::now_v7();
         let token = new_token(id)?;
         let token_hash = lookup_hash(&token);
@@ -322,6 +364,18 @@ impl Identity {
             let (checks, client_address, user_agent) =
                 (stored_checks.clone(), client_address.clone(), user_agent.clone());
             Box::pin(async move {
+                if let Some(set) = password_set {
+                    // Held until this session is there, for the change to find.
+                    let now = sqlx::query_scalar!(
+                        "SELECT changed_at FROM account_passwords WHERE account_id = $1 FOR SHARE",
+                        account_id,
+                    )
+                    .fetch_optional(&mut *connection)
+                    .await?;
+                    if now.map(|now| now.to_jiff()) != Some(set) {
+                        return Err(Error::Refused(Box::new(IdentityError::InvalidCredentials)));
+                    }
+                }
                 sqlx::query!(
                 "INSERT INTO sessions
                      (id, instance_id, tenant_id, account_id, token_hash, checks, expires_at, client_address, user_agent)
@@ -517,15 +571,6 @@ impl Identity {
         self.end_session(row.instance_id, session, row.tenant_id, creator).await
     }
 
-    /// Ends every session of an account – after its password was reset, or when it is deactivated.
-    pub async fn terminate_account_sessions(&self, account: Uuid, creator: &str) -> Result<usize> {
-        let sessions = self.account_sessions(account).await?;
-        for session in &sessions {
-            self.terminate_account_session(account, session.id, creator).await?;
-        }
-        Ok(sessions.len())
-    }
-
     /// The sessions of the token's own account.
     pub async fn own_sessions(&self, instance: Uuid, token: &str) -> Result<Vec<SessionSummary>> {
         let session = self.session(instance, token).await?;
@@ -549,24 +594,13 @@ impl Identity {
     /// current password, which is checked – and limited – like a login. Every other session of the account ends.
     pub async fn change_own_password(&self, instance: Uuid, token: &str, current: &str, new: &str) -> Result<()> {
         let session = self.factor_session(instance, token).await?;
-        let key = name_key(&session.account.address);
-        self.refuse_if_throttled(instance, &key, FAILURES_PER_NAME).await?;
-        match self.authenticate(instance, &session.account.address, current).await {
-            Ok(_) => {}
-            Err(IdentityError::InvalidCredentials) => {
-                self.count_failure(instance, &key).await?;
-                return Err(IdentityError::InvalidCredentials);
-            }
-            Err(error) => return Err(error),
-        }
-        let creator = format!("account:{}", session.account.id);
-        self.set_password(session.account.id, new, &creator).await?;
-        for other in self.account_sessions(session.account.id).await? {
-            if other.id != session.id {
-                self.terminate_account_session(session.account.id, other.id, &creator).await?;
-            }
-        }
-        Ok(())
+        let account = session.account.id;
+        // By the account, whatever names its tenant lets it log in with; and counted for it, not for a name others
+        // could use up.
+        let keys = [(format!("own-password:{account}"), FAILURES_PER_NAME)];
+        let wrong = |error: &IdentityError| matches!(error, IdentityError::InvalidCredentials);
+        self.attempt(instance, &keys, wrong, self.check_password(Some(account), current)).await?;
+        self.set_password_keeping(account, new, Some(session.id), &format!("account:{account}")).await
     }
 
     /// Records that `session` passed a further check; checking the same twice changes nothing.
@@ -637,47 +671,6 @@ impl Identity {
         .await?)
     }
 
-    /// Refuses with [`IdentityError::TooManyAttempts`] while `key` has failed `limit` times in the window – for
-    /// whatever an anonymous or logged-in caller could guess (also `kernoid-passport`'s user codes).
-    pub async fn refuse_if_throttled(&self, instance: Uuid, key: &str, limit: i32) -> Result<()> {
-        let window = FAILURE_WINDOW.as_secs() as f64;
-        let row = sqlx::query!(
-            r#"SELECT failures, extract(epoch FROM window_start + make_interval(secs => $3) - now())::float8 AS "left!"
-               FROM login_failures
-               WHERE instance_id = $1 AND key = $2 AND window_start > now() - make_interval(secs => $3)"#,
-            instance,
-            key,
-            window,
-        )
-        .fetch_optional(self.pool())
-        .await?;
-        match row {
-            Some(row) if row.failures >= limit => Err(IdentityError::TooManyAttempts {
-                retry_after: Duration::from_secs(row.left.ceil().max(1.0) as u64),
-            }),
-            _ => Ok(()),
-        }
-    }
-
-    /// Counts a failure of `key` in the current window.
-    pub async fn count_failure(&self, instance: Uuid, key: &str) -> Result<()> {
-        let window = FAILURE_WINDOW.as_secs() as f64;
-        sqlx::query!(
-            "INSERT INTO login_failures (instance_id, key, failures, window_start) VALUES ($1, $2, 1, now())
-             ON CONFLICT (instance_id, key) DO UPDATE SET
-                 failures = CASE WHEN login_failures.window_start <= now() - make_interval(secs => $3)
-                                 THEN 1 ELSE login_failures.failures + 1 END,
-                 window_start = CASE WHEN login_failures.window_start <= now() - make_interval(secs => $3)
-                                     THEN now() ELSE login_failures.window_start END",
-            instance,
-            key,
-            window,
-        )
-        .execute(self.pool())
-        .await?;
-        Ok(())
-    }
-
     /// Removes sessions that ended or expired more than a day ago and failure counts of past windows. Run
     /// regularly by the worker role.
     pub async fn clean_up(&self) -> Result<Cleaned> {
@@ -736,12 +729,5 @@ mod tests {
             kernoid_codec::base64::hex::encode(lookup_hash("ks1.0193a2b4-0000-7000-8000-000000000001.abc")),
             "9f2283995cb3b23c26f39831ca105923b637674cfd0d7613e3a82cb479108164"
         );
-    }
-
-    #[test]
-    fn keys() {
-        assert_eq!(name_key("  Alice@Firma.DE "), "name:alice@firma.de");
-        assert_eq!(name_key(&"x".repeat(1000)).len(), 5 + 320);
-        assert_eq!(address_key("2001:db8::1".parse().unwrap()), "address:2001:db8::1");
     }
 }

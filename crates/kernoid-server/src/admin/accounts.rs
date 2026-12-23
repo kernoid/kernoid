@@ -265,7 +265,7 @@ pub(crate) async fn remove(
     Ok(no_content(()))
 }
 
-/// Adds an alias on a verified domain of the tenant (needs `accounts.manage`).
+/// Adds an alias on a verified domain of the tenant (needs `accounts.manage` and every permission the account holds).
 #[utoipa::path(put, path = "/v1/accounts/{id}/aliases/{address}", tag = "accounts", params(TenantHeader),
     responses((status = 204), (status = 409, description = "the address is taken", body = Problem)))]
 pub(crate) async fn add_alias(
@@ -278,7 +278,7 @@ pub(crate) async fn add_alias(
     respond(result, no_content)
 }
 
-/// Removes an alias; the login name cannot be removed (needs `accounts.manage`).
+/// Removes an alias; the login name cannot be removed (needs `accounts.manage` and every permission the account holds).
 #[utoipa::path(delete, path = "/v1/accounts/{id}/aliases/{address}", tag = "accounts", params(TenantHeader),
     responses((status = 204), (status = 400, body = Problem)))]
 pub(crate) async fn remove_alias(

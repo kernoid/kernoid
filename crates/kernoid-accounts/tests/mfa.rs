@@ -263,7 +263,8 @@ async fn passkey_login_without_password_or_address(pool: PgPool) {
 
     // An operator resets the second factors of someone who lost their device.
     s.identity.reset_second_factors(s.account, "operator").await.unwrap();
-    assert!(s.identity.passkeys(s.instance, &s.token).await.unwrap().is_empty());
+    assert!(matches!(s.identity.session(s.instance, &created.token).await, Err(IdentityError::InvalidSession)));
+    assert!(s.identity.passkeys(s.instance, &password_session(&s).await).await.unwrap().is_empty());
 }
 
 /// Passkeys stored by webauthn-rs, which kernoid used up to 0.5.1, keep working – and are written in kernoid's form at
@@ -356,11 +357,12 @@ async fn recovery_codes_work_once(pool: PgPool) {
         Err(IdentityError::TooManyAttempts { .. })
     ));
     s.identity.reset_second_factors(s.account, "operator").await.unwrap();
-    assert_eq!(s.identity.second_factors(s.instance, &s.token).await.unwrap().recovery_codes_left, 0);
+    let token = password_session(&s).await;
+    assert_eq!(s.identity.second_factors(s.instance, &token).await.unwrap().recovery_codes_left, 0);
 
     make_old(&pool).await;
     assert!(matches!(
-        s.identity.generate_recovery_codes(s.instance, &s.token).await,
+        s.identity.generate_recovery_codes(s.instance, &token).await,
         Err(IdentityError::RecentLoginRequired)
     ));
 }
@@ -473,7 +475,7 @@ async fn a_password_alone_changes_no_factors_of_an_account_that_has_one(pool: Pg
     refused("start TOTP beside a passkey", identity.start_totp(instance, &another, "kernoid").await);
     // Who lost everything is let in again by a reset, and starts over with the password.
     identity.reset_second_factors(s.account, WHO).await.unwrap();
-    identity.start_totp(instance, &another, "kernoid").await.unwrap();
+    identity.start_totp(instance, &password_session(&s).await, "kernoid").await.unwrap();
 }
 
 /// Administrators of their own account get no further with the password alone than anybody else.
@@ -525,4 +527,18 @@ async fn the_first_factor_is_set_up_with_the_password_where_one_is_required(pool
     s.identity.finish_passkey_check(&rp(), s.instance, &s.token, &challenge.id, &answer).await.unwrap();
     s.identity.generate_recovery_codes(s.instance, &s.token).await.unwrap();
     s.identity.data_session(s.instance, &s.token).await.unwrap();
+}
+
+/// Challenges cost a row each: a client gets only so many.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn passkey_logins_begun_are_counted_per_client(pool: PgPool) {
+    let s = setup(&pool).await;
+    let from = |address: &str| ClientMeta { address: Some(address.parse().unwrap()), user_agent: None };
+    let mut begun = 0;
+    while s.identity.start_passkey_login(&rp(), s.instance, &from("192.0.2.7")).await.is_ok() {
+        begun += 1;
+        assert!(begun < 1000, "no end");
+    }
+    assert!(begun >= 100, "an office behind one address logs in: {begun}");
+    s.identity.start_passkey_login(&rp(), s.instance, &from("192.0.2.8")).await.unwrap();
 }
