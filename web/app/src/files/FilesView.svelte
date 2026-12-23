@@ -59,7 +59,8 @@
   import ShareDialog from "./ShareDialog.svelte";
   import { current, e2e, refresh as refreshE2e } from "../e2e/e2e.svelte.js";
   import Unlock from "../e2e/Unlock.svelte";
-  import { newDirectoryIn, uploadAll } from "./into.js";
+  import { toast } from "../ui/toasts.svelte.js";
+  import { drop, newDirectoryIn, uploadAll } from "./into.js";
   import { inVault, renameIn, saveFrom } from "./vault.js";
   import * as spaces from "./spaces.js";
   import SpaceVault from "./SpaceVault.svelte";
@@ -192,11 +193,10 @@
     }
   }
 
-  function upload(files: FileList | null | undefined): void {
-    if (!files?.length || !here.mayAddChildren) return;
+  function upload(chosen: File[]): void {
+    if (chosen.length === 0 || !here.mayAddChildren) return;
     // Where it was dropped, whatever the page shows by the time it is there.
     const target = { account, directory };
-    const chosen = Array.from(files);
     uploads = chosen.map((file) => ({ name: file.name, sent: 0, total: file.size }));
     void run(() =>
       uploadAll(jmap, target, chosen, (index, sent, total) => {
@@ -289,15 +289,19 @@
     aria-label={t("Files")}
     ondragover={(event) => {
       event.preventDefault();
-      if (here.mayAddChildren) dragging = true;
+      if (spaceVault || here.mayAddChildren) dragging = true;
     }}
     ondragleave={() => (dragging = false)}
     ondrop={(event) => {
       event.preventDefault();
       dragging = false;
-      // An open vault takes them itself: what lies around it is not encrypted.
-      if (spaceVault) vaultView?.upload(event.dataTransfer?.files);
-      else upload(event.dataTransfer?.files);
+      const refused = drop(
+        Array.from(event.dataTransfer?.files ?? []),
+        // Shown but not made yet: it does not take them, and nothing else does.
+        spaceVault && (vaultView?.taking() ?? { entered: undefined, reader: false, trash: false, busy: false, upload: () => undefined }),
+        { mayAdd: here.mayAddChildren, upload },
+      );
+      if (refused) toast(refused, { kind: "error" });
     }}
   >
     {#if spaceVault}
@@ -359,7 +363,7 @@
           {/if}
           <label class="button primary" class:disabled={busy}>
             <Icon icon={Upload} size={17} />{t("Upload")}
-            <input type="file" multiple hidden disabled={busy} onchange={(event) => upload(event.currentTarget.files)} />
+            <input type="file" multiple hidden disabled={busy} onchange={(event) => upload(Array.from(event.currentTarget.files ?? []))} />
           </label>
         {/if}
       </div>

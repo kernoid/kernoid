@@ -17,6 +17,7 @@
   import FileIcon from "../ui/FileIcon.svelte";
   import { kindOf } from "./kind.js";
   import { type FileNode, formatSize } from "./model.js";
+  import type { OpenVault } from "./into.js";
   import * as spaces from "./spaces.js";
   import Viewer from "./Viewer.svelte";
 
@@ -86,10 +87,11 @@
     void load().catch((failure: unknown) => (error = failure));
   }
 
-  /** Files chosen, or dropped on the page while the vault is open. */
-  export function upload(files: FileList | null | undefined): void {
-    if (!files?.length || !entered || reader || showTrash || busy) return;
-    const chosen = Array.from(files);
+  /** For files dropped on the page while the vault is open. */
+  export const taking = (): OpenVault => ({ entered, reader, trash: showTrash, busy, upload });
+
+  function upload(chosen: File[]): void {
+    if (chosen.length === 0) return;
     // Where they were dropped, whatever the page shows by the time they are there.
     const [parent, into] = [here, vault];
     uploads = chosen.map((file) => file.name);
@@ -154,7 +156,7 @@
       <button type="button" disabled={busy} onclick={() => void newDirectory()}><Icon icon={FolderPlus} size={17} />{t("New folder")}</button>
       <label class="button primary" class:disabled={busy}>
         <Icon icon={Upload} size={17} />{t("Upload")}
-        <input type="file" multiple hidden disabled={busy} onchange={(event) => upload(event.currentTarget.files)} />
+        <input type="file" multiple hidden disabled={busy} onchange={(event) => upload(Array.from(event.currentTarget.files ?? []))} />
       </label>
     {/if}
     <button type="button" class="quiet" onclick={() => (showTrash = !showTrash)}>
