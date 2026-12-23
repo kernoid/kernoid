@@ -89,9 +89,9 @@ pub(crate) async fn run(config: &Arc<Config>, command: CollectionCommand) -> err
                 std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?
             };
             let imported = if groupware.calendar(account, collection).await.is_ok() {
-                groupware.import_calendar(kernoid_groupware::Viewer::owner(account), collection, &text).await?
+                groupware.import_calendar(kernoid_groupware::Viewer::owner(account), collection, text).await?
             } else {
-                groupware.import_addressbook(account, collection, &text).await?
+                groupware.import_addressbook(account, collection, text).await?
             };
             println!("{} stored", imported.stored);
             for (uid, reason) in imported.refused {

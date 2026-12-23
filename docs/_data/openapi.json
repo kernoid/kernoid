@@ -2851,7 +2851,7 @@
         "tags": [
           "calendars"
         ],
-        "summary": "Stores the events of an iCalendar file in a calendar, or the contacts of a vCard file in an address book (the\nrequest body, up to 2 MiB); one with a UID that is there already is replaced (needs `accounts.manage`).",
+        "summary": "Stores the events of an iCalendar file in a calendar, or the contacts of a vCard file in an address book (the\nrequest body, up to 128 MiB – what an export has; 2 MiB with an idempotency key); one with a UID that is there already\nis replaced (needs `accounts.manage`). A tenant has one import of more than 2 MiB at a time (429).",
         "operationId": "post_v1_accounts_id_collections_collection_import",
         "parameters": [
           {
@@ -2913,6 +2913,33 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4408,7 +4435,7 @@
         "tags": [
           "mail"
         ],
-        "summary": "Stores the messages of an mbox (the request body, up to 2 MiB; larger ones with the CLI) in a mailbox of an account\n(by id or role), with their keywords (needs `accounts.manage`).",
+        "summary": "Stores the messages of an mbox (the request body, up to 128 MiB, 2 MiB with an idempotency key; larger ones with the CLI)\nin a mailbox of an account (by id or role), with their keywords (needs `accounts.manage`). A tenant has one import of more\nthan 2 MiB at a time (429).",
         "operationId": "post_v1_accounts_id_mail_mailboxes_mailbox_mbox",
         "parameters": [
           {
@@ -4461,6 +4488,33 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
             "content": {
               "application/json": {
                 "schema": {

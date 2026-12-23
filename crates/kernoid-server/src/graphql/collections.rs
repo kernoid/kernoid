@@ -173,7 +173,7 @@ impl CollectionsMutation {
         let (_, admin) = admin(context).await?;
         let owner = uuid(&account, "the account")?;
         let collection = uuid_at(&collection, "the calendar or address book", "collection")?;
-        let imported = groupware_admin::import(state(context)?, &admin, owner, collection, &content)
+        let imported = groupware_admin::import(state(context)?, &admin, owner, collection, content)
             .await
             .map_err(groupware_error)?;
         Ok(imported.into())

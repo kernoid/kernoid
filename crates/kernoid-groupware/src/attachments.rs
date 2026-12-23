@@ -8,7 +8,10 @@
 //! object names it; from then on it counts against the store's quota, once, and it goes with the last object that names
 //! it. Two accounts may share the parts of a content ([`Groupware::take_attachment`]), never the row.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use bytes::Bytes;
 use futures_util::Stream;
@@ -147,13 +150,25 @@ fn every(text: &str, mut change: impl FnMut(&mut Property, Format) -> bool) -> O
     Some(out)
 }
 
+/// Shows `look` the properties [`every`] changes, in the same order.
+fn each(text: &str, mut look: impl FnMut(&Property, Format)) {
+    let naming = |property: &&Property| NAMING.iter().any(|name| property.is(name));
+    if let Ok(object) = ical::parse(text) {
+        for component in object.schedulable() {
+            component.properties.iter().filter(naming).for_each(|property| look(property, Format::Calendar));
+        }
+        return;
+    }
+    for card in vcard::parse_all(text).unwrap_or_default() {
+        let format = if card.version == vcard::Version::V4_0 { Format::Card4 } else { Format::Card3 };
+        card.properties.iter().filter(naming).for_each(|property| look(property, format));
+    }
+}
+
 /// Whether an object has a property that may name or hold a content.
 pub fn may_hold(text: &str) -> bool {
     let mut any = false;
-    every(text, |_, _| {
-        any = true;
-        true
-    });
+    each(text, |_, _| any = true);
     any
 }
 
@@ -201,10 +216,10 @@ fn embed(property: &mut Property, content: &[u8], media_type: &str, format: Form
 }
 
 /// The type and the base64 of a content that is in a property.
-fn inline(property: &Property, format: Format) -> Option<(String, String)> {
+fn inline(property: &Property, format: Format) -> Option<(String, Cow<'_, str>)> {
     if let Some((kind, data)) = property.value.trim().strip_prefix("data:").and_then(|rest| rest.split_once(";base64,"))
     {
-        return Some((kind.to_owned(), data.to_owned()));
+        return Some((kind.to_owned(), data.into()));
     }
     let encoded = ["b", "BASE64"].iter().any(|encoding| property.has_param_value("ENCODING", encoding));
     if !encoded && !property.has_param_value("VALUE", "BINARY") {
@@ -218,7 +233,10 @@ fn inline(property: &Property, format: Format) -> Option<(String, String)> {
             (false, false) => format!("image/{}", kind.to_ascii_lowercase()),
         }),
     };
-    let data = property.value.chars().filter(|c| !c.is_whitespace()).collect();
+    let data = match property.value.contains(char::is_whitespace) {
+        true => property.value.chars().filter(|c| !c.is_whitespace()).collect::<String>().into(),
+        false => property.value.as_str().into(),
+    };
     Some((kind.unwrap_or_else(|| "application/octet-stream".into()), data))
 }
 
@@ -729,9 +747,8 @@ impl Groupware {
     ) -> Result<String> {
         let mut times: BTreeMap<Uuid, u64> = BTreeMap::new();
         if !named(&text).is_empty() {
-            every(&text, |property, _| {
+            each(&text, |property, _| {
                 named_by(property).inspect(|id| *times.entry(*id).or_default() += 1);
-                true
             });
         }
         if times.is_empty() {
@@ -789,13 +806,25 @@ impl Groupware {
         text: &str,
         address: impl Fn(&str) -> Option<(Uuid, Uuid)>,
     ) -> Result<Option<String>> {
+        self.received_within(viewer, before, text, address, MAX_RECEIVED).await
+    }
+
+    /// The same for a text of up to `most` bytes: an object of a file may have in it what an export put there.
+    pub(crate) async fn received_within(
+        &self,
+        viewer: Viewer,
+        before: Option<&str>,
+        text: &str,
+        address: impl Fn(&str) -> Option<(Uuid, Uuid)>,
+        most: usize,
+    ) -> Result<Option<String>> {
         enum Found {
             Address(Uuid, Uuid),
             Content { kind: String, content: Bytes, picture: bool },
         }
         /// What is smaller stays in a text that is too large: it is not what makes it so.
         const SMALL: usize = 16 * 1024;
-        if text.len() > MAX_RECEIVED {
+        if text.len() > most {
             return Ok(None);
         }
         // The names are never sent: one that comes from outside is no name.
@@ -808,18 +837,17 @@ impl Groupware {
             None => BTreeMap::new(),
         };
         let mut found = Vec::new();
-        every(text, |property, format| {
+        each(text, |property, format| {
             found.push(match address(&property.value) {
                 Some((account, id)) => Some(Found::Address(account, id)),
                 None if large || !known.is_empty() => inline(property, format).and_then(|(kind, data)| {
-                    let content = Bytes::from(kernoid_codec::base64::STANDARD.decode(data).ok()?);
+                    let content = Bytes::from(kernoid_codec::base64::STANDARD.decode(data.as_ref()).ok()?);
                     let same = known.values().any(|known| known.size == content.len() as u64);
                     let picture = property.is("PHOTO") || property.is("LOGO");
                     (same || large && content.len() > SMALL).then_some(Found::Content { kind, content, picture })
                 }),
                 None => None,
             });
-            true
         });
         let mut taken: Vec<Option<Attachment>> = Vec::with_capacity(found.len());
         for found in found {
@@ -844,7 +872,7 @@ impl Groupware {
                         (None, kind) if large => {
                             let kind = kind.unwrap_or_else(|| "application/octet-stream".into());
                             let content = futures_util::stream::iter([Ok::<_, std::convert::Infallible>(content)]);
-                            let limit = MAX_RECEIVED as u64;
+                            let limit = most as u64;
                             Some(self.store_attachment(viewer.user(), account, &kind, content, limit).await?)
                         }
                         _ => None,
@@ -858,9 +886,8 @@ impl Groupware {
         // What the object had already is written as it was: a program sends back what it was given, not what is stored.
         let mut stored: BTreeMap<Uuid, Property> = BTreeMap::new();
         if let Some(before) = before {
-            every(before, |property, _| {
+            each(before, |property, _| {
                 named_by(property).inspect(|id| drop(stored.insert(*id, property.clone())));
-                true
             });
         }
         let mut taken = taken.into_iter();
@@ -1020,7 +1047,7 @@ mod tests {
             assert!(named(&held).is_empty());
             let back = every(&held, |property, format| {
                 if let Some((kind, data)) = inline(property, format) {
-                    assert_eq!((kind.as_str(), data.as_str()), ("image/png", "aGk="));
+                    assert_eq!((kind.as_str(), &*data), ("image/png", "aGk="));
                     refer(property, &attachment, format);
                 }
                 true

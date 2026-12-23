@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- An account's mailboxes: each saved as an mbox file (with its keywords), and messages of an mbox file stored in one –
-     up to 2 MiB here; larger files go with the CLI (`kernoid mail import-mbox`). -->
+     up to 128 MiB here; larger files go with the CLI (`kernoid mail import-mbox`). -->
 <script lang="ts">
   import { counted, t } from "../i18n.js";
   import { type MailOverviewView, type Schema, send } from "./api.svelte.js";
   import Outcome from "./ui/Outcome.svelte";
   import { Action } from "./ui.svelte.js";
 
-  const MAX_IMPORT = 2 * 1024 * 1024;
+  const MAX_IMPORT = 128 * 1024 * 1024;
 
   let { account, mail, onImported }: { account: string; mail: MailOverviewView; onImported: () => void } = $props();
 
@@ -33,7 +33,7 @@
     void action.run(async () => {
       const chosen = file?.files?.[0];
       if (!chosen || !target) return;
-      if (chosen.size > MAX_IMPORT) throw new Error(t("Larger than 2 MiB: import it with the CLI (kernoid mail import-mbox)."));
+      if (chosen.size > MAX_IMPORT) throw new Error(t("Larger than 128 MiB: import it with the CLI (kernoid mail import-mbox)."));
       const response = await send("POST", mbox(target.value), { type: "application/mbox", content: chosen });
       const done = (await response.json()) as Schema<"MboxImportView">;
       if (file) file.value = "";

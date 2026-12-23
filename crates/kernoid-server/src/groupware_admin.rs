@@ -131,12 +131,22 @@ pub(crate) async fn export(
     export_collection(groupware(state)?, owner, collection, attachments).await
 }
 
+/// Whether the caller may import into the collection – asked before the file is read.
+pub(crate) async fn may_import(state: &AppState, admin: &Admin, owner: Uuid, collection: Uuid) -> Result<()> {
+    state.identity.managed_account(admin, owner).await?;
+    let groupware = groupware(state)?;
+    if groupware.calendar(owner, collection).await.is_err() {
+        groupware.addressbook(owner, collection).await?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn import(
     state: &AppState,
     admin: &Admin,
     owner: Uuid,
     collection: Uuid,
-    text: &str,
+    text: String,
 ) -> Result<Imported> {
     state.identity.managed_account(admin, owner).await?;
     import_collection(groupware(state)?, owner, collection, text).await
@@ -159,7 +169,7 @@ async fn export_collection(
     Ok(("text/vcard; charset=utf-8", groupware.export_addressbook(owner, collection, contents).await?))
 }
 
-async fn import_collection(groupware: &Groupware, owner: Uuid, collection: Uuid, text: &str) -> Result<Imported> {
+async fn import_collection(groupware: &Groupware, owner: Uuid, collection: Uuid, text: String) -> Result<Imported> {
     if groupware.calendar(owner, collection).await.is_ok() {
         return Ok(groupware.import_calendar(Viewer::owner(owner), collection, text).await?);
     }

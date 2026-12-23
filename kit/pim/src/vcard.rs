@@ -94,7 +94,7 @@ impl VCard {
         let mut out = String::new();
         let mut all = vec![Property::new("VERSION", version.as_str())];
         all.extend(properties);
-        content::write_block(&mut out, "VCARD", &all, |_| {});
+        content::write_block(&mut out, "VCARD", &all, |_| Ok(())).expect("a string takes everything");
         out
     }
 }

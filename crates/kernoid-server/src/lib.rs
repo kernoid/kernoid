@@ -30,6 +30,8 @@ mod graphql;
 #[cfg(feature = "data")]
 mod groupware_admin;
 mod idempotency;
+#[cfg(feature = "data")]
+mod imports;
 mod instance;
 #[cfg(feature = "data")]
 mod jmap;
@@ -152,6 +154,9 @@ pub struct AppState {
     pub dav: Option<kernoid_dav::Dav>,
     #[cfg(feature = "data")]
     pub mail_events: Option<kernoid_store::feed::Feed>,
+    /// Large imports under way.
+    #[cfg(feature = "data")]
+    pub(crate) imports: imports::Imports,
     /// The sender of kernoid's own messages (`mail.notification_from`).
     pub notification_from: Option<String>,
     /// The operator's relay for them where kernoid keeps no mail (`mail.notification_relay`).
@@ -189,6 +194,8 @@ impl AppState {
             dav: None,
             #[cfg(feature = "data")]
             mail_events: None,
+            #[cfg(feature = "data")]
+            imports: imports::Imports::default(),
             notification_from: None,
             notification_relay: None,
             mail_host: None,
@@ -494,7 +501,7 @@ fn rest_mail() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::mail::activate_sieve_script))
         .routes(routes!(admin::mail::import))
         .routes(routes!(admin::mail::retention, admin::mail::set_retention))
-        .routes(routes!(admin::mail::export, admin::mail::import_mbox))
+        .routes(routes!(admin::mail::export))
         .routes(routes!(admin::mail::queue))
         .routes(routes!(admin::mail::own_shared))
         .routes(routes!(admin::mail::own_access, admin::mail::share_own, admin::mail::unshare_own))
@@ -508,7 +515,6 @@ fn rest_calendars() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::collections::access))
         .routes(routes!(admin::collections::set_access, admin::collections::remove_access))
         .routes(routes!(admin::collections::export))
-        .routes(routes!(admin::collections::import))
         .routes(routes!(admin::collections::own_list))
         .routes(routes!(admin::collections::own_access, admin::collections::share, admin::collections::unshare))
 }
@@ -567,7 +573,10 @@ fn off(services: Services) -> Router {
             routes.push(("mail", rest_mail()));
         }
         if !services.calendars {
-            routes.push(("calendars", rest_calendars()));
+            routes.push((
+                "calendars",
+                rest_calendars().merge(rest_imports(Services { mail: false, ..Services::default() })),
+            ));
         }
         if !services.files {
             routes.push(("files", rest_files().merge(rest_transfers())));
@@ -598,6 +607,7 @@ fn off(services: Services) -> Router {
 pub fn openapi() -> utoipa::openapi::OpenApi {
     let mut openapi = rest_of(Services { relay: true, notifications: true, ..Services::default() })
         .merge(rest_transfers())
+        .merge(rest_imports(Services::default()))
         .split_for_parts()
         .1;
     unique_operation_ids(&mut openapi);
@@ -640,6 +650,23 @@ fn rest_transfers() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
 }
 
+/// REST routes that take a whole file back in: as large as an export, and with the time of a transfer.
+#[cfg_attr(not(feature = "data"), allow(unused_variables))]
+fn rest_imports(services: Services) -> OpenApiRouter<AppState> {
+    let routes = OpenApiRouter::new();
+    #[cfg(feature = "data")]
+    let routes = match services.mail {
+        true => routes.routes(routes!(admin::mail::import_mbox)),
+        false => routes,
+    };
+    #[cfg(feature = "data")]
+    let routes = match services.calendars {
+        true => routes.routes(routes!(admin::collections::import)),
+        false => routes,
+    };
+    routes
+}
+
 /// The GraphQL schema in SDL.
 pub fn graphql_schema() -> String {
     graphql::schema().sdl()
@@ -654,12 +681,22 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
     if services.files {
         openapi.merge(transfers_openapi);
     }
+    let (imports, imports_openapi) = rest_imports(services).with_state(state.clone()).split_for_parts();
+    openapi.merge(imports_openapi);
     unique_operation_ids(&mut openapi);
     let idempotent = axum::middleware::from_fn_with_state(state.clone(), idempotency::layer);
     let rest = rest.layer(axum::middleware::from_fn(faults::layer)).merge(off(services));
     let rest = rest.layer(idempotent.clone());
     // A login UI of the instance's own, on another origin, calls the API from the browser (cors.rs).
-    let rest = rest.layer(axum::middleware::from_fn_with_state(state.clone(), cors::login_ui));
+    let login_ui_calls = axum::middleware::from_fn_with_state(state.clone(), cors::login_ui);
+    let rest = rest.layer(login_ui_calls.clone());
+    // The same for imports, but for their size and their time.
+    let imports =
+        imports.layer(axum::middleware::from_fn(faults::layer)).layer(idempotent.clone()).layer(login_ui_calls);
+    #[cfg(feature = "data")]
+    let imports = imports
+        .layer(RequestBodyLimitLayer::new(imports::IMPORT_LIMIT))
+        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, TRANSFER_TIMEOUT));
     let openapi = Arc::new(openapi);
     let listener = forwarded::Listener { trusted_proxies: http.trusted_proxies.clone(), tls: http.tls.is_some() };
     // What a web app calls from the browser – discovery, keys, tokens, userinfo – may be called from any origin: no
@@ -741,6 +778,7 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
         .merge(mail)
         .merge(dav)
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, REQUEST_TIMEOUT))
+        .merge(imports)
         .merge(transfers);
     // The relay takes envelopes of up to 64 MiB and may take long, like other transfers.
     #[cfg(feature = "relay")]

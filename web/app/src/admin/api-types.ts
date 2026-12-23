@@ -819,7 +819,8 @@ export interface paths {
         put?: never;
         /**
          * Stores the events of an iCalendar file in a calendar, or the contacts of a vCard file in an address book (the
-         *     request body, up to 2 MiB); one with a UID that is there already is replaced (needs `accounts.manage`).
+         *     request body, up to 128 MiB – what an export has; 2 MiB with an idempotency key); one with a UID that is there already
+         *     is replaced (needs `accounts.manage`). A tenant has one import of more than 2 MiB at a time (429).
          */
         post: operations["post_v1_accounts_id_collections_collection_import"];
         delete?: never;
@@ -1132,8 +1133,9 @@ export interface paths {
         get: operations["get_v1_accounts_id_mail_mailboxes_mailbox_mbox"];
         put?: never;
         /**
-         * Stores the messages of an mbox (the request body, up to 2 MiB; larger ones with the CLI) in a mailbox of an account
-         *     (by id or role), with their keywords (needs `accounts.manage`).
+         * Stores the messages of an mbox (the request body, up to 128 MiB, 2 MiB with an idempotency key; larger ones with the CLI)
+         *     in a mailbox of an account (by id or role), with their keywords (needs `accounts.manage`). A tenant has one import of more
+         *     than 2 MiB at a time (429).
          */
         post: operations["post_v1_accounts_id_mail_mailboxes_mailbox_mbox"];
         delete?: never;
@@ -9850,6 +9852,30 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     get_v1_accounts_id_consent_decisions: {
@@ -10725,6 +10751,30 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

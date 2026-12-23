@@ -53,12 +53,14 @@ async fn setup_with_store(pool: &PgPool) -> (Router, Uuid, Uuid, (kernoid_mail::
         .await
         .unwrap();
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
-    let blobs = BlobStore::from_config(&Blob::Memory, keys).unwrap();
+    let blobs = BlobStore::from_config(&Blob::Memory, keys.clone()).unwrap();
     let oidc = kernoid_passport::Oidc::new(events, main, "https");
     let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());
     let jmap = kernoid_jmap::Jmap::new(mail.clone(), 1_000_000, jiff::SignedDuration::from_hours(24 * 5));
+    let groupware = kernoid_groupware::Groupware::new(mail.clone(), keys);
     let state = AppState::new(pool.clone(), blobs.clone(), identity, oidc)
-        .with_jmap(jmap, kernoid_store::feed::Feed::default());
+        .with_jmap(jmap, kernoid_store::feed::Feed::default())
+        .with_dav(kernoid_dav::Dav::new(groupware));
     (router(state, Router::new(), &Http::default()), accounts[0], accounts[1], (mail, blobs, tenant))
 }
 
@@ -275,4 +277,82 @@ async fn an_export_whose_first_email_is_lost_is_a_problem(pool: PgPool) {
         alice.send("GET", &format!("/v1/accounts/{alice_id}/mail/mailboxes/archive/mbox"), None).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{problem}");
     assert_eq!(problem["detail"], "stored content could not be read");
+}
+
+/// What was exported is taken back, however large; and only what may be imported is read at all.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn imports_are_as_large_as_exports(pool: PgPool) {
+    let (app, alice_id, _) = setup(&pool).await;
+    let alice = login(&app, "alice@firma.de").await;
+    let bob = login(&app, "bob@firma.de").await;
+    let (_, collections) = alice.send("GET", &format!("/v1/accounts/{alice_id}/collections"), None).await;
+    let of = |kind: &str| {
+        let list = collections["items"].as_array().unwrap_or_else(|| panic!("{collections}"));
+        list.iter().find(|one| one["kind"] == kind).unwrap()["id"].as_str().unwrap().to_owned()
+    };
+    let path = |collection: &str, what: &str| format!("/v1/accounts/{alice_id}/collections/{collection}/{what}");
+    let post = |who: &Call<'_>, path: &str, body: Body| {
+        let request = Request::post(path).header("host", HOST).header("content-type", "text/calendar");
+        request.header(header::AUTHORIZATION, format!("Bearer {}", who.token)).body(body).unwrap()
+    };
+    let calendar = of("calendar");
+
+    // One event with 9 MiB attached, more than an object may have when a program sends it.
+    let content = kernoid_codec::base64::STANDARD.encode(vec![7u8; 9 * 1024 * 1024]);
+    let file = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//t//EN\r\nBEGIN:VEVENT\r\nUID:big\r\nDTSTAMP:20270101T000000Z\r\n\
+         DTSTART:20270108T100000Z\r\nSUMMARY:Large\r\n\
+         ATTACH;FMTTYPE=application/pdf;ENCODING=BASE64;VALUE=BINARY:{content}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    );
+    let done = json!({ "stored": 1, "refused": [] });
+    let (status, answer) = alice.answer(post(&alice, &path(&calendar, "import"), Body::from(file))).await;
+    assert_eq!((status, &answer), (StatusCode::OK, &done));
+    let export = Request::get(path(&calendar, "export"))
+        .header("host", HOST)
+        .header(header::AUTHORIZATION, format!("Bearer {}", alice.token));
+    let response = app.clone().oneshot(export.body(Body::empty()).unwrap()).await.unwrap();
+    let exported = response.into_body().collect().await.unwrap().to_bytes();
+    assert!(exported.len() > 12 * 1024 * 1024);
+    let (status, answer) = alice.answer(post(&alice, &path(&calendar, "import"), Body::from(exported.clone()))).await;
+    assert_eq!((status, &answer), (StatusCode::OK, &done));
+
+    // Nothing is read of a body that is not to be imported.
+    let unread = || {
+        Body::from_stream(futures_util::stream::poll_fn(
+            |_| -> std::task::Poll<Option<Result<axum::body::Bytes, std::io::Error>>> { panic!("it was read") },
+        ))
+    };
+    assert_eq!(bob.answer(post(&bob, &path(&calendar, "import"), unread())).await.0, StatusCode::FORBIDDEN);
+    let nobody = Call { app: &app, token: "nothing".into() };
+    assert_eq!(nobody.answer(post(&nobody, &path(&calendar, "import"), unread())).await.0, StatusCode::UNAUTHORIZED);
+    let nowhere = path(&Uuid::now_v7().to_string(), "import");
+    assert_eq!(alice.answer(post(&alice, &nowhere, unread())).await.0, StatusCode::NOT_FOUND);
+    let mbox = |mailbox: &str| format!("/v1/accounts/{alice_id}/mail/mailboxes/{mailbox}/mbox");
+    assert_eq!(bob.answer(post(&bob, &mbox("archive"), unread())).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(alice.answer(post(&alice, &mbox("nowhere"), unread())).await.0, StatusCode::NOT_FOUND);
+
+    // Too large is too large; and with an idempotency key, whose request is kept in mind, the limit is the other routes'.
+    let mut large = post(&alice, &path(&calendar, "import"), Body::empty());
+    large.headers_mut().insert(header::CONTENT_LENGTH, (128 * 1024 * 1024 + 1).into());
+    assert_eq!(alice.answer(large).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    let mut keyed = post(&alice, &path(&calendar, "import"), Body::from(exported));
+    keyed.headers_mut().insert("idempotency-key", "one".parse().unwrap());
+    let (status, problem) = alice.answer(keyed).await;
+    assert_eq!((status, &problem["type"]), (StatusCode::PAYLOAD_TOO_LARGE, &json!("urn:kernoid:problem:too-large")));
+
+    // A mailbox, too – and every other route takes what it did.
+    let text = "x".repeat(70);
+    let mail = format!(
+        "From x@y.example Sat Oct 24 10:00:00 2026\nSubject: Large\n\n{}\n",
+        format!("{text}\n").repeat(45_000)
+    );
+    assert!(mail.len() > 3 * 1024 * 1024);
+    let (status, answer) = alice.answer(post(&alice, &mbox("archive"), Body::from(mail.clone()))).await;
+    assert_eq!((status, answer), (StatusCode::OK, json!({ "imported": 1, "failed": 0 })));
+    let mut group = post(&alice, "/v1/groups", Body::from(mail));
+    group.headers_mut().insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    let (status, _) = alice.answer(group).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let (status, _) = alice.send("DELETE", &mbox("archive"), None).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
 }

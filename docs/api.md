@@ -30,7 +30,9 @@ current ones.
   an `Origin` of the instance, otherwise `403` with `urn:kernoid:problem:csrf`.
 - **The tenant administered** is the account's own; instance administrators name another one with the header
   `kernoid-tenant: <tenant id>`.
-- **Request bodies** are JSON, at most 2 MiB; a request may take 30 seconds.
+- **Request bodies** are JSON, at most 2 MiB; a request may take 30 seconds. The files of an import – a calendar, an
+  address book, a mailbox – may have 128 MiB and take as long as a transfer; over 2 MiB a tenant has one at a time
+  (`429`), and none with an `idempotency-key`.
 - **Lists** come in pages: `limit` (100 if left out, at most 500) and `cursor`; the answer is `{"items": […], "next":
   "…"}`, and `next` is the `cursor` of the page after it – null at the end. In GraphQL the same: `groups(limit: 100,
   cursor: "…") { items { id name } next }`.

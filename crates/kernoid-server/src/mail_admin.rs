@@ -203,6 +203,13 @@ pub(crate) async fn export_text(state: &AppState, admin: &Admin, account: Uuid, 
     Ok(out)
 }
 
+/// Whether the caller may import into the mailbox – asked before the file is read.
+pub(crate) async fn may_import(state: &AppState, admin: &Admin, account: Uuid, mailbox: &str) -> Result<()> {
+    managed(state, admin, account).await?;
+    mailbox_of(mail(state)?, account, mailbox).await?;
+    Ok(())
+}
+
 /// Stores the messages of an mbox in a mailbox of the account (by id or role).
 pub(crate) async fn import_mbox(
     state: &AppState,

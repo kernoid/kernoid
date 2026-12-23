@@ -6,7 +6,7 @@
 use axum::{
     Json,
     body::Bytes,
-    extract::{Path, Query, State},
+    extract::{Path, Query, Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -644,18 +644,33 @@ pub(crate) async fn export(
     })
 }
 
-/// Stores the messages of an mbox (the request body, up to 2 MiB; larger ones with the CLI) in a mailbox of an account
-/// (by id or role), with their keywords (needs `accounts.manage`).
+/// Stores the messages of an mbox (the request body, up to 128 MiB, 2 MiB with an idempotency key; larger ones with the CLI)
+/// in a mailbox of an account (by id or role), with their keywords (needs `accounts.manage`). A tenant has one import of more
+/// than 2 MiB at a time (429).
 #[utoipa::path(post, path = "/v1/accounts/{id}/mail/mailboxes/{mailbox}/mbox", tag = "mail", params(TenantHeader),
     request_body(content = String, content_type = "application/mbox"),
-    responses((status = 200, body = MboxImportView), (status = 404, body = Problem)))]
+    responses((status = 200, body = MboxImportView), (status = 404, body = Problem), (status = 413, body = Problem),
+        (status = 429, body = Problem), (status = 503, body = Problem)))]
 pub(crate) async fn import_mbox(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path((account, mailbox)): Path<(String, String)>,
-    body: Bytes,
+    request: Request,
 ) -> Response {
-    let result =
-        async { mail_admin::import_mbox(&state, &admin, id(&account, "the account")?, &mailbox, &body).await }.await;
+    let place = async {
+        let account = id(&account, "the account")?;
+        mail_admin::may_import(&state, &admin, account, &mailbox).await?;
+        Ok(account)
+    };
+    let account = match place.await {
+        Ok(account) => account,
+        Err(error) => return problem(error),
+    };
+    let (parts, body) = request.into_parts();
+    let file = match state.imports.take(admin.tenant(), &parts.headers, body).await {
+        Ok(file) => file,
+        Err(response) => return response,
+    };
+    let result = mail_admin::import_mbox(&state, &admin, account, &mailbox, &file.body).await;
     respond(result, |done| Json(MboxImportView::from(done)).into_response())
 }
