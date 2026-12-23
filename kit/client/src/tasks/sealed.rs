@@ -147,25 +147,7 @@ pub async fn update(
 /// Changes what an entry says of the task or of its instance at `key`; without a patch, that instance is left out.
 fn change(value: &mut Object, key: Option<&str>, patch: Option<&Map<String, Value>>) -> Result<()> {
     match (key, patch) {
-        (Some(key), patch) => {
-            let all = value.entry("recurrenceOverrides").or_insert_with(|| json!({}));
-            if all.is_null() {
-                *all = json!({});
-            }
-            let all = all.as_object_mut().ok_or_else(|| Error::Protocol("the series cannot be read".into()))?;
-            match patch {
-                Some(patch) => {
-                    let one = all.entry(key).or_insert_with(|| json!({}));
-                    match one.as_object_mut() {
-                        Some(one) => one.extend(patch.clone()),
-                        None => *one = Value::Object(patch.clone()),
-                    }
-                }
-                None => {
-                    all.insert(key.to_owned(), json!({ "excluded": true }));
-                }
-            }
-        }
+        (Some(key), patch) => instances::set_override(value, key, patch)?,
         (None, Some(patch)) => {
             jmap::patch(value, patch).map_err(|error| Error::Protocol(error.to_string()))?;
         }

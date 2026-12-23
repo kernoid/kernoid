@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Contacts over JMAP (RFC 9610): the address books of every account the user reaches, and their cards as JSContact –
-//! read, made, changed and removed.
+//! read, made, changed and removed. The cards of encrypted address books ([`AddressBook::is_encrypted`]) are
+//! [`sealed`]'s.
 
 use std::collections::BTreeMap;
 
@@ -8,6 +9,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::{CONTACTS, Client, Error, Result};
+
+pub mod sealed;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct NameComponent {
@@ -144,7 +147,7 @@ pub struct BookRights {
     pub may_write: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddressBook {
     pub id: String,
@@ -153,6 +156,9 @@ pub struct AddressBook {
     pub is_default: bool,
     #[serde(default)]
     pub my_rights: Option<BookRights>,
+    /// The public key of an encrypted address book (KPR 0006, 7), whose cards `ContactCard/get` does not tell.
+    #[serde(rename = "kernoid:collectionKey", default)]
+    pub collection_key: Option<String>,
     #[serde(skip)]
     pub account: String,
     /// The name of the account, for address books shared with the user.
@@ -163,6 +169,12 @@ pub struct AddressBook {
 impl AddressBook {
     pub fn writable(&self) -> bool {
         self.my_rights.is_none_or(|rights| rights.may_write)
+    }
+
+    /// Whether the server holds the cards end-to-end encrypted: [`cards`] finds none in it, whatever it holds, and
+    /// [`sealed`] reads them.
+    pub fn is_encrypted(&self) -> bool {
+        self.collection_key.is_some()
     }
 }
 
