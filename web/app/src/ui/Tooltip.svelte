@@ -6,6 +6,13 @@
   let x = $state(0);
   let y = $state(0);
   let below = $state(false);
+  let bubble = $state<HTMLElement>();
+  // A long one near an edge moves in until it fits.
+  $effect(() => {
+    if (!bubble || !text) return;
+    const half = bubble.offsetWidth / 2 + 8;
+    x = Math.max(Math.min(x, window.innerWidth - half), half);
+  });
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function show(target: EventTarget | null, delay: number): void {
@@ -18,7 +25,7 @@
     timer = setTimeout(() => {
       const box = element.getBoundingClientRect();
       below = box.top < 48;
-      x = Math.min(Math.max(box.left + box.width / 2, 60), window.innerWidth - 60);
+      x = box.left + box.width / 2;
       y = below ? box.bottom + 8 : box.top - 8;
       text = element.dataset.tip;
     }, delay);
@@ -39,5 +46,5 @@
 />
 
 {#if text}
-  <div class="tooltip" class:below role="tooltip" style:left={`${x}px`} style:top={`${y}px`}>{text}</div>
+  <div bind:this={bubble} class="tooltip" class:below role="tooltip" style:left={`${x}px`} style:top={`${y}px`}>{text}</div>
 {/if}

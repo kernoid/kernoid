@@ -9,12 +9,13 @@
   import { loaded, message, provideJmap } from "./app.svelte.js";
   import { avatarOfAccount, loadAvatars } from "./avatars.svelte.js";
   import { t } from "./i18n.js";
-  import { CALENDARS, CONTACTS, FILENODE, type Jmap, MAIL } from "./jmap.js";
+  import { CALENDARS, CONTACTS, FILENODE, type Jmap, MAIL, NOTIFICATIONS } from "./jmap.js";
   import MailNotifications from "./mail/MailNotifications.svelte";
   import MailView from "./mail/MailView.svelte";
   import CalendarView from "./calendar/CalendarView.svelte";
   import TasksView from "./tasks/TasksView.svelte";
   import { hasTasks } from "./tasks/model.js";
+  import Bell from "./notifications/Bell.svelte";
   import ContactsView from "./contacts/ContactsView.svelte";
   import FilesView from "./files/FilesView.svelte";
   import AccountView from "./account/AccountView.svelte";
@@ -123,6 +124,9 @@
           </button>
         {/each}
       </div>
+      {#if jmap?.session.primaryAccounts[NOTIFICATIONS]}
+        <Bell />
+      {/if}
       <UserMenu
         name={me.value?.account.display_name ?? jmap?.session.username ?? ""}
         address={me.value?.account.address ?? jmap?.session.username ?? ""}

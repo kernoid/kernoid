@@ -39,6 +39,8 @@ reactivates the account.
   kit's packages do not change.
 - **Tasks in the web app** (KPR 0004): lists, one's own and shared ones, with everything the tasks of kernoid have but
   encryption; reminders on the page, through the browser and by email.
+- **Notifications in the web app** (KPR 0019, 5): the inbox behind a bell, and on the account page how one hears of each
+  kind. The service worker shows notices and reminders too; subscriptions made earlier are extended at the next visit.
 - The web app shows private events in shared calendars as busy instead of as events without a subject.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
 - **`kernoid bootstrap`** (KPR 0024, 7): the first instance, tenant and administrator of an empty installation – and, if

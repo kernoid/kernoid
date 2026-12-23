@@ -112,8 +112,8 @@ const de: Record<string, string> = {
   "Auto: and the subject of the mail answered": "Auto: und der Betreff der beantworteten Mail",
   Text: "Text",
   Mailboxes: "Postfächer",
-  "Show new emails as notifications – also while the app is closed, as long as the browser runs":
-    "Neue E-Mails als Benachrichtigung anzeigen – auch bei geschlossener App, solange der Browser läuft",
+  "Show new emails, reminders and notices on this device – also while the app is closed, as long as the browser runs":
+    "Neue E-Mails, Erinnerungen und Hinweise auf diesem Gerät anzeigen – auch wenn die App geschlossen ist, solange der Browser läuft",
   "The browser does not allow notifications for this page.": "Der Browser erlaubt dieser Seite keine Benachrichtigungen.",
   "New email": "Neue E-Mail",
   "Copy to": "Nach",
@@ -1035,6 +1035,28 @@ const de: Record<string, string> = {
   "Private event": "Privater Termin",
   "Busy (private)": "Beschäftigt (privat)",
   "Whoever shares this calendar keeps this event private: you see when it is, nothing else.": "Dieser Termin ist im geteilten Kalender privat: Sie sehen, wann er ist, sonst nichts.",
+  // Notifications.
+  "Notifications, {count} unread": "Benachrichtigungen, {count} ungelesen",
+  "Mark all read": "Alle gelesen",
+  "No notifications.": "Keine Benachrichtigungen.",
+  Unread: "Ungelesen",
+  "Mark read": "Als gelesen markieren",
+  "By kind": "Nach Art",
+  "Every notice is in the inbox behind the bell. Here you choose how else you hear of it.": "Jeder Hinweis liegt im Posteingang hinter der Glocke. Hier wählen Sie, wie Sie sonst davon erfahren.",
+  "As your organisation sets it": "Wie Ihre Organisation es einstellt",
+  "My own choice": "Eigene Wahl",
+  "On my devices": "Auf meinen Geräten",
+  "By email": "Per E-Mail",
+  "When emails come": "Wann E-Mails kommen",
+  "At once": "Sofort",
+  "Hourly, in one email": "Stündlich, in einer E-Mail",
+  "Daily at 8:00, in one email": "Täglich um 8:00, in einer E-Mail",
+  "Mondays at 8:00, in one email": "Montags um 8:00, in einer E-Mail",
+  "It concerns your security: the email always comes.": "Betrifft Ihre Sicherheit: Die E-Mail kommt immer.",
+  "Reminders of tasks": "Erinnerungen an Aufgaben",
+  "Your password was set anew": "Ihr Passwort wurde neu gesetzt",
+  "Files added through a link of yours": "Dateien, die über einen Ihrer Links hinzukamen",
+  "A webhook gets nothing any more": "Ein Webhook erhält nichts mehr",
 };
 
 const lang = (navigator.languages?.[0] ?? navigator.language ?? "en").toLowerCase().startsWith("de") ? "de" : "en";
