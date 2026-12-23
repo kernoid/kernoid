@@ -8,7 +8,11 @@
 //! (`/v1/tenant/notify/defaults`, `tenant.notify.manage`) and one-click unsubscribe (`/notify/unsubscribe/{token}`,
 //! RFC 8058).
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     Json,
@@ -367,6 +371,7 @@ impl From<NotifyError> for Failure {
             | NotifyError::Seal(_) => Code::BadRequest,
             NotifyError::TooMany => Code::TooManyAttempts,
             NotifyError::NotFound => Code::NotFound,
+            NotifyError::Mandatory => Code::Forbidden,
             error @ (NotifyError::Database(_) | NotifyError::Queue(_) | NotifyError::Holds(_)) => {
                 return Self::internal("notifications", error);
             }
@@ -381,6 +386,24 @@ fn notify(state: &AppState) -> Result<&Notify, Response> {
         .notify
         .as_ref()
         .ok_or_else(|| Problem::new(StatusCode::NOT_FOUND).detail("no notifications here").into_response())
+}
+
+/// The kinds an account may get notices of: kernoid's and other programs of the installation itself, and those of the
+/// projects that are its tenant's or granted to it (KPR 0019, 4) – which programs others run is not its to know.
+pub(crate) async fn kinds_for(
+    state: &AppState,
+    notify: &Notify,
+    instance: Uuid,
+    token: &str,
+) -> Result<Vec<kernoid_platform::notify::DeclaredKind>, Failure> {
+    let tenant = state.identity.settings_account(instance, token, true).await?.tenant;
+    let mut projects: BTreeSet<Uuid> =
+        state.identity.projects(tenant).await?.into_iter().map(|project| project.id).collect();
+    projects.extend(state.identity.granted_projects(tenant).await?.into_iter().map(|grant| grant.project));
+    let mut kinds = notify.kinds(None).await?;
+    // A program that logs in is its project; other names are the installation's own.
+    kinds.retain(|kind| Uuid::parse_str(&kind.program).map_or(true, |project| projects.contains(&project)));
+    Ok(kinds)
 }
 
 /// The account of a session or app token, as a recipient.
@@ -642,7 +665,7 @@ pub(crate) struct KindView {
 pub(crate) struct PreferencesView {
     /// One's own preferences.
     preferences: Vec<PreferenceView>,
-    /// The kinds programs declared, to set them for.
+    /// The kinds the programs declared that may send to the account, to set them for.
     kinds: Vec<KindView>,
 }
 
@@ -680,8 +703,7 @@ pub(crate) async fn preferences(
     };
     let result = async {
         let preferences = preference_views(notify.preferences(&recipient).await?);
-        let kinds = notify
-            .kinds(None)
+        let kinds = kinds_for(&state, notify, instance.id, &token)
             .await?
             .into_iter()
             .map(|kind| KindView {
@@ -690,12 +712,12 @@ pub(crate) async fn preferences(
                 spec: serde_json::to_value(kind.spec).unwrap_or(Value::Null),
             })
             .collect();
-        Ok::<_, NotifyError>(PreferencesView { preferences, kinds })
+        Ok::<_, Failure>(PreferencesView { preferences, kinds })
     }
     .await;
     match result {
         Ok(view) => Json(view).into_response(),
-        Err(error) => problem(error),
+        Err(failure) => failure.into_response(),
     }
 }
 
@@ -871,6 +893,16 @@ pub(crate) async fn unsubscribe(State(state): State<AppState>, Path(token): Path
         )
         .into_response(),
         Ok(false) => problem(NotifyError::NotFound),
+        // Made mandatory since the mail was sent.
+        Err(NotifyError::Mandatory) => (
+            StatusCode::FORBIDDEN,
+            Html(
+                "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>kernoid</title></head><body>\
+                 <p>Nothing changed: your organisation requires mail of this kind. / Nichts geändert: Deine \
+                 Organisation schreibt Mails dieser Art vor.</p></body></html>",
+            ),
+        )
+            .into_response(),
         Err(error) => problem(error),
     }
 }

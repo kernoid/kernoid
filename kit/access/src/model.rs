@@ -353,9 +353,11 @@ impl Stored {
     /// Whether it counts at `at`: written by its position (if both have one), not taken away by it – or not at all
     /// for a question without a position – and valid at its time.
     pub fn visible(&self, at: &At) -> bool {
-        if !self.tuple.valid_at(at.time) {
-            return false;
-        }
+        self.tuple.valid_at(at.time) && self.written(at)
+    }
+
+    /// Whether it is there at a point's position, whatever its validity.
+    pub fn written(&self, at: &At) -> bool {
         match &at.position {
             None => self.removed.is_none(),
             Some(position) => {

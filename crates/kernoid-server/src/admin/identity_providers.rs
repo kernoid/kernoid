@@ -10,7 +10,7 @@ use axum::{
 use kernoid_accounts::{InstanceInfo, link::LinkInfo, role::Admin, version::Versioned};
 use kernoid_passport::{
     OidcError,
-    federation::{IdpInfo, IdpSettings, SamlSettings},
+    federation::{IdpInfo, IdpSettings, IdpUpdate, SamlSettings},
 };
 use serde::{Deserialize, Serialize};
 
@@ -281,20 +281,20 @@ pub(crate) async fn update(
     idp: uuid::Uuid,
     change: ProviderChange,
 ) -> Result<(), OidcError> {
-    let current = state.oidc.admin_identity_provider(&admin.reading(), idp).await?.settings;
-    let settings = IdpSettings {
-        name: change.name.unwrap_or(current.name),
-        issuer: change.issuer.unwrap_or(current.issuer),
-        client_id: change.client_id.unwrap_or(current.client_id),
-        scopes: change.scopes.unwrap_or(current.scopes),
-        domains: change.domains.unwrap_or(current.domains),
-        auto_create: change.auto_create.unwrap_or(current.auto_create),
-        auto_link: change.auto_link.unwrap_or(current.auto_link),
-        sync_profile: change.sync_profile.unwrap_or(current.sync_profile),
-        register: change.register.unwrap_or(current.register),
-        saml: change.saml.map(Into::into).or(current.saml),
+    let update = IdpUpdate {
+        name: change.name,
+        issuer: change.issuer,
+        client_id: change.client_id,
+        scopes: change.scopes,
+        domains: change.domains,
+        auto_create: change.auto_create,
+        auto_link: change.auto_link,
+        sync_profile: change.sync_profile,
+        register: change.register,
+        saml: change.saml.map(Into::into),
+        active: change.active,
     };
-    state.oidc.admin_update_identity_provider(admin, idp, &settings, change.active).await
+    state.oidc.admin_change_identity_provider(admin, idp, &update).await
 }
 
 /// Removes an identity provider, once no account is linked to it (needs `identity_providers.manage`).

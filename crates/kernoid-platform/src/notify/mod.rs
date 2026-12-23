@@ -67,6 +67,9 @@ pub enum NotifyError {
     TooMany,
     #[error("not found")]
     NotFound,
+    /// The tenant requires mail of this kind.
+    #[error("your organisation requires mail of this kind")]
+    Mandatory,
     /// A hold keeps the notice (KPR 0020, 5.3).
     #[error("{}", kernoid_store::holds::REFUSAL)]
     Held,
@@ -1100,7 +1103,8 @@ impl Notify {
     }
 
     /// One-click unsubscribe (RFC 8058): switches off mail of the token's kind for its recipient; false for a token
-    /// that is unknown. Security kinds carry no token.
+    /// that is unknown, [`NotifyError::Mandatory`] where the tenant requires mail of the kind. Mail of security kinds, and
+    /// mail that is required, carries no token.
     pub async fn unsubscribe(&self, token: &str) -> Result<bool> {
         let Some(row) = self.inner.db.get(unsubscribes().at([&token_hash(token)[..]])).await? else {
             return Ok(false);
@@ -1112,6 +1116,9 @@ impl Notify {
             Err(NotifyError::UnknownKind(_) | NotifyError::UnknownRecipient) => return Ok(false),
             Err(error) => return Err(error),
         };
+        if effective.required.contains(&Channel::Mail) {
+            return Err(NotifyError::Mandatory);
+        }
         let mut setting = self
             .preferences(&recipient)
             .await?

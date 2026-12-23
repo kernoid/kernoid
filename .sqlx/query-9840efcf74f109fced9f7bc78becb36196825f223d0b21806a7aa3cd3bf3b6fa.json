@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.domain FROM instance_domains d\n             LEFT JOIN tls_certificates c ON c.domain = d.domain\n             LEFT JOIN acme_orders o ON o.domain = d.domain\n             WHERE (c.domain IS NULL OR c.not_after < now() + make_interval(days => $1))\n               AND (o.domain IS NULL OR o.next_attempt_at <= now())\n             ORDER BY c.not_after NULLS FIRST, d.domain",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "domain",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instance_domains",
+            "name": "domain"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9840efcf74f109fced9f7bc78becb36196825f223d0b21806a7aa3cd3bf3b6fa"
+}

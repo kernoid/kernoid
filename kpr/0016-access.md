@@ -352,7 +352,7 @@ There is no implicit rule that one may give only what one has; a schema that wan
 - `At::as_of(rev)` asks of the past: the tuples written up to `rev` and not removed by then.
 - Every question reads the database: one query per round of the evaluation, batched.
 - A program MAY prune removed tuples older than a horizon (`Grants::prune(before)`); the prune is recorded as a change,
-  and questions as of an earlier revision are refused from then on.
+  and questions as of an earlier revision are refused from then on – also one being answered while the prune commits.
 
 ### 8.2 On a device
 
@@ -435,8 +435,11 @@ They are kept in two ways:
    run time (`Schema::assertions`).
 2. **At every write.** A change is refused with `GrantError::Assertion(name)` when, after it, an assertion no longer
    holds for the subjects the change touches on the objects it reaches – through subject sets and through relations
-   followed in the schema's expressions or assertions. Reach is bounded by the limits of section 6; a change whose
-   reach is larger is refused with `AssertionUnchecked`, unless the program accepts it (`accept_unchecked`).
+   followed in the schema's expressions or assertions. It has to hold **from the write on**: at its time and at every
+   later time at which a tuple involved begins or ends to count. A change that touches everyone of a type (`t:*`), or
+   what a relation leads to, touches each subject the tuples there name. Reach – objects, subjects and times – is
+   bounded by the limits of section 6; a change whose reach is larger is refused with `AssertionUnchecked`, unless the
+   program accepts it (`accept_unchecked`).
 
 On a device the same check refuses the event as a conflict, deterministically, at the event's position.
 

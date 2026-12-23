@@ -2533,6 +2533,7 @@ name = "kernoid-jobs"
 version = "0.10.0"
 dependencies = [
  "jiff",
+ "rusqlite",
  "serde",
  "serde_json",
  "thiserror",
@@ -2735,6 +2736,7 @@ dependencies = [
  "kernoid-config",
  "kernoid-http",
  "kernoid-platform",
+ "rustix",
  "serde",
  "serde_json",
  "sqlx",

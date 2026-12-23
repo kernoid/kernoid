@@ -27,6 +27,10 @@ tokio-util = "0.7.20"
 tracing = "0.1.44"
 uuid = { version = "1.28.0", features = ["serde"] }
 
+[target.'cfg(unix)'.dependencies]
+# Signals to a job's process group, and who owns the working directory: std has neither, and the workspace no unsafe code.
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
+
 [dev-dependencies]
 # The routes the runner talks to, served for the test.
 axum = "0.8.9"

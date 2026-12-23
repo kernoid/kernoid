@@ -420,8 +420,11 @@ impl Notify {
                 (subject, Entry { heading, link: info.inbox.clone(), ..Entry::default() })
             }
         };
-        let unsubscribe =
-            if held.security { None } else { self.unsubscribe_link(&info, recipient, &program, &kind).await? };
+        let unsubscribe = if held.security || prefs.required.contains(&Channel::Mail) {
+            None
+        } else {
+            self.unsubscribe_link(&info, recipient, &program, &kind).await?
+        };
         let id = message_id(from, [(held.notice, notice.get("created")?)]);
         let letter = Letter { id, from: from.clone(), to: address, subject, entries: vec![entry], unsubscribe, german };
         tracing::debug!(notice = %held.notice, "mailing a notice");
@@ -574,7 +577,9 @@ impl Notify {
         };
         // One-click unsubscribe names one kind: a collection of one kind has it.
         let unsubscribe = match groups.keys().collect::<Vec<_>>().as_slice() {
-            [(program, kind)] => self.unsubscribe_link(&info, recipient, program, kind).await?,
+            [key @ (program, kind)] if !kinds[*key].2.required.contains(&Channel::Mail) => {
+                self.unsubscribe_link(&info, recipient, program, kind).await?
+            }
             _ => None,
         };
         let id = message_id(from, told);

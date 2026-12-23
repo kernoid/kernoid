@@ -390,10 +390,23 @@ impl Grants {
         }
     }
 
-    /// Answers a question at `at` – the latest revision unless it names one.
+    /// Answers a question at `at` – the latest revision unless it names one. One whose revision was pruned while it was
+    /// answered is refused as if it had been before.
     pub async fn ask(&self, question: Question, at: &At) -> Result<Answer, GrantsError> {
-        let at = self.resolve(at).await?;
-        self.drive(Reader::Db(&self.db), question, at).await
+        loop {
+            let resolved = self.resolve(at).await?;
+            let Some(Position::Revision(wanted)) = resolved.position else { return Err(GrantsError::Position) };
+            let answer = self.drive(Reader::Db(&self.db), question.clone(), resolved).await;
+            // The tuples were read one after the other: those a prune took in between were missing for a part of them.
+            let (_, pruned_before) = self.state().await?;
+            if wanted >= pruned_before {
+                return answer;
+            }
+            // The latest revision is another one by now; one the question named is gone.
+            if at.position.is_some() {
+                return Err(GrantsError::Pruned { wanted, pruned_before });
+            }
+        }
     }
 
     /// Whether `subject` has `permission` on `object` (KPR 0016, 5).

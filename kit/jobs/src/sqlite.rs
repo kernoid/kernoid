@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS jobs_schedules (
 );
 ";
 
+/// Said by a job that ended because one of its deduping key was added while it ran: that one does its work.
+const COVERED: &str = "another job of its key waits already";
+
 /// A device's jobs in SQLite.
 #[derive(Debug)]
 pub struct SqliteStore {
@@ -236,13 +239,24 @@ impl Store for SqliteStore {
                      WHERE id = ?1 AND worker = ?2 AND state = 'running'",
                     params![id.0, worker, ms(now)],
                 )?,
-                End::Retry { at, error } => connection.execute(
-                    "UPDATE jobs_queue SET state = CASE cancelling WHEN 1 THEN 'cancelled' ELSE 'ready' END,
-                       run_at = ?3, last_error = ?4, lease_until = NULL, worker = NULL,
-                       finished_at = CASE cancelling WHEN 1 THEN ?5 END
-                     WHERE id = ?1 AND worker = ?2 AND state = 'running'",
-                    params![id.0, worker, ms(*at), error, ms(now)],
-                )?,
+                End::Retry { at, error } => {
+                    let ready = connection.execute(
+                        "UPDATE jobs_queue SET state = CASE cancelling WHEN 1 THEN 'cancelled' ELSE 'ready' END,
+                           run_at = ?3, last_error = ?4, lease_until = NULL, worker = NULL,
+                           finished_at = CASE cancelling WHEN 1 THEN ?5 END
+                         WHERE id = ?1 AND worker = ?2 AND state = 'running'",
+                        params![id.0, worker, ms(*at), error, ms(now)],
+                    );
+                    match ready {
+                        Err(error) if is_unique_violation(&error) => connection.execute(
+                            "UPDATE jobs_queue SET state = 'cancelled', last_error = ?3, lease_until = NULL,
+                               worker = NULL, finished_at = ?4
+                             WHERE id = ?1 AND worker = ?2 AND state = 'running'",
+                            params![id.0, worker, COVERED, ms(now)],
+                        )?,
+                        ready => ready?,
+                    }
+                }
                 End::Failed { error } => connection.execute(
                     "UPDATE jobs_queue SET state = CASE cancelling WHEN 1 THEN 'cancelled' ELSE 'failed' END,
                        last_error = ?3, finished_at = ?4, lease_until = NULL
@@ -256,16 +270,35 @@ impl Store for SqliteStore {
 
     fn reclaim(&self, now: Timestamp) -> Result<usize, JobError> {
         self.with(|connection| {
-            connection.execute(
-                "UPDATE jobs_queue SET
-                   state = CASE WHEN cancelling = 1 THEN 'cancelled'
-                                WHEN attempts >= max_attempts THEN 'failed' ELSE 'ready' END,
-                   last_error = CASE WHEN cancelling = 1 THEN last_error ELSE 'the lease ended' END,
-                   finished_at = CASE WHEN cancelling = 1 OR attempts >= max_attempts THEN ?1 END,
-                   lease_until = NULL, worker = NULL
-                 WHERE state = 'running' AND lease_until < ?1",
-                params![ms(now)],
-            )
+            let transaction = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let ended: Vec<i64> = transaction
+                .prepare("SELECT id FROM jobs_queue WHERE state = 'running' AND lease_until < ?1 ORDER BY id")?
+                .query_map(params![ms(now)], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            // One by one: a job whose key waits already must not keep the others from coming back.
+            for id in &ended {
+                let ready = transaction.execute(
+                    "UPDATE jobs_queue SET
+                       state = CASE WHEN cancelling = 1 THEN 'cancelled'
+                                    WHEN attempts >= max_attempts THEN 'failed' ELSE 'ready' END,
+                       last_error = CASE WHEN cancelling = 1 THEN last_error ELSE 'the lease ended' END,
+                       finished_at = CASE WHEN cancelling = 1 OR attempts >= max_attempts THEN ?2 END,
+                       lease_until = NULL, worker = NULL
+                     WHERE id = ?1",
+                    params![id, ms(now)],
+                );
+                match ready {
+                    Err(error) if is_unique_violation(&error) => transaction.execute(
+                        "UPDATE jobs_queue SET state = 'cancelled', last_error = ?2, finished_at = ?3,
+                           lease_until = NULL, worker = NULL
+                         WHERE id = ?1",
+                        params![id, COVERED, ms(now)],
+                    )?,
+                    ready => ready?,
+                };
+            }
+            transaction.commit()?;
+            Ok(ended.len())
         })
     }
 

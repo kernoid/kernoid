@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Prometheus metrics: request counts and durations by method, route pattern and status. Routes are recorded by
-//! their pattern (`/modules/echo/{id}`), never by the concrete path, so that the number of series stays bounded.
+//! their pattern (`/modules/echo/{id}`), never by the concrete path, and methods nobody serves as `other`, so that the
+//! number of series stays bounded.
 //!
 //! The values are kept by kernoid's recorder of `kernoid_platform::metrics` ([`install`]) and written in Prometheus's
 //! text exposition format (version 0.0.4): counters, gauges, and histograms with fixed buckets.
@@ -15,20 +16,48 @@ use std::{
 use axum::{
     Router,
     extract::{MatchedPath, Request},
-    http::header,
+    http::{Method, header},
     middleware::Next,
     response::{IntoResponse, Response},
     routing::get,
 };
 use kernoid_platform::metrics::{self, Change, Kind};
 
+/// The methods of HTTP (RFC 9110, RFC 5789) and of what kernoid serves of WebDAV, CalDAV and CardDAV (RFC 4918, 3253, 3744,
+/// 4791).
+const METHODS: [&str; 18] = [
+    "GET",
+    "HEAD",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "OPTIONS",
+    "TRACE",
+    "CONNECT",
+    "PROPFIND",
+    "PROPPATCH",
+    "MKCOL",
+    "MKCALENDAR",
+    "COPY",
+    "MOVE",
+    "LOCK",
+    "UNLOCK",
+    "REPORT",
+];
+
+/// The label of a method: anyone can send any word as one.
+fn method_label(method: &Method) -> &'static str {
+    METHODS.into_iter().find(|known| *known == method.as_str()).unwrap_or("other")
+}
+
 pub async fn layer(request: Request, next: Next) -> Response {
     let started = Instant::now();
-    let method = request.method().to_string();
+    let method = method_label(request.method());
     let route = request.extensions().get::<MatchedPath>().map_or("unmatched", MatchedPath::as_str).to_owned();
     let response = next.run(request).await;
     let status = response.status().as_u16().to_string();
-    let labels = [("method", method.as_str()), ("route", route.as_str()), ("status", status.as_str())];
+    let labels = [("method", method), ("route", route.as_str()), ("status", status.as_str())];
     metrics::counter("kernoid_http_requests_total", &labels, 1);
     metrics::histogram("kernoid_http_request_duration_seconds", &labels, started.elapsed().as_secs_f64());
     response
@@ -256,6 +285,11 @@ requests_total{method=\"GET\",route=\"/a\\\"b\"} 3
                     .route("/items/{id}", get(|| async { "item" }))
                     .layer(axum::middleware::from_fn(layer))
                     .merge(router(handle.clone()));
+                // Anyone can invent methods: they are one series.
+                for method in ["BREW", "WHEN", "BREW1"] {
+                    let request = axum::http::Request::builder().method(method).uri("/items/1");
+                    app.clone().oneshot(request.body(axum::body::Body::empty()).unwrap()).await.unwrap();
+                }
                 for path in ["/items/1", "/items/2"] {
                     let request = axum::http::Request::get(path).body(axum::body::Body::empty()).unwrap();
                     app.clone().oneshot(request).await.unwrap();
@@ -268,6 +302,10 @@ requests_total{method=\"GET\",route=\"/a\\\"b\"} 3
         });
         assert!(text.contains("# TYPE kernoid_http_requests_total counter\n"), "{text}");
         assert!(text.contains("kernoid_http_requests_total{method=\"GET\",route=\"/items/{id}\",status=\"200\"} 2\n"));
+        assert!(
+            text.contains("kernoid_http_requests_total{method=\"other\",route=\"/items/{id}\",status=\"405\"} 3\n")
+        );
+        assert!(!text.contains("BREW"), "{text}");
         assert!(text.contains("# TYPE kernoid_http_request_duration_seconds histogram\n"));
         assert!(text.contains(
             "kernoid_http_request_duration_seconds_count{method=\"GET\",route=\"/items/{id}\",status=\"200\"} 2\n"

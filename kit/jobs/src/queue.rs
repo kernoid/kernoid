@@ -192,9 +192,11 @@ pub trait Store {
     ) -> Result<Option<Claimed>, JobError>;
     /// Moves the lease of a job `worker` holds; false when it holds it no longer or it was cancelled.
     fn renew(&self, id: JobId, worker: &str, lease_until: Timestamp) -> Result<bool, JobError>;
-    /// Ends an attempt of a job `worker` holds; false when it holds it no longer.
+    /// Ends an attempt of a job `worker` holds; false when it holds it no longer. One that would be `ready` again while
+    /// another of its deduping key waits is `cancelled` instead: never an error, which would stop every round.
     fn finish(&self, id: JobId, worker: &str, end: &End, now: Timestamp) -> Result<bool, JobError>;
-    /// Puts running jobs whose lease ended back to `ready` – or to `failed` when their attempts are used up.
+    /// Puts running jobs whose lease ended back to `ready` – or to `failed` when their attempts are used up, or `cancelled`
+    /// when they were, or when one of their deduping key waits already.
     fn reclaim(&self, now: Timestamp) -> Result<usize, JobError>;
     /// A failed or cancelled job ready again, with its attempts from the start.
     fn retry(&self, id: JobId, now: Timestamp) -> Result<bool, JobError>;

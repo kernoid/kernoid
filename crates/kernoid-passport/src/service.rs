@@ -154,7 +154,11 @@ impl Oidc {
     /// account an active service account that may still use the project – with the roles it holds now.
     pub async fn verify_service_token(&self, instance: &InstanceInfo, token: &str) -> Result<ServiceToken> {
         match self.service_claims(instance, token).await? {
-            Some(claims) => self.service_of(&claims).await,
+            Some(claims) => {
+                let token = self.service_of(&claims).await?;
+                kernoid_accounts::recognised::mark();
+                Ok(token)
+            }
             None => Err(invalid_token()),
         }
     }

@@ -451,6 +451,45 @@ async fn mandatory_kinds_keep_their_channels(db: Db) {
     assert!(s.notify.set_preference("alice", PROGRAM, "report.ready", Some(mine)).await.is_err());
 }
 
+on_both!(notify: mail_a_tenant_requires_has_no_unsubscribing after kernoid_store::MIGRATOR);
+async fn mail_a_tenant_requires_has_no_unsubscribing(db: Db) {
+    let s = setup(db, Limits::default()).await;
+    let link = |mail: &str| {
+        let start = mail.find("List-Unsubscribe: <")? + "List-Unsubscribe: <".len();
+        let url = &mail[start..start + mail[start..].find('>')?];
+        Some(url.strip_prefix("https://login.firma.example/notify/unsubscribe/")?.to_owned())
+    };
+    s.send(notice("alice", "report.ready", "report:1", "One")).await.unwrap();
+    s.notify.deliver_due(Timestamp::now()).await.unwrap();
+    let token = link(&s.mails()[0].1).expect("not mandatory yet");
+    let mandatory =
+        |channels: Option<BTreeSet<Channel>>| Setting { mandatory: Some(true), channels, ..Setting::default() };
+    s.notify.set_tenant_default(Uuid::nil(), PROGRAM, "report.ready", Some(mandatory(None))).await.unwrap();
+
+    // The link of an earlier mail says so instead of claiming what does not hold, and keeps nothing.
+    assert!(matches!(s.notify.unsubscribe(&token).await, Err(NotifyError::Mandatory)));
+    assert!(s.notify.preferences("alice").await.unwrap().is_empty());
+    // New mail has none – neither one by one nor collected.
+    s.send(notice("alice", "report.ready", "report:2", "Two")).await.unwrap();
+    s.notify.deliver_due(Timestamp::now()).await.unwrap();
+    let hourly = Setting { delivery: Some(Cadence::Hourly), ..Setting::default() };
+    s.notify.set_preference("alice", PROGRAM, "", Some(hourly)).await.unwrap();
+    s.send(notice("alice", "report.ready", "report:3", "Three")).await.unwrap();
+    s.notify.deliver_due(later(61)).await.unwrap();
+    let mails = s.mails();
+    assert_eq!(mails.len(), 3);
+    assert!(mails[1..].iter().all(|(_, mail)| link(mail).is_none()));
+
+    // Mail the account added itself to what is required can be switched off.
+    let push = mandatory(Some([Channel::Push].into()));
+    s.notify.set_tenant_default(Uuid::nil(), PROGRAM, "report.ready", Some(push)).await.unwrap();
+    let both = Setting { channels: Some([Channel::Push, Channel::Mail].into()), ..Setting::default() };
+    s.notify.set_preference("alice", PROGRAM, "report.ready", Some(both)).await.unwrap();
+    assert!(s.notify.unsubscribe(&token).await.unwrap());
+    let prefs = s.notify.effective("alice", PROGRAM, "report.ready").await.unwrap();
+    assert_eq!(prefs.channels, [Channel::Push].into());
+}
+
 on_both!(notify: a_sealed_notice_the_server_cannot_read after kernoid_store::MIGRATOR);
 async fn a_sealed_notice_the_server_cannot_read(db: Db) {
     let s = setup(db, Limits::default()).await;

@@ -683,6 +683,43 @@ async fn identity_providers_are_administered(pool: PgPool) {
     assert_eq!(anonymous.status("POST", "/v1/idp-logins/session", exchange).await, 401);
 }
 
+/// Two administrators who change different settings at once both get what they asked for.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn changes_made_at_once_keep_each_other(pool: PgPool) {
+    let s = setup(&pool).await;
+    let token = login(&s.app, "alice@firma.de").await;
+    let alice = Call::new(&s.app, &token);
+    let new = json!({ "name": "SSO", "issuer": "https://sso.firma.de/realms/firma", "client_id": "kernoid" });
+    let (status, created) = alice.send("POST", "/v1/identity-providers", Some(new)).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let path = format!("/v1/identity-providers/{}", created["id"].as_str().unwrap());
+    let policy = "/v1/tenant/login-policy";
+    for round in 0..12 {
+        let (on, name) = (round % 2 == 0, format!("SSO {round}"));
+        let (renamed, switched) = tokio::join!(
+            alice.status("PATCH", &path, Some(json!({ "name": name }))),
+            alice.status("PATCH", &path, Some(json!({ "auto_link": on }))),
+        );
+        assert_eq!((renamed, switched), (200, 200));
+        let (_, view) = alice.get(&path).await;
+        assert_eq!((&view["name"], &view["auto_link"]), (&json!(name), &json!(on)), "round {round}");
+
+        let given = |usernames: bool, reset: Option<bool>| {
+            let mut body = json!({ "usernames": usernames, "email_login": true });
+            if let Some(reset) = reset {
+                body["password_reset"] = json!(reset);
+            }
+            Some(body)
+        };
+        let (reset, left) = tokio::join!(
+            alice.status("PUT", policy, given(on, Some(on))),
+            alice.status("PUT", policy, given(!on, None)),
+        );
+        assert_eq!((reset, left), (204, 204));
+        assert_eq!(alice.get(policy).await.1["password_reset"], on, "round {round}");
+    }
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn saml_endpoints_answer(pool: PgPool) {
     let s = setup(&pool).await;

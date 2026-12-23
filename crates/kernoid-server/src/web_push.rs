@@ -5,7 +5,7 @@
 //! when a store its account reaches changes – its own, or one shared with it; the URL is the device's push service,
 //! reached through
 //! `kernoid_passport::outbound` (HTTPS, public addresses). A subscription the push service no longer knows (404, 410)
-//! is removed.
+//! is removed; when the push service cannot be reached or cannot take a message now, the device is woken again later.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -22,6 +22,7 @@ use kernoid_jmap::{
     states::{EMAIL_DELIVERY, NOTIFICATION, Reach as Stores, States},
 };
 use kernoid_passport::outbound::Reach;
+use kernoid_platform::jobs::kernoid_jobs::Backoff;
 use kernoid_store::{MainKeys, PgPool};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -36,8 +37,19 @@ const GATHER: Duration = Duration::from_secs(2);
 /// Accounts whose devices are woken at once: a push service that answers slowly holds up only its own.
 const AT_ONCE: usize = 16;
 
+/// How long a device waits whose push service could not take a wake-up: 5 seconds, doubling, at most ten minutes …
+const BACKOFF: Backoff =
+    Backoff { base: Duration::from_secs(5), factor: 2.0, max: Duration::from_secs(600), jitter: 0.0 };
+/// … and so often. What it was not told stays noted: the next change, and the next start, tell it.
+const ATTEMPTS: u32 = 10;
+/// How long a verification waits between its attempts.
+const VERIFY_AGAIN: [Duration; 3] = [Duration::from_secs(5), Duration::from_secs(30), Duration::from_secs(120)];
+
 #[derive(Debug, thiserror::Error)]
 pub enum PushError {
+    /// Not now: no connection, 408, 429 or 5xx.
+    #[error("the push service is not available: {0}")]
+    Unavailable(String),
     #[error("the push service no longer knows the subscription")]
     Gone,
     #[error("{0}")]
@@ -190,18 +202,23 @@ impl WebPush {
             // Without keys the push service gets the JSON as it is (RFC 8620, 7.2).
             None => request.header("content-type", "application/json").body(plaintext),
         };
-        let response = request.send().await.map_err(|error| PushError::Refused(error.to_string()))?;
+        let response = request.send().await.map_err(|error| PushError::Unavailable(error.to_string()))?;
         match response.status().as_u16() {
             200..=299 => Ok(()),
             404 | 410 => Err(PushError::Gone),
+            status @ (408 | 429 | 500..=599) => Err(PushError::Unavailable(format!("it answered {status}"))),
             status => Err(PushError::Refused(format!("the push service answered {status}"))),
         }
     }
 
-    /// Sends and forgets a subscription the push service no longer knows.
-    async fn deliver(&self, target: &Target, payload: &Value, urgency: &str, topic: Option<&str>) {
+    /// Sends and forgets a subscription the push service no longer knows. False: not sent, but worth another attempt.
+    async fn deliver(&self, target: &Target, payload: &Value, urgency: &str, topic: Option<&str>) -> bool {
         match self.send_as(target, payload, urgency, topic).await {
             Ok(()) => {}
+            Err(error @ PushError::Unavailable(_)) => {
+                tracing::info!(%error, subscription = %target.id, "a push was not sent, it is tried again");
+                return false;
+            }
             Err(PushError::Gone) => {
                 if let Err(error) = push::remove(&self.pool, target.id).await {
                     tracing::warn!(%error, "removing a push subscription");
@@ -209,6 +226,7 @@ impl WebPush {
             }
             Err(error) => tracing::info!(%error, subscription = %target.id, "a push was not sent"),
         }
+        true
     }
 
     /// Sends `message` to the subscriptions of `account` that want `kind` – no types, or this one among them.
@@ -220,13 +238,14 @@ impl WebPush {
     }
 
     /// Like [`WebPush::tell`], for a message that says all an older one of its kind said: a device that was away gets
-    /// the newest alone, and one that is sent twice once.
-    async fn tell_newest(&self, account: Uuid, kind: &str, message: &Value, urgency: &str) -> sqlx::Result<()> {
+    /// the newest alone, and one that is sent twice once. False: some device was not told, and may be later.
+    async fn tell_newest(&self, account: Uuid, kind: &str, message: &Value, urgency: &str) -> sqlx::Result<bool> {
+        let mut told = true;
         for target in self.wanting(account, kind).await? {
             let topic = topic(target.id, kind, urgency);
-            self.deliver(&target, message, urgency, Some(&topic)).await;
+            told &= self.deliver(&target, message, urgency, Some(&topic)).await;
         }
-        Ok(())
+        Ok(told)
     }
 
     /// The subscriptions of `account` that want `kind`.
@@ -247,17 +266,22 @@ impl WebPush {
         let mut changes = events.subscribe();
         let mut cleaned = tokio::time::Instant::now();
         let mut missed = true;
+        // Whose devices were not all told, how often that was tried, and when to try again.
+        let mut again: HashMap<Uuid, (u32, tokio::time::Instant)> = HashMap::new();
         loop {
             let mut changed = HashSet::new();
             if !missed {
+                let next = again.values().map(|(_, at)| *at).min();
                 let first = tokio::select! {
                     () = stop.cancelled() => return,
-                    received = changes.recv() => received,
+                    received = changes.recv() => Some(received),
+                    () = tokio::time::sleep_until(next.unwrap_or_else(tokio::time::Instant::now)), if next.is_some() => None,
                 };
                 match first {
-                    Ok(account) => _ = changed.insert(account),
-                    Err(RecvError::Lagged(_)) => missed = true,
-                    Err(RecvError::Closed) => return,
+                    Some(Ok(account)) => _ = changed.insert(account),
+                    Some(Err(RecvError::Lagged(_))) => missed = true,
+                    Some(Err(RecvError::Closed)) => return,
+                    None => {}
                 }
                 tokio::select! {
                     () = stop.cancelled() => return,
@@ -272,17 +296,34 @@ impl WebPush {
                 }
             }
             match self.whom(&changed, std::mem::take(&mut missed)).await {
-                Ok(whom) => {
-                    futures_util::stream::iter(whom)
-                        .for_each_concurrent(AT_ONCE, |(account, changed)| {
+                Ok(mut whom) => {
+                    // Whoever waits for another attempt is looked at for all it reaches: what it missed may be anywhere.
+                    let now = tokio::time::Instant::now();
+                    whom.extend(again.iter().filter(|(_, (_, at))| *at <= now).map(|(account, _)| (*account, None)));
+                    let left: Vec<(Uuid, bool)> = futures_util::stream::iter(whom)
+                        .map(|(account, changed)| {
                             let (this, jmap, callers) = (&self, &jmap, &callers);
                             async move {
-                                if let Err(error) = this.wake(jmap, callers, account, changed.as_ref()).await {
-                                    tracing::warn!(%error, %account, "push");
-                                }
+                                let told = match this.wake(jmap, callers, account, changed.as_ref()).await {
+                                    Ok(told) => told,
+                                    Err(error) => {
+                                        tracing::warn!(%error, %account, "push");
+                                        true
+                                    }
+                                };
+                                (account, told)
                             }
                         })
+                        .buffer_unordered(AT_ONCE)
+                        .collect()
                         .await;
+                    for (account, told) in left {
+                        let attempts = again.remove(&account).map_or(0, |(attempts, _)| attempts) + 1;
+                        if !told && attempts < ATTEMPTS {
+                            let at = tokio::time::Instant::now() + BACKOFF.delay(attempts, 0.0);
+                            again.insert(account, (attempts, at));
+                        }
+                    }
                 }
                 Err(error) => tracing::warn!(%error, "push: whom to wake"),
             }
@@ -313,21 +354,23 @@ impl WebPush {
         Ok(whom)
     }
 
-    /// Wakes the devices of `account` for what moved in the accounts `changed`, or in all it reaches.
+    /// Wakes the devices of `account` for what moved in the accounts `changed`, or in all it reaches. False: a push service
+    /// could not take a message now.
     async fn wake(
         &self,
         jmap: &Jmap,
         callers: &Callers,
         account: Uuid,
         changed: Option<&BTreeSet<Uuid>>,
-    ) -> Result<(), PushError> {
+    ) -> Result<bool, PushError> {
+        let mut told = true;
         // Another process, or a change of the subscription, may come in between: then once more, with what is noted now.
         for _ in 0..5 {
             let due = push::due(&self.pool, account).await?;
             if due.is_empty() {
-                return Ok(());
+                return Ok(true);
             }
-            let Some(caller) = callers.by_id(account).await? else { return Ok(()) };
+            let Some(caller) = callers.by_id(account).await? else { return Ok(true) };
             let reach = jmap.heard(&caller).await?;
             let unknown: BTreeSet<Uuid> = due.iter().flat_map(|due| reach.beyond(&due.sent)).collect();
             let only = changed.map(|changed| changed | &unknown);
@@ -335,16 +378,19 @@ impl WebPush {
             let now = jmap.states(&reach, only.as_ref()).await?.without_type(NOTIFICATION);
             let mut again = false;
             for due in &due {
-                again |= !self.wake_one(jmap, due, &reach, &now, changed).await?;
+                match self.wake_one(jmap, due, &reach, &now, changed).await? {
+                    Woken::Told => {}
+                    Woken::Moved => again = true,
+                    Woken::Unavailable => told = false,
+                }
             }
             if !again {
-                return Ok(());
+                return Ok(told);
             }
         }
-        Ok(())
+        Ok(told)
     }
 
-    /// False: the subscription was told something else meanwhile, and has to be read again.
     async fn wake_one(
         &self,
         jmap: &Jmap,
@@ -352,7 +398,7 @@ impl WebPush {
         reach: &Stores,
         now: &States,
         changed: Option<&BTreeSet<Uuid>>,
-    ) -> Result<bool, PushError> {
+    ) -> Result<Woken, PushError> {
         // An account that came into sight without changing is noted, not told.
         let mut quiet = reach.beyond(&due.sent);
         if let Some(changed) = changed {
@@ -361,25 +407,48 @@ impl WebPush {
         let moved = jmap.moved(due.target.account, now, &due.sent).await?;
         let change = moved.without(&quiet).of_types(due.types.as_deref());
         if change.is_empty() && quiet.is_empty() {
-            return Ok(true);
+            return Ok(Woken::Told);
         }
         let mut sent = due.sent.clone();
         sent.update(now.clone(), reach);
         if !push::claim(&self.pool, due, &sent).await? {
-            return Ok(false);
+            return Ok(Woken::Moved);
         }
         if !change.is_empty() {
             let urgency = if change.names(EMAIL_DELIVERY) { "high" } else { "normal" };
-            self.deliver(&due.target, &change.change(), urgency, None).await;
+            if !self.deliver(&due.target, &change.change(), urgency, None).await {
+                // It was not told after all. If another process told it something since, that one said this as well.
+                let noted = Due { sent, ..due.clone() };
+                push::claim(&self.pool, &noted, &due.sent).await?;
+                return Ok(Woken::Unavailable);
+            }
         }
-        Ok(true)
+        Ok(Woken::Told)
     }
+}
+
+/// What became of a subscription looked at.
+enum Woken {
+    /// It knows what there is to know.
+    Told,
+    /// It was told something else meanwhile, and has to be read again.
+    Moved,
+    /// The push service could not take the message now.
+    Unavailable,
 }
 
 impl Pusher for WebPush {
     fn verify(&self, target: Target, verification: Value) {
         let this = self.clone();
-        tokio::spawn(async move { this.deliver(&target, &verification, "normal", None).await });
+        tokio::spawn(async move {
+            for wait in VERIFY_AGAIN {
+                if this.deliver(&target, &verification, "normal", None).await {
+                    return;
+                }
+                tokio::time::sleep(wait).await;
+            }
+            this.deliver(&target, &verification, "normal", None).await;
+        });
     }
 
     fn server_key(&self, tenant: Uuid) -> futures_util::future::BoxFuture<'_, Option<String>> {
@@ -421,7 +490,11 @@ impl kernoid_platform::notify::Pusher for WebPush {
                     "high"
                 }
             };
-            self.tell_newest(account, NOTIFICATION, &change, urgency).await.map_err(|error| error.to_string())
+            match self.tell_newest(account, NOTIFICATION, &change, urgency).await {
+                Ok(true) => Ok(()),
+                Ok(false) => Err("a push service is not available".into()),
+                Err(error) => Err(error.to_string()),
+            }
         })
     }
 }

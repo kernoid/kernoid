@@ -688,6 +688,7 @@ impl Oidc {
         if !kernoid_crypt::secret::eq(&grant.dpop_thumbprint, &thumbprint) {
             return Err(WalletError::token());
         }
+        kernoid_accounts::recognised::mark();
         let request = openid4vci::read_credential_request(body, BATCH_SIZE)?;
         let t = self.credential_type(tenant, grant.type_id).await.map_err(|_| VciError::UnknownConfiguration)?;
         let id = request.configuration_id.ok_or(VciError::UnknownIdentifier)?;

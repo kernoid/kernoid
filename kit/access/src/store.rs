@@ -12,7 +12,9 @@ use crate::model::{Actor, At, Object, Position, RelationName, Stored, Subject, T
 pub struct StoreError(pub String);
 
 /// A store the evaluation reads from. Both functions append what they find to `out`; they may append tuples that do
-/// not count at `at` (the engine checks again), but must not leave out one that does.
+/// not count at `at` (the engine checks again), but must not leave out one that does. A store that answers
+/// [`crate::Access::admit`] also gives those that are there at `at`'s position and count only later: the assertions
+/// are kept for the time ahead as well.
 pub trait Tuples {
     /// The tuples of `object#relation` that count at `at`.
     fn of(&self, object: &Object, relation: &RelationName, at: &At, out: &mut Vec<Stored>) -> Result<(), StoreError>;
@@ -131,14 +133,14 @@ impl Memory {
 impl Tuples for Memory {
     fn of(&self, object: &Object, relation: &RelationName, at: &At, out: &mut Vec<Stored>) -> Result<(), StoreError> {
         if let Some(indexes) = self.by_object.get(&(object.clone(), relation.clone())) {
-            out.extend(indexes.iter().map(|&i| &self.tuples[i]).filter(|s| s.visible(at)).cloned());
+            out.extend(indexes.iter().map(|&i| &self.tuples[i]).filter(|s| s.written(at)).cloned());
         }
         Ok(())
     }
 
     fn naming(&self, subject: &Subject, at: &At, out: &mut Vec<Stored>) -> Result<(), StoreError> {
         if let Some(indexes) = self.by_subject.get(subject) {
-            out.extend(indexes.iter().map(|&i| &self.tuples[i]).filter(|s| s.visible(at)).cloned());
+            out.extend(indexes.iter().map(|&i| &self.tuples[i]).filter(|s| s.written(at)).cloned());
         }
         Ok(())
     }

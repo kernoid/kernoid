@@ -36,7 +36,7 @@ pub use link::LinkProposal;
 pub use login::IdpLoginResult;
 #[cfg(feature = "saml")]
 pub use saml_keys::SamlKeyInfo;
-pub use settings::{IdentityProvider, IdpEvent, IdpSettings, SamlSettings};
+pub use settings::{IdentityProvider, IdpEvent, IdpSettings, IdpUpdate, SamlSettings};
 
 /// How long a login at a provider may take, from start to the exchange of its result.
 const LOGIN_LIFETIME: Duration = Duration::from_secs(10 * 60);

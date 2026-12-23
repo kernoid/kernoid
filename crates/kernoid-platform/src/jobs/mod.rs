@@ -10,12 +10,13 @@
 //! (`queue_*`) live in the database of the program's transactions, behind kernoid-db (KPR 0025, 3): [`migrate`] makes
 //! them and brings them up to date in either database. In PostgreSQL a program may go on running [`MIGRATOR`] in its
 //! schema (history table `_kernoid_jobs_migrations`) and granting its runtime role with
-//! `SELECT jobs_grant_runtime('<role>')`; [`migrate`] then adds the index that came later.
+//! `SELECT jobs_grant_runtime('<role>')` – both again with every new version; [`migrate`] then adds the index that
+//! came later.
 
 use std::time::Duration;
 
 use jiff::Timestamp;
-use kernoid_db::op::{ago, at_most, below, empty, from_now, is, now, one_of, present};
+use kernoid_db::op::{above, ago, at_most, below, empty, from_now, is, now, one_of, present};
 use kernoid_db::{Changes, Cond, Db, Find, Isolation, Object, Row, Tx, Value, to_micros};
 use kernoid_jobs::queue::{NewSchedule, ScheduleText, StoredSchedule};
 use kernoid_jobs::{Backoff, KeyMode, NewJob, State, due_runs};
@@ -95,6 +96,8 @@ pub struct JobView {
     pub lease_until: Option<Timestamp>,
     pub last_error: Option<String>,
     pub requires: Option<Vec<String>>,
+    /// The accounts whose runners alone may take it.
+    pub accounts: Option<Vec<String>>,
     pub schedule: Option<String>,
     pub scheduled_for: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -176,7 +179,10 @@ fn view(row: &Row) -> Result<JobView, kernoid_db::Error> {
         worker: row.get("worker")?,
         lease_until: row.get("lease_until")?,
         last_error: row.get("last_error")?,
-        requires: row.get("requires")?,
+        requires: row
+            .get::<Option<Vec<String>>>("requires")?
+            .map(|requires| requires.into_iter().filter(|capability| capability != BOUND).collect()),
+        accounts: row.get("accounts")?,
         schedule: row.get("schedule")?,
         scheduled_for: row.get("scheduled_for")?,
         created_at: row.get("created_at")?,
@@ -200,6 +206,10 @@ fn kept_error(error: &str) -> String {
 
 /// Said by a job that ended because one of its deduping key was added while it ran: that one does its work.
 const COVERED: &str = "another job of its key waits already";
+
+/// What a job bound to accounts requires besides: no runner may say it has it, and only a program that knows the binding
+/// adds it to what a runner has. Processes of 0.10, which do not, hand such a job to nobody.
+const BOUND: &str = "kernoid:accounts";
 
 /// Jobs that count for a gauge at most, per state and kind.
 const COUNTED: u32 = 100_000;
@@ -237,6 +247,10 @@ impl Queue {
             Some((key, mode)) => (Some(key.as_str()), Some(mode.as_str())),
             None => (None, None),
         };
+        let mut requires = job.requires;
+        if let (Some(requires), Some(_)) = (&mut requires, &job.accounts) {
+            requires.push(BOUND.to_owned());
+        }
         let object = Object::new()
             .set("kind", &job.kind)
             .set("payload", job.payload)
@@ -246,7 +260,8 @@ impl Queue {
             .set("priority", job.priority)
             .set("run_at", now())
             .set("max_attempts", attempts(job.max_attempts))
-            .set("requires", job.requires)
+            .set("requires", requires)
+            .set("accounts", job.accounts)
             .set("created_at", now());
         let object = match job.run_at {
             Some(at) => object.set("run_at", at),
@@ -481,6 +496,7 @@ impl Queue {
             .set("state", "running")
             .set("worker", worker)
             .add("attempts", 1)
+            .add("attempts_ever", 1)
             .set("cancelling", false)
             .set("lease_until", from_now(lease));
         let taken = match self.db.take(due, changes).await {
@@ -510,8 +526,17 @@ impl Queue {
     /// Ends an attempt of a job `worker` holds – by a change that checks it still does, so that a worker whose lease was
     /// taken does not overwrite the new owner's state. False when it no longer held it.
     pub async fn finish(&self, job: Uuid, worker: &str, end: &End) -> Result<bool, QueueError> {
+        self.end(job, worker, None, end).await
+    }
+
+    /// [`finish`](Self::finish), if it is this attempt the worker holds the job for.
+    async fn end(&self, job: Uuid, worker: &str, attempt: Option<u32>, end: &End) -> Result<bool, QueueError> {
         let held = |cancelling: bool| {
             let held = jobs().at([job]).when(is("worker", worker)).when(is("state", "running"));
+            let held = match attempt {
+                Some(attempt) => held.when(is("attempts", attempt)),
+                None => held,
+            };
             held.when(is("cancelling", cancelling)).read(&["key"])
         };
         let ended = Changes::new().clear("lease_until");
@@ -660,6 +685,12 @@ impl Queue {
     /// The earliest `run_at` of a waiting job of `kinds`.
     pub async fn next_due(&self, kinds: &[String]) -> Result<Option<Timestamp>, QueueError> {
         self.earliest(jobs().by("due").when(empty("requires")).when(one_of("kind", kinds))).await
+    }
+
+    /// The same of the jobs that come due after `after`.
+    async fn next_due_after(&self, kinds: &[String], after: Timestamp) -> Result<Option<Timestamp>, QueueError> {
+        let due = jobs().by("due").when(empty("requires")).when(one_of("kind", kinds));
+        self.earliest(due.when(above("run_at", after))).await
     }
 
     /// The earliest `run_at` of those found by `due`: the first of every priority there is.

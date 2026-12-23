@@ -10,7 +10,10 @@ use uuid::Uuid;
 
 #[cfg(feature = "saml")]
 use super::saml_keys::SamlKeyInfo;
-use super::{IdpInfo, IdpOwner, settings::IdpSettings};
+use super::{
+    IdpInfo, IdpOwner,
+    settings::{IdpSettings, IdpUpdate},
+};
 use crate::{Oidc, Result};
 
 impl Oidc {
@@ -84,6 +87,12 @@ impl Oidc {
     ) -> Result<()> {
         let (oidc, owner) = self.managed_idp(admin, idp).await?;
         oidc.change_identity_provider(owner, idp, settings, active, &admin.creator()).await
+    }
+
+    /// Changes what `change` names; the rest stays, also what someone else changes at the same time.
+    pub async fn admin_change_identity_provider(&self, admin: &Admin, idp: Uuid, change: &IdpUpdate) -> Result<()> {
+        let (oidc, owner) = self.managed_idp(admin, idp).await?;
+        oidc.change_identity_provider_in_part(owner, idp, change, &admin.creator()).await
     }
 
     pub async fn admin_set_identity_provider_secret(

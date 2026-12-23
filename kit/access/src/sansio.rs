@@ -18,9 +18,9 @@ use crate::{
 /// Tuples an evaluation needs.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Request {
-    /// The tuples of `object#relation` that count at the evaluation's point (as [`Tuples::of`]).
+    /// The tuples of `object#relation` that count at the evaluation's point, or later (as [`Tuples::of`]).
     Of(Object, RelationName),
-    /// The tuples that name the subject and count (as [`Tuples::naming`]).
+    /// The tuples that name the subject and count, or will (as [`Tuples::naming`]).
     Naming(Subject),
 }
 

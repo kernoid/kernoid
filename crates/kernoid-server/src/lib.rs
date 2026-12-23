@@ -770,7 +770,7 @@ pub fn router_with(state: AppState, modules: Router, transfers: Router, http: &H
         protocol
     };
     let protocol = protocol.with_state(state.clone());
-    let anonymous = state.limits.clone();
+    let anonymous = state.clone();
     #[cfg(feature = "data")]
     let (mail, dav, transfers) = data_routes(&state, services, rest_transfers);
     #[cfg(not(feature = "data"))]

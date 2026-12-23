@@ -3252,7 +3252,7 @@ type QueryRoot {
 	"""
 	notificationPreferences: [NotificationPreference!]!
 	"""
-	The kinds programs declared (a session or an app token).
+	The kinds the programs declared that may send to the account (a session or an app token).
 	"""
 	notificationKinds: [NotificationKind!]!
 	"""

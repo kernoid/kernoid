@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use jiff::tz::TimeZone;
-use kernoid_platform::jobs::kernoid_db::{Db, Isolation};
+use kernoid_platform::jobs::kernoid_db::{self, Db, Isolation};
 use kernoid_platform::jobs::kernoid_jobs::{Backoff, Cron, Missed, NewJob, NewSchedule, Outcome, Schedule, State};
 use kernoid_platform::jobs::worker::{Handlers, JobContext, Worker, WorkerOptions};
 use kernoid_platform::jobs::{End, JobFilter, Queue};
@@ -426,10 +426,72 @@ async fn the_earliest_job_of_every_priority_counts(db: Db) {
 #[sqlx::test(migrations = false)]
 async fn the_declaration_makes_the_tables(pool: sqlx::PgPool) {
     let db = Db::from(pool.clone());
-    assert_eq!(kernoid_platform::jobs::migrate(&db).await.unwrap().versions, [1, 2]);
+    assert_eq!(kernoid_platform::jobs::migrate(&db).await.unwrap().versions, [1, 2, 3]);
     db.ready(kernoid_platform::jobs::part()).await.unwrap();
     let queue = Queue::new(pool);
     let job = queue.add_now(NewJob::new("mail", json!(1)).dedupe("a")).await.unwrap();
     assert!(!queue.add_now(NewJob::new("mail", json!(2)).dedupe("a")).await.unwrap().added);
     assert_eq!(queue.claim(&["mail".into()], "w", Duration::from_secs(9)).await.unwrap().unwrap().id, job.id);
+}
+
+/// A job that is due and cannot run yet – its kind is at its limit, or its key runs elsewhere – keeps no worker busy.
+#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
+async fn a_worker_rests_while_due_jobs_have_to_wait(pool: sqlx::PgPool) {
+    kernoid_platform::jobs::migrate(&Db::from(pool.clone())).await.unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let before: common::Before = Arc::new(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async {})
+    });
+    let observed = common::Observed(kernoid_db::postgres::PostgresDb::new(pool), before, AtomicUsize::new(0));
+    let queue = queue(&Db::new(Arc::new(observed)));
+    let release = CancellationToken::new();
+    let handlers = Handlers::new()
+        .on_with_limit("limited", 1, {
+            let release = release.clone();
+            move |_job: JobContext, _payload| {
+                let release = release.clone();
+                async move {
+                    release.cancelled().await;
+                    Outcome::Done
+                }
+            }
+        })
+        .on("keyed", |_job: JobContext, _payload| async { Outcome::Done })
+        .on("later", |_job: JobContext, _payload| async { Outcome::Done });
+    // The key runs elsewhere.
+    let elsewhere = queue.add_now(NewJob::new("keyed", json!(0)).exclusive("k")).await.unwrap();
+    queue.claim(&["keyed".into()], "elsewhere", Duration::from_secs(60)).await.unwrap().unwrap();
+    let mut waiting = vec![queue.add_now(NewJob::new("keyed", json!(1)).exclusive("k")).await.unwrap()];
+    for n in 0..2 {
+        waiting.push(queue.add_now(NewJob::new("limited", json!(n))).await.unwrap());
+    }
+    let shutdown = CancellationToken::new();
+    let options = WorkerOptions { poll: Duration::from_secs(60), ..options("w") };
+    let worker = tokio::spawn(Worker::new(queue.clone(), handlers, options).run(shutdown.clone()));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let before = asked.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let asked = asked.load(Ordering::SeqCst) - before;
+    assert!(asked < 60, "{asked} questions in two seconds");
+
+    // What comes due meanwhile runs in time, though an older job waits.
+    let soon = jiff::Timestamp::now() + Duration::from_secs(1);
+    let later = queue.add_now(NewJob::new("later", json!(null)).at(soon)).await.unwrap();
+    until(async || state(&queue, later.id).await == State::Done).await;
+    // And the waiting ones, once they may.
+    release.cancel();
+    assert!(queue.finish(elsewhere.id, "elsewhere", &End::Done).await.unwrap());
+    until(async || {
+        for job in &waiting {
+            if state(&queue, job.id).await != State::Done {
+                return false;
+            }
+        }
+        true
+    })
+    .await;
+    shutdown.cancel();
+    worker.await.unwrap();
 }

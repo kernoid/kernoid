@@ -9,6 +9,9 @@
 //!   directory – and the job's own variables), limits of time and output; for trusted work.
 //! - `container` – an OCI image run through a tool present on the machine (`podman` or `docker`), the working directory
 //!   mounted at `/work`, without network unless the job asks for it.
+//!
+//! A job ends with its command: when it exits, takes too long, is cancelled or the runner stops, everything it started is
+//! told to end (`SIGTERM` to its process group), killed after five seconds, and its container removed.
 
 pub mod client;
 pub mod exec;
@@ -17,8 +20,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use kernoid_config::bail;
 use kernoid_config::error;
+use kernoid_config::{bail, format_err};
 use tokio_util::sync::CancellationToken;
 
 pub use client::{Client, Credentials, RunnerJob};
@@ -40,12 +43,12 @@ pub struct Config {
     pub max_log: usize,
 }
 
-/// Registers, then claims and runs jobs until `shutdown`; a running job is cancelled with it.
+/// Registers, then claims and runs jobs until `shutdown`; a running job is ended with it and given back to the queue.
 pub async fn run(client: Client, config: Config, shutdown: CancellationToken) -> error::Result<()> {
     if config.kinds.iter().any(|kind| kind == "container") && config.container_tool.is_none() {
         bail!("a runner of containers needs a container tool (--container-tool podman|docker)");
     }
-    tokio::fs::create_dir_all(&config.work_dir).await?;
+    exec::prepare_work_dir(&config.work_dir).map_err(|error| format_err!("{error}"))?;
     let id = client.register(&config).await?;
     tracing::info!(%id, name = config.name, "registered");
     let client = Arc::new(client);

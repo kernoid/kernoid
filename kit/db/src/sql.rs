@@ -231,6 +231,17 @@ impl Statement {
                     }
                 }
             }
+            Cond::Holds(name, text) => {
+                let text = Bind::One(Kind::Text, Value::Text(text.clone()));
+                match self.dialect {
+                    Dialect::Postgres => {
+                        self.bind(text).push(" = ANY(").column(of, name).push(")");
+                    }
+                    Dialect::Sqlite => {
+                        self.bind(text).push(" IN (SELECT \"value\" FROM json_each(").column(of, name).push("))");
+                    }
+                }
+            }
             Cond::Any(conds) if conds.is_empty() => {
                 self.push("1 = 0");
             }

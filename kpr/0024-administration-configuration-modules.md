@@ -24,7 +24,8 @@ RFC 8174) when, and only when, they appear in all capitals.
   challenge. The account key, certificates and their keys (sealed with the main key), challenge answers and failed
   attempts live in PostgreSQL (`acme_accounts`, `tls_certificates`, `acme_challenges`, `acme_orders`), so every `api`
   process serves every certificate by SNI and answers every challenge; an advisory lock lets one worker order at a
-  time. At most ten orders an hour; failures wait an hour, doubling up to a day; names for local use are not ordered.
+  time. At most ten orders an hour; failures wait an hour, doubling up to a day; names for local use are not ordered, and
+  take no other name's place.
   The operator agrees to the CA's terms explicitly (`terms_agreed`).
 - **Several workers:** every worker job is safe in more than one process – projection cursors with
   `FOR UPDATE SKIP LOCKED`, logout notifications leased, clean-up idempotent, key rotation and ACME behind

@@ -6780,7 +6780,7 @@ export interface components {
             setting?: Record<string, never> | null;
         };
         PreferencesView: {
-            /** @description The kinds programs declared, to set them for. */
+            /** @description The kinds the programs declared that may send to the account, to set them for. */
             kinds: components["schemas"]["KindView"][];
             /** @description One's own preferences. */
             preferences: components["schemas"]["PreferenceView"][];
