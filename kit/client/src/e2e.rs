@@ -25,10 +25,12 @@ use kernoid_crypt::openpgp::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub(crate) mod sealed;
 mod spaces;
 mod vault;
 
 pub use spaces::{Entry, Level, SPACE_VAULTS, Vaults, relay_url};
+pub(crate) use vault::random_uuid;
 
 use crate::{
     Client, Error, MAIL, Result, SUBMISSION,
@@ -88,6 +90,9 @@ pub struct Policy {
     /// For vaults: `allowed`, `required` (nothing new outside one) or `forbidden` (6).
     #[serde(default)]
     pub vaults: String,
+    /// For encrypted calendars, task lists and address books: `allowed`, `required` or `forbidden` (7).
+    #[serde(default)]
+    pub collections: String,
     /// The tenant can recover the account's keys (8.2).
     #[serde(default)]
     pub recovery: bool,
@@ -135,6 +140,8 @@ pub struct E2e {
     known: BTreeMap<String, Vec<PublicKey>>,
     /// The keys of vaults opened so far, by the vault's id (KPR 0006, 6; `vault.rs`).
     vaults: BTreeMap<String, SecretKey>,
+    /// The keys of encrypted collections opened so far, by their id (KPR 0006, 7; `sealed.rs`).
+    collections: BTreeMap<String, SecretKey>,
 }
 
 impl std::fmt::Debug for E2e {
@@ -276,6 +283,7 @@ impl E2e {
         self.current = None;
         self.unlocked.clear();
         self.vaults.clear();
+        self.collections.clear();
     }
 
     /// The public keys of `addresses` (asked once per run).

@@ -23,7 +23,7 @@ use crate::{
 const USING: [&str; 2] = [FILENODE, OPENPGP];
 
 /// A random UUID (version 4), as the web app's `crypto.randomUUID()`.
-fn random_uuid() -> String {
+pub(crate) fn random_uuid() -> String {
     let mut bytes: [u8; 16] = kernoid_crypt::secret::random().expect("the system's random numbers");
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;

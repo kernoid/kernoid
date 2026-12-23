@@ -10,6 +10,8 @@ use kernoid_tui::{
         self, calendars, contacts,
         files::{self, FileNode, Level, Principal, Version},
         mail,
+        notifications::Notification,
+        tasks::{Task, TaskList},
     },
 };
 
@@ -65,6 +67,15 @@ pub enum Prompt {
     ExportCards,
     /// Read the `.vcf` file typed into the first address book the user may write.
     ImportCards,
+    /// A task of one line for this list – below the one of the uid `parent`.
+    AddTask {
+        list: Box<TaskList>,
+        parent: Option<String>,
+    },
+    NewTaskList {
+        encrypted: bool,
+    },
+    RenameTaskList(Box<TaskList>),
     /// The recovery code that unlocks the account's key; `reopen` the emails open once it is unlocked.
     Unlock {
         reopen: bool,
@@ -106,6 +117,18 @@ pub enum Destroy {
         id: String,
         name: String,
     },
+    /// A task – as a whole, with those below it – or, with `instance`, one of a series (`o`).
+    Tasks {
+        list: Box<TaskList>,
+        ids: Vec<String>,
+        title: String,
+        instance: Option<String>,
+    },
+    /// A task list with so many tasks in it.
+    TaskList {
+        list: Box<TaskList>,
+        tasks: usize,
+    },
 }
 
 /// A window over the rest.
@@ -115,6 +138,17 @@ pub enum Popup {
     /// Choose the mailbox to move the open or selected emails to.
     Move {
         emails: Vec<String>,
+        selected: usize,
+    },
+    /// Choose the list to move a task to.
+    MoveTask {
+        task: Box<Task>,
+        lists: Vec<TaskList>,
+        selected: usize,
+    },
+    /// The inbox of notices: Enter marks one read or unread, `a` archives it, `x` removes it.
+    Notices {
+        list: Vec<Notification>,
         selected: usize,
     },
     /// The attachments of the open email; Enter saves one.
@@ -166,6 +200,8 @@ pub enum Popup {
 pub(super) fn popup_selected(popup: &Popup) -> usize {
     match popup {
         Popup::Move { selected, .. }
+        | Popup::MoveTask { selected, .. }
+        | Popup::Notices { selected, .. }
         | Popup::Attachments { selected }
         | Popup::Versions { selected, .. }
         | Popup::Pick { selected, .. } => *selected,
@@ -321,6 +357,11 @@ impl App {
                     self.find_people(sharing, &text);
                 }
             }
+            Prompt::AddTask { list, parent } if !text.is_empty() => self.add_task(&list, parent, &text),
+            Prompt::NewTaskList { encrypted } if !text.is_empty() => self.add_task_list(&text, encrypted),
+            Prompt::RenameTaskList(list) if !text.is_empty() && text != list.name => {
+                self.rename_task_list(&list, &text)
+            }
             // Not trimmed: the code is read as typed (separators and case do not matter).
             Prompt::Unlock { reopen } if !text.is_empty() => self.unlocked(&input.text, reopen),
             Prompt::SavePart { name, data } if !text.is_empty() => {
@@ -364,7 +405,34 @@ impl App {
             {
                 self.calendar_key(key)
             }
+            // So do those of the tasks.
+            Popup::Info { .. }
+                if self.tab == Tab::Tasks
+                    && matches!(key.code, KeyCode::Char(' ' | 'x' | 'e' | 'E' | 's' | 'm' | 'D')) =>
+            {
+                self.tasks_key(key)
+            }
             Popup::Info { .. } => {}
+            Popup::MoveTask { task, lists, selected } => match key.code {
+                KeyCode::Enter => {
+                    if let Some(list) = lists.get(selected) {
+                        self.move_task(&task, list);
+                    }
+                }
+                KeyCode::Esc | KeyCode::Char('q') => {}
+                _ => {
+                    let selected = moved(selected, lists.len());
+                    self.popup = Some(Popup::MoveTask { task, lists, selected });
+                }
+            },
+            Popup::Notices { list, selected } => match key.code {
+                KeyCode::Enter | KeyCode::Char('a' | 'x') | KeyCode::Delete => self.notices_key(key, &list, selected),
+                KeyCode::Esc | KeyCode::Char('q' | '!') => {}
+                _ => {
+                    let selected = moved(selected, list.len());
+                    self.popup = Some(Popup::Notices { list, selected });
+                }
+            },
             Popup::Move { emails, selected } => match key.code {
                 KeyCode::Enter => {
                     self.popup = Some(Popup::Move { emails, selected });
@@ -579,7 +647,15 @@ impl App {
                         self.load_events();
                     }
                 }
+                KeyCode::Char('o') if matches!(what, Destroy::Tasks { instance: Some(_), .. }) => {
+                    let Destroy::Tasks { list, title, instance: Some(id), .. } = what else { return };
+                    self.delete_tasks(&list, &[id], format!("{title}: this task of the series deleted"));
+                }
                 KeyCode::Char('y') | KeyCode::Char('j') => match what {
+                    Destroy::Tasks { list, ids, title, .. } => {
+                        self.delete_tasks(&list, &ids, format!("{title} deleted"))
+                    }
+                    Destroy::TaskList { list, tasks } => self.delete_task_list(&list, tasks),
                     Destroy::Emails { ids } => {
                         let Some(account) = self.mail_account().map(str::to_owned) else { return };
                         if self.attempt(|app| block(mail::destroy_all(&app.client, &account, &ids))).is_some() {

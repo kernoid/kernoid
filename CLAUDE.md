@@ -64,7 +64,7 @@ window and the key store (`darwin/`, `android/` in Java, Linux and Windows throu
 `kit/client` (MIT) is kernoid's Rust SDK `kernoid-client`, async on tokio with `kernoid-http` (rustls on AWS-LC, post-quantum
 key exchange preferred): the session, method calls, uploads, downloads and push (`lib.rs`, `push.rs`); mail with
 threads, files with versions, sharing and links, calendars with scheduling, contacts (`mail`, `files`, `calendars`,
-`contacts`); HTML mail as text at the screen's width (`Email::text`, through kernoid-markup's `html`); the account's everyday settings over kernoid's own API (`account`); end-to-end encrypted mail and vaults on `kernoid_crypt::openpgp` (`e2e`, `e2e/vault.rs`), vaults on spaces through the foundation's streams (`e2e/spaces.rs`, `Vaults`: their store on the device, members by a recovery code sealed to the account's key, moving an OpenPGP vault onto a space); finding the server through `_jmap._tcp` (`srv`, DNS
+`contacts`), tasks (`tasks`; those of encrypted lists in `tasks/sealed.rs`, on `e2e/sealed.rs`: entries stored as the web app's `web/app/src/tasks` stores them – change both together); HTML mail as text at the screen's width (`Email::text`, through kernoid-markup's `html`); the account's everyday settings over kernoid's own API (`account`); end-to-end encrypted mail and vaults on `kernoid_crypt::openpgp` (`e2e`, `e2e/vault.rs`), vaults on spaces through the foundation's streams (`e2e/spaces.rs`, `Vaults`: their store on the device, members by a recovery code sealed to the account's key, moving an OpenPGP vault onto a space); finding the server through `_jmap._tcp` (`srv`, DNS
 messages by hickory-proto, over tokio's sockets); iCalendar and vCard files through kernoid-pim (`transfer`); logging in with OpenID Connect as kernoid's apps do –
 PKCE, the built-in client of the apps, the scope `urn:kernoid:data`, refresh (`oidc`; `Client::connect_with_token`,
 `set_access_token`). With the feature `keystore`, the system's key store (`kernoid_crypt::keystore`, re-exported: Keychain, Credential Manager, Secret Service; Android's Keystore is Java in kernoid_native) – the terminal app and the bridge of the apps keep their logins there. Tests run
@@ -146,9 +146,9 @@ SDK's, its and the TypeScript SDK's tests against a real kernoid (this checkout'
 the job `rust`.
 
 `tui` (AGPL) is the terminal app `kernoid-tui` (ratatui; `docs/tui.md`) on the SDK: what the user writes in their
-editor – messages (`src/compose.rs`), events and contacts (`src/forms.rs`) – is a library with tests; the screen is
+editor – messages (`src/compose.rs`), events, tasks and contacts (`src/forms.rs`) – and the order of tasks (`src/tasks.rs`) are a library with tests; the screen is
 `src/app/` (state and keys: `mod.rs` holds what all share and which keys go where, each area – mail, files, vaults,
-sharing, calendar, contacts, dialogs, mouse … – has a file of its own) and `src/ui.rs` (drawing). The SDK's calls run on a runtime of the app's own
+sharing, calendar, contacts, tasks, notices, dialogs, mouse … – has a file of its own) and `src/ui.rs` (drawing). The SDK's calls run on a runtime of the app's own
 (`kernoid_tui::RUNTIME`): the screen waits for each with `block`, the push stream and transfers run on it in the
 background. A **Cargo workspace of its own** like the kit – its dependencies are its own (and stay out of the server's
 image: `.dockerignore`), and CI checks it in a job of its own. The password comes from `KERNOID_PASSWORD`, a command or

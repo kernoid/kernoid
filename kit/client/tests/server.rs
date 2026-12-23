@@ -85,6 +85,55 @@ async fn a_file_up_down_changed_and_seen_by_push() {
     assert!(told, "push told nothing of FileNode");
 }
 
+/// Tasks in an encrypted list (KPR 0004, 17): the server counts them and knows nothing else.
+async fn encrypted_tasks(client: &Client, e2e: &mut kernoid_client::e2e::E2e, code: &str) {
+    use kernoid_client::tasks::sealed;
+    let zone = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+    assert!(e2e.collections_allowed());
+    let id = sealed::create_list(client, e2e, "Geheimes", Some("#3ddc97")).await.unwrap();
+    let list = tasks::lists(client).await.unwrap().into_iter().find(|list| list.id == id).unwrap();
+    assert!(list.is_encrypted());
+
+    let mut form = tasks::TaskForm::new("Überraschung planen", zone.clone());
+    form.due = Some("2027-01-04T18:00".parse().unwrap());
+    form.repeat = Some("daily".into());
+    let plan = sealed::create(client, e2e, &list, form.properties()).await.unwrap();
+    let whole = sealed::task(client, e2e, &list, &plan).await.unwrap().unwrap();
+    assert_eq!(tasks::TaskForm::of(&whole, zone), form);
+    let mut part = tasks::TaskForm::new("Torte", tasks::here()).properties();
+    part.insert("relatedTo".into(), serde_json::json!({ whole.uid.clone(): { "relation": { "parent": true } } }));
+    let cake = sealed::create(client, e2e, &list, part).await.unwrap();
+    // The server tells how many there are, not what they say.
+    assert_eq!(sealed::count(client, &list).await.unwrap(), 2);
+    assert!(tasks::tasks(client, &list).await.unwrap().is_empty());
+
+    // Of the series the instance to do; ticked off, the next.
+    let now: jiff::ZonedDateTime = "2027-01-07T12:00[Europe/Berlin]".parse().unwrap();
+    let open = sealed::current(client, e2e, &list, &now).await.unwrap().unwrap();
+    let today = open.iter().find(|task| task.whole_id() == plan).unwrap();
+    assert_eq!(today.due.as_deref(), Some("2027-01-07T18:00:00"));
+    sealed::complete_all(client, e2e, &list, &[today.id.clone(), cake.clone()], true).await.unwrap();
+    let after = sealed::current(client, e2e, &list, &now).await.unwrap().unwrap();
+    let due =
+        |closed: bool| after.iter().find(|t| t.whole_id() == plan && t.is_closed() == closed).unwrap().due.clone();
+    assert_eq!(
+        (due(false).as_deref(), due(true).as_deref()),
+        (Some("2027-01-08T18:00:00"), Some("2027-01-07T18:00:00"))
+    );
+    let cake_now = after.iter().find(|task| task.id == cake).unwrap();
+    assert_eq!((cake_now.is_closed(), cake_now.parent()), (true, Some(whole.uid.as_str())));
+
+    // Locked, nothing is read or written; with the recovery code again.
+    e2e.lock();
+    assert!(sealed::tasks(client, e2e, &list).await.unwrap().is_none());
+    assert!(sealed::create(client, e2e, &list, form.properties()).await.is_err());
+    e2e.unlock(code).unwrap();
+    sealed::destroy_all(client, e2e, &list, std::slice::from_ref(&cake)).await.unwrap();
+    assert_eq!(sealed::tasks(client, e2e, &list).await.unwrap().unwrap().len(), 1);
+    assert!(tasks::destroy_list(client, &list, false).await.is_err());
+    tasks::destroy_list(client, &list, true).await.unwrap();
+}
+
 /// What the browser does in a login: kernoid's login page logs in (here: `/v1/sessions` with the password) and
 /// finishes the auth request `authorize` parked; the callback URL comes back.
 async fn browser(login_url: &str, server: &str, address: &str, password: &str) -> String {
@@ -290,6 +339,8 @@ async fn a_vault_keeps_names_and_contents_from_the_server() {
     let made =
         client.set(&[FILENODE, kernoid_client::e2e::OPENPGP], "FileNode", &account, create, serde_json::json!({}));
     assert!(made.await.is_err());
+
+    encrypted_tasks(&client, &mut e2e, &code).await;
 
     // Nothing moves out of a vault.
     let moved = files::move_to(&client, &account, &file.id, None).await;

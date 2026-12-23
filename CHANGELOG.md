@@ -75,6 +75,13 @@ reactivates the account.
   pages; `Kernoid.watch` also tells of a connection that is back and of reminders), and in `kernoid_client::tasks` the
   form of a task (`TaskForm`), `current` – of a series the instance to do and the one done last –, `move_to` and the
   management of lists; `push::listen_with_alerts` hears `TaskAlert`.
+- **Tasks in the terminal app** (KPR 0004), its fifth area: what is due today over all lists, each list, one's own,
+  shared and end-to-end encrypted ones; adding, ticking off, subtasks, moving, series, privacy, and managing lists;
+  reminders while the app is open. `!` lists notices (KPR 0019). The help shows the area one is in first.
+- The terminal app forwards the attachments of end-to-end encrypted emails, and opens drafts to go on writing them
+  (`e`), encrypted ones too.
+- The Rust SDK reads and writes the tasks of end-to-end encrypted lists (`kernoid_client::tasks::sealed`), as the web
+  app stores them, and opens a draft for changing (`mail::draft`).
 - **Notifications in the app kit:** `kernoid_shell` has the inbox of notices behind a bell with the number of unread
   ones – on a phone behind the account –, where they are marked read or unread, deleted and opened: a feature answers
   `KFeature.pageFor` with its page for what a notice is about (tasks and files do), otherwise the notice's link opens in
@@ -429,6 +436,7 @@ reactivates the account.
   calendar or address book is one change. Two CalDAV writes with the same `If-Schedule-Tag-Match` could both be stored
   and send their messages; one gets 412 now. In Rust: `Groupware::change_event` and `change_contact`,
   `GroupwareError::Changed`.
+- The terminal app no longer locks an unlocked key again when something arrives while another area is open.
 
 ### Security
 
