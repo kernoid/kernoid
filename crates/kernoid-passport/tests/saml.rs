@@ -165,6 +165,7 @@ fn conditions_kernoid_cannot_say_yes_to_fail() {
 
     let in_response = format!("<saml:SubjectConfirmationData InResponseTo=\"{REQUEST}\"");
     let past = (Timestamp::now() - SignedDuration::from_mins(10)).strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let just = (Timestamp::now() - SignedDuration::from_secs(5)).strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
     for (from, to, why) in [
         (end, restriction("https://other.example/sp"), "a restriction kernoid is not in"),
         (end, format!("<x:Condition xmlns:x=\"urn:x\"/>{end}"), "an unknown condition"),
@@ -176,6 +177,7 @@ fn conditions_kernoid_cannot_say_yes_to_fail() {
             "not confirmed yet",
         ),
         ("SessionIndex=", format!("SessionNotOnOrAfter=\"{past}\" SessionIndex="), "a session that is over"),
+        ("SessionIndex=", format!("SessionNotOnOrAfter=\"{just}\" SessionIndex="), "a session that is just over"),
     ] {
         assert!(check(from, &to).is_err(), "{why}");
     }
@@ -636,4 +638,88 @@ async fn an_application_logout_logs_out_at_the_provider_too(pool: PgPool) {
     );
     let back = s.oidc.saml_slo(&s.instance, &redirect_query("SAMLResponse", &response, "logout", None)).await.unwrap();
     assert_eq!(back.as_deref(), Some("https://app.firma.de/logged-out?state=bye"));
+}
+
+/// `SessionNotOnOrAfter`: kernoid's session ends when the provider's does, however it came about – and never later.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn the_session_ends_with_the_one_at_the_provider(pool: PgPool) {
+    let events = EventStore::new(pool.clone());
+    let identity = Identity::new(events.clone());
+    let oidc = Oidc::new(events, MainKeys::new(Key::random().unwrap(), Vec::new()), "https");
+    let domain = |name: &str| DomainName::parse(name).unwrap();
+    let id = identity.add_instance("Firma", &domain("login.firma.de"), "test").await.unwrap();
+    let tenant = identity.add_tenant(id, "Firma", "test").await.unwrap();
+    identity.add_tenant_domain(id, tenant, &domain("firma.de"), "test").await.unwrap();
+    identity.trust_tenant_domain(id, tenant, &domain("firma.de"), "test").await.unwrap();
+    identity.set_registration(tenant, true, &[], "test").await.unwrap();
+    // Has the provider's address: linking it is proposed.
+    let bob = kernoid_accounts::Address::parse("bob@firma.de").unwrap();
+    identity.add_account(tenant, &bob, "Bob", "test").await.unwrap();
+    let instance = identity.instance_by_host("login.firma.de").await.unwrap().unwrap();
+    let signer = new_signer();
+    let settings = IdpSettings {
+        name: "ADFS".into(),
+        issuer: IDP.into(),
+        client_id: String::new(),
+        scopes: Vec::new(),
+        domains: Vec::new(),
+        auto_create: false,
+        auto_link: false,
+        sync_profile: false,
+        register: true,
+        saml: Some(SamlSettings {
+            sso_url: "https://idp.example/saml/sso".into(),
+            certificates: vec![STANDARD.encode(&signer.certificate)],
+            email_attribute: None,
+            name_attribute: None,
+            sign_requests: false,
+            slo_url: None,
+        }),
+    };
+    let idp = oidc.add_identity_provider(tenant, &settings, None, "test").await.unwrap();
+    // The one-time code of a login whose provider names `ends`.
+    let login = async |ends: Option<Timestamp>| -> HashMap<String, String> {
+        let start = open(&oidc, &instance, &oidc.start_idp_login(&instance, idp, None, None).await.unwrap()).await;
+        let query: HashMap<String, String> = start.query_pairs().into_owned().collect();
+        let request = kernoid_codec::deflate::inflate(&STANDARD.decode(&query["SAMLRequest"]).unwrap()).unwrap();
+        let request = String::from_utf8(request).unwrap();
+        let request = request.split("ID=\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
+        let mut xml = template("ext-bob", SP, &request, Timestamp::now() + SignedDuration::from_mins(5));
+        if let Some(ends) = ends {
+            let ends = ends.strftime("%Y-%m-%dT%H:%M:%SZ");
+            xml = xml.replace("SessionIndex=", &format!("SessionNotOnOrAfter=\"{ends}\" SessionIndex="));
+        }
+        let response = encode(&sign(&signer, &xml));
+        let back = oidc.saml_acs(&instance, Some(&query["RelayState"]), Some(&response), Some(&"b".repeat(43))).await;
+        kernoid_codec::percent::form::parse(back.split_once('#').unwrap().1).collect()
+    };
+    let meta = ClientMeta::default();
+    // Whole seconds, as the provider writes them.
+    let ends = Timestamp::from_second(Timestamp::now().as_second() + 20 * 60).unwrap();
+    let near = |found: Timestamp, wanted: Timestamp| (found.duration_since(wanted)).as_secs().abs() <= 5;
+
+    // A separate account instead of the proposed link.
+    let proposed = login(Some(ends)).await;
+    let link = proposed.get("link").unwrap_or_else(|| panic!("{proposed:?}"));
+    let session = oidc.register_instead(instance.id, link, &browser(), None, &meta).await.unwrap().session;
+    assert!(near(session.expires_at, ends), "{} {ends}", session.expires_at);
+
+    // The linked account from then on; a longer lifetime asked for changes nothing, a shorter one holds.
+    let week = Some(std::time::Duration::from_secs(7 * 24 * 3600));
+    let minute = Some(std::time::Duration::from_secs(60));
+    for (asked, wanted) in [(None, ends), (week, ends), (minute, Timestamp::now() + SignedDuration::from_mins(1))] {
+        let found = login(Some(ends)).await;
+        let session = oidc.exchange_idp_login(instance.id, &found["login"], &browser(), asked, &meta).await.unwrap();
+        assert!(near(session.session.expires_at, wanted), "{asked:?}: {}", session.session.expires_at);
+        let kept = identity.session(instance.id, &session.session.token).await.unwrap().expires_at;
+        assert!(near(kept, wanted), "{kept}");
+    }
+    // A provider that says nothing: as long as any session.
+    let found = login(None).await;
+    let session = oidc.exchange_idp_login(instance.id, &found["login"], &browser(), None, &meta).await.unwrap();
+    assert!(session.session.expires_at > Timestamp::now() + SignedDuration::from_hours(1));
+    // Over before the page fetched the session: there is none.
+    let found = login(Some(ends)).await;
+    sqlx::query!("UPDATE idp_logins SET session_ends_at = now() WHERE used_at IS NULL").execute(&pool).await.unwrap();
+    assert!(oidc.exchange_idp_login(instance.id, &found["login"], &browser(), None, &meta).await.is_err());
 }

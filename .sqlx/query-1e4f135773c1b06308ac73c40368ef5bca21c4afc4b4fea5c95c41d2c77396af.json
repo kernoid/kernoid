@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE idp_logins SET session_ends_at = now() WHERE used_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "1e4f135773c1b06308ac73c40368ef5bca21c4afc4b4fea5c95c41d2c77396af"
+}

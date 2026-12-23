@@ -9,7 +9,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 What a review of 0.10.0 found, and what the programs built on kernoid asked for.
 
-**Upgrading:** stop the old workers, run `kernoid migrate` (migrations 0171 to 0201), then start the new version: old workers
+**Upgrading:** stop the old workers, run `kernoid migrate` (migrations 0171 to 0202), then start the new version: old workers
 do not know the leases of the mail queue (0181).
 **Whoever ever changed the main key:** put the old one back into `encryption.previous_main_keys` and run `kernoid keys rewrap`
 again before removing it. Not everything it sealed was sealed again (below); `kernoid keys status` now counts all of it.
@@ -27,7 +27,8 @@ tenant have it as an unverified contact address: they do not log in with it, and
 confirm it on their account page with a code sent there, or an administrator marks it as verified. Accounts that exist are
 not changed.
 **SAML providers** that send no `InResponseTo` in `SubjectConfirmationData`, or conditions beyond audience, one-time use and
-proxy restriction, are refused. With transient NameIDs, `register` creates no accounts.
+proxy restriction, are refused. A session ends no later than the provider says its own does (`SessionNotOnOrAfter`): a
+provider that sends a few minutes there logs people out that often (docs/federation.md). With transient NameIDs, `register` creates no accounts.
 **Mail:** emails that IMAP programs marked `\Deleted` before the upgrade and had not expunged keep the mark only where it can
 only have been meant for that one mailbox; all others lose it and are simply there again.
 **JMAP clients that send large attachments:** `maxSizeAttachmentsPerEmail` is now the size of the largest message
@@ -260,6 +261,8 @@ or root, and nobody else may write in it.
 
 ### Changed
 
+- **The session ends with the one at the SAML provider:** if the assertion carries `SessionNotOnOrAfter`, kernoid's session
+  ends then at the latest – with an account registered instead of a proposed link, too. Without it, all is as before.
 - **Refusals of the relay say why in a fixed `code`** (KPR 0012, 5) beside the text: `removed`, `clock` with the relay's
   time, `deactivated`, `not_allowed`, `generation` with the latest one, `full`, `too_large`, `again`. Devices go by it
   instead of by the text, also in browsers and behind proxies that hide the answer's `Date`. Old devices and old relays

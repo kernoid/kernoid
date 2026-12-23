@@ -103,13 +103,15 @@ impl Identity {
     }
 
     /// A session for an account that logged in at an external identity provider – with a second factor if the
-    /// provider said so. Only for accounts that are active in an active tenant.
+    /// provider said so. It ends no later than `ends`, when the session at the provider does. Only for accounts that are
+    /// active in an active tenant.
     pub async fn create_external_session(
         &self,
         instance: Uuid,
         account: Uuid,
         multi_factor: bool,
         lifetime: Option<Duration>,
+        ends: Option<Timestamp>,
         client: &ClientMeta,
     ) -> Result<NewSession> {
         let info = self.account(account).await?;
@@ -122,7 +124,15 @@ impl Identity {
         if multi_factor {
             checks.push(CHECK_IDP_MFA.to_owned());
         }
-        let lifetime = lifetime.unwrap_or(crate::session::DEFAULT_LIFETIME).min(crate::session::MAX_LIFETIME);
+        let mut lifetime = lifetime.unwrap_or(crate::session::DEFAULT_LIFETIME).min(crate::session::MAX_LIFETIME);
+        if let Some(ends) = ends {
+            // Over since the provider answered: there is none any more.
+            let left = Duration::try_from(ends.duration_since(Timestamp::now())).unwrap_or_default();
+            if left.is_zero() {
+                return Err(IdentityError::InvalidSession);
+            }
+            lifetime = lifetime.min(left);
+        }
         self.open_session(instance, info, checks, lifetime, client).await
     }
 

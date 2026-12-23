@@ -94,6 +94,14 @@ multi-factor SAML authentication context), it counts as two – and satisfies a 
   redirect – unless the installation allows private networks (`outbound.allow_private_networks`) or leaves the check of
   the addresses to its proxy (`outbound.trust_proxy`, see [Configuration]({{ '/configuration/' | relative_url }})).
 
+### When the session ends (SAML)
+
+If the provider says when its own session ends (`SessionNotOnOrAfter` in the `AuthnStatement`), kernoid's ends then, too –
+earlier than the 8 hours, or what the login asked for, if need be, never later. The person logs in again, which the
+provider answers at once if it still knows them. A provider that sends a short time – some send the few minutes the
+assertion is good for – logs people out that often: change it there. Without it nothing changes. Offline access of
+applications outlives the session as ever.
+
 ### Single logout (SAML)
 
 A session that came from a SAML provider with an `slo_url` logs out there, too: logging out with

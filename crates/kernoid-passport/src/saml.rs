@@ -486,6 +486,8 @@ pub struct SamlLogin {
     pub multi_factor: bool,
     /// The provider's session, for single logout (`AuthnStatement/@SessionIndex`).
     pub session_index: Option<String>,
+    /// When the session at the provider ends (`SessionNotOnOrAfter`), if it says so: kernoid's ends then, too.
+    pub session_ends: Option<Timestamp>,
 }
 
 fn element_named(doc: &Document, id: NodeId, namespace: &str, local: &str) -> bool {
@@ -695,10 +697,15 @@ fn read_assertion(doc: &Document, assertion: NodeId, expected: &Expected<'_>) ->
     if !confirmed {
         return fail("the assertion's subject is not confirmed for this service");
     }
+    // kernoid's session ends when the provider's does, so there is no leeway: one that is over makes none.
+    let mut session_ends: Option<Timestamp> = None;
     for statement in children(doc, assertion, ASSERTION, "AuthnStatement") {
-        if time(doc.attribute(statement, "SessionNotOnOrAfter"))?.is_some_and(|end| end + leeway <= expected.now) {
-            return fail("the session at the provider has ended");
+        if let Some(end) = time(doc.attribute(statement, "SessionNotOnOrAfter"))? {
+            session_ends = Some(session_ends.map_or(end, |first| first.min(end)));
         }
+    }
+    if session_ends.is_some_and(|end| end <= expected.now) {
+        return fail("the session at the provider has ended");
     }
     let subject_value = text(doc, name_id);
     if subject_value.is_empty() || subject_value.len() > 255 {
@@ -733,6 +740,7 @@ fn read_assertion(doc: &Document, assertion: NodeId, expected: &Expected<'_>) ->
         attributes,
         multi_factor,
         session_index,
+        session_ends,
     })
 }
 

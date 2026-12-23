@@ -85,7 +85,8 @@ header `kernoid-csrf` and come from the instance's own origin (or its own login 
 a possible cross-site request forgery (`403`, `urn:kernoid:problem:csrf`). Logging out removes the cookie. A login UI
 on another site uses bearer tokens instead.
 
-- A session lasts 8 hours unless the login asks for another `lifetime_seconds`, at most 30 days. It ends at logout
+- A session lasts 8 hours unless the login asks for another `lifetime_seconds`, at most 30 days – and no longer than the
+  one at a SAML provider that says when it ends. It ends at logout
   (`DELETE /v1/sessions/current`), when its account or tenant is deactivated, when an administrator ends it, or when
   the account's password is set anew.
 - Failed logins are limited: 5 per login name and 50 per client address within 15 minutes; then `429` with

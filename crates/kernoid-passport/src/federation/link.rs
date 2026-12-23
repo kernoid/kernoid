@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use jiff::Timestamp;
 use kernoid_accounts::{Address, IdentityError, link::LinkInfo, session::ClientMeta};
 use uuid::Uuid;
 
@@ -23,6 +24,7 @@ struct ProposalRow {
     display_name: Option<String>,
     checks: Vec<String>,
     auth_request: Option<String>,
+    session_ends: Option<Timestamp>,
     /// Started from the account's own page.
     own: bool,
 }
@@ -210,7 +212,10 @@ impl Oidc {
         let account = self.identity.add_external_account(tenant, name, None, &creator).await?;
         self.identity.link_account(account, info.id, &row.subject, &creator).await?;
         let multi_factor = row.checks.iter().any(|check| check == kernoid_accounts::session::CHECK_IDP_MFA);
-        let session = self.identity.create_external_session(instance, account, multi_factor, lifetime, client).await?;
+        let session = self
+            .identity
+            .create_external_session(instance, account, multi_factor, lifetime, row.session_ends, client)
+            .await?;
         Ok(IdpLoginResult { session, auth_request: row.auth_request })
     }
 
@@ -220,7 +225,7 @@ impl Oidc {
         let id = Uuid::parse_str(id).map_err(|_| invalid())?;
         let row = sqlx::query!(
             r#"SELECT idp_id, proposal_account AS "existing!", subject AS "subject!", email AS "email!", display_name,
-                      checks, auth_request_id, link_account IS NOT NULL AS "own!"
+                      checks, auth_request_id, session_ends_at, link_account IS NOT NULL AS "own!"
                FROM idp_logins
                WHERE id = $1 AND instance_id = $2 AND handoff_hash = $3 AND used_at IS NULL AND expires_at > now()
                  AND proposal_account IS NOT NULL AND (browser_hash = $4 OR ($4::bytea IS NULL AND NOT $5))"#,
@@ -244,6 +249,7 @@ impl Oidc {
                 display_name: row.display_name,
                 checks: row.checks.unwrap_or_default(),
                 auth_request: row.auth_request_id,
+                session_ends: row.session_ends_at.map(|end| end.to_jiff()),
                 own: row.own,
             },
             info,

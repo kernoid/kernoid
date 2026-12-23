@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE idp_logins SET used_at = now()\n             WHERE id = $1 AND instance_id = $2 AND handoff_hash = $3 AND used_at IS NULL AND expires_at > now()\n                 AND account_id IS NOT NULL AND (browser_hash = $4 OR ($4::bytea IS NULL AND NOT $5))\n             RETURNING account_id, checks, auth_request_id, idp_id, saml_name_id, saml_name_id_format,\n                       saml_session_index",
+  "query": "UPDATE idp_logins SET used_at = now()\n             WHERE id = $1 AND instance_id = $2 AND handoff_hash = $3 AND used_at IS NULL AND expires_at > now()\n                 AND account_id IS NOT NULL AND (browser_hash = $4 OR ($4::bytea IS NULL AND NOT $5))\n             RETURNING account_id, checks, auth_request_id, idp_id, saml_name_id, saml_name_id_format,\n                       saml_session_index, session_ends_at",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,17 @@
             "name": "saml_session_index"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "session_ends_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "idp_logins",
+            "name": "session_ends_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -97,8 +108,9 @@
       false,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "5c6f9c2e833782283bf7f98e0f6d23f9ef77d37e32390f80b65571a17e361bc6"
+  "hash": "c482ba0b55851a7f49cca4844b335ca50243e5716d5ef370dfea3fd479bd02b9"
 }

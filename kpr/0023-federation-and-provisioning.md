@@ -165,11 +165,15 @@ RFC 8174) when, and only when, they appear in all capitals.
   element that was verified.
 - **Checks:** the one Assertion is taken only if a valid signature covers it or the Response around it (every
   signature present must verify); issuer, `InResponseTo` (of the Response and of the subject confirmation),
-  destination, recipient and time windows are checked, `SessionNotOnOrAfter` included. Every condition must hold (SAML
+  destination, recipient and time windows are checked. `SessionNotOnOrAfter` ends the session (below). Every condition must hold (SAML
   Core 2.5.1): kernoid is an audience of each `AudienceRestriction`, of which there is at least one; a condition other
   than that, `OneTimeUse` and `ProxyRestriction` refuses the assertion. The NameID is the subject; with
   a transient one – another at each login – nobody is registered; an `AuthnContextClassRef` for more than one factor counts as `idp_mfa`. An
   address the tenant's own SAML provider asserts on a verified domain of the tenant counts as verified.
+- **`SessionNotOnOrAfter`:** kernoid's session ends when the provider says its own does – the earliest of several
+  `AuthnStatement`s –, or before, by its own lifetime (KPR 0003, 11); so do the refresh tokens that live as long as the
+  session. One that is over makes no session, without leeway for clocks. A provider that sends none changes nothing.
+  Offline access lasts longer, as after a logout.
 - **kernoid's SAML key** (`saml_sp_keys`): RSA 2048, made at first use, sealed with the main key, with a self-signed
   certificate (ten years) that the metadata publishes for signing and encryption. With `sign_requests`, AuthnRequests
   are signed (redirect binding: RSA-SHA256 over the URL-encoded query, SAML Bindings 3.4.4.1).

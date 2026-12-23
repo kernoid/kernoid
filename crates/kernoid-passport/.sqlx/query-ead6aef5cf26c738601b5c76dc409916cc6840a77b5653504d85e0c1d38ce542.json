@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT idp_id, proposal_account AS \"existing!\", subject AS \"subject!\", email AS \"email!\", display_name,\n                      checks, auth_request_id, link_account IS NOT NULL AS \"own!\"\n               FROM idp_logins\n               WHERE id = $1 AND instance_id = $2 AND handoff_hash = $3 AND used_at IS NULL AND expires_at > now()\n                 AND proposal_account IS NOT NULL AND (browser_hash = $4 OR ($4::bytea IS NULL AND NOT $5))",
+  "query": "SELECT idp_id, proposal_account AS \"existing!\", subject AS \"subject!\", email AS \"email!\", display_name,\n                      checks, auth_request_id, session_ends_at, link_account IS NOT NULL AS \"own!\"\n               FROM idp_logins\n               WHERE id = $1 AND instance_id = $2 AND handoff_hash = $3 AND used_at IS NULL AND expires_at > now()\n                 AND proposal_account IS NOT NULL AND (browser_hash = $4 OR ($4::bytea IS NULL AND NOT $5))",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,17 @@
       },
       {
         "ordinal": 7,
+        "name": "session_ends_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "idp_logins",
+            "name": "session_ends_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "own!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -104,8 +115,9 @@
       true,
       true,
       true,
+      true,
       null
     ]
   },
-  "hash": "9ea14969f7995529326f089c47ffb701277cd8064d17b3a8f6d5ef060d74fd84"
+  "hash": "ead6aef5cf26c738601b5c76dc409916cc6840a77b5653504d85e0c1d38ce542"
 }

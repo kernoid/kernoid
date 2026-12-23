@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use jiff::Timestamp;
+use jiff_sqlx::ToSqlx;
 use kernoid_accounts::{
     Address, IdentityError, InstanceInfo,
     session::{ClientMeta, NewSession},
@@ -51,6 +52,8 @@ struct SamlSubject {
     name_id: String,
     format: Option<String>,
     session_index: Option<String>,
+    /// When the session at the provider ends, if it says so.
+    session_ends: Option<Timestamp>,
 }
 
 /// The answer of [`Oidc::exchange_idp_login`].
@@ -362,7 +365,16 @@ impl Oidc {
             Ok(Resolved::Account(account, checks)) => (account, checks),
             Ok(Resolved::Proposal { existing, subject: external, email, name, checks }) => {
                 return self
-                    .hand_over_proposal(instance, login, existing, &external, &email, name.as_deref(), &checks)
+                    .hand_over_proposal(
+                        instance,
+                        login,
+                        existing,
+                        &external,
+                        &email,
+                        name.as_deref(),
+                        &checks,
+                        subject.session_ends,
+                    )
                     .await;
             }
             Err(error) => {
@@ -383,7 +395,7 @@ impl Oidc {
         };
         let stored = sqlx::query!(
             "UPDATE idp_logins SET account_id = $2, checks = $3, handoff_hash = $4, saml_name_id = $5,
-                 saml_name_id_format = $6, saml_session_index = $7
+                 saml_name_id_format = $6, saml_session_index = $7, session_ends_at = $8
              WHERE id = $1 AND handoff_hash IS NULL",
             login.id,
             account,
@@ -392,6 +404,7 @@ impl Oidc {
             (!subject.name_id.is_empty()).then_some(subject.name_id.as_str()),
             subject.format,
             subject.session_index,
+            subject.session_ends.map(|end| end.to_sqlx()) as _,
         )
         .execute(self.pool())
         .await;
@@ -415,6 +428,7 @@ impl Oidc {
         email: &str,
         name: Option<&str>,
         checks: &[String],
+        session_ends: Option<Timestamp>,
     ) -> String {
         let request = login.auth_request.as_deref();
         let Ok(handoff) = random_secret("") else {
@@ -422,7 +436,7 @@ impl Oidc {
         };
         let stored = sqlx::query!(
             "UPDATE idp_logins SET proposal_account = $2, subject = $3, email = $4, display_name = $5, checks = $6,
-                 handoff_hash = $7
+                 handoff_hash = $7, session_ends_at = $8
              WHERE id = $1 AND handoff_hash IS NULL",
             login.id,
             existing,
@@ -431,6 +445,7 @@ impl Oidc {
             name,
             checks,
             &lookup_hash(&handoff)[..],
+            session_ends.map(|end| end.to_sqlx()) as _,
         )
         .execute(self.pool())
         .await;
@@ -564,6 +579,7 @@ impl Oidc {
             name_id: verified.subject,
             format: verified.name_id_format,
             session_index: verified.session_index,
+            session_ends: verified.session_ends,
         };
         Ok((found, subject))
     }
@@ -635,7 +651,7 @@ impl Oidc {
              WHERE id = $1 AND instance_id = $2 AND handoff_hash = $3 AND used_at IS NULL AND expires_at > now()
                  AND account_id IS NOT NULL AND (browser_hash = $4 OR ($4::bytea IS NULL AND NOT $5))
              RETURNING account_id, checks, auth_request_id, idp_id, saml_name_id, saml_name_id_format,
-                       saml_session_index",
+                       saml_session_index, session_ends_at",
             id,
             instance,
             &lookup_hash(code)[..],
@@ -649,7 +665,9 @@ impl Oidc {
         let account = row.account_id.ok_or_else(invalid)?;
         let multi_factor =
             row.checks.unwrap_or_default().iter().any(|check| check == kernoid_accounts::session::CHECK_IDP_MFA);
-        let session = self.identity.create_external_session(instance, account, multi_factor, lifetime, client).await?;
+        let ends = row.session_ends_at.map(|end| end.to_jiff());
+        let session =
+            self.identity.create_external_session(instance, account, multi_factor, lifetime, ends, client).await?;
         if let Some(name_id) = row.saml_name_id {
             sqlx::query!(
                 "INSERT INTO idp_sessions (session_id, idp_id, name_id, name_id_format, session_index)
