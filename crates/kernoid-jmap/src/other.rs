@@ -124,14 +124,21 @@ impl Context<'_> {
             });
             set.created(&mut self.created, creation, result);
         }
+        let mut canceled: Vec<Uuid> = Vec::new();
         // Taking back what is held (undoStatus "canceled"); nothing else of a submission changes.
         for (id, patch) in set.updates() {
+            // Who may not send as the account does not hear of what it sent either.
+            if !access.send_as {
+                set.updated(id, Err(SetError::not_found()));
+                continue;
+            }
             let cancels = patch.len() == 1 && patch.get("undoStatus").and_then(Value::as_str) == Some("canceled");
             let result = if !cancels {
                 Err(SetError::invalid("only undoStatus may change, to canceled"))
             } else if let Some(submission) = self.id(&id)
                 && mail.cancel_held(account, submission).await?
             {
+                canceled.push(submission);
                 Ok(())
             } else {
                 Err(SetError::new("cannotUnsend", "it was sent already, or never held"))
@@ -141,10 +148,29 @@ impl Context<'_> {
         set.refuse_destroys(&SetError::forbidden("submissions are kept"));
         let mut responses = set.finish("EmailSubmission/set", mail.state(account).await?)?;
 
-        // What follows on success (RFC 8621, 7.5): an implicit Email/set.
-        let email_of = |reference: &str| match reference.strip_prefix('#') {
-            Some(creation) => sent.iter().find(|(sent, _)| sent == creation).map(|(_, email)| *email),
-            None => self.id(reference),
+        // What follows on success (RFC 8621, 7.5): an implicit Email/set. It names submissions – by creation id, or by
+        // the id of one that was there –, and only what became of one here and now brings its email along.
+        let emails: HashMap<Uuid, Uuid> = match canceled.is_empty() {
+            true => HashMap::new(),
+            false => sqlx::query!(
+                "SELECT id, email_id FROM email_submissions WHERE account_id = $1 AND id = ANY($2)",
+                account,
+                &canceled
+            )
+            .fetch_all(mail.pool())
+            .await
+            .map_err(MethodError::server_fail)?
+            .into_iter()
+            .map(|row| (row.id, row.email_id))
+            .collect(),
+        };
+        let email_of = |reference: &str| {
+            let created = reference.strip_prefix('#');
+            let created = created.and_then(|creation| sent.iter().find(|(sent, _)| sent == creation));
+            match created {
+                Some((_, email)) => Some(*email),
+                None => emails.get(&self.id(reference)?).copied(),
+            }
         };
         let mut update = Object::new();
         for (reference, patch) in args.get("onSuccessUpdateEmail").and_then(Value::as_object).into_iter().flatten() {

@@ -640,6 +640,64 @@ async fn contents_are_loaded_within_limits(pool: PgPool) {
     assert_eq!(joined["notCreated"]["j"]["type"], "invalidProperties", "{joined}");
 }
 
+/// RFC 8621, 7.5: `onSuccess…` names submissions, and only those that this call created or took back.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_follows_a_submission_is_about_its_email(pool: PgPool) {
+    use kernoid_accounts::role::Principal;
+    let setup = setup(pool).await;
+    let (alice, bob) = (setup.caller("alice").await, setup.caller("bob").await);
+    let id = alice.account.to_string();
+    let mail = setup.jmap.mail();
+    let drafts = mail.mailbox_with_role(alice.account, Role::Drafts).await.unwrap();
+    let raw = b"From: alice@firma.example\r\nTo: bob@firma.example\r\nSubject: Later\r\n\r\nHi\r\n";
+    let new = NewEmail { mailbox_ids: vec![drafts], ..Default::default() };
+    let email = mail.import_email(alice.account, Bytes::from_static(raw), new).await.unwrap().id.to_string();
+    let (_, identities) = setup.one(&alice, "Identity/get", json!({ "accountId": id })).await;
+    let held = json!({
+        "identityId": identities["list"][0]["id"],
+        "emailId": email,
+        "envelope": {
+            "mailFrom": { "email": "alice@firma.example", "parameters": { "HOLDFOR": "60" } },
+            "rcptTo": [{ "email": "bob@firma.example" }],
+        },
+    });
+    let (_, set) = setup.one(&alice, "EmailSubmission/set", json!({ "accountId": id, "create": { "s": held } })).await;
+    let submission = set["created"]["s"]["id"].as_str().unwrap_or_else(|| panic!("{set}")).to_owned();
+    let flagged = async || mail.email(alice.account, email.parse().unwrap()).await.unwrap().keywords;
+    let cancel = |follows: &str| {
+        json!({
+            "accountId": id,
+            "update": { &submission: { "undoStatus": "canceled" } },
+            "onSuccessUpdateEmail": { follows: { "keywords/$flagged": true } },
+        })
+    };
+
+    // Bob reads Alice's mail, but may not send as her: what she sent is not his to take back.
+    let identity = &setup.identity;
+    identity
+        .set_mail_access(alice.account, Principal::Account(bob.account), None, "lrswite", false, WHO)
+        .await
+        .unwrap();
+    let answers = setup.call(&bob, json!([["EmailSubmission/set", cancel(&submission), "0"]])).await;
+    assert_eq!(answers["0"][0].1["notUpdated"][&submission]["type"], "notFound", "{answers:?}");
+    assert_eq!(answers["0"].len(), 1);
+
+    // The id of an email is no submission; nothing follows.
+    let nothing = json!({ "accountId": id, "onSuccessUpdateEmail": { &email: { "keywords/$flagged": true } } });
+    let answers = setup.call(&alice, json!([["EmailSubmission/set", nothing, "0"]])).await;
+    assert_eq!(answers["0"].len(), 1, "{answers:?}");
+    assert!(flagged().await.is_empty());
+
+    // Taken back: its email follows. A second time it fails, and nothing does.
+    let answers = setup.call(&alice, json!([["EmailSubmission/set", cancel(&submission), "0"]])).await;
+    assert!(answers["0"][0].1["updated"].as_object().unwrap().contains_key(&submission), "{answers:?}");
+    assert_eq!(answers["0"][1].0, "Email/set");
+    assert_eq!(flagged().await, ["$flagged"]);
+    let answers = setup.call(&alice, json!([["EmailSubmission/set", cancel(&submission), "0"]])).await;
+    assert_eq!(answers["0"][0].1["notUpdated"][&submission]["type"], "cannotUnsend");
+    assert_eq!(answers["0"].len(), 1);
+}
+
 /// What the web app sends: the email moved to Sent with `mailboxIds` as a whole, `$draft` removed by a patch.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn submissions_move_the_email_to_sent(pool: PgPool) {
