@@ -519,7 +519,9 @@
     },
     {
      "name": "sync",
-     "enables": [],
+     "enables": [
+      "kernoid-codec/idna"
+     ],
      "note": "A folder kept in step with a file store (`sync`, KPR 0005): changes, transfers, conflicts, the local state in SQLite."
     }
    ],
@@ -2350,6 +2352,10 @@
      "optional": false
     },
     {
+     "name": "rustix",
+     "optional": false
+    },
+    {
      "name": "serde",
      "optional": false
     },
@@ -2994,7 +3000,9 @@
    "features": [],
    "depends": [
     "kernoid-base",
-    "kernoid-client"
+    "kernoid-client",
+    "kernoid-crypt",
+    "kernoid-spaces"
    ],
    "optional": [],
    "external": [

@@ -272,7 +272,7 @@ pub(crate) async fn anonymous(State(state): State<AppState>, request: Request, n
 /// The bounds of every other request, for a transfer to a program's own route ([`crate::router_with`]) that comes
 /// without credentials. With some – valid or not – the route's handler sees to it that they are before it reads.
 pub(crate) async fn unknown_transfers(request: Request, next: Next) -> Response {
-    if has_credentials(request.headers()) {
+    if Credentials::of(request.headers()).is_some() {
         return next.run(request).await;
     }
     let bounded = |request: Request| request.map(|body| Body::new(Limited::new(body, crate::BODY_LIMIT)));
