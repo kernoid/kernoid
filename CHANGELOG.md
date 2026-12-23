@@ -471,6 +471,9 @@ read either. Nothing else about services needs care while both run.
 
 ### Fixed
 
+- **Web app, on small windows and phones**: the month's weekdays slid under the first row of days when something stood above
+  the calendar, such as the key to unlock; they keep their height now and stay in view when the days scroll. The sections'
+  bar at the bottom of a phone lay over every dialog and hid its last buttons.
 - **`ifInState` could miss a change of somebody else** (JMAP, RFC 8620, 5.3): it was compared before the first change of a call,
   and a change in between slipped through. It is now checked in the transaction of the first change, for mail, mailboxes,
   events, tasks, contacts, their collections and files, also when sharing is all that changes; such a call answers

@@ -348,7 +348,8 @@ input[type="checkbox"], input[type="radio"] { min-height: 0; accent-color: var(-
 .headers dd { margin: 0; word-break: break-word; }
 .body { white-space: pre-wrap; word-break: break-word; font: inherit; border-top: 1px solid var(--line); padding-top: 12px; }
 
-.overlay { position: fixed; inset: 0; background: rgb(4 8 12 / 0.55); backdrop-filter: blur(3px); display: grid; place-items: center; padding: 16px; z-index: 10; }
+/* Over the sections, which are a bar at the bottom on a phone. */
+.overlay { position: fixed; inset: 0; background: rgb(4 8 12 / 0.55); backdrop-filter: blur(3px); display: grid; place-items: center; padding: 16px; z-index: 16; }
 .dialog { width: min(640px, 100%); max-height: 100%; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: calc(var(--radius) + 4px); padding: calc(var(--space) * 2); box-shadow: var(--shadow); }
 .dialog > h2:first-child { margin-top: 0; }
 .dialog label { display: block; margin-bottom: 10px; }
@@ -373,7 +374,11 @@ a.button.primary { background: var(--accent); color: var(--accent-text); border-
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .answer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); margin: 10px 0; }
 
-.calendar { display: grid; grid-template-rows: auto auto auto 1fr; min-height: 0; padding: 12px 16px; gap: 8px; }
+/* What stands above the days comes and goes – an error, the key to unlock –: the days get what is left, and where that is
+   too little the page scrolls. */
+.calendar { display: flex; flex-direction: column; min-height: 0; overflow: auto; padding: 12px 16px; gap: 8px; }
+.calendar > * { flex: none; }
+.calendar > .month, .calendar > .timegrid { flex: 1 0 0; min-height: 320px; }
 .toolbar { display: flex; align-items: center; gap: 8px; }
 .toolbar h2 { margin: 0 0 0 8px; }
 .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.85rem; }
@@ -397,7 +402,7 @@ a.button.primary { background: var(--accent); color: var(--accent-text); border-
 .month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: auto repeat(6, minmax(90px, 1fr)); border: 1px solid var(--line); border-radius: var(--radius); overflow: auto; min-height: 0; }
 /* A row for screen readers; the days lie in the month's grid. */
 .week { display: contents; }
-.weekday { padding: 4px 6px; font-size: 0.8rem; color: var(--muted); border-bottom: 1px solid var(--line); min-height: 0; }
+.weekday { position: sticky; top: 0; z-index: 1; background: var(--surface); padding: 4px 6px; font-size: 0.8rem; color: var(--muted); border-bottom: 1px solid var(--line); }
 .day { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 4px; display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow: hidden; }
 .day.other { background: var(--panel); color: var(--muted); }
 .day.today .date { background: var(--accent); color: var(--accent-text); border-radius: 999px; padding: 0 6px; }
@@ -436,7 +441,7 @@ a.button.primary { background: var(--accent); color: var(--accent-text); border-
   }
   .sections a { flex: 1; flex-direction: column; gap: 2px; height: auto; padding: 6px 2px; font-size: 0.72rem; box-shadow: none; }
   .sections a.active { background: none; box-shadow: none; color: var(--accent); }
-  .shell > :not(.bar) { padding-bottom: 64px; }
+  .shell > :not(.bar, .overlay) { padding-bottom: 64px; }
   .toolbar { flex-wrap: wrap; }
   .month { grid-template-rows: auto repeat(6, minmax(64px, 1fr)); }
   .event .time { display: none; }
