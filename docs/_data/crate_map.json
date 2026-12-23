@@ -3051,7 +3051,7 @@
    "number": "0003",
    "title": "Accounts, logins and sessions",
    "status": "Partly implemented",
-   "abstract": "This document separates **who someone is** (the account), **how they log in** (logins) and **what they use** (services). An account is an id; it may be a mailbox, a login and a file owner, but need not be. The document defines the kinds of accounts, the login names that find an account, linking external identities, the services `mail` and `files`, registration, the session API every login runs on, second factors, the login UI with the account area, and recovery. How other software and other providers take part – OpenID Connect, SAML, SCIM, LDAP, service accounts – is KPR 0023.",
+   "abstract": "This document separates **who someone is** (the account), **how they log in** (logins) and **what they use** (services). An account is an id; it may be a mailbox, a login and a file owner, but need not be. The document defines the kinds of accounts, the login names that find an account, linking external identities, the services `mail`, `calendars` and `files`, registration, the session API every login runs on, second factors, the login UI with the account area, and recovery. How other software and other providers take part – OpenID Connect, SAML, SCIM, LDAP, service accounts – is KPR 0023.",
    "file": "kpr/0003-accounts-logins-services.md",
    "crates": [
     "kernoid-accounts",
