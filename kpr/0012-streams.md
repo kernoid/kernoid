@@ -385,7 +385,8 @@ relay leaves out – quotas by tenant, deactivated accounts, vaults, administrat
 
 - an account of the installation, with its session or an access token of kernoid's apps in the header
   `kernoid-session` – the space belongs to the account's tenant; or
-- anyone, on a relay open for a tenant (`relay.open_for_tenant`) – the space belongs to that tenant.
+- anyone, on a relay open for a tenant (`relay.open_for_tenant`) – the space belongs to that tenant. It cannot be
+  deleted while the configuration names it; a relay that starts and finds it deleted all the same is open for no one.
 
 **Quota.** A tenant's spaces together MUST NOT exceed its **relay quota** (event `tenant.relay_quota_set`; REST
 `/v1/relay/quota`, GraphQL `relayQuota`, CLI `kernoid relay quota`). What would exceed it is refused with

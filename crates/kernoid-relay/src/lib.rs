@@ -210,6 +210,11 @@ impl Relay {
         self
     }
 
+    /// The tenant whose storage keeps the spaces anyone founds, on an open relay.
+    pub fn open_for(&self) -> Option<Uuid> {
+        self.open_for
+    }
+
     fn with(db: Db, around: Around, domains: &[String], open_for: Option<Uuid>, founders: Arc<dyn Founders>) -> Self {
         // A domain's labels are needed for the life of the process; there are few, read once at start.
         let domains = domains

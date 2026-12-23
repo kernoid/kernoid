@@ -329,6 +329,10 @@ reactivates the account.
 
 ### Fixed
 
+- A tenant the relay is open for (`relay.open_for_tenant`) cannot be deleted while the configuration names it; a relay that
+  finds it deleted says so in the log and is open for no one.
+- Deleting an account, a service account or a tenant where the installation has no privacy answers 403 to whoever may not
+  delete, not that the service is off.
 - **Notices could not be deleted, nor expired ones cleaned up, where kernoid runs as a role of its own** (Compose, Helm, the
   operator): the statement needed a right on `notify_destroyed` the role never had.
 - **The relay could lose a large original**: of two uploads of the same one at the same time, the second left the object marked for

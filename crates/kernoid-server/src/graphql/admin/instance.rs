@@ -189,10 +189,8 @@ impl InstanceMutation {
         id: String,
         #[graphql(default)] with_content: bool,
     ) -> async_graphql::Result<bool> {
-        let (identity, admin) = admin(context).await?;
-        let tenant = uuid(&id, "the tenant")?;
-        let privacy = crate::privacy::of(state(context)?)?;
-        crate::removal::admin_remove_tenant(identity, privacy, &admin, tenant, with_content).await.map_err(error)?;
+        let (_, admin) = admin(context).await?;
+        crate::removal::admin_remove_tenant(state(context)?, &admin, uuid(&id, "the tenant")?, with_content).await?;
         Ok(true)
     }
 

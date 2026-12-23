@@ -231,7 +231,8 @@ pub(crate) async fn run(config: &Config, command: TenantCommand) -> error::Resul
         }
         TenantCommand::Remove { tenant, with_content } => {
             let stores = Stores::open(Arc::new(config.clone())).await?;
-            removal::remove_tenant(&stores.identity(), &stores.privacy()?, tenant, with_content, OPERATOR).await?;
+            let (identity, privacy, open_for) = (stores.identity(), stores.privacy()?, stores.open_tenant()?);
+            removal::remove_tenant(&identity, &privacy, open_for, tenant, with_content, OPERATOR).await?;
         }
         TenantCommand::Domains { tenant } => {
             for claim in identity.tenant_domains(tenant).await? {

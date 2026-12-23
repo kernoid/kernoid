@@ -23,7 +23,7 @@ use kernoid_store::{
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::{jobs::stores::PRIVACY_REQUESTS, stores::Stores};
+use crate::{AppState, errors::Answer, jobs::stores::PRIVACY_REQUESTS, stores::Stores};
 
 /// Who the worker's own steps are written by.
 const WORKER: &str = "system";
@@ -70,16 +70,24 @@ fn erasing(
     }
 }
 
-/// The same for a tenant: any hold in it refuses. The erasures of its accounts begin with the worker's next round.
+/// The same for a tenant: any hold in it refuses, and so does a relay that keeps the spaces anyone founds for it
+/// (`open_for`) – they would go on being founded for a tenant that is gone. The erasures of its accounts begin with the
+/// worker's next round.
 fn clearing(
     privacy: &Privacy,
     instance: Uuid,
     tenant: Uuid,
+    open_for: Option<Uuid>,
 ) -> impl for<'c> Fn(&'c mut PgConnection) -> InlineFuture<'c> + Clone + Send + Sync + 'static {
     let privacy = privacy.clone();
     move |connection| {
         let privacy = privacy.clone();
         Box::pin(async move {
+            if open_for == Some(tenant) {
+                let reason = "the relay is open for this tenant: change relay.open_for_tenant in the configuration and \
+                              restart kernoid first";
+                return Err(Error::Refused(Box::new(IdentityError::Refused(reason.into()))));
+            }
             privacy.refuse_held(connection, instance, tenant, None).await.map_err(passed)?;
             wake_worker(connection, privacy.events().pool()).await
         })
@@ -87,31 +95,31 @@ fn clearing(
 }
 
 /// Deletes an account of the tenant administered – with `service`, only a service account.
-pub(crate) async fn admin_remove_account(
-    identity: &Identity,
-    privacy: &Privacy,
-    admin: &Admin,
-    account: Uuid,
-    service: bool,
-) -> Result<(), IdentityError> {
+pub(crate) async fn admin_remove_account(state: &AppState, admin: &Admin, account: Uuid, service: bool) -> Answer<()> {
+    let (identity, privacy) = (&state.identity, crate::privacy::needed(state, admin, Permission::AccountsManage)?);
     let begin = erasing(privacy, (admin.instance(), admin.tenant()), account, &admin.creator());
     if service {
-        identity.admin_remove_service_account(admin, account, begin).await
+        identity.admin_remove_service_account(admin, account, begin).await?;
     } else {
-        identity.admin_remove_account(admin, account, begin).await
+        identity.admin_remove_account(admin, account, begin).await?;
     }
+    Ok(())
 }
 
 /// Deletes a tenant of the instance administered.
 pub(crate) async fn admin_remove_tenant(
-    identity: &Identity,
-    privacy: &Privacy,
+    state: &AppState,
     admin: &Admin,
     tenant: Uuid,
     with_content: bool,
-) -> Result<(), IdentityError> {
-    admin.require(Permission::TenantsManage)?;
-    identity.admin_remove_tenant(admin, tenant, with_content, clearing(privacy, admin.instance(), tenant)).await
+) -> Answer<()> {
+    let privacy = crate::privacy::needed(state, admin, Permission::TenantsManage)?;
+    #[cfg(feature = "relay")]
+    let open_for = state.relay.as_ref().and_then(kernoid_relay::Relay::open_for);
+    #[cfg(not(feature = "relay"))]
+    let open_for = None;
+    let begin = clearing(privacy, admin.instance(), tenant, open_for);
+    Ok(state.identity.admin_remove_tenant(admin, tenant, with_content, begin).await?)
 }
 
 /// Deletes an account, for the operator.
@@ -126,16 +134,17 @@ pub async fn remove_account(
     identity.remove_account(account, by, erasing(privacy, (instance, tenant), account, by)).await
 }
 
-/// Deletes a tenant, for the operator.
+/// Deletes a tenant, for the operator. `open_for` is the one the relay is open for ([`Stores::open_tenant`]).
 pub async fn remove_tenant(
     identity: &Identity,
     privacy: &Privacy,
+    open_for: Option<Uuid>,
     tenant: Uuid,
     with_content: bool,
     by: &str,
 ) -> Result<(), IdentityError> {
     let instance = identity.tenant_instance(tenant).await?;
-    identity.remove_tenant(instance, tenant, with_content, by, clearing(privacy, instance, tenant)).await
+    identity.remove_tenant(instance, tenant, with_content, by, clearing(privacy, instance, tenant, open_for)).await
 }
 
 /// Why the worker could not clear a deleted tenant; it tries again.

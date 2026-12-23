@@ -199,7 +199,8 @@ Service accounts are deleted the same way (`DELETE /v1/service-accounts/{id}`), 
 `DELETE /v1/instance/tenants/{id}`, GraphQL `removeTenant`, `kernoid tenant remove <TENANT>`. Everything it owns goes with it: accounts and
 what they kept, drives, groups, projects with their applications, its domains, webhooks, settings and keys. While it still
 holds active accounts, drives or projects this has to be said: `with_content=true` (`--with-content`). Any hold in the
-tenant refuses it. Its domains are free at once, also for a new tenant of the same name. The audit log keeps its events,
+tenant refuses it. The tenant the relay is open for
+(`relay.open_for_tenant`) stays until the configuration names another. Its domains are free at once, also for a new tenant of the same name. The audit log keeps its events,
 and with them the names of its groups, projects and domains.
 
 A drive, which is nobody's, is removed with
