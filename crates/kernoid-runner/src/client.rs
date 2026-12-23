@@ -18,7 +18,7 @@ use kernoid_config::bail;
 use kernoid_config::error;
 
 /// A job handed to this runner.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct RunnerJob {
     pub id: Uuid,
     pub kind: String,
@@ -26,6 +26,18 @@ pub struct RunnerJob {
     pub attempt: u32,
     pub max_attempts: u32,
     pub lease_seconds: u64,
+}
+
+/// Without the payload, which may hold secrets.
+impl std::fmt::Debug for RunnerJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let RunnerJob { id, kind, attempt, .. } = self;
+        f.debug_struct("RunnerJob")
+            .field("id", id)
+            .field("kind", kind)
+            .field("attempt", attempt)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -104,6 +116,8 @@ fn checked_url(value: &str, what: &str) -> error::Result<Url> {
 #[derive(Debug, Clone)]
 pub struct Client {
     http: kernoid_http::Client,
+    /// For results: as long as bytes move, however large they are.
+    uploads: kernoid_http::Client,
     base: String,
     credentials: Arc<Credentials>,
     fetched: Arc<Mutex<Fetched>>,
@@ -117,14 +131,11 @@ impl Client {
         if let Credentials::ServiceAccount { issuer, .. } = &credentials {
             checked_url(issuer, "the issuer")?;
         }
-        let http = kernoid_http::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            // A claim waits up to 50 s on the server.
-            .timeout(Duration::from_secs(90))
-            .redirects(3)
-            .build()?;
+        let builder = || kernoid_http::Client::builder().connect_timeout(Duration::from_secs(10)).redirects(3);
         Ok(Client {
-            http,
+            // A claim waits up to 50 s on the server.
+            http: builder().timeout(Duration::from_secs(90)).build()?,
+            uploads: builder().read_timeout(Duration::from_secs(90)).build()?,
             base: base.trim_end_matches('/').to_owned(),
             credentials: Arc::new(credentials),
             fetched: Arc::new(Mutex::new(Fetched::default())),
@@ -220,12 +231,18 @@ impl Client {
         Ok(Some(response.error_for_status()?.json(MAX_ANSWER).await?))
     }
 
-    pub async fn heartbeat(&self, job: Uuid) -> error::Result<Beat> {
+    /// A route of a job. Every request says which attempt it is of: one that comes late – of a job this runner lost and
+    /// was handed again – is not taken for the new one's.
+    fn of(&self, job: &RunnerJob, what: &str) -> String {
+        format!("/jobs/{}/{what}?attempt={}", job.id, job.attempt)
+    }
+
+    pub async fn heartbeat(&self, job: &RunnerJob) -> error::Result<Beat> {
         #[derive(Deserialize)]
         struct Heartbeat {
             cancel: bool,
         }
-        let response = self.post(&format!("/jobs/{job}/heartbeat"), &json!({})).await?;
+        let response = self.post(&self.of(job, "heartbeat"), &json!({})).await?;
         if response.status() == Status::CONFLICT {
             return Ok(Beat::Lost);
         }
@@ -233,24 +250,33 @@ impl Client {
         Ok(if beat.cancel { Beat::Cancel } else { Beat::Keep })
     }
 
-    pub async fn logs(&self, job: Uuid, lines: &[LogLine]) -> error::Result<()> {
-        self.post(&format!("/jobs/{job}/logs"), &json!({ "lines": lines })).await?.error_for_status()?;
+    /// Sends lines; false when the job is not this runner's any more.
+    pub async fn logs(&self, job: &RunnerJob, lines: &[LogLine]) -> error::Result<bool> {
+        let response = self.post(&self.of(job, "logs"), &json!({ "lines": lines })).await?;
+        if response.status() == Status::CONFLICT {
+            return Ok(false);
+        }
+        response.error_for_status()?;
+        Ok(true)
+    }
+
+    pub async fn result(&self, job: &RunnerJob, name: &str, bytes: bytes::Bytes) -> error::Result<()> {
+        let url = format!("{}{}", self.base, self.of(job, &format!("results/{name}")));
+        self.send(|token| self.uploads.put(&url).bearer_auth(token).body(bytes.clone())).await?.error_for_status()?;
         Ok(())
     }
 
-    pub async fn result(&self, job: Uuid, name: &str, bytes: bytes::Bytes) -> error::Result<()> {
-        let url = format!("{}/jobs/{job}/results/{name}", self.base);
-        self.send(|token| self.http.put(&url).bearer_auth(token).body(bytes.clone())).await?.error_for_status()?;
-        Ok(())
-    }
-
-    pub async fn finish(&self, job: Uuid, finish: &Finish) -> error::Result<()> {
+    /// Ends a job. One that is not this runner's any more needs no end.
+    pub async fn finish(&self, job: &RunnerJob, finish: &Finish) -> error::Result<()> {
         let body = match finish {
             Finish::Done => json!({ "end": "done" }),
             Finish::Retry(reason) => json!({ "end": "retry", "reason": reason }),
             Finish::Failed(error) => json!({ "end": "failed", "error": error }),
         };
-        self.post(&format!("/jobs/{job}/finish"), &body).await?.error_for_status()?;
+        let response = self.post(&self.of(job, "finish"), &body).await?;
+        if response.status() != Status::CONFLICT {
+            response.error_for_status()?;
+        }
         Ok(())
     }
 }
