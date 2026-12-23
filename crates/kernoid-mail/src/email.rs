@@ -6,13 +6,14 @@ use std::collections::BTreeSet;
 use bytes::Bytes;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use kernoid_store::garbage;
+use kernoid_store::{garbage, holds::Held};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
     Locked, Mail, MailError, Result, blob_key,
     changes::{Change, ObjectType, record},
+    holder::KIND,
     mailbox::{next_uid, owned},
     parse::{self, Mailbox, Summary},
     thread,
@@ -112,10 +113,36 @@ fn unread(keywords: &BTreeSet<String>) -> bool {
     !keywords.contains(Keyword::SEEN) && !keywords.contains(Keyword::DRAFT)
 }
 
+/// Those of `emails` that a hold keeps from being destroyed: all of them, or those held as such, by their thread or by a
+/// mailbox they are in.
+pub(crate) async fn kept(
+    tx: &mut Transaction<'static, Postgres>,
+    held: &Held,
+    emails: &[Uuid],
+) -> Result<BTreeSet<Uuid>> {
+    if held.all_of(KIND) {
+        return Ok(emails.iter().copied().collect());
+    }
+    if held.objects().is_empty() || emails.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    Ok(sqlx::query_scalar!(
+        "SELECT id FROM emails e WHERE id = ANY($1) AND (id = ANY($2) OR thread_id = ANY($2)
+           OR EXISTS (SELECT 1 FROM email_mailboxes em WHERE em.email_id = e.id AND em.mailbox_id = ANY($2)))",
+        emails,
+        held.objects(),
+    )
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect())
+}
+
 /// Removes an email from one mailbox it is not only in.
 pub(crate) async fn leave_mailbox(
     tx: &mut Transaction<'static, Postgres>,
     locked: &Locked,
+    held: &Held,
     modseq: i64,
     email: Uuid,
     mailbox: Uuid,
@@ -128,6 +155,7 @@ pub(crate) async fn leave_mailbox(
     .fetch_optional(&mut **tx)
     .await?;
     if let Some(uid) = uid {
+        held.left(tx, locked.tenant, email, &[mailbox]).await?;
         expunged(tx, mailbox, uid, modseq).await?;
     }
     sqlx::query!("UPDATE email_mailboxes SET modseq = $2 WHERE email_id = $1", email, modseq)
@@ -398,6 +426,10 @@ impl Mail {
         .await?;
         record(&mut tx, account, modseq, ObjectType::Email, id, Change::Created).await?;
         if let Some(old) = replaces {
+            let held = locked.held(&mut tx).await?;
+            if !kept(&mut tx, &held, &[old]).await?.is_empty() {
+                return Err(MailError::Held);
+            }
             destroy_in(&mut tx, &mut locked, modseq, old).await?;
         }
         tx.commit().await?;
@@ -489,8 +521,10 @@ impl Mail {
         for mailbox in wanted.difference(&current) {
             owned(&mut tx, account, *mailbox).await?;
         }
+        let left: Vec<Uuid> = current.difference(&wanted).copied().collect();
+        locked.held(&mut tx).await?.left(&mut tx, locked.tenant, email, &left).await?;
         let modseq = locked.next_modseq(&mut tx).await?;
-        for mailbox in current.difference(&wanted) {
+        for mailbox in &left {
             let uid = sqlx::query_scalar!(
                 "DELETE FROM email_mailboxes WHERE email_id = $1 AND mailbox_id = $2 RETURNING uid",
                 email,
@@ -522,10 +556,21 @@ impl Mail {
         Ok(())
     }
 
-    /// Destroys an email; its object is removed by the worker.
+    /// Refuses if a hold keeps one of these emails from being destroyed – before a move between stores copies them.
+    pub async fn refuse_held(&self, account: Uuid, emails: &[Uuid]) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let held = self.open(&mut tx, account).await?.held(&mut tx).await?;
+        if kept(&mut tx, &held, emails).await?.is_empty() { Ok(()) } else { Err(MailError::Held) }
+    }
+
+    /// Destroys an email, unless a hold keeps it; its object is removed by the worker.
     pub async fn destroy_email(&self, account: Uuid, email: Uuid) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         let mut locked = self.lock(&mut tx, account).await?;
+        let held = locked.held(&mut tx).await?;
+        if !kept(&mut tx, &held, &[email]).await?.is_empty() {
+            return Err(MailError::Held);
+        }
         let modseq = locked.next_modseq(&mut tx).await?;
         destroy_in(&mut tx, &mut locked, modseq, email).await?;
         tx.commit().await?;

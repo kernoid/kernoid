@@ -2331,13 +2331,18 @@ input NewLimit {
 
 input NewPrivacyHold {
 	"""
-	Everything kept about this account; either this or `kind`.
+	Everything kept about this account; one of `account`, `kind` and `object` is given.
 	"""
 	account: String
 	"""
 	Everything of this kind in the tenant, as the inventory names it.
 	"""
 	kind: String
+	"""
+	One object of the tenant and what is in it, by the id JMAP names it with: a message, thread or mailbox, a file,
+	folder or vault, a calendar, task list or address book, an event, task or contact, or a space.
+	"""
+	object: String
 	reason: String!
 	"""
 	When it ends by itself, in RFC 3339; left out: when it is lifted.
@@ -2523,7 +2528,8 @@ type PrivacyHold {
 	"""
 	kind: String
 	"""
-	… or one object, by its id. Programs set these; what is of the same kind and account is kept with it.
+	… or one object, by its id: a message, thread or mailbox, a file, folder or vault, a calendar, task list or address
+	book, an entry of one, or a space. When its account is erased, what is of the same kind is kept with it.
 	"""
 	object: String
 	reason: String!
@@ -2678,6 +2684,10 @@ type PrivacyRequest {
 	`on_time`, `due_soon` or `overdue`.
 	"""
 	standing: String!
+	"""
+	Whether it can still be withdrawn. An erasure of a tenant without a grace period never can: it begins at once.
+	"""
+	canWithdraw: Boolean!
 	"""
 	Until when an erasure can be withdrawn.
 	"""

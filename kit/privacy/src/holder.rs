@@ -142,6 +142,11 @@ pub trait Holder: Send + Sync {
         subject: &'a Subject,
         ids: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<(String, String)>, HolderError>>;
+    /// The kind of the object `id` kept here, whoever's it is, if a hold can name it by itself: it is asked before such a
+    /// hold is set, so that none is set on what is not there. What a holder names here it also keeps from being deleted.
+    fn kind_of<'a>(&'a self, _tenant: &'a str, _id: &'a str) -> BoxFuture<'a, Result<Option<String>, HolderError>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
     /// Everything about the subject, as entries of the archive.
     fn export<'a>(
         &'a self,

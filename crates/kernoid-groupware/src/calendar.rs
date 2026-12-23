@@ -11,6 +11,7 @@ use crate::{
     Groupware, GroupwareError, Result, Viewer, alerts,
     changes::{self, Change, Entry, Guests, ObjectType},
     check_collection_name,
+    holder::CALENDARS,
 };
 
 /// What a collection is to JMAP: a calendar, a task list, or – taking both – each of them.
@@ -508,12 +509,12 @@ impl Groupware {
         )
         .fetch_all(change.connection())
         .await?;
-        let sealed = if keep.is_empty() { crate::sealed::sizes(change.connection(), id).await? } else { Vec::new() };
+        let sealed = if keep.is_empty() { crate::sealed::items(change.connection(), id).await? } else { Vec::new() };
         if (!objects.is_empty() || !sealed.is_empty()) && !remove_contents {
             return Err(GroupwareError::NotEmpty);
         }
         let modseq = change.next_modseq().await?;
-        let mut freed: i64 = sealed.iter().sum();
+        let mut freed: i64 = sealed.iter().map(|item| item.size).sum();
         for object in &objects {
             freed += object.size;
             // A guest does not remove what it may not destroy, or does not know of.
@@ -529,6 +530,13 @@ impl Groupware {
             changes::record(change.connection(), account, modseq, entry).await?;
         }
         let ids: Vec<Uuid> = objects.iter().map(|object| object.id).collect();
+        // Refused, the transaction is given up, and everything stays.
+        let held = change.held().await?;
+        let entries: Vec<Uuid> = sealed.iter().map(|item| item.id).collect();
+        let empty = ids.is_empty() && entries.is_empty();
+        if held.one_of(&[id]) || held.one_of(&ids) || held.one_of(&entries) || !empty && held.all_of(CALENDARS) {
+            return Err(GroupwareError::Held);
+        }
         sqlx::query!("DELETE FROM calendar_events WHERE account_id = $1 AND id = ANY($2)", account, &ids)
             .execute(change.connection())
             .await?;

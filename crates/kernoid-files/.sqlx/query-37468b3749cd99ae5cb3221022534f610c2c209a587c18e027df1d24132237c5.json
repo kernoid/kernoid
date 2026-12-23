@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT f.tenant_id, f.modseq, f.used_bytes, coalesce(a.files_quota, t.default_files_quota) AS files_quota\n             FROM file_accounts f JOIN accounts a ON a.id = f.account_id JOIN tenants t ON t.id = a.tenant_id\n             WHERE f.account_id = $1",
+  "query": "SELECT f.tenant_id, f.modseq, f.used_bytes, coalesce(a.files_quota, t.default_files_quota) AS files_quota,\n                    EXISTS (SELECT 1 FROM privacy_holds h WHERE h.owner = f.tenant_id AND h.lifted_at IS NULL) AS \"holds!\"\n             FROM file_accounts f JOIN accounts a ON a.id = f.account_id JOIN tenants t ON t.id = a.tenant_id\n             WHERE f.account_id = $1",
   "describe": {
     "columns": [
       {
@@ -41,6 +41,12 @@
         "name": "files_quota",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "holds!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -52,8 +58,9 @@
       false,
       false,
       false,
+      null,
       null
     ]
   },
-  "hash": "9bf8fab589fcf0e75042b997adc7913955fd95e2201a00069f5ecd59c94bb1e8"
+  "hash": "37468b3749cd99ae5cb3221022534f610c2c209a587c18e027df1d24132237c5"
 }

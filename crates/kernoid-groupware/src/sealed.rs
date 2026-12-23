@@ -12,6 +12,8 @@ use uuid::Uuid;
 use crate::{
     Groupware, GroupwareError, Result,
     changes::{self, Change, Entry, ObjectType},
+    holder::{CALENDARS, CONTACTS},
+    keep,
 };
 
 /// The largest entry taken (the table's limit).
@@ -53,10 +55,17 @@ pub(crate) async fn refuse_plain(connection: &mut PgConnection, collection: Uuid
     if sealed { Err(GroupwareError::Invalid("the collection is end-to-end encrypted".into())) } else { Ok(()) }
 }
 
-/// The sizes of a collection's encrypted entries – what destroying it frees.
-pub(crate) async fn sizes(connection: &mut PgConnection, collection: Uuid) -> Result<Vec<i64>> {
-    Ok(sqlx::query_scalar!(
-        r#"SELECT length(data)::bigint AS "size!" FROM sealed_items WHERE collection_id = $1"#,
+/// An encrypted entry, without its content.
+pub(crate) struct Item {
+    pub id: Uuid,
+    pub size: i64,
+}
+
+/// A collection's encrypted entries, with the sizes that destroying it frees.
+pub(crate) async fn items(connection: &mut PgConnection, collection: Uuid) -> Result<Vec<Item>> {
+    Ok(sqlx::query_as!(
+        Item,
+        r#"SELECT id, length(data)::bigint AS "size!" FROM sealed_items WHERE collection_id = $1"#,
         collection
     )
     .fetch_all(connection)
@@ -208,6 +217,14 @@ impl Groupware {
 
     pub async fn destroy_sealed_item(&self, account: Uuid, collection: Uuid, id: Uuid) -> Result<()> {
         let mut change = self.change(account).await?;
+        let held = change.held().await?;
+        if !held.is_empty() {
+            let calendar =
+                sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM calendars WHERE id = $1) AS "is!""#, collection)
+                    .fetch_one(change.connection())
+                    .await?;
+            keep(&held, if calendar { CALENDARS } else { CONTACTS }, &[id, collection])?;
+        }
         let size = sqlx::query_scalar!(
             r#"DELETE FROM sealed_items WHERE id = $1 AND account_id = $2 AND collection_id = $3
                RETURNING length(data)::bigint AS "size!""#,

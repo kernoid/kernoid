@@ -96,6 +96,9 @@ impl IntoResponse for Failure {
                 FilesError::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
                 FilesError::OverQuota => StatusCode::INSUFFICIENT_STORAGE,
                 FilesError::Locked => StatusCode::LOCKED,
+                error @ FilesError::Held => {
+                    return Problem::new(StatusCode::FORBIDDEN).detail(error.to_string()).into_response();
+                }
                 // Malware is forbidden content, as WebDAV servers commonly answer; a scanner away is a pause.
                 FilesError::Refused(kernoid_store::scan::Refused::Infected(name)) => {
                     return Problem::new(StatusCode::FORBIDDEN)
@@ -461,6 +464,9 @@ async fn dispatch(
                 // A move between stores is a copy there and a delete here: it needs the right to delete first.
                 if method.as_str() == "MOVE" && !view.rights(node.id).contains(kernoid_files::Rights::DELETE) {
                     return Err(StatusCode::FORBIDDEN.into());
+                }
+                if method.as_str() == "MOVE" {
+                    files.refuse_held(store.owner, node.id).await?;
                 }
                 files.copy_tree(&other.access, &view, node, parent_id, name.clone(), &options).await?;
                 if method.as_str() == "MOVE" {

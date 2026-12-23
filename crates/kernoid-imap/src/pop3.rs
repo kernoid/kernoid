@@ -7,6 +7,7 @@ use std::{collections::BTreeSet, net::IpAddr, sync::Arc};
 
 use kernoid_accounts::IdentityError;
 use kernoid_mail::{MailError, MailboxEntry, Role};
+use kernoid_store::holds::REFUSAL;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
@@ -359,7 +360,11 @@ impl Session {
             return self.reply("+OK Bye");
         }
         match self.inner.mail.remove_from_mailbox(maildrop.account, maildrop.inbox, &uids).await {
-            Ok(removed) => self.reply(format!("+OK Bye; {} messages deleted", removed.len())),
+            // RFC 1939, 6: some were not removed.
+            Ok(removed) if removed.held > 0 => {
+                self.reply(format!("-ERR [SYS/PERM] {} messages deleted, {REFUSAL}", removed.uids.len()));
+            }
+            Ok(removed) => self.reply(format!("+OK Bye; {} messages deleted", removed.uids.len())),
             Err(error) => {
                 tracing::warn!(%error, "deleting POP3 messages");
                 self.reply("-ERR [SYS/TEMP] Some deleted messages were not removed");

@@ -6,13 +6,14 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use futures_util::StreamExt;
 use jiff::Timestamp;
-use kernoid_accounts::account::AccountInfo;
+use kernoid_accounts::{IdentityError, account::AccountInfo};
 use kernoid_config::{
     Config, bail, ensure,
     error::{self, Context},
 };
-use kernoid_platform::privacy::{Covers, Hold, Kind, Rule};
+use kernoid_platform::privacy::{Covers, Hold, Kind, Privacy, Rule};
 use kernoid_server::{privacy as rules, stores::Stores};
+use kernoid_store::events::EventStore;
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
@@ -40,15 +41,19 @@ kernoid_base::commands! {
         Erasures { tenant: Uuid },
         /// The holds in force in a tenant.
         Holds { tenant: Uuid },
-        /// Set a hold: nothing it covers is erased until it ends.
+        /// Set a hold: nothing it covers is erased or deleted for good until it ends.
         Hold {
             tenant: Uuid,
             /// Everything kept about this account.
             #[arg(long, conflicts = "kind")]
             account: Option<Uuid>,
-            /// Everything of this kind in the tenant; this or `--account`.
-            #[arg(long)]
+            /// Everything of this kind in the tenant.
+            #[arg(long, conflicts = "object")]
             kind: Option<String>,
+            /// One object and what is in it, by its id: a message, thread, mailbox, file, folder, vault, calendar, task list,
+            /// address book, an entry of one, or a space.
+            #[arg(long, conflicts = "account")]
+            object: Option<String>,
             #[arg(long)]
             reason: String,
             /// When it ends by itself (RFC 3339); without it, when it is lifted.
@@ -57,6 +62,9 @@ kernoid_base::commands! {
         },
         /// Lift a hold.
         Lift { tenant: Uuid, hold: Uuid },
+        /// After restoring a backup, before `kernoid migrate`: take an account or a tenant – with its people – off the list of
+        /// erased subjects, so that it is not erased again. Nothing else may run meanwhile.
+        BringBack { id: Uuid },
         /// How long kinds of data are kept: shown, or set for one kind (`--minimum`, `--maximum`; `none` for no such rule).
         Retention {
             tenant: Uuid,
@@ -171,7 +179,10 @@ pub(crate) async fn run(config: &Arc<Config>, command: PrivacyCommand) -> error:
             println!("{id}");
             if kind == Kind::Erase {
                 let periods = privacy.periods(account.instance, account.tenant).await?;
-                eprintln!("it can be withdrawn for {} days; after that the data is gone for good", periods.grace_days);
+                match periods.grace_days {
+                    0 => eprintln!("the tenant has no grace period: it begins at once and cannot be withdrawn"),
+                    days => eprintln!("it can be withdrawn for {days} days; after that the data is gone for good"),
+                }
             }
         }
         PrivacyCommand::Withdraw { request } => {
@@ -220,20 +231,25 @@ pub(crate) async fn run(config: &Arc<Config>, command: PrivacyCommand) -> error:
                 println!("{}\t{covers}\tuntil {}\t{}", hold.id, time(hold.hold.end), hold.hold.reason);
             }
         }
-        PrivacyCommand::Hold { tenant, account, kind, reason, end } => {
+        PrivacyCommand::Hold { tenant, account, kind, object, reason, end } => {
             let instance = identity.tenant_instance(tenant).await?;
-            let covers = match (account, kind) {
-                (Some(account), _) => {
+            let covers = match (account, kind, object) {
+                (Some(account), ..) => {
                     ensure!(person(account).await?.tenant == tenant, "{account} is not of this tenant");
                     Covers::Subject(account.to_string())
                 }
-                (None, Some(kind)) => {
+                (None, Some(kind), _) => {
                     let known =
                         privacy.inventory().iter().any(|(_, kinds)| kinds.iter().any(|known| known.kind == kind));
                     ensure!(known, "nothing kept here is of the kind {kind:?}; see `kernoid privacy kinds`");
                     Covers::Kind(kind)
                 }
-                (None, None) => bail!("either --account or --kind"),
+                (None, None, Some(object)) => {
+                    let found = privacy.kind_of(tenant, &object).await?;
+                    ensure!(found.is_some(), "nothing in this tenant that a hold can name has the id {object}");
+                    Covers::Object(object)
+                }
+                (None, None, None) => bail!("one of --account, --kind and --object"),
             };
             ensure!(end.is_none_or(|end| end > now), "the end of the hold is over");
             println!("{}", privacy.set_hold(instance, tenant, &Hold { covers, reason, end }, OPERATOR).await?);
@@ -244,6 +260,24 @@ pub(crate) async fn run(config: &Arc<Config>, command: PrivacyCommand) -> error:
             ensure!(holds.iter().any(|held| held.id == hold), "no such hold in this tenant");
             privacy.lift_hold(instance, tenant, hold, OPERATOR).await?;
             kernoid_server::removal::carry_on(&stores.db).await;
+        }
+        PrivacyCommand::BringBack { id } => {
+            // A backup of an earlier version may know no list yet.
+            kernoid_store::migrate(&config.database).await.context("migrating the database")?;
+            // The role kernoid runs as adds to the list only.
+            let owner = kernoid_store::connect_owner(&config.database).await.context("connecting as the owner")?;
+            let list = Privacy::new(EventStore::new(owner), stores.main_keys.clone()).with_blobs(stores.blobs.clone());
+            let taken = match identity.account(id).await {
+                Ok(account) => {
+                    list.bring_back(account.instance, account.tenant, Some(&id.to_string()), OPERATOR).await?
+                }
+                Err(IdentityError::NotFound(_)) => {
+                    let instance = identity.tenant_instance(id).await.context("neither an account nor a tenant")?;
+                    list.bring_back(instance, id, None, OPERATOR).await?
+                }
+                Err(error) => return Err(error.into()),
+            };
+            println!("{taken} taken off the list of erased subjects; `kernoid migrate` leaves them alone now");
         }
         PrivacyCommand::Retention { tenant, kind, minimum, maximum } => {
             let instance = identity.tenant_instance(tenant).await?;
@@ -290,6 +324,9 @@ pub(crate) async fn run(config: &Arc<Config>, command: PrivacyCommand) -> error:
             if periods != old {
                 rules::check_periods(&periods).map_err(error::Error::msg)?;
                 privacy.set_periods(instance, tenant, &periods, OPERATOR).await?;
+                if periods.grace_days == 0 && old.grace_days != 0 {
+                    eprintln!("from now on an erasure begins at once and cannot be withdrawn");
+                }
             }
             println!(
                 "grace {} days, link {} days, warned {} days before",

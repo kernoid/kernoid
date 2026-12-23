@@ -117,8 +117,13 @@ impl Context<'_> {
         }
         for id in set.destroys() {
             let result = match Uuid::parse_str(&id) {
-                Ok(notice) if !notify.destroy(&account, &[notice]).await?.is_empty() => Ok(()),
-                _ => Err(SetError::not_found()),
+                Ok(notice) => match notify.destroy(&account, &[notice]).await {
+                    Ok(gone) if gone.is_empty() => Err(SetError::not_found()),
+                    Ok(_) => Ok(()),
+                    Err(error @ NotifyError::Held) => Err(SetError::forbidden(error.to_string())),
+                    Err(error) => return Err(error.into()),
+                },
+                Err(_) => Err(SetError::not_found()),
             };
             set.destroyed(id, result);
         }

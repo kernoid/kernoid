@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0152). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0160). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 **Behind a reverse proxy, name it in `http.trusted_proxies`:** requests without a login are now bounded per client address
@@ -149,8 +149,17 @@ reactivates the account.
 - **Privacy and retention in SQLite, and without kernoid** (KPR 0020, 4.5): the feature `privacy` of `kernoid-platform` works in
   PostgreSQL and, with `sqlite`, in SQLite. `Privacy::alone` gives a program without kernoid the same requests, holds, rules,
   consents and exports, with a log of its own in place of the event store and any object storage of `kernoid-blob`.
-- **Holds on single objects** – as programs set them – are respected by kernoid's stores: an erasure holds back the kind the
-  object is of, and the retention of trash and junk passes over it. The API shows such a hold with `object`.
+- **Holds on single objects** (KPR 0020, 5.2; REST and GraphQL `object`, `kernoid privacy hold --object`): an email, thread,
+  mailbox, file, folder, vault, calendar, task list, address book, an entry of one, or a space. An erasure holds back the
+  kind the object is of, and the retention of trash and junk passes over it.
+- **What a hold covers can no longer be deleted for good by people and programs** (KPR 0020, 5.3; migration 0160): JMAP answers
+  `forbidden`, DAV 403, IMAP `NO`, POP3 `-ERR`, each saying that a hold is in force. The trash stays usable; every version
+  of a held file is kept. Before, a hold stopped erasures and retention only. A hold on spaces keeps the space of a
+  deleted vault.
+- **`kernoid privacy bring-back`** keeps one erased person or deleted tenant when a backup is restored, instead of removing
+  the whole list; `scripts/restore-check.sh` tries both with the real binary.
+- Requests about privacy say whether they can be withdrawn (`can_withdraw`), and `GET /v1/account/privacy` how long an erasure
+  could be (`grace_days`).
 - **Devices without a server** (KPR 0012, 16 to 22): the devices of a space exchange it directly, at configured
   addresses – in a local network or a VPN – over mutual TLS 1.3 with the post-quantum key exchange, each proving a key of the
   roster; `kernoid_spaces::peer` (the feature `peer`). New among them: a roster that may fork and is resolved by rule,
@@ -407,6 +416,11 @@ reactivates the account.
   `kernoid_db::Error`, and there is a variant `Objects`; `Privacy::events` is an `Option`; `SubjectKeys` takes a transaction of
   either database and has no `pool`; `read_export` gives a stream whose errors are `PrivacyError`s. **`Holder` has the new
   method `objects`** every holder has to answer: which of the ids a hold names are the subject's, and of which kind.
+- **An erasure without a grace period cannot be withdrawn**, not even in the moments before the worker begins; it is refused
+  instead of depending on who is faster.
+- For those who build on the crates, holds add: `Mail::expunge` and `Mail::remove_from_mailbox` return `Removed` – the UIDs
+  gone, and whether some were held –, new variants `Held` of `MailError`, `FilesError`, `GroupwareError` and `NotifyError` (and
+  its `Holds`), and the provided methods `Holder::kind_of` and `Recipients::held`.
 - **An erasure is done once the list of erased subjects is stored**, which is now written for many at once: deleting a tenant with
   thousands of accounts wrote it once for each.
 - `Limits::blocks` reads in pages: it takes the last block seen and a limit. The lists of blocks in REST, GraphQL and
@@ -459,6 +473,7 @@ reactivates the account.
 - A hold on a single object was shown as one on a kind.
 - A request about privacy moved one step every five minutes, so that a person to be erased stayed logged in for up to ten:
   the worker now begins at once, logs the person out first and goes on as long as there is something to do.
+- Two requests of the same kind for one person, made at the same moment, were both opened.
 - A hold now keeps the trash and junk of whom it covers from being emptied by their retention.
 - A stream purged while the relay could not be reached is removed there even if another device gave it a new key
   meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).

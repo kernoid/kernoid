@@ -74,6 +74,7 @@ pub(crate) fn mail_error(error: MailError) -> Status {
         MailError::OverQuota => Status::no("The quota does not leave room for it").with_code(Code::OverQuota),
         MailError::MailboxHasChild => Status::no("The mailbox has child mailboxes").with_code(Code::HasChildren),
         MailError::MailboxHasEmail => Status::no("The mailbox has messages").with_code(Code::Cannot),
+        MailError::Held => Status::no("A hold is in force: this cannot be deleted for good").with_code(Code::NoPerm),
         MailError::Unparsable => Status::no("The message could not be parsed").with_code(Code::Cannot),
         MailError::Refused(refused) => Status::no(refused.to_string()).with_code(Code::Cannot),
         error => {

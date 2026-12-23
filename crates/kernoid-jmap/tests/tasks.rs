@@ -1007,3 +1007,58 @@ async fn a_change_with_a_move_is_one(pool: PgPool) {
     assert_eq!(task["taskListIds"], json!({ &other: true }), "{task}");
     assert_eq!((&task["title"], &task["description"], &task["priority"]), (&json!("b"), &json!("d"), &json!(1)));
 }
+
+/// A hold in the tenant of `account`, as an administrator sets it (KPR 0020, 5.3).
+async fn hold(pool: &PgPool, account: Uuid, covers: &str, id: &str) {
+    let set = sqlx::query!(
+        "INSERT INTO privacy_holds (id, instance_id, owner, covers_type, covers_id, reason, set_by, set_at)
+         SELECT gen_random_uuid(), t.instance_id, t.id, $2, $3, 'a dispute', 'test', now()
+         FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1",
+        account,
+        covers,
+        id,
+    );
+    assert_eq!(set.execute(pool).await.unwrap().rows_affected(), 1);
+}
+
+async fn lift(pool: &PgPool) {
+    sqlx::query!("UPDATE privacy_holds SET lifted_at = now()").execute(pool).await.unwrap();
+}
+
+/// The refusal of the one thing a `/set` was to destroy: its kind, and no more said than that a hold is in force.
+fn held(answer: &Value, id: &str) {
+    let refusal = &answer["notDestroyed"][id];
+    assert_eq!(refusal["type"], "forbidden", "{answer}");
+    let text = refusal["description"].as_str().unwrap();
+    assert!(text.contains("a hold is in force") && !text.contains("dispute"), "{text}");
+}
+
+/// Tasks and their lists, events, and contacts (KPR 0020, 5.3).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_hold_keeps_entries(pool: PgPool) {
+    let setup = setup(pool.clone()).await;
+    let alice = setup.caller("alice").await;
+    let account = alice.account.to_string();
+    let created = setup
+        .one(&alice, "TaskList/set", json!({ "accountId": account, "create": { "l": { "name": "Cases" } } }))
+        .await;
+    let list = created["created"]["l"]["id"].as_str().unwrap_or_else(|| panic!("{created}")).to_owned();
+    let task = setup.task(&alice, json!({ "taskListIds": { &list: true }, "title": "Case" })).await;
+    let books = setup.one(&alice, "AddressBook/get", json!({ "accountId": account })).await;
+    let book = books["list"][0]["id"].as_str().unwrap_or_else(|| panic!("{books}")).to_owned();
+    let card =
+        json!({ "@type": "Card", "version": "1.0", "name": { "full": "Dora" }, "addressBookIds": { book: true } });
+    let made = setup.one(&alice, "ContactCard/set", json!({ "accountId": account, "create": { "c": card } })).await;
+    let card = made["created"]["c"]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    let destroy_card = json!({ "accountId": account, "destroy": [card] });
+    hold(&pool, alice.account, "object", &card).await;
+    held(&setup.one(&alice, "ContactCard/set", destroy_card.clone()).await, &card);
+    lift(&pool).await;
+    assert_eq!(setup.one(&alice, "ContactCard/set", destroy_card).await["destroyed"], json!([card]));
+    hold(&pool, alice.account, "kind", "calendars").await;
+    let destroy = |id: &str| json!({ "accountId": account, "destroy": [id], "onDestroyRemoveTasks": true });
+    held(&setup.one(&alice, "Task/set", destroy(&task)).await, &task);
+    held(&setup.one(&alice, "TaskList/set", destroy(&list)).await, &list);
+    lift(&pool).await;
+    assert_eq!(setup.one(&alice, "Task/set", destroy(&task)).await["destroyed"], json!([task]));
+}

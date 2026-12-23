@@ -14,6 +14,7 @@ pub mod events;
 pub mod expected;
 pub mod feed;
 pub mod garbage;
+pub mod holds;
 pub mod journal;
 mod keys;
 pub mod lock;

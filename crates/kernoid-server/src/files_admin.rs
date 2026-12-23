@@ -219,6 +219,7 @@ impl From<FilesAdminError> for Failure {
                 }
                 error => FilesAdminError::Files(error).into(),
             },
+            FilesAdminError::Files(error @ FilesError::Held) => Self::new(Code::BadRequest, error.to_string()),
             FilesAdminError::Files(error) => Self::internal("file store", &error),
         }
     }

@@ -23637,7 +23637,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "… or one object, by its id. Programs set these; what is of the same kind and account is kept with it."
+                  "description": "… or one object, by its id: a message, thread or mailbox, a file, folder or vault, a calendar, task list or address\nbook, an entry of one, or a space. When its account is erased, what is of the same kind is kept with it."
                 },
                 "reason": {
                   "type": "string"
@@ -23731,6 +23731,7 @@
                 "requested_by",
                 "requested_at",
                 "standing",
+                "can_withdraw",
                 "attempts"
               ],
               "properties": {
@@ -23741,6 +23742,10 @@
                   "type": "integer",
                   "format": "int32",
                   "description": "How often its present step failed; it is tried again."
+                },
+                "can_withdraw": {
+                  "type": "boolean",
+                  "description": "Whether it can still be withdrawn. An erasure of a tenant without a grace period never can: it begins at once."
                 },
                 "due": {
                   "oneOf": [
@@ -25705,7 +25710,7 @@
               "string",
               "null"
             ],
-            "description": "Everything kept about this account; either this or `kind`."
+            "description": "Everything kept about this account; one of `account`, `kind` and `object` is given."
           },
           "end": {
             "type": [
@@ -25720,6 +25725,13 @@
               "null"
             ],
             "description": "Everything of this kind in the tenant, as the inventory names it."
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One object of the tenant and what is in it, by the id JMAP names it with: a message, thread or mailbox, a file,\nfolder or vault, a calendar, task list or address book, an event, task or contact, or a space."
           },
           "reason": {
             "type": "string"
@@ -26511,7 +26523,7 @@
               "string",
               "null"
             ],
-            "description": "… or one object, by its id. Programs set these; what is of the same kind and account is kept with it."
+            "description": "… or one object, by its id: a message, thread or mailbox, a file, folder or vault, a calendar, task list or address\nbook, an entry of one, or a space. When its account is erased, what is of the same kind is kept with it."
           },
           "reason": {
             "type": "string"
@@ -26642,6 +26654,7 @@
           "requested_by",
           "requested_at",
           "standing",
+          "can_withdraw",
           "attempts"
         ],
         "properties": {
@@ -26652,6 +26665,10 @@
             "type": "integer",
             "format": "int32",
             "description": "How often its present step failed; it is tried again."
+          },
+          "can_withdraw": {
+            "type": "boolean",
+            "description": "Whether it can still be withdrawn. An erasure of a tenant without a grace period never can: it begins at once."
           },
           "due": {
             "oneOf": [
