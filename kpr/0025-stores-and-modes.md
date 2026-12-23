@@ -75,9 +75,17 @@ installation's, and needs no PostgreSQL. Its spaces belong to one tenant.
   and compares in constant time. A revoked key founds nothing more.
 - It MUST NOT log tokens or keys, MUST make its file readable by its user alone, and MUST refuse what exceeds its limits with a
   reason.
-- Its commands MAY run beside it on the same file, and make a consistent backup while it runs. **OPEN:** a relay restored from a
-  backup gives positions a second time (KPR 0012, 5): devices that had read further miss what is written until the relay is past
-  them, and what was written after the backup is not sent again.
+- Its commands MAY run beside it on the same file, and make a consistent backup while it runs.
+- It MUST bound the connections open at once, in total and per address, and the memory that bodies take before their signature is
+  checked.
+
+**A relay restored from a backup** gives positions a second time (KPR 0012, 5), and what was written after the backup is not
+sent again. A device notices without the relay's help: with every synchronisation it asks for the last roster record and
+for the last record of each stream it keeps once more. Where the relay has none there, or another one, the device MUST tell its program
+(`SyncError::RelayBehind`). If it is the roster, synchronising ends there, before the outbox and the streams; if it is a stream, it reads on what comes after
+its position, which may leave out what the relay put at positions used before. It does not notice: a stream the relay no
+longer knows, which looks like a purged one; a stream whose last record it had refused; originals; and a device added after the
+backup is told that it was removed. **OPEN:** giving a relay back what it lost (below).
 
 The program `kernoid` as an installation needs PostgreSQL also with `relay` as its only service, since its tenants, accounts and jobs
 are there.
@@ -157,6 +165,37 @@ defines it, `kernoid_spaces::peer` implements it. A space is kept among peers or
 ## Open questions
 
 - Finding peers on the local network (section 5); taking a space from peers to a relay (KPR 0012, 16).
+- Giving a relay that was restored from a backup back what it lost (below).
+
+**Giving a relay back what it lost.** Devices hold most of what a restored relay lacks: the roster, and of every stream the
+records they read or wrote. Today they cannot return it. The relay takes a roster record and a stream's record from its author
+only, and positions used twice hide new records from devices that had read further. Who may vouch for whom is what KPR
+0012, 5, 7 and 9 rest on, so it is not built before it was reviewed.
+
+Proposal, for spaces of protocol 2:
+
+- **Positions are not used twice.** After a restore, which its operator declares with a command, the relay goes on with
+  positions far beyond any it can have given (the last one plus 2^32). Positions need only ascend, so devices read on
+  without missing anything new. This part alone changes no protocol.
+- **The roster first.** Any device of the space's roster – the relay's or the one it brings – may hand over the records that
+  follow the relay's last one. Each is signed by its author and names the one before, so the relay checks them as it checks new ones; the device
+  that brings them vouches for nothing. Until the roster is back, a device that knows more of it writes nothing: a device
+  removed after the backup is a member again in the relay's eyes, and must not be written for.
+- **Two rosters.** If the relay took another record at a position meanwhile, the lines compete. The one whose record at
+  that position removes a device or person wins; of two such, or none, the one with the smaller hash. What the losing line did is done again on top
+  of the winning one. **To be reviewed:** whether KPR 0012, 17 can be taken over as it is.
+- **Then generations and records.** For each stream a device looks for the last record it and the relay share, going back from the end
+  of what it keeps. It sends its own later ones again as they are – the relay knows a record by its identity and takes it once.
+  Records of others go to a list `returned`, which the relay takes from any device with `write`, checked against the
+  author's key and the roster at the position they name; readers check them as any other. A generation's token hashes come with its record.
+- **Who was removed** could return records it wrote after its removal, naming a position before it. The relay had refused
+  them, but no longer knows that. **To be reviewed:** whether records of removed devices are taken only if a head or checkpoint of a
+  member (KPR 0013) covers them, or if two devices return the same one.
+- **Originals** are sent again by a device that keeps them, when a record names one the relay does not have.
+
+Costs: a command, two requests and a list in the relay (with a migration), and in devices the search for the common
+record. A relay that only claims to have lost something makes devices send again what it already had, no more; how often
+they do it for one relay needs a limit. Until then: back up often, and after a restore found the space anew from a device that has all of it.
 
 ## References
 
