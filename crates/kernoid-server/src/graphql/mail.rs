@@ -73,8 +73,8 @@ impl MailQuery {
         Ok(Retention { trash_days, junk_days })
     }
 
-    /// A mailbox of an account (by id or role) as mbox (needs `accounts.manage`); for large mailboxes use the REST
-    /// route, which streams.
+    /// A mailbox of an account (by id or role) as mbox (needs `accounts.manage` and every permission the account
+    /// holds); for large mailboxes use the REST route, which streams.
     async fn export_mailbox(
         &self,
         context: &Context<'_>,
@@ -102,7 +102,7 @@ impl MailQuery {
         Ok(List::part(&page, grants, GrantView::key))
     }
 
-    /// An account's Sieve scripts (needs `accounts.manage`).
+    /// An account's Sieve scripts (needs `accounts.manage` and every permission the account holds).
     async fn sieve_scripts(
         &self,
         context: &Context<'_>,
@@ -199,7 +199,7 @@ impl MailMutation {
     }
 
     /// Stores the messages of an mbox in a mailbox of an account (by id or role), with their keywords (needs
-    /// `accounts.manage`).
+    /// `accounts.manage` and every permission the account holds).
     async fn import_mbox(
         &self,
         context: &Context<'_>,
@@ -215,7 +215,8 @@ impl MailMutation {
         Ok(done.into())
     }
 
-    /// Grants an account or a group access to an account's mail (needs `accounts.manage`).
+    /// Grants an account or a group access to an account's mail (needs `accounts.manage` and every permission the
+    /// account holds).
     #[allow(clippy::too_many_arguments, reason = "the arguments of the GraphQL field")]
     async fn set_mail_access(
         &self,
@@ -254,7 +255,7 @@ impl MailMutation {
         Ok(true)
     }
 
-    /// Saves a Sieve script, checked first (needs `accounts.manage`).
+    /// Saves a Sieve script, checked first (needs `accounts.manage` and every permission the account holds).
     async fn put_sieve_script(
         &self,
         context: &Context<'_>,
@@ -284,7 +285,8 @@ impl MailMutation {
         Ok(true)
     }
 
-    /// Chooses the Sieve script that runs; null for none (needs `accounts.manage`).
+    /// Chooses the Sieve script that runs; null for none (needs `accounts.manage`, and to choose one every permission
+    /// the account holds).
     async fn activate_sieve_script(
         &self,
         context: &Context<'_>,
@@ -300,7 +302,7 @@ impl MailMutation {
     }
 
     /// Stores a message (RFC 5322 as text) in a mailbox of an account – by id or role, the inbox if none (needs
-    /// `accounts.manage`); returns the email's id.
+    /// `accounts.manage` and every permission the account holds); returns the email's id.
     async fn import_mail(
         &self,
         context: &Context<'_>,

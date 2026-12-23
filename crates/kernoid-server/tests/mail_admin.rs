@@ -356,3 +356,82 @@ async fn imports_are_as_large_as_exports(pool: PgPool) {
     let (status, _) = alice.send("DELETE", &mbox("archive"), None).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
 }
+
+/// Whoever manages accounts gets at the mail, calendars and files of those who hold no more than they do, by REST as
+/// by GraphQL (KPR 0002, 12).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_stronger_accounts_contents_stay_closed(pool: PgPool) {
+    let (app, boss, clerk) = setup(&pool).await;
+    let alice = login(&app, "alice@firma.de").await;
+    assert_eq!(alice.status("PUT", &format!("/v1/roles/user_manager/account/{clerk}"), None).await, 204);
+    let bob = login(&app, "bob@firma.de").await;
+    let collections = async |who: &Call<'_>, account: Uuid| {
+        let (_, list) = who.send("GET", &format!("/v1/accounts/{account}/collections"), None).await;
+        let of_kind = |one: &&Value| one["kind"] == "calendar";
+        list["items"].as_array().unwrap().iter().find(of_kind).unwrap()["id"].as_str().unwrap().to_owned()
+    };
+    let info = json!({ "address": "info@firma.de", "display_name": "Info" });
+    let (_, shared) = bob.send("POST", "/v1/shared-mailboxes", Some(info)).await;
+    let shared: Uuid = shared["id"].as_str().unwrap().parse().unwrap();
+    let script = json!({ "content": "keep;\r\n" });
+    // Something to list, put there by its owner's administrator.
+    assert_eq!(alice.status("PUT", &format!("/v1/accounts/{boss}/mail/sieve/mine"), Some(script.clone())).await, 204);
+
+    for (owner, open) in [(boss, false), (shared, true), (clerk, true)] {
+        let calendar = collections(&alice, owner).await;
+        let at = |path: &str| format!("/v1/accounts/{owner}/{path}");
+        let to = if owner == clerk { boss } else { clerk };
+        let mail = json!({ "grantee_kind": "account", "grantee_id": to, "rights": "lr" });
+        let level = json!({ "grantee_kind": "account", "grantee_id": to, "level": "read" });
+        let mut answers = vec![
+            bob.status("PUT", &at("mail/access"), Some(mail)).await,
+            bob.status("PUT", &at(&format!("collections/{calendar}/access")), Some(level)).await,
+            bob.status("PUT", &at("mail/sieve/filter"), Some(script.clone())).await,
+            bob.status("PUT", &at("mail/sieve-active"), Some(json!({ "name": if open { "filter" } else { "mine" } })))
+                .await,
+            bob.status("GET", &at("mail/sieve"), None).await,
+            bob.status("GET", &at("mail/mailboxes/inbox/mbox"), None).await,
+            bob.status("GET", &at(&format!("collections/{calendar}/export")), None).await,
+        ];
+        for (path, content) in [
+            ("mail/import".to_owned(), "message/rfc822"),
+            ("mail/mailboxes/inbox/mbox".to_owned(), "application/mbox"),
+            (format!("collections/{calendar}/import"), "text/calendar"),
+        ] {
+            let body = match content {
+                "text/calendar" => concat!(
+                    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//t//EN\r\nBEGIN:VEVENT\r\nUID:one@firma.de\r\n",
+                    "DTSTAMP:20261024T100000Z\r\nDTSTART:20261024T100000Z\r\nDURATION:PT1H\r\nSUMMARY:One\r\n",
+                    "END:VEVENT\r\nEND:VCALENDAR\r\n",
+                ),
+                "application/mbox" => "From x@remote.example Sat Oct 24 10:00:00 2026\nSubject: One\n\nText\n\n",
+                _ => "Subject: Hi\r\n\r\nHello\r\n",
+            };
+            let request = Request::post(at(&path)).header("host", HOST).header("content-type", content);
+            let request = request.header(header::AUTHORIZATION, format!("Bearer {}", bob.token));
+            answers.push(bob.answer(request.body(Body::from(body)).unwrap()).await.0.as_u16());
+        }
+        let as_expected = |status: &u16| if open { (200..300).contains(status) } else { *status == 403 };
+        assert!(answers.iter().all(as_expected), "{owner} (open: {open}): {answers:?}");
+
+        let kind = format!(r#"granteeKind: "account", granteeId: "{to}""#);
+        for query in [
+            format!(r#"mutation {{ setMailAccess(account: "{owner}", {kind}, rights: "lr") }}"#),
+            format!(
+                r#"mutation {{ setCollectionAccess(account: "{owner}", collection: "{calendar}", {kind}, level: "read") }}"#
+            ),
+            format!(r#"mutation {{ putSieveScript(account: "{owner}", name: "filter", content: "keep;") }}"#),
+            format!(r#"mutation {{ importMail(account: "{owner}", message: "Subject: Hi\r\n\r\nHello\r\n") }}"#),
+            format!(r#"{{ sieveScripts(account: "{owner}") {{ items {{ name }} }} }}"#),
+            format!(r#"{{ exportMailbox(account: "{owner}", mailbox: "inbox") }}"#),
+            format!(r#"{{ exportCollection(account: "{owner}", collection: "{calendar}") }}"#),
+        ] {
+            let answer = bob.graphql(&query).await;
+            assert_eq!(answer["errors"].is_null(), open, "{query}: {answer}");
+        }
+        // What tells nothing of the contents, and what only ends access, stays with who manages accounts.
+        assert_eq!(bob.status("GET", &at("mail"), None).await, 200);
+        assert_eq!(bob.status("GET", &at("mail/access"), None).await, 200);
+        assert_eq!(bob.status("PUT", &at("mail/sieve-active"), Some(json!({ "name": null }))).await, 204);
+    }
+}

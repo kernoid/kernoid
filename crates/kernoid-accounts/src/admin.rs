@@ -67,6 +67,11 @@ pub struct InstanceOverview {
     pub domains: Vec<String>,
 }
 
+/// It belongs to the tenant: nobody logs in as it.
+fn holds_nothing(account: &AccountInfo) -> bool {
+    account.shared || account.drive
+}
+
 impl Identity {
     // The tenant
 
@@ -199,9 +204,33 @@ impl Identity {
         }
     }
 
-    /// Checks the same, and returns the identity whose commands check it again when they take effect. Administrators
-    /// who change their own account need the second factor it has, as on the account page
-    /// ([`factor_session`](Self::factor_session)).
+    /// The account, if the administrator may get at what it keeps – mail, calendars, contacts, files –, by reading it,
+    /// writing to it or letting someone else in: that takes what setting its password takes, which leads to the same
+    /// place. Shared mailboxes and drives belong to the tenant and hold no permissions of their own, whatever groups
+    /// they are in; and nobody is stronger than themselves, also with a token that carries less than they hold.
+    pub async fn contents_of(&self, admin: &Admin, account: Uuid) -> Result<AccountInfo> {
+        let info = self.managed_account(admin, account).await?;
+        if holds_nothing(&info) || account == admin.account() {
+            Ok(info)
+        } else {
+            self.weaker_account(admin, account).await
+        }
+    }
+
+    /// Checks the same, and returns the identity whose commands check it again when they take effect.
+    pub(crate) async fn over_contents(&self, admin: &Admin, account: Uuid) -> Result<Self> {
+        let info = self.contents_of(admin, account).await?;
+        let identity = self.acting(admin, Permission::AccountsManage);
+        Ok(if holds_nothing(&info) || account == admin.account() {
+            identity
+        } else {
+            identity.under(|c| c.over.push(account))
+        })
+    }
+
+    /// Checks what [`weaker_account`](Self::weaker_account) checks, and returns the identity whose commands check it
+    /// again when they take effect. Administrators who change their own account need the second factor it has, as on
+    /// the account page ([`factor_session`](Self::factor_session)).
     pub(crate) async fn over_account(&self, admin: &Admin, account: Uuid) -> Result<Self> {
         self.weaker_account(admin, account).await?;
         if account == admin.account()
@@ -246,11 +275,14 @@ impl Identity {
         identity.change_account(account, change, true, &admin.creator()).await
     }
 
+    /// Gives an account a further address – which is also a login name, so it takes every permission the account holds,
+    /// as every change of how someone gets in.
     pub async fn admin_add_alias(&self, admin: &Admin, account: Uuid, address: &Address) -> Result<()> {
         let identity = self.over_account(admin, account).await?;
         identity.add_alias(account, address, &admin.creator()).await
     }
 
+    /// Takes an address away; the same holds.
     pub async fn admin_remove_alias(&self, admin: &Admin, account: Uuid, address: &Address) -> Result<()> {
         let identity = self.over_account(admin, account).await?;
         identity.remove_alias(account, address, &admin.creator()).await
@@ -275,14 +307,11 @@ impl Identity {
     // Groups
 
     pub async fn admin_groups(&self, admin: &Admin, page: &Page) -> Result<Paged<GroupInfo>> {
-    /// Gives an account a further address – which is also a login name, so it takes every permission the account holds,
-    /// as every change of how someone gets in.
         admin.require(Permission::DirectoryRead)?;
         self.groups_page(admin.tenant(), page).await
     }
 
     pub async fn admin_add_group(&self, admin: &Admin, name: &str) -> Result<Uuid> {
-    /// Takes an address away; the same holds.
         admin.require(Permission::GroupsManage)?;
         self.acting(admin, Permission::GroupsManage).add_group(admin.tenant(), name, &admin.creator()).await
     }
@@ -295,8 +324,10 @@ impl Identity {
     /// Changes several things of a group at once; its members as [`admin_add_group_member`](Self::admin_add_group_member)
     /// does.
     pub async fn admin_update_group(&self, admin: &Admin, group: Uuid, change: &GroupUpdate) -> Result<()> {
-        let identity = if change.members.is_some() {
-            self.may_change_members(admin, group).await?
+        let identity = if let Some(members) = &change.members {
+            let current = self.admin_group(admin, group).await?.members;
+            let joining = members.iter().any(|member| !current.contains(member));
+            self.may_change_members(admin, group, joining).await?
         } else {
             admin.require(Permission::GroupsManage)?;
             self.acting(admin, Permission::GroupsManage)
@@ -310,7 +341,8 @@ impl Identity {
     }
 
     /// Members of a group gain or lose what it holds – that needs the permission to assign it as well.
-    async fn may_change_members(&self, admin: &Admin, group: Uuid) -> Result<Self> {
+    /// Those who join one also get at what is shared with it (`joining`): of nobody stronger than the administrator.
+    async fn may_change_members(&self, admin: &Admin, group: Uuid, joining: bool) -> Result<Self> {
         admin.require(Permission::GroupsManage)?;
         self.group_of(admin.tenant(), group).await?;
         let needed = self.group_holdings(group).await?.permissions_to_change_members();
@@ -320,16 +352,19 @@ impl Identity {
         Ok(self.acting(admin, Permission::GroupsManage).under(|c| {
             c.needs.extend(needed);
             c.over_groups.push(group);
+            if joining {
+                c.joins.push((group, None));
+            }
         }))
     }
 
     pub async fn admin_add_group_member(&self, admin: &Admin, group: Uuid, account: Uuid) -> Result<()> {
-        let identity = self.may_change_members(admin, group).await?;
+        let identity = self.may_change_members(admin, group, true).await?;
         identity.add_group_member(admin.tenant(), group, account, &admin.creator()).await
     }
 
     pub async fn admin_remove_group_member(&self, admin: &Admin, group: Uuid, account: Uuid) -> Result<()> {
-        let identity = self.may_change_members(admin, group).await?;
+        let identity = self.may_change_members(admin, group, false).await?;
         identity.remove_group_member(admin.tenant(), group, account, &admin.creator()).await
     }
 

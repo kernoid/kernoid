@@ -211,8 +211,9 @@ pub(crate) struct RecoveryCopyView {
     protected: String,
 }
 
-/// The copy of an account's key for the tenant's recovery key (KPR 0006, 8.2) – an administrator's app decrypts it
-/// with the recovery key's secret, which never reaches kernoid (needs `accounts.manage`).
+/// The copy of an account's key for the tenant's recovery key (KPR 0006, 8.2) – an administrator's app decrypts it with
+/// the recovery key's secret, which never reaches kernoid (needs `accounts.manage` and every permission the account
+/// holds).
 #[utoipa::path(get, path = "/v1/accounts/{id}/e2e-recovery-copy", tag = "accounts", params(TenantHeader),
     responses((status = 200, body = RecoveryCopyView), (status = 404, description = "no such account, or no copy", body = Problem)))]
 pub(crate) async fn recovery_copy(

@@ -712,8 +712,8 @@ async fn change_group(
         change(&mut update, &members)?;
         update.members = update.members.filter(|wanted| *wanted != members);
         let mut identity = state.identity.at_version(client.instance, Versioned::group(group), versions.into());
-        if update.members.is_some() {
-            identity = identity.scim_over_group(client, group);
+        if let Some(wanted) = &update.members {
+            identity = identity.scim_over_group(client, group, !wanted.is_subset(&members));
         }
         match identity.update_group(client.tenant, group, &update, &client.creator()).await {
             Ok(()) => return state.identity.scim_group(client.tenant, group).await.map_err(identity_error),

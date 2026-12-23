@@ -447,10 +447,11 @@ impl Identity {
         self.remove_collection_access(owner, collection, grantee, &by(user)).await
     }
 
-    // Administration: whoever manages the account (`accounts.manage`)
+    // Administration: whoever manages the account (`accounts.manage`), and to let someone in, holds what it holds
 
-    /// The commands of an administrator on the grants of `owner`, an account of the tenant.
-    async fn granting(&self, admin: &Admin, owner: Uuid) -> Result<Self> {
+    /// The commands of an administrator that take away grants of `owner`, an account of the tenant. Whoever ends one
+    /// gains nothing; giving one takes [`over_contents`](Self::over_contents).
+    async fn ungranting(&self, admin: &Admin, owner: Uuid) -> Result<Self> {
         self.managed_account(admin, owner).await?;
         Ok(self.acting(admin, Permission::AccountsManage))
     }
@@ -469,7 +470,7 @@ impl Identity {
         rights: &str,
         send_as: bool,
     ) -> Result<()> {
-        let identity = self.granting(admin, owner).await?;
+        let identity = self.over_contents(admin, owner).await?;
         identity.set_mail_access(owner, grantee, mailbox, rights, send_as, &admin.creator()).await
     }
 
@@ -480,7 +481,7 @@ impl Identity {
         grantee: Principal,
         mailbox: Option<Uuid>,
     ) -> Result<()> {
-        self.granting(admin, owner).await?.remove_mail_access(owner, grantee, mailbox, &admin.creator()).await
+        self.ungranting(admin, owner).await?.remove_mail_access(owner, grantee, mailbox, &admin.creator()).await
     }
 
     pub async fn admin_file_access(&self, admin: &Admin, owner: Uuid) -> Result<Vec<Grant>> {
@@ -509,7 +510,7 @@ impl Identity {
         grantee: Principal,
         rights: &str,
     ) -> Result<()> {
-        self.granting(admin, owner).await?.set_file_access(owner, node, grantee, rights, &admin.creator()).await
+        self.over_contents(admin, owner).await?.set_file_access(owner, node, grantee, rights, &admin.creator()).await
     }
 
     pub async fn admin_remove_file_access(
@@ -519,7 +520,7 @@ impl Identity {
         node: Option<Uuid>,
         grantee: Principal,
     ) -> Result<()> {
-        self.granting(admin, owner).await?.remove_file_access(owner, node, grantee, &admin.creator()).await
+        self.ungranting(admin, owner).await?.remove_file_access(owner, node, grantee, &admin.creator()).await
     }
 
     pub async fn admin_collection_access(&self, admin: &Admin, owner: Uuid) -> Result<Vec<Grant>> {
@@ -535,7 +536,7 @@ impl Identity {
         grantee: Principal,
         level: &str,
     ) -> Result<()> {
-        let identity = self.granting(admin, owner).await?;
+        let identity = self.over_contents(admin, owner).await?;
         identity.set_collection_access(owner, collection, grantee, level, &admin.creator()).await
     }
 
@@ -546,6 +547,9 @@ impl Identity {
         collection: Uuid,
         grantee: Principal,
     ) -> Result<()> {
-        self.granting(admin, owner).await?.remove_collection_access(owner, collection, grantee, &admin.creator()).await
+        self.ungranting(admin, owner)
+            .await?
+            .remove_collection_access(owner, collection, grantee, &admin.creator())
+            .await
     }
 }

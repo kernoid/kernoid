@@ -20,7 +20,7 @@ A permission allows one kind of administration. **Tenant permissions** act withi
 | `tenant.manage` | the tenant's name; switching modules on and off; the tenant's default mail quota |
 | `domains.manage` | claiming, verifying and removing mail domains |
 | `policies.manage` | the tenant's policies, e.g. requiring a second factor |
-| `accounts.manage` | creating and changing accounts, aliases, passwords, resetting second factors, ending sessions, withdrawing consents; shared mailboxes and an account's mail: quota, mailboxes, Sieve scripts, importing messages, who may use it ([Mail]({{ '/mail/' | relative_url }})) |
+| `accounts.manage` | creating and changing accounts, aliases, passwords, resetting second factors, ending sessions, withdrawing consents; shared mailboxes and an account's mail: quota, mailboxes, Sieve scripts, importing messages, who may use it ([Mail]({{ '/mail/' | relative_url }})) – with the safeguards below |
 | `groups.manage` | creating, renaming and removing groups, changing their members and their addresses (a group with an address is a distribution list) |
 | `roles.manage` | defining the tenant's own roles; granting and revoking tenant roles |
 | `projects.manage` | projects, their settings and their roles |
@@ -112,10 +112,15 @@ does with `x-zitadel-orgid`. For anyone without an instance role, another tenant
   group that holds roles needs the permission to grant what it holds as well (`roles.manage`,
   `instance_roles.manage`, `authorizations.manage`).
 - **Nobody takes over a stronger account.** Setting another account's password, resetting its second factors, changing
-  its addresses, username or contact address, deactivating it, ending its sessions, withdrawing its consents or handling
-  a service account's secrets needs every permission that account holds – a user manager cannot reset the password of a
-  tenant administrator. The same holds for changing an identity provider such an account logs in with. An account that
-  holds any permission is never linked to a provider by its address alone; its owner confirms the link.
+  its addresses, username, contact address or linked providers, deactivating it, ending its sessions, withdrawing its
+  consents or handling a service account's secrets needs every permission that account holds – a user manager cannot
+  reset the password of a tenant administrator. The same holds for changing an identity provider such an account logs in
+  with. An account that holds any permission is never linked to a provider by its address alone; its owner confirms the
+  link.
+- **Nobody reads along with a stronger account.** Giving someone access to an account's mail, calendars, contacts or
+  files, its Sieve scripts, exporting and importing them, and its copy of the encryption key need every permission that
+  account holds, too – and so does letting someone join a group such an account shares with. Shared mailboxes and drives
+  belong to the tenant: `accounts.manage` is enough, as it is to take access away.
 - **Better than setting a password:** `POST /v1/accounts/{id}/password-link` sends the person a link to choose one, to
   their confirmed contact address. The administrator never sees the link; it works once, for 24 hours.
 - **Someone stays in charge.** The last `tenant_admin` assignment of a tenant and the last `instance_admin`
@@ -253,7 +258,8 @@ In the web app (Administration → Settings, End-to-end encryption) the recovery
 browser: its secret is saved there as a file, only its public key goes to kernoid. An account whose app had no copy for
 it yet – a key older than the recovery – adds one the next time it is unlocked. To recover an account's key
 (Administration → Accounts → the account, Recover the key), the administrator chooses the recovery key's file: the
-account's copy (`GET /v1/accounts/{id}/e2e-recovery-copy`, GraphQL `accountRecoveryCopy`, `accounts.manage`) is
+account's copy (`GET /v1/accounts/{id}/e2e-recovery-copy`, GraphQL `accountRecoveryCopy`, `accounts.manage` and every
+permission the account holds) is
 decrypted in the browser and saved as the account's key file, which its owner sets in again on their account page –
 and gets a new recovery code.
 

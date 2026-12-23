@@ -408,8 +408,9 @@ pub(crate) async fn one_access(
     show::<FileGrantView, _, _>(&state, &admin, thing, StatusCode::OK, load).await
 }
 
-/// Grants an account or a group of the tenant rights on an account's files or a drive – a directory and what lies
-/// below it, or the whole store – replacing an earlier grant there (needs `accounts.manage`).
+/// Grants an account or a group of the tenant rights on an account's files or a drive – a directory and what lies below
+/// it, or the whole store – replacing an earlier grant there (needs `accounts.manage` and every permission the account
+/// holds).
 #[utoipa::path(put, path = "/v1/accounts/{id}/files/access", tag = "files", params(TenantHeader, IfMatchHeader),
     request_body = FileGrantChange,
     responses((status = 204), (status = 400, body = Problem), (status = 404, body = Problem), (status = 412, description = "changed since", body = Problem)))]

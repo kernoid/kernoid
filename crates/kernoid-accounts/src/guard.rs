@@ -61,6 +61,9 @@ pub(crate) struct Conditions {
     pub over: Vec<Uuid>,
     /// The administrator holds everything the members of these groups gain.
     pub over_groups: Vec<Uuid>,
+    /// These groups gain members, who get at what is shared with them: the administrator – or, for a directory, the
+    /// given permissions – holds everything the people hold who shared it.
+    pub joins: Vec<(Uuid, Option<BTreeSet<Permission>>)>,
     /// The administrator holds everything these roles give.
     pub roles: Vec<(RoleScope, Role)>,
     /// The administrator holds these.
@@ -77,13 +80,13 @@ pub(crate) struct Conditions {
     pub keep_admin: Option<BTreeSet<Uuid>>,
     /// No service account may come to hold an instance role with a secret that does not expire.
     pub secrets_expire: bool,
-    /// This drive must hold no files; whether or not it does, nobody writes to it until the change is done.
-    pub drive: Option<(Uuid, bool)>,
-    /// This – an object, or a part of one – must be at one of these versions.
     /// Nobody holds this role, neither an account nor a group.
     pub unassigned: Option<(RoleScope, Role)>,
     /// What must hold for a project.
     pub project: Option<(Uuid, OfProject)>,
+    /// This drive must hold no files; whether or not it does, nobody writes to it until the change is done.
+    pub drive: Option<(Uuid, bool)>,
+    /// This – an object, or a part of one – must be at one of these versions.
     pub version: Option<(Versioned, Versions)>,
 }
 
@@ -209,6 +212,13 @@ impl Checks {
             for group in &conditions.over_groups {
                 covers(&group_rights(connection, *group).await?)?;
             }
+            for (group, _) in conditions.joins.iter().filter(|(_, held)| held.is_none()) {
+                for owner in shared_with(connection, *group).await? {
+                    if owner != admin.account() {
+                        covers(&rights_of(connection, None, owner).await?)?;
+                    }
+                }
+            }
             for (scope, role) in &conditions.roles {
                 covers(&role_rights(connection, admin.instance(), *scope, role).await?)?;
             }
@@ -216,6 +226,14 @@ impl Checks {
         for (account, allowed) in &conditions.at_most {
             if let Some(beyond) = rights_of(connection, None, *account).await?.all().difference(allowed).next() {
                 return Err(refuse(IdentityError::Forbidden(*beyond)));
+            }
+        }
+        for (group, held) in &conditions.joins {
+            let Some(held) = held else { continue };
+            for owner in shared_with(connection, *group).await? {
+                if let Some(beyond) = rights_of(connection, None, owner).await?.all().difference(held).next() {
+                    return Err(refuse(IdentityError::Forbidden(*beyond)));
+                }
             }
         }
         for (group, permission) in &conditions.bare_groups {
@@ -232,6 +250,14 @@ impl Checks {
         }
         if let (true, Some(instance)) = (conditions.secrets_expire, conditions.instance) {
             self.lasting_secrets.store(lasting_secrets(connection, instance).await?, Ordering::Relaxed);
+        }
+        if let (Some((scope, role)), Some(instance)) = (&conditions.unassigned, conditions.instance)
+            && assigned(connection, instance, *scope, role).await?
+        {
+            return Err(refuse(IdentityError::Refused(format!("{role} is assigned; revoke it first"))));
+        }
+        if let Some((project, condition)) = &conditions.project {
+            check_project(connection, *project, condition).await?;
         }
         if let Some((drive, empty)) = conditions.drive {
             // The store's row, which every write takes first (kernoid-files).
@@ -251,14 +277,6 @@ impl Checks {
         if let (Some((thing, versions)), Some(instance)) = (&conditions.version, conditions.instance) {
             // The aggregate's own lock, so that nothing is written between this look and the append.
             kernoid_store::events::lock(&mut *connection, &thing.aggregate(instance)).await?;
-        if let (Some((scope, role)), Some(instance)) = (&conditions.unassigned, conditions.instance)
-            && assigned(connection, instance, *scope, role).await?
-        {
-            return Err(refuse(IdentityError::Refused(format!("{role} is assigned; revoke it first"))));
-        }
-        if let Some((project, condition)) = &conditions.project {
-            check_project(connection, *project, condition).await?;
-        }
             if !thing.allows(versions, thing.read(&mut *connection, instance).await?) {
                 return Err(refuse(IdentityError::Changed));
             }
@@ -299,24 +317,6 @@ impl Guard for Checks {
     }
 }
 
-/// How many of `tenants` have an active person holding `tenant_admin`, directly or as a member of a group. Service
-/// accounts do not count: nobody can log in as one to put things right.
-async fn tenants_with_admin(connection: &mut PgConnection, tenants: &BTreeSet<Uuid>) -> Result<i64, Error> {
-    let tenants: Vec<Uuid> = tenants.iter().copied().collect();
-    Ok(sqlx::query_scalar!(
-        r#"SELECT count(DISTINCT r.tenant_id) AS "count!"
-           FROM role_assignments r
-           JOIN accounts a ON a.tenant_id = r.tenant_id AND a.active AND a.kind = 'person'
-            AND ((r.principal_kind = 'account' AND a.id = r.principal_id)
-              OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m
-                      WHERE m.group_id = r.principal_id AND m.account_id = a.id)))
-           JOIN tenants t ON t.id = a.tenant_id AND t.active
-           WHERE r.tenant_id = ANY($1) AND r.role = 'tenant_admin'"#,
-        &tenants,
-    )
-    .fetch_one(connection)
-    .await?)
-}
 /// Whether anybody holds a role now – as the assignments are, not as the events of a tenant add up: those of an account
 /// that was erased are gone without one.
 async fn assigned(connection: &mut PgConnection, instance: Uuid, scope: RoleScope, role: &Role) -> Result<bool, Error> {
@@ -418,6 +418,24 @@ async fn check_project(connection: &mut PgConnection, project: Uuid, condition: 
     }
 }
 
+/// How many of `tenants` have an active person holding `tenant_admin`, directly or as a member of a group. Service
+/// accounts do not count: nobody can log in as one to put things right.
+async fn tenants_with_admin(connection: &mut PgConnection, tenants: &BTreeSet<Uuid>) -> Result<i64, Error> {
+    let tenants: Vec<Uuid> = tenants.iter().copied().collect();
+    Ok(sqlx::query_scalar!(
+        r#"SELECT count(DISTINCT r.tenant_id) AS "count!"
+           FROM role_assignments r
+           JOIN accounts a ON a.tenant_id = r.tenant_id AND a.active AND a.kind = 'person'
+            AND ((r.principal_kind = 'account' AND a.id = r.principal_id)
+              OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m
+                      WHERE m.group_id = r.principal_id AND m.account_id = a.id)))
+           JOIN tenants t ON t.id = a.tenant_id AND t.active
+           WHERE r.tenant_id = ANY($1) AND r.role = 'tenant_admin'"#,
+        &tenants,
+    )
+    .fetch_one(connection)
+    .await?)
+}
 
 /// How many active people hold `instance_admin`, directly or as members of a group.
 async fn instance_admins(connection: &mut PgConnection, instance: Uuid) -> Result<i64, Error> {
@@ -490,6 +508,22 @@ async fn linked_with_roles(connection: &mut PgConnection, idp: Uuid) -> Result<V
     .fetch_all(connection)
     .await?;
     Ok(rows.into_iter().map(|row| (row.id, row.tenant_id)).collect())
+}
+
+/// The people – not shared mailboxes or drives, which belong to the tenant – whose mail, calendars, address books or
+/// files are shared with a group.
+async fn shared_with(connection: &mut PgConnection, group: Uuid) -> Result<Vec<Uuid>, Error> {
+    Ok(sqlx::query_scalar!(
+        "SELECT a.id FROM accounts a
+         WHERE a.kind = 'person' AND a.removed_at IS NULL
+           AND a.id IN (SELECT owner_id FROM mail_access WHERE grantee_group = $1
+                        UNION SELECT owner_id FROM collection_access WHERE grantee_group = $1
+                        UNION SELECT owner_id FROM file_access WHERE grantee_group = $1)
+         ORDER BY a.id",
+        group,
+    )
+    .fetch_all(connection)
+    .await?)
 }
 
 /// Accounts of a tenant that hold an instance role, directly or through a group.

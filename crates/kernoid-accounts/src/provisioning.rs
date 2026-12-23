@@ -487,11 +487,15 @@ impl Identity {
         })
     }
 
-    /// The identity whose commands change the members of a group for a directory: refused for a group with roles.
-    pub fn scim_over_group(&self, client: &ScimClient, group: Uuid) -> Self {
+    /// The identity whose commands change the members of a group for a directory: refused for a group with roles, and,
+    /// if someone joins, for one with which an account shares its contents that holds any permission beyond SCIM's own.
+    pub fn scim_over_group(&self, client: &ScimClient, group: Uuid, joining: bool) -> Self {
         self.under(|c| {
             c.instance = Some(client.instance);
             c.bare_groups.push((group, Some(Permission::RolesManage)));
+            if joining {
+                c.joins.push((group, Some(SCIM_PERMISSIONS.into_iter().collect())));
+            }
         })
     }
 }

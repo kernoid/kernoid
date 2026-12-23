@@ -40,7 +40,8 @@ kernoid files remove-drive <DRIVE>                          # only an empty one,
 The same through the administration API: `POST /v1/drives`, `GET /v1/drives`, and
 `PUT /v1/accounts/{drive}/files/access` with `grantee_kind`, `grantee_id`, `rights` and, for one folder, `node`
 (`accounts.manage`). `GET` and `POST /v1/drives/{drive}/directories` list and make folders for that – their names, not
-what is in them; vaults and the trash are left out.
+what is in them; vaults and the trash are left out. Sharing a person's own files this way needs every permission that
+person holds as well.
 
 ## Sharing
 

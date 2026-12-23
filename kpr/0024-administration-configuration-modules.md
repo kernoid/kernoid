@@ -235,7 +235,7 @@ it needs in the API description.
 | `tenant.manage` | name and modules |
 | `domains.manage` | claim, prove and remove domains |
 | `policies.manage` | rules for logins, second factors, services, encryption and retention |
-| `accounts.manage` | accounts, their services, mailboxes, collections, drives, and service accounts |
+| `accounts.manage` | accounts, their services, mailboxes, collections, drives, and service accounts; how an account logs in and what it keeps only where it holds no permission the administrator lacks (KPR 0001, 7.4) |
 | `groups.manage` | groups and their members |
 | `roles.manage` | define roles, give and take them |
 | `projects.manage` | projects, their roles and grants to other tenants |

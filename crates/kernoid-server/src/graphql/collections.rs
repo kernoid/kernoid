@@ -78,7 +78,7 @@ impl CollectionsQuery {
     }
 
     /// A calendar as iCalendar or an address book as vCard, with its attachments up to 64 MiB, or without them (needs
-    /// `accounts.manage`).
+    /// `accounts.manage` and every permission the account holds).
     async fn export_collection(
         &self,
         context: &Context<'_>,
@@ -123,7 +123,8 @@ pub struct CollectionsMutation;
 
 #[Object]
 impl CollectionsMutation {
-    /// Grants an account or a group a level on a calendar or address book (needs `accounts.manage`).
+    /// Grants an account or a group a level on a calendar or address book (needs `accounts.manage` and every permission
+    /// the account holds).
     async fn set_collection_access(
         &self,
         context: &Context<'_>,
@@ -162,7 +163,8 @@ impl CollectionsMutation {
         Ok(true)
     }
 
-    /// Stores the events of an iCalendar file or the contacts of a vCard file (needs `accounts.manage`).
+    /// Stores the events of an iCalendar file or the contacts of a vCard file (needs `accounts.manage` and every
+    /// permission the account holds).
     async fn import_collection(
         &self,
         context: &Context<'_>,
