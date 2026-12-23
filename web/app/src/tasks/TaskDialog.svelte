@@ -43,7 +43,10 @@
   const hidden = withheld(entry, list);
   // svelte-ignore state_referenced_locally
   const canEdit = mayWrite(entry, list);
-  const canRemind = canEdit || (!hidden && Boolean(list?.myRights.mayUpdatePrivate));
+  /** Of an encrypted list: nobody but its members reads it, and kernoid reminds of nothing in it. */
+  const sealed = Boolean(list && encrypted(list));
+  // svelte-ignore state_referenced_locally
+  const canRemind = canEdit || (!hidden && !sealed && Boolean(list?.myRights.mayUpdatePrivate));
   // svelte-ignore state_referenced_locally
   const series = entry.series;
 
@@ -76,7 +79,7 @@
     yearly: "Every how many years",
   };
   let where = $state(list ? listKey(list) : "");
-  const places = $derived(lists.filter((one) => (one.myRights.mayWrite && !encrypted(one)) || one === list));
+  const places = $derived(lists.filter((one) => (one.myRights.mayWrite && !encrypted(one) && !sealed) || one === list));
   const offered = $derived(form.time ? REMINDERS.timed : REMINDERS.day);
   let error = $state<unknown>();
   let busy = $state(false);
@@ -129,7 +132,7 @@
     }
     await run(async () => {
       const all = await allSubtasks(jmap, entry.accountId, entry.uid);
-      const question = all.length > 0 ? t("Delete this task and the {count} below it?", { count: all.length }) : t("Delete this task?");
+      const question = all.length > 0 ? t("Delete this task and the {count} below it?", { count: all.length }) : series ? t("Delete all tasks of the series?") : t("Delete this task?");
       if (!(await sure(question, t("Delete")))) return;
       await removeTasks(jmap, entry.accountId, [entry.baseTaskId ?? entry.id, ...all.map((task) => task.id)]);
       onclose(true);
@@ -223,7 +226,7 @@
         </label>
         <label>
           <span>{t("Reminder")}</span>
-          <select name="reminder" bind:value={form.reminder} disabled={!canRemind || !form.date}>
+          <select name="reminder" bind:value={form.reminder} disabled={!canRemind || !form.date || sealed}>
             <option value="">{t("None")}</option>
             {#each offered as [offset, label] (offset)}
               <option value={offset}>{t(label)}</option>
@@ -239,6 +242,9 @@
           <input type="checkbox" name="email" bind:checked={form.reminderEmail} disabled={!canRemind} />
           <span>{t("Remind me by email too")}</span>
         </label>
+      {/if}
+      {#if sealed && canEdit}
+        <p class="muted small">{t("No reminders from an encrypted list: kernoid cannot read when something in it is due.")}</p>
       {/if}
       {#if remindsUnsubscribed}
         <p class="muted small">{t("Saving subscribes you to this list: only then its reminders come.")}</p>
@@ -278,7 +284,7 @@
           </label>
         </div>
       {/if}
-      {#if canEdit && !list?.shared}
+      {#if canEdit && !list?.shared && !sealed}
         <SeenChoice bind:value={form.seen} disabled={single} />
       {/if}
       {#if series && !single && canEdit}

@@ -5,13 +5,15 @@
 import { type CalendarAlert, type Progress, type RecurrenceRule, type Task, type TaskList, progressOf } from "@kernoid/sdk";
 
 import { type Seen, seenChange, seenOf } from "../calendar/seen.js";
+import { createSealedCollection } from "../e2e/sealed.js";
 import { type Jmap, JmapError, TASKS } from "../jmap.js";
+import { belowSealed, countSealed, createSealed, destroySealed, doneSealed, isSealed, openSealed, updateSealed } from "./sealed.js";
 
 export interface List extends TaskList {
   accountId: string;
   /** The name of the account that shares it; `null` for one's own. */
   shared: string | null;
-  /** Encrypted (KPR 0004, 17): its tasks are entries this app does not show yet. */
+  /** Encrypted (KPR 0004, 17): its tasks are entries only its members read (sealed.ts). */
   "kernoid:collectionKey"?: string | null;
 }
 
@@ -141,12 +143,19 @@ export async function createList(jmap: Jmap, name: string, color: string | null)
   return `${accountId}/${(result.created as Record<string, { id: string }>).l?.id ?? ""}`;
 }
 
+/** Makes a list whose tasks only its members can read; the account's key has to be unlocked here. */
+export async function createEncryptedList(jmap: Jmap, name: string, color: string | null): Promise<string> {
+  const accountId = jmap.account(TASKS);
+  return `${accountId}/${await createSealedCollection(jmap, TASKS, "TaskList", accountId, name, { color })}`;
+}
+
 export async function updateList(jmap: Jmap, list: List, patch: Partial<TaskList>, makeDefault = false): Promise<void> {
   await jmap.set(USING, "TaskList", list.accountId, { update: { [list.id]: patch } }, makeDefault ? { onSuccessSetIsDefault: list.id } : {});
 }
 
 /** How many tasks a list has, those done and those below others included. */
 export async function countTasks(jmap: Jmap, list: List): Promise<number> {
+  if (encrypted(list)) return countSealed(jmap, list);
   const args = { accountId: list.accountId, filter: { inTaskList: list.id }, limit: 0, calculateTotal: true };
   return (await jmap.call<{ total: number }>(USING, "Task/query", args)).total;
 }
@@ -188,7 +197,7 @@ async function get(jmap: Jmap, accountId: string, ids: string[]): Promise<Task[]
 }
 
 /** The id of an instance ends in its recurrence id without marks (KPR 0004, 13.4). */
-const compact = (recurrenceId: string): string => recurrenceId.replaceAll(/[-:]/g, "");
+export const compact = (recurrenceId: string): string => recurrenceId.replaceAll(/[-:]/g, "");
 
 /** The instance of a series that was done last, by its recurrence id. */
 export function lastDone(series: Task): string | undefined {
@@ -244,8 +253,9 @@ async function nextInstances(jmap: Jmap, accountId: string, all: Task[], now: Da
 
 /** Everything still to do in the lists. */
 export async function openTasks(jmap: Jmap, lists: List[], now = new Date()): Promise<Entry[]> {
-  const out: Entry[] = [];
-  for (const accountId of new Set(lists.map((list) => list.accountId))) {
+  const sealed = lists.filter(encrypted);
+  const out = await openSealed(jmap, sealed, now);
+  for (const accountId of new Set(lists.filter((list) => !encrypted(list)).map((list) => list.accountId))) {
     const found = await jmap.find<Task>(USING, "Task", accountId, { filter: { progress: OPEN } });
     out.push(...found.filter((task) => !repeats(task)).map((task) => ({ ...task, accountId })));
     out.push(...(await nextInstances(jmap, accountId, found.filter(repeats), now)));
@@ -255,6 +265,7 @@ export async function openTasks(jmap: Jmap, lists: List[], now = new Date()): Pr
 
 /** The tasks of a list that are done, the newest first – of one that repeats, the instance done last. */
 export async function doneTasks(jmap: Jmap, list: List, limit: number): Promise<{ entries: Entry[]; total: number }> {
+  if (encrypted(list)) return doneSealed(list, limit);
   const { accountId } = list;
   const answers = await jmap.request(USING, [
     ["Task/query", { accountId, filter: { inTaskList: list.id, progress: DONE }, sort: [{ property: "updated", isAscending: false }], limit, calculateTotal: true }, "q"],
@@ -299,6 +310,8 @@ export function parentOf(task: Task): string | undefined {
 
 /** The tasks right below one, done or not; those that repeat as the series. */
 export async function subtasks(jmap: Jmap, accountId: string, uid: string): Promise<Entry[]> {
+  const sealed = belowSealed(accountId, uid);
+  if (sealed) return sealed;
   const found = await jmap.find<Task>(USING, "Task", accountId, { filter: { relatedTo: { uid, relation: "parent" } } });
   return found.map((task) => ({ ...task, accountId }));
 }
@@ -362,7 +375,9 @@ export function tree(entries: Entry[]): { entry: Entry; depth: number }[] {
 
 /** Sets how far tasks of one account are. */
 export async function setProgress(jmap: Jmap, accountId: string, ids: string[], progress: Progress): Promise<void> {
-  await jmap.set(USING, "Task", accountId, { update: Object.fromEntries(ids.map((id) => [id, { progress }])) });
+  for (const id of ids.filter(isSealed)) await updateSealed(jmap, id, { progress });
+  const plain = ids.filter((id) => !isSealed(id));
+  if (plain.length > 0) await jmap.set(USING, "Task", accountId, { update: Object.fromEntries(plain.map((id) => [id, { progress }])) });
 }
 
 /**
@@ -378,7 +393,9 @@ export async function complete(jmap: Jmap, entry: Entry): Promise<string[]> {
 
 /** Destroys tasks of one account – or, by the id of an instance, that instance. */
 export async function removeTasks(jmap: Jmap, accountId: string, ids: string[]): Promise<void> {
-  await jmap.set(USING, "Task", accountId, { destroy: ids });
+  for (const id of ids.filter(isSealed)) await destroySealed(jmap, id);
+  const plain = ids.filter((id) => !isSealed(id));
+  if (plain.length > 0) await jmap.set(USING, "Task", accountId, { destroy: plain });
 }
 
 /** Moves a whole task, and what is below it, to another list – of another account by copying it there. */
@@ -459,7 +476,7 @@ function reminderOf(task: Task): Pick<TaskForm, "reminder" | "reminderEmail"> {
 }
 
 /** Whether a rule says no more than the form can. */
-function simple(rule: RecurrenceRule): boolean {
+export function simple(rule: RecurrenceRule): boolean {
   const known = ["@type", "frequency", "interval", "until"];
   return (
     ["daily", "weekly", "monthly", "yearly"].includes(rule.frequency) &&
@@ -555,6 +572,7 @@ export function changes(before: TaskForm, after: TaskForm, task?: Entry, single 
 export async function createTask(jmap: Jmap, list: List, form: TaskForm, parent?: string): Promise<string> {
   const task = Object.fromEntries(Object.entries(changes(EMPTY, form)).filter(([, value]) => value !== null));
   const relatedTo = parent ? { relatedTo: { [parent]: { "@type": "Relation", relation: { parent: true } } } } : {};
+  if (encrypted(list)) return createSealed(jmap, list, { ...task, ...relatedTo });
   const create = { t: { "@type": "Task", ...task, ...relatedTo, taskListIds: { [list.id]: true } } };
   const result = await jmap.set(USING, "Task", list.accountId, { create });
   return (result.created as Record<string, { id: string }>).t?.id ?? "";
@@ -562,5 +580,7 @@ export async function createTask(jmap: Jmap, list: List, form: TaskForm, parent?
 
 /** Changes a task, or – by the id of an instance – that instance. */
 export async function updateTask(jmap: Jmap, accountId: string, id: string, patch: Patch): Promise<void> {
-  if (Object.keys(patch).length > 0) await jmap.set(USING, "Task", accountId, { update: { [id]: patch } });
+  if (Object.keys(patch).length === 0) return;
+  if (isSealed(id)) await updateSealed(jmap, id, patch);
+  else await jmap.set(USING, "Task", accountId, { update: { [id]: patch } });
 }

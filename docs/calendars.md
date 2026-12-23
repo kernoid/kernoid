@@ -54,8 +54,8 @@ find it over CalDAV; programs that speak JMAP use the capability
   apps and to devices with a push subscription, and, for an alert that says so (`email`), as a message to one's own
   address – that needs the service `notifications`. Calendar programs set off the alarms they know themselves, as before.
 
-The [web app]({{ '/app/' | relative_url }}) shows all lists but encrypted ones, whose tasks it cannot open yet
-(**OPEN**).
+The [web app]({{ '/app/' | relative_url }}) shows all lists, [encrypted](#encrypted-calendars-task-lists-and-address-books)
+ones once the account's key is unlocked.
 
 ## What is there
 
@@ -82,24 +82,26 @@ the owner changes them.
 Sharing is changed through the administration API and the CLI (`accounts.manage`), and by the owner itself; CalDAV's
 own ACL method is not offered – programs show the access but do not change it.
 
-## Encrypted calendars and address books
+## Encrypted calendars, task lists and address books
 
-A calendar or address book can be made **encrypted** in the web app (New encrypted calendar, New encrypted address
-book; the account's key unlocked, the tenant allowing it): its events and contacts only its members can read
+A calendar, task list or address book can be made **encrypted** in the web app (New encrypted calendar, New encrypted
+address book, or a choice in the dialog of a new task list; the account's key unlocked, the tenant allowing it): its
+events, tasks and contacts only its members can read
 ([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md)). The app makes the
 collection's own key; kernoid keeps its public key, its secret key wrapped for each member, and each entry as an
 OpenPGP message it cannot read.
 
 - **What it costs:** CalDAV and CardDAV do not show such collections; the server cannot search them, tell free/busy
-  times or send invitations – the app hides participants for them. A repeating event repeats by its frequency only.
-- **JMAP** (`https://kernoid.dev/jmap/openpgp`): `kernoid:collectionKey` on calendars and address books;
+  times, send invitations or remind of a task – the app hides participants and reminders for them. A repeating event
+  repeats by its frequency only.
+- **JMAP** (`https://kernoid.dev/jmap/openpgp`): `kernoid:collectionKey` on calendars, task lists and address books;
   `kernoid:newEncrypted` (`publicKey`, `sealed`) on a new one; `SealedItem/get` and `SealedItem/set` (`collectionId`,
   entries with `data`) for its entries, `CollectionKey/get` and `/set` (`members/<account id>`) for its key. A plain
-  event or contact is refused there.
+  event, task or contact is refused there.
 
 {: .note }
-OPEN: sharing an encrypted collection hands over its key only through the API so far (the web app's sharing of
-calendars comes with it), invitations sent by the app, changed instances of a series.
+OPEN: sharing an encrypted collection hands over its key only through the API so far (the web app
+does not offer to share one), invitations sent by the app, changed instances of a series.
 
 ## Invitations
 

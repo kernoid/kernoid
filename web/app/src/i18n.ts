@@ -978,7 +978,6 @@ const de: Record<string, string> = {
   Colour: "Farbe",
   "New tasks go here unless another list is chosen": "Neue Aufgaben kommen hierher, wenn keine andere Liste gewählt ist",
   "Subscribe: reminders you set in this list come": "Abonnieren: Ihre Erinnerungen aus dieser Liste kommen an",
-  "This list is end-to-end encrypted. The web app does not show its tasks yet.": "Diese Liste ist Ende-zu-Ende-verschlüsselt. Die Web-App zeigt ihre Aufgaben noch nicht.",
   "Add a task": "Aufgabe hinzufügen",
   "Add a task – Enter keeps it": "Aufgabe hinzufügen – Enter speichert",
   "You may read this list, not change it.": "Sie dürfen diese Liste lesen, nicht ändern.",
@@ -1201,6 +1200,14 @@ const de: Record<string, string> = {
   "Marked so many days before": "So viele Tage vorher markiert",
   "Set no grace period? An erasure then begins within minutes, also one asked for before, and cannot be withdrawn.": "Keine Bedenkzeit einstellen? Eine Löschung beginnt dann in wenigen Minuten, auch eine bereits beantragte, und lässt sich nicht zurückziehen.",
   "No grace period": "Keine Bedenkzeit",
+
+  "Delete all tasks of the series?": "Alle Aufgaben der Serie löschen?",
+
+  // Encrypted task lists.
+  "This list is end-to-end encrypted. Its tasks show once your key is unlocked on this page.": "Diese Liste ist Ende-zu-Ende-verschlüsselt. Ihre Aufgaben erscheinen, sobald Ihr Schlüssel auf dieser Seite entsperrt ist.",
+  "This list is end-to-end encrypted, and you were not given its key yet.": "Diese Liste ist Ende-zu-Ende-verschlüsselt, und Sie haben ihren Schlüssel noch nicht bekommen.",
+  "No reminders from an encrypted list: kernoid cannot read when something in it is due.": "Keine Erinnerungen aus einer verschlüsselten Liste: kernoid kann nicht lesen, wann darin etwas fällig ist.",
+  "only you can read its tasks; no reminders, and calendar programs do not show it": "nur Sie können ihre Aufgaben lesen; keine Erinnerungen, und Kalenderprogramme zeigen sie nicht",
 
   // What others see of an event or a task.
   "Whom you share it with sees": "Mit wem Sie es teilen, sieht",
