@@ -3384,6 +3384,14 @@
     "kernoid-jobs",
     "kernoid-access"
    ]
+  },
+  {
+   "number": "0026",
+   "title": "Invitations: who may bring in whom",
+   "status": "Proposed",
+   "abstract": "This document defines who may invite others to something that has a host: an event or a series, a call, a calendar, a task list or an address book. The host sets a policy – nobody, only with approval, or freely – with rules for persons, groups and mail domains. Whoever may not invite can ask. Every official invitation is made and sent by the host's server, so that nobody has to believe an invitation because of who passed it on. The document defines the policy, its evaluation, the life of an invitation, and how it travels over JMAP, iTIP and to video meetings. Nothing of it is built yet.",
+   "file": "kpr/0026-invitations.md",
+   "crates": []
   }
  ]
 }
