@@ -28,11 +28,11 @@ const file = { name: "Notes.txt", type: "text/plain", size: 5 };
 
 describe("attachments", () => {
   it("are written only when they changed, and taken away with the last", () => {
-    expect(changes(event, form({ a1: { ...plan } }), "")).not.toHaveProperty("links");
-    expect(changes(event, form(undefined), "")).not.toHaveProperty("links");
-    expect(changes(event, form({}), "").links).toBeNull();
+    expect(changes(event, form({ a1: { ...plan } }))).not.toHaveProperty("links");
+    expect(changes(event, form(undefined))).not.toHaveProperty("links");
+    expect(changes(event, form({})).links).toBeNull();
     const more = withFile({ a1: plan }, "u-2", file);
-    expect(changes(event, form(more), "").links).toEqual({ a1: plan, a2: { ...plan, blobId: "u-2", title: "Notes.txt", contentType: "text/plain", size: 5 } });
+    expect(changes(event, form(more)).links).toEqual({ a1: plan, a2: { ...plan, blobId: "u-2", title: "Notes.txt", contentType: "text/plain", size: 5 } });
     expect(sameLinks(null, {})).toBe(true);
 
     const task = { "@type": "Task", id: "t", uid: "u", accountId: "a", taskListIds: { l: true }, title: "T", links: { a1: plan } } as unknown as Parameters<typeof formOf>[0];
@@ -47,7 +47,7 @@ describe("attachments", () => {
     const id = "2027-01-15T10:00:00";
     const series = { ...event, recurrenceRule: { frequency: "weekly" }, recurrenceOverrides: { [id]: { title: "Other", "links/a9": plan } } };
     const shown = { ...event, recurrenceId: id, baseEventId: "e", recurrenceRule: null };
-    await updateInstance(jmap, series, shown, { ...form(withFile({ a1: plan }, "u-3", file)), repeat: "weekly" }, "");
+    await updateInstance(jmap, series, shown, { ...form(withFile({ a1: plan }, "u-3", file)), repeat: "weekly" });
     const [, , , change] = set.mock.calls[0] as unknown as [unknown, unknown, unknown, { update: Record<string, { recurrenceOverrides: Record<string, Record<string, unknown>> }> }];
     const override = change.update.e?.recurrenceOverrides[id] ?? {};
     expect(Object.keys(override.links as object)).toEqual(["a1", "a2"]);

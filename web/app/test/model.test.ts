@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 
-import { address, answer, type CalendarEvent, create, type EventForm, localInput, me, update, withheld } from "../src/calendar/model.js";
+import { answer, type CalendarEvent, create, type EventForm, localInput, me, update, withheld } from "../src/calendar/model.js";
+import { address } from "../src/calendar/participants.js";
 import { LEVELS, formatSize, level, sortNodes } from "../src/files/model.js";
 import { type Jmap, JmapError, MAIL } from "../src/jmap.js";
 import { formatAddresses, parseAddresses } from "../src/mail/model.js";

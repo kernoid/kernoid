@@ -22,7 +22,6 @@
   import {
     type Calendar,
     type EventForm,
-    address,
     answer,
     canInvite,
     create,
@@ -42,6 +41,7 @@
     move,
     places,
   } from "./model.js";
+  import { address, invited } from "./participants.js";
   import Seen from "./Seen.svelte";
   import { repeats } from "./series.js";
   import { seenChange, seenOf } from "./seen.js";
@@ -93,11 +93,9 @@
   let location = $state(Object.values(instance?.locations ?? {})[0]?.name ?? "");
   let meeting = $state(Object.values(instance?.virtualLocations ?? {})[0]?.uri ?? "");
   let description = $state(instance?.description ?? "");
-  const others = Object.values(instance?.participants ?? {})
-    .map(address)
-    // svelte-ignore state_referenced_locally
-    .filter((entry) => entry && !addresses.includes(entry.toLowerCase()));
-  let participants = $state(others.join(", "));
+  // svelte-ignore state_referenced_locally
+  const own = addresses[0] ?? jmap.session.username;
+  let participants = $state(invited(instance, own).join(", "));
   let repeat = $state<EventForm["repeat"]>((instance?.recurrenceRule?.frequency as EventForm["repeat"]) ?? "");
   const seenBefore = seenOf(instance);
   let seen = $state(seenBefore);
@@ -133,8 +131,6 @@
     meeting = "";
   }
 
-  // svelte-ignore state_referenced_locally
-  const own = addresses[0] ?? jmap.session.username;
   const mine = $derived(instance ? me(instance, addresses) : undefined);
   // The organizer edits; an invited person answers. Without participants anyone who may write edits.
   const organizer = $derived(
@@ -189,7 +185,7 @@
   /** Asks before what single events of the series have of their own is lost. */
   async function mayLose(): Promise<boolean> {
     const event = base.value;
-    const count = instance && !single && event && chosen ? loses(event, form(), own) : 0;
+    const count = instance && !single && event && chosen ? loses(event, form()) : 0;
     if (count === 0) return true;
     const text =
       count === 1
@@ -203,7 +199,7 @@
     await run(async () => {
       const event = base.value;
       if (instance && single && event && instance.recurrenceId)
-        await updateInstance(jmap, event, instance, form(), own);
+        await updateInstance(jmap, event, instance, form());
       else if (instance && initialCalendar && chosen && elsewhere(initialCalendar, chosen)) {
         // What is stored now, not what this page saw.
         if (!event) throw new Error(t("The event is not there any more."));
@@ -337,7 +333,7 @@
     {:else}
       <label>
         <span>{t("Participants")}</span>
-        <input type="text" placeholder={t("Addresses, separated by commas")} bind:value={participants} disabled={!canEdit} />
+        <input type="text" placeholder={t("Addresses, separated by commas")} bind:value={participants} disabled={!canEdit || single} />
       </label>
     {/if}
     {#if instance?.participants}

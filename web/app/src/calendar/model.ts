@@ -5,10 +5,12 @@
 import { changeSealed, putSealed, removeSealed, sealedEntries } from "../e2e/sealed.js";
 import { problemOf } from "../errors.js";
 import { t } from "../i18n.js";
+import { patched } from "../patch.js";
 import { type Links, brought, hasAttachments, sameLinks } from "../ui/attachments.js";
 import { CALENDARS, type Jmap, JmapError, MAIL } from "../jmap.js";
 import type { Seen } from "./seen.js";
 import { following } from "./following.js";
+import { inviting, named } from "./participants.js";
 import { between, changedOverride, daysOf, followed, timed } from "./series.js";
 import { localIn } from "../tasks/model.js";
 
@@ -203,8 +205,8 @@ function duration(form: EventForm): string {
   return `PT${hours ? `${hours}H` : ""}${rest || !hours ? `${rest}M` : ""}`;
 }
 
-/** The JSCalendar object of a form; `own` is the organizer's address. */
-function object(form: EventForm, own: string): Record<string, unknown> {
+/** The JSCalendar object of a form, but for its participants (`participants.ts`). */
+function object(form: EventForm): Record<string, unknown> {
   const value: Record<string, unknown> = {
     "@type": "Event",
     title: form.title,
@@ -219,31 +221,12 @@ function object(form: EventForm, own: string): Record<string, unknown> {
     ...(form.links && Object.keys(form.links).length > 0 ? { links: form.links } : {}),
     ...form.seen,
   };
-  const others = form.participants.map((address) => address.trim().toLowerCase()).filter((address) => address && address !== own);
-  if (others.length > 0) {
-    value.organizerCalendarAddress = `mailto:${own}`;
-    const participants: Record<string, Participant> = {
-      p0: { calendarAddress: `mailto:${own}`, roles: { owner: true, attendee: true }, participationStatus: "accepted" },
-    };
-    others.forEach((address, index) => {
-      participants[`p${index + 1}`] = { calendarAddress: `mailto:${address}`, roles: { attendee: true }, participationStatus: "needs-action", expectReply: true };
-    });
-    value.participants = participants;
-  } else {
-    value.participants = null;
-    value.organizerCalendarAddress = null;
-  }
   return value;
 }
 
 /** An event of an encrypted calendar as the app stores it: no participants – the server cannot invite anyone to what it
  * cannot read (**OPEN**: invitations sent by the app). */
-function sealedObject(form: EventForm, own: string): Record<string, unknown> {
-  const value = object({ ...form, participants: [], seen: {} }, own);
-  delete value.participants;
-  delete value.organizerCalendarAddress;
-  return value;
-}
+const sealedObject = (form: EventForm): Record<string, unknown> => object({ ...form, seen: {} });
 
 /** What a form says of an existing event as `EventForm.start` and `end`. */
 export function times(event: CalendarEvent): [string, string] {
@@ -259,8 +242,8 @@ export function times(event: CalendarEvent): [string, string] {
 
 /** What the form changes in an event or in one instance, but for its participants: nothing else is written, so what another
  * program made of the rest stays. An event keeps the time zone it was made in. */
-export function changes(shown: CalendarEvent, form: EventForm, own: string): Record<string, unknown> {
-  const value = sealedObject(form, own);
+export function changes(shown: CalendarEvent, form: EventForm): Record<string, unknown> {
+  const value = sealedObject(form);
   const drop = (...names: string[]) => names.forEach((name) => delete value[name]);
   const [start, end] = times(shown);
   const allDay = shown.showWithoutTime ?? false;
@@ -288,7 +271,7 @@ export function withChanges<T extends Pick<CalendarEvent, "start" | "recurrenceO
 
 /** How many single changes of a series – instances changed, removed or added one by one – are lost when it is saved like
  * this. */
-export const loses = (event: CalendarEvent, form: EventForm, own: string): number => following(event, { ...event, ...changes(event, form, own) }).changes;
+export const loses = (event: CalendarEvent, form: EventForm): number => following(event, { ...event, ...changes(event, form) }).changes;
 
 /** Whether invitations and answers can be sent from an account's calendars: they are email, and the user's own account may
  * be without mail. Of one that shares a calendar the session does not say it; the server refuses then. */
@@ -299,17 +282,14 @@ export function canInvite(jmap: Jmap, accountId: string): boolean {
 
 const nobodyInvited = () => new Error(t("Nobody can be invited or told from this calendar: its account has no mail"));
 
-const named = (event: { participants?: unknown }) =>
-  Object.values((event.participants ?? {}) as Record<string, Participant>).map((one) => (one.calendarAddress ?? "").toLowerCase());
-
 /** Changes events, telling the participants if the account can. An event that names someone new it cannot invite is refused:
  * kept in silence, it would look as if they had been invited. */
 async function change(jmap: Jmap, accountId: string, what: Parameters<Jmap["set"]>[3]): ReturnType<Jmap["set"]> {
   const sendSchedulingMessages = canInvite(jmap, accountId);
   if (!sendSchedulingMessages) {
-    for (const event of Object.values(what.create ?? {})) if (named(event as CalendarEvent).length > 0) throw nobodyInvited();
+    for (const event of Object.values(what.create ?? {})) if (named(event as object).length > 0) throw nobodyInvited();
     for (const [id, event] of Object.entries(what.update ?? {})) {
-      const after = named(event as CalendarEvent);
+      const after = named(event as object);
       if (after.length === 0) continue;
       const got = await jmap.call<{ list: CalendarEvent[] }>([CALENDARS], "CalendarEvent/get", { accountId, ids: [id], properties: ["participants"] });
       const before = new Set(named(got.list[0] ?? {}));
@@ -325,11 +305,11 @@ async function change(jmap: Jmap, accountId: string, what: Parameters<Jmap["set"
 
 export async function create(jmap: Jmap, form: EventForm, own: string): Promise<void> {
   if (encrypted(form.calendar)) {
-    await putSealed(jmap, CALENDARS, form.calendar.accountId, form.calendar.id, undefined, sealedObject(form, own));
+    await putSealed(jmap, CALENDARS, form.calendar.accountId, form.calendar.id, undefined, sealedObject(form));
     return;
   }
   const { accountId } = form.calendar;
-  const value = await brought(jmap, object(form, own), accountId, accountId);
+  const value = await brought(jmap, { ...object(form), ...inviting(undefined, form.participants, own, false) }, accountId, accountId);
   await change(jmap, accountId, { create: { e: { ...value, calendarIds: { [form.calendar.id]: true } } } });
 }
 
@@ -337,13 +317,13 @@ export async function create(jmap: Jmap, form: EventForm, own: string): Promise<
 export async function update(jmap: Jmap, shown: CalendarEvent, form: EventForm, own: string): Promise<void> {
   const { id } = shown;
   if (encrypted(form.calendar)) {
-    const patch = changes(shown, form, own);
+    const patch = changes(shown, form);
     await changeSealed<Entry>(jmap, CALENDARS, form.calendar.accountId, form.calendar.id, id, (event) => withChanges(event, patch));
     return;
   }
-  const { participants, organizerCalendarAddress } = object(form, own);
-  const patch = changes(shown, form, own);
-  const whole = { ...patch, ...following(shown, { ...shown, ...patch }).patch, ...form.seen, participants, organizerCalendarAddress, calendarIds: { [form.calendar.id]: true } };
+  const patch = changes(shown, form);
+  const invites = inviting(shown, form.participants, own, "start" in patch);
+  const whole = { ...patch, ...following(shown, { ...shown, ...patch }).patch, ...form.seen, ...invites, calendarIds: { [form.calendar.id]: true } };
   await change(jmap, form.calendar.accountId, { update: { [id]: whole } });
 }
 
@@ -371,9 +351,9 @@ export function carried(event: CalendarEvent, form: EventForm, own: string): Rec
   const { id: _id, accountId: _account, baseEventId: _base, recurrenceId: _recurrence, calendarIds: _calendars, ...rest } = event;
   const { utcStart: _start, utcEnd: _end, isOrigin: _origin, ...all } = rest as typeof rest & { isDraft?: boolean };
   delete all.isDraft;
-  const { participants, organizerCalendarAddress } = object(form, own);
-  const others = encrypted(form.calendar) ? {} : { participants, organizerCalendarAddress, ...form.seen };
-  return { "@type": "Event", ...withChanges({ ...all, ...others }, changes(event, form, own)) };
+  const patch = changes(event, form);
+  const others = encrypted(form.calendar) ? {} : { ...inviting(event, form.participants, own, "start" in patch), ...form.seen };
+  return { "@type": "Event", ...withChanges(patched(all, others), patch) };
 }
 
 /** Changes an event and moves it, where it is stored elsewhere then – in another account or as an encrypted entry –:
@@ -409,9 +389,9 @@ export const elsewhere = (from: Calendar, to: Calendar): boolean =>
 
 /** Changes one instance of a series, `shown` in the form: its override in the event's `recurrenceOverrides` (RFC 8984,
  * 4.3.5), where what else it says stays. */
-export async function updateInstance(jmap: Jmap, series: CalendarEvent, shown: CalendarEvent, form: EventForm, own: string): Promise<void> {
+export async function updateInstance(jmap: Jmap, series: CalendarEvent, shown: CalendarEvent, form: EventForm): Promise<void> {
   const id = shown.recurrenceId ?? "";
-  const { recurrenceRule: _rule, ...patch } = changes({ ...shown, recurrenceRule: series.recurrenceRule ?? null }, form, own);
+  const { recurrenceRule: _rule, ...patch } = changes({ ...shown, recurrenceRule: series.recurrenceRule ?? null }, form);
   if (patch.timeZone === series.timeZone) delete patch.timeZone;
   if (encrypted(form.calendar)) await sealedOverride(jmap, form.calendar, series.id, id, (before) => changedOverride(before, patch));
   else await overrideInstance(jmap, series, id, changedOverride(series.recurrenceOverrides?.[id], patch));
@@ -454,10 +434,6 @@ export async function answer(jmap: Jmap, accountId: string, id: string, particip
 export function me(event: CalendarEvent, addresses: string[]): [string, Participant] | undefined {
   const own = new Set(addresses.map((address) => `mailto:${address.toLowerCase()}`));
   return Object.entries(event.participants ?? {}).find(([, participant]) => own.has((participant.calendarAddress ?? "").toLowerCase()));
-}
-
-export function address(participant: Participant): string {
-  return (participant.calendarAddress ?? "").replace(/^mailto:/i, "");
 }
 
 /** A local time for an `<input type=datetime-local>`. */
