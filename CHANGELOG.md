@@ -450,7 +450,9 @@ reactivates the account.
   single objects, and says that a deleted tenant is deleted again after an older backup is restored.
   `/v1/account/privacy` tells the days (`grace_days`).
 - The web app works for accounts without mail: they can make a key for encrypted calendars, task lists and address books,
-  which failed, and are offered neither participants nor settings for mail.
+  which failed, and are offered neither participants nor settings for mail; how
+  programs connect names only what the account has.
+- Where a hold refuses a deletion, the web app says so in the person's language, not that they are not allowed.
 - Accessibility of the web app: enough contrast for faint text, placeholders and initials in both themes; the month is read
   out in weeks and days; each area has a heading and is the page's main part.
 - An all-day event has no time of day in the web app's dialog, which showed the day before west of UTC.

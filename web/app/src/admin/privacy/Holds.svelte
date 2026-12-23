@@ -46,7 +46,7 @@
 
 <div class="toolbar">
   <p class="muted grow">
-    {t("What a hold covers no erasure and no retention period removes, and its accounts cannot be deleted. People can still delete single messages and files themselves.")}
+    {t("What a hold covers no erasure and no retention period removes, and its accounts cannot be deleted.")}
   </p>
   <button type="button" onclick={() => (setting = "kind")}>{t("Hold a kind of data")}</button>
   <button type="button" class="primary" onclick={() => (setting = "account")}>{t("Hold an account")}</button>
