@@ -257,7 +257,7 @@ impl Vaults {
     /// Reads what is new in a vault this device has.
     pub async fn sync(&self, node: &FileNode) -> Result<()> {
         let space = space_id(node)?;
-        self.run(move |streams| streams.sync(&space).map(drop)).await
+        self.run(move |streams| streams.read_on(&space)).await
     }
 
     /// The vault's name, once this device has it.
@@ -359,7 +359,7 @@ impl Vaults {
         let current = {
             let space = space.clone();
             self.run(move |streams| {
-                streams.sync(&space)?;
+                streams.read_on(&space)?;
                 kernoid_spaces::vault::member_levels(streams, &space)
             })
             .await?

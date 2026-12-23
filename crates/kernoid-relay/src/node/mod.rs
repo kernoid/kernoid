@@ -330,6 +330,12 @@ impl StreamBackend for Node {
             .map_err(database)
     }
 
+    fn last_stream_record(&self, space: &SpaceId, stream: &StreamId) -> Result<Option<(i64, Vec<u8>)>, StoreError> {
+        let last = self.of_stream("node_stream_records", space, stream).backwards();
+        let row = self.wait(self.db.first(last))?;
+        row.map(|row| Ok((row.get("position")?, row.get("canonical")?))).transpose().map_err(database)
+    }
+
     fn stream_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Vec<u8>>, StoreError> {
         let rows = self.wait(self.db.find(self.of_stream("node_stream_events", space, stream)))?;
         rows.iter()

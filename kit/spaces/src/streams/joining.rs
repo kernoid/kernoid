@@ -280,7 +280,7 @@ impl<B: StreamBackend> Streams<B> {
     ) -> Result<(PersonId, RecoveryCode), SyncError> {
         self.at_a_relay(space)?;
         // A record follows the roster's newest one: read what is new first.
-        self.sync(space)?;
+        self.read_on(space)?;
         let (state, keys, roster) = self.context(space)?;
         if !roster.device(&keys.verifying().id()).is_some_and(|d| d.may(Permission::Members)) {
             return Err(state_error("only a device with `members` adds persons"));

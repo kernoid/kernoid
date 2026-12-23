@@ -99,7 +99,7 @@ impl<B: StreamBackend> Streams<B> {
     /// on, the person cannot read. What the person read before stays read.
     pub fn remove_from_group(&mut self, space: &SpaceId, group: &StreamId, person: &PersonId) -> Result<(), SyncError> {
         // The newest audience first, as another device may have changed it.
-        self.sync(space)?;
+        self.read_on(space)?;
         let mut audience = self.audience(space, group)?.ok_or_else(|| state_error("not a group"))?;
         if !audience.remove(person) {
             return Ok(());

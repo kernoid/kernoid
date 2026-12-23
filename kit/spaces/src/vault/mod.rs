@@ -517,7 +517,7 @@ pub fn my_level(streams: &Streams, space: &SpaceId) -> Result<Level> {
 /// Makes an account a member at `level`: a person named by its id, and its recovery code – for the caller to hand to
 /// the account (sealed to its key). Nothing happens for a member already there (`None`).
 pub fn add_member(streams: &mut Streams, space: &SpaceId, account: &str, level: Level) -> Result<Option<RecoveryCode>> {
-    streams.sync(space)?;
+    streams.read_on(space)?;
     if members(streams, space)?.iter().any(|m| m == account) {
         return Ok(None);
     }
@@ -542,7 +542,7 @@ pub fn set_members(
     own: &str,
     wanted: &[(String, Level)],
 ) -> Result<Membership> {
-    streams.sync(space)?;
+    streams.read_on(space)?;
     let current = member_levels(streams, space)?;
     let mut done = Membership::default();
     for (account, level) in &current {
@@ -571,7 +571,7 @@ pub fn set_members(
 
 /// Ends an account's membership: its person leaves – what is written from now on is out of its reach.
 pub fn remove_member(streams: &mut Streams, space: &SpaceId, account: &str) -> Result<()> {
-    streams.sync(space)?;
+    streams.read_on(space)?;
     let roster = streams.roster(space)?;
     let persons: Vec<PersonId> =
         roster.persons().filter(|p| p.name.as_deref() == Some(account)).map(|p| p.id.clone()).collect();
@@ -584,8 +584,8 @@ pub fn remove_member(streams: &mut Streams, space: &SpaceId, account: &str) -> R
 /// Reads what is new; a device removed from the vault – its person left, maybe to come in again at another level –
 /// forgets it and says so (`false`), for the caller to come in again with the account's code.
 pub fn sync(streams: &mut Streams, space: &SpaceId) -> Result<bool> {
-    match streams.sync(space) {
-        Ok(_) => Ok(true),
+    match streams.read_on(space) {
+        Ok(()) => Ok(true),
         Err(error) if crate::streams::is_removed(&error) => {
             streams.forget(space)?;
             Ok(false)

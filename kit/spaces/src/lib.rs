@@ -49,6 +49,14 @@ pub enum SyncError {
     /// waits in its outbox ([`streams::Streams::sync`] sends it).
     #[error("the relay cannot be reached: {0}")]
     Unreachable(String),
+    /// The relay no longer has what this device had read from it or sent to it: most likely it was restored from a
+    /// backup (KPR 0025, 2). Named are the streams it lost records of, which this device read on as far as it could;
+    /// with none, it is the space's roster, and synchronising ended there. The device keeps what it has; nobody sends
+    /// the relay what it lost.
+    #[error(
+        "the relay no longer has everything this device knows of the space – it may have been restored from a backup"
+    )]
+    RelayBehind(Vec<kernoid_crypt::stream::StreamId>),
     /// What was asked does not fit the state of the space.
     #[error("{0}")]
     State(String),

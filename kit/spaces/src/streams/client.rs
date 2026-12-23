@@ -28,6 +28,8 @@ pub(super) fn refused_status(error: &SyncError) -> Option<u16> {
 pub(super) fn transient(error: &SyncError) -> bool {
     match error {
         SyncError::Unreachable(_) => true,
+        // Behind with the roster: what waits is not refused for good.
+        SyncError::RelayBehind(streams) => streams.is_empty(),
         SyncError::Relay(_) => refused_status(error).is_none_or(|status| status >= 500 || matches!(status, 401 | 429)),
         _ => false,
     }

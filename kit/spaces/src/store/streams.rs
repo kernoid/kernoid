@@ -212,6 +212,11 @@ pub trait StreamBackend: Send {
     /// The records of a stream the node received, in the relay's order.
     fn stream_records(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<(i64, Vec<u8>)>, StoreError>;
 
+    /// The last of them.
+    fn last_stream_record(&self, space: &SpaceId, stream: &StreamId) -> Result<Option<(i64, Vec<u8>)>, StoreError> {
+        Ok(self.stream_records(space, stream)?.pop())
+    }
+
     /// The events of a stream as they are stored: each the canonical encoding of an event or of a signed event
     /// (KPR 0013, 1).
     fn stream_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Vec<u8>>, StoreError>;
@@ -361,6 +366,9 @@ impl StreamBackend for Store {
     }
     fn stream_records(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<(i64, Vec<u8>)>, StoreError> {
         Store::stream_records(self, space, stream)
+    }
+    fn last_stream_record(&self, space: &SpaceId, stream: &StreamId) -> Result<Option<(i64, Vec<u8>)>, StoreError> {
+        Store::last_stream_record(self, space, stream)
     }
     fn stream_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Vec<u8>>, StoreError> {
         Store::stream_events(self, space, stream)
@@ -687,6 +695,16 @@ impl Store {
         let rows =
             statement.query_map(params![space.as_str(), stream.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))?;
         rows.map(|row| row.map_err(StoreError::from)).collect()
+    }
+
+    /// The last of them.
+    pub fn last_stream_record(&self, space: &SpaceId, stream: &StreamId) -> Result<Option<(i64, Vec<u8>)>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT position, canonical FROM stream_records WHERE space = ?1 AND stream = ?2 ORDER BY position DESC LIMIT 1",
+        )?;
+        let mut rows =
+            statement.query_map(params![space.as_str(), stream.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.next().transpose()?)
     }
 
     /// The events of a stream as they are stored: an event's or a signed event's canonical encoding each.
