@@ -19,7 +19,7 @@ streams is the program's.
 
 It also defines the crates that implement spaces, the hybrid post-quantum keys they use, the relay that hosts spaces
 without seeing their content, and a server acting as a node of a space (sections 12 to 15). kernoid's vaults, which
-are spaces shown as folders of a file store, are KPR 0006, 10.
+are spaces shown as folders of a file store, are KPR 0006, 10; calendars, contacts and tasks in a space are KPR 0004, 23.
 
 ## Terminology
 
@@ -528,7 +528,8 @@ author's chain (`previous`). So:
   replaced, let it synchronise.
 
 **Conflicts between events** are the program's matter as always: events merge by union and are ordered by their clocks.
-KPR 0006, 10 says what two versions of one file in kernoid's vaults become.
+KPR 0006, 10 says what two versions of one file in kernoid's vaults become, KPR 0004, 23.2 what two changes of one event,
+contact or task do.
 
 **Purging.** `{"kind": "kernoid_purge"}`, written by a device that has or had `purge` in a record that is taken (so with `write`), ends a stream: whoever takes it drops the stream's
 other records, its events and its originals, hides it, and takes only cuts and purges of it from then on. The purge itself is kept and
@@ -803,4 +804,4 @@ found a space at the relay, copy the files, keep the peer space for its history.
 - draft-connolly-cfrg-xwing-kem-11 – X-Wing
 - FIPS 180-4 – SHA-256; FIPS 203 – ML-KEM; FIPS 204 – ML-DSA
 - FIPS 203 – ML-KEM; FIPS 204 – ML-DSA
-- KPR 0006, KPR 0008, KPR 0013
+- KPR 0004, KPR 0006, KPR 0008, KPR 0013

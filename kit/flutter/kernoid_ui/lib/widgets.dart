@@ -342,6 +342,7 @@ class KSideItem extends StatefulWidget {
     required this.icon,
     required this.label,
     this.count,
+    this.countUpTo,
     this.selected = false,
     required this.onTap,
     this.indent = 0,
@@ -351,6 +352,9 @@ class KSideItem extends StatefulWidget {
   final IconData icon;
   final String label;
   final int? count;
+
+  /// The highest number shown: above it `99+`, for a count that is not taken further.
+  final int? countUpTo;
   final bool selected;
   final VoidCallback onTap;
   final double indent;
@@ -399,7 +403,7 @@ class _KSideItemState extends State<KSideItem> {
               ),
               if ((widget.count ?? 0) > 0)
                 Text(
-                  '${widget.count}',
+                  widget.count! > (widget.countUpTo ?? widget.count!) ? '${widget.countUpTo}+' : '${widget.count}',
                   style: KText.small(k).copyWith(
                     color: k.accent,
                     fontWeight: FontWeight.w600,
@@ -515,38 +519,42 @@ class KSegmented<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final k = context.k;
-    return Container(
-      decoration: BoxDecoration(
-        color: k.surface,
-        border: Border.all(color: k.line),
-        borderRadius: BorderRadius.circular(KSize.radiusSmall),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (i, (option, label)) in options.indexed)
-            GestureDetector(
-              key: ValueKey('segment-$option'),
-              onTap: () => onChanged(option),
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: Container(
-                  height: KSize.control - 4,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: option == value ? k.accent : KColor.transparent,
-                    border: i == 0 ? null : Border(left: BorderSide(color: k.line)),
-                  ),
-                  child: Text(
-                    label,
-                    style: KText.label(k).copyWith(color: option == value ? k.accentText : k.text, fontSize: 13),
+    // Smaller where it does not fit: a phone with enlarged text.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Container(
+        decoration: BoxDecoration(
+          color: k.surface,
+          border: Border.all(color: k.line),
+          borderRadius: BorderRadius.circular(KSize.radiusSmall),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (i, (option, label)) in options.indexed)
+              GestureDetector(
+                key: ValueKey('segment-$option'),
+                onTap: () => onChanged(option),
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: Container(
+                    height: KSize.control - 4,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: option == value ? k.accent : KColor.transparent,
+                      border: i == 0 ? null : Border(left: BorderSide(color: k.line)),
+                    ),
+                    child: Text(
+                      label,
+                      style: KText.label(k).copyWith(color: option == value ? k.accentText : k.text, fontSize: 13),
+                    ),
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

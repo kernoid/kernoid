@@ -12,6 +12,7 @@ use std::{
 
 use bytes::{Buf, Bytes};
 use futures_util::Stream;
+use serde::Deserialize;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader, ReadBuf};
 
@@ -26,6 +27,35 @@ pub enum Push {
     Lost(String),
     /// The stream is open (again).
     Connected,
+}
+
+/// A reminder of a task that is due now (KPR 0004, 15): it names the task, never its title.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskAlert {
+    pub account_id: String,
+    pub task_id: String,
+    /// For one instance of a task that repeats: which one.
+    #[serde(default)]
+    pub recurrence_id: Option<String>,
+    pub alert_id: String,
+}
+
+impl TaskAlert {
+    /// The id the task – or the instance – has in `Task/get`.
+    pub fn id(&self) -> String {
+        match &self.recurrence_id {
+            Some(instance) => format!("{}_{}", self.task_id, instance.replace(['-', ':'], "")),
+            None => self.task_id.clone(),
+        }
+    }
+}
+
+/// What [`listen_with_alerts`] hears.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Heard {
+    Push(Push),
+    TaskAlert(TaskAlert),
 }
 
 /// The events of an `text/event-stream` (HTML, 9.2): name and data of each, as they arrive.
@@ -108,32 +138,46 @@ pub fn changed_types(data: &str) -> BTreeSet<String> {
 
 /// Listens in a task of its own (on the current tokio runtime) until `out` returns false.
 pub fn listen(client: Client, out: impl Fn(Push) -> bool + Send + 'static) -> tokio::task::JoinHandle<()> {
+    listen_with_alerts(client, move |heard| match heard {
+        Heard::Push(push) => out(push),
+        Heard::TaskAlert(_) => true,
+    })
+}
+
+/// Like [`listen`], and hears the reminders of tasks as they are due.
+pub fn listen_with_alerts(client: Client, out: impl Fn(Heard) -> bool + Send + 'static) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut wait = Duration::from_secs(2);
         loop {
             match client.event_source(60).await {
                 Ok(stream) => {
-                    if !out(Push::Connected) {
+                    if !out(Heard::Push(Push::Connected)) {
                         return;
                     }
                     wait = Duration::from_secs(2);
                     let mut events = Events::new(Pieces { stream, piece: Bytes::new() });
                     while let Some(event) = events.next().await {
                         let Ok((name, data)) = event else { break };
+                        if name == "taskAlert"
+                            && let Ok(alert) = serde_json::from_str(&data)
+                            && !out(Heard::TaskAlert(alert))
+                        {
+                            return;
+                        }
                         if name != "state" {
                             continue;
                         }
                         let types = changed_types(&data);
-                        if !types.is_empty() && !out(Push::Changed(types)) {
+                        if !types.is_empty() && !out(Heard::Push(Push::Changed(types))) {
                             return;
                         }
                     }
-                    if !out(Push::Lost("the stream ended".into())) {
+                    if !out(Heard::Push(Push::Lost("the stream ended".into()))) {
                         return;
                     }
                 }
                 Err(error) => {
-                    if !out(Push::Lost(error.to_string())) {
+                    if !out(Heard::Push(Push::Lost(error.to_string()))) {
                         return;
                     }
                 }
@@ -162,5 +206,8 @@ mod tests {
         assert_eq!(types, ["Email", "Mailbox"]);
         assert_eq!(events[1].0, "ping");
         assert!(changed_types(&events[1].1).is_empty());
+        let alert = r#"{"@type":"TaskAlert","accountId":"A","taskId":"t","uid":"u","recurrenceId":"2027-01-08T18:00:00","alertId":"1"}"#;
+        let alert: TaskAlert = serde_json::from_str(alert).unwrap();
+        assert_eq!(alert.id(), "t_20270108T180000");
     }
 }

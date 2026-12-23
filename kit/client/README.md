@@ -38,6 +38,21 @@ let kept = kernoid_client::keystore::get("my-app", "login")?; // None when nothi
 kernoid_client::keystore::delete("my-app", "login")?;
 ```
 
+## Calendars, tasks and contacts without a server (`collections`)
+
+With the feature `collections`, `collections::{calendars, tasks, contacts}` do on end-to-end encrypted spaces what `calendars`, `tasks` and
+`contacts` do on a server, with the same types and names ([KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 23): on
+the spaces of the account's vaults (`e2e::Vaults::collections`), of a node among peers (`Collections::of_node`), or a program's own.
+Save a form against what it was opened with (`Collections::open`, `update_opened`): what arrived meanwhile stays. An
+event read with `raw_event` from one side is taken by `import` on the other. kernoid's apps do not show such collections yet.
+
+```rust
+let collections = vaults.collections();
+let work = collections::calendars::calendars(&collections).await?.remove(0);
+let id = collections::calendars::create(&collections, &work, &form, "alice@example.org").await?;
+collections.sync(&work.account).await?;
+```
+
 ## A folder among devices, without a server (`peer`)
 
 With the feature `peer`, `sync::device::Device` keeps a folder in step with other devices directly, over a LAN or a VPN: end-to-end

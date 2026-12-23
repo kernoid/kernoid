@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use kernoid_client::{Client, FILENODE, MAIL, Options, account, contacts, files, mail, push, tasks};
+use kernoid_client::{Client, FILENODE, MAIL, Options, account, contacts, files, mail, notifications, push, tasks};
 
 #[path = "support/old_vault.rs"]
 mod old_vault;
@@ -577,4 +577,170 @@ async fn tasks_of_the_account() {
     }
     let left = tasks::tasks(&client, list).await.unwrap();
     assert!(!left.iter().any(|task| [&move_house, &pack, &water].contains(&&task.id)));
+}
+
+/// A server's calendar and address book into a space and back (KPR 0004, 23.5).
+#[cfg(feature = "collections")]
+#[tokio::test]
+async fn collections_go_into_a_space_and_back() {
+    use kernoid_client::{calendars, collections, e2e::Vaults};
+    use serde_json::{Map, Value, json};
+    let Some(client) = client().await else { return };
+    let object = |value: Value| -> Map<String, Value> { value.as_object().unwrap().clone() };
+    let spaces = Vaults::in_memory("laptop").unwrap().collections();
+    let space = spaces.with(|streams| Ok(streams.found_local(None, Some("Alice"))?.0.to_string())).await.unwrap();
+    for (name, kind) in [("Work", collections::Kind::Event), ("People", collections::Kind::Card)] {
+        let takes = [kind].into();
+        let properties = collections::Properties { name: name.into(), takes, ..Default::default() };
+        spaces.make(&space, &properties, false).await.unwrap();
+    }
+    let there = calendars::calendars(&client).await.unwrap().into_iter().find(|c| c.shared.is_none()).unwrap();
+    let here = collections::calendars::calendars(&spaces).await.unwrap().remove(0);
+
+    let series = object(json!({
+        "@type": "Event", "uid": "into-a-space@test", "title": "Stand-up", "start": "2026-11-02T09:00:00",
+        "timeZone": "Europe/Berlin", "duration": "PT15M", "keywords": { "team": true },
+        "locations": { "l": { "@type": "Location", "name": "Hall" } },
+        "recurrenceRule": { "@type": "RecurrenceRule", "frequency": "daily", "count": 5 },
+        "recurrenceOverrides": { "2026-11-04T09:00:00": { "title": "Review" } },
+    }));
+    assert_eq!(calendars::import(&client, &there, vec![series]).await.unwrap(), (1, vec![]));
+    let (after, before) = ("2026-11-01T00:00:00Z".parse().unwrap(), "2026-11-30T00:00:00Z".parse().unwrap());
+    let titles = |events: Vec<calendars::Event>| -> Vec<(Option<String>, Option<String>)> {
+        let ours = events.into_iter().filter(|event| ["Stand-up", "Review"].contains(&event.title.as_deref().unwrap()));
+        ours.map(|event| (event.title, event.utc_start)).collect()
+    };
+    let list = std::slice::from_ref(&there);
+    let found = calendars::instances(&client, list, after, before).await.unwrap();
+    let id = found.iter().find(|event| event.title.as_deref() == Some("Review")).unwrap().event_id().to_owned();
+    let on_server = titles(found);
+    assert_eq!(on_server.len(), 5);
+
+    // Into the space: the same instances.
+    let raw = calendars::raw_event(&client, &there.account, &id).await.unwrap();
+    assert_eq!(collections::calendars::import(&spaces, &here, vec![raw]).await.unwrap(), (1, vec![]));
+    calendars::destroy(&client, &there.account, &id).await.unwrap();
+    let list = std::slice::from_ref(&here);
+    let found = collections::calendars::instances(&spaces, list, after, before).await.unwrap();
+    let id = found[0].event_id().to_owned();
+    assert_eq!(titles(found), on_server);
+
+    // And back.
+    let raw = collections::calendars::raw_event(&spaces, &space, &id).await.unwrap();
+    assert_eq!(calendars::import(&client, &there, vec![raw]).await.unwrap(), (1, vec![]));
+    let found = calendars::instances(&client, std::slice::from_ref(&there), after, before).await.unwrap();
+    let id = found.iter().find(|event| event.title.as_deref() == Some("Review")).unwrap().event_id().to_owned();
+    assert_eq!(titles(found), on_server);
+    calendars::destroy(&client, &there.account, &id).await.unwrap();
+
+    let book = collections::contacts::address_books(&spaces).await.unwrap().remove(0);
+    let form = contacts::CardForm { name: "Nora Space".into(), note: "x".into(), ..Default::default() };
+    collections::contacts::create(&spaces, &book, &form).await.unwrap();
+    let ids: Vec<String> =
+        collections::contacts::cards(&spaces, "").await.unwrap().into_iter().map(|card| card.id).collect();
+    let raw = collections::contacts::raw_cards(&spaces, &space, &ids).await.unwrap();
+    let there = contacts::address_books(&client).await.unwrap().remove(0);
+    assert_eq!(contacts::import(&client, &there, raw).await.unwrap(), (1, vec![]));
+    let made = contacts::cards(&client, "Nora Space").await.unwrap();
+    assert_eq!(made[0].notes(), ["x"]);
+    contacts::destroy(&client, &there.account, &made[0].id).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_task_list_with_what_a_person_writes() {
+    let Some(client) = client().await else { return };
+    let zone = || jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+    let id = tasks::create_list(&client, "Garden", Some("#3ddc97")).await.unwrap();
+    let list = |id: &str| {
+        let (client, id) = (client.clone(), id.to_owned());
+        async move { tasks::lists(&client).await.unwrap().into_iter().find(|list| list.id == id) }
+    };
+    tasks::update_list(&client, &list(&id).await.unwrap(), serde_json::json!({ "name": "Home" })).await.unwrap();
+    let home = list(&id).await.unwrap();
+    assert_eq!((home.name.as_str(), home.is_encrypted()), ("Home", false));
+
+    // Watered every day since the fourth; ticked off until the sixth.
+    let mut form = tasks::TaskForm::new("Water the plants", zone());
+    form.due = Some("2027-01-04T18:00".parse().unwrap());
+    form.repeat = Some("daily".into());
+    form.reminder = tasks::Reminder::Before(jiff::SignedDuration::from_mins(15));
+    form.priority = 5;
+    let water = tasks::create(&client, &home, form.properties()).await.unwrap();
+    let get = |id: &str| {
+        let (client, account, id) = (client.clone(), home.account.clone(), id.to_owned());
+        async move { tasks::task(&client, &account, &id).await.unwrap() }
+    };
+    assert_eq!(tasks::TaskForm::of(&get(&water).await.unwrap(), zone()), form);
+    let now: jiff::ZonedDateTime = "2027-01-07T12:00[Europe/Berlin]".parse().unwrap();
+    let current = || async {
+        let mut found = tasks::current(&client, &home, &now).await.unwrap();
+        found.retain(|task| !task.is_closed());
+        assert_eq!(found.len(), 1, "{found:?}");
+        found.remove(0)
+    };
+    let today = current().await;
+    assert_eq!((today.due.as_deref(), today.whole_id()), (Some("2027-01-07T18:00:00"), water.as_str()));
+    tasks::complete(&client, &home.account, &today.id, true).await.unwrap();
+    assert_eq!(current().await.due.as_deref(), Some("2027-01-08T18:00:00"));
+    let done = tasks::current(&client, &home, &now).await.unwrap().into_iter().find(tasks::Task::is_closed);
+    assert_eq!(done.unwrap().id, today.id);
+    tasks::complete(&client, &home.account, &today.id, false).await.unwrap();
+    assert_eq!(current().await.id, today.id);
+
+    // One instance alone is due later and says more; the others stay.
+    let mut one = tasks::TaskForm::of(&today, zone());
+    one.due = Some("2027-01-07T20:00".parse().unwrap());
+    one.description = "Also the roses".into();
+    tasks::update(&client, &home.account, &today.id, one.patch(&today)).await.unwrap();
+    let today = current().await;
+    assert_eq!(
+        (today.due.as_deref(), today.description.as_deref()),
+        (Some("2027-01-07T20:00:00"), Some("Also the roses"))
+    );
+    assert_eq!(get(&water).await.unwrap().description, None);
+
+    // As a whole: no longer repeated, on a day, without a reminder – and then without any date.
+    let whole = get(&water).await.unwrap();
+    let mut form = tasks::TaskForm::of(&whole, zone());
+    (form.repeat, form.all_day, form.reminder, form.priority) = (None, true, tasks::Reminder::None, 0);
+    tasks::update(&client, &home.account, &water, form.patch(&whole)).await.unwrap();
+    let whole = get(&water).await.unwrap();
+    assert!(whole.show_without_time && whole.time_zone.is_none() && !whole.is_recurring());
+    assert!(whole.start.is_none() && whole.recurrence_overrides.is_none());
+    let mut form = tasks::TaskForm::of(&whole, zone());
+    form.due = None;
+    tasks::update(&client, &home.account, &water, form.patch(&whole)).await.unwrap();
+    assert_eq!(get(&water).await.unwrap().due, None);
+
+    let main = tasks::lists(&client).await.unwrap().into_iter().find(|list| list.is_default).unwrap();
+    tasks::move_to(&client, &home.account, std::slice::from_ref(&water), &main).await.unwrap();
+    assert!(get(&water).await.unwrap().task_list_ids.contains_key(&main.id));
+    tasks::move_to(&client, &home.account, std::slice::from_ref(&water), &home).await.unwrap();
+    let refused = tasks::destroy_list(&client, &home, false).await;
+    assert!(matches!(refused, Err(kernoid_client::Error::Set { ref kind, .. }) if kind == "taskListHasTask"));
+    tasks::destroy_list(&client, &home, true).await.unwrap();
+    assert!(list(&id).await.is_none() && get(&water).await.is_none());
+}
+
+/// The kinds of notices are told to a login of kernoid's apps, not to an app password's or a password's.
+#[tokio::test]
+async fn the_kinds_of_notices() {
+    let Some(client) = client().await else { return };
+    assert!(matches!(notifications::kinds(&client).await, Err(kernoid_client::Error::Unauthorized)));
+    let client = by_token(&std::env::var("KERNOID_TEST_ADDRESS").unwrap()).await;
+    let kinds = notifications::kinds(&client).await.unwrap();
+    let alert = kinds.iter().find(|kind| kind.program == "kernoid" && kind.name == "task.alert").expect("task.alert");
+    assert!(!alert.security && !alert.every.is_empty() && !alert.program_name.is_empty());
+    assert!(kinds.iter().any(|kind| kind.security));
+
+    let setting = serde_json::json!({ "channels": ["push"], "delivery": { "every": "daily", "at": "08:00:00" } });
+    notifications::set_preference(&client, "kernoid", "task.alert", Some(setting)).await.unwrap();
+    let own = |all: Vec<notifications::Preference>| all.into_iter().find(|p| p.kind == "task.alert");
+    let set = own(notifications::preferences(&client).await.unwrap()).unwrap().setting;
+    assert_eq!(
+        (&set["channels"], &set["delivery"]["every"]),
+        (&serde_json::json!(["push"]), &serde_json::json!("daily"))
+    );
+    notifications::set_preference(&client, "kernoid", "task.alert", None).await.unwrap();
+    assert!(own(notifications::preferences(&client).await.unwrap()).is_none());
 }

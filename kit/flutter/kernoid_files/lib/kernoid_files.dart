@@ -45,6 +45,11 @@ class FilesFeature extends KFeature {
   @override
   Widget page(Kernoid account) => FilesPage(account: account);
 
+  /// Files that came through a link.
+  @override
+  Widget? pageFor(Kernoid account, Notice notice) =>
+      notice.program == 'kernoid' && notice.subject.startsWith('link:') ? page(account) : null;
+
   @override
   KFeatureSession start(BuildContext context, Kernoid account) => FilesSession(context, account, system: system);
 
