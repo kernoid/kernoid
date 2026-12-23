@@ -675,11 +675,28 @@ async fn a_hold_keeps_files_over_webdav(pool: PgPool) {
     }
     let node = sqlx::query_scalar!("SELECT id FROM file_nodes WHERE name = 'held.txt'").fetch_one(&pool).await.unwrap();
     hold(&pool, bob, "object", &node.to_string()).await;
-    // Another file moved over it puts it into the trash, where it may go – and not from there.
+    // Another file moved over it leaves it there, with the earlier content, however many versions are kept; into the trash
+    // it may go – and not from there.
     let over = format!("http://{HOST}{own}/held.txt");
     let moved = dav("MOVE", &format!("{own}/free.txt"), "bob@firma.de", &[("destination", &over)], "");
     assert_eq!(text(&app, moved).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(text(&app, dav("GET", &format!("{own}/Trash/held.txt"), "bob@firma.de", &[], "")).await.2, "held");
+    for n in 0..12 {
+        let put = dav("PUT", &format!("{own}/again"), "bob@firma.de", &[], format!("{n}"));
+        assert_eq!(text(&app, put).await.0, StatusCode::CREATED);
+        let moved = dav("MOVE", &format!("{own}/again"), "bob@firma.de", &[("destination", &over)], "");
+        assert_eq!(text(&app, moved).await.0, StatusCode::NO_CONTENT);
+    }
+    let kept = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_contents WHERE node_id = $1"#, node);
+    assert_eq!(kept.fetch_one(&pool).await.unwrap(), 14);
+    // Moved onto another itself, it goes into the trash with all of them.
+    let put = dav("PUT", &format!("{own}/other.txt"), "bob@firma.de", &[], "other");
+    assert_eq!(text(&app, put).await.0, StatusCode::CREATED);
+    let over = format!("http://{HOST}{own}/other.txt");
+    let moved = dav("MOVE", &format!("{own}/held.txt"), "bob@firma.de", &[("destination", &over)], "");
+    assert_eq!(text(&app, moved).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(text(&app, dav("GET", &format!("{own}/other.txt"), "bob@firma.de", &[], "")).await.2, "11");
+    let kept = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_contents WHERE node_id = $1"#, node);
+    assert_eq!(kept.fetch_one(&pool).await.unwrap(), 14);
     let gone = async |path: &str| text(&app, dav("DELETE", &format!("{own}/{path}"), "bob@firma.de", &[], "")).await;
     let (status, _, body) = gone("Trash/held.txt").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -922,13 +939,19 @@ async fn a_lock_keeps_the_members_of_a_directory(pool: PgPool) {
         ("MOVE", "locked/f", Some("free/new"), ""),
         ("MOVE", "free/f", Some("locked/new"), ""),
         ("COPY", "free/f", Some("locked/new"), ""),
-        ("COPY", "free/f", Some("locked/f"), ""),
         ("LOCK", "locked/new", None, info),
     ] {
         let destination = destination.map(to);
         let headers: Vec<(&str, &str)> = destination.iter().map(|to| ("destination", to.as_str())).collect();
         let answer = text(&app, dav(method, &format!("{at}/{path}"), as_bob, &headers, body)).await;
         assert_eq!(answer.0, StatusCode::LOCKED, "{method} {path}");
+    }
+    // A file copied onto a member is saved into it, as PUT does: the members stay.
+    let onto = to("locked/f");
+    for (method, headers) in [("PUT", vec![]), ("COPY", vec![("destination", onto.as_str())])] {
+        let path = if method == "PUT" { "locked/f" } else { "free/f" };
+        let answer = text(&app, dav(method, &format!("{at}/{path}"), as_bob, &headers, "x")).await;
+        assert_eq!(answer.0, StatusCode::NO_CONTENT, "{method}");
     }
     let shown = text(&app, dav("PROPFIND", &format!("{at}/locked"), as_bob, &[("depth", "0")], "")).await.2;
     assert!(shown.contains("Alice's laptop") || shown.contains("Alice&apos;s laptop"), "{shown}");
@@ -1076,24 +1099,16 @@ async fn deleting_over_webdav_leaves_it_in_ones_own_trash(pool: PgPool) {
     assert_eq!(names, ["Trash", "empty", "f"]);
 }
 
-/// What is replaced goes into the trash whole: a file with its versions, a directory with all it holds; for good only
-/// where it lies in the trash already (KPR 0005, 9).
+/// A directory that is replaced, or replaces a file, puts what was there into the trash whole; for good only where it lies
+/// in the trash already (KPR 0005, 9).
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn what_is_replaced_over_webdav_is_in_the_trash(pool: PgPool) {
+async fn directories_replaced_over_webdav_are_in_the_trash(pool: PgPool) {
     let (app, alice, bob) = setup(&pool).await;
     let left =
         async || sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_contents"#).fetch_one(&pool).await.unwrap();
     let put = async |path: &str, body: &str| bobs(&app, "PUT", path, &[], body).await.0;
     let get = async |path: &str| bobs(&app, "GET", path, &[], "").await.1;
-    assert_eq!(put("target", "first").await, StatusCode::CREATED);
-    assert_eq!(put("target", "second").await, StatusCode::NO_CONTENT);
-    assert_eq!(put("new", "new").await, StatusCode::CREATED);
-    assert_eq!(bobs_to(&app, "COPY", "new", "target").await, StatusCode::NO_CONTENT);
-    assert_eq!((get("target").await, get("Trash/target").await), ("new".into(), "second".into()));
-    assert_eq!(left().await, 4, "the earlier version went along");
-    assert_eq!(bobs_to(&app, "MOVE", "new", "target").await, StatusCode::NO_CONTENT);
-    assert_eq!((get("target").await, get("Trash/target%20(2)").await), ("new".into(), "new".into()));
-    for directory in ["a", "b"] {
+    for directory in ["a", "b", "c"] {
         assert_eq!(bobs(&app, "MKCOL", directory, &[], "").await.0, StatusCode::CREATED);
         assert_eq!(put(&format!("{directory}/{directory}"), directory).await, StatusCode::CREATED);
     }
@@ -1104,25 +1119,239 @@ async fn what_is_replaced_over_webdav_is_in_the_trash(pool: PgPool) {
     // It can be taken back.
     assert_eq!(bobs_to(&app, "MOVE", "Trash/b", "back").await, StatusCode::CREATED);
     assert_eq!(get("back/b").await, "b");
-    // In the trash it goes for good.
+    // A directory over a file, which goes with its versions, and a file over a directory.
+    assert_eq!(put("target", "first").await, StatusCode::CREATED);
+    assert_eq!(put("target", "second").await, StatusCode::NO_CONTENT);
     let before = left().await;
-    assert_eq!(bobs_to(&app, "MOVE", "target", "Trash/target").await, StatusCode::NO_CONTENT);
-    assert_eq!((get("Trash/target").await, left().await), ("new".into(), before - 2));
+    assert_eq!(bobs_to(&app, "MOVE", "b", "target").await, StatusCode::NO_CONTENT);
+    assert_eq!((get("target/a").await, get("Trash/target").await), ("a".into(), "second".into()));
+    assert_eq!(left().await, before, "the earlier version went along");
+    assert_eq!(put("file", "file").await, StatusCode::CREATED);
+    assert_eq!(bobs_to(&app, "COPY", "file", "c").await, StatusCode::NO_CONTENT);
+    assert_eq!((get("c").await, get("Trash/c/c").await), ("file".into(), "c".into()));
+    // In the trash it goes for good, a file too.
+    let before = left().await;
+    assert_eq!(bobs_to(&app, "MOVE", "file", "Trash/target").await, StatusCode::NO_CONTENT);
+    assert_eq!((get("Trash/target").await, left().await), ("file".into(), before - 2));
     // From another store, into the trash of the one it lay in.
     let team = drive(&app, "Team", &[alice, bob]).await;
-    for (path, body) in [("/webdav/Team/plan", "theirs"), ("/webdav/bob@firma.de/plan", "mine")] {
-        assert_eq!(text(&app, dav("PUT", path, "bob@firma.de", &[], body)).await.0, StatusCode::CREATED);
+    for path in ["/webdav/Team/plan", "/webdav/bob@firma.de/plan"] {
+        assert_eq!(text(&app, dav("MKCOL", path, "bob@firma.de", &[], "")).await.0, StatusCode::CREATED);
+        let file = dav("PUT", &format!("{path}/file"), "bob@firma.de", &[], path);
+        assert_eq!(text(&app, file).await.0, StatusCode::CREATED);
     }
     let to = format!("http://{HOST}/webdav/Team/plan");
     assert_eq!(bobs(&app, "MOVE", "plan", &[("destination", &to)], "").await.0, StatusCode::NO_CONTENT);
-    let kept = text(&app, dav("GET", "/webdav/Team/Trash/plan", "bob@firma.de", &[], "")).await.2;
-    assert_eq!(kept, "theirs");
+    let kept = text(&app, dav("GET", "/webdav/Team/Trash/plan/file", "bob@firma.de", &[], "")).await.2;
+    assert_eq!(kept, "/webdav/Team/plan");
     let trashed = sqlx::query_scalar!(
         r#"SELECT count(*) AS "n!" FROM file_nodes n JOIN file_nodes t ON t.id = n.parent_id AND t.role = 'trash'
            WHERE n.account_id = $1"#,
         team
     );
     assert_eq!(trashed.fetch_one(&pool).await.unwrap(), 1);
+}
+
+/// The contents of the file called `name`, the current one first.
+async fn contents_of(pool: &PgPool, account: Uuid, name: &str) -> (Uuid, Vec<i64>) {
+    let rows = sqlx::query!(
+        "SELECT n.id, c.size FROM file_nodes n JOIN file_contents c ON c.node_id = n.id
+         WHERE n.account_id = $1 AND n.name = $2 ORDER BY c.id = n.content_id DESC, c.created_at DESC",
+        account,
+        name,
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    (rows[0].id, rows.iter().map(|row| row.size).collect())
+}
+
+async fn link_to(pool: &PgPool, owner: Uuid, node: Uuid) {
+    let made = sqlx::query!(
+        "INSERT INTO file_links (id, owner_id, node_id, token_hash, created_by, created_at)
+         VALUES ($1, $2, $1, $3, 'test', now())",
+        node,
+        owner,
+        node.as_bytes().as_slice(),
+    );
+    made.execute(pool).await.unwrap();
+}
+
+/// A program that saves by moving a new file over the old one saves into the old one, as `PUT` does: that keeps its id,
+/// its links and its versions, and nothing is in the trash (KPR 0005, 9).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_file_moved_onto_another_is_a_version_of_it(pool: PgPool) {
+    let (app, _, bob) = setup(&pool).await;
+    let put = async |path: &str, body: &str| bobs(&app, "PUT", path, &[], body).await.0;
+    let used = async || {
+        let used = sqlx::query_scalar!("SELECT used_bytes FROM file_accounts WHERE account_id = $1", bob);
+        let sum = sqlx::query_scalar!(
+            r#"SELECT coalesce(sum(size), 0)::bigint AS "n!" FROM file_contents WHERE account_id = $1"#,
+            bob
+        );
+        let (used, sum) = (used.fetch_one(&pool).await.unwrap(), sum.fetch_one(&pool).await.unwrap());
+        assert_eq!(used, sum);
+        used
+    };
+    let trashed = async || {
+        let trashed = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM file_nodes WHERE trashed_from IS NOT NULL
+                                   OR parent_id IN (SELECT id FROM file_nodes WHERE role = 'trash')"#
+        );
+        trashed.fetch_one(&pool).await.unwrap()
+    };
+    assert_eq!(put("report.txt", "1").await, StatusCode::CREATED);
+    let (report, _) = contents_of(&pool, bob, "report.txt").await;
+    link_to(&pool, bob, report).await;
+    // The way of such programs, with an empty file first, and no more versions than PUT leaves.
+    for n in 2..=13 {
+        for body in [String::new(), "x".repeat(n)] {
+            put("save.tmp", &body).await;
+        }
+        let (temporary, _) = contents_of(&pool, bob, "save.tmp").await;
+        let modseq = sqlx::query_scalar!("SELECT modseq FROM file_accounts WHERE account_id = $1", bob);
+        let before = modseq.fetch_one(&pool).await.unwrap();
+        assert_eq!(bobs_to(&app, "MOVE", "save.tmp", "report.txt").await, StatusCode::NO_CONTENT);
+        assert_eq!(bobs(&app, "GET", "save.tmp", &[], "").await.0, StatusCode::NOT_FOUND);
+        assert_eq!(bobs(&app, "GET", "report.txt", &[], "").await.1, "x".repeat(n));
+        let changes =
+            sqlx::query!("SELECT node_id, change FROM file_changes WHERE modseq > $1 ORDER BY change", before);
+        let changes: Vec<_> =
+            changes.fetch_all(&pool).await.unwrap().into_iter().map(|c| (c.node_id, c.change)).collect();
+        assert_eq!(changes, [(temporary, "destroyed".to_owned()), (report, "updated".to_owned())]);
+    }
+    assert_eq!(contents_of(&pool, bob, "report.txt").await, (report, (3..=13).rev().collect()));
+    assert_eq!((trashed().await, used().await), (0, (3..=13).sum()));
+    let node = sqlx::query!("SELECT media_type, content_id FROM file_nodes WHERE id = $1", report);
+    let node = node.fetch_one(&pool).await.unwrap();
+    assert_eq!(node.media_type.as_deref(), Some("text/plain"), "the type of a .tmp says nothing");
+    let links = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_links WHERE node_id = $1"#, report);
+    assert_eq!(links.fetch_one(&pool).await.unwrap(), 1);
+
+    // A copy does the same to it, and leaves the file copied.
+    assert_eq!(put("page.html", "<p>").await, StatusCode::CREATED);
+    assert_eq!(bobs_to(&app, "COPY", "page.html", "report.txt").await, StatusCode::NO_CONTENT);
+    let (same, sizes) = contents_of(&pool, bob, "report.txt").await;
+    assert_eq!((same, &sizes[..2], sizes.len()), (report, [3, 13].as_slice(), 11));
+    assert_eq!(bobs(&app, "GET", "page.html", &[], "").await.1, "<p>");
+    assert_eq!((trashed().await, used().await), (0, (4..=13).sum::<i64>() + 6));
+
+    // Not enough room for the copy: all is as it was.
+    sqlx::query!("UPDATE accounts SET files_quota = $2 WHERE id = $1", bob, used().await).execute(&pool).await.unwrap();
+    assert_eq!(bobs_to(&app, "COPY", "page.html", "report.txt").await, StatusCode::INSUFFICIENT_STORAGE);
+    assert_eq!(contents_of(&pool, bob, "report.txt").await, (report, sizes));
+    // Moving takes none.
+    assert_eq!(bobs_to(&app, "MOVE", "page.html", "report.txt").await, StatusCode::NO_CONTENT);
+    used().await;
+    // What has malware does not go into another file.
+    sqlx::query!("UPDATE accounts SET files_quota = NULL WHERE id = $1", bob).execute(&pool).await.unwrap();
+    assert_eq!(put("bad", "bad").await, StatusCode::CREATED);
+    sqlx::query!("UPDATE file_contents SET malware = 'Eicar' WHERE size = 3 AND node_id <> $1", report)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(bobs_to(&app, "MOVE", "bad", "report.txt").await.is_client_error());
+    assert_eq!(bobs(&app, "GET", "report.txt", &[], "").await.1, "<p>");
+}
+
+/// What a file moved onto another was besides its content – earlier contents, links – is in the trash, not lost, within a
+/// store as from another one.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_file_moved_onto_another_loses_nothing_of_its_own(pool: PgPool) {
+    let (app, alice, bob) = setup(&pool).await;
+    let team = drive(&app, "Team", &[alice, bob]).await;
+    let as_bob = async |method: &str, path: &str, headers: &[(&str, &str)], body: &'static str| {
+        text(&app, dav(method, path, "bob@firma.de", headers, body)).await
+    };
+    let own = format!("http://{HOST}{BOB}/target");
+    let teams = format!("http://{HOST}/webdav/Team/target");
+    for (to, target) in [(&own, bob), (&teams, team)] {
+        let path = to.strip_prefix(&format!("http://{HOST}")).unwrap();
+        assert_eq!(as_bob("PUT", path, &[], "old").await.0, StatusCode::CREATED);
+        let (id, _) = contents_of(&pool, target, "target").await;
+        for body in ["a", "bb"] {
+            as_bob("PUT", &format!("{BOB}/versions"), &[], body).await;
+        }
+        as_bob("PUT", &format!("{BOB}/linked"), &[], "cccc").await;
+        let (versions, _) = contents_of(&pool, bob, "versions").await;
+        let (linked, _) = contents_of(&pool, bob, "linked").await;
+        link_to(&pool, bob, linked).await;
+        for name in ["versions", "linked"] {
+            let moved = as_bob("MOVE", &format!("{BOB}/{name}"), &[("destination", to)], "").await;
+            assert_eq!(moved.0, StatusCode::NO_CONTENT, "{name}");
+            assert_eq!(as_bob("GET", &format!("{BOB}/{name}"), &[], "").await.0, StatusCode::NOT_FOUND);
+        }
+        assert_eq!(contents_of(&pool, target, "target").await, (id, vec![4, 2, 3]));
+        assert_eq!(contents_of(&pool, bob, "versions").await, (versions, vec![2, 1]));
+        let links = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_links WHERE node_id = $1"#, linked);
+        assert_eq!(links.fetch_one(&pool).await.unwrap(), 1);
+        // From the trash onto it, it stays there; then it goes for good.
+        let back = as_bob("MOVE", &format!("{BOB}/Trash/versions"), &[("destination", to)], "").await;
+        assert_eq!(back.0, StatusCode::NO_CONTENT);
+        assert_eq!(contents_of(&pool, target, "target").await, (id, vec![2, 4, 2, 3]));
+        for name in ["versions", "linked"] {
+            let gone = as_bob("DELETE", &format!("{BOB}/Trash/{name}"), &[], "").await;
+            assert_eq!(gone.0, StatusCode::NO_CONTENT, "{name}");
+        }
+        // One with nothing of its own is gone at once.
+        as_bob("PUT", &format!("{BOB}/plain"), &[], "ddddd").await;
+        assert_eq!(as_bob("MOVE", &format!("{BOB}/plain"), &[("destination", to)], "").await.0, StatusCode::NO_CONTENT);
+        assert_eq!(as_bob("GET", &format!("{BOB}/Trash/plain"), &[], "").await.0, StatusCode::NOT_FOUND);
+        assert_eq!(contents_of(&pool, target, "target").await.1, [5, 2, 4, 2, 3]);
+    }
+}
+
+/// Saving into a file needs the right to write to it, as `PUT` does, and neither to delete it nor to add beside it; its lock
+/// holds and stays.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn moving_onto_a_file_needs_the_right_to_write_it(pool: PgPool) {
+    let (app, alice, bob) = setup(&pool).await;
+    let team = drive(&app, "Team", &[alice, bob]).await;
+    let to = format!("http://{HOST}/webdav/Team/target");
+    let send = async |user: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &'static str| {
+        text(&app, dav(method, path, user, headers, body)).await
+    };
+    let (alices, bobs) = ("alice@firma.de", "bob@firma.de");
+    assert_eq!(send(bobs, "PUT", "/webdav/Team/target", &[], "old").await.0, StatusCode::CREATED);
+    let (id, _) = contents_of(&pool, team, "target").await;
+    let allow = async |rights: &str| {
+        let set = sqlx::query!(
+            "UPDATE file_access SET rights = $3 WHERE owner_id = $1 AND grantee_account = $2",
+            team,
+            bob,
+            rights
+        );
+        set.execute(&pool).await.unwrap();
+    };
+    let mut expected = vec![3];
+    for (rights, within, across) in [("rw", false, true), ("rwn", true, true), ("rand", false, false)] {
+        allow("randws").await;
+        send(bobs, "PUT", "/webdav/Team/new", &[], "1234").await;
+        send(bobs, "PUT", &format!("{BOB}/new"), &[], "12345").await;
+        allow(rights).await;
+        for (from, size, may) in [("/webdav/Team/new".to_owned(), 4, within), (format!("{BOB}/new"), 5, across)] {
+            let status = send(bobs, "MOVE", &from, &[("destination", &to)], "").await.0;
+            assert_eq!(status, if may { StatusCode::NO_CONTENT } else { StatusCode::FORBIDDEN }, "{rights} {from}");
+            if may {
+                expected.insert(0, size);
+            }
+            assert_eq!(contents_of(&pool, team, "target").await, (id, expected.clone()), "{rights} {from}");
+        }
+    }
+    // Alice locks it: Bob does not save into it, and she does, with the lock as it was.
+    allow("randws").await;
+    let info = r#"<?xml version="1.0"?><D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>"#;
+    let locked = send(alices, "LOCK", "/webdav/Team/target", &[], info).await;
+    assert_eq!(locked.0, StatusCode::OK);
+    let token = format!("<{to}> ({})", locked.1["lock-token"].to_str().unwrap());
+    for from in ["/webdav/Team/new".to_owned(), format!("{BOB}/new")] {
+        for method in ["COPY", "MOVE"] {
+            assert_eq!(send(bobs, method, &from, &[("destination", &to)], "").await.0, StatusCode::LOCKED, "{from}");
+        }
+    }
+    let headers = [("destination", to.as_str()), ("if", token.as_str())];
+    assert_eq!(send(alices, "MOVE", "/webdav/Team/new", &headers, "").await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send(bobs, "PUT", "/webdav/Team/target", &[], "x").await.0, StatusCode::LOCKED);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

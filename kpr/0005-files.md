@@ -65,7 +65,7 @@ One table, `file_nodes`:
 
 The first use of a store creates one top-level directory **Trash** with the role `trash` (named `Trash (2)` where a
 directory of that name exists). A directory with a role cannot be renamed, moved or destroyed. Clients choose what
-goes into the trash – what WebDAV deletes or replaces always does (section 9) –; destroying a node is final.
+goes into the trash – what WebDAV deletes always does, and directories it replaces (section 9) –; destroying a node is final.
 
 - Moving a node into its store's trash needs only `mayDelete` on the node – no right on the trash.
 - The node records where it lay (`trashed_from`, none for the top). While it lies in the trash its rights come from
@@ -196,7 +196,8 @@ where it does not, or where a session is refused for lack of room.
 
 A file that gets new content keeps the old content as a **version**: its row in `file_contents` stays, with the file's
 modification time of then. The newest `files.versions_kept` (default 10) are kept, and all while a hold covers the file (KPR 0020, 5.3). Versions count towards the quota.
-Restoring a version makes it the file's content and the content it had a version.
+Restoring a version makes it the file's content and the content it had a version. A file that another replaces over WebDAV
+gets that one's content in the same way (section 9).
 
 ## 7. Changes and states
 
@@ -279,11 +280,23 @@ WebDAV (RFC 4918, classes 1 and 2) at `/webdav/` of every instance host. Login a
 - **`DELETE`** moves into the store's trash (section 4), in the caller's own store as in a share or a drive; what lies in the
   trash is destroyed, and the trash itself stays (403). What lies in the trash counts against the quota until then. There are
   no exceptions by name: the hidden files and lock files of programs go there too.
-- **What `COPY` and `MOVE` replace** (`Overwrite: T`, the default) goes into the trash of the store it lies in, in the same
-  transaction: a file with its versions, a directory with all it holds; the two are not merged. It needs `mayDelete` on it,
-  as `DELETE` does, and counts against the quota until the trash is emptied, so it makes no room for what replaces it. What
-  lies in the trash itself is destroyed. A vault in it refuses it. `PUT` on a file keeps the old content as a version
-  (section 6).
+- **A file that `COPY` or `MOVE` replaces with a file** (`Overwrite: T`, the default) is saved into, as with `PUT`: it keeps
+  its id, and with it its links, what it is shared with, its locks and its versions; what it had becomes a version
+  (section 6). Many programs save by writing a new file and moving it over the old one.
+  - It needs `mayWrite` on the file replaced and nothing on the directory it lies in, whose members stay the same; `MOVE`
+    needs `mayRename` on the file moved, as every move, and `mayDelete` where it leaves another store. Locks on both hold.
+  - The file takes the content, its modification time and its media type – unless that is `application/octet-stream`, which
+    says nothing. Only the content counts against the quota, and `MOVE` within a store adds nothing.
+  - The file moved is destroyed. If it was more than its content – an earlier one that is neither empty nor the same, a
+    link, shared by itself, or held –, it goes into the trash of its store with all of that instead (moved out of the
+    trash, it stays there), and the content counts twice until it is gone.
+  - `FileNode/changes` has the file replaced as updated, the file moved as destroyed – or as updated, in the trash.
+  - A content with malware is refused.
+- **Anything else they replace** – a directory, or a file by a directory – goes into the trash of the store it lies in, in the
+  same transaction: a file with its versions, a directory with all it holds; the two are not merged. It needs `mayDelete` on
+  it, as `DELETE` does, and counts against the quota until the trash is emptied, so it makes no room for what replaces it. A
+  vault in it refuses it.
+- **What `COPY` and `MOVE` replace in the trash itself** is destroyed, a file too.
 - **Conditions:** `If-Match`, `If-None-Match` and the ETags of `If` hold for `PUT`, `DELETE`, `MOVE`, `COPY`, `MKCOL` and
   `LOCK`, for the resource and for what `If` names. They are checked in the transaction that changes it; one that does not
   hold answers 412.

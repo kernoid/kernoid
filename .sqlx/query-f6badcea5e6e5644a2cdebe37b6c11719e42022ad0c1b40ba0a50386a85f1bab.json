@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE file_nodes SET content_id = $3, size = $4, media_type = $5, modified = $6, changed = now()\n         WHERE id = $1 AND account_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f6badcea5e6e5644a2cdebe37b6c11719e42022ad0c1b40ba0a50386a85f1bab"
+}

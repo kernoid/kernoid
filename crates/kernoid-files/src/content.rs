@@ -212,6 +212,57 @@ pub(crate) async fn attach(
     Ok(id)
 }
 
+/// Refuses a file whose content the scanner found malware in.
+pub(crate) async fn clean(connection: &mut PgConnection, node: Uuid) -> Result<()> {
+    let malware = sqlx::query_scalar!(
+        "SELECT c.malware FROM file_nodes n JOIN file_contents c ON c.id = n.content_id WHERE n.id = $1",
+        node,
+    )
+    .fetch_optional(connection)
+    .await?
+    .flatten();
+    malware.map_or(Ok(()), |malware| Err(FilesError::Refused(kernoid_store::scan::Refused::Infected(malware))))
+}
+
+/// Makes a file's content that of another file of the same store, as of now; what it is counts the same.
+pub(crate) async fn hand_over(connection: &mut PgConnection, content: Uuid, to: Uuid, media_type: &str) -> Result<()> {
+    sqlx::query!(
+        "UPDATE file_contents SET node_id = $2, media_type = $3, created_at = now() WHERE id = $1",
+        content,
+        to,
+        media_type,
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Gives a file of the locked store a copy of an existing content, whose parts the caller holds
+/// ([`lock_prefixes`]); counts it against the quota.
+pub(crate) async fn copy_to(
+    tx: &mut PgConnection,
+    locked: &mut Locked,
+    content: Uuid,
+    to: Uuid,
+    media_type: &str,
+) -> Result<Uuid> {
+    let id = Uuid::now_v7();
+    let size = sqlx::query_scalar!(
+        "INSERT INTO file_contents (id, account_id, node_id, prefix, parts, size, sha256, media_type, modified)
+         SELECT $1, $2, $3, prefix, parts, size, sha256, $4, modified FROM file_contents WHERE id = $5
+         RETURNING size",
+        id,
+        locked.account,
+        to,
+        media_type,
+        content,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    locked.charge(tx, size).await?;
+    Ok(id)
+}
+
 /// A content row that goes.
 pub(crate) struct Released {
     pub prefix: String,

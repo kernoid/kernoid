@@ -116,7 +116,8 @@ impl Files {
     }
 
     /// Moves a node with all it holds into another store: the copy there and the removal here are one change. The
-    /// versions of its files do not go along.
+    /// versions of its files do not go along; a file saved into another ([`OnExists::Keep`]) that has some, or links, stays
+    /// in the trash here.
     pub async fn move_across(&self, copying: Copying<'_>) -> Result<Copied> {
         if copying.from.owner == copying.to.owner {
             return Err(FilesError::Invalid("within a store a node is moved by changing it".into()));
@@ -168,11 +169,15 @@ impl Files {
             return Err(FilesError::TooLarge { limit });
         }
 
-        // Where it goes.
-        let height = rows.iter().map(|row| row.level).max().unwrap_or(0);
-        node::check_parent(&mut tx, to, parent, height).await?;
+        // Where it goes: into a file of that name, which keeps what it had as a version, or beside what is there.
+        let into =
+            if rows[0].directory { None } else { node::saved_into(&mut tx, to, parent, &name, None, &options).await? };
+        if into.is_none() {
+            let height = rows.iter().map(|row| row.level).max().unwrap_or(0);
+            node::check_parent(&mut tx, to, parent, height).await?;
+        }
         let replaced = match options.on_exists {
-            OnExists::Replace | OnExists::Trash => {
+            OnExists::Replace | OnExists::Keep => {
                 node::sibling(&mut tx, to.owner, parent, &name, None, options.case_insensitive).await?
             }
             _ => None,
@@ -197,21 +202,33 @@ impl Files {
         content::lock_prefixes(&mut tx, &prefixes.iter().map(String::as_str).collect::<Vec<_>>()).await?;
 
         let modseq = target.next_modseq(&mut tx).await?;
-        target.guard_members(&mut tx, to, parent).await?;
-        let (name, _) = node::place(&mut tx, &mut target, to, modseq, parent, name, None, &options).await?;
-        target.charge(&mut tx, rows.iter().map(|row| row.size).sum()).await?;
-        insert(&mut tx, &target, &rows, id, parent, &name, vault, modseq).await?;
+        let made = if let Some(file) = &into {
+            target.guard_node(&mut tx, to, file.id, false).await?;
+            node::save_into(&mut tx, &mut target, modseq, &top, file, false, self.limits.versions_kept).await?;
+            file.id
+        } else {
+            target.guard_members(&mut tx, to, parent).await?;
+            let (name, _) = node::place(&mut tx, &mut target, to, modseq, parent, name, None, &options).await?;
+            target.charge(&mut tx, rows.iter().map(|row| row.size).sum()).await?;
+            insert(&mut tx, &target, &rows, id, parent, &name, vault, modseq).await?;
+            id
+        };
         let original = original(node, &rows);
         if let Some(source) = &mut other {
             if moving {
                 let modseq = source.next_modseq(&mut tx).await?;
-                node::destroy_in(&mut tx, source, from, modseq, node, true).await?;
+                // The file it went into has a history of its own: that of the one moved stays in its store's trash.
+                if into.is_some() && node::more_than_content(&mut tx, source, node).await? {
+                    node::leave_behind(&mut tx, source, from, modseq, node, Rights::DELETE).await?;
+                } else {
+                    node::destroy_in(&mut tx, source, from, modseq, node, true).await?;
+                }
             } else if let Some(expected) = &source.expected {
                 // Read in the state the call expects: what others do from here on came later.
                 expected.changing(&mut tx, from.owner).await?;
             }
         }
-        let node = node::load_one(&mut tx, to.owner, id).await?;
+        let node = node::load_one(&mut tx, to.owner, made).await?;
         tx.commit().await?;
         Ok(Copied { node, original })
     }

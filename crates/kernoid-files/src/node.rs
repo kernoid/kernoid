@@ -198,9 +198,10 @@ pub enum OnExists {
     Refuse,
     /// The node holding the name is destroyed.
     Replace,
-    /// The node holding the name goes into the store's trash – and is destroyed where it lies in there already (WebDAV's
-    /// `Overwrite: T`, KPR 0005, 9).
-    Trash,
+    /// What the node holding the name holds is kept (WebDAV's `Overwrite: T`, KPR 0005, 9): a file that another replaces
+    /// takes that one's content and has its own as a version; anything else goes into the store's trash. What lies in
+    /// the trash already is destroyed.
+    Keep,
     /// The new name gets a number: `report (2).pdf`.
     Rename,
 }
@@ -215,7 +216,8 @@ pub struct SetOptions {
     pub remove_children: bool,
 }
 
-/// A node created or changed, and the nodes destroyed on the way (`onExists: replace`).
+/// A node created or changed, and the nodes destroyed on the way (`onExists: replace`). A file moved onto another with
+/// [`OnExists::Keep`] is saved into it: the node is the other then, and the one moved is destroyed or in the trash.
 #[derive(Debug, Clone)]
 pub struct Written {
     pub node: NodeInfo,
@@ -732,7 +734,8 @@ fn name_in_trash(access: &FileAccess, name: String) -> String {
     }
 }
 
-/// Moves a node into the store's trash as part of another change: what was replaced (KPR 0005, 9).
+/// Moves a node into the store's trash as part of another change, which needs `wanted` on it: what was replaced, or what
+/// a file moved onto another leaves (KPR 0005, 9).
 async fn put_away(
     tx: &mut Transaction<'static, Postgres>,
     locked: &mut Locked,
@@ -740,8 +743,9 @@ async fn put_away(
     modseq: i64,
     id: Uuid,
     trash: Uuid,
+    wanted: Rights,
 ) -> Result<()> {
-    let node = acting_on(tx, access, id, Rights::DELETE).await?;
+    let node = acting_on(tx, access, id, wanted).await?;
     if node.role.is_some() {
         return Err(FilesError::Forbidden("a directory with a role stays".into()));
     }
@@ -780,6 +784,121 @@ async fn put_away(
     record(tx, locked.account, modseq, id, Change::Updated).await
 }
 
+/// The file that another one put under `parent` as `name` is saved into (KPR 0005, 9), if there is one: with
+/// [`OnExists::Keep`], and not in the trash. It is as writing to it: it needs `mayWrite` on it and nothing on the directory.
+pub(crate) async fn saved_into(
+    tx: &mut PgConnection,
+    access: &FileAccess,
+    parent: Option<Uuid>,
+    name: &str,
+    own: Option<Uuid>,
+    options: &SetOptions,
+) -> Result<Option<NodeInfo>> {
+    if options.on_exists != OnExists::Keep {
+        return Ok(None);
+    }
+    let Some(existing) = sibling(tx, access.owner, parent, name, own, options.case_insensitive).await? else {
+        return Ok(None);
+    };
+    let target = load_one(tx, access.owner, existing).await?;
+    let trash = trash_of(tx, access.owner).await?;
+    if target.node_type != NodeType::File || ancestors(tx, existing).await?.contains(&trash) {
+        return Ok(None);
+    }
+    let rights = rights_of(tx, access, existing).await?;
+    if rights.is_empty() {
+        return Err(FilesError::Forbidden("the name is taken".into()));
+    }
+    if !rights.contains(Rights::WRITE) {
+        return Err(FilesError::Forbidden("not allowed".into()));
+    }
+    Ok(Some(target))
+}
+
+/// Saves the content of `source` into `target`, whose own becomes a version: a copy of it – or, with `take`, the content
+/// itself, and `source`, in the same store, is gone. The time and the type go along, but a type that says nothing leaves the
+/// one the file has.
+pub(crate) async fn save_into(
+    tx: &mut Transaction<'static, Postgres>,
+    locked: &mut Locked,
+    modseq: i64,
+    source: &NodeInfo,
+    target: &NodeInfo,
+    take: bool,
+    versions_kept: u32,
+) -> Result<()> {
+    let content = source.content.ok_or(FilesError::NotFound("the content"))?;
+    let kind = match source.media_type.as_deref() {
+        Some(kind) if kind != DEFAULT_MEDIA_TYPE => Some(kind),
+        _ => target.media_type.as_deref(),
+    };
+    let kind = kind.unwrap_or(DEFAULT_MEDIA_TYPE);
+    let content = if take {
+        content::hand_over(tx, content, target.id, kind).await?;
+        // First: a content belongs to one file.
+        remove_nodes(tx, locked, modseq, &[source.id]).await?;
+        content
+    } else {
+        content::copy_to(tx, locked, content, target.id, kind).await?
+    };
+    sqlx::query!(
+        "UPDATE file_nodes SET content_id = $3, size = $4, media_type = $5, modified = $6, changed = now()
+         WHERE id = $1 AND account_id = $2",
+        target.id,
+        locked.account,
+        content,
+        source.size.unwrap_or_default() as i64,
+        kind,
+        source.modified.to_sqlx(),
+    )
+    .execute(&mut **tx)
+    .await?;
+    let held = locked.held(tx).await?;
+    // All versions of a held file stay (KPR 0020, 5.3).
+    if !kept(tx, &held, target.id, &[target.id]).await? {
+        content::prune_versions(tx, locked, target.id, versions_kept).await?;
+    }
+    record(tx, locked.account, modseq, target.id, Change::Updated).await
+}
+
+/// Whether a file is more than its content: it has an earlier one that is not empty, links, is shared by itself, or a
+/// hold keeps it. Programs that save by moving a new file over the old one make files that are not.
+pub(crate) async fn more_than_content(tx: &mut PgConnection, locked: &Locked, id: Uuid) -> Result<bool> {
+    let more = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM file_contents c JOIN file_nodes n ON n.id = c.node_id
+                          JOIN file_contents now ON now.id = n.content_id
+                          WHERE c.node_id = $1 AND c.size > 0 AND c.sha256 <> now.sha256)
+                  OR EXISTS (SELECT 1 FROM file_links WHERE node_id = $1)
+                  OR EXISTS (SELECT 1 FROM file_access WHERE owner_id = $2 AND node_id = $1) AS "more!""#,
+        id,
+        locked.account,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if more {
+        return Ok(true);
+    }
+    let held = locked.held(tx).await?;
+    kept(tx, &held, id, &[id]).await
+}
+
+/// Puts a file whose content was copied into another where nothing of it is lost: into the trash of its store, if it does
+/// not lie there already.
+pub(crate) async fn leave_behind(
+    tx: &mut Transaction<'static, Postgres>,
+    locked: &mut Locked,
+    access: &FileAccess,
+    modseq: i64,
+    id: Uuid,
+    wanted: Rights,
+) -> Result<()> {
+    let trash = trash_of(tx, locked.account).await?;
+    if ancestors(tx, id).await?.contains(&trash) {
+        return Ok(());
+    }
+    put_away(tx, locked, access, modseq, id, trash, wanted).await
+}
+
 /// The name a node gets under `parent` when another may hold it already, following `options`; nodes destroyed
 /// for it are returned.
 #[allow(clippy::too_many_arguments, reason = "one step of a change, with all it needs")]
@@ -804,7 +923,7 @@ pub(crate) async fn place(
             }
             Err(FilesError::AlreadyExists(existing))
         }
-        OnExists::Replace | OnExists::Trash => {
+        OnExists::Replace | OnExists::Keep => {
             if rights_of(tx, access, existing).await?.is_empty() {
                 return Err(FilesError::Forbidden("the name is taken".into()));
             }
@@ -813,10 +932,10 @@ pub(crate) async fn place(
             {
                 return Err(FilesError::Forbidden("a node does not replace what it lies in".into()));
             }
-            if options.on_exists == OnExists::Trash {
+            if options.on_exists == OnExists::Keep {
                 let trash = trash_of(tx, locked.account).await?;
                 if !ancestors(tx, existing).await?.contains(&trash) {
-                    put_away(tx, locked, access, modseq, existing, trash).await?;
+                    put_away(tx, locked, access, modseq, existing, trash, Rights::DELETE).await?;
                     return Ok((name, Vec::new()));
                 }
             }
@@ -1047,6 +1166,17 @@ impl Files {
         if renamed && !may_move || content_changes && !rights.contains(Rights::WRITE) {
             return Err(FilesError::Forbidden("not allowed".into()));
         }
+        if renamed
+            && !content_changes
+            && !update.trash
+            && node.node_type == NodeType::File
+            && let Some(target) = saved_into(&mut tx, access, parent, &name, Some(id), options).await?
+        {
+            let destroyed = self.move_into(&mut tx, &mut locked, access, &node, &target).await?;
+            let node = load_one(&mut tx, account, target.id).await?;
+            tx.commit().await?;
+            return Ok(Written { node, destroyed });
+        }
         locked.guard_node(&mut tx, access, id, renamed).await?;
         if renamed {
             locked.guard_members(&mut tx, access, node.parent).await?;
@@ -1172,6 +1302,37 @@ impl Files {
         let node = load_one(&mut tx, account, id).await?;
         tx.commit().await?;
         Ok(Written { node, destroyed })
+    }
+
+    /// Moves a file onto another of its store: that one keeps its id, links and versions and gets the content; the file
+    /// moved is gone – or, if it was more than its content, in the trash with all it had. Returns the ids gone.
+    async fn move_into(
+        &self,
+        tx: &mut Transaction<'static, Postgres>,
+        locked: &mut Locked,
+        access: &FileAccess,
+        node: &NodeInfo,
+        target: &NodeInfo,
+    ) -> Result<Vec<Uuid>> {
+        locked.guard_node(tx, access, node.id, true).await?;
+        locked.guard_members(tx, access, node.parent).await?;
+        locked.guard_node(tx, access, target.id, false).await?;
+        if node.vault != target.vault {
+            return Err(FilesError::Invalid("nothing moves into, out of or between vaults".into()));
+        }
+        content::clean(tx, node.id).await?;
+        let mut prefixes = content::prefixes_below(tx, node.id).await?;
+        prefixes.extend(content::prefixes_below(tx, target.id).await?);
+        content::lock_prefixes(tx, &prefixes.iter().map(String::as_str).collect::<Vec<_>>()).await?;
+        let more = more_than_content(tx, locked, node.id).await?;
+        let modseq = locked.next_modseq(tx).await?;
+        save_into(tx, locked, modseq, node, target, !more, self.limits.versions_kept).await?;
+        if more {
+            // It is moved, not deleted: that needs no more than any move of it.
+            leave_behind(tx, locked, access, modseq, node.id, Rights::RENAME).await?;
+            return Ok(Vec::new());
+        }
+        Ok(vec![node.id])
     }
 
     /// Moves a node into its store's trash (KPR 0005, 4), which takes the right to delete it.

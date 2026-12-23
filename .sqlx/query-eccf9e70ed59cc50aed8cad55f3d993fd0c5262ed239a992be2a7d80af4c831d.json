@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO file_links (id, owner_id, node_id, token_hash, created_by, created_at)\n         VALUES ($1, $2, $1, $3, 'test', now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eccf9e70ed59cc50aed8cad55f3d993fd0c5262ed239a992be2a7d80af4c831d"
+}

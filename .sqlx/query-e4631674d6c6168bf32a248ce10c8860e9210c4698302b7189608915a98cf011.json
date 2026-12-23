@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE file_contents SET malware = 'Eicar' WHERE size = 3 AND node_id <> $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e4631674d6c6168bf32a248ce10c8860e9210c4698302b7189608915a98cf011"
+}

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM file_contents c JOIN file_nodes n ON n.id = c.node_id\n                          JOIN file_contents now ON now.id = n.content_id\n                          WHERE c.node_id = $1 AND c.size > 0 AND c.sha256 <> now.sha256)\n                  OR EXISTS (SELECT 1 FROM file_links WHERE node_id = $1)\n                  OR EXISTS (SELECT 1 FROM file_access WHERE owner_id = $2 AND node_id = $1) AS \"more!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "more!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "be8be9b20dfb65dc433687523c9912f340eab34bd220c31747afa9acdb3a45b1"
+}

@@ -114,9 +114,11 @@ kernoid's apps copies one into a new vault beside it and keeps the old one until
     trash is emptied.
   - What a file manager's hidden files (`.DS_Store`, `._…`), lock files (`~$…`) and the old copies of programs that save by
     deleting and renaming leave behind lands there too.
-  - A file or folder that another **replaces** by being moved or copied onto it over WebDAV goes to the trash too, with its
-    versions. Programs that save by writing a new file and moving it over the old one leave the old one there each time.
-    Saving new content into a file keeps the old as a version.
+  - A **file replaced** by another that is moved or copied onto it over WebDAV does not go to the trash: it gets the new
+    content and keeps the old as a version, with its links and whom it is shared with – as when it is saved directly. So
+    programs that save by writing a new file and moving it over the old one leave nothing in the trash. If the file moved
+    had earlier versions or links of its own, it goes to the trash with them.
+  - A **folder replaced**, or a file replaced by a folder, goes to the trash. What is replaced in the trash is gone.
 
   A tenant may have it emptied after a number of days – the administration's settings,
   `kernoid tenant files-retention`, `PUT /v1/tenant/files-retention`, GraphQL `setFilesRetention`; the days count from
@@ -145,7 +147,8 @@ can"), or with kernoid's JMAP extension `https://kernoid.dev/jmap/file-links` (`
 
 ## Versions
 
-A file that gets new content keeps what it had as a version – the newest `files.versions_kept` (10 unless
+A file that gets new content – also from another file moved or copied onto it over WebDAV – keeps what it had as a
+version – the newest `files.versions_kept` (10 unless
 configured). The web app lists them (Versions) for downloading and restoring; JMAP programs use kernoid's extension
 `https://kernoid.dev/jmap/file-versions` (`FileVersion/get`) and restore by giving the file a version's `blobId`.
 Versions count towards the quota.

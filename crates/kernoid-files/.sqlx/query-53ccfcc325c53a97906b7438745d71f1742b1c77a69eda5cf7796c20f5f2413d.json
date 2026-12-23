@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO file_contents (id, account_id, node_id, prefix, parts, size, sha256, media_type, modified)\n         SELECT $1, $2, $3, prefix, parts, size, sha256, $4, modified FROM file_contents WHERE id = $5\n         RETURNING size",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "file_contents",
+            "name": "size"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "53ccfcc325c53a97906b7438745d71f1742b1c77a69eda5cf7796c20f5f2413d"
+}

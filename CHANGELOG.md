@@ -310,9 +310,12 @@ or root, and nobody else may write in it.
   `AddressBookUpdate`; `collection_keys` and `set_collection_keys` take the account.
 - **WebDAV's `DELETE` moves into the trash** (KPR 0005, 9) – of the store the file lies in, in one's own store too, where it
   was gone for good; in the folder Trash it deletes for good. What lies in the trash still counts against the quota,
-  so deleting files makes room only once the trash is emptied. What `MOVE` and `COPY` replace (`Overwrite: T`) goes there
-  as well, with its versions, instead of being destroyed – also the old copies of programs that save by moving a new file
-  over the old one. JMAP's `onExists: "replace"` still destroys; `kernoid-files` has `OnExists::Trash`.
+  so deleting files makes room only once the trash is emptied. Directories that `MOVE` and `COPY` replace
+  (`Overwrite: T`) go there as well instead of being destroyed.
+- **WebDAV: a file moved or copied onto another is saved into it** (KPR 0005, 9), as `PUT` does: the file replaced keeps its
+  id, links, sharing, locks and versions, and its content becomes a version instead of being destroyed. That is how many
+  programs save. It takes the right to write to the file, not to delete it. A file moved that has earlier versions or links of
+  its own goes into the trash with them. JMAP's `onExists: "replace"` still destroys; `kernoid-files` has `OnExists::Keep`.
 - **Room for uploads** (KPR 0005, 5; migrations 0196 and 0203): what one person uploads to an account takes together at most
   four times the largest upload, and 1 GiB at least; their oldest go first, except what a file took of them. Nothing limited them before, and one `Blob/upload` could make
   many large ones. What fails is garbage at once, what is cut off within an hour.
