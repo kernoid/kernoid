@@ -2156,19 +2156,19 @@
     {
      "name": "sqlite",
      "enables": [
-      "kernoid-db?/sqlite"
+      "kernoid-db/sqlite"
      ],
-     "note": "The node in SQLite, for a server on one machine."
+     "note": "The relay alone (`Relay::alone`) and the node in SQLite, for a server on one machine."
     }
    ],
    "depends": [
     "kernoid-base",
     "kernoid-crypt",
+    "kernoid-db",
     "kernoid-privacy",
     "kernoid-store"
    ],
    "optional": [
-    "kernoid-db",
     "kernoid-spaces"
    ],
    "external": [
@@ -2178,10 +2178,6 @@
     },
     {
      "name": "jiff",
-     "optional": false
-    },
-    {
-     "name": "jiff-sqlx",
      "optional": false
     },
     {

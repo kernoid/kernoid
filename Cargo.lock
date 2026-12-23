@@ -2662,7 +2662,6 @@ dependencies = [
  "axum",
  "http-body-util",
  "jiff",
- "jiff-sqlx",
  "kernoid-base",
  "kernoid-config",
  "kernoid-crypt",

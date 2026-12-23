@@ -147,6 +147,9 @@ pub enum ClearError {
     Garbage(#[from] garbage::GarbageError),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+    #[cfg(feature = "relay")]
+    #[error(transparent)]
+    Relay(#[from] kernoid_relay::kernoid_db::Error),
 }
 
 /// One run of the worker: the accounts of deleted tenants are given to privacy, every request that is due goes on, and
@@ -202,10 +205,8 @@ async fn clear_tenant(stores: &Stores, tenant: Uuid) -> Result<(), ClearError> {
     #[cfg(feature = "relay")]
     {
         let relay = stores.relay().map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-        let spaces =
-            sqlx::query_scalar!("SELECT space FROM relay_spaces WHERE tenant_id = $1", tenant).fetch_all(db).await?;
-        for space in spaces {
-            relay.remove_space(tenant, &space).await?;
+        for space in relay.spaces(tenant).await? {
+            relay.remove_space(tenant, &space.space).await?;
         }
     }
     #[cfg(feature = "data")]

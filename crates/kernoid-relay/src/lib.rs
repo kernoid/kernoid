@@ -2,19 +2,28 @@
 //! kernoid as the relay of end-to-end encrypted spaces (KPR 0012, 14): it holds, per space, the roster and the streams –
 //! records and originals – and passes them on to the space's devices. It cannot read them: it checks signatures, the
 //! rules of the roster, tokens and who may write, never content. The protocol is KPR 0012's (in `v2`); the storage is
-//! PostgreSQL through sqlx's checked macros, with originals larger than 64 KiB in object storage through `BlobStore`.
+//! behind `kernoid-db` (KPR 0025, 3).
+//!
+//! [`Relay::new`] is the relay of an installation of kernoid: in its PostgreSQL, with originals larger than 64 KiB in
+//! object storage through `BlobStore`, the tenants' quotas and the accounts' vaults. [`Relay::alone`] is a relay without
+//! kernoid around it, in a program of its own: in PostgreSQL or – with the feature `sqlite` – in one file of SQLite, which
+//! holds the originals, too.
 //!
 //! A program's spaces are reached below `/relay/<scheme>/v2/spaces/{space}/`, `<scheme>` being the program's domain
 //! (`kernoid`, `example` …) as `relay.domains` allows it. The first version of the protocol (`/v1/`: member lists and
 //! envelopes) was served until 0.9.
 
+mod around;
 /// The relay's spaces as a holder of personal data (KPR 0020).
 pub mod holder;
 /// A server as one more node of spaces of streams (KPR 0012, 15), with the feature `node`.
 #[cfg(feature = "node")]
 pub mod node;
+mod tables;
 mod v2;
 
+pub use kernoid_db;
+pub use tables::{migrate, part};
 pub use v2::{READ_HEADER, WRITE_HEADER};
 
 use std::{
@@ -22,7 +31,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -32,19 +41,20 @@ use axum::{
 };
 use kernoid_base::SpaceId;
 use kernoid_crypt::Domain;
-use kernoid_store::{BlobStore, PgPool, garbage};
+use kernoid_db::{Db, Find, Isolation, Retry, op::is, transaction};
+use kernoid_store::{BlobStore, PgPool};
 use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
 
-/// How long a request to join is kept, in seconds.
-const REQUEST_LIFETIME: i64 = 24 * 60 * 60;
+use crate::around::Around;
+
+/// How long a request to join is kept.
+const REQUEST_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 /// How many requests to join a space may wait at once.
-const MAX_REQUESTS: i64 = 20;
+const MAX_REQUESTS: u32 = 20;
 /// The largest request body (KPR 0012, 14).
 pub const MAX_BODY: usize = 64 * 1024 * 1024;
-/// Originals up to this size stay in PostgreSQL; larger ones go to object storage.
-const INLINE: usize = 64 * 1024;
 /// The header with the token of the account that founds a space on a relay that is not open.
 pub const FOUNDER_HEADER: &str = "kernoid-session";
 
@@ -63,11 +73,11 @@ pub trait Founders: Send + Sync + std::fmt::Debug + 'static {
     fn founder<'a>(&'a self, extensions: &'a Extensions, headers: &'a HeaderMap) -> BoxFuture<'a, Option<Founder>>;
 }
 
-/// The relay of an installation.
+/// The relay of an installation, or one alone.
 #[derive(Debug, Clone)]
 pub struct Relay {
-    db: PgPool,
-    blobs: BlobStore,
+    db: Db,
+    around: Around,
     domains: Arc<BTreeMap<String, Domain>>,
     /// The tenant whose storage keeps the spaces anyone founds; None where only accounts found spaces.
     open_for: Option<Uuid>,
@@ -78,38 +88,74 @@ pub struct Relay {
 
 /// An error answered to a request, as `{"error": …}`.
 #[derive(Debug)]
-pub struct RelayError(StatusCode, String);
+pub struct RelayError {
+    status: StatusCode,
+    message: String,
+    /// Another transaction was in the way: the same again may go through.
+    again: bool,
+}
 
 impl IntoResponse for RelayError {
     fn into_response(self) -> Response {
-        (self.0, Json(json!({ "error": self.1 }))).into_response()
+        (self.status, Json(json!({ "error": self.message }))).into_response()
+    }
+}
+
+impl Retry for RelayError {
+    fn is_again(&self) -> bool {
+        self.again
+    }
+}
+
+impl From<kernoid_db::Error> for RelayError {
+    fn from(error: kernoid_db::Error) -> Self {
+        match error {
+            kernoid_db::Error::Again => {
+                let message = "the relay is busy: try again".into();
+                RelayError { status: StatusCode::SERVICE_UNAVAILABLE, message, again: true }
+            }
+            // Removed between looking and writing.
+            kernoid_db::Error::NoOwner => not_found(),
+            error => {
+                tracing::error!(%error, "relay: database");
+                unavailable()
+            }
+        }
     }
 }
 
 impl From<sqlx::Error> for RelayError {
     fn from(error: sqlx::Error) -> Self {
         tracing::error!(%error, "relay: database");
-        RelayError(StatusCode::INTERNAL_SERVER_ERROR, "the relay is not available".into())
+        unavailable()
     }
 }
 
 impl From<kernoid_store::BlobError> for RelayError {
     fn from(error: kernoid_store::BlobError) -> Self {
         tracing::error!(%error, "relay: object storage");
-        RelayError(StatusCode::INTERNAL_SERVER_ERROR, "the relay is not available".into())
+        unavailable()
     }
 }
 
+fn refused(status: StatusCode, message: impl Into<String>) -> RelayError {
+    RelayError { status, message: message.into(), again: false }
+}
+
+fn unavailable() -> RelayError {
+    refused(StatusCode::INTERNAL_SERVER_ERROR, "the relay is not available")
+}
+
 fn bad(message: impl Into<String>) -> RelayError {
-    RelayError(StatusCode::BAD_REQUEST, message.into())
+    refused(StatusCode::BAD_REQUEST, message)
 }
 
 fn forbidden(message: impl Into<String>) -> RelayError {
-    RelayError(StatusCode::FORBIDDEN, message.into())
+    refused(StatusCode::FORBIDDEN, message)
 }
 
 fn not_found() -> RelayError {
-    RelayError(StatusCode::NOT_FOUND, "no such space here".into())
+    refused(StatusCode::NOT_FOUND, "no such space here")
 }
 
 /// Seconds since 1970-01-01 UTC.
@@ -133,8 +179,8 @@ pub struct SpaceInfo {
 }
 
 impl Relay {
-    /// The relay for the programs `domains` names (their schemes); `open_for` lets anyone found a space, kept for
-    /// that tenant.
+    /// The relay of an installation of kernoid, for the programs `domains` names (their schemes); `open_for` lets anyone
+    /// found a space, kept for that tenant.
     pub fn new(
         db: PgPool,
         blobs: BlobStore,
@@ -142,6 +188,29 @@ impl Relay {
         open_for: Option<Uuid>,
         founders: Arc<dyn Founders>,
     ) -> Self {
+        let around = Around::Kernoid { pool: db.clone(), blobs };
+        Self::with(db.into(), around, domains, open_for, founders)
+    }
+
+    /// A relay without kernoid around it: in a database – a sqlx pool or a [`Db`] – with the tables [`migrate`] makes, and
+    /// nothing else. Tenants and accounts are what `founders` says they are, and `open_for` is a name of the program's
+    /// choice for the spaces anyone founds. All originals are in the database. What needs kernoid is not there: vaults of
+    /// a file store, accounts that are deactivated, sealing under a tenant's key – content is sealed end to end anyway –,
+    /// the administration's API.
+    pub fn alone(db: impl Into<Db>, domains: &[String], open_for: Option<Uuid>, founders: Arc<dyn Founders>) -> Self {
+        Self::with(db.into(), Around::Nothing { quota: None }, domains, open_for, founders)
+    }
+
+    /// What each tenant's spaces may take together on a relay alone, in bytes. In kernoid tenants have quotas of their
+    /// own, and this changes nothing.
+    pub fn with_quota(mut self, bytes: u64) -> Self {
+        if let Around::Nothing { quota } = &mut self.around {
+            *quota = Some(i64::try_from(bytes).unwrap_or(i64::MAX));
+        }
+        self
+    }
+
+    fn with(db: Db, around: Around, domains: &[String], open_for: Option<Uuid>, founders: Arc<dyn Founders>) -> Self {
         // A domain's labels are needed for the life of the process; there are few, read once at start.
         let domains = domains
             .iter()
@@ -151,114 +220,88 @@ impl Relay {
                 (scheme.to_owned(), Domain { label, scheme })
             })
             .collect();
-        Self { db, blobs, domains: Arc::new(domains), open_for, founders, rosters: v2::Rosters::default() }
+        Self { db, around, domains: Arc::new(domains), open_for, founders, rosters: v2::Rosters::default() }
     }
 
     fn domain(&self, scheme: &str) -> Result<Domain, RelayError> {
-        self.domains
-            .get(scheme)
-            .copied()
-            .ok_or_else(|| RelayError(StatusCode::NOT_FOUND, "no such program here".into()))
+        self.domains.get(scheme).copied().ok_or_else(|| refused(StatusCode::NOT_FOUND, "no such program here"))
     }
 
-    /// Refuses `more` bytes when the tenant's spaces would take more than its relay quota (`tenant.relay_quota_set`).
+    /// Refuses `more` bytes when the tenant's spaces would take more than its relay quota.
     async fn within_quota(&self, tenant: Uuid, more: i64) -> Result<(), RelayError> {
-        let quota = sqlx::query_scalar!("SELECT relay_quota FROM tenants WHERE id = $1", tenant)
-            .fetch_optional(&self.db)
-            .await?
-            .flatten();
-        let Some(quota) = quota else { return Ok(()) };
-        let used = sqlx::query_scalar!(
-            r#"SELECT coalesce(sum(bytes), 0)::bigint AS "used!" FROM relay_spaces WHERE tenant_id = $1"#,
-            tenant,
-        )
-        .fetch_one(&self.db)
-        .await?;
-        if used.saturating_add(more) > quota {
-            return Err(RelayError(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "the relay quota of the space's tenant is used up".into(),
-            ));
+        let Some(quota) = self.around.quota(tenant).await? else { return Ok(()) };
+        if self.used(tenant).await?.saturating_add(more) > quota {
+            return Err(refused(StatusCode::PAYLOAD_TOO_LARGE, "the relay quota of the space's tenant is used up"));
         }
         Ok(())
     }
 
     /// What a tenant's spaces take together, in bytes.
-    pub async fn used(&self, tenant: Uuid) -> Result<i64, sqlx::Error> {
-        sqlx::query_scalar!(
-            r#"SELECT coalesce(sum(bytes), 0)::bigint AS "used!" FROM relay_spaces WHERE tenant_id = $1"#,
-            tenant,
-        )
-        .fetch_one(&self.db)
-        .await
+    pub async fn used(&self, tenant: Uuid) -> Result<i64, kernoid_db::Error> {
+        self.db.sum(of_tenant(tenant), "bytes").await
     }
 
     /// The spaces of a tenant, newest first.
-    pub async fn spaces(&self, tenant: Uuid) -> Result<Vec<SpaceInfo>, sqlx::Error> {
-        let rows = sqlx::query!(
-            "SELECT space, domain, account_id, bytes, created_at, written_at FROM relay_spaces
-             WHERE tenant_id = $1 ORDER BY created_at DESC",
-            tenant,
-        )
-        .fetch_all(&self.db)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| SpaceInfo {
-                space: row.space,
-                domain: row.domain,
-                founder: row.account_id,
-                bytes: row.bytes,
-                created_at: row.created_at.to_jiff(),
-                written_at: row.written_at.to_jiff(),
-            })
-            .collect())
+    pub async fn spaces(&self, tenant: Uuid) -> Result<Vec<SpaceInfo>, kernoid_db::Error> {
+        let mut spaces = Vec::new();
+        for row in self.db.find(of_tenant(tenant)).await? {
+            spaces.push(SpaceInfo {
+                space: row.get("space")?,
+                domain: row.get("domain")?,
+                founder: row.get("account_id")?,
+                bytes: row.get("bytes")?,
+                created_at: row.get("created_at")?,
+                written_at: row.get("written_at")?,
+            });
+        }
+        spaces.sort_by_key(|space| std::cmp::Reverse(space.created_at));
+        Ok(spaces)
     }
 
     /// Removes a space of a tenant with all it holds; false if the tenant has no such space. Its objects become
     /// garbage, removed by the worker.
-    pub async fn remove_space(&self, tenant: Uuid, space: &str) -> Result<bool, sqlx::Error> {
-        let mut transaction = self.db.begin().await?;
-        let blobs = sqlx::query_scalar!(
-            r#"SELECT o.blob AS "blob!" FROM relay_stream_originals o JOIN relay_spaces s ON s.space = o.space
-               WHERE s.space = $1 AND s.tenant_id = $2 AND o.blob IS NOT NULL"#,
-            space,
-            tenant,
-        )
-        .fetch_all(&mut *transaction)
-        .await?;
-        self.rosters.lock().expect("no panic while held").remove(space);
-        let removed = sqlx::query!("DELETE FROM relay_spaces WHERE space = $1 AND tenant_id = $2", space, tenant)
-            .execute(&mut *transaction)
-            .await?
-            .rows_affected();
-        for key in &blobs {
-            garbage::mark_now(&mut transaction, tenant, key).await?;
-        }
-        transaction.commit().await?;
-        Ok(removed > 0)
-    }
-}
-
-impl Relay {
-    /// Removes the spaces of vaults destroyed in the file store (`relay_space_removals`, KPR 0006, 10), at most
-    /// `batch` of them; returns how many were done.
-    pub async fn remove_destroyed_vaults(&self, batch: i64) -> Result<usize, sqlx::Error> {
-        let due = sqlx::query!(
-            r#"SELECT r.space, s.tenant_id AS "tenant?" FROM relay_space_removals r
-               LEFT JOIN relay_spaces s ON s.space = r.space ORDER BY r.since LIMIT $1"#,
-            batch,
-        )
-        .fetch_all(&self.db)
-        .await?;
-        for row in &due {
-            if let Some(tenant) = row.tenant {
-                self.remove_space(tenant, &row.space).await?;
+    pub async fn remove_space(&self, tenant: Uuid, space: &str) -> Result<bool, kernoid_db::Error> {
+        let removed = transaction!(self.db, Isolation::Locked, |tx| {
+            // The space first, as every writer of it (`v2::lock_space`): nothing is added while it goes.
+            let one = tables::space(space).when(is("tenant_id", tenant));
+            if tx.lock(one.clone()).await?.is_none() {
+                return Ok::<_, kernoid_db::Error>(false);
             }
-            sqlx::query!("DELETE FROM relay_space_removals WHERE space = $1", row.space).execute(&self.db).await?;
+            let objects = v2::objects(tx, tables::of_space("relay_stream_originals", space)).await?;
+            around::discard(tx, tenant, &objects).await?;
+            tx.remove(one).await
+        })?;
+        self.forget(space);
+        Ok(removed)
+    }
+
+    /// Reads the roster of a space anew the next time.
+    fn forget(&self, space: &str) {
+        self.rosters.lock().expect("no panic while held").remove(space);
+    }
+
+    /// Removes the spaces of vaults destroyed in kernoid's file store (KPR 0006, 10), at most `batch` of them; returns
+    /// how many were done.
+    pub async fn remove_destroyed_vaults(&self, batch: i64) -> Result<usize, kernoid_db::Error> {
+        if matches!(self.around, Around::Nothing { .. }) {
+            return Ok(0);
+        }
+        let due = tables::removals().all().limit(batch.clamp(0, i64::from(u32::MAX)) as u32);
+        let due = self.db.find(due.read(&["space"])).await?;
+        for row in &due {
+            let space: String = row.get("space")?;
+            if let Some(held) = self.db.get(tables::space(&space).read(&["tenant_id"])).await? {
+                self.remove_space(held.get("tenant_id")?, &space).await?;
+            }
+            self.db.remove(tables::removals().at([space])).await?;
         }
         Ok(due.len())
     }
+}
+
+/// The spaces of a tenant.
+fn of_tenant(tenant: Uuid) -> Find {
+    tables::of("relay_spaces").by("by_tenant").when(is("tenant_id", tenant))
 }
 
 /// The routes of the relay, below `/relay/{scheme}/v2/`.

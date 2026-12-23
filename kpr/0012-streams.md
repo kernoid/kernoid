@@ -377,7 +377,9 @@ envelopes – was served until 0.9; migration 0117 stops while the relay still h
 **Storage.** Rosters, streams, records and their order are kept in PostgreSQL (tables `relay_spaces`, `relay_requests` and
 those of section 5), in kernoid's one migration history. Originals larger than 64 KiB go through the blob store, sealed
 with the tenant's key as all content (a second layer; the first is the space's), and become garbage when their space is
-removed. One writer per space at a time (`FOR UPDATE`).
+removed. One writer per space at a time: who writes locks the space first. The relay's tables are declared for every database
+(KPR 0025, 3), so that a relay without kernoid around it can keep them, and all originals, in PostgreSQL or SQLite. What such a
+relay leaves out – quotas by tenant, deactivated accounts, vaults, administration – is in KPR 0025, 2.
 
 **Founding.** A space MAY be founded by:
 

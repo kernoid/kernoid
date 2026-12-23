@@ -15,9 +15,9 @@ workspace = true
 [dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.1", features = ["serde"] }
-jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 kernoid-base = { version = "0.9.0", path = "../../kit/base" }
 kernoid-crypt = { version = "0.9.0", path = "../../kit/crypt", default-features = false, features = ["spaces"] }
+kernoid-db = { version = "0.9.0", path = "../../kit/db", features = ["postgres"] }
 kernoid-privacy = { version = "0.9.0", path = "../../kit/privacy" }
 kernoid-store = { version = "0.9.0", path = "../kernoid-store" }
 serde = { version = "1.0.228", features = ["derive"] }
@@ -26,17 +26,16 @@ sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio
 tracing = "0.1.44"
 uuid = { version = "1.28.0", features = ["v7", "serde"] }
 # The feature `node`: a server as one more node of spaces of streams (`node`) – kernoid-spaces' engine without its
-# SQLite store for devices; a server's node is behind kernoid-db.
-kernoid-db = { version = "0.9.0", path = "../../kit/db", features = ["postgres"], optional = true }
+# SQLite store for devices; a server's node is behind kernoid-db, like the relay.
 kernoid-spaces = { version = "0.9.0", path = "../../kit/spaces", default-features = false, features = ["native"], optional = true }
 tokio = { version = "1.54.1", features = ["rt"], optional = true }
 
 [features]
 # The server as one more node of spaces of streams (`node`, KPR 0012, 15): their state in the
 # server's database, PostgreSQL or – with `sqlite` – SQLite.
-node = ["kernoid-base/log", "kernoid-crypt/seal", "dep:kernoid-db", "dep:kernoid-spaces", "dep:tokio"]
-# The node in SQLite, for a server on one machine.
-sqlite = ["kernoid-db?/sqlite"]
+node = ["kernoid-base/log", "kernoid-crypt/seal", "dep:kernoid-spaces", "dep:tokio"]
+# The relay alone (`Relay::alone`) and the node in SQLite, for a server on one machine.
+sqlite = ["kernoid-db/sqlite"]
 
 [dev-dependencies]
 http-body-util = "0.1.5"

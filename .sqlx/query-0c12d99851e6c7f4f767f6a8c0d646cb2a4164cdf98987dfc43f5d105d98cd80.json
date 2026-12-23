@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM blob_garbage",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "0c12d99851e6c7f4f767f6a8c0d646cb2a4164cdf98987dfc43f5d105d98cd80"
+}

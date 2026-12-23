@@ -159,6 +159,9 @@ reactivates the account.
   and `Grants::listen`.
 - **A server's node in SQLite.** `kernoid_relay::node::Node` (KPR 0012, 15) works in PostgreSQL and, with the new feature
   `sqlite` of `kernoid-relay`, in SQLite; `node::migrate(&Db::from(pool))` makes its tables where kernoid's migrations do not.
+- **A relay without kernoid** (KPR 0025, 2): `kernoid_relay::Relay::alone` serves the relay's protocol from a program of its own, in
+  PostgreSQL or, with the feature `sqlite`, from one file of SQLite; `kernoid_relay::migrate` makes its tables. The program `kernoid`
+  itself needs PostgreSQL as before.
 
 ### Changed
 
@@ -286,6 +289,10 @@ reactivates the account.
 - **`kernoid_relay::node` is on `kernoid-db`**: `Node::new` takes a pool as before, or a `Db`. Tables and data stay; migration
   0140 renames an index. While a program is replaced process by process, two processes must not write as the same node:
   what the old one writes offline would be sent before what waits from the new one.
+- **The relay is on `kernoid-db`.** Protocol, tables and data stay, nothing is migrated. For programs that use `kernoid-relay`:
+  `Relay::new` is called as before; `used`, `spaces`, `remove_space` and `remove_destroyed_vaults` fail with a `kernoid_db::Error`
+  instead of sqlx's; `RelayError` no longer shows its status and text as fields. When writers keep getting in each other's way, the relay answers
+  503 instead of 500: the request may be sent again.
 
 ### Removed
 
@@ -302,6 +309,9 @@ reactivates the account.
 
 ### Fixed
 
+- **The relay could lose a large original**: of two uploads of the same one at the same time, the second left the object marked for
+  removal, and the worker removed it an hour later though it was needed; and an original sent again within an hour of its
+  removal was accepted though its object was about to go. The mark is taken back now, or the upload refused with 503.
 - Withdrawing an erasure no longer lifts a restriction that was asked for on its own, nor the reverse; the last
   administrator of a tenant or the instance, and accounts that are no person's, are not erased.
 - A hold now keeps the trash and junk of whom it covers from being emptied by their retention.

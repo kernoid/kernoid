@@ -142,6 +142,16 @@ async fn a_deleted_tenant_leaves_nothing_and_its_neighbour_is_whole(pool: PgPool
             .await
             .unwrap();
         assert!(!project.is_nil());
+        let space = format!("space of {marker}");
+        sqlx::query!(
+            "INSERT INTO relay_spaces (space, domain, tenant_id, account_id) VALUES ($1, 'kernoid', $2, $3)",
+            space,
+            world.tenant,
+            world.alice,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
     }
     let settings = WebhookSettings {
         name: "Operator".into(),

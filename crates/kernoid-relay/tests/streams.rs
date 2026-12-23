@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Protocol 2 of the relay against PostgreSQL (set `DATABASE_URL` as for the other crates): a roster, streams read and
-//! written only with their tokens, links sealed into a person's stream, generations, originals, removal at once.
+//! Protocol 2 of the relay – in kernoid's PostgreSQL (set `DATABASE_URL` as for the other crates), alone in PostgreSQL and,
+//! with the feature `sqlite`, alone in SQLite: a roster, streams read and written only with their tokens, links sealed into
+//! a person's stream, generations, originals, removal at once, many writers. And all of it as the runtime role.
 
 use std::sync::Arc;
 
@@ -20,12 +21,15 @@ use kernoid_crypt::{
         Writer, found, person_key, request_signature, token_hash,
     },
 };
+use kernoid_relay::kernoid_db::Db;
 use kernoid_relay::{BoxFuture, Founder, Founders, READ_HEADER, Relay, WRITE_HEADER, router};
 use kernoid_store::{BlobStore, TenantKeys, crypto::Key};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+mod common;
 
 const D: Domain = Domain::KERNOID;
 const TOKEN: &str = "a-valid-session";
@@ -41,10 +45,15 @@ impl Founders for Accounts {
 }
 
 async fn setup(pool: &PgPool) -> Router {
+    relay(pool, pool).await.0
+}
+
+/// The relay on `pool`, for an account made as `owner`.
+async fn relay(owner: &PgPool, pool: &PgPool) -> (Router, Relay, Founder) {
     let (instance, tenant, account) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-    sqlx::query!("INSERT INTO instances (id, name) VALUES ($1, 'Test')", instance).execute(pool).await.unwrap();
+    sqlx::query!("INSERT INTO instances (id, name) VALUES ($1, 'Test')", instance).execute(owner).await.unwrap();
     sqlx::query!("INSERT INTO tenants (id, instance_id, name) VALUES ($1, $2, 'Firma')", tenant, instance)
-        .execute(pool)
+        .execute(owner)
         .await
         .unwrap();
     sqlx::query!(
@@ -52,13 +61,19 @@ async fn setup(pool: &PgPool) -> Router {
         account,
         tenant
     )
-    .execute(pool)
+    .execute(owner)
     .await
     .unwrap();
     let blobs = BlobStore::in_memory(Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap())));
-    let relay =
-        Relay::new(pool.clone(), blobs, &["kernoid".to_owned()], None, Arc::new(Accounts(Founder { tenant, account })));
-    router(relay)
+    let founder = Founder { tenant, account };
+    let relay = Relay::new(pool.clone(), blobs, &["kernoid".to_owned()], None, Arc::new(Accounts(founder)));
+    (router(relay.clone()), relay, founder)
+}
+
+/// A relay alone, with a founder it has never heard of.
+fn alone(db: Db) -> Router {
+    let founder = Founder { tenant: Uuid::now_v7(), account: Uuid::now_v7() };
+    router(Relay::alone(db, &["kernoid".to_owned()], None, Arc::new(Accounts(founder))))
 }
 
 #[derive(Default)]
@@ -116,9 +131,8 @@ fn tokens(key: &StreamKey, stream: &StreamId, generation: u32) -> Vec<u8> {
         .unwrap()
 }
 
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn streams_are_read_and_written_with_their_tokens(pool: PgPool) {
-    let app = setup(&pool).await;
+on_each!(streams_are_read_and_written_with_their_tokens);
+async fn streams_are_read_and_written_with_their_tokens(app: Router) {
     let phone = HybridKeys::generate(D);
     let founding = found(D, &space(), &phone, "alice-phone".parse().unwrap(), None, None).unwrap();
     let roster_path = path("roster");
@@ -258,9 +272,8 @@ async fn streams_are_read_and_written_with_their_tokens(pool: PgPool) {
     assert_eq!((status, bytes == sealed), (StatusCode::OK, true));
 }
 
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn a_removed_device_gets_nothing_and_sealed_links_need_no_token(pool: PgPool) {
-    let app = setup(&pool).await;
+on_each!(a_removed_device_gets_nothing_and_sealed_links_need_no_token);
+async fn a_removed_device_gets_nothing_and_sealed_links_need_no_token(app: Router) {
     let phone = HybridKeys::generate(D);
     let founding = found(D, &space(), &phone, "alice-phone".parse().unwrap(), None, None).unwrap();
     let mut roster = kernoid_crypt::stream::Roster::new(D, space());
@@ -348,9 +361,8 @@ async fn a_removed_device_gets_nothing_and_sealed_links_need_no_token(pool: PgPo
     assert_eq!(send(&app, "DELETE", &stream_path, purge, vec![]).await.0, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn another_persons_inbox_is_not_taken(pool: PgPool) {
-    let app = setup(&pool).await;
+on_each!(another_persons_inbox_is_not_taken);
+async fn another_persons_inbox_is_not_taken(app: Router) {
     let phone = HybridKeys::generate(D);
     let founding = found(D, &space(), &phone, "alice-phone".parse().unwrap(), None, None).unwrap();
     let mut roster = kernoid_crypt::stream::Roster::new(D, space());
@@ -415,19 +427,49 @@ async fn another_persons_inbox_is_not_taken(pool: PgPool) {
 /// a transaction (all would wait for each other until the pool gives up), and the locks of a space and its streams
 /// are taken in one order (else PostgreSQL ends one writer as a deadlock). `scripts/client-check.sh` met both under
 /// load: requests failing after the pool's 30 seconds, transactions ended by `idle_in_transaction_session_timeout`.
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn many_writers_share_a_small_pool(pool: PgPool) {
-    use std::time::{Duration, Instant};
-    use tokio::task::JoinSet;
+mod many_writers_share_a_small_pool {
+    #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+    async fn in_kernoid(pool: sqlx::PgPool) {
+        super::many_writers(super::setup(&super::small(&pool).await).await).await;
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn alone_in_postgresql(pool: sqlx::PgPool) {
+        super::common::made(pool.clone().into()).await;
+        super::many_writers(super::alone(super::small(&pool).await.into())).await;
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn alone_in_sqlite() {
+        super::many_writers(super::alone(super::common::file().await)).await;
+    }
+
+    /// One connection for everything: who asks for a second within a transaction waits for ever.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn alone_in_memory() {
+        let db = kernoid_relay::kernoid_db::sqlite::SqliteDb::in_memory().await.unwrap();
+        super::many_writers(super::alone(super::common::made(db.into()).await)).await;
+    }
+}
+
+async fn small(pool: &PgPool) -> PgPool {
+    use std::time::Duration;
 
     let options = (*pool.connect_options()).clone().options([("idle_in_transaction_session_timeout", "2000")]);
-    let small = sqlx::postgres::PgPoolOptions::new()
+    sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
         .acquire_timeout(Duration::from_secs(5))
         .connect_with(options)
         .await
-        .unwrap();
-    let app = setup(&small).await;
+        .unwrap()
+}
+
+async fn many_writers(app: Router) {
+    use std::time::{Duration, Instant};
+    use tokio::task::JoinSet;
+
     let phone = Arc::new(HybridKeys::generate(D));
     let founding = found(D, &space(), &phone, "alice-phone".parse().unwrap(), None, None).unwrap();
     let mut roster = kernoid_crypt::stream::Roster::new(D, space());
@@ -638,4 +680,87 @@ async fn a_rotation_and_a_sealed_link_do_not_deadlock(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(records, 1);
+}
+
+on_each!(a_purged_stream_is_gone_with_what_it_took);
+async fn a_purged_stream_is_gone_with_what_it_took(app: Router) {
+    let phone = HybridKeys::generate(D);
+    let founding = found(D, &space(), &phone, "alice-phone".parse().unwrap(), None, None).unwrap();
+    let founder = Call { founder: true, ..Call::default() };
+    assert_eq!(
+        send(&app, "POST", &path("roster"), founder, to_root(&founding.record).unwrap()).await.0,
+        StatusCode::CREATED
+    );
+    let (stream, key) = (StreamId::generate(), StreamKey::generate());
+    let stream_path = path(&format!("streams/{stream}"));
+    let me = || Call { keys: Some(&phone), ..Call::default() };
+    let made = send(&app, "PUT", &stream_path, me(), tokens(&key, &stream, 0)).await;
+    assert_eq!(made.0, StatusCode::CREATED);
+    let write = || Call { write: Some(key.token_text(D, Token::Write, &stream, 0)), ..me() };
+    let read = || Call { read: Some(key.token_text(D, Token::Read, &stream, 0)), ..me() };
+    // A small one and a large one, each sent twice.
+    for length in [10, 100_000] {
+        let sealed = key.seal_original(D, &stream, &vec![7u8; length]);
+        let original = format!("{stream_path}/originals/{}", Sha256Hash::of(&sealed));
+        for expected in [StatusCode::CREATED, StatusCode::OK] {
+            assert_eq!(send(&app, "PUT", &original, write(), sealed.clone()).await.0, expected);
+        }
+        let (status, bytes) = send(&app, "GET", &original, read(), vec![]).await;
+        assert_eq!((status, bytes == sealed), (StatusCode::OK, true));
+    }
+    let list = format!("{stream_path}/records?after=0");
+    assert_eq!(send(&app, "GET", &list, read(), vec![]).await.0, StatusCode::OK);
+    assert_eq!(send(&app, "DELETE", &stream_path, read(), vec![]).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(send(&app, "DELETE", &stream_path, write(), vec![]).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send(&app, "GET", &list, read(), vec![]).await.0, StatusCode::FORBIDDEN);
+}
+
+/// The role kernoid's migrations grant what a server needs is enough for all the relay does, and it has no more of a
+/// stream than that: its tokens, records and originals are added and removed, never changed.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+#[allow(clippy::disallowed_methods, reason = "a role of the test and its grants")]
+async fn the_runtime_role_is_enough(pool: PgPool) {
+    const ROLE: &str = "kernoid_relay_test_runtime";
+    let run = async |sql: String| sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.map(drop);
+    run(format!("DROP ROLE IF EXISTS {ROLE}")).await.ok();
+    run(format!("CREATE ROLE {ROLE}")).await.unwrap();
+    run(format!("SELECT kernoid_grant_runtime('{ROLE}')")).await.unwrap();
+    let as_role = sqlx::postgres::PgPoolOptions::new()
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query(sqlx::AssertSqlSafe(format!("SET ROLE {ROLE}"))).execute(conn).await.map(drop)
+            })
+        })
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    // Its accounts are made by the owner of the database, all else by the role.
+    let (app, relay, founder) = relay(&pool, &as_role).await;
+    let remove = async || assert!(relay.remove_space(founder.tenant, space().as_str()).await.unwrap());
+    streams_are_read_and_written_with_their_tokens(app.clone()).await;
+    remove().await;
+    a_removed_device_gets_nothing_and_sealed_links_need_no_token(app.clone()).await;
+    remove().await;
+    a_purged_stream_is_gone_with_what_it_took(app.clone()).await;
+    assert_eq!(relay.spaces(founder.tenant).await.unwrap()[0].bytes, 0);
+    remove().await;
+    many_writers(app).await;
+    run("INSERT INTO relay_space_removals (space) SELECT space FROM relay_spaces".into()).await.unwrap();
+    assert_eq!(relay.remove_destroyed_vaults(10).await.unwrap(), 1);
+    assert!(relay.spaces(founder.tenant).await.unwrap().is_empty());
+
+    for (table, field) in [
+        ("relay_roster", "canonical"),
+        ("relay_streams", "inbox"),
+        ("relay_stream_tokens", "read_hash"),
+        ("relay_stream_records", "canonical"),
+        ("relay_stream_originals", "content"),
+    ] {
+        let may = "SELECT has_column_privilege($1, $2, $3, 'UPDATE')";
+        let may: bool = sqlx::query_scalar(may).bind(ROLE).bind(table).bind(field).fetch_one(&pool).await.unwrap();
+        assert!(!may, "{table}.{field}");
+    }
+    as_role.close().await;
+    run(format!("DROP OWNED BY {ROLE}")).await.unwrap();
+    run(format!("DROP ROLE {ROLE}")).await.unwrap();
 }

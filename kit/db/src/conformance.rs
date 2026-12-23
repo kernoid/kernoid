@@ -266,6 +266,9 @@ async fn owners(db: &Db, part: &Part) {
     let of_1 = lines.all().when(is("item", id(1)));
     assert_eq!(db.size(of_1.clone(), "text").await.expect("size"), 9, "bytes, not letters");
     assert_eq!(db.size(of_1.clone().when(at_least("seq", 9)), "text").await.expect("size"), 0);
+    assert_eq!(db.sum(of_1.clone(), "seq").await.expect("sum"), 3);
+    assert_eq!(db.sum(of_1.clone().when(at_least("seq", 9)), "seq").await.expect("sum"), 0);
+    assert!(matches!(db.sum(of_1.clone(), "text").await, Err(Error::Invalid(_))));
     let last = db.first(of_1.clone().backwards().read(&["seq"])).await.expect("find").expect("a line");
     assert_eq!(last.get::<i64>("seq").ok(), Some(2));
     assert!(db.remove(lines.at([Value::from(id(1)), 0.into()])).await.is_err(), "lines go only with their item");
@@ -694,13 +697,14 @@ fn random_op(dice: &mut Dice, part: &Part) -> Op {
         let fields = ["id"].into_iter().chain(any_field);
         fields.fold(Object::new(), |object, field| object.set(field, random_value(dice, field)))
     };
-    match dice.roll(14) {
+    match dice.roll(15) {
         0..=2 => Op::insert(items, whole(dice)).expect("a whole object"),
         3 => Op::put(items, whole(dice), vec![random_cond(dice, true)]).expect("a whole object"),
         4 | 5 => Op::Change { one, changes: random_changes(dice, &any_field) },
         6 => Op::Remove(one),
         7 | 8 => Op::Find(random_find(dice, items)),
         9 => Op::Count { find: random_find(dice, items), size_of: dice.pick(&[None, Some("name"), Some("data")]) },
+        14 => Op::Sum { find: random_find(dice, items), field: "rank" },
         // Fields without a unique index: there the order in which objects change would show.
         10 => Op::ChangeAll {
             find: random_find(dice, items),
