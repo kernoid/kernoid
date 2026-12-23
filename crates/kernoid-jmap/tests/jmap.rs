@@ -571,7 +571,9 @@ async fn references_do_not_multiply_without_end(pool: PgPool) {
 /// What a client names many times, or many of, is counted before it is loaded.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn contents_are_loaded_within_limits(pool: PgPool) {
-    let setup = setup_with(pool, Limits { max_message_size: 1_000_000, ..Limits::default() }).await;
+    let mut setup = setup_with(pool, Limits { max_message_size: 1_000_000, ..Limits::default() }).await;
+    // Uploads may be larger than messages, so that there is room for many.
+    setup.jmap = Jmap::new(setup.jmap.mail().clone(), 10_000_000, jiff::SignedDuration::from_hours(24 * 5));
     let alice = setup.caller("alice").await;
     let id = alice.account.to_string();
     let session = setup.jmap.session(&alice, "https://login.firma.example").await.unwrap();

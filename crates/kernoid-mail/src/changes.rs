@@ -77,10 +77,13 @@ impl Mail {
         let since = i64::try_from(since).map_err(|_| MailError::CannotCalculateChanges)?;
         let mut tx = self.pool.begin().await?;
         let locked = self.open(&mut tx, account).await?;
-        let floor = sqlx::query_scalar!("SELECT changes_floor FROM mail_accounts WHERE account_id = $1", account)
-            .fetch_one(&mut *tx)
-            .await?;
-        let page = Page::new(since, floor, locked.modseq, max).ok_or(MailError::CannotCalculateChanges)?;
+        let floor = async |tx: &mut PgConnection| {
+            sqlx::query_scalar!("SELECT changes_floor FROM mail_accounts WHERE account_id = $1", account)
+                .fetch_one(tx)
+                .await
+        };
+        let page =
+            Page::new(since, floor(&mut tx).await?, locked.modseq, max).ok_or(MailError::CannotCalculateChanges)?;
         let rows = sqlx::query!(
             "SELECT modseq, object_id, change FROM mail_changes
              WHERE account_id = $1 AND object_type = $2 AND modseq > $3 AND modseq <= $4
@@ -93,6 +96,10 @@ impl Mail {
         )
         .fetch_all(&mut *tx)
         .await?;
+        // Each statement sees what was committed before it: if the journal was cut meanwhile, rows are missing.
+        if floor(&mut tx).await? > since {
+            return Err(MailError::CannotCalculateChanges);
+        }
         tx.commit().await?;
         let rows = rows
             .into_iter()

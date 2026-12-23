@@ -187,6 +187,10 @@ impl Groupware {
         )
         .fetch_all(read.connection())
         .await?;
+        // Each statement sees what was committed before it: if the journal was cut meanwhile, rows are missing.
+        if read.changes_floor().await? > since {
+            return Err(GroupwareError::CannotCalculateChanges);
+        }
         read.finish().await?;
         if rows.iter().any(|row| row.change == UNKNOWN) {
             return Err(GroupwareError::CannotCalculateChanges);
@@ -245,6 +249,10 @@ impl Groupware {
         )
         .fetch_all(read.connection())
         .await?;
+        // Each statement sees what was committed before it: if the journal was cut meanwhile, rows are missing.
+        if read.changes_floor().await? > since {
+            return Err(GroupwareError::CannotCalculateChanges);
+        }
         read.finish().await?;
         if rows.iter().any(|row| row.change == UNKNOWN) {
             return Err(GroupwareError::CannotCalculateChanges);

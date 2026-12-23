@@ -399,6 +399,7 @@ or root, and nobody else may write in it.
   deleted; the names of stores no longer depend on the order of the list.
 - `FileNode/changes` tells the children of a directory moved out of or into a share, and asks for a new start when the
   journal was cut while it was read.
+- The changes of mail, calendars, contacts and tasks ask for a new start, too, when the journal was cut while it was read.
 - **After a restore with `pg_dump`** webhooks and other followers of the events went on behind everything that happened since the backup, or stood
   still: `kernoid migrate` numbers restored events anew, and followers refuse to run before.
 - **Uploads longer than an hour** failed at their end, because their first parts were already garbage.
