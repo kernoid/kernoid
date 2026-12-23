@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM groupware_blob_uses WHERE (event_id = $1 OR contact_id = $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1ec1fa28e5e46d24998d724dbc7f37ee4389adfb850c2533e8caf04fbcda6030"
+}

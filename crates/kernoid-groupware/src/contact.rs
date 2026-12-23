@@ -5,7 +5,8 @@ use kernoid_mail::StoreChange;
 use uuid::Uuid;
 
 use crate::{
-    Expect, Groupware, GroupwareError, Result,
+    Expect, Groupware, GroupwareError, Result, Viewer,
+    attachments::{self, Object},
     changes::{self, Change, Entry, Guests, ObjectType},
     check_resource_name, contact_path,
     holder::CONTACTS,
@@ -155,13 +156,14 @@ impl Groupware {
     /// it was created.
     pub async fn put_contact(
         &self,
-        account: Uuid,
+        viewer: Viewer,
         addressbook: Uuid,
         name: &str,
         text: &str,
         expect: Expect,
     ) -> Result<(ContactInfo, bool)> {
         check_resource_name(name)?;
+        let account = viewer.account();
         let parsed = ical::parse_contact(text)?;
         let mut change = self.change(account).await?;
         let known = sqlx::query_scalar!(
@@ -200,14 +202,16 @@ impl Groupware {
         }
         let id = existing.as_ref().map_or_else(Uuid::now_v7, |row| row.id);
         let created = existing.is_none();
-        let info =
-            self.write_contact(&mut change, addressbook, id, name, text, &parsed, existing.map(|row| row.size)).await?;
+        let info = self
+            .write_contact(&mut change, viewer, addressbook, id, name, text, &parsed, existing.map(|row| row.size))
+            .await?;
         change.commit().await?;
         Ok((info, created))
     }
 
     /// Creates a contact from a vCard (JMAP `ContactCard/set`): its resource name comes from its UID.
-    pub async fn create_contact(&self, account: Uuid, addressbook: Uuid, text: &str) -> Result<ContactInfo> {
+    pub async fn create_contact(&self, viewer: Viewer, addressbook: Uuid, text: &str) -> Result<ContactInfo> {
+        let account = viewer.account();
         let parsed = ical::parse_contact(text)?;
         let mut change = self.change(account).await?;
         let known = sqlx::query_scalar!(
@@ -242,27 +246,28 @@ impl Groupware {
         if name_taken.is_some() {
             name = format!("{id}.vcf");
         }
-        let info = self.write_contact(&mut change, addressbook, id, &name, text, &parsed, None).await?;
+        let info = self.write_contact(&mut change, viewer, addressbook, id, &name, text, &parsed, None).await?;
         change.commit().await?;
         Ok(info)
     }
 
     /// Replaces the content of a contact, whatever it is now, keeping where it is (import). The UID must stay. Who works
     /// on what is stored uses [`Self::change_contact`] with the version read.
-    pub async fn replace_contact(&self, account: Uuid, id: Uuid, text: &str) -> Result<ContactInfo> {
-        self.change_contact(account, id, Some(text), None, Expect::Any).await
+    pub async fn replace_contact(&self, viewer: Viewer, id: Uuid, text: &str) -> Result<ContactInfo> {
+        self.change_contact(viewer, id, Some(text), None, Expect::Any).await
     }
 
     /// Changes the content of a contact, moves it to another address book of the account, or both at once (JMAP
     /// `ContactCard/set`).
     pub async fn change_contact(
         &self,
-        account: Uuid,
+        viewer: Viewer,
         id: Uuid,
         text: Option<&str>,
         to: Option<Uuid>,
         expect: Expect,
     ) -> Result<ContactInfo> {
+        let account = viewer.account();
         let parsed = text.map(|text| Ok::<_, GroupwareError>((text, ical::parse_contact(text)?))).transpose()?;
         let mut change = self.change(account).await?;
         let row = sqlx::query!(
@@ -281,7 +286,8 @@ impl Groupware {
                 return Err(GroupwareError::Invalid("a contact keeps its UID".into()));
             }
             let (book, name) = (row.addressbook_id, &row.resource_name);
-            contact = Some(self.write_contact(&mut change, book, id, name, text, parsed, Some(row.size)).await?);
+            contact =
+                Some(self.write_contact(&mut change, viewer, book, id, name, text, parsed, Some(row.size)).await?);
         }
         if let Some(to) = to {
             contact = Some(Self::relocate_contact(&mut change, id, to, None).await?);
@@ -295,6 +301,7 @@ impl Groupware {
     async fn write_contact(
         &self,
         change: &mut StoreChange,
+        viewer: Viewer,
         addressbook: Uuid,
         id: Uuid,
         name: &str,
@@ -305,6 +312,17 @@ impl Groupware {
         let account = change.account();
         let tenant = change.tenant();
         crate::sealed::refuse_plain(change.connection(), addressbook).await?;
+        let named = attachments::named(text);
+        let before = match old_size {
+            Some(_) if !named.is_empty() => {
+                let data = sqlx::query_scalar!("SELECT data FROM contacts WHERE id = $1", id)
+                    .fetch_one(change.connection())
+                    .await?;
+                // One that cannot be read may be replaced.
+                self.open(tenant, &contact_path(tenant, account, id), &data).await.ok()
+            }
+            _ => None,
+        };
         let size = text.len() as i64;
         change.charge(size - old_size.unwrap_or(0)).await?;
         let modseq = change.next_modseq().await?;
@@ -329,6 +347,7 @@ impl Groupware {
         )
         .fetch_one(change.connection())
         .await?;
+        attachments::count(change, viewer, Object::Contact(id), modseq, &named, before.as_deref()).await?;
         let entry = Entry {
             object_type: ObjectType::Contact,
             id,
@@ -370,6 +389,7 @@ impl Groupware {
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         change.charge(-row.size).await?;
+        attachments::release_all(&mut change).await?;
         change.commit().await?;
         Ok(row.info(account))
     }

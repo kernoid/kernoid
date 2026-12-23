@@ -5,10 +5,14 @@
 
 use std::collections::BTreeMap;
 
+use kernoid_mail::MailError;
 use kernoid_pim::{Component, Property, ical, vcard};
 use uuid::Uuid;
 
-use crate::{Expect, Groupware, GroupwareError, Result, Viewer};
+use crate::{
+    Expect, Groupware, GroupwareError, Result, Viewer,
+    attachments::{self, Contents},
+};
 
 /// What an import did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -20,7 +24,13 @@ pub struct Imported {
 
 impl Groupware {
     /// Every event of a calendar that the viewer sees in one iCalendar object; time zones once each.
-    pub async fn export_calendar(&self, viewer: Viewer, calendar: Uuid) -> Result<String> {
+    pub async fn export_calendar(&self, viewer: Viewer, calendar: Uuid, contents: Contents) -> Result<String> {
+        let text = self.calendar_text(viewer, calendar).await?;
+        self.exported(viewer.account(), text, contents).await
+    }
+
+    /// The same as it is stored: attachments by their names.
+    pub(crate) async fn calendar_text(&self, viewer: Viewer, calendar: Uuid) -> Result<String> {
         let account = viewer.account();
         self.calendar(account, calendar).await?;
         let ids: Vec<Uuid> = self.events(viewer, calendar).await?.into_iter().map(|event| event.id).collect();
@@ -47,6 +57,9 @@ impl Groupware {
     pub async fn import_calendar(&self, viewer: Viewer, calendar: Uuid, text: &str) -> Result<Imported> {
         let account = viewer.account();
         self.calendar(account, calendar).await?;
+        // What names contents of an account here did not come from outside.
+        let named = attachments::without(text);
+        let text = named.as_deref().unwrap_or(text);
         let calendars = ical::parse_all(text).map_err(|_| GroupwareError::Invalid("not an iCalendar file".into()))?;
         let mut zones: Vec<Component> = Vec::new();
         let mut by_uid: BTreeMap<String, Vec<Component>> = BTreeMap::new();
@@ -72,15 +85,18 @@ impl Groupware {
             object.components.extend(components);
             let object = object.to_string();
             let existing = self.events_by_uid(viewer, &uid).await?.into_iter().find(|event| event.calendar == calendar);
-            let result = match existing {
-                Some(event) => self.replace_event(viewer, event.id, &object).await.map(|_| ()),
-                None => self.create_event(viewer, calendar, &object).await.map(|_| ()),
+            let object = self.imported(viewer, existing.as_ref().map(|event| event.id), object).await;
+            let result = match (existing, object) {
+                (_, Err(error)) => Err(error),
+                (Some(event), Ok(object)) => self.replace_event(viewer, event.id, &object).await.map(|_| ()),
+                (None, Ok(object)) => self.create_event(viewer, calendar, &object).await.map(|_| ()),
             };
             match result {
                 Ok(()) => imported.stored += 1,
                 Err(
                     error @ (GroupwareError::Invalid(_)
                     | GroupwareError::TooLarge { .. }
+                    | GroupwareError::Mail(MailError::Refused(_))
                     | GroupwareError::Private
                     | GroupwareError::GuestPrivacy),
                 ) => {
@@ -93,7 +109,13 @@ impl Groupware {
     }
 
     /// Every contact of an address book in one vCard file.
-    pub async fn export_addressbook(&self, account: Uuid, addressbook: Uuid) -> Result<String> {
+    pub async fn export_addressbook(&self, account: Uuid, addressbook: Uuid, contents: Contents) -> Result<String> {
+        let text = self.addressbook_text(account, addressbook).await?;
+        self.exported(account, text, contents).await
+    }
+
+    /// The same as it is stored: pictures by their names.
+    pub(crate) async fn addressbook_text(&self, account: Uuid, addressbook: Uuid) -> Result<String> {
         self.addressbook(account, addressbook).await?;
         let ids: Vec<Uuid> =
             self.contacts(account, Some(addressbook)).await?.into_iter().map(|contact| contact.id).collect();
@@ -110,7 +132,9 @@ impl Groupware {
     pub async fn import_addressbook(&self, account: Uuid, addressbook: Uuid, text: &str) -> Result<Imported> {
         self.addressbook(account, addressbook).await?;
         let mut imported = Imported::default();
-        let cards = vcard::parse_all(text).map_err(|_| GroupwareError::Invalid("not a vCard file".into()))?;
+        let named = attachments::without(text);
+        let cards = vcard::parse_all(named.as_deref().unwrap_or(text))
+            .map_err(|_| GroupwareError::Invalid("not a vCard file".into()))?;
         if cards.is_empty() {
             return Err(GroupwareError::Invalid("no contacts in the file".into()));
         }
@@ -127,15 +151,23 @@ impl Groupware {
             let name = crate::resource_name(&uid, Uuid::now_v7(), "vcf");
             let existing =
                 self.contacts(account, Some(addressbook)).await?.into_iter().find(|contact| contact.uid == uid);
-            let result = match existing {
-                Some(contact) => self.replace_contact(account, contact.id, &card).await.map(|_| ()),
-                None => self.put_contact(account, addressbook, &name, &card, Expect::New).await.map(|_| ()),
+            let viewer = Viewer::owner(account);
+            let card = self.imported(viewer, existing.as_ref().map(|contact| contact.id), card).await;
+            let result = match (existing, card) {
+                (_, Err(error)) => Err(error),
+                (Some(contact), Ok(card)) => {
+                    self.replace_contact(Viewer::owner(account), contact.id, &card).await.map(|_| ())
+                }
+                (None, Ok(card)) => {
+                    self.put_contact(Viewer::owner(account), addressbook, &name, &card, Expect::New).await.map(|_| ())
+                }
             };
             match result {
                 Ok(()) => imported.stored += 1,
                 Err(
                     error @ (GroupwareError::Invalid(_)
                     | GroupwareError::TooLarge { .. }
+                    | GroupwareError::Mail(MailError::Refused(_))
                     | GroupwareError::PreconditionFailed),
                 ) => {
                     imported.refused.push((uid, error.to_string()));
@@ -144,5 +176,22 @@ impl Groupware {
             }
         }
         Ok(imported)
+    }
+
+    /// An object of a file with what is too large for a text, or there already, as an attachment.
+    async fn imported(&self, viewer: Viewer, existing: Option<Uuid>, object: String) -> Result<String> {
+        let before = match existing {
+            Some(id) => self.object_text(viewer, id).await?,
+            None => None,
+        };
+        Ok(self.received(viewer, before.as_deref(), &object, |_| None).await?.unwrap_or(object))
+    }
+
+    /// The text of an event, a task or a contact the viewer reads.
+    pub async fn object_text(&self, viewer: Viewer, id: Uuid) -> Result<Option<String>> {
+        if let Some((_, text)) = self.event_data(viewer, &[id]).await?.pop() {
+            return Ok(Some(text));
+        }
+        Ok(self.contact_data(viewer.account(), &[id]).await?.pop().map(|(_, text)| text))
     }
 }

@@ -10,6 +10,7 @@ The Rust SDK of [kernoid](https://kernoid.dev): its protocols for clients, async
 - **End-to-end encryption** ([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md))
   on `kernoid-crypt`'s OpenPGP: unlocking the account's key, reading and sending encrypted mail, finding the keys of recipients,
   vaults – and vaults on spaces (`e2e::Vaults`) through `kernoid-spaces`.
+- **Attachments** of events and tasks, and the photos of contacts (`attachments`).
 - **Logging in** with an app password, or with OpenID Connect (`oidc`): PKCE, the built-in client of kernoid's apps,
   the scope `urn:kernoid:data`, renewing the access token with the refresh token, the device flow (RFC 8628).
 - **Finding a server** of a domain through `_jmap._tcp` SRV records (`srv`).

@@ -74,9 +74,13 @@ key is unlocked; kernoid cannot remind of them, and they do not move to another 
   events, tasks and contacts, queries by time and text, `multiget`, `free-busy-query`, and synchronisation by token
   ([RFC 6578](https://www.rfc-editor.org/rfc/rfc6578)).
 - Colours and order set by Apple's programs are kept; any other property a program sets is kept as it is.
+- **Attachments** of events and tasks and pictures of contacts, kept by kernoid (JMAP: a `blobId` in `links` and `media`): up
+  to 20 per object, each as large as an upload may be, pictures up to 5 MiB (PNG, JPEG, GIF, WebP, AVIF, HEIC). They are as
+  open, or closed, as what they belong to, and go with it. Over CalDAV a program gets a link to them, which it opens with the
+  same login; over CardDAV pictures are in the contact. What a program attaches itself is kept, too.
 - **Time zones:** a calendar can name one; times without a zone are read in it.
-- **Limits:** 1 MiB per event or contact; at most 3 000 instances of a recurring event per query.
-- **Quota:** events, tasks and contacts count towards the account's quota, with its mail.
+- **Limits:** 1 MiB per event or contact, and up to 8 MiB with what a program sends in it; at most 3 000 instances of a recurring event per query.
+- **Quota:** events, tasks, contacts and what is attached to them count towards the account's quota, with its mail.
 - **Content** – the events, tasks and contacts themselves – is encrypted with the tenant's key in the database.
 
 ## Sharing
@@ -115,7 +119,7 @@ collection's own key; kernoid keeps its public key, its secret key wrapped for e
 OpenPGP message it cannot read.
 
 - **What it costs:** CalDAV and CardDAV do not show such collections; the server cannot search them, tell free/busy
-  times, send invitations or remind of a task – the apps hide participants and reminders for them. Of a repeating event,
+  times, send invitations or remind of a task, and nothing can be attached – the apps hide participants and reminders for them. Of a repeating event,
   the web app and the terminal app find the instances of a rule that says how often, until when or how many times, and
   those changed, removed or added one by one.
 - **In kernoid's app** (from 0.10.0) encrypted calendars and task lists show once the key is unlocked, and the calendar
@@ -153,6 +157,9 @@ the invitation, update, cancellation or answer by email from the account's addre
 attachment `invite.ics`. Accounts of the same installation get it at once. The text is in the language of the
 emails kernoid writes for the sending account – German or English, see
 [Administration]({{ '/administration/#the-language-of-kernoids-emails' | relative_url }}).
+
+What is attached goes along: accounts of the same installation get it with the event, others in the email – up to 5 MiB
+in all. An invitation with more to someone elsewhere is refused; a link to a file does it then.
 
 Invitations that arrive by email are applied to the recipient's calendars – a new event lands in the default
 calendar, an answer updates the organizer's event, a cancellation marks the event cancelled – but only when the

@@ -2385,6 +2385,8 @@ dependencies = [
 name = "kernoid-dav"
 version = "0.9.0"
 dependencies = [
+ "bytes",
+ "futures-util",
  "http",
  "jiff",
  "kernoid-accounts",
@@ -2437,9 +2439,12 @@ dependencies = [
 name = "kernoid-groupware"
 version = "0.9.0"
 dependencies = [
+ "bytes",
+ "futures-util",
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",
+ "kernoid-codec",
  "kernoid-mail",
  "kernoid-mime",
  "kernoid-pim",
@@ -2447,6 +2452,7 @@ dependencies = [
  "kernoid-store",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "sqlx",
  "thiserror",
  "tokio",

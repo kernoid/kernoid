@@ -13,8 +13,11 @@ description = "kernoid's calendars and contacts store"
 workspace = true
 
 [dependencies]
+bytes = "1.12.1"
+futures-util = { version = "0.3.34", default-features = false }
 jiff = { version = "1.0.1", features = ["serde", "tzdb-bundle-always"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
+kernoid-codec = { version = "0.9.0", path = "../../kit/codec", features = ["base64", "percent"] }
 kernoid-mail = { version = "0.9.0", path = "../kernoid-mail" }
 # iCalendar, vCard, recurrences, JSCalendar and JSContact – the kit's library (MIT), by path as kernoid-crypt.
 kernoid-pim = { version = "0.9.0", path = "../../kit/pim" }
@@ -24,6 +27,7 @@ kernoid-store = { version = "0.9.0", path = "../kernoid-store" }
 kernoid-mime = { version = "0.9.0", path = "../../kit/mime" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
+sha2 = "0.11.1"
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "uuid", "json", "sqlx-toml"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["time"] }

@@ -170,7 +170,8 @@ impl Jmap {
     }
 
     /// Content for a file of `access.owner`'s store from a blob the caller may read there – an upload (whose parts
-    /// the file takes over), a file's content (whose parts it shares), an email or one of its parts (copied).
+    /// the file takes over), a file's content (whose parts it shares), an email, one of its parts or what is
+    /// attached to an event, task or contact (copied).
     pub(crate) async fn blob_for_file(&self, caller: &Caller, access: &FileAccess, blob: &str) -> Option<Content> {
         let files = self.files.as_ref()?;
         match BlobId::parse(blob)? {
@@ -190,6 +191,10 @@ impl Jmap {
                 files.store_bytes(access.owner, bytes).await.ok()
             }
             BlobId::Email(_) | BlobId::Part(..) => None,
+            BlobId::Attachment(_) | BlobId::Inline(..) => {
+                let found = self.download(caller, &access.owner.to_string(), blob, None).await.ok()?;
+                files.store(access.owner, found.content).await.ok()
+            }
         }
     }
 

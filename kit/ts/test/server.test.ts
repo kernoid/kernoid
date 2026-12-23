@@ -277,6 +277,18 @@ describe.skipIf(!server)("against kernoid", { timeout: 60_000 }, () => {
     await client.destroy("Task", account, second);
     expect((await days()).ids).toEqual([ids[0], ids[2]]);
 
+    // Attached: uploaded, named, read by who may read the task, and taken away again.
+    const minutes = new Blob(["What we agreed on"], { type: "text/plain" });
+    const { blobId } = await client.upload(account, minutes);
+    const link = { "@type": "Link", rel: "enclosure", blobId, title: "Minutes.txt", contentType: "text/plain" } as const;
+    await client.update("Task", account, child.id, { links: { a: link } });
+    const attached = async () => (await client.call("Task/get", { accountId: account, ids: [child.id] })).list[0]?.links?.a;
+    const kept = await attached();
+    expect(kept).toMatchObject({ title: "Minutes.txt", contentType: "text/plain", size: minutes.size });
+    expect(await (await client.download(account, kept?.blobId ?? "")).text()).toBe("What we agreed on");
+    await client.update("Task", account, child.id, { "links/a": null });
+    expect(await attached()).toBeUndefined();
+
     const wrong = client.update("Task", account, child.id, { percentComplete: 101 });
     await expect(wrong).rejects.toMatchObject({ type: "invalidProperties", properties: ["percentComplete"] });
     const inNoList = client.update("Task", account, child.id, { taskListIds: {} });

@@ -241,6 +241,21 @@ const blob = await client.download(accountId, blobId, { type: "application/pdf",
 const part = await client.open(accountId, blobId, { range: "bytes=0-1023" });     // a Response, to read piece by piece
 ```
 
+An event, a task or a contact names what is attached to it by a blob in the same way – up to 20 per object –, and
+whoever may read the object may download it:
+
+```ts
+const minutes = await client.upload(accountId, file);
+const link = { rel: "enclosure", blobId: minutes.blobId, title: file.name, contentType: file.type };
+await client.update("Task", accountId, task.id, { links: { ...task.links, minutes: link } });
+
+const attached = (await client.call("Task/get", { accountId, ids: [task.id] })).list[0]?.links?.minutes;
+const again = await client.download(accountId, attached?.blobId ?? "");
+await client.update("Task", accountId, task.id, { "links/minutes": null });
+```
+
+A contact's picture is in `media`: `{ p: { "@type": "Media", kind: "photo", blobId, mediaType: "image/png" } }`.
+
 Data that came from others may be HTML with scripts: never open it in your app's own origin, for example through
 `URL.createObjectURL` in a new tab.
 

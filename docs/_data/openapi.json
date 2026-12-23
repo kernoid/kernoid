@@ -2772,7 +2772,7 @@
         "tags": [
           "calendars"
         ],
-        "summary": "A calendar as iCalendar or an address book as vCard, everything in one file (needs `accounts.manage`).",
+        "summary": "A calendar as iCalendar or an address book as vCard, in one file with its attachments (needs `accounts.manage`).",
         "operationId": "get_v1_accounts_id_collections_collection_export",
         "parameters": [
           {
@@ -2785,6 +2785,16 @@
                 "string",
                 "null"
               ]
+            }
+          },
+          {
+            "name": "attachments",
+            "in": "query",
+            "description": "`false` leaves attachments and pictures out; with them, an export has up to 64 MiB of them.",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
             }
           },
           {
@@ -2810,6 +2820,16 @@
               "text/calendar": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "more attachments than fit in one file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }

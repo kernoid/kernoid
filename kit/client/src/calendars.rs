@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    CALENDARS, Client, Error, MAIL, Result,
+    CALENDARS, Client, Error, MAIL, Result, attachments,
     e2e::Object,
     instances::{following, frequency},
 };
@@ -123,6 +123,9 @@ pub struct Event {
     pub locations: Option<BTreeMap<String, Location>>,
     #[serde(default)]
     pub participants: Option<BTreeMap<String, Participant>>,
+    /// Links and what is attached, by their ids ([`attachments`]).
+    #[serde(default)]
+    pub links: Option<BTreeMap<String, attachments::Link>>,
     #[serde(skip)]
     pub account: String,
 }
@@ -441,7 +444,7 @@ impl EventForm {
     }
 }
 
-const SCHEDULE: &str = "sendSchedulingMessages";
+pub(crate) const SCHEDULE: &str = "sendSchedulingMessages";
 
 /// Whether invitations and answers can be sent from the calendars of `account`: they are email, and the user's own account
 /// may be without mail. Of an account that shares a calendar the session does not say it; the server refuses then.
@@ -500,7 +503,7 @@ fn keep_rule(before: &Object, after: &mut Object) {
 pub async fn update(client: &Client, calendar: &Calendar, id: &str, form: &EventForm, own: &str) -> Result<()> {
     let mut object = form.object(own);
     object["calendarIds"] = json!({ calendar.id.as_str(): true });
-    let before = raw_event(client, &calendar.account, id).await?;
+    let before = stored_event(client, &calendar.account, id).await?;
     if let Some(after) = object.as_object_mut() {
         keep_rule(&before, after);
         following(&before, after, Timestamp::now()).write(after);
@@ -512,8 +515,12 @@ pub async fn update(client: &Client, calendar: &Calendar, id: &str, form: &Event
     Ok(())
 }
 
-/// An event as stored – every property –, for writing it to a file.
+/// An event as stored – every property, and what is attached in it –, for writing it to a file or into a space.
 pub async fn raw_event(client: &Client, account: &str, id: &str) -> Result<serde_json::Map<String, Value>> {
+    attachments::embedded(client, account, stored_event(client, account, id).await?).await
+}
+
+async fn stored_event(client: &Client, account: &str, id: &str) -> Result<serde_json::Map<String, Value>> {
     let result = client.call(&[CALENDARS], "CalendarEvent/get", json!({ "accountId": account, "ids": [id] })).await?;
     match result.pointer("/list/0") {
         Some(Value::Object(event)) => Ok(event.clone()),
@@ -528,7 +535,7 @@ pub async fn import(
     calendar: &Calendar,
     events: Vec<serde_json::Map<String, Value>>,
 ) -> Result<(usize, Vec<String>)> {
-    let events = events
+    let mut events: Vec<_> = events
         .into_iter()
         .map(|mut event| {
             event.insert("calendarIds".into(), json!({ calendar.id.as_str(): true }));
@@ -536,6 +543,7 @@ pub async fn import(
         })
         .collect();
     let arguments = json!({ "accountId": calendar.account, SCHEDULE: false });
+    attachments::uploaded(client, &calendar.account, &mut events).await?;
     make_all(client, CALENDARS, "CalendarEvent", arguments, events).await
 }
 

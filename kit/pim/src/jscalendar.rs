@@ -468,10 +468,13 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
                 }
             }
             "COLOR" => insert_text(&mut object, "color", property),
-            "ATTACH" if property.param("ENCODING").is_none() && !property.has_param_value("VALUE", "BINARY") => {
+            "ATTACH" => {
                 let mut link = Object::new();
                 link.insert("@type".into(), json!("Link"));
-                link.insert("href".into(), json!(property.value.trim()));
+                link.insert("href".into(), json!(task::uri_of(property)));
+                if let Some(size) = property.param("SIZE").and_then(|size| size.trim().parse::<u64>().ok()) {
+                    link.insert("size".into(), json!(size));
+                }
                 if let Some(media) = property.param("FMTTYPE") {
                     link.insert("contentType".into(), json!(media));
                 }
@@ -479,7 +482,8 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
                     link.insert("title".into(), json!(name));
                 }
                 link.insert("rel".into(), json!("enclosure"));
-                links.insert(key_of(property, "k", &links), Value::Object(link));
+                // Of events, too: what is attached is changed by its id.
+                links.insert(task::key_for(property.param("JSID"), "k", &links), Value::Object(link));
             }
             "RELATED-TO" => related.push(property),
             "RRULE" if !object.contains_key("recurrenceRule") => match property.value.parse::<Rule>() {
@@ -1432,7 +1436,7 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
     if let Some(Value::Object(links)) = object.get("links").filter(|_| task) {
         props.extend(task::link_lines(links));
     } else if let Some(Value::Object(links)) = object.get("links") {
-        for link in links.values() {
+        for (id, link) in links {
             let Some(href) = link.get("href").and_then(Value::as_str) else { continue };
             let mut property = Property::new("ATTACH", href);
             if let Some(media) = link.get("contentType").and_then(Value::as_str) {
@@ -1441,6 +1445,11 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
             if let Some(title) = link.get("title").and_then(Value::as_str) {
                 property.set_param("FILENAME", title);
             }
+            if let Some(size) = link.get("size").and_then(Value::as_u64) {
+                property.set_param("SIZE", size.to_string().as_str());
+            }
+            property.set_param("JSID", id.as_str());
+            task::inline(&mut property);
             props.push(property);
         }
     }

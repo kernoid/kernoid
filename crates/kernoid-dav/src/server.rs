@@ -8,7 +8,9 @@ use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use kernoid_groupware::holder::{CALENDARS, CONTACTS};
 use kernoid_groupware::{
     AddressBookUpdate, Attempts, CalendarUpdate, EventInfo, Expect, Groupware, GroupwareError, Level, NewAddressBook,
-    NewCalendar, PrincipalInfo, ScheduleRefusal, Viewer, ical,
+    NewCalendar, PrincipalInfo, ScheduleRefusal, Viewer,
+    attachments::{self, Attachment},
+    ical,
 };
 use uuid::Uuid;
 
@@ -42,6 +44,8 @@ pub struct DavRequest {
     pub headers: HeaderMap,
     pub body: Vec<u8>,
     pub account: Uuid,
+    /// The instance's address – `https://login.example` –, where attachments are.
+    pub origin: String,
 }
 
 pub type DavResponse = http::Response<Vec<u8>>;
@@ -81,6 +85,9 @@ pub struct Dav {
 /// What the server offers (`DAV` header of `OPTIONS`).
 const COMPLIANCE: &str = "1, 3, access-control, calendar-access, calendar-schedule, calendar-auto-schedule, \
                           addressbook, extended-mkcol, calendarserver-principal-property-search";
+/// How many bytes of pictures one answer has in it; more are named by their addresses.
+const PICTURES_WITHIN: u64 = 32 * 1024 * 1024;
+
 /// The same for an account without mail, which has no scheduling (KPR 0004, 7).
 const COMPLIANCE_WITHOUT_MAIL: &str = "1, 3, access-control, calendar-access, addressbook, extended-mkcol, \
                                        calendarserver-principal-property-search";
@@ -174,7 +181,9 @@ impl Dav {
                 | GroupwareError::NotEmpty
                 | GroupwareError::Private
                 | GroupwareError::GuestPrivacy => status(StatusCode::FORBIDDEN),
-                error @ GroupwareError::Held => text(StatusCode::FORBIDDEN, &error.to_string()),
+                error @ (GroupwareError::Held | GroupwareError::NoAttachment | GroupwareError::InvitationTooLarge) => {
+                    text(StatusCode::FORBIDDEN, &error.to_string())
+                }
                 GroupwareError::CannotCalculateChanges => condition(StatusCode::FORBIDDEN, Condition::ValidSyncToken),
                 other => {
                     tracing::warn!(error = %other, "dav request failed");
@@ -193,12 +202,13 @@ impl Dav {
         let target = path::parse(&request.path).ok_or(Error::NotFound)?;
         let headers = RequestHeaders::from_map(&request.headers);
         let body = &request.body;
+        let origin = request.origin.as_str();
         match request.method.as_str() {
             "OPTIONS" => Ok(self.options(&user)),
             "PROPFIND" => {
                 let node = self.resolve(&user, &target).await?;
                 let propfind = PropFind::parse(body)?;
-                self.propfind(&user, node, headers.depth, propfind).await
+                self.propfind(&user, origin, node, headers.depth, propfind).await
             }
             "REPORT" => {
                 let node = self.resolve(&user, &target).await?;
@@ -209,13 +219,13 @@ impl Dav {
                     ),
                     other => other.into(),
                 })?;
-                self.report(&user, node, &headers, report).await
+                self.report(&user, origin, node, &headers, report).await
             }
             "GET" | "HEAD" => {
                 let node = self.resolve(&user, &target).await?;
-                self.get(&user, node, request.method == Method::HEAD).await
+                self.get(&user, origin, node, request.method == Method::HEAD).await
             }
-            "PUT" => self.put(&user, &target, &request.headers, body).await,
+            "PUT" => self.put(&user, origin, &target, &request.headers, body).await,
             "DELETE" => {
                 let node = self.resolve(&user, &target).await?;
                 self.delete(&user, node, &request.headers).await
@@ -329,22 +339,59 @@ impl Dav {
         Ok(contents)
     }
 
+    /// An object as a program gets it (KPR 0004, 8.1): attachments of events and tasks by addresses that it asks with
+    /// the same login, pictures in the card, where every program looks for them – up to `pictures` bytes.
+    async fn shown(&self, origin: &str, owner: Uuid, text: String, pictures: &mut u64) -> Result<String, Error> {
+        let name = |property: &mut kernoid_pim::Property, attachment: &Attachment| {
+            property.value =
+                format!("{origin}{}", path::attachment(owner, attachment.id, attachments::title(property)));
+        };
+        let mut none = 0;
+        let within = if text.trim_start().starts_with("BEGIN:VCARD") { pictures } else { &mut none };
+        Ok(self.groupware.given_out(owner, text, within, name).await?)
+    }
+
+    /// An object that a program sends, with what kernoid keeps as an attachment named (KPR 0004, 20); `None` for one
+    /// that stays as it was sent.
+    async fn taken(
+        &self,
+        viewer: Viewer,
+        origin: &str,
+        old: Option<Uuid>,
+        text: &str,
+    ) -> Result<Option<String>, Error> {
+        if !attachments::may_hold(text) {
+            return Ok(None);
+        }
+        let before = match old {
+            Some(id) => self.groupware.object_text(viewer, id).await?,
+            None => None,
+        };
+        let address = |uri: &str| path::attachment_at(origin, uri);
+        Ok(self.groupware.received(viewer, before.as_deref(), text, address).await?)
+    }
+
     async fn multistatus(
         &self,
         user: &PrincipalInfo,
+        origin: &str,
         nodes: Vec<Node>,
         propfind: &PropFind,
         mut contents: HashMap<Uuid, Content>,
     ) -> Result<MultiStatus, Error> {
         let mut multistatus = MultiStatus::new(Vec::with_capacity(nodes.len()));
         let mut instances_limit = ical::MAX_INSTANCES;
+        let mut pictures = PICTURES_WITHIN;
         for node in &nodes {
-            let id = match node {
-                Node::Event(_, event) => Some(event.id),
-                Node::Contact(_, contact) => Some(contact.id),
+            let object = match node {
+                Node::Event(collection, event) => Some((collection.owner(), event.id)),
+                Node::Contact(collection, contact) => Some((collection.owner(), contact.id)),
                 _ => None,
             };
-            let content = id.and_then(|id| contents.remove(&id)).unwrap_or_default();
+            let mut content = object.and_then(|(_, id)| contents.remove(&id)).unwrap_or_default();
+            if let (Some((owner, _)), Some(text)) = (object, content.text.take()) {
+                content.text = Some(self.shown(origin, owner, text, &mut pictures).await?);
+            }
             multistatus.add_response(self.response(user, node, propfind, &content, &mut instances_limit).await?);
         }
         Ok(multistatus)
@@ -353,6 +400,7 @@ impl Dav {
     async fn propfind(
         &self,
         user: &PrincipalInfo,
+        origin: &str,
         node: Node,
         depth: Depth,
         propfind: PropFind,
@@ -362,11 +410,11 @@ impl Dav {
             nodes.extend(self.children(user, &node).await?);
         }
         let contents = self.contents(user, &nodes, &propfind).await?;
-        let multistatus = self.multistatus(user, nodes, &propfind, contents).await?;
+        let multistatus = self.multistatus(user, origin, nodes, &propfind, contents).await?;
         Ok(xml(StatusCode::MULTI_STATUS, multistatus))
     }
 
-    async fn get(&self, user: &PrincipalInfo, node: Node, head: bool) -> Result<DavResponse, Error> {
+    async fn get(&self, user: &PrincipalInfo, origin: &str, node: Node, head: bool) -> Result<DavResponse, Error> {
         let (text, tag, content_type, schedule_tag) = match &node {
             Node::Event(collection, event) => {
                 // What was read with the content: it may have changed since the name was looked up.
@@ -389,6 +437,12 @@ impl Dav {
             }
             _ => return Err(Error::Status(StatusCode::METHOD_NOT_ALLOWED)),
         };
+        let owner = match &node {
+            Node::Event(collection, _) | Node::Contact(collection, _) => collection.owner(),
+            _ => user.id,
+        };
+        let mut pictures = PICTURES_WITHIN;
+        let text = self.shown(origin, owner, text, &mut pictures).await?;
         let length = text.len();
         let mut response = http::Response::new(if head { Vec::new() } else { text.into_bytes() });
         let headers = response.headers_mut();
@@ -406,6 +460,7 @@ impl Dav {
     async fn put(
         &self,
         user: &PrincipalInfo,
+        origin: &str,
         target: &Target,
         headers: &HeaderMap,
         body: &[u8],
@@ -439,6 +494,12 @@ impl Dav {
                         expect = Expect::ScheduleTag(tag);
                     }
                 }
+                let old = self.groupware.event_by_name(viewer, info.id, name).await?;
+                if old.as_ref().is_some_and(|event| event.reduced) {
+                    return Err(GroupwareError::Private.into());
+                }
+                let taken = self.taken(viewer, origin, old.map(|event| event.id), text).await?;
+                let text = taken.as_deref().unwrap_or(text);
                 // Scheduling (KPR 0004, 7): invitations, updates and answers go out by mail.
                 let scheduled = match self.groupware.put_event_scheduled(viewer, info.id, name, text, expect).await? {
                     Ok(scheduled) => scheduled,
@@ -451,27 +512,32 @@ impl Dav {
                 };
                 let written = scheduled.written;
                 let code = if written.created { StatusCode::CREATED } else { StatusCode::NO_CONTENT };
-                (code, written.event.modseq, Some(written.event.schedule_tag), scheduled.changed)
+                (code, written.event.modseq, Some(written.event.schedule_tag), scheduled.changed || taken.is_some())
             }
             Target::Contact(home, segment, name) => {
                 if *home != user.id {
                     return Err(Error::Forbidden);
                 }
                 let collection = self.addressbook_collection(user.id, segment).await?;
-                let Collection::Addressbook { owner, info, level, .. } = &collection else {
+                let Collection::Addressbook { info, level, .. } = &collection else {
                     return Err(Error::Status(StatusCode::METHOD_NOT_ALLOWED));
                 };
                 if *level < Level::Write {
                     return Err(Error::Forbidden);
                 }
-                let (contact, created) = self.groupware.put_contact(*owner, info.id, name, text, expect).await?;
+                let viewer = collection.viewer(user.id);
+                let old = self.groupware.contact_by_name(viewer.account(), info.id, name).await?;
+                let taken = self.taken(viewer, origin, old.map(|contact| contact.id), text).await?;
+                let text = taken.as_deref().unwrap_or(text);
+                let (contact, created) = self.groupware.put_contact(viewer, info.id, name, text, expect).await?;
                 let code = if created { StatusCode::CREATED } else { StatusCode::NO_CONTENT };
-                (code, contact.modseq, None, false)
+                (code, contact.modseq, None, taken.is_some())
             }
             _ => return Err(Error::Status(StatusCode::METHOD_NOT_ALLOWED)),
         };
         let mut response = status(status_code);
-        // Stored as sent, the ETag is that of what the client has; changed by scheduling, there is none, so that the
+        // Stored as sent, the ETag is that of what the client has; changed by scheduling or with an attachment taken
+        // out of it, there is none, so that the
         // client fetches it again (RFC 4791, 5.3.4).
         if !changed {
             response.headers_mut().insert(header::ETAG, etag(modseq));
@@ -754,6 +820,7 @@ impl Dav {
                     if is_move {
                         self.groupware.refuse_held(from.owner(), CALENDARS, event.calendar, event.id).await?;
                     }
+                    let text = self.groupware.with_attachments_taken(source, target, text).await?;
                     self.groupware.put_copy(target, to_id, to_name, &text).await?;
                     if !is_move {
                         break;
@@ -773,7 +840,8 @@ impl Dav {
                     if is_move {
                         self.groupware.refuse_held(from.owner(), CONTACTS, contact.addressbook, contact.id).await?;
                     }
-                    self.groupware.put_contact(to_owner, to_id, to_name, &text, Expect::Any).await?;
+                    let text = self.groupware.with_attachments_taken(source, target, text).await?;
+                    self.groupware.put_contact(target, to_id, to_name, &text, Expect::Any).await?;
                     if !is_move {
                         break;
                     }
@@ -792,6 +860,7 @@ impl Dav {
     async fn report(
         &self,
         user: &PrincipalInfo,
+        origin: &str,
         node: Node,
         headers: &RequestHeaders,
         report: Report,
@@ -834,7 +903,7 @@ impl Dav {
                     contents.insert(event.id, Content { text: Some(text.clone()), instances: Some(instances) });
                     nodes.push(Node::Event(collection.clone(), event));
                 }
-                let multistatus = self.multistatus(user, nodes, &query.properties, contents).await?;
+                let multistatus = self.multistatus(user, origin, nodes, &query.properties, contents).await?;
                 Ok(xml(StatusCode::MULTI_STATUS, multistatus))
             }
             Report::AddressbookQuery(query) => {
@@ -865,11 +934,11 @@ impl Dav {
                     contents.insert(contact.id, Content { text: Some(text.clone()), instances: None });
                     nodes.push(Node::Contact(collection.clone(), contact));
                 }
-                let multistatus = self.multistatus(user, nodes, &query.properties, contents).await?;
+                let multistatus = self.multistatus(user, origin, nodes, &query.properties, contents).await?;
                 Ok(xml(StatusCode::MULTI_STATUS, multistatus))
             }
             Report::CalendarMultiGet(multiget) | Report::AddressbookMultiGet(multiget) => {
-                self.multiget(user, multiget).await
+                self.multiget(user, origin, multiget).await
             }
             Report::SyncCollection(sync) => {
                 let Node::Collection(collection) = &node else { return Err(Error::Status(StatusCode::FORBIDDEN)) };
@@ -904,7 +973,7 @@ impl Dav {
                 }
                 removed.extend(changes.removed);
                 let contents = self.contents(user, &nodes, &sync.properties).await?;
-                let mut multistatus = self.multistatus(user, nodes, &sync.properties, contents).await?;
+                let mut multistatus = self.multistatus(user, origin, nodes, &sync.properties, contents).await?;
                 for name in removed {
                     multistatus.add_response(Response::new_status(
                         [format!("{}{}", collection.href(user.id), path::encode(&name))],
@@ -941,13 +1010,14 @@ impl Dav {
                 let principals = self.groupware.search_principals(user.tenant, text, 50).await?;
                 let propfind = PropFind::Prop(search.properties);
                 let nodes = principals.into_iter().map(Node::Principal).collect();
-                let multistatus = self.multistatus(user, nodes, &propfind, HashMap::new()).await?;
+                let multistatus = self.multistatus(user, origin, nodes, &propfind, HashMap::new()).await?;
                 Ok(xml(StatusCode::MULTI_STATUS, multistatus))
             }
             Report::PrincipalMatch { properties } => {
                 let propfind = PropFind::Prop(properties);
-                let multistatus =
-                    self.multistatus(user, vec![Node::Principal(user.clone())], &propfind, HashMap::new()).await?;
+                let multistatus = self
+                    .multistatus(user, origin, vec![Node::Principal(user.clone())], &propfind, HashMap::new())
+                    .await?;
                 Ok(xml(StatusCode::MULTI_STATUS, multistatus))
             }
             Report::AclPrincipalPropSet { .. } => Ok(xml(StatusCode::MULTI_STATUS, MultiStatus::new(Vec::new()))),
@@ -962,7 +1032,7 @@ impl Dav {
         }
     }
 
-    async fn multiget(&self, user: &PrincipalInfo, multiget: MultiGet) -> Result<DavResponse, Error> {
+    async fn multiget(&self, user: &PrincipalInfo, origin: &str, multiget: MultiGet) -> Result<DavResponse, Error> {
         let mut nodes = Vec::new();
         let mut missing = Vec::new();
         for href in &multiget.hrefs {
@@ -982,7 +1052,7 @@ impl Dav {
             }
         }
         let contents = self.contents(user, &nodes, &multiget.properties).await?;
-        let mut multistatus = self.multistatus(user, nodes, &multiget.properties, contents).await?;
+        let mut multistatus = self.multistatus(user, origin, nodes, &multiget.properties, contents).await?;
         for href in missing {
             multistatus.add_response(Response::new_status([href], StatusCode::NOT_FOUND));
         }

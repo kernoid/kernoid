@@ -77,18 +77,21 @@ impl CollectionsQuery {
         Ok(List::part(&page, grants, CollectionGrantView::key))
     }
 
-    /// A calendar as iCalendar or an address book as vCard (needs `accounts.manage`).
+    /// A calendar as iCalendar or an address book as vCard, with its attachments up to 64 MiB, or without them (needs
+    /// `accounts.manage`).
     async fn export_collection(
         &self,
         context: &Context<'_>,
         account: String,
         collection: String,
+        #[graphql(default = true)] attachments: bool,
     ) -> async_graphql::Result<String> {
         let (_, admin) = admin(context).await?;
         let owner = uuid(&account, "the account")?;
         let collection = uuid_at(&collection, "the calendar or address book", "collection")?;
-        let (_, text) =
-            groupware_admin::export(state(context)?, &admin, owner, collection).await.map_err(groupware_error)?;
+        let (_, text) = groupware_admin::export(state(context)?, &admin, owner, collection, attachments)
+            .await
+            .map_err(groupware_error)?;
         Ok(text)
     }
 

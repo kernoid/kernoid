@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO groupware_blob_uses (blob_id, event_id, contact_id, modseq) SELECT b, $2, $3, $4 FROM unnest($1::uuid[]) b",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a5dbc1577c90c971c8c3d4055751a63040bdfbddf571bc62a1660fd9242d4215"
+}

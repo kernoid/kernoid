@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM groupware_blobs WHERE staged_by IS NOT NULL AND created_at < now() - make_interval(secs => $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "68738f0aac8c5811c0f2cbd3bc2ffdd58c658777ac53132548dd5fe393300ec8"
+}

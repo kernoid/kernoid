@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    Client, Error, Result, TASKS,
+    Client, Error, Result, TASKS, attachments,
     calendars::{format_duration, make_all, parse_duration},
     ids_of,
     instances::{Following, following},
@@ -118,6 +118,9 @@ pub struct Task {
     pub privacy: Option<String>,
     #[serde(default)]
     pub related_to: Option<BTreeMap<String, Relation>>,
+    /// Links and what is attached, by their ids ([`attachments`]).
+    #[serde(default)]
+    pub links: Option<BTreeMap<String, attachments::Link>>,
     #[serde(skip)]
     pub account: String,
 }
@@ -363,7 +366,7 @@ pub async fn update(client: &Client, account: &str, id: &str, patch: Value) -> R
     Ok(())
 }
 
-/// Tasks as stored – every property –, for writing them to a file or into a space. What is gone is passed over.
+/// Tasks as stored – every property, and what is attached in it –, for writing them to a file or into a space. What is gone is passed over.
 pub async fn raw_tasks(client: &Client, account: &str, ids: &[String]) -> Result<Vec<Map<String, Value>>> {
     let mut out = Vec::new();
     for part in ids.chunks(client.objects_in_get()) {
@@ -377,7 +380,9 @@ pub async fn raw_tasks(client: &Client, account: &str, ids: &[String]) -> Result
                 task.extend(kept.into_iter().filter(|(_, value)| !value.is_null()));
             }
         }
-        out.append(&mut tasks);
+        for task in tasks {
+            out.push(attachments::embedded(client, account, task).await?);
+        }
     }
     Ok(out)
 }
@@ -391,6 +396,7 @@ pub async fn import(
     for task in &mut tasks {
         task.insert("taskListIds".into(), json!({ list.id.as_str(): true }));
     }
+    attachments::uploaded(client, &list.account, &mut tasks).await?;
     make_all(client, TASKS, "Task", json!({ "accountId": list.account }), tasks).await
 }
 

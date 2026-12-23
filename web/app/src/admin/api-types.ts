@@ -798,7 +798,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A calendar as iCalendar or an address book as vCard, everything in one file (needs `accounts.manage`). */
+        /** A calendar as iCalendar or an address book as vCard, in one file with its attachments (needs `accounts.manage`). */
         get: operations["get_v1_accounts_id_collections_collection_export"];
         put?: never;
         post?: never;
@@ -9764,7 +9764,10 @@ export interface operations {
     };
     get_v1_accounts_id_collections_collection_export: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `false` leaves attachments and pictures out; with them, an export has up to 64 MiB of them. */
+                attachments?: boolean;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -9783,6 +9786,15 @@ export interface operations {
                 };
                 content: {
                     "text/calendar": string;
+                };
+            };
+            /** @description more attachments than fit in one file */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             404: {

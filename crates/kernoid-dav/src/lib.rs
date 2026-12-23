@@ -12,7 +12,7 @@ pub mod query;
 mod schedule;
 mod server;
 
-pub use path::BASE;
+pub use path::{BASE, Target, parse as parse_path};
 pub(crate) use server::Error;
 pub use server::{Dav, DavRequest, DavResponse};
 

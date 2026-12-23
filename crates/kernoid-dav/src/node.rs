@@ -147,6 +147,8 @@ impl Dav {
                     .ok_or(Error::NotFound)?;
                 Node::Event(collection, event)
             }
+            // Served by the server, piece by piece; it has no properties.
+            Target::Attachment(..) => return Err(Error::NotFound),
             Target::Contact(home, segment, name) => {
                 own(home)?;
                 let collection = self.addressbook_collection(user.id, segment).await?;

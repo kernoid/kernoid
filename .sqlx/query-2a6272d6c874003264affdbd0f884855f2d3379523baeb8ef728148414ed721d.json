@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM groupware_blobs WHERE account_id = $1 AND staged_by IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2a6272d6c874003264affdbd0f884855f2d3379523baeb8ef728148414ed721d"
+}

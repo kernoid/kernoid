@@ -51,7 +51,7 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 - Answering an invitation through a link in the email; received messages in the scheduling inbox.
 - The tenant's directory as a read-only address book; free/busy visible to the whole tenant.
 - Assigning tasks between accounts of a tenant, once the IETF defines it.
-- Default names in the tenant's language; managed attachments (RFC 8607); JMAP `timeZones`.
+- Default names in the tenant's language; attaching by `POST` over CalDAV (RFC 8607); JMAP `timeZones`.
 
 ## Devices without a server
 

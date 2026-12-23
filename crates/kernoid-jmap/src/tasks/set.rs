@@ -5,13 +5,14 @@
 use std::collections::HashSet;
 
 use jiff::Timestamp;
-use kernoid_groupware::{Attempts, EventChange, Expect, Groupware, GroupwareError};
+use kernoid_groupware::{Attempts, EventChange, Expect, Groupware, GroupwareError, Viewer};
 use kernoid_pim::{jmap::pointer_parts, jscalendar, task, time};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{PERSONAL, Stored, Tasks, difference, one};
 use crate::{
+    attached::{Known, Within},
     instances::Named,
     js,
     method::{Object, Set, SetError, state_mismatch},
@@ -157,14 +158,15 @@ impl Context<'_> {
         set.finish("Task/set", groupware.state(tasks.owner).await?)
     }
 
-    /// Creates a task; `original` is the one it is a copy of.
+    /// Creates a task; `original` is the one it is a copy of, with what the blobs in it stand for here.
     async fn create_task(
         &self,
         groupware: &Groupware,
         tasks: &Tasks,
         mut object: Object,
-        original: Option<&Object>,
+        original: Option<(&Object, &Known)>,
     ) -> Result<Value, SetError> {
+        let (original, known) = original.unzip();
         object.retain(|_, value| !value.is_null());
         for (key, why) in [
             ("id", "the server gives it"),
@@ -191,6 +193,8 @@ impl Context<'_> {
             object.insert("created".into(), json!(time::format_utc(now)));
         }
         task::touch(&mut object, None, now);
+        let known = known.cloned().unwrap_or_default();
+        self.attach(groupware, tasks.viewer(), Within::Links, &mut object, &known).await?;
         let text = js::json_to_event(&object).map_err(SetError::invalid)?;
         let event = groupware.create_task(tasks.viewer(), list, &text).await.map_err(|error| match error {
             GroupwareError::UidConflict(_) => invalid("uid", "the account has a task with this uid"),
@@ -316,6 +320,7 @@ impl Context<'_> {
         }
         check(&after, Some(before))?;
         if !tasks.owned() && to.is_none() && only_personal(before, &after) {
+            self.attach(groupware, viewer, Within::Links, &mut after, &stored.known).await?;
             let text = js::json_to_event(&after).map_err(SetError::invalid)?;
             groupware.replace_personal(viewer, id, &text, expect).await?;
             return Ok(Value::Null);
@@ -323,6 +328,7 @@ impl Context<'_> {
         tasks.writable(Some(stored.info.calendar))?;
         self.check_external(Some(before), &after)?;
         task::touch(&mut after, Some(before), now());
+        self.attach(groupware, viewer, Within::Links, &mut after, &stored.known).await?;
         let text = js::json_to_event(&after).map_err(SetError::invalid)?;
         let change = EventChange { text: Some(&text), to, expect, ..EventChange::default() };
         groupware.change_event(viewer, id, change).await?;
@@ -456,6 +462,8 @@ impl Context<'_> {
             return Err(SetError::new("alreadyExists", "the account has a task with this uid")
                 .with("existingId", json!(known.id.to_string())));
         }
-        self.create_task(groupware, tasks, copy, Some(&stored.object)).await
+        let reader = Viewer::of(self.caller.account, stored.info.account);
+        let known = self.taken(groupware, reader, tasks.viewer(), &stored.known).await?;
+        self.create_task(groupware, tasks, copy, Some((&stored.object, &known))).await
     }
 }

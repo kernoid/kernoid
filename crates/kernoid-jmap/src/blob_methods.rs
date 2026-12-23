@@ -2,7 +2,7 @@
 //! JMAP Blob Management (RFC 9404; KPR 0005, 5): `Blob/upload` makes a blob of pieces – other blobs or ranges of
 //! them, and inline data – so that a client can upload a large file in pieces, send again only a piece that broke
 //! off, and join them; `Blob/get` reads a blob's size, digest and (small) data; `Blob/lookup` tells which emails,
-//! mailboxes, threads and files use a blob.
+//! mailboxes, threads, files, events, tasks and contacts use a blob.
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt, stream};
@@ -22,7 +22,7 @@ pub const BLOB: &str = "urn:ietf:params:jmap:blob";
 /// Pieces one `Blob/upload` may join.
 pub const MAX_DATA_SOURCES: usize = 1024;
 /// What `Blob/lookup` knows.
-pub const TYPE_NAMES: [&str; 4] = ["Email", "Mailbox", "Thread", "FileNode"];
+pub const TYPE_NAMES: [&str; 7] = ["Email", "Mailbox", "Thread", "FileNode", "CalendarEvent", "Task", "ContactCard"];
 
 /// The capability (RFC 9404, 3) for an account of `max_size` bytes per blob.
 pub fn capability(max_size: u64) -> Value {
@@ -192,7 +192,8 @@ impl Context<'_> {
     }
 
     /// `Blob/lookup` (RFC 9404, 4.3): the emails, mailboxes and threads an email's or a part's blob belongs to, the
-    /// files whose content – current or a version – a file blob is. Uploads belong to nothing.
+    /// files whose content – current or a version – a file blob is, the events, tasks and contacts something is attached
+    /// to. Uploads belong to nothing.
     pub async fn blob_lookup(&self, args: Object) -> MethodResult {
         let owner = account_id(&args)?;
         let type_names = strings(&args, "typeNames")?;
@@ -229,6 +230,15 @@ impl Context<'_> {
                         && let Ok(readable) = files.readable(&access, content).await
                     {
                         *value = json!([readable.info.node.to_string()]);
+                    }
+                }
+                Some(BlobId::Attachment(attached)) => {
+                    let of = self.jmap.attached_to(self.caller);
+                    let groupware = self.groupware()?;
+                    for (id, kind) in groupware.attached_to(self.caller.account, owner, attached, of).await? {
+                        if let Some(Value::Array(ids)) = matched.get_mut(kind) {
+                            ids.push(json!(id.to_string()));
+                        }
                     }
                 }
                 _ => {}

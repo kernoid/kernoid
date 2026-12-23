@@ -1215,6 +1215,7 @@
    "default": [],
    "features": [],
    "depends": [
+    "kernoid-codec",
     "kernoid-mail",
     "kernoid-mime",
     "kernoid-pim",
@@ -1223,6 +1224,14 @@
    ],
    "optional": [],
    "external": [
+    {
+     "name": "bytes",
+     "optional": false
+    },
+    {
+     "name": "futures-util",
+     "optional": false
+    },
     {
      "name": "jiff",
      "optional": false
@@ -1237,6 +1246,10 @@
     },
     {
      "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
      "optional": false
     },
     {

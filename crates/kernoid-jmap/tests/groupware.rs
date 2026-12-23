@@ -740,15 +740,6 @@ async fn queries_refuse_what_they_cannot_do_and_sets_answer_alike(pool: PgPool) 
         }
     }
 
-    // An upload is not kept with an event or a contact: refused, not left out (KPR 0004, 20).
-    let event =
-        json!({ "title": "x", "start": "2026-11-05T12:00:00", "links": { "a": { "@type": "Link", "blobId": "u-1" } } });
-    let photo = json!({ "name": { "full": "x" }, "media": { "a": { "kind": "photo", "blobId": "u-1" } } });
-    for (name, object) in [("CalendarEvent/set", event), ("ContactCard/set", photo)] {
-        let set = setup.one(&alice, name, json!({ "accountId": account, "create": { "o": object } })).await;
-        assert_eq!(set["notCreated"]["o"]["type"], "invalidProperties", "{set}");
-    }
-
     // Conditions together, a page from the end, and a creation id in a later call.
     let card = |name: &str| json!({ "@type": "Card", "version": "1.0", "name": { "full": name } });
     let request = json!({ "using": USING, "methodCalls": [

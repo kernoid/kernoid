@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use kernoid_client::attachments::{self, Of};
 use kernoid_client::{Client, FILENODE, MAIL, Options, account, contacts, files, mail, notifications, push, tasks};
 
 #[path = "support/old_vault.rs"]
@@ -715,6 +716,46 @@ async fn many_contacts_imported() {
     assert!((0..501).all(|n| named(n) > 0));
 }
 
+/// The photo of a contact, set, exported with the card, brought back in – sent ahead, as it is large – and removed.
+#[tokio::test]
+async fn photos_of_contacts() {
+    let Some(client) = client().await else { return };
+    let book = contacts::address_books(&client).await.unwrap().into_iter().find(|book| book.shared.is_none()).unwrap();
+    let card = serde_json::json!({ "@type": "Card", "version": "1.0", "name": { "full": "Pia Portrait" } });
+    contacts::import(&client, &book, vec![card.as_object().unwrap().clone()]).await.unwrap();
+    let find = async || {
+        let found = contacts::cards(&client, "Portrait").await.unwrap();
+        found.into_iter().filter(|card| card.account == book.account).collect::<Vec<_>>()
+    };
+    let id = find().await[0].id.clone();
+    let mut picture = b"\x89PNG\r\n\x1a\n".to_vec();
+    picture.resize(200_000, 7);
+    let size = picture.len() as u64;
+    let uploaded = client
+        .upload(&book.account, "image/png", std::io::Cursor::new(picture.clone()), size, |_, _| {})
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        attachments::set_photo(&client, &book.account, &id, Some(&uploaded)).await.unwrap();
+        assert_eq!(find().await[0].media.as_ref().unwrap().len(), 1);
+    }
+    let raw = contacts::raw_cards(&client, &book.account, std::slice::from_ref(&id)).await.unwrap();
+    let file = kernoid_client::transfer::vcf_from_cards(&raw).unwrap();
+    assert!(file.len() > picture.len(), "{}", file.len());
+    attachments::set_photo(&client, &book.account, &id, None).await.unwrap();
+    assert!(find().await[0].photo().is_none());
+    contacts::destroy(&client, &book.account, &id).await.unwrap();
+
+    let cards = kernoid_client::transfer::cards_from_vcf(&file).unwrap();
+    assert_eq!(contacts::import(&client, &book, cards).await.unwrap(), (1, Vec::new()));
+    let found = find().await;
+    let blob = found[0].photo().unwrap().blob_id.clone().unwrap();
+    let mut content = Vec::new();
+    client.download(&book.account, &blob, "p", "image/png", &mut content, &mut |_, _| {}).await.unwrap();
+    assert_eq!(content, picture);
+    contacts::destroy(&client, &book.account, &found[0].id).await.unwrap();
+}
+
 /// Tasks made below one another, found by day, ticked off – one of a series alone – and removed.
 #[tokio::test]
 async fn tasks_of_the_account() {
@@ -750,6 +791,30 @@ async fn tasks_of_the_account() {
     let closed: Vec<_> = days().await.unwrap().into_iter().filter(tasks::Task::is_closed).map(|t| t.id).collect();
     assert_eq!(closed, [first.id.as_str()]);
     assert!(!find(tasks::tasks(&client, list).await.unwrap(), &water).is_closed());
+
+    // What is attached goes where the task goes: into a file, and from there into another list.
+    let minutes = b"What we agreed on".as_slice();
+    let size = minutes.len() as u64;
+    let uploaded = client.upload(&list.account, "text/plain", minutes, size, |_, _| {}).await.unwrap();
+    let mut links = Vec::new();
+    for title in ["Minutes.txt", "Again.txt"] {
+        links.push(attachments::attach(&client, &list.account, Of::Task, &pack, &uploaded, title).await.unwrap());
+    }
+    let attached = find(tasks::tasks(&client, list).await.unwrap(), &pack).links.unwrap();
+    assert_eq!(attached.len(), 2);
+    let link = &attached[&links[0]];
+    assert_eq!((link.title.as_deref(), link.size), (Some("Minutes.txt"), Some(size)));
+    let mut content = Vec::new();
+    let blob = link.blob_id.as_deref().unwrap();
+    client.download(&list.account, blob, "m", "text/plain", &mut content, &mut |_, _| {}).await.unwrap();
+    assert_eq!(content, minutes);
+    let raw = tasks::raw_tasks(&client, &list.account, std::slice::from_ref(&pack)).await.unwrap();
+    let href = raw[0]["links"][&links[0]]["href"].as_str().unwrap();
+    assert!(href.starts_with("data:text/plain;base64,"), "{href}");
+    for id in &links {
+        attachments::detach(&client, &list.account, Of::Task, &pack, id).await.unwrap();
+    }
+    assert!(find(tasks::tasks(&client, list).await.unwrap(), &pack).links.unwrap_or_default().is_empty());
 
     let wrong = tasks::update(&client, &list.account, &pack, serde_json::json!({ "percentComplete": 101 })).await;
     assert!(matches!(wrong, Err(kernoid_client::Error::Set { ref kind, .. }) if kind == "invalidProperties"));

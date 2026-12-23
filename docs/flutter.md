@@ -198,6 +198,20 @@ final bytes = await client.download(account, blobId, onProgress: show);
 final part = await client.open(account, blobId, range: 'bytes=0-1023');    // a response, to read piece by piece
 ```
 
+An event, a task or a contact names what is attached to it by a blob in the same way – up to 20 per object –, and
+whoever may read the object may download it:
+
+```dart
+final link = CalendarLink.attachment(blobId: uploaded.blobId, title: 'Minutes.pdf', contentType: uploaded.type);
+await client.update(Task.type, account, task.id, {
+  'links': {...task.links, 'minutes': link},
+});
+final again = await client.download(account, task.links['minutes']!.blobId!);    // of the task, read anew
+await client.update(Task.type, account, task.id, {'links/minutes': null});
+```
+
+A contact's picture is `card.photo`.
+
 A future as `abort` ends a transfer when it completes.
 
 ## Testing your app

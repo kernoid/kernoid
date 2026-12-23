@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::{CONTACTS, Client, Error, Result};
+use crate::{CONTACTS, Client, Error, Result, attachments};
 
 pub mod sealed;
 
@@ -73,11 +73,19 @@ pub struct Card {
     pub organizations: Option<BTreeMap<String, Organization>>,
     #[serde(default)]
     pub notes: Option<BTreeMap<String, Note>>,
+    /// Pictures and sounds, by their ids ([`attachments`]).
+    #[serde(default)]
+    pub media: Option<BTreeMap<String, attachments::Media>>,
     #[serde(skip)]
     pub account: String,
 }
 
 impl Card {
+    /// The contact's photo.
+    pub fn photo(&self) -> Option<&attachments::Media> {
+        self.media.iter().flatten().map(|(_, media)| media).find(|media| media.kind == "photo")
+    }
+
     /// The name to show: the full name, the parts of the name, or the first address.
     pub fn full_name(&self) -> String {
         if let Some(full) = self.name.as_ref().and_then(|name| name.full.clone()).filter(|full| !full.is_empty()) {
@@ -338,13 +346,15 @@ pub async fn update(client: &Client, book: &AddressBook, id: &str, form: &CardFo
     Ok(())
 }
 
-/// Cards as stored – every property –, for writing them to a file.
+/// Cards as stored – every property, and pictures in them –, for writing them to a file.
 pub async fn raw_cards(client: &Client, account: &str, ids: &[String]) -> Result<Vec<Map<String, Value>>> {
     let mut out = Vec::with_capacity(ids.len());
     for ids in ids.chunks(client.objects_in_get()) {
         let result = client.call(&[CONTACTS], "ContactCard/get", json!({ "accountId": account, "ids": ids })).await?;
         let cards = result.get("list").and_then(Value::as_array).into_iter().flatten();
-        out.extend(cards.filter_map(|card| card.as_object().cloned()));
+        for card in cards.filter_map(|card| card.as_object().cloned()) {
+            out.push(attachments::embedded(client, account, card).await?);
+        }
     }
     Ok(out)
 }
@@ -355,13 +365,14 @@ pub async fn import(
     book: &AddressBook,
     cards: Vec<Map<String, Value>>,
 ) -> Result<(usize, Vec<String>)> {
-    let cards = cards
+    let mut cards: Vec<_> = cards
         .into_iter()
         .map(|mut card| {
             card.insert("addressBookIds".into(), json!({ book.id.as_str(): true }));
             card
         })
         .collect();
+    attachments::uploaded(client, &book.account, &mut cards).await?;
     crate::calendars::make_all(client, CONTACTS, "ContactCard", json!({ "accountId": book.account }), cards).await
 }
 

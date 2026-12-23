@@ -10,7 +10,7 @@ use kernoid_pim::Component;
 use uuid::Uuid;
 
 use crate::{
-    Groupware, Result,
+    Groupware, GroupwareError, Result, Viewer, attachments,
     scheduling::{ItipMessage, ItipSummary},
 };
 
@@ -72,41 +72,42 @@ impl Groupware {
                 tracing::warn!(%error, %account, "an invitation was not sent");
                 continue;
             }
-            let ics = message.message.to_string();
+            // Accounts here get contents of their own (`deliver_itip`); a message has them in it.
+            let named = message.message.to_string();
+            let ics = self.with_contents(account, &named).await?;
             let title = title(&message.message, &principal.language);
             let (subject, text) = wording(&message.summary, &title, &principal.display_name, &principal.language);
             let method = message.summary.method().to_owned();
+            let mut parts = vec![Part::multipart(
+                "alternative",
+                vec![
+                    Part::text("text/plain", text),
+                    Part::text("text/calendar", ics.clone())
+                        .parameter("method", method.clone())
+                        .parameter("charset", "utf-8"),
+                ],
+            )];
+            // With files in it once, not twice: the message has to fit elsewhere.
+            if ics.len() <= crate::ical::MAX_OBJECT_SIZE {
+                parts.push(Part::text("application/ics", ics.clone()).attachment("invite.ics"));
+            }
             let raw = MessageBuilder::new()
                 .from((principal.display_name.as_str(), message.from.as_str()))
                 .to(message.to.iter().map(String::as_str))
                 .header("Auto-Submitted", "auto-generated")
                 .subject(subject)
-                .body(Part::multipart(
-                    "mixed",
-                    vec![
-                        Part::multipart(
-                            "alternative",
-                            vec![
-                                Part::text("text/plain", text),
-                                Part::text("text/calendar", ics.clone())
-                                    .parameter("method", method.clone())
-                                    .parameter("charset", "utf-8"),
-                            ],
-                        ),
-                        Part::text("application/ics", ics.clone()).attachment("invite.ics"),
-                    ],
-                ))
+                .body(Part::multipart("mixed", parts))
                 .write();
             // Accounts of this installation get it at once – delivered and applied; the others through the queue.
             let mut remote = Vec::new();
             for to in message.to.iter().map(|to| to.to_lowercase()) {
                 match self.mail().resolve_recipient(&to).await? {
                     Recipient::Account { account: recipient, .. } => {
-                        self.deliver_itip(recipient, &message.from, &to, &raw, &ics).await;
+                        self.deliver_itip(account, recipient, &message.from, &to, &raw, &named).await;
                     }
                     Recipient::Group { members, .. } => {
                         for member in members {
-                            self.deliver_itip(member, &message.from, &to, &raw, &ics).await;
+                            self.deliver_itip(account, member, &message.from, &to, &raw, &named).await;
                         }
                     }
                     Recipient::NotLocal => remote.push(to),
@@ -133,13 +134,23 @@ impl Groupware {
 
     /// Delivers an invitation email to an account of this installation and applies it to its calendars; the sender
     /// is the account that made it. Failures are logged: the change that caused it is done.
-    async fn deliver_itip(&self, recipient: Uuid, from: &str, to: &str, raw: &[u8], ics: &str) {
+    async fn deliver_itip(&self, sender: Uuid, recipient: Uuid, from: &str, to: &str, raw: &[u8], ics: &str) {
         let delivery = kernoid_mail::Delivery { from, to, junk: false };
         if let Err(error) = self.mail().deliver(recipient, raw.to_vec().into(), delivery).await {
             tracing::warn!(%error, %recipient, "delivering an invitation");
         }
-        if let Err(error) = Box::pin(self.receive_itip(recipient, from, ics)).await {
+        if let Err(error) = Box::pin(self.apply_own_itip(sender, recipient, from, ics)).await {
             tracing::info!(%error, %recipient, "an invitation was not applied");
+        }
+    }
+
+    async fn apply_own_itip(&self, sender: Uuid, recipient: Uuid, from: &str, ics: &str) -> Result<usize> {
+        let (reader, writer) = (Viewer::owner(sender), Viewer::owner(recipient));
+        let text = self.with_attachments_taken(reader, writer, ics.to_owned()).await?;
+        match (self.receive_own_itip(recipient, from, &text).await, attachments::without(&text)) {
+            // Without room for what is attached, the meeting is there all the same.
+            (Err(GroupwareError::OverQuota), Some(text)) => self.receive_own_itip(recipient, from, &text).await,
+            (result, _) => result,
         }
     }
 

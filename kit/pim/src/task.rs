@@ -212,7 +212,33 @@ pub(crate) fn link_of(property: &Property) -> Option<Object> {
             link.insert(key.into(), json!(value));
         }
     }
+    if let Some(size) = property.param("SIZE").and_then(|size| size.trim().parse::<u64>().ok()) {
+        link.insert("size".into(), json!(size));
+    }
     Some(link)
+}
+
+/// The URI of an `ATTACH`: its value, or a `data:` URI of a content that is in it (RFC 5545, 3.8.1.1).
+pub(crate) fn uri_of(property: &Property) -> String {
+    if !property.has_param_value("VALUE", "BINARY") && !property.has_param_value("ENCODING", "BASE64") {
+        return property.value.trim().to_owned();
+    }
+    let data: String = property.value.chars().filter(|c| !c.is_whitespace()).collect();
+    format!("data:{};base64,{data}", property.param("FMTTYPE").unwrap_or("application/octet-stream"))
+}
+
+/// Puts the content of a base64 `data:` URI into an `ATTACH` as RFC 5545 has it, which more programs read.
+pub(crate) fn inline(property: &mut Property) {
+    let Some((kind, data)) = property.value.strip_prefix("data:").and_then(|rest| rest.split_once(";base64,")) else {
+        return;
+    };
+    let (kind, data) = (kind.to_owned(), data.to_owned());
+    if property.param("FMTTYPE").is_none() && !kind.is_empty() {
+        property.set_param("FMTTYPE", kind.as_str());
+    }
+    property.set_param("ENCODING", "BASE64");
+    property.set_param("VALUE", "BINARY");
+    property.value = data;
 }
 
 /// Links as `ATTACH` (`rel` is `enclosure`), `URL` (the first one that only says `describedby`) and `LINK`.
@@ -230,6 +256,7 @@ pub(crate) fn link_lines(links: &Object) -> Vec<Property> {
                         property.set_param(param, value);
                     }
                 }
+                inline(&mut property);
                 property
             }
             Some("describedby") if plain && !out.iter().any(|line| line.is("URL")) => Property::new("URL", href),
@@ -243,6 +270,9 @@ pub(crate) fn link_lines(links: &Object) -> Vec<Property> {
                 property.with_param("VALUE", "URI")
             }
         };
+        if let Some(size) = link.get("size").and_then(Value::as_u64).filter(|_| !property.is("URL")) {
+            property.set_param("SIZE", size.to_string().as_str());
+        }
         property.set_param("JSID", id.as_str());
         out.push(property);
     }
@@ -739,8 +769,11 @@ fn check_links(object: &Object) -> Result<(), Invalid> {
         if !is_id(id) {
             return invalid(&at, "the key is an Id");
         }
-        if value(link, "blobId").is_some() {
-            return invalid(&at, "a link has a href; blobs cannot be attached");
+        if let Some(blob) = value(link, "blobId") {
+            if value(link, "href").is_some() || blob.as_str().is_none_or(str::is_empty) {
+                return invalid(&at, "a link has a href, or the id of a blob");
+            }
+            continue;
         }
         if !link.get("href").and_then(Value::as_str).is_some_and(is_uri) {
             return invalid(&at, "href: a URI");

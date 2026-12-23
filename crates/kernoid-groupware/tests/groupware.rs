@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Arc, sync::Mutex};
 
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_groupware::{
-    CalendarUpdate, Expect, Groupware, GroupwareError, NewAddressBook, NewCalendar, ObjectType, Viewer,
+    CalendarUpdate, Contents, Expect, Groupware, GroupwareError, NewAddressBook, NewCalendar, ObjectType, Viewer,
 };
 use kernoid_mail::{Limits, Mail};
 use kernoid_store::events::EventStore;
@@ -271,15 +271,18 @@ async fn contacts_are_found_by_address(pool: PgPool) {
     let book = groupware.addressbooks(alice).await.unwrap()[0].id;
 
     let (bob, created) = groupware
-        .put_contact(alice, book, "bob.vcf", &card("bob", "Bob", "Bob@Example.org"), Expect::New)
+        .put_contact(Viewer::owner(alice), book, "bob.vcf", &card("bob", "Bob", "Bob@Example.org"), Expect::New)
         .await
         .unwrap();
     assert!(created);
     assert_eq!(bob.emails, ["bob@example.org"]);
-    let carol = groupware.create_contact(alice, book, &card("carol-1", "Carol", "carol@example.org")).await.unwrap();
+    let carol = groupware
+        .create_contact(Viewer::owner(alice), book, &card("carol-1", "Carol", "carol@example.org"))
+        .await
+        .unwrap();
     assert_eq!(carol.resource_name, "carol-1.vcf");
     assert!(matches!(
-        groupware.create_contact(alice, book, &card("bob", "Bob 2", "b@example.org")).await,
+        groupware.create_contact(Viewer::owner(alice), book, &card("bob", "Bob 2", "b@example.org")).await,
         Err(GroupwareError::UidConflict(_))
     ));
     assert_eq!(groupware.contacts_by_email(alice, "BOB@example.org").await.unwrap()[0].id, bob.id);
@@ -351,7 +354,7 @@ async fn calendars_and_address_books_go_out_and_in(pool: PgPool) {
             event(uid, "20261105T090000Z", "", summary).replace("BEGIN:VEVENT", &format!("{zone}BEGIN:VEVENT"));
         groupware.create_event(Viewer::owner(alice), calendar, &object).await.unwrap();
     }
-    let exported = groupware.export_calendar(Viewer::owner(alice), calendar).await.unwrap();
+    let exported = groupware.export_calendar(Viewer::owner(alice), calendar, Contents::LeftOut).await.unwrap();
     assert_eq!(exported.matches("BEGIN:VTIMEZONE").count(), 1);
     assert_eq!(exported.matches("BEGIN:VEVENT").count(), 2);
 
@@ -368,7 +371,7 @@ async fn calendars_and_address_books_go_out_and_in(pool: PgPool) {
         format!("{}BEGIN:VCARD\r\nVERSION:3.0\r\nFN:No Uid\r\nEND:VCARD\r\n", card("dave", "Dave", "dave@example.org"));
     let imported = groupware.import_addressbook(alice, book, &file).await.unwrap();
     assert_eq!(imported.stored, 2);
-    let exported = groupware.export_addressbook(alice, book).await.unwrap();
+    let exported = groupware.export_addressbook(alice, book, Contents::LeftOut).await.unwrap();
     assert_eq!(exported.matches("BEGIN:VCARD").count(), 2);
     assert!(exported.contains("UID:urn:uuid:"));
 }

@@ -29,7 +29,6 @@ pub(crate) fn card_text(text: &str) -> String {
 
 /// A JSContact Card object as a vCard 4.0.
 pub(crate) fn json_to_card(object: &Map<String, Value>) -> Result<String, String> {
-    refuse_blobs(object, "media")?;
     let card = jscontact::to_vcard(object).map_err(|error| error.to_string())?;
     Ok(card.write(vcard::Version::V4_0))
 }
@@ -54,31 +53,9 @@ pub(crate) fn json_to_event(object: &Map<String, Value>) -> Result<String, Strin
     {
         return Err("start: a LocalDateTime, e.g. 2026-11-02T00:00:00".into());
     }
-    refuse_blobs(object, "links")?;
     let calendar = jscalendar::to_icalendar(std::slice::from_ref(object), kernoid_groupware::PROD_ID)
         .map_err(|error| error.to_string())?;
     Ok(calendar.to_string())
-}
-
-/// Refuses a blob among the `among` of an object or of its overrides: uploads are not kept with it (KPR 0004, 20), and
-/// leaving the entry out would lose it unsaid.
-fn refuse_blobs(object: &Map<String, Value>, among: &str) -> Result<(), String> {
-    fn names_blob(value: &Value, among: &str, inside: bool) -> bool {
-        let Value::Object(members) = value else { return false };
-        members.iter().any(|(key, value)| {
-            // In overrides, keys are pointers.
-            let inside = inside || key.split('/').any(|part| part == among);
-            (inside && key.rsplit('/').next() == Some("blobId") && !value.is_null()) || names_blob(value, among, inside)
-        })
-    }
-    let named = object.iter().any(|(key, value)| match key.as_str() {
-        "recurrenceOverrides" | "entries" => names_blob(value, among, false),
-        _ => key == among && names_blob(value, among, true),
-    });
-    match named {
-        true => Err(format!("{among}: blobId is not supported; an entry has a URI")),
-        false => Ok(()),
-    }
 }
 
 /// Applies a patch (RFC 8620, 5.3): keys are JSON pointers, `null` removes.
@@ -94,26 +71,7 @@ fn is_local_date_time(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
-
-    #[test]
-    fn blobs_are_refused_not_dropped() {
-        let refused = |object: Value, among: &str| refuse_blobs(object.as_object().unwrap(), among).is_err();
-        assert!(refused(json!({ "links": { "a": { "@type": "Link", "blobId": "u-1" } } }), "links"));
-        assert!(refused(json!({ "media": { "a": { "kind": "photo", "blobId": "u-1" } } }), "media"));
-        for patch in [
-            json!({ "links/a/blobId": "u-1" }),
-            json!({ "links/a": { "blobId": "u-1" } }),
-            json!({ "links": { "a": { "blobId": "u-1" } } }),
-        ] {
-            assert!(refused(json!({ "recurrenceOverrides": { "2026-11-02T10:00:00": patch } }), "links"), "{patch}");
-        }
-        let fine =
-            json!({ "links": { "a": { "href": "https://example.org/a", "blobId": null } }, "x": { "blobId": "1" } });
-        assert!(!refused(fine, "links"));
-    }
 
     #[test]
     fn a_start_must_be_a_local_date_time() {

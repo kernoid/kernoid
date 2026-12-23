@@ -8,7 +8,7 @@ use kernoid_accounts::{
     grants::Grant,
     role::{Admin, Principal},
 };
-use kernoid_groupware::{CollectionType, Groupware, GroupwareError, Imported, Level, Viewer};
+use kernoid_groupware::{CollectionType, Contents, Groupware, GroupwareError, Imported, Level, Viewer};
 use uuid::Uuid;
 
 use crate::{
@@ -25,6 +25,9 @@ pub(crate) enum GroupwareAdminError {
     #[error("this installation does not handle calendars and contacts")]
     NoGroupware,
 }
+
+/// How many bytes of attachments an export over HTTP has in it: the file is made in memory.
+const EXPORT_WITHIN: u64 = 64 * 1024 * 1024;
 
 pub(crate) type Result<T> = std::result::Result<T, GroupwareAdminError>;
 
@@ -122,9 +125,10 @@ pub(crate) async fn export(
     admin: &Admin,
     owner: Uuid,
     collection: Uuid,
+    attachments: bool,
 ) -> Result<(&'static str, String)> {
     state.identity.managed_account(admin, owner).await?;
-    export_collection(groupware(state)?, owner, collection).await
+    export_collection(groupware(state)?, owner, collection, attachments).await
 }
 
 pub(crate) async fn import(
@@ -139,14 +143,20 @@ pub(crate) async fn import(
 }
 
 /// Everything as its owner sees it: this needs `accounts.manage`.
-async fn export_collection(groupware: &Groupware, owner: Uuid, collection: Uuid) -> Result<(&'static str, String)> {
+async fn export_collection(
+    groupware: &Groupware,
+    owner: Uuid,
+    collection: Uuid,
+    attachments: bool,
+) -> Result<(&'static str, String)> {
+    let contents = if attachments { Contents::Within(EXPORT_WITHIN) } else { Contents::LeftOut };
     if groupware.calendar(owner, collection).await.is_ok() {
         return Ok((
             "text/calendar; charset=utf-8",
-            groupware.export_calendar(Viewer::owner(owner), collection).await?,
+            groupware.export_calendar(Viewer::owner(owner), collection, contents).await?,
         ));
     }
-    Ok(("text/vcard; charset=utf-8", groupware.export_addressbook(owner, collection).await?))
+    Ok(("text/vcard; charset=utf-8", groupware.export_addressbook(owner, collection, contents).await?))
 }
 
 async fn import_collection(groupware: &Groupware, owner: Uuid, collection: Uuid, text: &str) -> Result<Imported> {
@@ -245,6 +255,9 @@ impl From<GroupwareAdminError> for Failure {
             | GroupwareError::NotEmpty
             | GroupwareError::Held
             | GroupwareError::Private
+            | GroupwareError::NoAttachment
+            | GroupwareError::InvitationTooLarge
+            | GroupwareError::ExportTooLarge { .. }
             | GroupwareError::GuestPrivacy
             | GroupwareError::CannotCalculateChanges => Code::BadRequest,
             _ => return Self::internal("calendars and contacts", &error),

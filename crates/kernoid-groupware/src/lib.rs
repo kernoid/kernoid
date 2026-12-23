@@ -11,6 +11,7 @@
 mod access;
 mod addressbook;
 mod alerts;
+pub mod attachments;
 mod calendar;
 mod changes;
 mod contact;
@@ -33,6 +34,7 @@ use std::sync::Arc;
 pub use access::{CollectionAccess, CollectionType, Level, SharedCollection};
 pub use addressbook::{AddressBookInfo, AddressBookUpdate, NewAddressBook};
 pub use alerts::{AlertText, DueAlerts, TaskAlert};
+pub use attachments::Contents;
 pub use calendar::{CalendarInfo, CalendarUpdate, NewCalendar, Side};
 pub use changes::{ObjectType, Sync, prune_changes, tasks_changed};
 pub use contact::ContactInfo;
@@ -86,6 +88,14 @@ pub enum GroupwareError {
     /// A guest's event with a `CLASS` other than `PUBLIC` in a calendar shared with it.
     #[error("only the owner of the calendar may have events in it that are not public")]
     GuestPrivacy,
+    /// An object names an attachment that is not there, or not for who writes it (KPR 0004, 20).
+    #[error("an attachment does not exist")]
+    NoAttachment,
+    /// An invitation goes to somebody who cannot fetch what is attached here (KPR 0004, 20).
+    #[error("attachments go with an invitation to people elsewhere, up to 5 MiB in all: attach less, or a link")]
+    InvitationTooLarge,
+    #[error("attachments of more than {} MiB: export without them, or with `kernoid collections export`", limit / 1024 / 1024)]
+    ExportTooLarge { limit: u64 },
     /// Messages were asked for that can only go by mail (KPR 0004, 7).
     #[error("this account has no mail: it neither sends nor receives invitations")]
     NoMail,

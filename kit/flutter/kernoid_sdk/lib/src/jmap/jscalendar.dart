@@ -119,6 +119,33 @@ extension type CalendarAlert._(Json json) implements Json {
   String? get acknowledged => json['acknowledged'] as String?;
 }
 
+/// A link: to somewhere else, or to what is attached.
+extension type CalendarLink._(Json json) implements Json {
+  /// To [href].
+  CalendarLink(String href, {String? title}) : this._(given({'@type': 'Link', 'href': href, 'title': title}));
+
+  /// A file attached: [blobId] and [contentType] are the upload's, [title] is its name.
+  CalendarLink.attachment({required Id blobId, required String title, String? contentType})
+    : this._(
+        given({'@type': 'Link', 'rel': 'enclosure', 'blobId': blobId, 'title': title, 'contentType': contentType}),
+      );
+
+  /// Where it leads; none for what is attached.
+  String? get href => json['href'] as String?;
+
+  /// What is attached, to download.
+  Id? get blobId => json['blobId'] as Id?;
+
+  /// Its name.
+  String? get title => json['title'] as String?;
+
+  /// Its media type.
+  String? get contentType => json['contentType'] as String?;
+
+  /// How many bytes it has.
+  int? get size => (json['size'] as num?)?.toInt();
+}
+
 /// What tasks and events have in common. Dates and times are local (`2026-12-22T09:00:00`), in [timeZone].
 extension type CalendarObject(Json json) implements JmapObject {
   /// The same everywhere the object is copied to.
@@ -171,6 +198,9 @@ extension type CalendarObject(Json json) implements JmapObject {
 
   /// Its reminders.
   Map<Id, CalendarAlert> get alerts => mapOf(json['alerts']);
+
+  /// Links and what is attached: `{'links/$id': null}` in an update takes one away.
+  Map<Id, CalendarLink> get links => mapOf(json['links']);
 
   /// By the other object's [uid]: how the two belong together, `{'relation': {'parent': true}}`.
   Map<String, Json> get relatedTo => mapOf(json['relatedTo']);

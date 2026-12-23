@@ -174,6 +174,18 @@ pub(super) fn size(object: &Object) -> usize {
     serde_json::to_vec(object).map_or(usize::MAX, |bytes| bytes.len())
 }
 
+/// Whether a link or a picture names a blob, which only a server has: in a space nobody could open it.
+fn names_blob(object: &Object) -> bool {
+    let within = ["links", "media", "recurrenceOverrides"].into_iter().filter_map(|key| object.get(key));
+    fn named(value: &Value) -> bool {
+        value.as_object().is_some_and(|map| {
+            map.iter()
+                .any(|(key, value)| (key == "blobId" || key.ends_with("/blobId")) && !value.is_null() || named(value))
+        })
+    }
+    within.into_iter().any(named)
+}
+
 /// Refuses what could not be shown, or not be written to a file. `before` is how large it was.
 pub(super) fn check(object: &Object, takes: &BTreeSet<Kind>, before: usize) -> Result<()> {
     let kind = Kind::of(object).filter(|kind| takes.contains(kind));
@@ -189,6 +201,9 @@ pub(super) fn check(object: &Object, takes: &BTreeSet<Kind>, before: usize) -> R
         return Err(state_error(format!("larger than {MAX_OBJECT} bytes")));
     }
     let refused = |error: String| state_error(format!("not a valid {}: {error}", kind.name()));
+    if names_blob(object) {
+        return Err(refused("a collection of a space has no blobs: links and pictures have a URI".into()));
+    }
     match kind {
         Kind::Card => jscontact::to_vcard(object).map(drop).map_err(|error| refused(error.to_string())),
         Kind::Event | Kind::Task => {
@@ -218,6 +233,25 @@ mod tests {
     fn object(value: Value) -> Object {
         let Value::Object(object) = value else { panic!() };
         object
+    }
+
+    #[test]
+    fn blobs_are_refused() {
+        let takes = BTreeSet::from([Kind::Event, Kind::Card]);
+        let event = |more: Value| {
+            let mut event = object(json!({ "@type": "Event", "uid": "u", "start": "2026-11-05T10:00:00" }));
+            event.append(&mut object(more));
+            event
+        };
+        check(&event(json!({ "links": { "a": { "href": "https://example.org/a" } } })), &takes, 0).unwrap();
+        for more in [
+            json!({ "links": { "a": { "blobId": "u-1" } } }),
+            json!({ "recurrenceOverrides": { "2026-11-12T10:00:00": { "links/a/blobId": "u-1" } } }),
+        ] {
+            assert!(check(&event(more), &takes, 0).unwrap_err().to_string().contains("blobs"));
+        }
+        let card = json!({ "@type": "Card", "version": "1.0", "uid": "u", "media": { "p": { "blobId": "u-1" } } });
+        assert!(check(&object(card), &takes, 0).is_err());
     }
 
     #[test]

@@ -17,7 +17,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    Caller, Jmap, MAX_SIZE_REQUEST, instances,
+    Caller, Jmap, MAX_SIZE_REQUEST,
+    attached::{Known, Within, show},
+    instances,
     instances::{Named, Which},
     js,
     method::{self, Found, Object, SetError, Since, account_id, account_not_found, all_ids, respond, strings},
@@ -104,8 +106,9 @@ impl Tasks {
 struct Stored {
     info: EventInfo,
     calendar: Component,
-    /// What is stored as JSCalendar, without what JMAP adds.
+    /// What is stored as JSCalendar, without what JMAP adds, and what the blobs in it stand for.
     object: Object,
+    known: Known,
     /// More than one task in one resource, or instances without their series, as only another server's data has them.
     odd: bool,
 }
@@ -118,7 +121,9 @@ impl Stored {
             .filter(|object| object.get("@type").is_some_and(|kind| kind == "Task"))
             .collect();
         let odd = tasks.len() != 1 || tasks[0].contains_key("recurrenceId");
-        (!tasks.is_empty()).then(|| Self { info, calendar, object: tasks.swap_remove(0), odd })
+        let mut object = if tasks.is_empty() { return None } else { tasks.swap_remove(0) };
+        let known = show(&mut object, Within::Links, Some(info.id));
+        Some(Self { info, calendar, object, known, odd })
     }
 
     fn repeats(&self) -> bool {

@@ -74,10 +74,11 @@ pub(crate) async fn run(config: &Arc<Config>, command: CollectionCommand) -> err
             identity.remove_collection_access(account, collection, grantee, OPERATOR).await?;
         }
         CollectionCommand::Export { account, collection } => {
+            let contents = kernoid_groupware::Contents::Within(u64::MAX);
             let text = if groupware.calendar(account, collection).await.is_ok() {
-                groupware.export_calendar(kernoid_groupware::Viewer::owner(account), collection).await?
+                groupware.export_calendar(kernoid_groupware::Viewer::owner(account), collection, contents).await?
             } else {
-                groupware.export_addressbook(account, collection).await?
+                groupware.export_addressbook(account, collection, contents).await?
             };
             print!("{text}");
         }

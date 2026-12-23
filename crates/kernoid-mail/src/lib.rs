@@ -135,6 +135,10 @@ struct Locked {
 }
 
 impl Mail {
+    pub fn blobs(&self) -> &BlobStore {
+        &self.blobs
+    }
+
     pub fn new(pool: PgPool, blobs: BlobStore, limits: Limits) -> Self {
         Self { pool, blobs, limits, sending: None, served: true, expected: None }
     }

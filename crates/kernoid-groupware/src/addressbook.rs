@@ -323,6 +323,7 @@ impl Groupware {
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         change.charge(-freed).await?;
+        crate::attachments::release_all(&mut change).await?;
         change.commit().await?;
         Ok(())
     }
