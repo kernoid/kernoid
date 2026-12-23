@@ -179,6 +179,11 @@ impl View {
         self.nodes.get(&id).filter(|_| self.discoverable.contains(&id))
     }
 
+    /// The role of a directory, seen or not.
+    pub fn role(&self, id: Uuid) -> Option<Role> {
+        self.nodes.get(&id).and_then(|node| node.role)
+    }
+
     /// The discoverable nodes.
     pub fn nodes(&self) -> impl Iterator<Item = &NodeInfo> {
         self.nodes.values().filter(|node| self.discoverable.contains(&node.id))

@@ -107,9 +107,11 @@ kernoid's apps copies one into a new vault beside it and keeps the old one until
   (plain text, Markdown, CSV, JSON, XML, source code, …) – by their content; JMAP's `FileNode/query` takes `body`
   (content only) and `text` (name, media type and content). The worker indexes contents in PostgreSQL's full-text
   search (`simple`, as mail) within ten minutes of their upload.
-- **The trash:** what is deleted in the web app goes to the trash first. A tenant may have it emptied after a number
-  of days – the administration's settings, `kernoid tenant files-retention`, `PUT /v1/tenant/files-retention`,
-  GraphQL `setFilesRetention`; the days count from when something went into the trash.
+- **The trash:** what is deleted in the web app goes to the trash first. What is deleted in a shared folder or a drive
+  over WebDAV goes to that store's trash too, also where whoever deletes it cannot see that trash; in one's own store
+  WebDAV deletes for good. A tenant may have it emptied after a number of days – the administration's settings,
+  `kernoid tenant files-retention`, `PUT /v1/tenant/files-retention`, GraphQL `setFilesRetention`; the days count from
+  when something went into the trash.
 
 ## Links
 

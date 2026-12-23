@@ -176,6 +176,9 @@ impl NewNode {
 #[derive(Debug, Clone, Default)]
 pub struct NodeUpdate {
     pub parent: Option<Option<Uuid>>,
+    /// Moves it into the store's trash, which whoever may delete it need not see (KPR 0005, 4). What lies in the trash
+    /// already stays as it is, whatever else the update says.
+    pub trash: bool,
     pub name: Option<String>,
     pub content: Option<Content>,
     pub media_type: Option<String>,
@@ -245,7 +248,7 @@ pub fn check_media_type(value: &str) -> Result<String> {
 }
 
 /// `name` with a number before its extension: `report.pdf` → `report (2).pdf`, cut to fit [`MAX_NAME`].
-fn numbered(name: &str, number: u32) -> String {
+fn numbered(name: &str, number: impl std::fmt::Display) -> String {
     let (stem, extension) = match name.rfind('.') {
         Some(dot) if dot > 0 => name.split_at(dot),
         _ => (name, ""),
@@ -447,6 +450,14 @@ async fn subtree(connection: &mut PgConnection, id: Uuid) -> Result<Vec<Uuid>> {
     )
     .fetch_all(connection)
     .await?)
+}
+
+/// The trash of a store.
+async fn trash_of(connection: &mut PgConnection, account: Uuid) -> Result<Uuid> {
+    sqlx::query_scalar!("SELECT id FROM file_nodes WHERE account_id = $1 AND role = 'trash'", account)
+        .fetch_optional(connection)
+        .await?
+        .ok_or(FilesError::NotFound("the trash"))
 }
 
 /// The trash of a store, if `parent` is it.
@@ -911,7 +922,21 @@ impl Files {
         let mut locked = self.lock_store(&mut tx, account).await?;
         let node = acting_on(&mut tx, access, id, Rights::NONE).await?;
         let rights = rights_of(&mut tx, access, id).await?;
-        let parent = update.parent.unwrap_or(node.parent);
+        let parent = if update.trash {
+            if update.parent.is_some() {
+                return Err(FilesError::Invalid("a node goes into the trash or to a parent".into()));
+            }
+            let trash = trash_of(&mut tx, account).await?;
+            if ancestors(&mut tx, id).await?.contains(&trash) {
+                if !rights.contains(Rights::DELETE) {
+                    return Err(FilesError::Forbidden("not allowed".into()));
+                }
+                return Ok(Written { node, destroyed: Vec::new() });
+            }
+            Some(trash)
+        } else {
+            update.parent.unwrap_or(node.parent)
+        };
         let name = update.name.unwrap_or_else(|| node.name.clone());
         let moved = parent != node.parent;
         // In a vault the encrypted name is the name.
@@ -935,8 +960,15 @@ impl Files {
         if renamed {
             locked.guard_members(&mut tx, access, node.parent).await?;
         }
-        if moved {
+        // A lock on the trash is not told to who puts something there: it may be hidden from them.
+        if moved && !to_trash {
             locked.guard_members(&mut tx, access, parent).await?;
+        }
+        if to_trash && locked.guard.is_some() {
+            let ids = subtree(&mut tx, id).await?;
+            if holds_vault(&mut tx, &ids).await? {
+                return Err(FilesError::HoldsVault);
+            }
         }
         if node.node_type == NodeType::Directory
             && (update.content.is_some() || media_type.is_some() || update.executable.is_some())
@@ -971,7 +1003,22 @@ impl Files {
         }
         let above = if moved { rights_ancestors(&mut tx, id).await? } else { Vec::new() };
         let modseq = locked.next_modseq(&mut tx).await?;
-        let (name, destroyed) = if renamed {
+        let (name, destroyed) = if to_trash {
+            // Whoever cannot see all of the trash learns nothing from the name: it gets the time whether or not there is
+            // another of that name. A name in a vault is a random id.
+            let sees_all = access.owned || access.store.contains(Rights::READ);
+            let name = if sees_all || node.encrypted_name.is_some() {
+                name
+            } else {
+                numbered(&name, Timestamp::now().strftime("%Y-%m-%d %H.%M.%S%.3f"))
+            };
+            let options = if sees_all && !update.trash {
+                *options
+            } else {
+                SetOptions { on_exists: OnExists::Rename, ..SetOptions::default() }
+            };
+            place(&mut tx, &mut locked, access, modseq, parent, name, Some(id), &options).await?
+        } else if renamed {
             place(&mut tx, &mut locked, access, modseq, parent, name, Some(id), options).await?
         } else {
             (name, Vec::new())
@@ -1049,6 +1096,12 @@ impl Files {
         let node = load_one(&mut tx, account, id).await?;
         tx.commit().await?;
         Ok(Written { node, destroyed })
+    }
+
+    /// Moves a node into its store's trash (KPR 0005, 4), which takes the right to delete it.
+    pub async fn trash(&self, access: &FileAccess, id: Uuid) -> Result<NodeInfo> {
+        let update = NodeUpdate { trash: true, ..NodeUpdate::default() };
+        Ok(self.update(access, id, update, &SetOptions::default()).await?.node)
     }
 
     /// Gives a file new content and media type, and sets its modification time to now (the draft's direct write).

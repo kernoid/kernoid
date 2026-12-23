@@ -332,6 +332,64 @@ async fn directories_are_shared_with_share_with(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_node_goes_into_a_trash_that_does_not_show(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.caller("alice", true).await;
+    let (bob, carol) = (setup.caller("bob", true).await, setup.caller("carol", true).await);
+    let blob = setup.upload(&alice, b"plan").await;
+    let rights = |rights: &[&str]| Value::Object(rights.iter().map(|right| ((*right).into(), json!(true))).collect());
+    let create = json!({
+        "p": { "@type": "Directory", "parentId": null, "name": "Project", "shareWith": {
+            bob.account.to_string(): rights(&["mayRead", "mayDelete"]),
+            carol.account.to_string(): rights(&["mayDelete"]),
+        } },
+        "a": { "@type": "File", "parentId": "#p", "name": "a.txt", "blobId": blob },
+        "b": { "@type": "File", "parentId": "#p", "name": "b.txt", "blobId": blob },
+        "x": { "@type": "File", "parentId": null, "name": "b.txt", "blobId": blob },
+    });
+    let (_, set) = setup.one(&alice, "FileNode/set", json!({ "create": create })).await;
+    let id = |key: &str| set["created"][key]["id"].as_str().unwrap().to_owned();
+    let (a, b, own) = (id("a"), id("b"), id("x"));
+    let into_trash = |id: &str| json!({ "update": { id: { "kernoid:trash": true } } });
+    let (_, answer) = setup.one(&alice, "FileNode/set", into_trash(&own)).await;
+    let trash = answer["updated"][&own]["parentId"].as_str().unwrap().to_owned();
+    assert_eq!(answer["updated"][&own]["name"], "b.txt");
+
+    // The session says that the server knows it.
+    let session = setup.jmap.session(&bob, "https://login.firma.example").await.unwrap();
+    let store = &session["accounts"][alice.account.to_string()]["accountCapabilities"][FILENODE];
+    assert_eq!(store["kernoid:trash"], true);
+
+    // Bob can read there: he still sees the file, now in the trash.
+    let (_, before) = setup.in_account(&bob, alice.account, "FileNode/get", json!({ "ids": [trash] })).await;
+    assert_eq!(before["notFound"], json!([trash]));
+    let (_, answer) = setup.in_account(&bob, alice.account, "FileNode/set", into_trash(&a)).await;
+    assert_eq!(answer["updated"][&a]["parentId"], json!(trash));
+    let (_, changes) =
+        setup.in_account(&bob, alice.account, "FileNode/changes", json!({ "sinceState": before["state"] })).await;
+    assert_eq!((&changes["updated"], &changes["destroyed"]), (&json!([a]), &json!([])));
+
+    // Carol cannot: for her it is gone, and nothing tells where to or that there is another `b.txt`.
+    let (_, before) = setup.in_account(&carol, alice.account, "FileNode/get", json!({ "ids": [] })).await;
+    let (_, answer) = setup.in_account(&carol, alice.account, "FileNode/set", into_trash(&b)).await;
+    assert_eq!((&answer["updated"], &answer["destroyed"]), (&json!({ b.clone(): null }), &json!([b])));
+    assert!(!answer.to_string().contains(&trash));
+    let (_, changes) =
+        setup.in_account(&carol, alice.account, "FileNode/changes", json!({ "sinceState": before["state"] })).await;
+    assert_eq!((&changes["updated"], &changes["destroyed"]), (&json!([]), &json!([b])));
+    let (_, get) = setup.in_account(&carol, alice.account, "FileNode/get", json!({ "ids": null })).await;
+    assert!(!get.to_string().contains("rash"), "{get}");
+
+    // Alice finds both; nothing else goes with it in one patch.
+    let (_, get) = setup.one(&alice, "FileNode/get", json!({ "ids": [a, b] })).await;
+    assert!(get["list"].as_array().unwrap().iter().all(|node| node["parentId"] == json!(trash)));
+    for patch in [json!({ "kernoid:trash": false }), json!({ "kernoid:trash": true, "name": "x" })] {
+        let (_, answer) = setup.one(&alice, "FileNode/set", json!({ "update": { a.clone(): patch } })).await;
+        assert_eq!(answer["notUpdated"][&a]["type"], "invalidProperties");
+    }
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_drive_is_shared_by_its_members(pool: PgPool) {
     let setup = setup(pool).await;
     let one = setup.caller("one", true).await;

@@ -28,6 +28,9 @@ const COMMON_PROPERTIES: [&str; 8] = ["@type", "id", "parentId", "name", "create
 /// it as `kernoid:space`.
 const VAULT_PROPERTIES: [&str; 5] =
     ["kernoid:vault", "kernoid:vaultKey", "kernoid:encryptedName", "kernoid:newVault", "kernoid:space"];
+/// kernoid's own (KPR 0005, 4): an update with it alone moves the node into its store's trash, seen or not.
+const TRASH: &str = "kernoid:trash";
+
 /// What happens when a node of the name is there already (draft, 3.3).
 fn on_exists(args: &Object) -> Result<OnExists, MethodError> {
     match args.get("onExists") {
@@ -127,8 +130,16 @@ impl Context<'_> {
                 return Ok((Value::Null, Vec::new()));
             }
         }
-        let Written { node, destroyed } = self.update_node(files, access, node, &patch, options).await?;
+        let Written { node, mut destroyed } = self.update_node(files, access, node, &patch, options).await?;
+        // Moved out of sight, it is gone for who moved it, and where it is now is not told.
+        if !access.owned && files.view(access.clone()).await?.node(node.id).is_none() {
+            destroyed.push(node.id);
+            return Ok((Value::Null, destroyed));
+        }
         let mut changed = json!({ "name": node.name, "changed": utc(node.changed) });
+        if patch.contains_key(TRASH) {
+            changed["parentId"] = json!(node.parent.map(|parent| parent.to_string()));
+        }
         if node.node_type == NodeType::File {
             changed["blobId"] = json!(node.content.map(|content| BlobId::File(content).to_string()));
             changed["size"] = json!(node.size);
@@ -348,6 +359,12 @@ impl Context<'_> {
         patch: &Object,
         options: &SetOptions,
     ) -> Result<Written, SetError> {
+        if let Some(value) = patch.get(TRASH) {
+            if patch.len() > 1 || value != &Value::Bool(true) {
+                return Err(SetError::invalid(format!("{TRASH} is true, and alone")));
+            }
+            return Ok(Written { node: files.trash(access, id).await?, destroyed: Vec::new() });
+        }
         let mut update = NodeUpdate::default();
         let date = |value: &Value| match value {
             // null sets it to now (draft, 3.1.1).

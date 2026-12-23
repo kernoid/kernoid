@@ -1012,3 +1012,32 @@ async fn a_store_keeps_its_name_when_another_goes(pool: PgPool) {
         assert!(answer.0 == StatusCode::NOT_FOUND || &answer.2 == name, "{name} leads to {}", answer.2);
     }
 }
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn deleting_in_a_share_over_webdav_leaves_it_in_the_trash(pool: PgPool) {
+    let (app, _, bob) = setup(&pool).await;
+    drive(&app, "Team", &[bob]).await;
+    let (status, _, _) = text(&app, dav("PUT", "/webdav/Team/plan.txt", "bob@firma.de", &[], "plan")).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        text(&app, dav("DELETE", "/webdav/Team/plan.txt", "bob@firma.de", &[], "")).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(text(&app, dav("GET", "/webdav/Team/plan.txt", "bob@firma.de", &[], "")).await.0, StatusCode::NOT_FOUND);
+    // It lies in the drive's trash, and goes for good from there.
+    let kept = async || {
+        sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM file_nodes n JOIN file_nodes t ON t.id = n.parent_id
+               WHERE t.role = 'trash' AND n.name LIKE 'plan%'"#
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(kept().await, 1);
+    let name =
+        sqlx::query_scalar!("SELECT name FROM file_nodes WHERE name LIKE 'plan%'").fetch_one(&pool).await.unwrap();
+    let path = format!("/webdav/Team/Trash/{}", name.replace(' ', "%20"));
+    assert_eq!(text(&app, dav("DELETE", &path, "bob@firma.de", &[], "")).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(kept().await, 0);
+}

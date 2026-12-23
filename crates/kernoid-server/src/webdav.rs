@@ -25,7 +25,7 @@ use kernoid_dav::proto::{
 };
 use kernoid_files::{
     Copying, FileAccess, Files, FilesError, Guard, LockRequest, NewNode, NodeInfo, NodeType, NodeUpdate, OnExists,
-    Rights, SetOptions, View,
+    Rights, Role, SetOptions, View,
 };
 use kernoid_jmap::Caller;
 use uuid::Uuid;
@@ -539,7 +539,14 @@ async fn dispatch(
         "DELETE" => {
             let node = resolve(&view, below)?.ok_or(StatusCode::FORBIDDEN)?;
             let guard = conditions(&files, &headers, raw_headers, below, &places).await?;
-            files.guarded(guard).destroy(&store.access, node.id, true).await?;
+            let files = files.guarded(guard);
+            // In somebody else's store it goes into the trash, and for good only from there (KPR 0005, 9).
+            let in_trash = view.ancestors(node.id).iter().any(|id| view.role(*id) == Some(Role::Trash));
+            if store.access.owned || in_trash {
+                files.destroy(&store.access, node.id, true).await?;
+            } else {
+                files.trash(&store.access, node.id).await?;
+            }
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         "MKCOL" => {

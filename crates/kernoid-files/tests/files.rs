@@ -382,6 +382,60 @@ async fn a_drive_has_a_trash_that_keeps_the_rights(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_is_deleted_in_a_share_goes_into_a_trash_nobody_shows(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let (alice, bob, carol) = (setup.account("alice").await, setup.account("bob").await, setup.account("carol").await);
+    let files = &setup.files;
+    let me = own(alice);
+    let shared = files.create(&me, NewNode::directory(None, "Shared"), &options()).await.unwrap().node;
+    let file = async |parent: Option<Uuid>, name: &'static str| {
+        let content = setup.content(alice, name.as_bytes()).await;
+        files.create(&me, NewNode::file(parent, name, content, None), &options()).await.unwrap().node
+    };
+    // Alice's own, deleted: bob never learns of it.
+    let secret = file(None, "plan.txt").await;
+    let trash = files.trash(&me, secret.id).await.unwrap();
+    assert_eq!((trash.name.as_str(), trash.trashed_from), ("plan.txt", None));
+    let trash = trash.parent.unwrap();
+    let grant = async |who, rights| {
+        setup.identity.set_file_access(alice, Some(shared.id), Principal::Account(who), rights, WHO).await.unwrap();
+        files.access(who, alice).await.unwrap()
+    };
+    let as_bob = grant(bob, "rd").await;
+    assert!(files.view(as_bob.clone()).await.unwrap().node(trash).is_none());
+
+    // The name is the same whether or not one like it is there.
+    let (taken, free) = (file(Some(shared.id), "plan.txt").await, file(Some(shared.id), "free.txt").await);
+    for (node, stem) in [(&taken, "plan (20"), (&free, "free (20")] {
+        let gone = files.trash(&as_bob, node.id).await.unwrap();
+        assert_eq!((gone.parent, gone.trashed_from), (Some(trash), Some(shared.id)));
+        assert!(gone.name.starts_with(stem) && gone.name.ends_with(").txt"), "{}", gone.name);
+        assert_eq!(gone.name.len(), "plan (2026-12-23 14.30.05.123).txt".len());
+        // Once more is harmless.
+        assert_eq!(files.trash(&as_bob, node.id).await.unwrap(), gone);
+    }
+    // The same where bob knows the trash by now and names it himself, whatever he asks for.
+    let again = file(Some(shared.id), "plan.txt").await;
+    let into = NodeUpdate { parent: Some(Some(trash)), ..NodeUpdate::default() };
+    for on_exists in [OnExists::Refuse, OnExists::Replace] {
+        let gone = files.update(&as_bob, again.id, into.clone(), &SetOptions { on_exists, ..options() }).await.unwrap();
+        assert!(gone.node.name.starts_with("plan (20") && gone.destroyed.is_empty(), "{}", gone.node.name);
+    }
+    // He sees what he could read before, and nothing else there.
+    let view = files.view(as_bob.clone()).await.unwrap();
+    assert!(view.readable(taken.id) && view.node(secret.id).is_none() && view.rights(trash).is_empty());
+    assert!(matches!(files.trash(&as_bob, secret.id).await, Err(FilesError::NotFound(_))));
+
+    // It takes the right to delete, and Alice's own names get a number.
+    let kept = file(Some(shared.id), "plan.txt").await;
+    let as_carol = grant(carol, "ranw").await;
+    assert!(matches!(files.trash(&as_carol, kept.id).await, Err(FilesError::Forbidden(_))));
+    assert!(matches!(files.trash(&as_carol, taken.id).await, Err(FilesError::Forbidden(_))));
+    assert_eq!(files.trash(&me, kept.id).await.unwrap().name, "plan (2).txt");
+    assert!(matches!(files.trash(&me, trash).await, Err(FilesError::Forbidden(_))));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn locks_keep_others_out(pool: PgPool) {
     let setup = setup(pool, Limits::default()).await;
     let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);

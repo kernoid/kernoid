@@ -72,6 +72,21 @@ goes into the trash; destroying a node is final.
   there: whoever could reach it before can look at it, take it back (a move: `mayRename` and `mayAddChildren` where it
   goes) or destroy it (`mayDelete`), and nobody else. The trash shows to whoever sees something in it and gives no
   rights of its own unless granted on the whole store.
+- **Into the trash without seeing it:** `FileNode/set` updates a node with `"kernoid:trash": true`, and nothing else in the
+  patch. The server finds the trash of the node's store. It needs `mayDelete` on the node, and nothing that is hidden is
+  told: neither that the trash is there nor its id, nor whether it holds something of the same name.
+  - Clients find the property `"kernoid:trash": true` in the account's capability `urn:ietf:params:jmap:filenode`. A
+    server that does not know it lacks that property and refuses the update as `invalidProperties`.
+  - The answer is in `updated`. Whoever still sees the node – who could read it where it lay – gets its new `parentId`,
+    `name` and `changed`. For anybody else it is gone: `null` in `updated`, its id in `destroyed` too, and `destroyed` in
+    `FileNode/changes`.
+  - What lies in the trash already stays as it is, and the update succeeds: repeating it is harmless. Whoever no longer sees
+    the node gets `notFound`, as for any id they do not see.
+- **Names in the trash:** the owner, and who may read the whole store, get a number on a name that is taken
+  (`plan (2).txt`). For anybody else every node that goes into the trash – this way or by `parentId` – gets the time in UTC
+  in its name, `plan (2026-12-23 14.30.05.123).txt`, whether or not the name was taken; `onExists` does not count there.
+- Whoever deleted a node has no more rights to it than others: they may still see it and take it back exactly as the rights
+  of where it lay say.
 - Taken out, a node forgets `trashed_from`. A node whose former place was destroyed takes the rights of the store's
   top.
 - A tenant may keep the trash for a number of days (`tenant.files_retention_set`, 1 to 3650,
@@ -194,6 +209,8 @@ WebDAV (RFC 4918, classes 1 and 2) at `/webdav/` of every instance host. Login a
   directory with `Depth: 0` makes the directory alone. A resource copied or moved onto itself, onto a directory it lies in
   or below itself is refused (403). A directory that holds a vault is not copied, moved to another store or deleted over
   WebDAV, which does not show the vault (403).
+- **`DELETE`** in a store that is not the caller's own – a share or a drive – moves into that store's trash (section 4); what
+  lies in the trash is destroyed. In the caller's own store it destroys at once.
 - **Conditions:** `If-Match`, `If-None-Match` and the ETags of `If` hold for `PUT`, `DELETE`, `MOVE`, `COPY`, `MKCOL` and
   `LOCK`, for the resource and for what `If` names. They are checked in the transaction that changes it; one that does not
   hold answers 412.
