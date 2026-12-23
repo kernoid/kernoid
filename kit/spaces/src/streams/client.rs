@@ -13,22 +13,27 @@ use serde_json::{Value, json};
 use super::State;
 use super::joining::now_s;
 use crate::transport::Transport;
-use crate::{FOUNDER_HEADER, SyncError, relay_error, state_error};
-
-/// The status of a refusal of the relay, and what it said.
-pub(super) fn refusal(error: &SyncError) -> Option<(u16, &str)> {
-    let SyncError::Relay(message) = error else { return None };
-    let (status, text) = message.strip_prefix("refused (")?.split_once("): ")?;
-    Some((status.parse().ok()?, text))
-}
+use crate::{FOUNDER_HEADER, RefusalCode, SyncError, relay_error, state_error};
 
 /// The status of a refusal of the relay.
 pub(super) fn refused_status(error: &SyncError) -> Option<u16> {
-    refusal(error).map(|(status, _)| status)
+    match error {
+        SyncError::Refused { status, .. } => Some(*status),
+        _ => None,
+    }
 }
 
-/// How a refusal reads that is this device's clock's fault: nothing is concluded from it about the device.
-pub(super) const WRONG_CLOCK: &str = "this device's clock is wrong";
+/// Whether a refusal says that the relay does not know the device in the space (any more). One whose account is
+/// deactivated is still a device of it, and may be served again; one whose clock is wrong signs what no relay takes.
+pub(super) fn says_removed(error: &SyncError) -> bool {
+    match error {
+        SyncError::Refused { status: 401, code: Some(code), .. } => *code == RefusalCode::Removed,
+        // A relay up to 0.10.0 says it in words alone. Any other 401 is of something else: of what stands before the
+        // relay, or of a request changed on its way.
+        SyncError::Refused { status: 401, code: None, message } => message.contains("not signed by a device"),
+        _ => false,
+    }
+}
 
 /// How far a device's clock may be from the relay's, in seconds – a little less than the relay allows, as its answer
 /// was on its way.
@@ -41,11 +46,17 @@ pub(super) fn transient(error: &SyncError) -> bool {
         SyncError::Unreachable(_) => true,
         // Behind with the roster: what waits is not refused for good.
         SyncError::RelayBehind(streams) => streams.is_empty(),
-        SyncError::Relay(_) => {
-            refused_status(error).is_none_or(|status| status >= 500 || matches!(status, 401 | 408 | 429))
-        }
+        SyncError::Relay(_) => true,
+        SyncError::Refused { status, .. } => *status >= 500 || matches!(status, 401 | 408 | 429),
         _ => false,
     }
+}
+
+/// What a person reads whose device's clock is not the relay's, which says `now`.
+fn wrong_clock(now: u64) -> String {
+    let here = now_s();
+    let way = if here > now { "ahead of" } else { "behind" };
+    format!("this device's clock is wrong by {} seconds: {way} the relay's", here.abs_diff(now))
 }
 
 fn not_published() -> SyncError {
@@ -116,25 +127,28 @@ impl<'a> Client<'a> {
             .transport
             .send_dated(method, &url, &headers, body)
             .map_err(|e| SyncError::Unreachable(format!("{}: {e}", self.base)))?;
-        // The relay takes a request signed within five minutes of its own time; it refuses any other like one of a
-        // device it does not know.
+        // The relay takes a request signed within five minutes of its own time. One up to 0.10.0 refuses any other like
+        // one of a device it does not know: then the time of its answer tells.
         if status == 401
             && let Some(date) = date
             && now_s().abs_diff(date) > MAX_SKEW
+            && serde_json::from_slice(&answer).ok().and_then(|answer: Value| RefusalCode::of(&answer)).is_none()
         {
-            let (off, way) = if now_s() > date { (now_s() - date, "ahead of") } else { (date - now_s(), "behind") };
-            let error = json!({ "error": format!("{WRONG_CLOCK} by {off} seconds: {way} the relay's") });
-            return Ok((status, serde_json::to_vec(&error).expect("JSON")));
+            return Ok((status, serde_json::to_vec(&json!({ "code": "clock", "now": date })).expect("JSON")));
         }
         Ok((status, answer))
     }
 
     pub(super) fn refused(status: u16, body: &[u8]) -> SyncError {
-        let message = serde_json::from_slice::<Value>(body)
-            .ok()
-            .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_owned))
-            .unwrap_or_else(|| String::from_utf8_lossy(body).into_owned());
-        relay_error(format!("refused ({status}): {message}"))
+        let answer = serde_json::from_slice::<Value>(body).ok();
+        let code = answer.as_ref().and_then(RefusalCode::of);
+        let message = match code {
+            Some(RefusalCode::Clock { now: Some(now) }) => wrong_clock(now),
+            _ => answer
+                .and_then(|answer| answer.get("error").and_then(Value::as_str).map(str::to_owned))
+                .unwrap_or_else(|| String::from_utf8_lossy(body).into_owned()),
+        };
+        SyncError::Refused { status, code, message }
     }
 
     pub(super) fn json<T: DeserializeOwned>(

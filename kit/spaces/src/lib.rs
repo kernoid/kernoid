@@ -42,9 +42,19 @@ pub enum SyncError {
     /// The encryption: a key, a signature, a record.
     #[error(transparent)]
     Encryption(#[from] EncryptionError),
-    /// The relay refused, or answered with what is not an answer.
+    /// The relay answered with what is not an answer, or not what it has to.
     #[error("the relay: {0}")]
     Relay(String),
+    /// The relay refused.
+    #[error("the relay: refused ({status}): {message}")]
+    Refused {
+        /// The HTTP status.
+        status: u16,
+        /// Why, if the relay says so: those up to 0.10.0 do not.
+        code: Option<RefusalCode>,
+        /// Why, for a person to read.
+        message: String,
+    },
     /// The relay could not be reached: the device is offline, or the relay is down. What a space of streams wrote
     /// waits in its outbox ([`streams::Streams::sync`] sends it).
     #[error("the relay cannot be reached: {0}")]
@@ -60,6 +70,46 @@ pub enum SyncError {
     /// What was asked does not fit the state of the space.
     #[error("{0}")]
     State(String),
+}
+
+/// Why a relay refused a request (KPR 0012, 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RefusalCode {
+    /// The device is not, or no longer, one of the space.
+    Removed,
+    /// The device's clock is wrong; `now` is the relay's time in seconds since 1970, if it says it.
+    Clock { now: Option<u64> },
+    /// The account of the device's person, or its tenant, is deactivated.
+    Deactivated,
+    /// The device may not do this.
+    NotAllowed,
+    /// The stream is at a newer generation than the request's token – `latest`, if the relay says it.
+    Generation { latest: Option<u32> },
+    /// The relay has no room, for now.
+    Full,
+    /// The request is larger than the relay takes any.
+    TooLarge,
+    /// The same request may be taken if it is sent again.
+    Again,
+}
+
+impl RefusalCode {
+    /// What an answer says; None for one without a code, and for a code this version does not know.
+    fn of(answer: &serde_json::Value) -> Option<Self> {
+        let number = |name: &str| answer.get(name).and_then(serde_json::Value::as_u64);
+        Some(match answer.get("code")?.as_str()? {
+            "removed" => Self::Removed,
+            "clock" => Self::Clock { now: number("now") },
+            "deactivated" => Self::Deactivated,
+            "not_allowed" => Self::NotAllowed,
+            "generation" => Self::Generation { latest: number("latest").and_then(|latest| latest.try_into().ok()) },
+            "full" => Self::Full,
+            "too_large" => Self::TooLarge,
+            "again" => Self::Again,
+            _ => return None,
+        })
+    }
 }
 
 fn state_error(message: impl Into<String>) -> SyncError {

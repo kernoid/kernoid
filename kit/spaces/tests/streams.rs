@@ -867,7 +867,10 @@ enum Do {
     LoseAnswer,
     /// The relay cannot be reached.
     Fail,
+    /// A refusal in words alone, as of a relay up to 0.10.0, at the time given.
     Answer(u16, &'static str, Option<u64>),
+    /// A refusal with a code, without the time a browser does not show either.
+    Say(u16, serde_json::Value),
     /// The relay's answer to `follow`, with at most so many records of a stream; it has `more` then.
     Shorten(usize),
 }
@@ -935,6 +938,7 @@ impl Transport for Wire {
                 }
                 Ok((status, serde_json::to_vec(&answer).unwrap(), date))
             }
+            Do::Say(status, answer) => Ok((status, answer.to_string().into_bytes(), None)),
             Do::Answer(status, text, date) => Ok((status, json!({ "error": text }).to_string().into_bytes(), date)),
         }
     }
@@ -1200,6 +1204,60 @@ fn a_refusal_that_may_pass_is_not_final() {
         house.laptop.sync(&space).unwrap();
         assert_eq!(titles(&house.laptop, &space, &folder).contains(&title), stays, "{status} {text}");
     }
+}
+
+/// What the relay means is in its code, whatever its words are.
+#[test]
+fn a_refusal_is_told_by_its_code() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    for (n, (status, answer, stays)) in [
+        (413, json!({ "code": "full", "error": "kein Platz" }), true),
+        (409, json!({ "code": "again", "error": "noch einmal" }), true),
+        (403, json!({ "code": "generation", "latest": 1, "error": "zu alt" }), true),
+        (413, json!({ "code": "too_large", "error": "the storage" }), false),
+        (403, json!({ "code": "not_allowed", "error": "not with this token" }), false),
+        // A code of a later version: the words count.
+        (413, json!({ "code": "unheard_of", "error": "the storage this relay has for spaces is used up" }), true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let said = answer.clone();
+        house.phone_wire.does(move |method, target, _| match method {
+            "POST" if target.ends_with("/records") => Do::Say(status, said.clone()),
+            _ => Do::Pass,
+        });
+        let title = format!("note {n}");
+        assert_eq!(house.phone.write(&space, &folder, &note(&title)).is_ok(), stays, "{status} {answer}");
+        assert_eq!(house.phone.queued(&space).unwrap(), usize::from(stays), "{status} {answer}");
+        house.phone_wire.passes();
+        let report = house.phone.sync(&space).unwrap();
+        assert_eq!((report.sent, report.queued), (usize::from(stays), 0), "{status} {answer}: {report:?}");
+    }
+}
+
+#[test]
+fn only_the_relay_s_word_removes_a_device() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let space = house.space.clone();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    for (answer, removed) in [
+        (json!({ "code": "clock", "now": now + 3600, "error": "die Uhr" }), false),
+        (json!({ "code": "deactivated", "error": "gesperrt" }), false),
+        (json!({ "error": "log in at the proxy first" }), false),
+        (json!({ "code": "removed", "error": "unbekannt" }), true),
+    ] {
+        let said = answer.clone();
+        house.phone_wire.does(move |_, _, _| Do::Say(401, said.clone()));
+        let error = house.phone.sync(&space).unwrap_err();
+        assert_eq!(kernoid_spaces::streams::is_removed(&error), removed, "{answer}: {error}");
+        assert_eq!(error.to_string().contains("clock is wrong by 3"), answer["code"] == "clock", "{error}");
+    }
+    house.phone_wire.passes();
+    house.phone.sync(&space).unwrap();
 }
 
 #[test]

@@ -69,16 +69,20 @@ pub fn parse_request(domain: Domain, header: &str) -> Option<(DeviceKeyId, u64, 
     Some((Sha256Hash(id), time.parse().ok()?, from_base64url(signature)?))
 }
 
-/// The device of the roster that signed a request, if its time is within 300 seconds of `now`.
+/// How far the time of a request may be from the relay's, in seconds.
+pub const REQUEST_SKEW: u64 = 300;
+
+/// The device of the roster that signed a request, if its time is within [`REQUEST_SKEW`] of `now`.
 pub fn verify_request<'a>(roster: &'a Roster, header: &str, request: &Request<'_>, now: u64) -> Option<&'a Device> {
     let (id, ..) = parse_request(roster.domain, header)?;
     let device = roster.device(&id)?;
     signed_request(roster.domain, device, header, request, now).then_some(device)
 }
 
-/// Whether `device` – one not in a roster yet, which asked to join – signed a request, within 300 seconds of `now`.
+/// Whether `device` – one not in a roster yet, which asked to join – signed a request, within [`REQUEST_SKEW`] of
+/// `now`.
 pub fn signed_request(domain: Domain, device: &Device, header: &str, request: &Request<'_>, now: u64) -> bool {
     let Some((id, time, signature)) = parse_request(domain, header) else { return false };
     let message = request_message(request.method, request.path, time, request.body, request.read, request.write);
-    id == device.id && now.abs_diff(time) <= 300 && device.verify(domain, &message, &signature)
+    id == device.id && now.abs_diff(time) <= REQUEST_SKEW && device.verify(domain, &message, &signature)
 }

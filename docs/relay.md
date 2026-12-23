@@ -127,9 +127,9 @@ bytes = 53687091200   # 50 GiB
 | `log.filter` | `info` | targets and levels, e.g. `info,kernoid_relay=debug`; without it `RUST_LOG` |
 | `log.format` | `text` | or `json` |
 
-`0` is no limit. What exceeds a limit of storage is refused with `413` and a reason, which the program on the device
-gets to see; nothing that is stored goes away. Changes of members and of keys are still taken up to 16 MiB beyond it, so
-that somebody can be removed from a full space. Too many requests are answered with `429`; devices keep what they
+`0` is no limit. What exceeds a limit of storage is refused with `413`, the code `full` and a reason,
+which the program on the device gets to see; nothing that is stored goes away. Changes of members and of keys are still
+taken up to 16 MiB beyond it, so that somebody can be removed from a full space. Too many requests are answered with `429`; devices keep what they
 wanted to send, and send it later. A connection is closed when nothing is asked on
 it for 30 seconds – over HTTP/2, when it asks nothing in the first 30 seconds, or stops answering. The system must let
 the program open more files than `limits.connections`; many allow 1024, and macOS 256 (`ulimit -n`).

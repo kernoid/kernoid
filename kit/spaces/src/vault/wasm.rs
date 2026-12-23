@@ -3,7 +3,8 @@
 //! which the page saves as bytes (IndexedDB) after each change and gives back when it opens them again. The relay is
 //! reached through a function of the page – synchronous, so it runs in a worker (a synchronous `XMLHttpRequest`):
 //! `send(method, url, headers, body)` returns `{ status, body, date }`, `headers` being pairs, `body` a `Uint8Array` or
-//! null and `date` the answer's header `Date` or null (it may be left out: a wrong clock then looks like a removal). Identities and names go in and out as text, lists as JSON.
+//! null and `date` the answer's header `Date` or null (it may be left out: at a relay up to 0.10.0 a wrong clock
+//! then looks like a removal). Identities and names go in and out as text, lists as JSON.
 
 use std::sync::Arc;
 

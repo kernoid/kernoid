@@ -84,12 +84,18 @@ struct Call<'a> {
     write: Option<String>,
     /// What the signature is made over instead of the body sent: a request changed on its way.
     signed: Option<Vec<u8>>,
+    /// How far the device's clock is off, in seconds.
+    off: i64,
 }
 
 async fn send(app: &Router, method: &str, path: &str, call: Call<'_>, body: Vec<u8>) -> (StatusCode, Vec<u8>) {
     let mut request = Request::builder().method(method).uri(path).header("content-type", "application/json");
     if let Some(keys) = call.keys {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            .saturating_add_signed(call.off);
         let signed = Signed {
             method,
             path,
@@ -270,6 +276,64 @@ async fn streams_are_read_and_written_with_their_tokens(app: Router) {
     assert_eq!(send(&app, "PUT", &original, with(None, Some(&new_write)), sealed.clone()).await.0, StatusCode::CREATED);
     let (status, bytes) = send(&app, "GET", &original, with(Some(&read), None), vec![]).await;
     assert_eq!((status, bytes == sealed), (StatusCode::OK, true));
+}
+
+on_each!(a_refusal_says_why_in_a_code);
+async fn a_refusal_says_why_in_a_code(app: Router) {
+    let phone = HybridKeys::generate(D);
+    let founding = found(D, &space(), &phone, "alice-phone".parse().unwrap(), None, None).unwrap();
+    let founder = Call { founder: true, ..Call::default() };
+    send(&app, "POST", &path("roster"), founder, to_root(&founding.record).unwrap()).await;
+    let (stream, key, next) = (StreamId::generate(), StreamKey::generate(), StreamKey::generate());
+    let me = || Call { keys: Some(&phone), ..Call::default() };
+    let with = |write: String| Call { write: Some(write), ..me() };
+    let write = key.token_text(D, Token::Write, &stream, 0);
+    let made = path(&format!("streams/{stream}"));
+    assert_eq!(send(&app, "PUT", &made, me(), tokens(&key, &stream, 0)).await.0, 201);
+    let generations = format!("{made}/generations");
+    assert_eq!(send(&app, "POST", &generations, with(write.clone()), tokens(&next, &stream, 1)).await.0, 201);
+
+    let refused = async |method: &str, path: &str, call: Call<'_>, body: Vec<u8>, status: u16| {
+        let (answered, body) = send(&app, method, path, call, body).await;
+        let answer = json(&body);
+        assert_eq!(answered, status, "{answer}");
+        assert!(answer["error"].is_string(), "{answer}");
+        answer
+    };
+    // Whose key the space does not know, whose clock is wrong – with either –, and what was changed on its way.
+    let (roster, stranger) = (path("roster?after=-1"), HybridKeys::generate(D));
+    let call = Call { keys: Some(&stranger), ..Call::default() };
+    assert_eq!(refused("GET", &roster, call, vec![], 401).await["code"], "removed");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    for (keys, off) in [(&phone, 3600), (&phone, -3600), (&stranger, 3600)] {
+        let answer = refused("GET", &roster, Call { keys: Some(keys), off, ..Call::default() }, vec![], 401).await;
+        assert_eq!(answer["code"], "clock", "{answer}");
+        assert!(answer["now"].as_u64().unwrap().abs_diff(now) < 60, "{answer}");
+    }
+    let changed = Call { signed: Some(b"other".to_vec()), ..me() };
+    assert!(refused("GET", &roster, changed, vec![], 401).await["code"].is_null());
+
+    // The key of the generation before, one of no generation, and none.
+    let sealed = next.seal_original(D, &stream, b"late");
+    let original = format!("{made}/originals/{}", Sha256Hash::of(&sealed));
+    let answer = refused("PUT", &original, with(write), sealed.clone(), 403).await;
+    assert_eq!((&answer["code"], &answer["latest"]), (&json!("generation"), &json!(1)), "{answer}");
+    let foreign = StreamKey::generate().token_text(D, Token::Write, &stream, 0);
+    for call in [with(foreign), me()] {
+        let answer = refused("PUT", &original, call, sealed.clone(), 403).await;
+        assert_eq!((&answer["code"], &answer["latest"]), (&json!("generation"), &Value::Null), "{answer}");
+    }
+    let follow = json!([{ "stream": stream, "after": 0, "read": "AAAA" }]);
+    let answer = json(&send(&app, "POST", &path("follow"), me(), serde_json::to_vec(&follow).unwrap()).await.1);
+    assert_eq!(answer["streams"][stream.as_str()]["code"], "generation", "{answer}");
+
+    // What nobody may, and what is too large for any relay.
+    let person = path(&format!("streams/{}", StreamId::of_person(D, &space(), &founding.person)));
+    let answer = refused("PUT", &person, me(), tokens(&key, &stream, 0), 403).await;
+    assert_eq!(answer["code"], "not_allowed");
+    let answer = refused("PUT", &original, me(), vec![0; kernoid_relay::MAX_BODY + 1], 413).await;
+    assert_eq!(answer["code"], "too_large");
+    assert!(answer["error"].as_str().unwrap().contains("length limit"), "for devices up to 0.10.0: {answer}");
 }
 
 on_each!(a_removed_device_gets_nothing_and_sealed_links_need_no_token);
@@ -799,7 +863,8 @@ async fn a_tenant_s_quota_is_for_all_that_is_kept(pool: PgPool) {
         assert!(streams < 1000);
     };
     assert_eq!(refused.0, StatusCode::PAYLOAD_TOO_LARGE);
-    assert!(String::from_utf8_lossy(&refused.1).contains("quota"), "{}", String::from_utf8_lossy(&refused.1));
+    let answer = json(&refused.1);
+    assert!(answer["error"].as_str().unwrap().contains("quota") && answer["code"] == "full", "{answer}");
     assert!(used().await <= 230_000);
     // The roster still goes on: somebody can be removed.
     let record = written.roster.next(RosterRecord::blank(&space())).sign(&written.phone);

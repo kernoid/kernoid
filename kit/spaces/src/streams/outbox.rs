@@ -12,11 +12,11 @@ use kernoid_crypt::stream::{Permission, PersonId, StreamId, StreamKey, StreamRec
 use serde::{Deserialize, Serialize};
 
 use super::Streams;
-use super::client::{Client, Tokens, refusal, refused_status, stream_tokens, transient};
+use super::client::{Client, Tokens, refused_status, stream_tokens, transient};
 use super::joining::now_s;
 use super::sync::StreamsReport;
 use crate::store::streams::{Outgoing, Parent, StreamBackend};
-use crate::{SyncError, state_error};
+use crate::{RefusalCode, SyncError, state_error};
 
 /// An entry of the outbox the relay refused for good.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -312,9 +312,8 @@ impl<B: StreamBackend> Streams<B> {
         if changed { self.save_state(space, &state) } else { Ok(()) }
     }
 
-    /// Whether an entry the relay refused – after this device read what is new – may still be taken later. The relay
-    /// says why in words alone, and those of the relays there are are told apart here; what it says otherwise is meant
-    /// for good.
+    /// Whether an entry the relay refused – after this device read what is new – may still be taken later. A relay
+    /// up to 0.10.0 says why in words alone, which are told apart here; what it says otherwise is meant for good.
     fn refusal(
         &self,
         space: &SpaceId,
@@ -322,7 +321,14 @@ impl<B: StreamBackend> Streams<B> {
         entry: &Outgoing,
         error: &SyncError,
     ) -> Result<Refusal, SyncError> {
-        let Some((status, text)) = refusal(error) else { return Ok(Refusal::Final) };
+        let SyncError::Refused { status, code, message: text } = error else { return Ok(Refusal::Final) };
+        let latest = match code {
+            Some(RefusalCode::Full) => return Ok(Refusal::NoRoom),
+            Some(RefusalCode::Again) => return Ok(Refusal::ForNow),
+            Some(RefusalCode::Generation { latest }) => Some(*latest),
+            Some(_) => return Ok(Refusal::Final),
+            None => None,
+        };
         Ok(match status {
             // One request larger than the relay takes any is as large the next time.
             413 if text.contains("length limit") => Refusal::Final,
@@ -334,7 +340,7 @@ impl<B: StreamBackend> Streams<B> {
             409 if text.contains("ask again") => Refusal::ForNow,
             // The newest generation is one this device cannot open yet: whoever makes it links it last – unless this
             // device may no longer write, or the stream is gone.
-            403 if text.contains("token") || text.contains("latest generation") => {
+            403 if latest.is_some() || text.contains("token") || text.contains("latest generation") => {
                 let permission = if entry.kind == "purge" { Permission::Purge } else { Permission::Write };
                 let stream = above(entry).unwrap_or_else(|| entry.stream.clone());
                 if self.may(space, permission).is_err()
@@ -344,7 +350,10 @@ impl<B: StreamBackend> Streams<B> {
                     return Ok(Refusal::Final);
                 }
                 let (generation, key) = self.current(space, &stream)?;
-                if self.is_open_with(space, client, &stream, &key, generation)? {
+                // The relay says so, or the stream still opens with the key this device has.
+                if latest.flatten().is_some_and(|latest| latest > generation)
+                    || self.is_open_with(space, client, &stream, &key, generation)?
+                {
                     Refusal::ForNow
                 } else {
                     Refusal::Final

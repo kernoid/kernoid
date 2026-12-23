@@ -26,7 +26,7 @@ pub use links::{link_context, link_to_person, new_space_generation, new_space_ge
 pub use peer::{ChannelProof, Fork, ForkedBranch, MAX_BRANCH_RECORDS, PeerRole, Resolved, RosterTree};
 pub use record::{LinkBody, RecordKind, StreamRecord, Writer};
 pub use request::{
-    READ_HEADER, Request, WRITE_HEADER, parse_request, request_signature, signed_request, verify_request,
+    READ_HEADER, REQUEST_SKEW, Request, WRITE_HEADER, parse_request, request_signature, signed_request, verify_request,
 };
 pub use roster::{
     Device, DeviceKeyId, Permission, Person, PersonKey, PersonLink, PersonPermissions, Roster, RosterProblem,

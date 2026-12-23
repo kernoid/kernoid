@@ -27,15 +27,17 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, State},
-    http::{Extensions, HeaderMap, Method, StatusCode, Uri},
+    http::{Extensions, HeaderMap, Method, StatusCode, Uri, header::CONTENT_TYPE},
+    middleware::map_response,
+    response::{IntoResponse, Response},
     routing::{get, post, put},
 };
 use kernoid_base::{Sha256Hash, SpaceId, from_base64url, from_root, to_root};
 use kernoid_crypt::{
     Domain,
     stream::{
-        Device, Joining, Permission, RecordKind, Request, Roster, RosterProblem, RosterRecord, StreamId, StreamRecord,
-        parse_request, signed_request, verify_request,
+        Device, Joining, Permission, REQUEST_SKEW, RecordKind, Request, Roster, RosterProblem, RosterRecord, StreamId,
+        StreamRecord, parse_request, signed_request, verify_request,
     },
 };
 use kernoid_db::{
@@ -48,13 +50,15 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    MAX_BODY, MAX_REQUESTS, QUOTA_USED_UP, REQUEST_LIFETIME, Relay, RelayError,
+    Code, MAX_BODY, MAX_REQUESTS, QUOTA_USED_UP, REQUEST_LIFETIME, Relay, RelayError,
     around::Place,
-    bad, forbidden, not_found, now, of_tenant, refused, space_id,
+    bad, forbidden, full, not_found, now, of_tenant, refused, removed, space_id,
     tables::{self, of, of_space, of_stream},
+    wrong_token,
 };
 
 pub use kernoid_crypt::stream::{READ_HEADER, WRITE_HEADER};
+const OLD_TOKEN: &str = "the write token of the latest generation is needed";
 /// How many records a page holds at most.
 const PAGE: u32 = 1000;
 /// How many streams one `follow` may name.
@@ -129,7 +133,7 @@ impl Relay {
             };
             if !same {
                 self.forget(space.as_str());
-                return Err(refused(StatusCode::CONFLICT, "the space changed: ask again"));
+                return Err(refused(StatusCode::CONFLICT, "the space changed: ask again").with(Code::Again));
             }
         }
         let mut grown = false;
@@ -170,14 +174,25 @@ impl Relay {
         let token = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
         let request =
             Request { method: method.as_str(), path, body, read: token(READ_HEADER), write: token(WRITE_HEADER) };
-        let device = verify_request(&roster, header, &request, now())
-            .cloned()
-            .ok_or_else(|| refused(StatusCode::UNAUTHORIZED, "not signed by a device of this space"))?;
+        let now = now();
+        let Some(device) = verify_request(&roster, header, &request, now).cloned() else {
+            // The time first: until it is right, nothing can be said about the device.
+            return Err(match parse_request(domain, header) {
+                Some((_, time, _)) if now.abs_diff(time) > REQUEST_SKEW => {
+                    refused(StatusCode::UNAUTHORIZED, "this device's clock is wrong: not signed at the relay's time")
+                        .with(Code::Clock { now })
+                }
+                Some((id, ..)) if roster.device(&id).is_none() => removed(),
+                _ => refused(StatusCode::UNAUTHORIZED, "the signature is not one of this request"),
+            });
+        };
         if permission.is_some_and(|p| !device.may(p)) {
             return Err(forbidden("not allowed"));
         }
         if self.deactivated(space, &roster, &device).await? {
-            return Err(refused(StatusCode::UNAUTHORIZED, "the device's account is deactivated"));
+            return Err(
+                refused(StatusCode::UNAUTHORIZED, "the device's account is deactivated").with(Code::Deactivated)
+            );
         }
         Ok((roster, device))
     }
@@ -222,10 +237,10 @@ impl Relay {
         headers: &HeaderMap,
         header: &str,
     ) -> Result<i32, RelayError> {
-        let hash = token_hash(headers, header).ok_or_else(|| forbidden("a token of the stream is needed"))?;
+        let hash = token_hash(headers, header).ok_or_else(|| wrong_token("a token of the stream is needed", None))?;
         let field = if header == READ_HEADER { "read_hash" } else { "write_hash" };
         let generation = self.generation_of(space, stream, field, hash).await?;
-        generation.ok_or_else(|| forbidden("not a token of this stream"))
+        generation.ok_or_else(|| wrong_token("not a token of this stream", None))
     }
 
     /// The generation with this hash of a token.
@@ -246,7 +261,7 @@ impl Relay {
         let shown = self.token(space, stream, headers, WRITE_HEADER).await?;
         let latest = self.latest_generation(space, stream).await?.ok_or_else(not_found)?;
         if shown != latest {
-            return Err(forbidden("the write token of the latest generation is needed"));
+            return Err(wrong_token(OLD_TOKEN, Some(latest)));
         }
         Ok(latest)
     }
@@ -267,9 +282,7 @@ impl Relay {
         permission: Permission,
     ) -> Result<Roster, RelayError> {
         let roster = self.roster(Some(tx), domain, space).await?;
-        let known = roster
-            .device(&device.id)
-            .ok_or_else(|| refused(StatusCode::UNAUTHORIZED, "not signed by a device of this space"))?;
+        let known = roster.device(&device.id).ok_or_else(removed)?;
         if !known.may(permission) {
             return Err(forbidden("not allowed"));
         }
@@ -292,11 +305,10 @@ impl Relay {
         spare: i64,
     ) -> Result<(), RelayError> {
         let limits = self.around.limits().unwrap_or_default();
-        let full = |message: &str| Err(refused(StatusCode::PAYLOAD_TOO_LARGE, message));
         if let Some(most) = limits.space {
             let held = tx.get(tables::space(space.as_str()).read(&["bytes"])).await?.ok_or_else(not_found)?;
             if held.get::<i64>("bytes")?.saturating_add(more) > most.saturating_add(spare) {
-                return full("the space holds as much as it may on this relay");
+                return Err(full("the space holds as much as it may on this relay"));
             }
         }
         if limits.tenant.is_none() && allowance.quota.is_none() {
@@ -304,10 +316,10 @@ impl Relay {
         }
         let used = tx.sum(of_tenant(allowance.tenant), "bytes").await?.saturating_add(more);
         if limits.tenant.is_some_and(|most| used > most.saturating_add(spare)) {
-            return full("the storage this relay has for spaces is used up");
+            return Err(full("the storage this relay has for spaces is used up"));
         }
         if allowance.quota.is_some_and(|most| used > most.saturating_add(spare)) {
-            return full(QUOTA_USED_UP);
+            return Err(full(QUOTA_USED_UP));
         }
         Ok(())
     }
@@ -336,7 +348,7 @@ impl Relay {
     async fn one_more_space(&self, tx: &mut Tx<'_>, tenant: Uuid) -> Result<(), RelayError> {
         let Some(most) = self.around.limits().and_then(|limits| limits.spaces) else { return Ok(()) };
         if tx.count(of_tenant(tenant), most.saturating_add(1)).await? > u64::from(most) {
-            return Err(refused(StatusCode::PAYLOAD_TOO_LARGE, "this relay holds as many spaces as it may"));
+            return Err(full("this relay holds as many spaces as it may"));
         }
         Ok(())
     }
@@ -413,6 +425,18 @@ pub(crate) fn routes() -> Router<Relay> {
         .route("/relay/{scheme}/v2/spaces/{space}/follow", post(follow))
         .route("/relay/{scheme}/v2/spaces/{space}/requests", get(requests).post(add_request))
         .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(map_response(say_too_large))
+}
+
+/// A body larger than the relay takes is refused in words of the framework: a device must know it from a relay without
+/// room, and from what stands before it.
+async fn say_too_large(answer: Response) -> Response {
+    let ours = answer.headers().get(CONTENT_TYPE).is_some_and(|kind| kind.as_bytes().starts_with(b"application/json"));
+    if answer.status() != StatusCode::PAYLOAD_TOO_LARGE || ours {
+        return answer;
+    }
+    let text = format!("length limit exceeded: a request holds at most {MAX_BODY} bytes");
+    refused(StatusCode::PAYLOAD_TOO_LARGE, text).with(Code::TooLarge).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -439,10 +463,10 @@ async fn roster(
     };
     // The roster names the space's persons and devices: it is for them, and for a device that asked to join – which
     // must see whether it was taken in.
-    if relay.device(domain, &space, &headers, &method, &uri, &[], None).await.is_err()
+    if let Err(error) = relay.device(domain, &space, &headers, &method, &uri, &[], None).await
         && !relay.asked_to_join(domain, &space, &headers, &method, &uri).await?
     {
-        return Err(refused(StatusCode::UNAUTHORIZED, "not signed by a device of this space"));
+        return Err(error);
     }
     let after = op::above("seq", query.after.unwrap_or(-1));
     let rows = relay.db.find(of_space("relay_roster", space.as_str()).when(after).read(&["canonical"])).await?;
@@ -575,8 +599,9 @@ async fn latest_generation(tx: &mut Tx<'_>, space: &SpaceId, stream: &StreamId) 
 
 /// Refuses what was to be written with the token of `shown`, if the stream has moved on since that was checked.
 async fn still_latest(tx: &mut Tx<'_>, space: &SpaceId, stream: &StreamId, shown: i32) -> Result<(), RelayError> {
-    if latest_generation(tx, space, stream).await?.ok_or_else(not_found)? != shown {
-        return Err(forbidden("the write token of the latest generation is needed"));
+    let latest = latest_generation(tx, space, stream).await?.ok_or_else(not_found)?;
+    if latest != shown {
+        return Err(wrong_token(OLD_TOKEN, Some(latest)));
     }
     Ok(())
 }
@@ -750,7 +775,7 @@ async fn add_record(
     if !sealed_into_inbox {
         let latest = relay.latest_token(&space, &stream, &headers).await?;
         if record.kind != RecordKind::Sealed && i64::from(record.generation) != i64::from(latest) {
-            return Err(forbidden("a record is of the stream's latest generation"));
+            return Err(wrong_token("a record is of the stream's latest generation", Some(latest)));
         }
         shown = Some(latest);
     }
@@ -858,7 +883,7 @@ async fn follow(
                     relay.records_for(&space, &item.stream, generation, item.after, PAGE, &mut left).await?;
                 json!({ "records": records, "more": more })
             }
-            None => json!({ "error": "not a token of this stream" }),
+            None => json!({ "error": "not a token of this stream", "code": "generation" }),
         };
         streams.insert(item.stream.to_string(), answer);
     }
@@ -892,7 +917,7 @@ async fn add_original(
     if let Some(quota) = allowance.quota
         && relay.used(tenant).await?.saturating_add(size) > quota
     {
-        return Err(refused(StatusCode::PAYLOAD_TOO_LARGE, QUOTA_USED_UP));
+        return Err(full(QUOTA_USED_UP));
     }
     let key = format!("relay/{}/{}/{}", space.as_str(), stream.as_str(), expected.hex());
     let place = relay.around.place(&relay.db, tenant, key, body).await?;
@@ -922,7 +947,8 @@ async fn add_original(
                 return Err(refused(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "the original is being removed: send it again later",
-                ));
+                )
+                .with(Code::Again));
             }
         }
         Ok::<_, RelayError>(added)

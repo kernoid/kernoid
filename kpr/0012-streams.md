@@ -177,6 +177,23 @@ Below `/relay/<scheme>/v2/spaces/{space}/`:
   together. Where there are more, `more` is true – also with no records, for a stream the answer did not come to – and
   the device asks again after the last position. `follow` takes at most 1000 streams at once.
 - The relay keeps the rosters it has checked and reads only what was added.
+- **Refusals.** A refusal is a JSON object with `error`, a text for people that may change, and – where a device has to
+  tell it from others – `code`, which does not. A refusal without a code is one the table does not name; a device takes a
+  code it does not know like none.
+
+  | `code` | Status | What it says |
+  |---|---|---|
+  | `removed` | 401 | the space has no such device (any more) |
+  | `clock` | 401 | the request was signed more than 300 seconds off the relay's time, which is `now` (seconds since 1970); said before anything about the device |
+  | `deactivated` | 401 | the account of the device's person, or its tenant, is deactivated; the device is still one of the space |
+  | `not_allowed` | 403 | the device may not do this, or nobody may |
+  | `generation` | 403 | not a token of the stream, or one of a generation before the latest, which `latest` then names; also `code` of a stream in the answer to `follow` |
+  | `full` | 413 | no room in the space or for the tenant, or no more spaces: later perhaps |
+  | `too_large` | 413 | more than the relay takes in one request, ever |
+  | `again` | 409, 503 | the same request may be taken if it is sent again |
+
+  Only `removed` says that a device was removed. Relays up to 0.10.0 send no codes: from them a device goes by status and
+  text, and by the answer's `Date` for its clock.
 - Storage, quotas and limits are as in section 14, in the tables `relay_roster`, `relay_streams`,
   `relay_stream_tokens`, `relay_stream_records` and `relay_stream_originals`.
 - The relay learns identities, sizes and times of streams and which streams a device follows together, not their
@@ -204,8 +221,9 @@ receiving key is the one the roster published.
 **Invitations.** An invited device gets the permissions the invitation was made with (`invite_with`; `invite` gives
 `write` if the inviting device may write, otherwise nothing, i.e. reading), whatever its request asks for, and never
 more than the inviting device has when it adds it. The permissions stay with the inviting device; the invitation does
-not carry them. A request the roster's rules refuse is passed over. A person who asked to join checks that the roster
-gives the person the key its device made.
+not carry them. An invitation is good for 24 hours and once: the inviting device takes nobody in after that. A request
+the roster's rules refuse is passed over. A person who asked to join checks that the roster gives the person the key its
+device made.
 
 **Permissions of persons.** A roster record MAY carry `set_permissions`
 (`[{"person": …, "permissions": [...]}]`, one entry per person; requires `members`). From that record on, every device
@@ -320,17 +338,18 @@ The protocol is unchanged; what changes is when a device sends.
   another device at the same time (409), the device reads the space again – if its record came back, it was taken – and
   otherwise seals the entry anew, once.
 - **Refused for now** – another device registered a new generation and did not link its key yet, or the relay has no
-  room (413) – the entry waits, with everything that needs it: what follows of its stream, and links below it. Other
+  room (`full`) – the entry waits, with everything that needs it: what follows of its stream, and links below it. Other
   streams go on. `Streams::delayed` names such entries with what the relay said. One that waits for another device is
   refused for good after a week; one that waits for room is not.
 - **Refused for good** – `write` lost, the person taken out of the stream's audience, the stream purged – the entry
   leaves the outbox and is named in `StreamsReport::rejected`; what it wrote stays on the writing device only.
 - **Not sendable now** – the relay unreachable (`SyncError::Unreachable`), busy, too slow or failing – the entry waits
   (`StreamsReport::queued`, `Streams::queued`); the operation does not fail.
-- **A wrong clock.** The relay refuses a request signed more than five minutes off its own time like one of a device it
-  does not know (401). A device compares its clock with the `Date` of that answer before it takes the refusal for its
-  removal, and says that its clock is wrong. A vault a device was removed from is forgotten there only when nothing
-  waits in its outbox; what waits is sent once the device came in again.
+- **A wrong clock.** The relay refuses a request signed more than five minutes off its own time as such (`clock`,
+  section 5), and the device says that its clock is wrong, and by how much. A relay without codes refuses it like one of a
+  device it does not know: there the device compares its clock with the `Date` of the answer before it takes the refusal
+  for its removal. A vault a device was removed from is forgotten there only when nothing waits in its outbox; what waits
+  is sent once the device came in again.
 - **Online only:** everything that writes the roster – inviting, joining, adding and removing devices and persons,
   recovering – and making a new generation (`renew`, `remove_from_group`), which first sends the outbox and fails while
   anything waits. A space on the device alone has one device and only the first generation of each stream until it is

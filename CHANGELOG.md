@@ -255,6 +255,11 @@ or root, and nobody else may write in it.
 
 ### Changed
 
+- **Refusals of the relay say why in a fixed `code`** (KPR 0012, 5) beside the text: `removed`, `clock` with the relay's
+  time, `deactivated`, `not_allowed`, `generation` with the latest one, `full`, `too_large`, `again`. Devices go by it
+  instead of by the text, also in browsers and behind proxies that hide the answer's `Date`. Old devices and old relays
+  work with new ones as before. In `kernoid-spaces` a refusal is now `SyncError::Refused` with status, `RefusalCode` and
+  text; it was `SyncError::Relay` with all in one text.
 - `POST /v1/idp-logins` answers with an address of kernoid (`/idp/start?login=…`), not of the provider.
 - Link proposals (REST, GraphQL, `@kernoid/sdk`) have the field `own`: started on the account's own page, to be confirmed
   with that session (`POST /v1/idp-logins/link`).
@@ -422,7 +427,7 @@ or root, and nobody else may write in it.
   waits in the outbox instead of being given up. `Streams::delayed` names what waits and why. (An original put without a
   store of originals, `Streams::with_blobs`, is sent at once as before and refused at once.)
 - Spaces: more than 1000 streams synchronise, and a synchronisation reads streams of more than 1000 records to their end.
-- Spaces: a wrong clock is reported as one, not as having been removed from the space. A vault is no longer forgotten
+- Spaces: a wrong clock is reported as one, not as having been removed from the space; neither is the 401 of a proxy. A vault is no longer forgotten
   while something written in it was not sent; it is sent once the device is in again.
 - Spaces: `join`, `recover` and `add_person` keep keys and codes before they send, and go on after a break. A recovery
   code is kept until a device came in with it (`Streams::recovery_codes`), so that changing the level of several members

@@ -102,18 +102,62 @@ pub struct Relay {
     rosters: v2::Rosters,
 }
 
-/// An error answered to a request, as `{"error": …}`.
+/// What a refusal says to the device's program besides its text (KPR 0012, 5): never changed once it is there, while the
+/// texts may be.
+#[derive(Debug, Clone, Copy)]
+enum Code {
+    /// The device is none of the space.
+    Removed,
+    /// The request was signed at another time than the relay's, `now` in seconds since 1970.
+    Clock { now: u64 },
+    /// The account of the device's person, or its tenant, is deactivated.
+    Deactivated,
+    /// The device may not do this, or nobody may.
+    NotAllowed,
+    /// Not the write token of the stream's latest generation – `latest`, if the token is of one before.
+    Generation { latest: Option<i32> },
+    /// There is no room, for now.
+    Full,
+    /// More than the relay takes in one request, ever.
+    TooLarge,
+    /// The same request may be taken if it is sent again.
+    Again,
+}
+
+/// An error answered to a request, as `{"error": …}`, with a `code` where it has one.
 #[derive(Debug)]
 pub struct RelayError {
     status: StatusCode,
     message: String,
+    code: Option<Code>,
     /// Another transaction was in the way: the same again may go through.
     again: bool,
 }
 
 impl IntoResponse for RelayError {
     fn into_response(self) -> Response {
-        (self.status, Json(json!({ "error": self.message }))).into_response()
+        let code = match self.code {
+            None => return (self.status, Json(json!({ "error": self.message }))).into_response(),
+            Some(Code::Removed) => json!({ "code": "removed" }),
+            Some(Code::Clock { now }) => json!({ "code": "clock", "now": now }),
+            Some(Code::Deactivated) => json!({ "code": "deactivated" }),
+            Some(Code::NotAllowed) => json!({ "code": "not_allowed" }),
+            Some(Code::Generation { latest: None }) => json!({ "code": "generation" }),
+            Some(Code::Generation { latest: Some(latest) }) => json!({ "code": "generation", "latest": latest }),
+            Some(Code::Full) => json!({ "code": "full" }),
+            Some(Code::TooLarge) => json!({ "code": "too_large" }),
+            Some(Code::Again) => json!({ "code": "again" }),
+        };
+        let mut answer = code;
+        answer["error"] = self.message.into();
+        (self.status, Json(answer)).into_response()
+    }
+}
+
+impl RelayError {
+    fn with(mut self, code: Code) -> Self {
+        self.code = Some(code);
+        self
     }
 }
 
@@ -128,7 +172,7 @@ impl From<kernoid_db::Error> for RelayError {
         match error {
             kernoid_db::Error::Again => {
                 let message = "the relay is busy: try again".into();
-                RelayError { status: StatusCode::SERVICE_UNAVAILABLE, message, again: true }
+                RelayError { status: StatusCode::SERVICE_UNAVAILABLE, message, code: Some(Code::Again), again: true }
             }
             // Removed between looking and writing.
             kernoid_db::Error::NoOwner => not_found(),
@@ -157,7 +201,7 @@ impl From<kernoid_store::BlobError> for RelayError {
 }
 
 fn refused(status: StatusCode, message: impl Into<String>) -> RelayError {
-    RelayError { status, message: message.into(), again: false }
+    RelayError { status, message: message.into(), code: None, again: false }
 }
 
 fn unavailable() -> RelayError {
@@ -169,7 +213,20 @@ fn bad(message: impl Into<String>) -> RelayError {
 }
 
 fn forbidden(message: impl Into<String>) -> RelayError {
-    refused(StatusCode::FORBIDDEN, message)
+    refused(StatusCode::FORBIDDEN, message).with(Code::NotAllowed)
+}
+
+/// A token that is not the one it takes; `latest` for one of a generation before.
+fn wrong_token(message: &str, latest: Option<i32>) -> RelayError {
+    refused(StatusCode::FORBIDDEN, message).with(Code::Generation { latest })
+}
+
+fn full(message: &str) -> RelayError {
+    refused(StatusCode::PAYLOAD_TOO_LARGE, message).with(Code::Full)
+}
+
+fn removed() -> RelayError {
+    refused(StatusCode::UNAUTHORIZED, "not signed by a device of this space").with(Code::Removed)
 }
 
 fn not_found() -> RelayError {
