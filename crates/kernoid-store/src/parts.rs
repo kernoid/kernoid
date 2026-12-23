@@ -49,7 +49,8 @@ pub fn part_key(prefix: &str, n: u32) -> String {
 }
 
 /// Stores `content` in parts below `prefix`, refusing more than `limit` bytes; every part is garbage at `due` unless
-/// [`keep`] takes it back.
+/// [`keep`] takes it back. However long the content takes to arrive, at its end at least half of the time until `due` is
+/// left to take it back: `due` moves on while it is stored.
 pub async fn put<S, E>(
     blobs: &BlobStore,
     pool: &PgPool,
@@ -104,7 +105,9 @@ where
     let mut hash = Sha256::new();
     let mut size: u64 = 0;
     let mut parts: u32 = 0;
-    let store = async |part: Bytes, parts: &mut u32| -> Result<(), PartsError> {
+    let wait = due.duration_since(Timestamp::now());
+    let mut due = due;
+    let store = async |part: Bytes, parts: &mut u32, due: Timestamp| -> Result<(), PartsError> {
         let key = part_key(prefix, *parts);
         let mut connection = pool.acquire().await?;
         garbage::mark(&mut connection, tenant, &key, due).await?;
@@ -115,6 +118,11 @@ where
     };
     while let Some(chunk) = content.next().await {
         let chunk = chunk.map_err(|error| PartsError::Source(error.to_string()))?;
+        let now = Timestamp::now();
+        if due.duration_since(now) < wait / 2 {
+            due = now + wait;
+            garbage::later(&mut *pool.acquire().await?, tenant, &format!("{prefix}/"), due).await?;
+        }
         size += chunk.len() as u64;
         if size > limit {
             return Err(PartsError::TooLarge { limit });
@@ -126,11 +134,11 @@ where
         buffer.extend_from_slice(&chunk);
         while buffer.len() >= PART_SIZE {
             let part = buffer.split_to(PART_SIZE).freeze();
-            store(part, &mut parts).await?;
+            store(part, &mut parts, due).await?;
         }
     }
     if !buffer.is_empty() {
-        store(buffer.freeze(), &mut parts).await?;
+        store(buffer.freeze(), &mut parts, due).await?;
     }
     if let Some(scan) = scan
         && let Err(refused) = scan.finish().await

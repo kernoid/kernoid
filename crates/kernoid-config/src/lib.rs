@@ -664,7 +664,7 @@ fn default_relay_domains() -> Vec<String> {
 pub enum Blob {
     /// S3-compatible object storage.
     S3(S3),
-    /// In PostgreSQL, up to 4 MiB an object – for an installation of identity alone, which keeps only pictures of
+    /// In PostgreSQL, up to 64 MiB an object – for an installation of identity alone, which keeps only pictures of
     /// accounts (KPR 0008, 5); refused while a service that keeps content is on.
     Database,
     /// Kept in memory and lost on exit – for tests and trying kernoid out only.

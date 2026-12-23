@@ -44,8 +44,10 @@ pub enum BlobError {
     Database(#[from] sqlx::Error),
 }
 
-/// The largest object kept in PostgreSQL, before sealing.
-pub const DATABASE_OBJECT_LIMIT: usize = 4 * 1024 * 1024;
+/// The largest object kept in PostgreSQL, before sealing: a part of any content (`crate::parts`), and the largest body
+/// the relay takes.
+pub const DATABASE_OBJECT_LIMIT: usize = 64 * 1024 * 1024;
+const _: () = assert!(crate::parts::PART_SIZE <= DATABASE_OBJECT_LIMIT);
 
 impl From<ObjectError> for BlobError {
     fn from(error: ObjectError) -> Self {

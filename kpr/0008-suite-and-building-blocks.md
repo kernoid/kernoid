@@ -124,7 +124,7 @@ runs mail later, accounts with the service get their mailboxes at the first use.
 
 - **Identity alone:** every service `false`, the roles `api` and `worker`. It needs PostgreSQL only: with
   `[blob] kind = "database"` the few objects identity keeps (account pictures) are stored in PostgreSQL
-  (`blob_objects`), sealed like any other object, up to 4 MiB each. `database` is refused while `mail` or `files` is
+  (`blob_objects`), sealed like any other object, up to 64 MiB each. `database` is refused while `mail` or `files` is
   on.
 - **A relay alone:** `relay = true`, the others `false`, the roles `api`, `worker` and `relay` (or `all`). The relay MAY
   keep large envelopes in PostgreSQL too (`[blob] kind = "database"`). Spaces are founded by accounts of the

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use kernoid_config::Blob;
 use kernoid_store::{
-    BlobError, BlobStore, KeyError, MainKeys, MemoryObjects, Objects, TenantKeys, crypto::Key, rewrap::Tally,
-    under_main_key,
+    BlobError, BlobStore, KeyError, MainKeys, MemoryObjects, ObjectError, Objects, TenantKeys, crypto::Key, objects,
+    rewrap::Tally, under_main_key,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -397,4 +397,78 @@ async fn one_process_holds_a_lock(pool: sqlx::PgPool) {
     }
     assert!(taken.is_some(), "the lock ended with its connection");
     other.release().await.unwrap();
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn content_that_arrives_slowly_is_not_garbage_at_its_end(pool: PgPool) {
+    use kernoid_store::parts;
+    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let (store, tenant) = (BlobStore::in_memory(keys), Uuid::from_u128(1));
+    // Four parts, each after more than half of the time the first may wait.
+    let wait = jiff::SignedDuration::from_secs(3);
+    let part = Bytes::from(vec![7u8; parts::PART_SIZE]);
+    let slow = futures_util::stream::unfold(0, |n| {
+        let part = part.clone();
+        async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1600)).await;
+            (n < 4).then_some((Ok::<_, std::convert::Infallible>(part), n + 1))
+        }
+    });
+    let due = jiff::Timestamp::now() + wait;
+    let stored = parts::put(&store, &pool, tenant, "files/slow", slow, u64::MAX, due).await.unwrap();
+    assert_eq!(stored.parts, 4);
+    let due = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM blob_garbage WHERE due_at <= now()"#);
+    assert_eq!(due.fetch_one(&pool).await.unwrap(), 0);
+}
+
+/// Object storage that does not let go of one object.
+#[derive(Debug)]
+struct Stuck(MemoryObjects);
+
+impl Objects for Stuck {
+    fn put(&self, key: &str, bytes: Bytes) -> objects::BoxFuture<'_, Result<(), ObjectError>> {
+        self.0.put(key, bytes)
+    }
+    fn get(
+        &self,
+        key: &str,
+        range: Option<std::ops::Range<u64>>,
+    ) -> objects::BoxFuture<'_, Result<objects::Body, ObjectError>> {
+        self.0.get(key, range)
+    }
+    fn head(&self, key: &str) -> objects::BoxFuture<'_, Result<u64, ObjectError>> {
+        self.0.head(key)
+    }
+    fn delete(&self, key: &str) -> objects::BoxFuture<'_, Result<(), ObjectError>> {
+        if key.ends_with("/stuck") {
+            return Box::pin(async { Err(ObjectError::Service { status: 403, message: "locked".into() }) });
+        }
+        self.0.delete(key)
+    }
+    fn list(&self, prefix: &str) -> objects::BoxFuture<'_, Result<Vec<String>, ObjectError>> {
+        self.0.list(prefix)
+    }
+    fn copy(&self, from: &str, to: &str) -> objects::BoxFuture<'_, Result<(), ObjectError>> {
+        self.0.copy(from, to)
+    }
+    fn upload(&self, key: &str) -> objects::BoxFuture<'_, Result<Box<dyn objects::Upload>, ObjectError>> {
+        self.0.upload(key)
+    }
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_object_that_cannot_be_deleted_holds_up_no_other(pool: PgPool) {
+    use kernoid_store::garbage;
+    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let (store, tenant) = (BlobStore::new(Arc::new(Stuck(MemoryObjects::new())), keys), Uuid::from_u128(1));
+    for key in ["stuck", "other"] {
+        store.put(tenant, key, Bytes::from_static(b"x")).await.unwrap();
+        garbage::mark_now(&mut pool.acquire().await.unwrap(), tenant, key).await.unwrap();
+    }
+    // It is told, after everything else went; and it is not due again at once.
+    assert!(garbage::collect(&pool, &store, 10).await.is_err());
+    assert!(matches!(store.get(tenant, "other").await, Err(BlobError::NotFound)));
+    assert_eq!(garbage::collect(&pool, &store, 10).await.unwrap(), 0);
+    let left = sqlx::query_scalar!("SELECT key FROM blob_garbage").fetch_all(&pool).await.unwrap();
+    assert_eq!(left, ["stuck"]);
 }

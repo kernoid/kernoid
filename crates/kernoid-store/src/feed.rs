@@ -88,10 +88,11 @@ impl Feed {
 
     /// Listens on PostgreSQL until `stop`, connecting again when the connection drops.
     pub async fn listen(self, pool: PgPool, stop: CancellationToken) {
+        let mut first = true;
         loop {
             tokio::select! {
                 () = stop.cancelled() => return,
-                Err(error) = self.hear(&pool) => {
+                Err(error) = self.hear(&pool, std::mem::take(&mut first)) => {
                     tracing::warn!(%error, "listening for changes; trying again");
                 }
             }
@@ -102,12 +103,26 @@ impl Feed {
         }
     }
 
-    async fn hear(&self, pool: &PgPool) -> sqlx::Result<std::convert::Infallible> {
+    /// Has every listener take all accounts as changed ([`Feed::subscribe`]): nobody knows what was missed.
+    fn missed(&self) {
+        for _ in 0..=self.sender.receiver_count().min(1) * BUFFER {
+            self.announce(Uuid::nil());
+        }
+    }
+
+    async fn hear(&self, pool: &PgPool, first: bool) -> sqlx::Result<std::convert::Infallible> {
         let mut listener = PgListener::connect_with(pool).await?;
         let schema = sqlx::query_scalar!("SELECT current_schema()::text").fetch_one(pool).await?.unwrap_or_default();
         listener.listen_all([CHANNEL, MESSAGES, UNTIL_0_9, &format!("{NOTICES}_{schema}")]).await?;
+        if !first {
+            self.missed();
+        }
         loop {
-            let notification: PgNotification = listener.recv().await?;
+            // None: the connection was lost and is made again. What was announced in between is told to nobody.
+            let Some(notification): Option<PgNotification> = listener.try_recv().await? else {
+                self.missed();
+                continue;
+            };
             if notification.channel() == MESSAGES {
                 if let Ok(message) = serde_json::from_str(notification.payload()) {
                     let _ = self.messages.send(message);

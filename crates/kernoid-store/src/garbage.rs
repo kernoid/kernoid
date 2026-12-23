@@ -92,17 +92,53 @@ pub async fn keep(connection: &mut PgConnection, tenant: Uuid, key: &str) -> Res
 /// Time a transaction that took an object back has left to commit before the worker could collect it.
 pub const MARGIN: SignedDuration = SignedDuration::from_mins(10);
 
-/// Deletes up to `limit` due objects and their rows; returns how many. A row goes only after its object did, so an
-/// object storage that fails leaves the row for the next run. Meant for one process at a time
-/// ([`crate::lock::Lock`]).
+/// Puts off what waits as garbage below `prefix` (ending in `/`) to `due_at`, while more of the same content is still
+/// being written. What is due already stays so.
+pub async fn later(
+    connection: &mut PgConnection,
+    tenant: Uuid,
+    prefix: &str,
+    due_at: Timestamp,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE blob_garbage SET due_at = $3
+         WHERE tenant_id = $1 AND starts_with(key, $2) AND due_at > now() AND due_at < $3",
+        tenant,
+        prefix,
+        due_at.to_sqlx(),
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// How long an object that could not be deleted waits for the next attempt.
+const AGAIN: SignedDuration = SignedDuration::from_mins(30);
+
+/// Deletes up to `limit` due objects and their rows; returns how many. A row goes only after its object did: an object
+/// that cannot be deleted waits [`AGAIN`] and holds nothing else up; the first such error is returned, once all were
+/// tried. Meant for one process at a time ([`crate::lock::Lock`]).
 pub async fn collect(pool: &PgPool, blobs: &BlobStore, limit: i64) -> Result<usize, GarbageError> {
     let due =
         sqlx::query!("SELECT tenant_id, key FROM blob_garbage WHERE due_at <= now() ORDER BY due_at LIMIT $1", limit)
             .fetch_all(pool)
             .await?;
     let mut collected = 0;
+    let mut failed = None;
     for row in due {
-        blobs.delete(row.tenant_id, &row.key).await?;
+        if let Err(error) = blobs.delete(row.tenant_id, &row.key).await {
+            tracing::warn!(%error, key = %row.key, "an object could not be deleted; trying again later");
+            sqlx::query!(
+                "UPDATE blob_garbage SET due_at = now() + make_interval(secs => $3) WHERE tenant_id = $1 AND key = $2",
+                row.tenant_id,
+                row.key,
+                AGAIN.as_secs() as f64,
+            )
+            .execute(pool)
+            .await?;
+            failed.get_or_insert(error);
+            continue;
+        }
         // A row taken back meanwhile (`keep`) is gone already; `keep` refuses rows this close to being due.
         sqlx::query!(
             "DELETE FROM blob_garbage WHERE tenant_id = $1 AND key = $2 AND due_at <= now()",
@@ -113,5 +149,8 @@ pub async fn collect(pool: &PgPool, blobs: &BlobStore, limit: i64) -> Result<usi
         .await?;
         collected += 1;
     }
-    Ok(collected)
+    match failed {
+        Some(error) => Err(error.into()),
+        None => Ok(collected),
+    }
 }
