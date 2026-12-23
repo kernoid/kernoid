@@ -73,7 +73,7 @@ instance administrator). Its accounts then do not see it; what they keep there s
 | `services.calendars` | `true` | calendars, tasks and contacts: JMAP, CalDAV, CardDAV, scheduling – in the accounts' mail stores, with or without `services.mail` |
 | `services.files` | `true` | files: file stores, drives, WebDAV, JMAP FileNode, links |
 | `services.relay` | as `services.files` | the relay of end-to-end encrypted spaces ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 14) – where vaults live (6) –, served by the role `api` below `/relay/<program>/v2/` |
-| `services.notifications` | `true` | notifications ([KPR 0019](https://github.com/kernoid/kernoid/blob/main/kpr/0019-notifications.md)): the inbox, preferences, programs' notices, delivery by push and by mail (through the queue, or `mail.notification_relay`; only with `mail.notification_from`) in the role `worker` – see [Notifications](notifications/) |
+| `services.notifications` | `true` | notifications ([KPR 0019](https://github.com/kernoid/kernoid/blob/main/kpr/0019-notifications.md)): the inbox, preferences, programs' notices, delivery by push and by mail (through the queue, or `mail.notification_relay`; only with `mail.notification_from`) in the role `worker` – see [Notifications]({{ '/notifications/' | relative_url }}) |
 | `relay.domains` | `["kernoid"]` | the programs whose spaces the relay keeps, by the scheme of their signed requests – add the scheme of each program whose apps keep spaces here |
 | `relay.open_for_tenant` | – | the id of a tenant: anyone may found a space, kept for that tenant – for a relay that is all an installation does. The tenant cannot be deleted while it is named here; if it was deleted before, the relay says so in the log and is open for no one. Without it, only accounts of the installation found spaces (with their session or app token in `kernoid-session`), for their tenants |
 | `http.listen` | `0.0.0.0:8080` | address and port to listen on |
@@ -91,7 +91,7 @@ instance administrator). Its accounts then do not see it; what they keep there s
 | `database.statement_timeout_ms` | `30000` | longest time one statement may run; `0` for no limit |
 | `database.idle_in_transaction_timeout_ms` | `10000` | longest time a transaction may stay open without a statement; `0` for no limit |
 | `database.schema` | `public` | the schema of kernoid's tables – for a program that builds kernoid in and keeps its own tables in the same database ([Building on kernoid]({{ '/building-on-kernoid/' | relative_url }})); it must exist, owned by the role of `migrate_url` |
-| `blob.kind` | required | `s3`; `database` – objects in PostgreSQL, up to 4 MiB each, only with `services.mail`, `services.files` and `services.relay` off (identity alone keeps nothing but pictures of accounts); or `memory` (lost on exit – for tests only) |
+| `blob.kind` | required | `s3`; `database` – objects in PostgreSQL, up to 4 MiB each, only with `services.mail` and `services.files` off (identity alone keeps nothing but pictures of accounts; a relay may keep its large originals there); or `memory` (lost on exit – for tests only) |
 | `blob.endpoint` | – | S3 endpoint URL; leave out for AWS |
 | `blob.region` | `us-east-1` | |
 | `blob.bucket`, `blob.access_key_id`, `blob.secret_access_key` | required for `s3` | |

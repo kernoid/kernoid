@@ -37,7 +37,8 @@ spec:
     # - { name: KERNOID__IMAP__TIMEOUT_SECONDS, value: "1800" }
     # - { name: KERNOID__MAIL__TLS__CERTIFICATE, value: /tls/tls.crt }
     # - { name: KERNOID__MAIL__TLS__KEY, value: /tls/tls.key }
-  # The certificate of the mail protocols, e.g. from cert-manager; kernoid reads it again when it changes.
+  # The certificate of the mail protocols, e.g. from cert-manager; kernoid reads it again when it changes. The migration
+  # and the first set-up have the volumes as well, e.g. with the CA certificate of PostgreSQL.
   # volumes:
   #   - { name: tls, secret: { secretName: mail-tls } }
   # volumeMounts:

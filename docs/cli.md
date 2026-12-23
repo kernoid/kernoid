@@ -18,7 +18,7 @@ as their creator. Secrets – passwords, keys – are read from standard input, 
 
 | Command | Effect |
 |---|---|
-| `kernoid serve` | runs the roles of this process (`api`, `worker`) until SIGINT or SIGTERM |
+| `kernoid serve` | runs the roles of this process (`api`, `worker`, `smtp`, `imap`, `ldap`) until SIGINT or SIGTERM |
 | `kernoid migrate` | brings the database schema up to date with the owner role, grants the runtime role what it needs, then exits |
 | `kernoid check-config` | reads the configuration and prints it, secrets hidden |
 | `kernoid openapi` | prints the OpenAPI description of the REST API |
@@ -182,8 +182,6 @@ one of them is, it refuses.
 | `kernoid files add-drive <TENANT> --name <NAME>` | creates a drive; prints its id |
 | `kernoid files directories <DRIVE>` | the drive's directories – id, parent, name –, without vaults and the trash |
 | `kernoid files add-directory <DRIVE> <NAME> [--parent <DIRECTORY>]` | makes one, to share it; prints its id |
-| `kernoid files directories <DRIVE>` | the drive's directories: id, parent, name |
-| `kernoid files add-directory <DRIVE> --name <NAME> [--parent <DIRECTORY>]` | makes one, to share it; prints its id |
 | `kernoid files drive <DRIVE>` | one drive: its name, whether it is active, its quota |
 | `kernoid files update-drive <DRIVE> [--name <NAME>] [--active <true\|false>]` | changes a drive; what is not given stays |
 | `kernoid files remove-drive <DRIVE> [--with-content]` | removes an empty drive with the grants on it; `--with-content` also destroys what it holds |
