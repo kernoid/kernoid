@@ -48,6 +48,9 @@ reactivates the account.
   end-to-end encrypted lists among it; reminders on the page, through the browser and by email.
 - **Notifications in the web app** (KPR 0019, 5): the inbox behind a bell, and on the account page how one hears of each
   kind. The service worker shows notices and reminders too; subscriptions made earlier are extended at the next visit.
+- **Kinds of notices have a readable title** (KPR 0019, 1.1): a program may declare `title` by language (`POST
+  /v1/notify/kinds`, GraphQL, `KindSpec`), which people choose the kind by; kernoid's own kinds have one. In Rust,
+  `KindSpec` has the new field `title`, and `kernoid_client::notifications::Kind` has `titles` and `title(language)`.
 - The web app shows private events in shared calendars as busy instead of as events without a subject.
 - **One's own data in the web app** (KPR 0020), on the account page: a copy of it as an archive, erasing the account where
   the tenant allows it, one's requests with their state, and consents.

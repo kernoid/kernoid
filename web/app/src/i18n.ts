@@ -1051,10 +1051,6 @@ const de: Record<string, string> = {
   "Daily at 8:00, in one email": "Täglich um 8:00, in einer E-Mail",
   "Mondays at 8:00, in one email": "Montags um 8:00, in einer E-Mail",
   "It concerns your security: the email always comes.": "Betrifft Ihre Sicherheit: Die E-Mail kommt immer.",
-  "Reminders of tasks": "Erinnerungen an Aufgaben",
-  "Your password was set anew": "Ihr Passwort wurde neu gesetzt",
-  "Files added through a link of yours": "Dateien, die über einen Ihrer Links hinzukamen",
-  "A webhook gets nothing any more": "Ein Webhook erhält nichts mehr",
 
   // Questions before something is done.
   "Type {text} to go on": "Zum Fortfahren {text} eingeben",

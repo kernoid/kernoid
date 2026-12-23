@@ -50,6 +50,9 @@ the tenant.
 
 A program declares its kinds (and declares them again when they change). Each kind has:
 
+- optionally a **title** by language, then at least in English ("Approvals waiting for you"): what people choose it by in
+  their preferences. An app shows it in the person's language, else in English, and without a title the program's name
+  with the kind's own. kernoid's own kinds have one, so that no app keeps a list of them;
 - its default channels and urgency;
 - whether a tenant may make it mandatory;
 - whether it is a **security** kind – only kernoid's own kinds and those of `kernoid-auth` may be; programs MUST NOT
@@ -192,7 +195,7 @@ Tables, in kernoid's database or in the program's schema when embedded:
 
 | Table | Holds |
 |---|---|
-| `notify_kinds` | program, kind, specification |
+| `notify_kinds` | program, kind, specification, title |
 | `notify_recipients` | the inbox's modseq per recipient |
 | `notify_notices` | the fields of section 1; content sealed at rest, or the sealed bytes as they came |
 | `notify_destroyed` | destroyed notices, for `/changes` |

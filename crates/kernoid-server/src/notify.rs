@@ -44,12 +44,18 @@ pub const WEBHOOK_PAUSED: &str = "webhook.paused";
 /// kernoid's kind for an alert of a task with the action `email` (KPR 0004, 15).
 pub const TASK_ALERT: &str = "task.alert";
 
+/// What people choose a kind of kernoid's by.
+fn title(en: &str, de: &str) -> std::collections::BTreeMap<String, String> {
+    [("en".to_owned(), en.to_owned()), ("de".to_owned(), de.to_owned())].into()
+}
+
 /// kernoid's own kinds, declared at the start of the process (KPR 0019, Open questions). **OPEN:** shares, invitations
 /// to spaces, other security notices and quotas move onto the building block too; so far only the notices of link
 /// uploads, of a password set anew, of webhooks and of the alerts of tasks have.
 pub fn kernoid_kinds() -> Vec<KindSpec> {
     let password_set = KindSpec {
         name: PASSWORD_SET.into(),
+        title: title("Your password was set anew", "Ihr Passwort wurde neu gesetzt"),
         channels: [Channel::Push, Channel::Mail].into(),
         delivery: Cadence::Now,
         urgency: Urgency::High,
@@ -63,6 +69,7 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
     };
     let link_arrivals = KindSpec {
         name: LINK_ARRIVALS.into(),
+        title: title("Files added through a link of yours", "Dateien, die über einen Ihrer Links hinzukamen"),
         channels: [Channel::Push, Channel::Mail].into(),
         delivery: Cadence::Now,
         urgency: Urgency::Normal,
@@ -76,6 +83,7 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
     };
     let webhook_paused = KindSpec {
         name: WEBHOOK_PAUSED.into(),
+        title: title("A webhook gets nothing any more", "Ein Webhook erhält nichts mehr"),
         channels: [Channel::Push, Channel::Mail].into(),
         delivery: Cadence::Now,
         urgency: Urgency::High,
@@ -89,6 +97,7 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
     };
     let task_alert = KindSpec {
         name: TASK_ALERT.into(),
+        title: title("Reminders of tasks", "Erinnerungen an Aufgaben"),
         // The alert itself is pushed as such: here is the message that was asked for.
         channels: [Channel::Mail].into(),
         delivery: Cadence::Now,
@@ -700,7 +709,8 @@ pub(crate) async fn set_preference(
 pub(crate) struct DeclareBody {
     /// The program's name, as mail and the settings show it; the project's when left out.
     name: Option<String>,
-    /// The kinds (KPR 0019, 1.1): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`.
+    /// The kinds (KPR 0019, 1.1): `name`, `title`, `channels`, `delivery`, `urgency`,
+    /// `mayBeMandatory`, `group`; `title` and `group` are texts by language, at least `en`.
     #[schema(value_type = Vec<Object>)]
     kinds: Vec<Value>,
 }

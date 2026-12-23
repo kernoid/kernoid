@@ -5,7 +5,7 @@
   import { client } from "../account/account.js";
   import { loaded } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
-  import { t } from "../i18n.js";
+  import { locale, t } from "../i18n.js";
   import { type Cadence, type Kind, type Preferences, type Setting, kindName, withChannel, withDelivery } from "./model.js";
 
   const PATH = "/v1/account/notification-preferences";
@@ -43,8 +43,7 @@
 <ul class="kinds">
   {#each known.value?.kinds ?? [] as kind (`${kind.program}/${kind.spec.name}`)}
     {@const setting = settingOf(kind)}
-    {@const named = kindName(kind)}
-    {@const name = named ? t(named) : `${kind.program_name}: ${kind.spec.name}`}
+    {@const name = kindName(kind, locale.slice(0, 2))}
     {@const channels = setting?.channels ?? kind.spec.channels}
     <li>
       <fieldset disabled={busy}>

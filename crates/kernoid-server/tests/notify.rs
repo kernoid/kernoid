@@ -165,7 +165,8 @@ async fn login(app: &Router, address: &str) -> String {
 }
 
 fn kind() -> Value {
-    json!({ "name": "ticket.assigned", "channels": ["push"], "group": { "en": "{n} tickets", "de": "{n} Tickets" } })
+    json!({ "name": "ticket.assigned", "title": { "en": "Tickets assigned to you" },
+            "channels": ["push"], "mayBeMandatory": true, "group": { "en": "{n} tickets", "de": "{n} Tickets" } })
 }
 
 fn notice(recipient: uuid::Uuid, link: &str) -> Value {
@@ -236,6 +237,12 @@ async fn programs_send_and_accounts_read(pool: PgPool) {
     let (_, preferences) = call(&s.app, "GET", "/v1/account/notification-preferences", Some(&alice), None).await;
     assert_eq!(preferences["preferences"][0]["setting"]["channels"], json!(["mail"]));
     assert!(preferences["kinds"].as_array().unwrap().iter().any(|k| k["spec"]["name"] == "link.arrivals"));
+    let title = |name: &str| {
+        let kinds = preferences["kinds"].as_array().unwrap();
+        kinds.iter().find(|k| k["spec"]["name"] == name).unwrap()["spec"]["title"].clone()
+    };
+    assert_eq!(title("ticket.assigned"), json!({ "en": "Tickets assigned to you" }));
+    assert_eq!(title("task.alert")["de"], "Erinnerungen an Aufgaben");
 
     // The tenant's defaults: its administrator, not Bob.
     assert_eq!(call(&s.app, "PUT", "/v1/tenant/notify/defaults", Some(&bob), Some(mandatory.clone())).await.0, 403);

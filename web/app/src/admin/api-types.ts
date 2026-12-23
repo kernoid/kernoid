@@ -5020,7 +5020,10 @@ export interface components {
             secret: string;
         };
         DeclareBody: {
-            /** @description The kinds (KPR 0019, 1.1): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`. */
+            /**
+             * @description The kinds (KPR 0019, 1.1): `name`, `title`, `channels`, `delivery`, `urgency`,
+             *     `mayBeMandatory`, `group`; `title` and `group` are texts by language, at least `en`.
+             */
             kinds: Record<string, never>[];
             /** @description The program's name, as mail and the settings show it; the project's when left out. */
             name?: string | null;
