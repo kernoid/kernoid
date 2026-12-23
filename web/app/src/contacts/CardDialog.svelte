@@ -8,28 +8,24 @@
   import { LARGEST_PICTURE, PICTURES, homeOf, upload } from "../ui/attachments.js";
   import Avatar from "../ui/Avatar.svelte";
   import { modal } from "../ui/modal.js";
-  import { type AddressBook, type Card, type CardForm, create, encryptedBook, fullName, photoOf, update } from "./model.js";
+  import { type AddressBook, type Card, type CardForm, create, encryptedBook, formOf, photoOf, update } from "./model.js";
 
   let { card, books, onclose }: { card: Card | undefined; books: AddressBook[]; onclose: (saved: boolean) => void } =
     $props();
 
   const jmap = useJmap();
-  const first = <T,>(record: Record<string, T> | undefined) => Object.values(record ?? {})[0];
   // svelte-ignore state_referenced_locally
   const initial = card
     ? books.find((entry) => entry.accountId === card.accountId && card.addressBookIds[entry.id])
     : books.find((entry) => entry.isDefault);
   let book = $state(initial ? `${initial.accountId}/${initial.id}` : "");
   // svelte-ignore state_referenced_locally
-  let name = $state(card ? fullName(card) : "");
-  // svelte-ignore state_referenced_locally
-  let email = $state(first(card?.emails)?.address ?? "");
-  // svelte-ignore state_referenced_locally
-  let phone = $state(first(card?.phones)?.number ?? "");
-  // svelte-ignore state_referenced_locally
-  let organization = $state(first(card?.organizations)?.name ?? "");
-  // svelte-ignore state_referenced_locally
-  let note = $state(first(card?.notes)?.note ?? "");
+  const shown = formOf(card);
+  let name = $state(shown.name);
+  let email = $state(shown.email);
+  let phone = $state(shown.phone);
+  let organization = $state(shown.organization);
+  let note = $state(shown.note);
   let error = $state<unknown>();
   // Another photo, or none; without a choice it stays as it is.
   let chosen = $state.raw<CardForm["photo"]>();

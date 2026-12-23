@@ -3,6 +3,7 @@
 // Changed, removed and added instances are its `recurrenceOverrides` (RFC 8984, 4.3.5). Of a rule that says more than how
 // often, until when or how many times, only the first instance and those overrides are known.
 
+import { patched } from "../patch.js";
 import { compact, instant, localIn } from "../tasks/model.js";
 import { step } from "../tasks/repeat.js";
 import type { CalendarEvent } from "./model.js";
@@ -66,20 +67,6 @@ function recurrences(event: CalendarEvent, from: string, to: string): string[] {
     if (id >= from) out.push(id);
   }
   return out;
-}
-
-/** Applies an override: its keys are properties, or paths to what is in them. */
-function patched(event: CalendarEvent, patch: Record<string, unknown>): CalendarEvent {
-  const out = structuredClone(event) as unknown as Record<string, unknown>;
-  for (const [path, value] of Object.entries(patch)) {
-    const keys = path.split("/").map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
-    const last = keys.pop() ?? "";
-    let at: unknown = out;
-    for (const key of keys) at = at && typeof at === "object" && Object.hasOwn(at, key) ? (at as Record<string, unknown>)[key] : undefined;
-    // What an override changes is there, or the override does not count.
-    if (at && typeof at === "object") Object.defineProperty(at, last, { value, writable: true, enumerable: true, configurable: true });
-  }
-  return Object.fromEntries(Object.entries(out).filter(([, value]) => value !== null)) as unknown as CalendarEvent;
 }
 
 export const repeats = (event: CalendarEvent): boolean =>
