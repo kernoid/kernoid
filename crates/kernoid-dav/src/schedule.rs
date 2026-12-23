@@ -23,7 +23,7 @@ pub(crate) async fn outbox_post(dav: &Dav, user: &PrincipalInfo, body: &[u8]) ->
     let method = ical.method().unwrap_or_default();
     let request = ical.components("VFREEBUSY").next().filter(|_| method == "REQUEST").ok_or_else(invalid)?;
     let organizer = request.property("ORGANIZER").and_then(Property::address).map(|address| address.to_lowercase());
-    if organizer.is_none_or(|organizer| !user.addresses.contains(&organizer)) {
+    if organizer.is_none_or(|organizer| !user.calendar_addresses().contains(&organizer)) {
         return Err(Error::Condition(StatusCode::FORBIDDEN, Condition::ValidOrganizer));
     }
     let zones = Zones::of(&ical);

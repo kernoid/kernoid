@@ -49,14 +49,14 @@ fn from_a_page(headers: &HeaderMap) -> bool {
 }
 
 /// The account of a request by a mail program – CalDAV, CardDAV – logged in, with the service `mail`.
-pub(crate) struct MailCaller {
+pub(crate) struct DavCaller {
     pub account: kernoid_accounts::account::AccountInfo,
 }
 
 #[allow(clippy::result_large_err, reason = "the error is the finished answer, built once on the error path")]
 /// Logs in the caller of a program's request – with a kernoid session or HTTP Basic – as an account of this instance
-/// with one of `services`.
-async fn log_in(parts: &Parts, state: &AppState, services: &[Service]) -> Result<(AppLogin, String), Response> {
+/// with a service. Which one it needs is the caller's to check.
+async fn log_in(parts: &Parts, state: &AppState) -> Result<(AppLogin, String), Response> {
     let client = parts.extensions.get::<Client>().cloned();
     let instance =
         of_request(&state.identity, client.as_ref()).await.map_err(IntoResponse::into_response)?.ok_or_else(|| {
@@ -78,7 +78,7 @@ async fn log_in(parts: &Parts, state: &AppState, services: &[Service]) -> Result
     let login = if let Some(basic) = basic {
         let (user, password) = basic.split_once(':').ok_or_else(|| unauthorized(&parts.headers))?;
         let address = client.as_ref().map(|client| client.address);
-        match state.identity.program_login(user, password, address, services, Some(instance.id)).await {
+        match state.identity.program_login(user, password, address, &Service::ALL, Some(instance.id)).await {
             Ok(account) => whole(account),
             Err(IdentityError::InvalidCredentials) => return Err(unauthorized(&parts.headers)),
             Err(error) => return Err(crate::sessions::problem(error)),
@@ -110,7 +110,7 @@ fn tasks_only() -> Response {
     response
 }
 
-impl<S> FromRequestParts<S> for MailCaller
+impl<S> FromRequestParts<S> for DavCaller
 where
     S: Send + Sync,
     AppState: FromRef<S>,
@@ -119,34 +119,21 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
         let state = AppState::from_ref(state);
-        let (login, _) = log_in(parts, &state, &[Service::Mail]).await?;
+        let (login, _) = log_in(parts, &state).await?;
         if login.tasks_only {
             return Err(tasks_only());
         }
         let account = login.account;
-        // Only an account with the service `mail` has mail, calendars and contacts (KPR 0003, 4; KPR 0004, 2).
-        match state.identity.has_service(account.id, Service::Mail).await {
-            Ok(true) => {}
-            Ok(false) => {
-                return Err(Problem::new(StatusCode::FORBIDDEN)
-                    .kind("service-off")
-                    .detail("this account has no mail")
-                    .into_response());
-            }
-            Err(error) => return Err(crate::sessions::problem(error)),
+        // CalDAV and CardDAV are the service `calendars`, which the account (KPR 0003, 4) and its tenant (KPR 0008, 4)
+        // may be without.
+        match state.identity.has_service(account.id, Service::Calendars).await {
+            Ok(true) => Ok(Self { account }),
+            Ok(false) => Err(Problem::new(StatusCode::FORBIDDEN)
+                .kind("service-off")
+                .detail("this account has no calendars")
+                .into_response()),
+            Err(error) => Err(crate::sessions::problem(error)),
         }
-        // CalDAV and CardDAV are the service `calendars`, which the tenant may be without (KPR 0008, 4).
-        match state.identity.account_services_off(account.id).await {
-            Ok(off) if off.iter().any(|service| service == "calendars") => {
-                return Err(Problem::new(StatusCode::FORBIDDEN)
-                    .kind("service-off")
-                    .detail("this account has no calendars")
-                    .into_response());
-            }
-            Ok(_) => {}
-            Err(error) => return Err(crate::sessions::problem(error)),
-        }
-        Ok(Self { account })
     }
 }
 
@@ -192,6 +179,7 @@ impl Callers {
     async fn of(&self, login: AppLogin) -> Result<Option<Caller>, IdentityError> {
         let AppLogin { account, tasks_only, project } = login;
         let mail = self.identity.has_service(account.id, Service::Mail).await?;
+        let calendars = self.identity.has_service(account.id, Service::Calendars).await?;
         let files = self.identity.has_service(account.id, Service::Files).await?;
         let off = self.identity.account_services_off(account.id).await?;
         let on = |service: &str| !off.iter().any(|name| name == service);
@@ -200,9 +188,9 @@ impl Callers {
             account: account.id,
             tenant: account.tenant,
             username: account.address,
-            mail: !tasks_only && mail && services.mail && on("mail"),
-            calendars: mail && services.calendars && on("calendars"),
-            files: !tasks_only && files && services.files && on("files"),
+            mail: !tasks_only && mail && services.mail,
+            calendars: calendars && services.calendars,
+            files: !tasks_only && files && services.files,
             shared_files: !tasks_only && services.files && on("files"),
             relay: !tasks_only && services.relay && on("relay"),
             tasks_only,
@@ -212,7 +200,7 @@ impl Callers {
     }
 }
 
-/// The caller of a JMAP request, logged in: an account with mail, files or both (KPR 0005, 8).
+/// The caller of a JMAP request, logged in: an account with mail, calendars or files (KPR 0003, 4).
 pub(crate) struct JmapCaller(pub(crate) Caller, pub(crate) String);
 
 impl<S> FromRequestParts<S> for JmapCaller
@@ -224,7 +212,7 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
         let state = AppState::from_ref(state);
-        let (login, base) = log_in(parts, &state, &[Service::Mail, Service::Files]).await?;
+        let (login, base) = log_in(parts, &state).await?;
         let callers = Callers::new(state.identity.clone(), state.services);
         let caller = callers.of(login).await.map_err(crate::sessions::problem)?.ok_or_else(|| {
             Problem::new(StatusCode::FORBIDDEN).detail("this account has no mail, calendars or files").into_response()

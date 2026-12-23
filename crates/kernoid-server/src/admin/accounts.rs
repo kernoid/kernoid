@@ -261,7 +261,7 @@ pub(crate) async fn remove(
 ) -> Answer<Response> {
     let account = id(&account, "the account")?;
     let state = known.on(&state, &admin, Versioned::account(account));
-    crate::removal::admin_remove_account(&state.identity, crate::privacy::of(&state)?, &admin, account, false).await?;
+    crate::removal::admin_remove_account(&state, &admin, account, false).await?;
     Ok(no_content(()))
 }
 

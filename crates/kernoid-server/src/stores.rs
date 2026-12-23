@@ -251,19 +251,43 @@ impl Stores {
     }
 }
 
+impl Stores {
+    /// The tenant `relay.open_for_tenant` names, where the relay runs.
+    pub fn open_tenant(&self) -> Result<Option<uuid::Uuid>, StartError> {
+        let named = self.config.relay.open_for_tenant.as_deref().filter(|_| self.config.services.relay);
+        named.map(uuid::Uuid::parse_str).transpose().map_err(|_| StartError::OpenForTenant)
+    }
+}
+
 #[cfg(feature = "relay")]
 impl Stores {
     /// The relay of this installation, as `[relay]` describes it (KPR 0012, 14).
     pub fn relay(&self) -> Result<kernoid_relay::Relay, StartError> {
+        Ok(self.relay_open_for(self.open_tenant()?))
+    }
+
+    /// The same to serve requests with: a tenant that was deleted keeps nobody's spaces, so a relay that is open for one
+    /// is open for no one, and says so.
+    pub async fn serving_relay(&self) -> Result<kernoid_relay::Relay, StartError> {
+        let mut open_for = self.open_tenant()?;
+        if let Some(tenant) = open_for
+            && self.identity().tenant_removed(tenant).await?
+        {
+            tracing::error!(%tenant, "relay.open_for_tenant names a deleted tenant: only accounts found spaces now");
+            open_for = None;
+        }
+        Ok(self.relay_open_for(open_for))
+    }
+
+    fn relay_open_for(&self, open_for: Option<uuid::Uuid>) -> kernoid_relay::Relay {
         let config = &self.config;
-        let open_for = config.relay.open_for_tenant.as_deref().map(uuid::Uuid::parse_str).transpose();
         let secure = matches!(config.http.public_scheme, kernoid_config::PublicScheme::Https);
-        Ok(kernoid_relay::Relay::new(
+        kernoid_relay::Relay::new(
             self.db.clone(),
             self.blobs.clone(),
             &config.relay.domains,
-            open_for.map_err(|_| StartError::OpenForTenant)?,
+            open_for,
             Arc::new(crate::relay::AccountFounders::new(self.identity(), secure)),
-        ))
+        )
     }
 }

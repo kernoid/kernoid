@@ -21,9 +21,10 @@ fn address(value: &str) -> Address {
 async fn services_follow_the_tenants_rules(pool: PgPool) {
     let identity = identity(pool);
     let (_, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
-    // By default: mail for native accounts, nothing for external ones.
+    // By default: mail and with it calendars for native accounts, nothing for external ones.
     let alice = identity.add_account(tenant, &address("alice@firma.de"), "Alice", WHO).await.unwrap();
-    assert_eq!(identity.services(alice).await.unwrap(), [(Service::Mail, ServiceState::On)]);
+    let both = [(Service::Calendars, ServiceState::On), (Service::Mail, ServiceState::On)];
+    assert_eq!(identity.services(alice).await.unwrap(), both);
     let guest = identity.add_external_account(tenant, "Guest", Some(("guest@gmail.com", true)), WHO).await.unwrap();
     assert!(identity.services(guest).await.unwrap().is_empty());
     assert!(!identity.account(guest).await.unwrap().native);
@@ -46,7 +47,11 @@ async fn services_follow_the_tenants_rules(pool: PgPool) {
     let bob = identity.add_account(tenant, &address("bob@firma.de"), "Bob", WHO).await.unwrap();
     assert_eq!(
         identity.services(bob).await.unwrap(),
-        [(Service::Files, ServiceState::On), (Service::Mail, ServiceState::Requested)]
+        [
+            (Service::Calendars, ServiceState::Requested),
+            (Service::Files, ServiceState::On),
+            (Service::Mail, ServiceState::Requested)
+        ]
     );
     assert!(!identity.has_service(bob, Service::Mail).await.unwrap());
     identity.grant_service(bob, Service::Mail, WHO).await.unwrap();
@@ -78,7 +83,8 @@ async fn a_tenant_can_be_without_a_service(pool: PgPool) {
     identity.switch_tenant_service(tenant, "mail", false, WHO).await.unwrap();
     assert_eq!(identity.tenant_services_off(tenant).await.unwrap(), ["mail"]);
     assert_eq!(identity.account_services_off(alice).await.unwrap(), ["mail"]);
-    assert_eq!(identity.services(alice).await.unwrap(), [(Service::Mail, ServiceState::On)]);
+    let both = [(Service::Calendars, ServiceState::On), (Service::Mail, ServiceState::On)];
+    assert_eq!(identity.services(alice).await.unwrap(), both);
     assert!(!identity.has_service(alice, Service::Mail).await.unwrap());
     assert!(matches!(
         identity.mail_login("alice@firma.de", &secret, None).await,
@@ -252,4 +258,110 @@ async fn registration_waits_for_the_code(pool: PgPool) {
     let erika = identity.finish_registration(instance, started.id, &started.code).await.unwrap();
     assert!(!identity.account(erika).await.unwrap().native);
     assert!(identity.services(erika).await.unwrap().is_empty());
+}
+
+/// The names of the services an account has on.
+async fn on(identity: &kernoid_accounts::Identity, account: uuid::Uuid) -> Vec<&'static str> {
+    let services = identity.services(account).await.unwrap();
+    services.into_iter().filter(|(_, state)| *state == ServiceState::On).map(|(service, _)| service.as_str()).collect()
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn calendars_go_with_mail_until_the_tenant_says_otherwise(pool: PgPool) {
+    let identity = identity(pool);
+    let (_, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let alice = identity.add_account(tenant, &address("alice@firma.de"), "Alice", WHO).await.unwrap();
+    let guest = identity.add_external_account(tenant, "Guest", Some(("guest@gmail.com", true)), WHO).await.unwrap();
+    let info = identity.add_shared_mailbox(tenant, &address("info@firma.de"), "Info", WHO).await.unwrap();
+    assert_eq!(on(&identity, info).await, ["calendars", "mail"]);
+
+    // Together: granting and revoking mail does both; calendars alone can go and come for anybody.
+    identity.revoke_service(alice, Service::Mail, WHO).await.unwrap();
+    assert!(on(&identity, alice).await.is_empty());
+    identity.grant_service(alice, Service::Mail, WHO).await.unwrap();
+    assert_eq!(on(&identity, alice).await, ["calendars", "mail"]);
+    identity.revoke_service(alice, Service::Calendars, WHO).await.unwrap();
+    assert_eq!(on(&identity, alice).await, ["mail"]);
+    identity.grant_service(guest, Service::Calendars, WHO).await.unwrap();
+    assert_eq!(on(&identity, guest).await, ["calendars"]);
+
+    // A rule of their own: from now on each goes for itself, and people from anywhere have them.
+    let rule = |assign, approval| ServicePolicy { assign, approval };
+    let set = async |service, rule| identity.set_service_policy(tenant, service, rule, WHO).await;
+    set(Service::Calendars, rule(Assign::All, false)).await.unwrap();
+    let erika = identity.add_external_account(tenant, "Erika", Some(("erika@gmail.com", true)), WHO).await.unwrap();
+    assert_eq!(on(&identity, erika).await, ["calendars"]);
+    let bob = identity.add_account(tenant, &address("bob@firma.de"), "Bob", WHO).await.unwrap();
+    assert_eq!(on(&identity, bob).await, ["calendars", "mail"]);
+    identity.revoke_service(bob, Service::Mail, WHO).await.unwrap();
+    assert_eq!(on(&identity, bob).await, ["calendars"]);
+    identity.revoke_service(bob, Service::Calendars, WHO).await.unwrap();
+    identity.grant_service(bob, Service::Mail, WHO).await.unwrap();
+    assert_eq!(on(&identity, bob).await, ["mail"]);
+    set(Service::Calendars, rule(Assign::All, true)).await.unwrap();
+    let carol = identity.add_external_account(tenant, "Carol", Some(("carol@gmail.com", true)), WHO).await.unwrap();
+    assert_eq!(identity.services(carol).await.unwrap(), [(Service::Calendars, ServiceState::Requested)]);
+    set(Service::Calendars, rule(Assign::None, false)).await.unwrap();
+    let dave = identity.add_account(tenant, &address("dave@firma.de"), "Dave", WHO).await.unwrap();
+    assert_eq!(on(&identity, dave).await, ["mail"]);
+
+    // Together again; only calendars go with mail, and are approved with it.
+    set(Service::Calendars, rule(Assign::WithMail, false)).await.unwrap();
+    identity.revoke_service(dave, Service::Mail, WHO).await.unwrap();
+    identity.grant_service(dave, Service::Mail, WHO).await.unwrap();
+    assert_eq!(on(&identity, dave).await, ["calendars", "mail"]);
+    for (service, rule) in
+        [(Service::Files, rule(Assign::WithMail, false)), (Service::Calendars, rule(Assign::WithMail, true))]
+    {
+        let refused = set(service, rule).await.map_err(IdentityError::into_cause);
+        assert!(matches!(refused, Err(IdentityError::Refused(_))));
+    }
+    for (account, service) in [(info, Service::Calendars), (info, Service::Mail)] {
+        let refused = identity.revoke_service(account, service, WHO).await.map_err(IdentityError::into_cause);
+        assert!(matches!(refused, Err(IdentityError::Refused(_))));
+    }
+}
+
+/// Who had mail before `calendars` was a service, or waited for it, has calendars or waits for them.
+#[sqlx::test(migrations = false)]
+#[allow(clippy::disallowed_methods)] // the state before a migration, which the checked macros do not know
+async fn the_upgrade_gives_calendars_to_who_has_mail(pool: PgPool) {
+    kernoid_store::MIGRATOR.run_to(151, &pool).await.unwrap();
+    let [instance, tenant, alice, bob, carol] = std::array::from_fn(|_| uuid::Uuid::now_v7());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO instances (id, name) VALUES ('{instance}', 'Instance');
+         INSERT INTO tenants (id, instance_id, name) VALUES ('{tenant}', '{instance}', 'Firma');
+         INSERT INTO accounts (id, tenant_id, display_name) VALUES
+             ('{alice}', '{tenant}', 'alice'), ('{bob}', '{tenant}', 'bob'), ('{carol}', '{tenant}', 'carol');
+         INSERT INTO account_services (account_id, service, state) VALUES
+             ('{alice}', 'mail', 'on'), ('{bob}', 'mail', 'requested'), ('{carol}', 'files', 'on');"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    kernoid_store::MIGRATOR.run(&pool).await.unwrap();
+    let identity = identity(pool);
+    let both = |state| [(Service::Calendars, state), (Service::Mail, state)];
+    assert_eq!(identity.services(alice).await.unwrap(), both(ServiceState::On));
+    assert_eq!(identity.services(bob).await.unwrap(), both(ServiceState::Requested));
+    assert_eq!(identity.services(carol).await.unwrap(), [(Service::Files, ServiceState::On)]);
+}
+
+/// While an upgrade runs, a process of 0.9 writes `mail` alone and means calendars too.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+#[allow(clippy::disallowed_methods)] // what another version writes
+async fn a_process_of_the_version_before_brings_calendars_with_mail(pool: PgPool) {
+    let identity = identity(pool.clone());
+    let (_, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let guest = identity.add_external_account(tenant, "Guest", Some(("guest@gmail.com", true)), WHO).await.unwrap();
+    let before = async |sql: &'static str| sqlx::query(sql).bind(guest).execute(&pool).await.unwrap();
+    before("INSERT INTO account_services (account_id, service, state) VALUES ($1, 'mail', 'requested')").await;
+    let waiting = [(Service::Calendars, ServiceState::Requested), (Service::Mail, ServiceState::Requested)];
+    assert_eq!(identity.services(guest).await.unwrap(), waiting);
+    before("UPDATE account_services SET state = 'on' WHERE account_id = $1 AND service = 'mail'").await;
+    assert_eq!(on(&identity, guest).await, ["calendars", "mail"]);
+    before("DELETE FROM account_services WHERE account_id = $1 AND service = 'mail'").await;
+    assert!(on(&identity, guest).await.is_empty());
+    before("INSERT INTO account_services (account_id, service, state) VALUES ($1, 'files', 'on')").await;
+    assert_eq!(on(&identity, guest).await, ["files"]);
 }

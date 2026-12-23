@@ -4966,7 +4966,7 @@
         "tags": [
           "accounts"
         ],
-        "summary": "Grants a service – also one an account requested (needs `accounts.manage`); `mail` only to an account with an\naddress of the tenant.",
+        "summary": "Grants a service – also one an account requested (needs `accounts.manage`); `mail` only to an account with an\naddress of the tenant, and with it `calendars` while the tenant has no rule of its own for them.",
         "operationId": "put_v1_accounts_id_services_service",
         "parameters": [
           {
@@ -5024,7 +5024,7 @@
         "tags": [
           "accounts"
         ],
-        "summary": "Takes a service away (needs `accounts.manage`); a mail store stays until the account is removed.",
+        "summary": "Takes a service away (needs `accounts.manage`) – `mail` with its `calendars` while the tenant has no rule of its own\nfor them; what it kept stays until the account is removed.",
         "operationId": "delete_v1_accounts_id_services_service",
         "parameters": [
           {
@@ -18661,7 +18661,7 @@
         "tags": [
           "tenant"
         ],
-        "summary": "Sets who gets a service when an account is created, and whether it needs approval (needs `policies.manage`).",
+        "summary": "Sets who gets a service when an account is created, and whether it needs approval (needs `policies.manage`). A rule for\n`calendars` other than `with_mail` makes them a service apart: from then on `mail` is granted and revoked without them.",
         "operationId": "put_v1_tenant_service_policies_service",
         "parameters": [
           {
@@ -24382,15 +24382,15 @@
               "properties": {
                 "approval": {
                   "type": "boolean",
-                  "description": "New accounts get it only as requested, until an administrator grants it."
+                  "description": "New accounts get it only as requested, until an administrator grants it. Not with `with_mail`."
                 },
                 "assign": {
                   "type": "string",
-                  "description": "Who gets it when an account is created: `none`, `native` or `all`."
+                  "description": "Who gets it when an account is created: `none`, `native` or `all`; for `calendars` also `with_mail`, the\ndefault: whoever gets `mail`, together with it."
                 },
                 "service": {
                   "type": "string",
-                  "description": "`mail` or `files`; ignored in a request."
+                  "description": "`mail`, `calendars` or `files`; ignored in a request."
                 }
               }
             }
@@ -24476,7 +24476,7 @@
               "properties": {
                 "service": {
                   "type": "string",
-                  "description": "`mail` or `files`."
+                  "description": "`mail`, `calendars` or `files`."
                 },
                 "state": {
                   "type": "string",
@@ -27752,15 +27752,15 @@
         "properties": {
           "approval": {
             "type": "boolean",
-            "description": "New accounts get it only as requested, until an administrator grants it."
+            "description": "New accounts get it only as requested, until an administrator grants it. Not with `with_mail`."
           },
           "assign": {
             "type": "string",
-            "description": "Who gets it when an account is created: `none`, `native` or `all`."
+            "description": "Who gets it when an account is created: `none`, `native` or `all`; for `calendars` also `with_mail`, the\ndefault: whoever gets `mail`, together with it."
           },
           "service": {
             "type": "string",
-            "description": "`mail` or `files`; ignored in a request."
+            "description": "`mail`, `calendars` or `files`; ignored in a request."
           }
         }
       },
@@ -27834,7 +27834,7 @@
         "properties": {
           "service": {
             "type": "string",
-            "description": "`mail` or `files`."
+            "description": "`mail`, `calendars` or `files`."
           },
           "state": {
             "type": "string",

@@ -2,7 +2,7 @@
 //! Accounts and service accounts in GraphQL – the operations, checks and views of the REST routes in `crate::admin`.
 
 use async_graphql::{Context, Object};
-use kernoid_accounts::{Identity, account::AccountUpdate, role::Admin};
+use kernoid_accounts::{account::AccountUpdate, role::Admin};
 use kernoid_passport::Oidc;
 
 use super::super::{DateTime, error, instance, oidc_error, paged, state};
@@ -19,13 +19,11 @@ use crate::{
 
 async fn remove(
     context: &Context<'_>,
-    identity: &Identity,
     admin: &Admin,
     account: uuid::Uuid,
     service: bool,
 ) -> async_graphql::Result<bool> {
-    let privacy = crate::privacy::of(state(context)?)?;
-    crate::removal::admin_remove_account(identity, privacy, admin, account, service).await.map_err(error)?;
+    crate::removal::admin_remove_account(state(context)?, admin, account, service).await?;
     Ok(true)
 }
 
@@ -242,15 +240,15 @@ impl AccountsMutation {
     /// Deletes a deactivated account for good; what it kept is erased right after (needs `accounts.manage` and every
     /// permission the account holds).
     async fn remove_account(&self, context: &Context<'_>, id: String) -> async_graphql::Result<bool> {
-        let (identity, admin) = admin(context).await?;
-        remove(context, identity, &admin, uuid(&id, "the account")?, false).await
+        let (_, admin) = admin(context).await?;
+        remove(context, &admin, uuid(&id, "the account")?, false).await
     }
 
     /// Deletes a deactivated service account for good, with its secrets and roles (needs `accounts.manage` and every
     /// permission it holds).
     async fn remove_service_account(&self, context: &Context<'_>, id: String) -> async_graphql::Result<bool> {
-        let (identity, admin) = admin(context).await?;
-        remove(context, identity, &admin, uuid(&id, "the service account")?, true).await
+        let (_, admin) = admin(context).await?;
+        remove(context, &admin, uuid(&id, "the service account")?, true).await
     }
 
     /// Gives an account another address, an alias (needs `accounts.manage`).

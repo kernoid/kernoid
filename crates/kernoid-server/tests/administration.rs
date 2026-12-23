@@ -562,6 +562,10 @@ async fn who_may_not_learns_not_what_there_is(pool: PgPool) {
     let paths = [
         ("GET", "/v1/accounts/{}".to_owned(), alice),
         ("PATCH", "/v1/accounts/{}".into(), alice),
+        // This installation has no privacy here, which is told only to who may delete.
+        ("DELETE", "/v1/accounts/{}".into(), alice),
+        ("DELETE", "/v1/service-accounts/{}".into(), alice),
+        ("DELETE", "/v1/instance/tenants/{}".into(), tenant),
         ("GET", "/v1/groups/{}".into(), group),
         ("PATCH", "/v1/groups/{}".into(), group),
         ("DELETE", "/v1/groups/{}".into(), group),

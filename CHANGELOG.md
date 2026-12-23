@@ -7,17 +7,25 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0150). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0152). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 **Behind a reverse proxy, name it in `http.trusted_proxies`:** requests without a login are now bounded per client address
 (below), and a proxy kernoid does not know makes all clients one.
+**Set a rule for the new service `calendars`, or grant it alone, only once every process runs the new version:** 0.9 cannot
+read either. Nothing else about services needs care while both run.
 Clients of calendars shared with someone fetch these once anew. Accounts restricted by 0.9.0 (an erasure in its grace
 period or held) count as deactivated: if such a request is withdrawn or released afterwards, an administrator
 reactivates the account.
 
 ### Added
 
+- **`calendars` is an account's service of its own** (KPR 0003, 4; migration 0152) beside `mail` and `files`: calendars, tasks
+  and contacts, for people without a mailbox too – who registered with an address from elsewhere or came through a provider.
+  A tenant gives it to everybody with the rule `calendars: all`. Who has or gets mail keeps calendars as before: by default
+  they go with it (`with_mail`), also when `mail` is granted or revoked; with a rule of their own the two are apart. Without
+  mail there are no invitations: JMAP refuses a change that would send one with `noSupportedScheduleMethods`. Emails for
+  reminders and notices reach people without a mailbox here at the address they confirmed.
 - **Deleting accounts and tenants for good** (KPR 0024, 4; migration 0150): `DELETE /v1/accounts/{id}`,
   `/v1/service-accounts/{id}` and `/v1/instance/tenants/{id}`, GraphQL `removeAccount`, `removeServiceAccount`,
   `removeTenant`, `kernoid account remove` and `kernoid tenant remove`. Only what is deactivated can be deleted, and not
@@ -361,6 +369,10 @@ reactivates the account.
 
 ### Fixed
 
+- A tenant the relay is open for (`relay.open_for_tenant`) cannot be deleted while the configuration names it; a relay that
+  finds it deleted says so in the log and is open for no one.
+- Deleting an account, a service account or a tenant where the installation has no privacy answers 403 to whoever may not
+  delete, not that the service is off.
 - **Notices could not be deleted, nor expired ones cleaned up, where kernoid runs as a role of its own** (Compose, Helm, the
   operator): the statement needed a right on `notify_destroyed` the role never had.
 - **The relay could lose a large original**: of two uploads of the same one at the same time, the second left the object marked for

@@ -706,3 +706,25 @@ async fn one_version_is_replaced_once(pool: PgPool) {
     let (a, b, c, d) = tokio::join!(a, b, c, d);
     assert_eq!(codes([a, b, c, d]), [204, 412, 412, 412]);
 }
+
+/// Without mail there is no scheduling: a client is told so, and stores what it writes.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn without_mail_there_is_no_scheduling(pool: PgPool) {
+    use kernoid_accounts::services::Service;
+    let setup = setup(pool).await;
+    let guest = Some(("erika@elsewhere.example", true));
+    let erika = setup.identity.add_external_account(setup.tenant, "Erika", guest, WHO).await.unwrap();
+    setup.identity.grant_service(erika, Service::Calendars, WHO).await.unwrap();
+    let home = format!("/dav/calendars/{erika}/");
+    let options = setup.request(erika, "OPTIONS", &home, &[], "").await;
+    let classes = options.headers()["dav"].to_str().unwrap();
+    assert!(classes.contains("calendar-access") && !classes.contains("schedule"), "{classes}");
+    let discovery =
+        PROPFIND_DISCOVERY.replace("<D:current", "<C:schedule-outbox-URL/><C:schedule-inbox-URL/><D:current");
+    let principal = format!("/dav/principals/{erika}/");
+    let body = text(&setup.request(erika, "PROPFIND", &principal, &[("depth", "0")], &discovery).await);
+    assert!(body.contains(&home) && !body.contains("mailto:") && !body.contains("outbox/"), "{body}");
+    let all = r#"<propfind xmlns="DAV:"><prop><displayname/></prop></propfind>"#;
+    let body = text(&setup.request(erika, "PROPFIND", &home, &[("depth", "1")], all).await);
+    assert!(body.contains("Calendar") && body.contains("Tasks") && !body.contains("box/"), "{body}");
+}

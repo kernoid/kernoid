@@ -6,7 +6,9 @@ permalink: /calendars/
 
 # Calendars, tasks and contacts
 
-Every account with mail has calendars, task lists and address books beside its mailbox: a calendar "Calendar", a task
+Every account with the service `calendars` has calendars, task lists and address books – by default whoever has mail; a tenant
+can give them to [everybody]({{ '/administration/' | relative_url }}#who-has-mail-calendars-and-files), also to people without
+a mailbox here: a calendar "Calendar", a task
 list "Tasks" and an address book "Contacts" exist from the first use, and the account makes more as it likes. Programs reach them over CalDAV
 and CardDAV. The design is [KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md).
 
@@ -31,7 +33,9 @@ The same calendars and contacts are in JMAP – the session at `/.well-known/jma
 [JMAP for Calendars](https://datatracker.ietf.org/doc/draft-ietf-jmap-calendars/)), `CalendarEventNotification` and
 `ParticipantIdentity`. `CalendarEvent/query` expands recurring events into their instances on request
 (`expandRecurrences` with `after` and `before`). Accounts that share calendars or address books with the user appear
-as accounts of their own. With `sendSchedulingMessages`, changes send invitations as CalDAV's do. Calendars and address books are shared through
+as accounts of their own. With `sendSchedulingMessages`, changes send invitations as CalDAV's do.
+Invitations are email: for an account without mail, a change that would send one is refused
+(`noSupportedScheduleMethods`); without `sendSchedulingMessages` it is kept, and nobody is told. Calendars and address books are shared through
 `shareWith`, by the owner and by whom they gave the right to share.
 
 ## Tasks
@@ -52,7 +56,7 @@ find it over CalDAV; programs that speak JMAP use the capability
   programs over CalDAV notice nothing.
 - **Alerts** of tasks are set off by kernoid's worker, for everyone who subscribes to the list: as a push to connected
   apps and to devices with a push subscription, and, for an alert that says so (`email`), as a message to one's own
-  address – that needs the service `notifications`. Calendar programs set off the alarms they know themselves, as before.
+  address, without a mailbox here to the contact address one confirmed – that needs the service `notifications`. Calendar programs set off the alarms they know themselves, as before.
 
 The [web app]({{ '/app/' | relative_url }}) shows all lists, [encrypted](#encrypted-calendars-task-lists-and-address-books)
 ones once the account's key is unlocked.

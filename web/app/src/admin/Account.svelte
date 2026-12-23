@@ -12,7 +12,6 @@
 </script>
 
 <script lang="ts">
-  import { services as installation } from "../services.svelte.js";
   import { emptyText, loaded } from "../app.svelte.js";
   import { sure } from "../ui/sure.svelte.js";
   import { toast } from "../ui/toasts.svelte.js";
@@ -31,6 +30,7 @@
   import KeyRecovery from "./KeyRecovery.svelte";
   import MailTransfer from "./MailTransfer.svelte";
   import Sieve from "./Sieve.svelte";
+  import { serviceLabel, serviceNames } from "./services.js";
   import Buttons from "./ui/Buttons.svelte";
   import Check from "./ui/Check.svelte";
   import Dialog from "./ui/Dialog.svelte";
@@ -268,10 +268,10 @@
     <h2>{t("Services")}</h2>
     <table class="nodes">
       <tbody>
-        {#each ["mail", "files"].filter((service) => (service === "mail" ? installation().mail || installation().calendars : installation().files)) as service (service)}
+        {#each serviceNames() as service (service)}
           {@const state = ok(services)?.find((entry) => entry.service === service)?.state ?? "off"}
           <tr>
-            <td class="name">{service === "mail" ? t("Mail") : t("Files")}</td>
+            <td class="name">{serviceLabel(service)}</td>
             <td class="small">{t(state)}</td>
             <td class="end">
               {#if state === "on"}

@@ -35,6 +35,7 @@ const PASSWORD: &str = "correct horse battery staple";
 
 struct Setup {
     app: Router,
+    identity: Identity,
     alice: uuid::Uuid,
     dave: uuid::Uuid,
     /// The bearer token of the program's service account.
@@ -97,7 +98,7 @@ async fn setup(pool: &PgPool) -> Setup {
         .with_notify(notify);
     let app = router(state, Router::new(), &Http::default());
     let program = service_token(&app, &directory, tenants[0], project).await;
-    Setup { app, alice: accounts[0], dave: accounts[2], program, project, pool: pool.clone() }
+    Setup { app, identity: directory, alice: accounts[0], dave: accounts[2], program, project, pool: pool.clone() }
 }
 
 async fn call(
@@ -363,4 +364,25 @@ async fn without_the_service_there_are_no_routes(pool: PgPool) {
     let app = router(state, Router::new(), &Http::default());
     assert_eq!(call(&app, "GET", "/v1/account/notifications", None, None).await.0, 404);
     assert_eq!(call(&app, "POST", "/notify/unsubscribe/abc", None, None).await.0, 404);
+}
+
+/// Emails reach people where they read them: in their mailbox here, else at the address they confirmed.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn without_a_mailbox_notices_go_to_the_confirmed_address(pool: PgPool) {
+    use kernoid_accounts::services::Service;
+    use kernoid_platform::notify::Recipients;
+    let setup = setup(&pool).await;
+    let identity = &setup.identity;
+    let tenant = identity.account(setup.alice).await.unwrap().tenant;
+    let recipients = AccountRecipients::new(pool.clone(), "https", None);
+    let address = async |account: uuid::Uuid| recipients.lookup(&account.to_string()).await.unwrap().unwrap().address;
+    let erika = Some(("erika@elsewhere.example", true));
+    let erika = identity.add_external_account(tenant, "Erika", erika, "test").await.unwrap();
+    assert_eq!(address(erika).await.as_deref(), Some("erika@elsewhere.example"));
+    let unknown = identity.add_external_account(tenant, "Max", Some(("max@elsewhere.example", false)), "test").await;
+    assert_eq!(address(unknown.unwrap()).await, None, "never to an address nobody confirmed");
+    identity.set_contact_email(setup.alice, Some("alice@elsewhere.example"), true, "test").await.unwrap();
+    assert_eq!(address(setup.alice).await.as_deref(), Some("alice@firma.de"));
+    identity.revoke_service(setup.alice, Service::Mail, "test").await.unwrap();
+    assert_eq!(address(setup.alice).await.as_deref(), Some("alice@elsewhere.example"));
 }

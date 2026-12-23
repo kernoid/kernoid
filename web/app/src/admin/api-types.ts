@@ -1298,11 +1298,14 @@ export interface paths {
         get?: never;
         /**
          * Grants a service – also one an account requested (needs `accounts.manage`); `mail` only to an account with an
-         *     address of the tenant.
+         *     address of the tenant, and with it `calendars` while the tenant has no rule of its own for them.
          */
         put: operations["put_v1_accounts_id_services_service"];
         post?: never;
-        /** Takes a service away (needs `accounts.manage`); a mail store stays until the account is removed. */
+        /**
+         * Takes a service away (needs `accounts.manage`) – `mail` with its `calendars` while the tenant has no rule of its own
+         *     for them; what it kept stays until the account is removed.
+         */
         delete: operations["delete_v1_accounts_id_services_service"];
         options?: never;
         head?: never;
@@ -4472,7 +4475,10 @@ export interface paths {
         };
         /** The tenant's rule for one service (needs `directory.read`). */
         get: operations["get_v1_tenant_service_policies_service"];
-        /** Sets who gets a service when an account is created, and whether it needs approval (needs `policies.manage`). */
+        /**
+         * Sets who gets a service when an account is created, and whether it needs approval (needs `policies.manage`). A rule for
+         *     `calendars` other than `with_mail` makes them a service apart: from then on `mail` is granted and revoked without them.
+         */
         put: operations["put_v1_tenant_service_policies_service"];
         post?: never;
         delete?: never;
@@ -6131,11 +6137,14 @@ export interface components {
         /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
         List_ServicePolicyView: {
             items: {
-                /** @description New accounts get it only as requested, until an administrator grants it. */
+                /** @description New accounts get it only as requested, until an administrator grants it. Not with `with_mail`. */
                 approval: boolean;
-                /** @description Who gets it when an account is created: `none`, `native` or `all`. */
+                /**
+                 * @description Who gets it when an account is created: `none`, `native` or `all`; for `calendars` also `with_mail`, the
+                 *     default: whoever gets `mail`, together with it.
+                 */
                 assign: string;
-                /** @description `mail` or `files`; ignored in a request. */
+                /** @description `mail`, `calendars` or `files`; ignored in a request. */
                 service?: string;
             }[];
             /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
@@ -6155,7 +6164,7 @@ export interface components {
         /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
         List_ServiceView: {
             items: {
-                /** @description `mail` or `files`. */
+                /** @description `mail`, `calendars` or `files`. */
                 service: string;
                 /** @description `on`, or `requested` – waiting for an administrator. */
                 state: string;
@@ -7173,11 +7182,14 @@ export interface components {
             name: string;
         };
         ServicePolicyView: {
-            /** @description New accounts get it only as requested, until an administrator grants it. */
+            /** @description New accounts get it only as requested, until an administrator grants it. Not with `with_mail`. */
             approval: boolean;
-            /** @description Who gets it when an account is created: `none`, `native` or `all`. */
+            /**
+             * @description Who gets it when an account is created: `none`, `native` or `all`; for `calendars` also `with_mail`, the
+             *     default: whoever gets `mail`, together with it.
+             */
             assign: string;
-            /** @description `mail` or `files`; ignored in a request. */
+            /** @description `mail`, `calendars` or `files`; ignored in a request. */
             service?: string;
         };
         ServiceSecretCreated: components["schemas"]["ServiceSecretView"] & {
@@ -7196,7 +7208,7 @@ export interface components {
             last_used_at?: components["schemas"]["DateTime"] | null;
         };
         ServiceView: {
-            /** @description `mail` or `files`. */
+            /** @description `mail`, `calendars` or `files`. */
             service: string;
             /** @description `on`, or `requested` – waiting for an administrator. */
             state: string;

@@ -170,6 +170,21 @@ curl -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' https
 - **Older protocols:** the same token (`urn:kernoid:data`) works for CalDAV, CardDAV and WebDAV; for IMAP and SMTP there
   is the scope `mail`.
 
+### People with any address, and their tasks
+
+An app for tasks whose people come from anywhere needs no mail in kernoid. The tenant's administrator sets, once:
+
+1. **Registration** is open, and the instance names the tenant for people without an address of its own
+   (`PUT /v1/tenant/registration`, `PUT /v1/instance/registration-tenant`), or a provider to sign in with allows
+   registering ([Login]({{ '/login/' | relative_url }})).
+2. **Everybody gets calendars** – tasks are part of them:
+   `PUT /v1/tenant/service-policies/calendars` with `{"assign": "all", "approval": false}`. Accounts that exist already
+   are given the service one by one.
+3. Your app asks for the scopes `openid urn:kernoid:data:tasks`.
+
+Whoever registers then has a task list at the first login. In a calendar program the same tasks show over CalDAV, with an
+app password. Reminders by email go to the address the person confirmed.
+
 ### Keep a task's state in your own program
 
 A program that manages tasks elsewhere – tickets, projects – keeps its reference in the task itself, under its

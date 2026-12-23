@@ -84,7 +84,7 @@ type AccountLinkList {
 
 type AccountService {
 	"""
-	`mail` or `files`.
+	`mail`, `calendars` or `files`.
 	"""
 	service: String!
 	"""
@@ -1982,11 +1982,13 @@ type MutationRoot {
 	"""
 	addExternalAccount(displayName: String!, email: String, username: String): AccountDetails!
 	"""
-	Grants a service – `mail` or `files` (needs `accounts.manage`).
+	Grants a service – `mail`, `calendars` or `files` (needs `accounts.manage`). `mail` brings `calendars` while the
+	tenant has no rule of its own for them.
 	"""
 	grantService(account: String!, service: String!): Boolean!
 	"""
-	Takes a service away (needs `accounts.manage`).
+	Takes a service away (needs `accounts.manage`) – `mail` with its `calendars` while the tenant has no rule of its
+	own for them.
 	"""
 	revokeService(account: String!, service: String!): Boolean!
 	"""
@@ -2007,7 +2009,8 @@ type MutationRoot {
 	"""
 	setTenantRegistration(allowed: Boolean!, domains: [String!]! = []): Boolean!
 	"""
-	Sets who gets a service when an account is created, and whether it needs approval (needs `policies.manage`).
+	Sets who gets a service when an account is created – `none`, `native`, `all`, for `calendars` also `with_mail`,
+	its default –, and whether it needs approval (needs `policies.manage`).
 	"""
 	setServicePolicy(service: String!, assign: String!, approval: Boolean!): Boolean!
 	"""
@@ -3688,15 +3691,16 @@ type ServiceAccountList {
 
 type ServicePolicy {
 	"""
-	`mail` or `files`; ignored in a request.
+	`mail`, `calendars` or `files`; ignored in a request.
 	"""
 	service: String!
 	"""
-	Who gets it when an account is created: `none`, `native` or `all`.
+	Who gets it when an account is created: `none`, `native` or `all`; for `calendars` also `with_mail`, the
+	default: whoever gets `mail`, together with it.
 	"""
 	assign: String!
 	"""
-	New accounts get it only as requested, until an administrator grants it.
+	New accounts get it only as requested, until an administrator grants it. Not with `with_mail`.
 	"""
 	approval: Boolean!
 }

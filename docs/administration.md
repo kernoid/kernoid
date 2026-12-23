@@ -202,11 +202,28 @@ asks for the name first.
 `DELETE /v1/instance/tenants/{id}`, GraphQL `removeTenant`, `kernoid tenant remove <TENANT>`. Everything it owns goes with it: accounts and
 what they kept, drives, groups, projects with their applications, its domains, webhooks, settings and keys. While it still
 holds active accounts, drives or projects this has to be said: `with_content=true` (`--with-content`). Any hold in the
-tenant refuses it. Its domains are free at once, also for a new tenant of the same name. The audit log keeps its events,
+tenant refuses it. The tenant the relay is open for
+(`relay.open_for_tenant`) stays until the configuration names another. Its domains are free at once, also for a new tenant of the same name. The audit log keeps its events,
 and with them the names of its groups, projects and domains.
 
 A drive, which is nobody's, is removed with
 `DELETE /v1/drives/{id}` – refused while it holds files, unless `with_content=true` says that they go too.
+
+## Who has mail, calendars and files
+
+An account uses **services**: `mail`, `calendars` (calendars, tasks and contacts) and `files`. Administration → Settings –
+or `PUT /v1/tenant/service-policies/{service}`, GraphQL `setServicePolicy`, `kernoid tenant service-policy` – says who gets
+which when an account is created: nobody (`none`), accounts with an address of the tenant (`native`) or everybody (`all`),
+at once or after an administrator's approval. Existing accounts are given a service by hand (the account's page,
+`PUT`/`DELETE /v1/accounts/{id}/services/{service}`, `kernoid account grant-service`).
+
+| `calendars` is | what that means |
+|---|---|
+| `with_mail` (the default) | calendars go with mail: whoever gets mail has them, and granting or revoking `mail` does both |
+| `none`, `native`, `all` | a service apart: granting or revoking `mail` changes nothing about calendars, and the other way round |
+
+Only `mail` needs an address of the tenant. People who registered with an address from elsewhere, or came through a
+provider, can have calendars, tasks, contacts and files. Without `mail` they send and receive no invitations.
 
 ## The language of kernoid's emails
 
