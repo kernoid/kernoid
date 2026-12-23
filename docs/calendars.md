@@ -109,15 +109,15 @@ OpenPGP message it cannot read.
   `kernoid:newEncrypted` (`publicKey`, `sealed`) on a new one; `SealedItem/get` and `SealedItem/set` (`collectionId`,
   entries with `data`) for its entries, `CollectionKey/get` and `/set` (`members/<account id>`) for its key. A plain
   event, task or contact is refused there.
-- **Sharing** one in the web app (the share button beside a calendar or task list) also gives everyone it is shared
+- **Sharing** one in the web app (the share button beside its name) also gives everyone it is shared
   with its key, wrapped for theirs, each member of a group too; for that, your key is unlocked. Who has no key of their
   own yet waits, and gets it when you share it again. Taking someone out ends their access and removes their wrapped
   key. The collection keeps its key: what they read before, or a key a program of theirs kept, is not taken back – but
   kernoid gives them no entry any more.
 
 {: .note }
-OPEN: a new key for an encrypted collection once someone is taken out, sharing address books in the web app, invitations
-sent by the app, rules such as "the first Monday" in the web app.
+OPEN: a new key for an encrypted collection once someone is taken out, invitations sent by the app, rules such as "the
+first Monday" in the web app.
 
 ## Calendars, contacts and tasks without a server
 

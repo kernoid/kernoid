@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Contacts: the address books' cards, one shown, made and changed here. -->
 <script lang="ts">
-  import { Lock, Pencil, Search, Trash2, UserPlus } from "../ui/icons.js";
+  import { Lock, Pencil, Search, Share2, Trash2, UserPlus } from "../ui/icons.js";
   import Icon from "../ui/Icon.svelte";
 
   import Avatar from "../ui/Avatar.svelte";
@@ -11,9 +11,10 @@
   import { sure } from "../ui/sure.svelte.js";
   import { ask } from "../ui/ask.svelte.js";
   import CardDialog from "./CardDialog.svelte";
-  import { type Card, addressBooks, cards, encryptedBook, fullName, remove } from "./model.js";
+  import { type AddressBook, type Card, addressBooks, cards, LEVELS, encryptedBook, fullName, level, remove, shareBook } from "./model.js";
   import { current, e2e, refresh as refreshE2e } from "../e2e/e2e.svelte.js";
   import { createSealedCollection } from "../e2e/sealed.js";
+  import ShareCollection from "../e2e/ShareCollection.svelte";
   import Unlock from "../e2e/Unlock.svelte";
   import { CONTACTS } from "../jmap.js";
 
@@ -34,6 +35,8 @@
   // Encrypted address books (KPR 0006, 7) need the account's key unlocked on this page.
   void refreshE2e(jmap).catch(() => undefined);
   let making = $state<unknown>();
+  let sharing = $state<AddressBook>();
+  const withoutKey = $derived(list.value ? (books.value ?? []).filter((book) => book.locked) : []);
 
   async function newEncryptedBook(): Promise<void> {
     const name = await ask(t("Name of the new encrypted address book"));
@@ -53,7 +56,7 @@
   }
 </script>
 
-<div class="two">
+<main class="two">
   <section class="list">
     <div class="search row">
       <form
@@ -88,6 +91,30 @@
         >
       </div>
     {/if}
+    {#if e2e.unlocked && withoutKey.length > 0}
+      <p class="muted small pad">
+        {t("End-to-end encrypted, and nobody has given you the key yet: whoever shared it does so by sharing it again.")}
+        {withoutKey.map((book) => book.name).join(", ")}
+      </p>
+    {/if}
+    <ul class="legend pad" aria-label={t("Address books")}>
+      {#each books.value ?? [] as book (`${book.accountId}/${book.id}`)}
+        <li class="chip">
+          {#if encryptedBook(book)}<Icon icon={Lock} size={12} aria-label={t("End-to-end encrypted")} />{/if}
+          {book.name}
+          {#if book.shared}<small class="muted"> · {book.shared}</small>{/if}
+          {#if book.myRights.mayShare}
+            <button
+              type="button"
+              class="icon quiet"
+              aria-label={`${t("Share")}: ${book.name}`}
+              data-tip={t("Share")}
+              onclick={() => (sharing = book)}><Icon icon={Share2} size={13} /></button
+            >
+          {/if}
+        </li>
+      {/each}
+    </ul>
     {#if list.value?.length === 0}
       <p class="muted pad">{t("No contacts")}</p>
     {/if}
@@ -159,4 +186,19 @@
       }}
     />
   {/if}
-</div>
+</main>
+
+{#if sharing}
+  {@const book = sharing}
+  <ShareCollection
+    using={CONTACTS}
+    collection={book}
+    sealed={encryptedBook(book)}
+    levelOf={(id) => level(book.shareWith?.[id] ?? LEVELS.read)}
+    grant={(people) => shareBook(jmap, book, Object.fromEntries(people.map((one) => [one.principal.id, LEVELS[one.level]])))}
+    onclose={(saved) => {
+      sharing = undefined;
+      if (saved) touch("AddressBook");
+    }}
+  />
+{/if}

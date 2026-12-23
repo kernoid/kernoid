@@ -62,8 +62,8 @@ reactivates the account.
 - **Kinds of notices have a readable title** (KPR 0019, 1.1): a program may declare `title` by language (`POST
   /v1/notify/kinds`, GraphQL, `KindSpec`), which people choose the kind by; kernoid's own kinds have one. In Rust,
   `KindSpec` has the new field `title`, and `kernoid_client::notifications::Kind` has `titles` and `title(language)`.
-- The web app **shares calendars**, and hands over the key of an encrypted calendar or task list when it shares one (KPR 0006,
-  7), to the members of a group too; taking someone out removes their key.
+- The web app **shares calendars and address books**, and hands over the key of an encrypted calendar, task list or address
+  book when it shares one (KPR 0006, 7), to the members of a group too; taking someone out removes their key.
 - Dialogs of the web app keep the keyboard: it starts in the dialog and goes round in it, Escape closes it, and
   afterwards it is where it was. The messages of a webhook's deliveries fit a phone.
 - The web app tells what the server refused in the person's language, by the type of the problem (KPR 0024, 10.5) or JMAP
