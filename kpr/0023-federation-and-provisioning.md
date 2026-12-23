@@ -143,7 +143,8 @@ RFC 8174) when, and only when, they appear in all capitals.
   PrefixList); digests SHA-256/384/512; signatures RSA-SHA256/384/512 or ECDSA-SHA256/384; no `ds:Object`; only the
   configured certificates, never a key from the message.
 - **Parsing:** DTDs, entities other than the predefined ones, processing instructions and duplicate IDs are refused;
-  size and depth are bounded; comments are dropped. The message is parsed once, and values are read from the very
+  size, depth, namespace declarations, the length of a namespace URI and the length of the canonical form are bounded;
+  comments are dropped. The message is parsed once, and values are read from the very
   element that was verified.
 - **Checks:** the one Assertion is taken only if a valid signature covers it or the Response around it (every
   signature present must verify); issuer, `InResponseTo`, destination, recipient, time windows and audience are

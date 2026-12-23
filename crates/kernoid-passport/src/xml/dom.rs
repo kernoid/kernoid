@@ -28,18 +28,24 @@ pub const MAX_ATTRIBUTES: usize = 64;
 /// The longest name.
 const MAX_NAME: usize = 1024;
 
-/// How large a document may be: its bytes and its nodes. Depth, attributes and names keep the bounds above.
+/// The longest namespace URI: every element and attribute carries its own.
+pub const MAX_URI: usize = 1024;
+/// The most namespace declarations in one document.
+pub const MAX_DECLARATIONS: usize = 4096;
+
+/// How large a document may be: its bytes, nodes and namespace declarations. Depth, attributes and names keep the bounds above.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bounds {
     pub input: usize,
     pub nodes: usize,
+    pub declarations: usize,
 }
 
 impl Bounds {
-    /// SAML's messages: [`MAX_INPUT`] and [`MAX_NODES`].
-    pub const MESSAGE: Self = Self { input: MAX_INPUT, nodes: MAX_NODES };
+    /// SAML's messages: [`MAX_INPUT`], [`MAX_NODES`] and [`MAX_DECLARATIONS`].
+    pub const MESSAGE: Self = Self { input: MAX_INPUT, nodes: MAX_NODES, declarations: MAX_DECLARATIONS };
     /// Trusted lists of ETSI TS 119 612: a list of lists or a member state's list – the largest are a few MiB.
-    pub const TRUSTED_LIST: Self = Self { input: 32 * 1024 * 1024, nodes: 2_000_000 };
+    pub const TRUSTED_LIST: Self = Self { input: 32 * 1024 * 1024, nodes: 2_000_000, declarations: 500_000 };
 }
 
 pub type NodeId = usize;
@@ -95,6 +101,7 @@ pub struct Document {
     nodes: Vec<Node>,
     root: NodeId,
     ids: HashMap<String, NodeId>,
+    source_len: usize,
 }
 
 fn fail<T>(message: impl Into<String>) -> Result<T, XmlError> {
@@ -139,8 +146,16 @@ impl Document {
         let mut stack: Vec<NodeId> = Vec::new();
         let mut root: Option<NodeId> = None;
         let mut ids: HashMap<String, NodeId> = HashMap::new();
+        let mut declarations = 0;
         loop {
-            match reader.next_event().map_err(refused)? {
+            let event = reader.next_event().map_err(refused)?;
+            if let Event::Start(tag) | Event::Empty(tag) = &event {
+                declarations += tag.declarations.len();
+                if declarations > bounds.declarations {
+                    return fail("the message has too many namespace declarations");
+                }
+            }
+            match event {
                 Event::Start(tag) => {
                     let id = add_element(&mut nodes, &mut ids, &stack, tag, bounds.nodes)?;
                     root.get_or_insert(id);
@@ -162,7 +177,12 @@ impl Document {
             }
         }
         let root = root.ok_or_else(|| XmlError("the message is empty".into()))?;
-        Ok(Self { nodes, root, ids })
+        Ok(Self { nodes, root, ids, source_len: xml.len() })
+    }
+
+    /// The bytes of the source.
+    pub(crate) fn source_len(&self) -> usize {
+        self.source_len
     }
 
     /// The document element.
@@ -322,6 +342,9 @@ fn add_element(
     if tag.declarations.iter().any(|declaration| !declaration.uri.is_empty() && !declaration.uri.contains(':')) {
         return fail("a namespace URI is relative");
     }
+    if tag.declarations.iter().any(|declaration| declaration.uri.len() > MAX_URI) {
+        return fail("a namespace URI is too long");
+    }
     let id = nodes.len();
     if let Some(value) = tag.attribute("ID")
         && ids.insert(value.to_owned(), id).is_some()
@@ -420,6 +443,12 @@ mod tests {
         assert!(Document::parse(&large).unwrap_err().to_string().contains("too large"));
         let attributes: String = (0..=MAX_ATTRIBUTES).map(|n| format!(" a{n}=\"\"")).collect();
         assert!(Document::parse(&format!("<a{attributes}/>")).unwrap_err().to_string().contains("too many attributes"));
+        let declarations: String = (0..64).map(|n| format!(" xmlns:p{n}=\"u:\"")).collect();
+        let declaring = format!("<a>{}</a>", format!("<b{declarations}/>").repeat(MAX_DECLARATIONS / 64 + 1));
+        assert!(Document::parse(&declaring).unwrap_err().to_string().contains("too many namespace declarations"));
+        // One long URI would be kept with every element that uses it.
+        let uri = format!("<a xmlns=\"urn:{}\"><b/></a>", "x".repeat(MAX_URI));
+        assert!(Document::parse(&uri).unwrap_err().to_string().contains("URI is too long"));
     }
 
     #[test]

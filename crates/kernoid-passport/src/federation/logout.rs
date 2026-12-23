@@ -124,8 +124,9 @@ impl Oidc {
     ) -> Result<Option<String>> {
         let slo_here = self.saml_slo_url(&instance.primary_domain);
         if !message.request {
-            let (in_response_to, issuer, _) =
-                crate::saml::read_logout_response(&message.xml).map_err(|e| refused(e.to_string()))?;
+            let (in_response_to, issuer, _) = crate::aside(move || crate::saml::read_logout_response(&message.xml))
+                .await?
+                .map_err(|e| refused(e.to_string()))?;
             let logout = sqlx::query!(
                 "DELETE FROM saml_logouts WHERE request_id = $1 AND instance_id = $2 AND expires_at > now()
                  RETURNING idp_id, return_to",
@@ -142,8 +143,12 @@ impl Oidc {
             }
             return Ok(Some(logout.return_to.unwrap_or_else(|| format!("{}/account", self.login_url(instance)))));
         }
-        let request = crate::saml::read_logout_request(&message.xml, &slo_here, Timestamp::now())
-            .map_err(|e| refused(e.to_string()))?;
+        let (message, request) = crate::aside(move || {
+            let request = crate::saml::read_logout_request(&message.xml, &slo_here, Timestamp::now());
+            (message, request)
+        })
+        .await?;
+        let request = request.map_err(|e| refused(e.to_string()))?;
         let candidates = sqlx::query_scalar!(
             "SELECT id FROM identity_providers
              WHERE instance_id = $1 AND kind = 'saml' AND issuer = $2 AND active ORDER BY id",
@@ -153,7 +158,7 @@ impl Oidc {
         .fetch_all(self.pool())
         .await
         .map_err(internal)?;
-        let mut provider = None;
+        let mut providers = Vec::new();
         for id in candidates {
             let info = self.identity_provider(id).await?;
             let certificates: Vec<Vec<u8>> = info
@@ -163,12 +168,14 @@ impl Oidc {
                 .flat_map(|saml| saml.certificates.iter())
                 .filter_map(|certificate| crate::saml::certificate(certificate).ok())
                 .collect();
-            if message.verify(&certificates).is_ok() {
-                provider = Some(info);
-                break;
-            }
+            providers.push((info, certificates));
         }
-        let info = provider.ok_or_else(|| refused("the logout request is not signed by a known provider"))?;
+        let (message, provider) = crate::aside(move || {
+            let provider = providers.into_iter().find(|(_, certificates)| message.verify(certificates).is_ok());
+            (message, provider)
+        })
+        .await?;
+        let (info, _) = provider.ok_or_else(|| refused("the logout request is not signed by a known provider"))?;
         let sessions = sqlx::query_scalar!(
             "SELECT session_id FROM idp_sessions
              WHERE idp_id = $1 AND name_id = $2 AND (cardinality($3::text[]) = 0 OR session_index = ANY ($3))",

@@ -422,16 +422,21 @@ impl Oidc {
         self.saml_sp_key(instance).await?;
         let keys: Vec<crate::saml::SpKey> =
             self.saml_sp_keys(instance.id).await?.into_iter().map(|(_, key)| key).collect();
-        let expected = crate::saml::Expected {
-            idp_entity_id: &info.settings.issuer,
-            certificates: &certificates,
-            sp_entity_id: &sp,
-            acs_url: &acs,
-            request_id: request,
-            now: Timestamp::now(),
-            decryption_keys: &keys,
-        };
-        let verified = crate::saml::verify_response(response, expected).map_err(|error| {
+        let (response, issuer, request) = (response.to_owned(), info.settings.issuer.clone(), request.clone());
+        let verified = crate::aside(move || {
+            let expected = crate::saml::Expected {
+                idp_entity_id: &issuer,
+                certificates: &certificates,
+                sp_entity_id: &sp,
+                acs_url: &acs,
+                request_id: &request,
+                now: Timestamp::now(),
+                decryption_keys: &keys,
+            };
+            crate::saml::verify_response(&response, expected)
+        })
+        .await?
+        .map_err(|error| {
             tracing::warn!(idp = %login.idp, %error, "SAML response refused");
             refused("The identity provider's answer was not accepted.")
         })?;
