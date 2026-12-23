@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What a `Kernoid` becomes in Kubernetes – pure functions, so that they can be tested without a cluster: the Job
-//! that migrates the schema with an image, if asked for the Job and the Secret of the first set-up, for each role with replicas a Deployment and (but for `worker`) a
-//! Service, and, if asked for, an Ingress to the `api` role. Every object belongs to the `Kernoid` (owner reference)
-//! and goes when it goes.
+//! that migrates the schema with an image, if asked for the Job and the Secret of the first set-up, for each role with
+//! replicas a Deployment and (but for `worker`) a Service, and, if asked for, an Ingress to the `api` role. Every object
+//! belongs to the `Kernoid` (owner reference) and goes when it goes.
 
 use std::collections::BTreeMap;
 
@@ -66,7 +66,7 @@ fn labels(kernoid: &Kernoid, component: &str) -> BTreeMap<String, String> {
     ])
 }
 
-fn meta(kernoid: &Kernoid, name: String, component: &str) -> ObjectMeta {
+pub fn meta(kernoid: &Kernoid, name: String, component: &str) -> ObjectMeta {
     ObjectMeta {
         name: Some(name),
         namespace: kernoid.namespace(),
@@ -76,13 +76,14 @@ fn meta(kernoid: &Kernoid, name: String, component: &str) -> ObjectMeta {
     }
 }
 
-/// The Job's name for an image: the same image, the same Job – a migration runs once per image.
-pub fn migration_name(kernoid: &Kernoid, image: &str) -> String {
-    format!("{}-migrate-{}", kernoid.name_any(), short_hash(image))
-}
+/// How long a pod may take to end: kernoid lets what runs finish for up to 30 seconds.
+const TERMINATION_GRACE: i64 = 45;
 
-fn short_hash(value: &str) -> String {
-    Sha256::digest(value.as_bytes()).iter().take(5).map(|byte| format!("{byte:02x}")).collect()
+/// A hash of what a Job runs. A Job cannot be changed once it is made, so its name has it: the same pod, the same Job –
+/// a Job that failed for what the `Kernoid` said is followed by another as soon as it says something else.
+fn short_hash(template: &PodTemplateSpec) -> String {
+    let template = serde_json::to_vec(template).unwrap_or_default();
+    Sha256::digest(&template).iter().take(5).map(|byte| format!("{byte:02x}")).collect()
 }
 
 pub fn deployment_name(kernoid: &Kernoid, role: &str) -> String {
@@ -134,27 +135,35 @@ pub fn migration(kernoid: &Kernoid, image: &str) -> Job {
     let mut env = kernoid.spec.env.clone();
     env.extend(kernoid.spec.migrate_env.iter().cloned());
     let main = container(image, vec!["migrate".into()], env);
-    job(kernoid, migration_name(kernoid, image), "migrate", main, None)
+    job(kernoid, "migrate", main, Vec::new())
 }
 
-fn job(kernoid: &Kernoid, name: String, component: &str, main: Container, volumes: Option<Vec<Volume>>) -> Job {
+/// A Job that runs `main` once, with the volumes of the `Kernoid` (a CA certificate, keys in files) beside `volumes`.
+fn job(kernoid: &Kernoid, component: &str, mut main: Container, mut volumes: Vec<Volume>) -> Job {
+    volumes.extend(kernoid.spec.volumes.iter().cloned());
+    let mut mounts = main.volume_mounts.take().unwrap_or_default();
+    mounts.extend(kernoid.spec.volume_mounts.iter().cloned());
+    main.volume_mounts = (!mounts.is_empty()).then_some(mounts);
+    let template = PodTemplateSpec {
+        metadata: Some(ObjectMeta { labels: Some(labels(kernoid, component)), ..ObjectMeta::default() }),
+        spec: Some(PodSpec {
+            restart_policy: Some("Never".into()),
+            automount_service_account_token: Some(false),
+            security_context: Some(pod_security(false)),
+            image_pull_secrets: pull_secrets(kernoid),
+            volumes: (!volumes.is_empty()).then_some(volumes),
+            containers: vec![main],
+            ..PodSpec::default()
+        }),
+    };
+    let name = format!("{}-{component}-{}", kernoid.name_any(), short_hash(&template));
     Job {
         metadata: meta(kernoid, name, component),
         spec: Some(JobSpec {
             backoff_limit: Some(3),
             // Kept a day for its log, then removed.
             ttl_seconds_after_finished: Some(86_400),
-            template: PodTemplateSpec {
-                metadata: Some(ObjectMeta { labels: Some(labels(kernoid, component)), ..ObjectMeta::default() }),
-                spec: Some(PodSpec {
-                    restart_policy: Some("Never".into()),
-                    security_context: Some(pod_security(false)),
-                    image_pull_secrets: pull_secrets(kernoid),
-                    volumes,
-                    containers: vec![main],
-                    ..PodSpec::default()
-                }),
-            },
+            template,
             ..JobSpec::default()
         }),
         ..Job::default()
@@ -212,15 +221,11 @@ fn uuid(mut bytes: [u8; 16]) -> String {
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 
-/// The Job's name for what is asked for and the image: a changed spec makes a new Job.
-pub fn bootstrap_name(kernoid: &Kernoid, wanted: &Bootstrap, image: &str) -> String {
-    let asked = serde_json::to_string(wanted).unwrap_or_default();
-    format!("{}-bootstrap-{}", kernoid.name_any(), short_hash(&format!("{image}\n{asked}")))
-}
-
 /// The Job that sets up the first instance (`kernoid bootstrap`), with the runtime role's connection.
 pub fn bootstrap(kernoid: &Kernoid, wanted: &Bootstrap, image: &str) -> Job {
     const SECRETS: &str = "/bootstrap";
+    // Not a name the volumes of the `Kernoid` are likely to have.
+    const VOLUME: &str = "kernoid-bootstrap";
     let mut args = vec!["bootstrap".to_owned(), "--json".to_owned()];
     let mut option = |name: &str, value: Option<&str>| {
         // In one argument: a value that begins with a dash stays a value.
@@ -254,20 +259,20 @@ pub fn bootstrap(kernoid: &Kernoid, wanted: &Bootstrap, image: &str) -> Job {
     }
     let mut main = container(image, args, env);
     main.volume_mounts = Some(vec![VolumeMount {
-        name: "bootstrap".into(),
+        name: VOLUME.into(),
         mount_path: SECRETS.into(),
         read_only: Some(true),
         ..VolumeMount::default()
     }]);
     let volume = Volume {
-        name: "bootstrap".into(),
+        name: VOLUME.into(),
         secret: Some(SecretVolumeSource {
             secret_name: Some(bootstrap_secret_name(kernoid)),
             ..SecretVolumeSource::default()
         }),
         ..Volume::default()
     };
-    job(kernoid, bootstrap_name(kernoid, wanted, image), "bootstrap", main, Some(vec![volume]))
+    job(kernoid, "bootstrap", main, vec![volume])
 }
 
 /// The Deployment of a role, running `image` – the image the schema was migrated with.
@@ -314,6 +319,8 @@ pub fn deployment(kernoid: &Kernoid, role_name: &str, image: &str) -> Deployment
             template: PodTemplateSpec {
                 metadata: Some(ObjectMeta { labels: Some(selector), ..ObjectMeta::default() }),
                 spec: Some(PodSpec {
+                    automount_service_account_token: Some(false),
+                    termination_grace_period_seconds: Some(TERMINATION_GRACE),
                     security_context: Some(pod_security(ports.iter().any(|(_, port)| *port < 1024))),
                     image_pull_secrets: pull_secrets(kernoid),
                     volumes: (!kernoid.spec.volumes.is_empty()).then(|| kernoid.spec.volumes.clone()),
@@ -462,14 +469,43 @@ mod tests {
         let job = migration(&kernoid, "ghcr.io/kernoid/kernoid:0.2.0");
         let name = job.metadata.name.clone().unwrap();
         assert!(name.starts_with("mail-migrate-") && name.len() == "mail-migrate-".len() + 10, "{name}");
-        assert_eq!(migration_name(&kernoid, "ghcr.io/kernoid/kernoid:0.2.0"), name);
-        assert_ne!(migration_name(&kernoid, "ghcr.io/kernoid/kernoid:0.2.1"), name);
+        let named = |image: &str| migration(&kernoid, image).metadata.name.unwrap();
+        assert_eq!(named("ghcr.io/kernoid/kernoid:0.2.0"), name);
+        assert_ne!(named("ghcr.io/kernoid/kernoid:0.2.1"), name);
         let pod = job.spec.unwrap().template.spec.unwrap();
+        assert_eq!(pod.automount_service_account_token, Some(false));
         let container = &pod.containers[0];
         assert_eq!(container.args.as_deref(), Some(&["migrate".to_owned()][..]));
         let env: Vec<&str> = container.env.as_ref().unwrap().iter().map(|var| var.name.as_str()).collect();
         assert!(env.contains(&"KERNOID__DATABASE__MIGRATE_URL"));
         assert_eq!(job.metadata.owner_references.unwrap()[0].kind, "Kernoid");
+    }
+
+    #[test]
+    fn jobs_follow_a_changed_spec_and_have_its_volumes() {
+        let mut kernoid = kernoid();
+        let wanted = Bootstrap { host: "login.example.org".into(), ..Bootstrap::default() };
+        let jobs = |kernoid: &Kernoid| [migration(kernoid, "x"), bootstrap(kernoid, &wanted, "x")];
+        let names = |kernoid: &Kernoid| jobs(kernoid).map(|job| job.metadata.name.unwrap());
+        let failed = names(&kernoid);
+        // What the failure was about is corrected: a Job of another name, since the old one cannot be changed.
+        kernoid.spec.env.push(EnvVar {
+            name: "KERNOID__DATABASE__URL".into(),
+            value: Some("postgres://app@db/kernoid?sslmode=verify-full&sslrootcert=/ca/ca.crt".into()),
+            ..EnvVar::default()
+        });
+        let corrected = names(&kernoid);
+        assert!(failed.iter().zip(&corrected).all(|(before, after)| before != after), "{failed:?} {corrected:?}");
+
+        kernoid.spec.volumes = vec![Volume { name: "ca".into(), ..Volume::default() }];
+        kernoid.spec.volume_mounts =
+            vec![VolumeMount { name: "ca".into(), mount_path: "/ca".into(), ..VolumeMount::default() }];
+        for job in jobs(&kernoid) {
+            let pod = job.spec.unwrap().template.spec.unwrap();
+            assert!(pod.volumes.unwrap().iter().any(|volume| volume.name == "ca"));
+            let mounts = pod.containers[0].volume_mounts.clone().unwrap();
+            assert!(mounts.iter().any(|mount| mount.mount_path == "/ca"));
+        }
     }
 
     #[test]
@@ -498,9 +534,10 @@ mod tests {
             value: Some("8443".into()),
             ..EnvVar::default()
         });
-        let without = bootstrap_name(&kernoid, &wanted, "x");
+        let name = |wanted: &Bootstrap| bootstrap(&kernoid, wanted, "x").metadata.name.unwrap();
+        let without = name(&wanted);
         wanted.service_account = Some("tofu".into());
-        assert_ne!(bootstrap_name(&kernoid, &wanted, "x"), without);
+        assert_ne!(name(&wanted), without);
         let data = bootstrap_secret(&kernoid, &wanted, random).unwrap().string_data.unwrap();
         assert_eq!(data["issuer"], "https://login.example.org:8443");
         assert_eq!(data["client-id"], "ffffffff-ffff-4fff-bfff-ffffffffffff");
@@ -532,6 +569,8 @@ mod tests {
         assert_eq!(roles.len(), 1, "the operator's roles replace the spec's");
         assert_eq!(roles[0].value.as_deref(), Some("[\"smtp\"]"));
         assert!(container.env.as_ref().unwrap().iter().all(|var| var.name != "KERNOID__DATABASE__MIGRATE_URL"));
+        assert_eq!(pod.automount_service_account_token, Some(false));
+        assert!(pod.termination_grace_period_seconds > Some(30), "longer than kernoid lets requests finish");
         let security = container.security_context.as_ref().unwrap();
         assert_eq!(
             (security.read_only_root_filesystem, security.allow_privilege_escalation),
