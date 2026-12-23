@@ -851,3 +851,76 @@ async fn without_mail_scheduling_is_refused(pool: PgPool) {
     let gone = set(json!({ "destroy": [id], "sendSchedulingMessages": true })).await;
     assert_eq!(gone["destroyed"], json!([id]), "{gone}");
 }
+
+/// KPR 0004, 7: the event of an email that names somebody else is not in the calendar. A client shows it with
+/// `CalendarEvent/parse` and adds it with `CalendarEvent/set` – and nothing that is done with it then is sent.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn the_event_of_an_email_is_added_and_tells_nobody(pool: PgPool) {
+    let setup = setup(pool).await;
+    let (alice, bob) = (setup.caller("alice").await, setup.caller("bob").await);
+    let account = alice.account.to_string();
+    let mail = setup.jmap.mail();
+    let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:brought\r\n\
+        DTSTAMP:20261001T080000Z\r\nDTSTART:20261110T100000Z\r\nDURATION:PT1H\r\nSUMMARY:Planning\r\n\
+        ORGANIZER:mailto:eve@elsewhere.example\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:bob@firma.example\r\n\
+        END:VEVENT\r\nEND:VCALENDAR\r\n";
+    let raw = format!(
+        "From: Eve <eve@elsewhere.example>\r\nTo: list@elsewhere.example\r\nMessage-ID: <1@elsewhere.example>\r\n\
+         MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=b\r\n\r\n\
+         --b\r\nContent-Type: text/plain\r\n\r\nCome\r\n\
+         --b\r\nContent-Type: text/calendar; method=REQUEST; charset=utf-8\r\n\r\n{ics}\r\n--b--\r\n"
+    );
+    let delivery = kernoid_mail::Delivery { from: "eve@elsewhere.example", to: "alice@firma.example", junk: false };
+    mail.deliver(alice.account, raw.into(), delivery).await.unwrap();
+
+    let using = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:calendars"];
+    let request = json!({ "using": using, "methodCalls": [
+        ["Email/query", { "accountId": account }, "q"],
+        ["Email/get", { "accountId": account, "#ids": { "resultOf": "q", "name": "Email/query", "path": "/ids" },
+            "properties": ["attachments"] }, "g"],
+    ] });
+    let response = setup.jmap.api(&alice, request.to_string().as_bytes()).await.unwrap();
+    let part = &response["methodResponses"][1][1]["list"][0]["attachments"][0];
+    assert_eq!(part["type"], "text/calendar", "{response}");
+    let blob = part["blobId"].as_str().unwrap();
+    let parsed = setup.one(&alice, "CalendarEvent/parse", json!({ "accountId": account, "blobIds": [blob] })).await;
+    let event = &parsed["parsed"][blob][0];
+    assert_eq!((&event["uid"], &event["method"]), (&json!("brought"), &json!("request")), "{parsed}");
+    let known = json!({ "accountId": account, "filter": { "uid": "brought" } });
+    assert_eq!(setup.one(&alice, "CalendarEvent/query", known.clone()).await["ids"], json!([]));
+
+    let set = async |mut args: Value| {
+        args["accountId"] = json!(account);
+        args["sendSchedulingMessages"] = json!(true);
+        setup.one(&alice, "CalendarEvent/set", args).await
+    };
+    let silent = async || {
+        assert!(mail.queue(10).await.unwrap().is_empty());
+        assert_eq!(mail.mailboxes(bob.account).await.unwrap()[0].total_emails, 0);
+    };
+    let mut copy = event.clone();
+    copy.as_object_mut().unwrap().remove("method");
+    let made = set(json!({ "create": { "e": copy } })).await;
+    let id = made["created"]["e"]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    assert_eq!(setup.one(&alice, "CalendarEvent/query", known).await["ids"], json!([id]));
+    let alert = json!({ "a": { "@type": "Alert", "trigger": { "@type": "OffsetTrigger", "offset": "-PT5M" } } });
+    for patch in [json!({ "alerts": alert }), json!({ "title": "Mine" }), json!({ "start": "2026-11-11T10:00:00" })] {
+        let changed = set(json!({ "update": { &id: patch } })).await;
+        assert_eq!(changed["notUpdated"], Value::Null, "{changed}");
+    }
+    // It does not become a meeting of Alice's, whose guests she writes to.
+    let taken = set(json!({ "update": { &id: { "organizerCalendarAddress": "mailto:alice@firma.example" } } })).await;
+    assert_eq!(taken["notUpdated"][&id]["type"], "forbidden", "{taken}");
+    silent().await;
+    assert_eq!(set(json!({ "destroy": [id] })).await["destroyed"], json!([id]));
+    silent().await;
+
+    // One that says Alice organizes it is added without organizer and participants, and is an event of her own.
+    copy.as_object_mut().unwrap().retain(|key, _| key != "organizerCalendarAddress" && key != "participants");
+    let made = set(json!({ "create": { "e": copy } })).await;
+    let id = made["created"]["e"]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    let changed = set(json!({ "update": { &id: { "start": "2026-11-12T10:00:00" } } })).await;
+    assert_eq!(changed["notUpdated"], Value::Null, "{changed}");
+    assert_eq!(set(json!({ "destroy": [id] })).await["destroyed"], json!([id]));
+    silent().await;
+}

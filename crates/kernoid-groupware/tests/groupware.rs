@@ -511,6 +511,212 @@ async fn others_neither_replace_nor_cancel_a_meeting(pool: PgPool) {
     assert!(line.contains("PARTSTAT=ACCEPTED") && !alices.contains("robert"), "{alices}");
 }
 
+/// A meeting of somebody elsewhere, as a message of `method`.
+fn message(method: &str, uid: &str, invited: &[&str], more: &str) -> String {
+    let attendees: String =
+        invited.iter().map(|to| format!("ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:{to}\r\n")).collect();
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nMETHOD:{method}\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n\
+         DTSTAMP:20261001T080000Z\r\nDTSTART:20261110T100000Z\r\nDURATION:PT1H\r\n{more}\
+         ORGANIZER:mailto:eve@elsewhere.example\r\n{attendees}END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+fn mail_with(ics: &str) -> Vec<u8> {
+    format!(
+        "From: Eve <eve@elsewhere.example>\r\nTo: list@elsewhere.example\r\nMIME-Version: 1.0\r\n\
+         Content-Type: text/calendar; method=REQUEST; charset=utf-8\r\n\r\n{ics}"
+    )
+    .into_bytes()
+}
+
+/// KPR 0004, 7: an invitation enters the calendars of whom it names – by an address of theirs or of a group they are in –
+/// and of nobody else, however it reached them.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn only_whom_an_invitation_names_has_it_in_the_calendar(pool: PgPool) {
+    let setup = setup(pool).await;
+    let (identity, groupware, tenant) = (&setup.identity, &setup.groupware, setup.tenant);
+    let [alice, bob] = [setup.account("alice").await, setup.account("bob").await];
+    let address = |local: &str| Address::parse(&format!("{local}@firma.example")).unwrap();
+    identity.add_alias(bob, &address("robert"), WHO).await.unwrap();
+    let info = identity.add_shared_mailbox(tenant, &address("info"), "Info", WHO).await.unwrap();
+    identity.grant_service(info, kernoid_accounts::services::Service::Calendars, WHO).await.unwrap();
+    let team = identity.add_group(tenant, "Team", WHO).await.unwrap();
+    identity.add_group_address(tenant, team, &address("team"), WHO).await.unwrap();
+    identity.add_group_member(tenant, team, bob, WHO).await.unwrap();
+    let has = async |account: Uuid, uid: &str| {
+        let events = groupware.events_by_uid(Viewer::owner(account), uid).await.unwrap().len();
+        let told = groupware.notifications(account).await.unwrap();
+        let ids: Vec<_> = groupware.events_by_uid(Viewer::owner(account), uid).await.unwrap();
+        assert_eq!(told.iter().filter(|note| ids.iter().any(|event| note.event == Some(event.id))).count(), events);
+        events == 1
+    };
+    let cases = [
+        ("own", bob, &["carol@elsewhere.example", "Bob@Firma.example"][..], true),
+        ("alias", bob, &["robert@firma.example"], true),
+        ("detail", bob, &["bob+work@firma.example"], true),
+        ("shared", info, &["info@firma.example"], true),
+        ("group", bob, &["team@firma.example"], true),
+        ("not-in-the-group", alice, &["team@firma.example"], false),
+        ("forwarded", alice, &["bob@firma.example"], false),
+        ("list", bob, &["list@elsewhere.example"], false),
+        ("nobody", bob, &[], false),
+    ];
+    for (uid, account, invited, taken) in cases {
+        let before = groupware.notifications(account).await.unwrap().len();
+        groupware.receive_imip(account, &mail_with(&message("REQUEST", uid, invited, "")), true).await;
+        assert_eq!(has(account, uid).await, taken, "{uid}");
+        let told = groupware.notifications(account).await.unwrap().len() - before;
+        assert_eq!(told, usize::from(taken), "{uid}");
+    }
+    // Tasks alike.
+    let task = message("REQUEST", "task", &["list@elsewhere.example"], "").replace("VEVENT", "VTODO");
+    groupware.receive_imip(bob, &mail_with(&task), true).await;
+    assert!(!has(bob, "task").await);
+    // Who left the group is not named by it any more.
+    identity.remove_group_member(tenant, team, bob, WHO).await.unwrap();
+    groupware.receive_imip(bob, &mail_with(&message("REQUEST", "left", &["team@firma.example"], "")), true).await;
+    assert!(!has(bob, "left").await);
+
+    // What an account here sends is told by the same rule: Alice to the group, which Bob is not in and Info is.
+    identity.add_group_member(tenant, team, info, WHO).await.unwrap();
+    let meeting = event("local", "20261110T100000Z", "", "Planning")
+        .replace("END:VEVENT", "ATTENDEE:mailto:team@firma.example\r\nEND:VEVENT");
+    let calendar = groupware.default_calendar(alice).await.unwrap().id;
+    let own = Viewer::owner(alice);
+    groupware.put_event_scheduled(own, calendar, "l.ics", &meeting, Expect::New).await.unwrap().unwrap();
+    assert!(has(info, "local").await && !has(bob, "local").await);
+    // Handed on to Bob as it is, from the account that organizes it.
+    let handed = meeting.replace("VERSION:2.0", "VERSION:2.0\r\nMETHOD:REQUEST");
+    assert_eq!(groupware.receive_itip(bob, "alice@firma.example", &handed).await.unwrap(), 0);
+    assert!(!has(bob, "local").await);
+}
+
+/// KPR 0004, 7: a meeting somebody added without being invited follows its organizer, and nothing they do with it is told
+/// anybody.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_meeting_added_by_hand_is_updated_and_tells_nobody(pool: PgPool) {
+    let setup = setup(pool).await;
+    let groupware = &setup.groupware;
+    let [alice, bob] = [setup.account("alice").await, setup.account("bob").await];
+    let viewer = Viewer::owner(alice);
+    let calendar = groupware.default_calendar(alice).await.unwrap().id;
+    let request = |more: &str| message("REQUEST", "added", &["bob@firma.example", "carol@elsewhere.example"], more);
+    let copy = request("SUMMARY:Planning\r\n").replace("METHOD:REQUEST\r\n", "");
+    let stored = async || {
+        let event = groupware.events_by_uid(viewer, "added").await.unwrap().remove(0);
+        groupware.event_data(viewer, &[event.id]).await.unwrap().remove(0)
+    };
+    let put = async |text: &str, expect: Expect| {
+        groupware.put_event_scheduled(viewer, calendar, "added.ics", text, expect).await.unwrap()
+    };
+    assert_eq!(put(&copy, Expect::New).await.unwrap().sent, 0);
+
+    // Its organizer's update and nobody else's.
+    let later = request("SEQUENCE:1\r\nSUMMARY:Later\r\n");
+    groupware.receive_itip(alice, "mallory@elsewhere.example", &later).await.unwrap_err();
+    assert!(stored().await.1.contains("SUMMARY:Planning"));
+    groupware.receive_imip(alice, &mail_with(&later), true).await;
+    assert!(stored().await.1.contains("SUMMARY:Later"));
+
+    // An alarm, another title, moved.
+    let text = stored().await.1;
+    let alarm = "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nDESCRIPTION:x\r\nEND:VALARM\r\nEND:VEVENT";
+    for changed in [
+        text.replace("END:VEVENT", alarm),
+        text.replace("SUMMARY:Later", "SUMMARY:Mine"),
+        text.replace("20261110T100000Z", "20261111T100000Z"),
+    ] {
+        assert_ne!(changed, text);
+        assert_eq!(put(&changed, Expect::Any).await.unwrap().sent, 0);
+    }
+    // It does not become the account's own meeting, whose guests it could write to.
+    let taken = text.replace("ORGANIZER:mailto:eve@elsewhere.example", "ORGANIZER:mailto:alice@firma.example");
+    assert_ne!(taken, text);
+    assert!(matches!(put(&taken, Expect::Any).await, Err(kernoid_groupware::ScheduleRefusal::OrganizerChange)));
+
+    groupware.receive_imip(alice, &mail_with(&message("CANCEL", "added", &[], "SEQUENCE:2\r\n")), true).await;
+    let (event, text) = stored().await;
+    assert!(text.contains("STATUS:CANCELLED"), "{text}");
+    assert_eq!(groupware.destroy_event_scheduled(viewer, event.id, Expect::Any).await.unwrap(), 0);
+
+    // Removed while it still stands: nobody declines.
+    assert_eq!(put(&copy, Expect::New).await.unwrap().sent, 0);
+    assert_eq!(groupware.destroy_event_scheduled(viewer, stored().await.0.id, Expect::Any).await.unwrap(), 0);
+    assert!(groupware.mail().queue(10).await.unwrap().is_empty());
+    assert_eq!(groupware.mail().mailboxes(bob).await.unwrap()[0].total_emails, 0);
+}
+
+/// KPR 0004, 7: whom the organizer adds to an event is invited as the others were, and answers – here, by mail, and to a
+/// series alike.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn whom_the_organizer_adds_later_is_invited(pool: PgPool) {
+    let setup = setup(pool).await;
+    let [alice, bob, carol] = [setup.account("alice").await, setup.account("bob").await, setup.account("carol").await];
+    let groupware = &setup.groupware;
+    let calendar = groupware.default_calendar(alice).await.unwrap().id;
+    let stored = async |account: Uuid, uid: &str| {
+        let event = groupware.events_by_uid(Viewer::owner(account), uid).await.unwrap().pop()?;
+        let (_, text) = groupware.event_data(Viewer::owner(account), &[event.id]).await.unwrap().remove(0);
+        Some((event, text.replace("\r\n ", "")))
+    };
+    let line = |text: &str, who: &str| {
+        text.lines().find(|line| line.starts_with("ATTENDEE") && line.contains(who)).map(str::to_owned)
+    };
+    for (uid, rule) in [("one", ""), ("series", "RRULE:FREQ=WEEKLY;COUNT=3\r\n")] {
+        let meeting = |invited: &[&str]| {
+            let guests: String =
+                invited.iter().map(|to| format!("ATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION:mailto:{to}\r\n")).collect();
+            format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n\
+                 DTSTAMP:20261001T080000Z\r\nDTSTART:20261110T100000Z\r\nDURATION:PT1H\r\n{rule}SUMMARY:Planning\r\n\
+                 ORGANIZER:mailto:alice@firma.example\r\n{guests}END:VEVENT\r\nEND:VCALENDAR\r\n"
+            )
+        };
+        let resource = format!("{uid}.ics");
+        let put = async |text: &str| {
+            let viewer = Viewer::owner(alice);
+            groupware.put_event_scheduled(viewer, calendar, &resource, text, Expect::Any).await.unwrap().unwrap()
+        };
+        put(&meeting(&["bob@firma.example"])).await;
+        assert!(stored(bob, uid).await.is_some());
+        assert!(stored(carol, uid).await.is_none(), "{uid}");
+        let mails = groupware.mail().mailboxes(carol).await.unwrap()[0].total_emails;
+        let waiting = groupware.mail().queue(10).await.unwrap().len();
+
+        // Alice brings in Carol, and Dave, who is elsewhere.
+        put(&meeting(&["bob@firma.example", "carol@firma.example", "dave@remote.example"])).await;
+        let (event, copy) = stored(carol, uid).await.expect("the invitation is in Carol's calendar");
+        let own = line(&copy, "carol@firma.example").unwrap();
+        assert!(own.contains("PARTSTAT=NEEDS-ACTION"), "{copy}");
+        assert_eq!(copy.contains("RRULE"), !rule.is_empty(), "{copy}");
+        assert_eq!(groupware.mail().mailboxes(carol).await.unwrap()[0].total_emails, mails + 1);
+        let queue = groupware.mail().queue(10).await.unwrap();
+        assert_eq!(queue.len(), waiting + 1);
+        assert!(queue.iter().all(|entry| entry.address == "dave@remote.example"));
+
+        // Both answer: Carol on her copy, Dave by mail.
+        let accepted = copy.replace(&own, &own.replace("NEEDS-ACTION", "ACCEPTED"));
+        let answered = groupware
+            .put_event_scheduled(Viewer::owner(carol), event.calendar, &event.resource_name, &accepted, Expect::Any)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(answered.sent, 1);
+        let reply = meeting(&["dave@remote.example"])
+            .replace("PRODID:test\r\n", "PRODID:test\r\nMETHOD:REPLY\r\n")
+            .replace("NEEDS-ACTION", "DECLINED");
+        let raw = mail_with(&reply);
+        let raw = String::from_utf8(raw).unwrap().replace("eve@elsewhere.example", "dave@remote.example");
+        groupware.receive_imip(alice, raw.as_bytes(), true).await;
+        let (_, organizers) = stored(alice, uid).await.unwrap();
+        for (who, state) in [("bob@", "NEEDS-ACTION"), ("carol@", "ACCEPTED"), ("dave@", "DECLINED")] {
+            let answer = line(&organizers, who).unwrap();
+            assert!(answer.contains(&format!("PARTSTAT={state}")), "{uid}: {organizers}");
+        }
+    }
+}
+
 /// Answers that arrive at the same moment (KPR 0004, 8.2): the organizer has all of them.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn answers_at_the_same_moment_are_all_kept(pool: PgPool) {

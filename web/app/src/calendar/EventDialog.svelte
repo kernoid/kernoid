@@ -149,6 +149,8 @@
       addresses.includes(address({ calendarAddress: instance.organizerCalendarAddress }).toLowerCase()),
   );
   const canEdit = $derived(organizer && (!instance || (calendarOf(instance)?.myRights.mayWriteAll ?? false)));
+  // Somebody else's meeting one is not invited to – added from an email, say – cannot be answered, but taken out: nobody is told.
+  const canRemove = $derived(Boolean(instance) && (canEdit || (!mine && ((instance && calendarOf(instance)?.myRights.mayWriteAll) ?? false))));
 
   async function run(action: () => Promise<void>): Promise<void> {
     busy = true;
@@ -400,7 +402,7 @@
     {/if}
     <Failure {error} />
     <div class="actions end">
-      {#if instance && canEdit}
+      {#if canRemove}
         <button
           type="button"
           class="danger"

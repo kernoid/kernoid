@@ -145,6 +145,9 @@ impl Groupware {
     }
 
     async fn apply_own_itip(&self, sender: Uuid, recipient: Uuid, from: &str, ics: &str) -> Result<usize> {
+        if !self.concerns(recipient, ics).await? {
+            return Ok(0);
+        }
         let (reader, writer) = (Viewer::owner(sender), Viewer::owner(recipient));
         let text = self.with_attachments_taken(reader, writer, ics.to_owned()).await?;
         match (self.receive_own_itip(recipient, from, &text).await, attachments::without(&text)) {

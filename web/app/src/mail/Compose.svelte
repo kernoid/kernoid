@@ -59,6 +59,7 @@
     defaultFrom = null,
     replyFrom,
     holdSeconds = 0,
+    oninvite,
     onclose,
   }: {
     start: ComposeStart;
@@ -67,6 +68,8 @@
     replyFrom?: string | undefined;
     /** Seconds an email is held before it goes out, to be taken back (the account's setting). */
     holdSeconds?: number;
+    /** What is forwarded is about an event the reader organizes: opens it, to invite somebody. */
+    oninvite?: (() => void) | undefined;
     onclose: (closed?: Closed) => void;
   } = $props();
 
@@ -327,6 +330,12 @@
           <li class="muted small">{t("Uploading")}</li>
         {/if}
       </ul>
+    {/if}
+    {#if oninvite}
+      <div class="notice">
+        <span>{t("You organize this event. Forwarding the email invites nobody: add people to the event, and they get an invitation they can answer.")}</span>
+        <button type="button" disabled={busy} onclick={() => void discard().then((yes) => yes && oninvite())}>{t("Open the event")}</button>
+      </div>
     {/if}
     <Failure {error} />
     <div class="compose-foot">

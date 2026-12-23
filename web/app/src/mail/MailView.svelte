@@ -62,6 +62,8 @@
   import { boxName } from "./names.js";
   import { refresh as refreshE2e } from "../e2e/e2e.svelte.js";
   import Unlock from "../e2e/Unlock.svelte";
+  import Invitation from "./Invitation.svelte";
+  import { type Organized, calendarFiles, hasCalendars, organized } from "./invitation.js";
 
   function when(iso: string): string {
     const date = new Date(iso);
@@ -109,6 +111,9 @@
   // HTML emails readable (cleaned) or as their sender laid them out; kept per browser.
   let original = $state(storedOriginal());
   let composing = $state<ComposeStart>();
+  /** The event the email forwarded is about, if the reader organizes it – and whether it is open, to invite somebody. */
+  let organizes = $state.raw<Organized>();
+  let inviting = $state.raw<Organized>();
   let viewing = $state<BodyPart>();
   let error = $state<unknown>();
 
@@ -259,6 +264,13 @@
         forward: current.subject ?? "",
       },
     };
+    organizes = undefined;
+    if (!hasCalendars(jmap) || calendarFiles(current).length === 0) return;
+    const written = composing;
+    // Only a hint: without it the email is forwarded all the same.
+    void organized(jmap, store, current)
+      .then((found) => composing === written && (organizes = found))
+      .catch(() => undefined);
   }
 
   /** After sending: say so – with a way to take it back while it is held. */
@@ -565,6 +577,9 @@
             <dd>{formatAddresses(current.cc)}</dd>
           {/if}
         </dl>
+        {#if hasCalendars(jmap) && calendarFiles(current).length > 0}
+          <Invitation {store} email={current} />
+        {/if}
         {#if current.attachments.length > 0}
           <ul class="attachments">
             {#each current.attachments as part, index (index)}
@@ -638,9 +653,30 @@
         defaultFrom={settings.value?.default_from ?? null}
         replyFrom={store}
         holdSeconds={settings.value?.undo_send_seconds ?? 0}
+        oninvite={organizes &&
+          (() => {
+            composing = undefined;
+            inviting = organizes;
+            organizes = undefined;
+          })}
         onclose={(closed) => {
           composing = undefined;
+          organizes = undefined;
           if (closed) sent(closed);
+        }}
+      />
+    {/await}
+  {/if}
+  {#if inviting}
+    {@const { event, calendars, own } = inviting}
+    {#await import("../calendar/EventDialog.svelte") then { default: EventDialog }}
+      <EventDialog
+        start={{ day: new Date(event.utcStart ?? ""), event }}
+        {calendars}
+        addresses={own}
+        onclose={(saved) => {
+          inviting = undefined;
+          if (saved) touch("CalendarEvent");
         }}
       />
     {/await}

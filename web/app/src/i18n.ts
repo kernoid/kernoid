@@ -1416,6 +1416,24 @@ const de: Record<string, string> = {
   "Delete the team folder {name} for good? This cannot be undone.": "Den Team-Ordner {name} endgültig löschen? Das lässt sich nicht rückgängig machen.",
   "Every file in it, also its trash and earlier versions ({used})": "Alle Dateien darin, auch Papierkorb und frühere Versionen ({used})",
   "Every file in it, also its trash and earlier versions": "Alle Dateien darin, auch Papierkorb und frühere Versionen",
+  Event: "Termin",
+  Cancelled: "Abgesagt",
+  "Add to my calendar": "Zu meinem Kalender hinzufügen",
+  "In your calendar": "In Ihrem Kalender",
+  "You organize this event. Forwarding the email invites nobody: add people to the event, and they get an invitation they can answer.":
+    "Sie organisieren diesen Termin. Die Weiterleitung lädt niemanden ein: Fügen Sie die Personen dem Termin hinzu, dann erhalten sie eine Einladung, auf die sie antworten können.",
+  "Open the event": "Termin öffnen",
+  "Nobody is told that you add it.": "Niemand erfährt, dass Sie ihn hinzufügen.",
+  "It names you as its organizer, but is not in your calendar. It is added without its participants, and nobody is told.":
+    "Er nennt Sie als Organisator, ist aber nicht in Ihrem Kalender. Er wird ohne die Teilnehmer hinzugefügt, und niemand erfährt davon.",
+  "You have no calendar that can take it. Encrypted calendars cannot: the server could not keep the event up to date.":
+    "Sie haben keinen Kalender, der ihn aufnehmen kann. Verschlüsselte Kalender können es nicht: Der Server könnte den Termin nicht aktuell halten.",
+  "This email brings an event. It is encrypted, and the server would have to read the event to add it: save the file to use it.":
+    "Diese E-Mail enthält einen Termin. Sie ist verschlüsselt, und zum Hinzufügen müsste der Server den Termin lesen: Speichern Sie die Datei, um ihn zu verwenden.",
+  "One more event in this email is not shown.": "Ein weiterer Termin in dieser E-Mail wird nicht gezeigt.",
+  "{count} more events in this email are not shown.": "{count} weitere Termine in dieser E-Mail werden nicht gezeigt.",
+  "The calendar file in this email is too large to be shown here.": "Die Kalenderdatei in dieser E-Mail ist zu groß, um hier gezeigt zu werden.",
+  "The calendar file in this email has no event that can be shown.": "Die Kalenderdatei in dieser E-Mail enthält keinen Termin, der gezeigt werden kann.",
   "Everybody's access to it, and links to its files": "Alle Zugriffe darauf und Links zu seinen Dateien",
 };
 

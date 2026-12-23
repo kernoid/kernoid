@@ -651,6 +651,8 @@ button.small-button { min-height: calc(var(--control) - 8px); padding: 0 10px; f
 .items button[draggable="true"] { cursor: default; }
 .nothing { height: 100%; display: grid; place-content: center; justify-items: center; gap: 4px; color: var(--faint); }
 .many h2 { margin-top: 0; }
+.invitation { display: grid; justify-items: start; gap: 4px; margin: 4px 0 16px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); overflow-wrap: anywhere; }
+.invitation .there { display: inline-flex; align-items: center; gap: 6px; }
 .attachments { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 16px; padding: 0; list-style: none; }
 .attachment { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); padding-right: 4px; max-width: 320px; }
 .attachment > button, .attachment > span.quiet { display: inline-flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 10px; background: none; border: 0; min-width: 0; text-align: left; }
