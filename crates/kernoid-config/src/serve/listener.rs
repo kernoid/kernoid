@@ -14,11 +14,18 @@ use std::{
     future::Future,
     io,
     net::{IpAddr, Ipv6Addr, SocketAddr},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-use axum::{Router, extract::ConnectInfo};
+use axum::{
+    Router,
+    extract::{ConnectInfo, Request},
+    middleware::map_request,
+};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
     server::conn::auto::Builder,
@@ -33,17 +40,26 @@ use tower_http::add_extension::AddExtension;
 /// Longest a TLS handshake may take.
 pub const HANDSHAKE: Duration = Duration::from_secs(10);
 
-/// How long a limited connection may wait for a request, and for the answer to a ping of HTTP/2.
+/// How long a limited connection may take until its first request, wait for the next (HTTP/1.1), and leave a ping
+/// unanswered (HTTP/2).
 pub const IDLE: Duration = Duration::from_secs(30);
 
 /// How many connections are open at once; 0 is no limit. One more is closed at once.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Connections {
     pub total: usize,
     /// Of one address, see [`scope`].
     pub per_address: usize,
     /// Proxies, whose connections are many clients': the total alone counts for them.
     pub proxies: Vec<IpNet>,
+    /// See [`IDLE`].
+    pub idle: Duration,
+}
+
+impl Default for Connections {
+    fn default() -> Self {
+        Self { total: 0, per_address: 0, proxies: Vec::new(), idle: IDLE }
+    }
 }
 
 /// What counts as one address: of IPv6 the network of one connection, a /64.
@@ -106,7 +122,7 @@ pub async fn serve(
     run_loop(listener, tls, router, None, shutdown, grace).await
 }
 
-/// The same with no more connections than `limits`; one that asks for nothing for [`IDLE`] is closed.
+/// The same with no more connections than `limits`; one that asks for nothing is closed.
 pub async fn serve_within(
     listener: TcpListener,
     tls: Option<TlsAcceptor>,
@@ -127,13 +143,14 @@ async fn run_loop(
     grace: Duration,
 ) -> io::Result<()> {
     let mut builder = Builder::new(TokioExecutor::new());
-    if limits.is_some() {
-        builder.http1().timer(TokioTimer::new()).header_read_timeout(IDLE);
+    let idle = limits.as_ref().map(|limits| limits.idle);
+    if let Some(idle) = idle {
+        builder.http1().timer(TokioTimer::new()).header_read_timeout(idle);
         builder
             .http2()
             .timer(TokioTimer::new())
-            .keep_alive_interval(IDLE)
-            .keep_alive_timeout(IDLE)
+            .keep_alive_interval(idle)
+            .keep_alive_timeout(idle)
             .max_header_list_size(64 * 1024);
     }
     let builder = Arc::new(builder);
@@ -169,11 +186,30 @@ async fn run_loop(
             }
         };
         let _ = stream.set_nodelay(true);
-        let service = AddExtension::new(router.clone(), ConnectInfo(peer));
+        // Set by the first request: hyper waits for the first byte as long as it takes.
+        let asked = Arc::new(AtomicBool::new(idle.is_none()));
+        let mut router = router.clone();
+        if idle.is_some() {
+            let asked = asked.clone();
+            router = router.layer(map_request(move |request: Request| {
+                asked.store(true, Ordering::Relaxed);
+                std::future::ready(request)
+            }));
+        }
+        let service = AddExtension::new(router, ConnectInfo(peer));
         let connection =
             connection(stream, peer, tls.clone(), service, builder.clone(), stopping.clone(), dropping.clone());
         connections.spawn(async move {
-            connection.await;
+            let silent = async {
+                tokio::time::sleep(idle.unwrap_or_default()).await;
+                if asked.load(Ordering::Relaxed) {
+                    std::future::pending::<()>().await;
+                }
+            };
+            tokio::select! {
+                () = connection => {}
+                () = silent => tracing::debug!(%peer, "a connection that asked for nothing was closed"),
+            }
             drop(place);
         });
     }
@@ -290,7 +326,8 @@ mod tests {
 
     #[test]
     fn an_address_has_its_share() {
-        let limits = Connections { total: 4, per_address: 2, proxies: vec!["192.0.2.9/32".parse().unwrap()] };
+        let proxies = vec!["192.0.2.9/32".parse().unwrap()];
+        let limits = Connections { total: 4, per_address: 2, proxies, ..Connections::default() };
         let open = Arc::new(Open::default());
         let enter = |address: &str| open.enter(address.parse().unwrap(), &limits);
         let first = enter("192.0.2.1").unwrap();
@@ -326,6 +363,29 @@ mod tests {
         drop(held);
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(get_once(address, "/").await.ends_with("here"), "there is room again");
+        stop.cancel();
+        server.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn who_asks_for_nothing_is_closed() {
+        let slow = get(|| async {
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            "done"
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let limits = Connections { idle: Duration::from_millis(300), ..Connections::default() };
+        let stop = CancellationToken::new();
+        let (router, stopped) = (Router::new().route("/slow", slow), stop.clone().cancelled_owned());
+        let server = tokio::spawn(serve_within(listener, None, router, limits, stopped, Duration::from_secs(1)));
+        for said in ["", "GET / HTTP/1.1\r\nho", "GET / HTTP/1.1\r\nhost: test\r\n\r\n"] {
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            stream.write_all(said.as_bytes()).await.unwrap();
+            let closed = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut Vec::new())).await;
+            assert!(closed.is_ok(), "still open after {said:?}");
+        }
+        assert!(get_once(address, "/slow").await.ends_with("done"), "an answer may take longer");
         stop.cancel();
         server.await.unwrap().unwrap();
     }
