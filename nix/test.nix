@@ -19,6 +19,9 @@
         mode = "0400";
         text = ''
           KERNOID__ENCRYPTION__MAIN_KEY=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+          # Values are taken as they are, whatever a shell would make of them.
+          KERNOID__MAIL__NOTIFICATION_FROM="no-reply@firma.test"
+          UNRELATED=$(touch /tmp/evaluated) `touch /tmp/evaluated`
           KERNOID__BLOB__ACCESS_KEY_ID=GK0123456789abcdef01234567
           KERNOID__BLOB__SECRET_ACCESS_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
         '';
@@ -93,6 +96,11 @@
     machine.succeed("kernoid-admin tenant list $(kernoid-admin instance list | awk '{print $1}') | grep 'Firma 100%'")
     machine.succeed("systemctl restart kernoid-bootstrap")
     assert machine.succeed("cat /var/lib/kernoid/bootstrap") == result
+
+    # The environment files were read, not run.
+    machine.fail("test -e /tmp/evaluated")
+    # The owner's commands work as the owner.
+    machine.succeed("kernoid-owner keys status")
 
     # The login UI and the web app are built in, served for the instance's host.
     machine.succeed("curl -sf -H 'Host: login.kernoid.test' localhost:8080/login/ | grep -qi '<html'")
