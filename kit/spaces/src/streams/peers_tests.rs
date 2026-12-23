@@ -19,10 +19,10 @@ use crate::store::peers::Verdict;
 use crate::store::streams::Parent;
 
 const E: [u8; 32] = [7; 32];
-const FULL: Portion = Portion { records: 2048, bytes: 4 << 20 };
-const ALL: &[Permission] = &[Permission::Write, Permission::Members, Permission::Purge];
+pub(crate) const FULL: Portion = Portion { records: 2048, bytes: 4 << 20 };
+pub(crate) const ALL: &[Permission] = &[Permission::Write, Permission::Members, Permission::Purge];
 
-fn device(name: &str) -> Streams {
+pub(crate) fn device(name: &str) -> Streams {
     Streams::open(Domain::KERNOID, name.parse().unwrap(), Store::in_memory().unwrap())
         .with_blobs(Arc::new(MemoryBlobs::default()))
 }
@@ -32,7 +32,7 @@ fn id(streams: &Streams, space: &SpaceId) -> DeviceKeyId {
 }
 
 /// Brings a device in with an invitation of `keeper`'s, as `crate::peer` does.
-fn join(keeper: &mut Streams, new: &mut Streams, space: &SpaceId, person: bool, may: &[Permission]) {
+pub(crate) fn join(keeper: &mut Streams, new: &mut Streams, space: &SpaceId, person: bool, may: &[Permission]) {
     let invitation = keeper.invite_among_peers(space, &["here:1".into()], person, may).unwrap();
     new.accept_among_peers(&invitation, None, None).unwrap();
     let (addresses, secret, request) = new.joining_among_peers(space).unwrap().unwrap();
@@ -47,7 +47,13 @@ fn join(keeper: &mut Streams, new: &mut Streams, space: &SpaceId, person: bool, 
 }
 
 /// `asker` asks `from` – as `crate::peer` does over a connection –, for at most `steps` answers. Whether it has all.
-fn ask(asker: &mut Streams, from: &mut Streams, space: &SpaceId, portion: Portion, mut steps: usize) -> bool {
+pub(crate) fn ask(
+    asker: &mut Streams,
+    from: &mut Streams,
+    space: &SpaceId,
+    portion: Portion,
+    mut steps: usize,
+) -> bool {
     let (me, peer) = (id(asker, space), id(from, space));
     if asker.standing(space, &peer).unwrap() == Standing::Unknown
         || from.standing(space, &me).unwrap() == Standing::Unknown
@@ -111,7 +117,7 @@ fn hand_over(a: &mut Streams, b: &mut Streams, space: &SpaceId) -> bool {
 }
 
 /// Everyone asks everyone until nothing is new.
-fn converge(devices: &mut [Streams], space: &SpaceId) {
+pub(crate) fn converge(devices: &mut [Streams], space: &SpaceId) {
     for _ in 0..30 {
         let before: Vec<_> = devices.iter().map(|device| stamp(device, space)).collect();
         for a in 0..devices.len() {
@@ -133,7 +139,7 @@ fn converge(devices: &mut [Streams], space: &SpaceId) {
     panic!("the devices do not come to rest");
 }
 
-fn pair(devices: &mut [Streams], a: usize, b: usize) -> (&mut Streams, &mut Streams) {
+pub(crate) fn pair(devices: &mut [Streams], a: usize, b: usize) -> (&mut Streams, &mut Streams) {
     let [one, other] = devices.get_disjoint_mut([a, b]).unwrap();
     (one, other)
 }
@@ -152,7 +158,7 @@ fn write(device: &mut Streams, space: &SpaceId, stream: &StreamId, title: &str) 
     device.write(space, stream, &json!({ "kind": "note", "title": title })).map(|_| ())
 }
 
-fn two() -> (SpaceId, Vec<Streams>) {
+pub(crate) fn two() -> (SpaceId, Vec<Streams>) {
     let (mut a, mut b) = (device("a"), device("b"));
     let space = a.found_among_peers(Some("A"), Some("Ann")).unwrap();
     join(&mut a, &mut b, &space, true, ALL);
@@ -314,10 +320,10 @@ fn what_a_member_may_not_do_is_refused() {
 }
 
 /// A small generator of numbers (xorshift): the same run for the same seed.
-struct Dice(u64);
+pub(crate) struct Dice(pub(crate) u64);
 
 impl Dice {
-    fn below(&mut self, most: usize) -> usize {
+    pub(crate) fn below(&mut self, most: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;

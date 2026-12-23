@@ -26,6 +26,7 @@ A device's end-to-end encrypted spaces: their store and their synchronisation th
 | `sqlcipher` | the store encrypted as a whole: SQLCipher instead of SQLite |
 | `serialize` | the store as bytes and back (`Store::to_bytes`, `from_bytes`), for a store kept elsewhere than in a file |
 | `vault` | vaults on spaces (`vault`), see below |
+| `collections` | calendars, task lists and address books in a space (`collections`), see below |
 | `wasm` | vaults in a web page (`vault::wasm`), built as `@kernoid/vault` |
 
 ## Vaults on spaces (`vault`)
@@ -44,6 +45,16 @@ the system's key store), written beside the old one and renamed over it.
 
 A store kept as a SQLite file (`store::Store`) takes the key itself: `Store::open_sealed` seals the seeds, stream keys,
 events and the outbox in it, and refuses the file without the key.
+
+## Calendars, tasks and contacts in a space (`collections`)
+
+A collection is a stream with JSCalendar events and tasks or JSContact cards
+([KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 23), over a relay, among
+peers and offline. `collections::{make, list, read}` are the collections and what is in them, `create`, `change`, `patch`,
+`remove`, `move_to` and `import` change it, `Contents::between` expands what repeats, `from_ics`, `from_vcf`,
+`Contents::to_ics` and `to_vcf` are files. Two devices that changed one object at the same time come to the same state:
+both changes hold if they are to different properties; of two to the same one the last holds, and the other is a
+`Conflict` until somebody decides. A change beats a deletion. It works with every `StreamBackend`.
 
 ## In a web page (`wasm`)
 
