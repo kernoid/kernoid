@@ -5,7 +5,7 @@
   import Dialog from "../admin/ui/Dialog.svelte";
   import { useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
-  import { type Principal, principals } from "../files/model.js";
+  import { type Principal, sharedWith } from "../files/model.js";
   import { t } from "../i18n.js";
   import People, { type Level, type Shared } from "../ui/People.svelte";
   import { shareSealed } from "./sealed.js";
@@ -40,9 +40,9 @@
   let ready = $state(false);
   let busy = $state(false);
   // svelte-ignore state_referenced_locally
-  principals(jmap, Object.keys(collection.shareWith ?? {}))
+  sharedWith(jmap, collection.shareWith, levelOf)
     .then((known) => {
-      entries = known.map((principal) => ({ principal, level: levelOf(principal.id) }));
+      entries = known;
       ready = true;
     })
     .catch((failure: unknown) => (error = failure));
