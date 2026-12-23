@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT keywords, array(SELECT mailbox_id FROM email_mailboxes WHERE email_id = e.id) AS \"mailboxes!\",\n                      (SELECT deleted FROM email_mailboxes WHERE email_id = e.id AND mailbox_id = $3) AS deleted\n               FROM emails e WHERE id = $1 AND account_id = $2",
+  "query": "SELECT keywords, array(SELECT mailbox_id FROM email_mailboxes WHERE email_id = e.id) AS \"mailboxes!\",\n                      (SELECT deleted FROM email_mailboxes WHERE email_id = e.id AND mailbox_id = $3) AS deleted,\n                      (SELECT modseq FROM email_mailboxes WHERE email_id = e.id AND mailbox_id = $3) AS modseq\n               FROM emails e WHERE id = $1 AND account_id = $2",
   "describe": {
     "columns": [
       {
@@ -25,6 +25,12 @@
         "name": "deleted",
         "type_info": "Bool",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "modseq",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -37,8 +43,9 @@
     "nullable": [
       false,
       null,
+      null,
       null
     ]
   },
-  "hash": "cb79b8d57789e419ec50ea7da627a09ddc94e2c4c77237ac9390a8e54eba1ada"
+  "hash": "2b6eb217c574fca64abfd281432850ef048f41e7282b456415626a6c978942b5"
 }

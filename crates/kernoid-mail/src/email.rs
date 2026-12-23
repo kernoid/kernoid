@@ -490,11 +490,14 @@ impl Mail {
         email: Uuid,
         change: impl FnOnce(&mut BTreeSet<String>),
     ) -> Result<()> {
-        self.change_flags(account, email, None, change).await
+        self.change_flags(account, email, None, None, change).await?;
+        Ok(())
     }
 
     /// Adds and removes flags of an email as `mailbox` shows them (IMAP `STORE`): keywords belong to the email,
-    /// [`Keyword::DELETED`] to it in this mailbox alone.
+    /// [`Keyword::DELETED`] to it in this mailbox alone. With `unchanged_since` only if its entry there did not change
+    /// after that modification sequence (RFC 7162, 3.1.3) – looked at with the account's row in hand, so that no
+    /// change of another session is lost; `false` if it did.
     pub async fn update_flags(
         &self,
         account: Uuid,
@@ -502,8 +505,9 @@ impl Mail {
         email: Uuid,
         add: &[Keyword],
         remove: &[Keyword],
-    ) -> Result<()> {
-        self.change_flags(account, email, Some(mailbox), |current| replace(current, add, remove)).await
+        unchanged_since: Option<u64>,
+    ) -> Result<bool> {
+        self.change_flags(account, email, Some(mailbox), unchanged_since, |current| replace(current, add, remove)).await
     }
 
     /// Changes the keywords of an email and, seen from `mailbox`, its mark there – which `change` finds and leaves
@@ -514,12 +518,13 @@ impl Mail {
         email: Uuid,
         mailbox: Option<Uuid>,
         change: impl FnOnce(&mut BTreeSet<String>),
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
         let mut locked = self.lock(&mut tx, account).await?;
         let row = sqlx::query!(
             r#"SELECT keywords, array(SELECT mailbox_id FROM email_mailboxes WHERE email_id = e.id) AS "mailboxes!",
-                      (SELECT deleted FROM email_mailboxes WHERE email_id = e.id AND mailbox_id = $3) AS deleted
+                      (SELECT deleted FROM email_mailboxes WHERE email_id = e.id AND mailbox_id = $3) AS deleted,
+                      (SELECT modseq FROM email_mailboxes WHERE email_id = e.id AND mailbox_id = $3) AS modseq
                FROM emails e WHERE id = $1 AND account_id = $2"#,
             email,
             account,
@@ -538,7 +543,8 @@ impl Mail {
         change(&mut after);
         let marked = after.remove(Keyword::DELETED);
         if after == before && marked == was_marked {
-            return Ok(());
+        unchanged_since: Option<u64>,
+            return Ok(true);
         }
         let modseq = locked.next_modseq(&mut tx).await?;
         if let Some(mailbox) = mailbox
@@ -554,6 +560,11 @@ impl Mail {
             )
             .execute(&mut *tx)
             .await?;
+        if let (Some(since), Some(modseq)) = (unchanged_since, row.modseq)
+            && modseq as u64 > since
+        {
+            return Ok(false);
+        }
         }
         if after != before {
             let keywords: Vec<String> = after.iter().cloned().collect();
@@ -570,7 +581,7 @@ impl Mail {
             }
         }
         tx.commit().await?;
-        Ok(())
+        Ok(true)
     }
 
     /// Puts an email into exactly these mailboxes (JMAP `mailboxIds`): it gets a new UID in each one it enters.

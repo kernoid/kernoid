@@ -749,3 +749,54 @@ async fn a_copy_is_not_deleted_with_its_original(pool: PgPool) {
     assert!(one.until("a3").await.contains("[APPENDUID "));
     assert!(one.run("a4 STATUS Drafts (MESSAGES DELETED)").await.contains("(MESSAGES 1 DELETED 1)"));
 }
+
+#[sqlx::test(migrations = "../kernoid-store/migrations")]
+async fn a_session_ends_when_its_account_may_no_longer_use_mail(pool: PgPool) {
+    let setup = setup(pool).await;
+    setup.deliver("one", "text").await;
+    let mut client = setup.logged_in(Protocol::Imap).await;
+    let mut pop3 = setup.logged_in(Protocol::Pop3).await;
+    assert!(client.run("a SELECT INBOX").await.contains("a OK"));
+    setup.identity.set_account_active(setup.alice, false, WHO).await.unwrap();
+    client.send("b FETCH 1 BODY[]\r\n").await;
+    assert_eq!(client.line().await, "* BYE Access has been withdrawn\r\n");
+    pop3.send("RETR 1\r\n").await;
+    assert_eq!(pop3.line().await, "-ERR [AUTH] Access has been withdrawn\r\n");
+}
+
+#[sqlx::test(migrations = "../kernoid-store/migrations")]
+async fn a_session_loses_the_rights_its_account_loses(pool: PgPool) {
+    use kernoid_accounts::role::Principal;
+    let setup = setup(pool).await;
+    let info = Address::parse("info@firma.example").unwrap();
+    let info = setup.identity.add_shared_mailbox(setup.tenant, &info, "Info", WHO).await.unwrap();
+    setup.deliver_to(info, "question", "Do you ship?").await;
+    let alice = Principal::Account(setup.alice);
+    setup.identity.set_mail_access(info, alice, None, "lrsw", false, WHO).await.unwrap();
+    let mut client = setup.logged_in(Protocol::Imap).await;
+    assert!(client.run("a SELECT Shared/info@firma.example/INBOX").await.contains("a OK [READ-WRITE]"));
+    assert!(client.run("b STORE 1 +FLAGS (\\Flagged)").await.contains("b OK"));
+    setup.identity.set_mail_access(info, alice, None, "lr", false, WHO).await.unwrap();
+    assert!(client.run("c STORE 1 -FLAGS (\\Flagged)").await.starts_with("c NO [READ-ONLY]"));
+    assert!(client.run("d FETCH 1 FLAGS").await.contains("\\Flagged"));
+    setup.identity.remove_mail_access(info, alice, None, WHO).await.unwrap();
+    client.send("e FETCH 1 BODY[]\r\n").await;
+    assert_eq!(client.line().await, "* BYE Access has been withdrawn\r\n");
+}
+
+#[sqlx::test(migrations = "../kernoid-store/migrations")]
+async fn a_flag_is_stored_only_if_unchanged_when_it_is_written(pool: PgPool) {
+    let setup = setup(pool).await;
+    let email = setup.deliver("one", "text").await;
+    let inbox = setup.mail.mailbox_with_role(setup.alice, Role::Inbox).await.unwrap();
+    let before = setup.mail.mailbox_entries(setup.alice, inbox).await.unwrap()[0].modseq;
+    let flagged = [kernoid_mail::Keyword::parse("$flagged").unwrap()];
+    let seen = [kernoid_mail::Keyword::parse("$seen").unwrap()];
+    let mail = &setup.mail;
+    assert!(mail.update_flags(setup.alice, inbox, email, &flagged, &[], Some(before)).await.unwrap());
+    // Another session was quicker: nothing changes.
+    assert!(!mail.update_flags(setup.alice, inbox, email, &seen, &flagged, Some(before)).await.unwrap());
+    let entry = &mail.mailbox_entries(setup.alice, inbox).await.unwrap()[0];
+    assert!(entry.modseq > before);
+    assert!(mail.update_flags(setup.alice, inbox, email, &seen, &[], Some(entry.modseq)).await.unwrap());
+}

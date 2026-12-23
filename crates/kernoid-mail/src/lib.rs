@@ -199,6 +199,21 @@ impl Mail {
         Ok(())
     }
 
+    /// Whether the account may use its mail now: it is active and has the service, and its tenant did not switch it off.
+    /// A login checks this; a session that lasts asks again.
+    pub async fn may_use_mail(&self, account: Uuid) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM accounts a
+                              JOIN tenants t ON t.id = a.tenant_id
+                              JOIN account_services s ON s.account_id = a.id AND s.service = 'mail' AND s.state = 'on'
+                              WHERE a.id = $1 AND a.active AND a.removed_at IS NULL
+                                AND 'mail' <> ALL(t.services_off)) AS "may!""#,
+            account,
+        )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// Starts a change: creates the mail store if needed and takes its row until the transaction ends.
     async fn lock(&self, tx: &mut Transaction<'static, Postgres>, account: Uuid) -> Result<Locked> {
         let locked = self.lock_any(tx, account).await?;

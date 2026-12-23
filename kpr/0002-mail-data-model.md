@@ -411,7 +411,8 @@ role `imap` (part of `all`) when `[imap]` is configured. Login only over TLS (`L
 certificates there is no IMAP.
 
 - Commands are read with their literals – synchronizing, `LITERAL+` and binary – under limits (a line or a non-message
-  literal 64 KiB, a message up to `mail.max_message_size`). `FETCH` sections are byte ranges of the stored message.
+  literal 64 KiB, a message up to `mail.max_message_size`; before the login a whole command 64 KiB). `FETCH` sections
+  are byte ranges of the stored message.
 - **Extensions:** `IDLE`, `MOVE`, `UIDPLUS`, `CONDSTORE`, `QRESYNC`, `ENABLE`, `NAMESPACE`, `SPECIAL-USE`,
   `LIST-EXTENDED`, `LIST-STATUS`, `ESEARCH`, `SEARCHRES`, `WITHIN`, `BINARY`, `MULTIAPPEND`, `LITERAL+`, `SASL-IR`,
   `UTF8=ACCEPT`, `ID`, `UNSELECT`, `STATUS=SIZE`, `CHILDREN`, `ACL` and `RIGHTS=` (12.2), `SORT`, `SORT=DISPLAY`,
@@ -444,6 +445,11 @@ RFC 1939 with `CAPA`, `STLS` and `SASL PLAIN` (RFC 5034), on ports 110 and 995 w
 `UIDL` is the email's id; messages marked with `DELE` leave the inbox at `QUIT` (an email in no other mailbox is
 destroyed).
 
+- **Access is checked again** with every command, and before a session that waits is told anything: an account that was
+  deactivated or lost its mail, or that may no longer read the mailbox selected, gets `BYE`; rights that changed count at
+  once. POP3 and submission check the account the same way.
+- `STORE` with `UNCHANGEDSINCE` compares in the transaction that changes the flags, so that of two sessions one is told
+  `MODIFIED`.
 ## 12. Sharing and administration
 
 ### 12.1 Shared mailboxes

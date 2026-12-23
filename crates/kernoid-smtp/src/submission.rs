@@ -198,6 +198,19 @@ impl Session {
             self.reply("552 5.3.4 Message too big for system");
             return;
         }
+        // The login may be long ago.
+        match self.inner.mail.may_use_mail(account).await {
+            Ok(true) => {}
+            Ok(false) => {
+                self.reply("550 5.7.1 This account may no longer send mail");
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "checking an account that sends");
+                self.reply("451 4.3.0 Temporary failure, try again later");
+                return;
+            }
+        }
         let Some(address) = normalize(&from.address) else {
             self.reply("553 5.7.1 Send as one of your own addresses");
             return;

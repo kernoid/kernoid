@@ -40,6 +40,12 @@ pub(crate) struct Selected {
 }
 
 impl Selected {
+    /// Takes the rights as they are now; a mailbox that may no longer be changed is read-only from here on.
+    pub fn set_rights(&mut self, rights: Rights) {
+        self.rights = rights;
+        self.read_only |= !may_change(rights);
+    }
+
     /// The positions of the emails a set names, by UID or sequence number.
     pub fn resolve(&self, sequence: &SequenceSet, is_uid: bool) -> Vec<usize> {
         let max = if is_uid { self.entries.last().map_or(0, |entry| entry.uid) } else { self.entries.len() as u32 };
@@ -53,6 +59,13 @@ impl Selected {
             .map(|(position, _)| position)
             .collect()
     }
+}
+
+/// Whether some right allows a change in the mailbox.
+fn may_change(rights: Rights) -> bool {
+    [Rights::SEEN, Rights::WRITE, Rights::INSERT, Rights::DELETE, Rights::EXPUNGE]
+        .iter()
+        .any(|right| rights.contains(*right))
 }
 
 /// `* n FETCH (UID … FLAGS (…) [MODSEQ (…)])`: an email's flags, unasked.
@@ -140,8 +153,7 @@ impl Session {
         }
         let (id, uid_validity, uid_next) = (folder.info.id, folder.info.uid_validity, folder.info.uid_next);
         let (account, rights) = (folder.owner, folder.rights);
-        let changing = [Rights::SEEN, Rights::WRITE, Rights::INSERT, Rights::DELETE, Rights::EXPUNGE];
-        let read_only = read_only || !changing.iter().any(|right| rights.contains(*right));
+        let read_only = read_only || !may_change(rights);
         let name = folder.name.clone();
         let special_use = self.special_use(folder);
         let modseq = match self.inner.mail.state(account).await {
@@ -471,10 +483,13 @@ impl Session {
                 StoreMode::Add => (keywords.clone(), Vec::new()),
                 StoreMode::Remove => (Vec::new(), keywords.clone()),
             };
-            match self.inner.mail.update_flags(account, selected.id, entry.email, &add, &remove).await {
-                Ok(()) => {
+            let since = arguments.unchanged_since;
+            match self.inner.mail.update_flags(account, selected.id, entry.email, &add, &remove, since).await {
+                Ok(true) => {
                     touched.insert(entry.uid);
                 }
+                // Another session was quicker; the client hears of its change with the next command.
+                Ok(false) => modified.push(if is_uid { entry.uid } else { position as u32 + 1 }),
                 Err(MailError::NotFound(_)) => {}
                 Err(error) => return mail_error(error),
             }

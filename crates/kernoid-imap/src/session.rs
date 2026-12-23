@@ -7,7 +7,7 @@
 use std::{net::IpAddr, sync::Arc};
 
 use kernoid_accounts::{IdentityError, account::AccountInfo};
-use kernoid_mail::MailError;
+use kernoid_mail::{MailError, Rights};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::broadcast::error::RecvError,
@@ -234,9 +234,40 @@ impl Session {
         self.write(status.line(bad.tag.as_deref()));
     }
 
+    /// Whether the session may go on: the account may still use mail, and still read the mailbox selected. Rights given
+    /// or taken since it was selected count from here on.
+    async fn still_allowed(&mut self) -> Result<bool, MailError> {
+        let Some(account) = self.account else { return Ok(true) };
+        let mail = &self.inner.mail;
+        if !mail.may_use_mail(account).await? {
+            return Ok(false);
+        }
+        if let Some(selected) = &mut self.selected
+            && selected.owner != account
+        {
+            let rights = mail.access(account, selected.owner).await?.mailbox(selected.id);
+            if !rights.contains(Rights::READ) {
+                return Ok(false);
+            }
+            selected.set_rights(rights);
+        }
+        Ok(true)
+    }
+
     async fn request(&mut self, Request { tag, command }: Request) -> Flow {
         let name = command.name();
         self.tag.clone_from(&tag);
+        match self.still_allowed().await {
+            Ok(true) => {}
+            Ok(false) => {
+                self.write(Status::bye("Access has been withdrawn").line(None));
+                return Flow::Close;
+            }
+            Err(error) => {
+                self.write(mail_error(error).line(Some(&tag)));
+                return Flow::Continue;
+            }
+        }
         // Commands that must not see sequence numbers move, and those after which nothing is selected.
         let quiet = matches!(
             command,
@@ -440,6 +471,7 @@ impl Session {
         }
         self.account = Some(account.id);
         self.tenant = Some(account.tenant);
+        self.framer.logged_in();
         Status::ok("Logged in").with_code(Code::Capability(self.capabilities()))
     }
 
@@ -473,12 +505,24 @@ impl Session {
                 },
                 event = events.recv() => {
                     let watched = self.selected.as_ref().map(|selected| selected.owner);
-                    match event {
-                        Ok(account) if Some(account) == watched => self.sync().await,
-                        Err(RecvError::Lagged(_)) => self.sync().await,
-                        Ok(_) => {}
+                    let news = match event {
+                        Ok(account) => Some(account) == watched,
+                        Err(RecvError::Lagged(_)) => true,
                         // No more events: only the client ends the wait.
-                        Err(RecvError::Closed) => events = self.inner.events.subscribe(),
+                        Err(RecvError::Closed) => {
+                            events = self.inner.events.subscribe();
+                            false
+                        }
+                    };
+                    if news {
+                        match self.still_allowed().await {
+                            Ok(true) => self.sync().await,
+                            Ok(false) => {
+                                self.write(Status::bye("Access has been withdrawn").line(None));
+                                return None;
+                            }
+                            Err(error) => tracing::warn!(%error, "checking the rights of an IMAP session"),
+                        }
                     }
                 }
             }

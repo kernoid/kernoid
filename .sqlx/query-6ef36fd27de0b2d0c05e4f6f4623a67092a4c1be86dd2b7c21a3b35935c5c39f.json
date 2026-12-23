@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM accounts a\n                              JOIN tenants t ON t.id = a.tenant_id\n                              JOIN account_services s ON s.account_id = a.id AND s.service = 'mail' AND s.state = 'on'\n                              WHERE a.id = $1 AND a.active AND a.removed_at IS NULL\n                                AND 'mail' <> ALL(t.services_off)) AS \"may!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "may!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6ef36fd27de0b2d0c05e4f6f4623a67092a4c1be86dd2b7c21a3b35935c5c39f"
+}
