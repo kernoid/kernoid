@@ -41,8 +41,8 @@ An installation of kernoid with accounts needs PostgreSQL: identity and its prot
 server's stores of calendars, contacts, tasks and files (KPR 0004, 0005), which share transactions with the accounts.
 
 Without such an installation, the same kinds of data live in a **space** (KPR 0012), in the modes relay, local, peer and
-offline: files as vaults (KPR 0006), calendars, contacts and tasks as collections of a space. **OPEN:** collections of a
-space are not built yet.
+offline: files as vaults (KPR 0006, 10), calendars, contacts and tasks as collections of a space (KPR 0004, 23).
+**OPEN:** kernoid's apps show vaults, but not collections of a space yet.
 
 Everything else MUST work with both PostgreSQL and SQLite: access, jobs with the runner protocol, notices, limits,
 retention and erasure, webhooks, login sessions of programs, the relay, and a server as a node of a space. **OPEN:** of the parts on servers, access,
@@ -141,4 +141,5 @@ defines it, `kernoid_spaces::peer` implements it. A space is kept among peers or
 ## References
 
 - RFC 2119, RFC 8174 – key words
+- KPR 0004, KPR 0006 – calendars, contacts and tasks; vaults
 - KPR 0008, KPR 0012 – building blocks, spaces and streams

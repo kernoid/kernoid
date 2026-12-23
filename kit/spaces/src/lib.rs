@@ -3,8 +3,11 @@
 //!
 //! [`streams`] is what one device – or server – holds of its spaces and does with them: rosters, streams, links,
 //! originals, an outbox for what waits; it keeps them in a [`store`] and reaches relays through a [`transport`]. With the
-//! feature `vault`, [`vault`]: vaults on spaces.
+//! feature `vault`, [`vault`]: vaults on spaces; with `collections`, [`collections`]: calendars, task lists and address
+//! books in them.
 
+#[cfg(feature = "collections")]
+pub mod collections;
 #[cfg(feature = "peer")]
 pub mod peer;
 pub mod store;

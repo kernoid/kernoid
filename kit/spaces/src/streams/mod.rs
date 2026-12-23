@@ -28,7 +28,7 @@ mod outbox;
 #[cfg(feature = "peer")]
 pub(crate) mod peers;
 #[cfg(all(test, feature = "peer"))]
-mod peers_tests;
+pub(crate) mod peers_tests;
 mod sync;
 mod tree;
 mod writing;
