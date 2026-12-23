@@ -2890,7 +2890,7 @@
    "layer": "program",
    "area": "apps",
    "licence": "AGPL-3.0-or-later",
-   "description": "kernoid in the terminal: mail, files, calendars and contacts over JMAP",
+   "description": "kernoid in the terminal: mail, files, calendars, contacts and tasks over JMAP",
    "path": "tui",
    "default": [],
    "features": [],
