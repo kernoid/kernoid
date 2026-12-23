@@ -21,6 +21,7 @@ pub async fn address_books(collections: &Collections) -> Result<Vec<AddressBook>
             id: collection.stream.to_string(),
             name: collection.properties.name,
             is_default: false,
+            collection_key: None,
             my_rights: Some(BookRights { may_write: collection.writable }),
             account,
             shared: None,

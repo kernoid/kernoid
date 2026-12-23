@@ -7,7 +7,9 @@ use kernoid_tui::{
     block,
     compose::Message,
     jmap::{
-        self, calendars, contacts,
+        self,
+        calendars::{self, Calendar},
+        contacts::{self, AddressBook},
         files::{self, FileNode, Level, Principal, Version},
         mail,
         notifications::Notification,
@@ -60,7 +62,13 @@ pub enum Prompt {
     ExportEvent {
         account: String,
         id: String,
+        /// The encrypted calendar it is in.
+        sealed: Option<Box<Calendar>>,
     },
+    /// The name of a new encrypted calendar.
+    NewCalendar,
+    /// The name of a new encrypted address book.
+    NewBook,
     /// Read the `.ics` file typed into the first calendar the user may write.
     ImportEvents,
     /// Write the contacts listed to the `.vcf` file typed.
@@ -111,11 +119,15 @@ pub enum Destroy {
         id: String,
         title: String,
         instance: Option<String>,
+        /// The encrypted calendar it is in.
+        sealed: Option<Box<Calendar>>,
     },
     Card {
         account: String,
         id: String,
         name: String,
+        /// The encrypted address book it is in.
+        sealed: Option<Box<AddressBook>>,
     },
     /// A task – as a whole, with those below it – or, with `instance`, one of a series (`o`).
     Tasks {
@@ -167,6 +179,12 @@ pub enum Popup {
         error: Option<String>,
         /// Whether it goes out end-to-end encrypted, or why not (only where the server has the extension).
         encryption: Option<String>,
+    },
+    /// What is of an encrypted message – its text, its attachments – would leave, or be kept, unencrypted, and why.
+    Unencrypted {
+        message: Message,
+        keep: bool,
+        reason: String,
     },
     Confirm {
         what: Destroy,
@@ -309,7 +327,9 @@ impl App {
                     self.load_nodes();
                 }
             }
-            Prompt::ExportEvent { account, id } if !text.is_empty() => self.export_event(&account, &id, expand(&text)),
+            Prompt::ExportEvent { account, id, sealed } if !text.is_empty() => {
+                self.export_event(&account, &id, sealed.as_deref(), expand(&text))
+            }
             Prompt::ImportEvents if !text.is_empty() => self.import_events(expand(&text)),
             Prompt::ExportCards if !text.is_empty() => self.export_cards(expand(&text)),
             Prompt::ImportCards if !text.is_empty() => self.import_cards(expand(&text)),
@@ -358,6 +378,8 @@ impl App {
                 }
             }
             Prompt::AddTask { list, parent } if !text.is_empty() => self.add_task(&list, parent, &text),
+            Prompt::NewCalendar if !text.is_empty() => self.add_calendar(&text),
+            Prompt::NewBook if !text.is_empty() => self.add_book(&text),
             Prompt::NewTaskList { encrypted } if !text.is_empty() => self.add_task_list(&text, encrypted),
             Prompt::RenameTaskList(list) if !text.is_empty() && text != list.name => {
                 self.rename_task_list(&list, &text)
@@ -524,11 +546,16 @@ impl App {
                 }
             },
             Popup::Written { message, error, encryption } => match key.code {
-                KeyCode::Char('s') | KeyCode::Char('y') => self.send(message, false),
-                KeyCode::Char('d') => self.send(message, true),
+                KeyCode::Char('s') | KeyCode::Char('y') => self.send(message, false, false),
+                KeyCode::Char('d') => self.send(message, true, false),
                 KeyCode::Char('e') => self.edit = Some(Edit::Message(message)),
                 KeyCode::Char('c') | KeyCode::Char('n') | KeyCode::Esc => self.info("dropped"),
                 _ => self.popup = Some(Popup::Written { message, error, encryption }),
+            },
+            // Any key but this one leaves it unsent.
+            Popup::Unencrypted { message, keep, reason: _ } => match key.code {
+                KeyCode::Char('u') => self.send(message, keep, true),
+                _ => self.popup = Some(self.written(message, None)),
             },
             Popup::Unsaved { edit, error } => match key.code {
                 KeyCode::Char('e') | KeyCode::Enter => self.edit = Some(edit),
@@ -636,8 +663,20 @@ impl App {
             },
             Popup::Confirm { what, text } => match key.code {
                 KeyCode::Char('o') if matches!(what, Destroy::Event { instance: Some(_), .. }) => {
-                    let Destroy::Event { account, id, title, instance: Some(recurrence_id) } = what else { return };
+                    let Destroy::Event { account, id, title, instance: Some(recurrence_id), sealed } = what else {
+                        return;
+                    };
                     let removed = self.attempt(|app| {
+                        if let Some(calendar) = &sealed {
+                            let (client, e2e) = (&app.client, &mut app.e2e);
+                            return block(calendars::sealed::destroy_instance(
+                                client,
+                                e2e,
+                                calendar,
+                                &id,
+                                &recurrence_id,
+                            ));
+                        }
                         let series = block(calendars::event(&app.client, &account, &id))?
                             .ok_or_else(|| jmap::Error::Protocol("the series is gone".into()))?;
                         block(calendars::destroy_instance(&app.client, &series, &recurrence_id))
@@ -663,14 +702,22 @@ impl App {
                             self.after_email_left(&ids);
                         }
                     }
-                    Destroy::Event { account, id, title, .. } => {
-                        if self.attempt(|app| block(calendars::destroy(&app.client, &account, &id))).is_some() {
+                    Destroy::Event { account, id, title, sealed, .. } => {
+                        let removed = self.attempt(|app| match &sealed {
+                            Some(calendar) => block(calendars::sealed::destroy(&app.client, calendar, &id)),
+                            None => block(calendars::destroy(&app.client, &account, &id)),
+                        });
+                        if removed.is_some() {
                             self.info(format!("{title} deleted"));
                             self.load_events();
                         }
                     }
-                    Destroy::Card { account, id, name } => {
-                        if self.attempt(|app| block(contacts::destroy(&app.client, &account, &id))).is_some() {
+                    Destroy::Card { account, id, name, sealed } => {
+                        let removed = self.attempt(|app| match &sealed {
+                            Some(book) => block(contacts::sealed::destroy(&app.client, book, &id)),
+                            None => block(contacts::destroy(&app.client, &account, &id)),
+                        });
+                        if removed.is_some() {
                             self.info(format!("{name} deleted"));
                             self.load_cards();
                         }

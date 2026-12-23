@@ -3,10 +3,10 @@
 //! instances are found here; nobody is invited from them, because the server cannot read whom. The web app writes the
 //! same (`web/app/src/calendar/model.ts`): a JSCalendar `Event` without `id` and `calendarIds`.
 
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 
-use super::{Calendar, Event, EventForm};
+use super::{Calendar, Event, EventForm, instance_patch};
 use crate::{
     CALENDARS, Client, Error, Result,
     e2e::{Collection, E2e, Object, Shut},
@@ -27,6 +27,13 @@ fn read(calendar: &Calendar, object: Object) -> Result<Event> {
         serde_json::from_value(Value::Object(object)).map_err(|error| Error::Protocol(error.to_string()))?;
     event.calendar_ids = [(calendar.id.clone(), true)].into();
     calendar.account.clone_into(&mut event.account);
+    if event.show_without_time {
+        // Days, wherever one is – as the server tells those of other calendars.
+        event.utc_start = event.start.as_ref().map(|start| format!("{start}Z"));
+        let days = event.duration.as_deref().and_then(super::parse_duration).unwrap_or(86_400);
+        let end = event.starts().and_then(|start| start.checked_add(SignedDuration::from_secs(days)).ok());
+        event.utc_end = end.map(super::utc);
+    }
     Ok(event)
 }
 
@@ -59,6 +66,14 @@ pub async fn event(client: &Client, e2e: &mut E2e, calendar: &Calendar, id: &str
     let id = instances::parts(id).0;
     let Some(value) = e2e.sealed_entry(client, of(calendar), id).await? else { return Ok(None) };
     read(calendar, instances::object(id, value)).map(Some)
+}
+
+/// An event of an encrypted calendar as stored – every property –, for writing it to a file.
+pub async fn raw_event(client: &Client, e2e: &mut E2e, calendar: &Calendar, id: &str) -> Result<Object> {
+    let id = instances::parts(id).0;
+    let value = e2e.sealed_entry(client, of(calendar), id).await?;
+    let value = value.ok_or_else(|| Error::Protocol("the event is gone".into()))?;
+    Ok(instances::object(id, value))
 }
 
 /// The properties a form writes; the people it names are not among them.
@@ -101,6 +116,41 @@ fn write(event: &mut Object, form: &EventForm) {
     event.retain(|_, value| !value.is_null());
 }
 
+/// Changes one instance of a series: its override in `recurrenceOverrides`, as in other calendars. **The web app** does
+/// not read those of encrypted calendars yet: it shows the series' own time and title there, and what it saves of the
+/// series has none.
+pub async fn update_instance(
+    client: &Client,
+    e2e: &mut E2e,
+    calendar: &Calendar,
+    series: &Event,
+    recurrence_id: &str,
+    form: &EventForm,
+) -> Result<()> {
+    let patch = instance_patch(form, "", &series.time_zone);
+    let change = |event: &mut Object| {
+        // The zone is in the patch only where it differs from the series'.
+        let own = event.get_mut("recurrenceOverrides").and_then(|all| all.get_mut(recurrence_id));
+        if let Some(own) = own.and_then(Value::as_object_mut) {
+            own.remove("timeZone");
+        }
+        instances::set_override(event, recurrence_id, Some(&patch))
+    };
+    e2e.change_sealed(client, of(calendar), series.event_id(), change).await
+}
+
+/// Leaves one instance of a series out; of the web app holds what [`update_instance`] says.
+pub async fn destroy_instance(
+    client: &Client,
+    e2e: &mut E2e,
+    calendar: &Calendar,
+    id: &str,
+    recurrence_id: &str,
+) -> Result<()> {
+    let change = |event: &mut Object| instances::set_override(event, recurrence_id, None);
+    e2e.change_sealed(client, of(calendar), instances::parts(id).0, change).await
+}
+
 /// Removes an event as a whole.
 pub async fn destroy(client: &Client, calendar: &Calendar, id: &str) -> Result<()> {
     E2e::remove_sealed(client, of(calendar), &[instances::parts(id).0.to_owned()]).await
@@ -115,6 +165,23 @@ pub async fn create_calendar(client: &Client, e2e: &mut E2e, name: &str) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_all_day_event_is_on_its_day_everywhere() {
+        let calendar = Calendar { id: "c".into(), account: "a".into(), ..Calendar::default() };
+        let Value::Object(stored) = json!({
+            "@type": "Event", "title": "Fair", "start": "2026-11-02T00:00:00", "duration": "P2D",
+            "showWithoutTime": true, "timeZone": null,
+        }) else {
+            panic!()
+        };
+        let berlin = TimeZone::get("Europe/Berlin").unwrap();
+        let (after, before) = ("2026-11-01T00:00:00Z".parse().unwrap(), "2026-11-08T00:00:00Z".parse().unwrap());
+        let found = instances::between(&instances::object("e", stored), after, before, &berlin).unwrap();
+        let event = read(&calendar, found.into_iter().next().unwrap()).unwrap();
+        let told = [event.starts(), event.ends()].map(|time| time.unwrap().to_string());
+        assert_eq!(told, ["2026-11-02T00:00:00Z", "2026-11-04T00:00:00Z"]);
+    }
 
     #[test]
     fn a_change_keeps_what_the_form_does_not_know() {

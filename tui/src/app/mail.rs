@@ -123,7 +123,7 @@ impl App {
             self.e2e.lock();
             self.close_reader();
             self.load_emails(false);
-            self.tasks_readable();
+            self.collections_readable();
             self.info("your key is locked again");
         } else {
             self.ask_unlock(false);
@@ -143,13 +143,31 @@ impl App {
         if reopen && !self.mail.open.is_empty() {
             self.open_email();
         }
-        self.tasks_readable();
+        self.collections_readable();
         self.info("your key is unlocked – for this run only");
     }
 
-    /// The key was unlocked or locked: other tasks can be read.
-    fn tasks_readable(&mut self) {
-        if self.tab == Tab::Tasks { self.read_tasks() } else { self.tasks.loaded = false }
+    /// The key was unlocked or locked: other events, contacts and tasks can be read.
+    fn collections_readable(&mut self) {
+        (self.calendar.loaded, self.contacts.loaded, self.tasks.loaded) = (false, false, false);
+        if matches!(self.tab, Tab::Calendar | Tab::Contacts | Tab::Tasks) {
+            self.load_tab();
+        }
+    }
+
+    /// Whether an encrypted collection can be made now; else says what is missing, or asks for the recovery code.
+    pub(super) fn may_encrypt(&mut self, what: &str) -> bool {
+        self.load_keys();
+        if !self.e2e.collections_allowed() {
+            self.fail(format!("encrypted {what} are not to be had here"));
+        } else if !self.e2e.has_key() {
+            self.fail("your account has no key for end-to-end encryption (made in the web app)");
+        } else if !self.e2e.is_unlocked() {
+            self.ask_unlock(false);
+        } else {
+            return true;
+        }
+        false
     }
 
     fn switch_mail_account(&mut self, index: usize) {
@@ -401,6 +419,7 @@ impl App {
             identity.as_ref(),
             &self.mail.identities,
         );
+        message.from_sealed = original.as_ref().is_some_and(|original| original.sealed.is_some());
         if let Some(original) = original.filter(|_| kind == Kind::Forward) {
             // What was attached to an encrypted message is in memory only.
             let Some(inline) = self.attempt(|_| original.decrypted_attachments()) else { return };
@@ -428,7 +447,8 @@ impl App {
         let identity = compose::identity_for(None, &self.mail.identities);
         let from = draft.from.as_ref().map(ToString::to_string).or(identity.map(compose::sender)).unwrap_or_default();
         let replaces = Some(email.summary.id.clone());
-        self.edit = Some(Edit::Message(Message { from, draft, inline, files: Vec::new(), replaces }));
+        let from_sealed = email.sealed.is_some();
+        self.edit = Some(Edit::Message(Message { from, draft, inline, files: Vec::new(), from_sealed, replaces }));
     }
 
     /// What was written of a draft is stored or sent: the draft it was goes.
@@ -462,7 +482,9 @@ impl App {
         Popup::Written { message, error, encryption }
     }
 
-    pub(super) fn send(&mut self, message: Message, keep: bool) {
+    /// Sends a message, or keeps it as a draft: encrypted where it can be. The text and the attachments of an encrypted
+    /// message leave unencrypted only `plainly` – asked for in a question of its own.
+    pub(super) fn send(&mut self, message: Message, keep: bool, plainly: bool) {
         let Some(account) = self.mail_account().map(str::to_owned) else { return };
         let identity = compose::chosen(&message.from, &self.mail.identities).cloned();
         let mut draft = message.draft.clone();
@@ -481,7 +503,15 @@ impl App {
         } else {
             block(self.e2e.plan(&self.client, &account, &identity, &draft))
         };
-        if let Plan::Sealed(keys) = plan {
+        let keys = match plan {
+            Plan::Sealed(keys) => Some(keys),
+            Plan::Plain(reason) if message.was_sealed() && !plainly => {
+                self.popup = Some(Popup::Unencrypted { message, keep, reason });
+                return;
+            }
+            Plan::Plain(_) => None,
+        };
+        if let Some(keys) = keys {
             let outgoing = Outgoing {
                 account: &account,
                 identity: &identity,
@@ -507,7 +537,7 @@ impl App {
             }
             return;
         }
-        // Not encrypted – the dialog said so –, and so is what was attached to an encrypted message.
+        // Not encrypted – the dialog said so –, and what is of an encrypted message only as asked for.
         for file in &message.inline {
             match block(mail::attach_bytes(&self.client, &account, file)) {
                 Ok(attachment) => draft.attachments.push(attachment),

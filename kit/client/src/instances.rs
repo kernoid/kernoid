@@ -6,7 +6,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use kernoid_pim::{expand, jmap, jscalendar, task, time};
 use serde_json::{Value, json};
 
-use crate::e2e::Object;
+use crate::{Error, Result, e2e::Object};
 
 /// How many instances of one object are told at most.
 const MOST: usize = 3000;
@@ -32,6 +32,24 @@ pub(crate) fn object(id: &str, mut value: Object) -> Object {
     value.insert("id".into(), json!(id));
     value.entry("uid").or_insert_with(|| json!(id));
     value
+}
+
+/// Adds to what a series' instance at `key` has of its own; without a patch, that instance is left out.
+pub(crate) fn set_override(series: &mut Object, key: &str, patch: Option<&Object>) -> Result<()> {
+    let all = series.entry("recurrenceOverrides").or_insert_with(|| json!({}));
+    if all.is_null() {
+        *all = json!({});
+    }
+    let all = all.as_object_mut().ok_or_else(|| Error::Protocol("the series cannot be read".into()))?;
+    let Some(patch) = patch else {
+        all.insert(key.to_owned(), json!({ "excluded": true }));
+        return Ok(());
+    };
+    match all.get_mut(key).and_then(Value::as_object_mut) {
+        Some(one) => one.extend(patch.clone()),
+        None => drop(all.insert(key.to_owned(), Value::Object(patch.clone()))),
+    }
+    Ok(())
 }
 
 /// The series as its instance at `key`: the override applied, the recurrence gone. None if it is left out.

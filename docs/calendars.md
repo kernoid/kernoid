@@ -107,6 +107,8 @@ OpenPGP message it cannot read.
 - **In kernoid's app** (from 0.10.0) encrypted calendars and task lists show once the key is unlocked, and the calendar
   page says which are locked. A series in an encrypted calendar changes only as a whole. Encrypted address books it does
   not show yet.
+- **In the [terminal app]({{ '/tui/' | relative_url }})** (from 0.10.0) all three are read, written and made. One event of
+  a series can be changed or deleted there; the web app does not show that yet, and undoes it when it saves the event.
 - **JMAP** (`https://kernoid.dev/jmap/openpgp`): `kernoid:collectionKey` on calendars, task lists and address books;
   `kernoid:newEncrypted` (`publicKey`, `sealed`) on a new one; `SealedItem/get` and `SealedItem/set` (`collectionId`,
   entries with `data`) for its entries, `CollectionKey/get` and `/set` (`members/<account id>`) for its key. A plain
