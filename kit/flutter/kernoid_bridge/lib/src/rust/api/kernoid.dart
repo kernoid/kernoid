@@ -4,12 +4,15 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'notifications.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+import 'tasks.dart';
+
 // These functions are ignored because they are not marked as `pub`: `account`, `addresses`, `children`, `count`, `directory`, `draft`, `event_form`, `event`, `file_node`, `hex`, `html_of`, `identity`, `kept`, `key`, `link_mode_name`, `mail_account`, `options`, `own_addresses`, `principal`, `read_codes`, `recipients`, `renew`, `run`, `sdk_client`, `shell_vaults`, `signed_in`, `space_vault`, `status`, `stop_renewing`, `unique_path`, `vault_entry`, `vault_node`, `vaults`, `walk`, `write`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Kept`, `Login`, `ShellVaults`, `Step`, `Target`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Kernoid>>
 abstract class Kernoid implements RustOpaqueInterface {
@@ -33,6 +36,17 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// The calendars of every account with calendars – the own ones first.
   Future<List<Calendar>> calendars();
 
+  /// Changes a task, or with the id of an instance this one alone. Only what differs from the task as it is now is
+  /// written.
+  Future<void> changeTask({required String accountId, required String id, required TaskDraft draft});
+
+  /// Chooses how the account hears of a kind of notice; without a choice it is as the tenant sets it.
+  Future<void> chooseNotices({required String program, required String kind, NoticeChoice? choice});
+
+  /// Ticks tasks of one account off at once – one with its subtasks –, or takes that back; with the id of an instance
+  /// only this one.
+  Future<void> completeTasks({required String accountId, required List<String> ids, required bool done});
+
   /// The contacts of every address book, `search` searching them; by name.
   Future<List<Contact>> contacts({required String search});
 
@@ -45,6 +59,9 @@ abstract class Kernoid implements RustOpaqueInterface {
     String? parentId,
     required bool moveIt,
   });
+
+  /// How many tasks a list holds, done ones included, one that repeats once – to say before it is deleted.
+  Future<int> countTasks({required String accountId, required String listId});
 
   Future<void> createDirectory({required String accountId, String? parentId, required String name});
 
@@ -73,6 +90,17 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<String> createSpaceVault({required String accountId, String? parentId, required String name});
 
+  /// Makes a task in a list, as a subtask of the one with the uid `parent_uid` if given; its id.
+  Future<String> createTask({
+    required String accountId,
+    required String listId,
+    String? parentUid,
+    required TaskDraft draft,
+  });
+
+  /// Makes a task list among the account's own; its id.
+  Future<String> createTaskList({required String name});
+
   Future<void> deleteContact({required String accountId, required String contactId});
 
   /// Deletes an event – a recurring one as a whole; the people invited hear of it by email.
@@ -80,6 +108,15 @@ abstract class Kernoid implements RustOpaqueInterface {
 
   /// Leaves one instance of a recurring event out; the people invited hear of it by email.
   Future<void> deleteInstance({required String accountId, required String eventId, required String recurrenceId});
+
+  /// Deletes notices from the inbox.
+  Future<void> deleteNotices({required List<String> ids});
+
+  /// Deletes a list – with the tasks in it if `with_tasks`, else only an empty one.
+  Future<void> deleteTaskList({required String accountId, required String listId, required bool withTasks});
+
+  /// Deletes tasks; with the id of an instance it alone is left out.
+  Future<void> deleteTasks({required String accountId, required List<String> ids});
 
   /// Removes several emails for good – the app moves them to the Trash first, and removes them only from there.
   Future<void> destroyEmails({String? accountId, required List<String> ids});
@@ -202,8 +239,14 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// Makes the account's key here and returns its recovery code – to be shown once.
   Future<String> makeKey();
 
+  /// Marks every notice read that can be read here.
+  Future<void> markAllNoticesRead();
+
   /// Marks several emails: `$seen` (read) or `$flagged`, on or off.
   Future<void> markEmails({String? accountId, required List<String> ids, required String keyword, required bool on_});
+
+  /// Marks notices read or unread.
+  Future<void> markNotices({required List<String> ids, required bool read});
 
   /// Moves several emails into one mailbox of their account.
   Future<void> moveEmails({String? accountId, required List<String> ids, required String mailboxId});
@@ -211,10 +254,25 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// Moves a folder into `parent_id`, or to the top.
   Future<void> moveMailbox({String? accountId, required String id, String? parentId});
 
+  /// Moves tasks – as wholes, not instances – to another list, also one of another account.
+  Future<void> moveTasks({
+    required String accountId,
+    required List<String> ids,
+    required String toAccountId,
+    required String toListId,
+  });
+
   /// Copies an OpenPGP vault onto a space beside it (name, directories, files, members); returns the new vault's
   /// id. The old one stays until it is removed.
   /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<String> moveVault({required String accountId, required String vaultId});
+
+  /// The kinds of notices and what the account chose for each. Only with a login of OpenID Connect
+  /// ([`Kernoid::settings_available`]).
+  Future<List<NoticeKind>> noticeKinds();
+
+  /// The newest notices, up to `limit`.
+  Future<NoticePage> notices({required int limit});
 
   /// Whether the account's server offers a capability of JMAP – for the account itself or one shared with it
   /// (KPR 0008, 19: the app shows what the server offers).
@@ -272,6 +330,9 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// Renames a vault on a space.
   /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<void> renameSpaceVault({required String vaultId, required String space, required String name});
+
+  /// Renames a list; of one shared with the account, how the account sees it – its owner's name stays.
+  Future<void> renameTaskList({required String accountId, required String listId, required String name});
 
   /// A reply (`reply`, `replyAll`) to or a forward (`forward`) of an email: recipients, `Re:`/`Fwd:`, the text quoted
   /// – an encrypted email's decrypted text, when the key is unlocked –, the thread, the attachments forwarded.
@@ -378,8 +439,24 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// once this device has them (or comes in with the key) and their store is open.
   Future<SyncReport> syncFolder({required String accountId, required String root, required String state});
 
+  /// One task, or one instance of a task that repeats; none if it is gone.
+  Future<Task?> task({required String accountId, required String id});
+
+  /// A task as a draft, to change it – with the id of an instance this one, without how it repeats.
+  Future<TaskDraft> taskDraft({required String accountId, required String id});
+
+  /// The task lists of every account with tasks – the own ones first, the default list foremost.
+  Future<List<TaskList>> taskLists();
+
+  /// The tasks of a list, open and done; of one that repeats the instance to do – the last that has come if it is
+  /// open, else the next open one – and the one done last.
+  Future<List<Task>> tasks({required String accountId, required String listId});
+
   /// Unlocks the key with the recovery code; it stays in this process's memory only.
   Future<E2eStatus> unlockKey({required String code});
+
+  /// How many notices are unread; 100 stands for that many or more.
+  Future<int> unreadNotices();
 
   /// Uploads files and whole directories into `parent_id` (in `vault_id`, encrypted, when it lies in a vault). A
   /// directory is made anew or, if one of the same name is there, filled; its files follow in name order. A file of
@@ -473,6 +550,10 @@ abstract class Kernoid implements RustOpaqueInterface {
     required List<String> paths,
   });
 
+  /// Like [`Kernoid::watch_changes`], and tells more: the reminders of tasks as they are due, and when the connection
+  /// is back after a break – what changed meanwhile was not heard, so whoever shows something looks again.
+  Stream<AccountEvent> watch();
+
   /// Tells which types changed at the server (`FileNode`, `Email` …), as kernoid pushes them (EventSource), until
   /// the stream is no longer listened to; after a break it connects again by itself.
   Stream<List<String>> watchChanges();
@@ -485,6 +566,32 @@ abstract class Kernoid implements RustOpaqueInterface {
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<OidcLogin>>
 abstract class OidcLogin implements RustOpaqueInterface {
   String get url;
+}
+
+/// What kernoid tells a connected app as it happens ([`Kernoid::watch`]).
+class AccountEvent {
+  /// The types that changed (`Task`, `Notification` …).
+  final List<String> types;
+
+  /// The connection is back after a break: anything may have changed.
+  final bool reconnected;
+
+  /// A reminder of a task that is due now.
+  final TaskAlert? taskAlert;
+
+  const AccountEvent({required this.types, required this.reconnected, this.taskAlert});
+
+  @override
+  int get hashCode => types.hashCode ^ reconnected.hashCode ^ taskAlert.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountEvent &&
+          runtimeType == other.runtimeType &&
+          types == other.types &&
+          reconnected == other.reconnected &&
+          taskAlert == other.taskAlert;
 }
 
 /// The language kernoid writes its emails to the account in: its own choice (none follows the tenant's), the one used,
@@ -1727,6 +1834,24 @@ class SyncReport {
           failed == other.failed &&
           skipped == other.skipped &&
           locked == other.locked;
+}
+
+/// A reminder of a task: which one, for [`Kernoid::task`].
+class TaskAlert {
+  final String accountId;
+
+  /// Of one instance, for a task that repeats.
+  final String id;
+
+  const TaskAlert({required this.accountId, required this.id});
+
+  @override
+  int get hashCode => accountId.hashCode ^ id.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TaskAlert && runtimeType == other.runtimeType && accountId == other.accountId && id == other.id;
 }
 
 /// How far an upload is: the file (numbered in the order sent, and its path) and its bytes.

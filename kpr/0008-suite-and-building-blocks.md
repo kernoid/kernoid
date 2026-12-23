@@ -348,6 +348,10 @@ id, an icon, a label and a page, and says from the JMAP session and `GET /v1/ser
   the account and nothing else.
 - **Account sections and session state.** A feature MAY add sections to the account page and keep state while an
   account is signed in (`KFeatureSession`).
+- **Notices.** Where the session has `https://kernoid.dev/jmap/notifications`, the home shows the account's inbox of
+  notices (KPR 0019) with the number of unread ones. To open a notice, the home asks the features in their order for a
+  page about its `subject` (`pageFor`) and shows the first; without one it opens the notice's `link` in the browser – over
+  HTTPS, or on the account's own server – and nothing else.
 - **Without an account.** A feature MAY work on the device alone and say so with `onDevice`; it then has a page and a
   session without an account (`pageOnDevice`, `startOnDevice`). An app with such a feature starts at its home before
   anyone signs in, shows only those features, and puts the login where the account would be (the foot of the side bar,

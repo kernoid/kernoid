@@ -15,7 +15,9 @@ import 'feature.dart';
 import 'pages/home.dart';
 import 'pages/login.dart';
 
+export 'app/events.dart';
 export 'app/key_store.dart' show KeyStore;
+export 'app/notice_inbox.dart';
 export 'feature.dart';
 
 /// Starts the app: the Rust side, the look kept on this device, then [KernoidApp] with `features`. A program's app names

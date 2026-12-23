@@ -96,7 +96,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get retry => 'Try again';
 
   @override
-  String get e2eUnavailable => 'This server does not offer end-to-end encryption.';
+  String get e2eUnavailable =>
+      'This server does not offer end-to-end encryption.';
 
   @override
   String get e2eNoKey =>
@@ -106,7 +107,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get e2eMakeKey => 'Make my key';
 
   @override
-  String get e2eLocked => 'Your key is locked. Enter your recovery code to read encrypted mail and to send encrypted.';
+  String get e2eLocked =>
+      'Your key is locked. Enter your recovery code to read encrypted mail and to send encrypted.';
 
   @override
   String get e2eUnlocked =>
@@ -269,7 +271,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get removePicture => 'Remove picture';
 
   @override
-  String get pictureHint => 'PNG, JPEG or WebP, up to 1 MiB – best square. Others in your organisation see it.';
+  String get pictureHint =>
+      'PNG, JPEG or WebP, up to 1 MiB – best square. Others in your organisation see it.';
 
   @override
   String get emailLanguage => 'Language of emails from kernoid';
@@ -334,4 +337,90 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get moreOptions => 'More';
+
+  @override
+  String get notifications => 'Notifications';
+
+  @override
+  String unreadNotifications(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count unread',
+      one: '1 unread',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get unread => 'Unread';
+
+  @override
+  String get markAllRead => 'Mark all read';
+
+  @override
+  String get markRead => 'Mark read';
+
+  @override
+  String get markUnread => 'Mark unread';
+
+  @override
+  String get noNotifications => 'No notifications.';
+
+  @override
+  String get loadOlder => 'Load older';
+
+  @override
+  String get noticeGone => 'What this was about cannot be opened here.';
+
+  @override
+  String get noticeSettingsHint =>
+      'Every notice is in the inbox behind the bell. Here you choose how else you hear of it.';
+
+  @override
+  String get noticeSettingsSignIn =>
+      'How you hear of each kind of notice is set in the web app, or here after signing in in your browser.';
+
+  @override
+  String get noticeAsTenant => 'As your organisation sets it';
+
+  @override
+  String get noticeOwn => 'My own choice';
+
+  @override
+  String get noticePush => 'On my devices';
+
+  @override
+  String get noticeMail => 'By email';
+
+  @override
+  String get noticeWhen => 'When emails come';
+
+  @override
+  String get noticeNow => 'At once';
+
+  @override
+  String get noticeHourly => 'Hourly, in one email';
+
+  @override
+  String get noticeDaily => 'Daily, in one email';
+
+  @override
+  String get noticeWeekly => 'Weekly, in one email';
+
+  @override
+  String get noticeSecurity =>
+      'It concerns your security: the email always comes.';
+
+  @override
+  String get noticeTaskAlert => 'Reminders of tasks';
+
+  @override
+  String get noticePasswordSet => 'Your password was set anew';
+
+  @override
+  String get noticeLinkArrivals => 'Files added through a link of yours';
+
+  @override
+  String get noticeWebhookPaused => 'A webhook gets nothing any more';
 }

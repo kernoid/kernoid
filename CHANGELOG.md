@@ -49,6 +49,19 @@ reactivates the account.
 - **Notifications in the web app** (KPR 0019, 5): the inbox behind a bell, and on the account page how one hears of each
   kind. The service worker shows notices and reminders too; subscriptions made earlier are extended at the next visit.
 - The web app shows private events in shared calendars as busy instead of as events without a subject.
+- **Tasks in the app kit:** the Flutter package `kernoid_tasks` (`TasksFeature`) – task lists, shared ones too, tasks added in
+  one line, ticked off with what is below them, subtasks, due dates, priorities, repetitions, moving to another list, and
+  reminders while the app is open. Encrypted lists are named, their tasks not shown yet. Below it `Kernoid.taskLists`,
+  `tasks` … in `kernoid_bridge`, `AccountEvents` in `kernoid_shell` (one connection for what the server tells, to all
+  pages; `Kernoid.watch` also tells of a connection that is back and of reminders), and in `kernoid_client::tasks` the
+  form of a task (`TaskForm`), `current` – of a series the instance to do and the one done last –, `move_to` and the
+  management of lists; `push::listen_with_alerts` hears `TaskAlert`.
+- **Notifications in the app kit:** `kernoid_shell` has the inbox of notices behind a bell with the number of unread
+  ones – on a phone behind the account –, where they are marked read or unread, deleted and opened: a feature answers
+  `KFeature.pageFor` with its page for what a notice is about (tasks and files do), otherwise the notice's link opens in
+  the browser. By kind one chooses on the account page how else one hears of them, with a login through the browser.
+  Sealed notices are left out. Below it `Kernoid.notices`, `noticeKinds` … in `kernoid_bridge` and
+  `kernoid_client::notifications::kinds`.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
 - **`kernoid bootstrap`** (KPR 0024, 7): the first instance, tenant and administrator of an empty installation – and, if
   asked, a service account with `instance_admin` – in one step and one transaction; run again it changes nothing. The

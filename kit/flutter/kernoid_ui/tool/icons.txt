@@ -3,6 +3,7 @@ archive
 arrow-left
 arrow-up-to-line
 badge-check
+bell
 book-user
 calendar
 calendar-check
@@ -51,6 +52,7 @@ languages
 link
 list
 list-checks
+list-todo
 lock
 lock-open
 log-in
@@ -68,6 +70,7 @@ plane
 plus
 power
 refresh-cw
+repeat
 reply
 reply-all
 rotate-ccw

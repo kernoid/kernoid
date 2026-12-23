@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'package:kernoid_bridge/kernoid_bridge.dart';
+import 'package:kernoid_shell/app/events.dart';
 
 /// A folder of this computer kept in step with a store: its path and, on macOS, the security-scoped bookmark that lets
 /// the sandboxed app reach it again after a restart.
@@ -62,7 +63,7 @@ class SyncFolders extends ChangeNotifier {
   final Map<String, SyncStatus> _status = {};
   Timer? _timer;
   Timer? _soon;
-  StreamSubscription<List<String>>? _pushes;
+  StreamSubscription<AccountEvent>? _pushes;
   final Map<String, StreamSubscription<FileSystemEvent>> _watches = {};
 
   /// On macOS: the paths of folders whose bookmark was opened – the access stays while the folder is kept in step.
@@ -86,9 +87,9 @@ class SyncFolders extends ChangeNotifier {
     }
     _changed();
     _timer = Timer.periodic(interval, (_) => syncAll());
-    _pushes = account.watchChanges().listen((types) {
-      if (types.contains('FileNode')) _later(const Duration(seconds: 2));
-    }, onError: (Object _) {});
+    _pushes = AccountEvents.of(account).listen((event) {
+      if (event.concerns(const {'FileNode'})) _later(const Duration(seconds: 2));
+    });
     await _openAll();
     _watchAll();
     unawaited(syncAll());

@@ -130,6 +130,9 @@ bridge_target=${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/bridge}
 (cd "$root/kit/flutter/kernoid_bridge/rust" && CARGO_TARGET_DIR=${bridge_target:-target} \
     cargo test --locked --test provider -- a_vault_on_a_space) \
     || { tail -n 30 "$work/server.log"; fail "the file shells' core"; }
+(cd "$root/kit/flutter/kernoid_bridge/rust" && CARGO_TARGET_DIR=${bridge_target:-target} \
+    cargo test --locked --test tasks --test notifications) \
+    || { tail -n 30 "$work/server.log"; fail "the bridge's tasks and notifications"; }
 KERNOID_TEST_RELAY="http://127.0.0.1:$port/relay/kernoid" \
     cargo test --manifest-path "$root/kit/Cargo.toml" --locked -p kernoid-spaces --test streams \
     || { tail -n 30 "$work/server.log"; fail "the spaces through the relay"; }
@@ -137,4 +140,4 @@ KERNOID_TEST_RELAY="http://127.0.0.1:$port/relay/kernoid" \
 KERNOID_TEST_RELAY="http://127.0.0.1:$port/relay/kernoid" \
     cargo test --manifest-path "$root/kit/Cargo.toml" --locked -p kernoid-spaces --features collections --test collections \
     || { tail -n 30 "$work/server.log"; fail "collections through the relay"; }
-echo "the SDKs and the sync, the file shells' core and the spaces work against kernoid"
+echo "the SDKs and the sync, the file shells' core, the bridge's tasks and notifications and the spaces work against kernoid"
