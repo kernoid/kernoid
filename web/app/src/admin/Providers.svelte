@@ -4,6 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { type ProviderView, type Schema, admin, every, need } from "./api.svelte.js";
   import { Action, lines, toList } from "./ui.svelte.js";
   import Area from "./ui/Area.svelte";
@@ -99,8 +100,8 @@
             type="button"
             class="quiet danger"
             disabled={action.busy}
-            onclick={() =>
-              window.confirm(t("Delete the provider {name}?", { name: provider.name })) &&
+            onclick={async () =>
+              (await sure(t("Delete the provider {name}?", { name: provider.name }), t("Delete"))) &&
               void change(() => need(admin.DELETE("/v1/identity-providers/{id}", { params: { path: { id: provider.id } } })))}
             >{t("Delete")}</button
           >

@@ -5,8 +5,9 @@
   import { useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { t } from "../i18n.js";
+  import { e2e } from "../e2e/e2e.svelte.js";
   import { focused } from "../ui/focus.js";
-  import { type List, createList, listKey, updateList } from "./model.js";
+  import { type List, createEncryptedList, createList, encrypted, listKey, updateList } from "./model.js";
 
   let { list, onclose }: { list?: List | undefined; onclose: (saved?: string) => void } = $props();
 
@@ -21,6 +22,7 @@
   let isDefault = $state(list?.isDefault ?? false);
   // svelte-ignore state_referenced_locally
   let subscribed = $state(list?.isSubscribed ?? true);
+  let sealed = $state(false);
   let error = $state<unknown>();
   let busy = $state(false);
 
@@ -29,7 +31,7 @@
     busy = true;
     error = undefined;
     try {
-      if (!list) return onclose(await createList(jmap, name.trim(), color));
+      if (!list) return onclose(await (sealed ? createEncryptedList : createList)(jmap, name.trim(), color));
       const patch = {
         ...(name.trim() === list.name ? {} : { name: name.trim() }),
         ...(color === before ? {} : { color }),
@@ -56,7 +58,20 @@
       <span>{t("Colour")}</span>
       <input type="color" bind:value={color} />
     </label>
-    {#if list && !list.shared}
+    {#if !list && e2e.available && e2e.settings?.policy.collections !== "forbidden"}
+      <label class="inline">
+        <input type="checkbox" name="sealed" bind:checked={sealed} disabled={!e2e.unlocked} />
+        <span>
+          {t("End-to-end encrypted")}
+          <small class="muted">
+            – {e2e.unlocked
+              ? t("only you can read its tasks; no reminders, and calendar programs do not show it")
+              : t("Unlock your key on the account page first")}
+          </small>
+        </span>
+      </label>
+    {/if}
+    {#if list && !list.shared && !encrypted(list)}
       <label class="inline">
         <input type="checkbox" bind:checked={isDefault} disabled={list.isDefault} />
         <span>{t("New tasks go here unless another list is chosen")}</span>

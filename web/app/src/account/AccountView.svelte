@@ -19,6 +19,7 @@
   import Encryption from "./Encryption.svelte";
   import Vacation from "./Vacation.svelte";
   import Preferences from "../notifications/Preferences.svelte";
+  import Privacy from "../privacy/Privacy.svelte";
   import { services } from "../services.svelte.js";
 
   const session = loaded(() => client.session());
@@ -37,9 +38,18 @@
   let codes = $state<string[]>();
   let created = $state<{ name: string; password: string }>();
 
-  /** `#/account/notifications` is the bell's way here. */
-  function intoView(section: HTMLElement): void {
-    if (window.location.hash === "#/account/notifications") section.scrollIntoView();
+  /** `#/account/notifications` is the bell's way here, `#/account/privacy` the one back from logging in again. */
+  function intoView(section: HTMLElement): (() => void) | undefined {
+    if (window.location.hash !== `#/account/${section.id}`) return undefined;
+    section.scrollIntoView();
+    // Again while the sections above it fill, until one scrolls.
+    const grown = new ResizeObserver(() => section.scrollIntoView());
+    if (section.parentElement) grown.observe(section.parentElement);
+    for (const other of section.parentElement?.children ?? []) grown.observe(other);
+    const stop = () => grown.disconnect();
+    setTimeout(stop, 3000);
+    for (const event of ["wheel", "touchstart", "keydown", "pointerdown"]) window.addEventListener(event, stop, { once: true, passive: true });
+    return stop;
   }
 
   /** Runs a change; a request for a recent login sends one to the login and back. */
@@ -515,6 +525,11 @@
           </li>
         {/each}
       </ul>
+    </section>
+
+    <section id="privacy" {@attach intoView}>
+      <h2>{t("Your data")}</h2>
+      <Privacy account={me.account} />
     </section>
   {:else}
     <Failure error={session.error} />

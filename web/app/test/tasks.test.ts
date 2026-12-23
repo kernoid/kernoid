@@ -182,3 +182,19 @@ describe("shared lists", () => {
     expect(withheld(task("t"), others)).toBe(false);
   });
 });
+
+describe("what others see of a task", () => {
+  it("is written only when it changes, and for a series as a whole", () => {
+    const before = formOf(task("p"));
+    expect(before.seen).toBe("public");
+    expect(changes(before, { ...before, seen: "private" })).toEqual({ privacy: "private" });
+    expect(changes(before, { ...before, seen: "private" }, task("p"), true)).toEqual({});
+    const hidden = formOf(task("p", { privacy: "secret" }));
+    expect(hidden.seen).toBe("secret");
+    expect(changes(hidden, { ...hidden, seen: "public" })).toEqual({ privacy: null });
+    // A value nobody knows is private, and stays as it is unless one chooses.
+    const unknown = formOf(task("p", { privacy: "x-odd" }));
+    expect(unknown.seen).toBe("private");
+    expect(changes(unknown, { ...unknown, title: "new" })).toEqual({ title: "new" });
+  });
+});

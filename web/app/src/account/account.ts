@@ -27,8 +27,8 @@ export function deviceName(): string {
   return t("Passkey on {platform}", { platform });
 }
 
-/** Changing how one logs in needs a recent login: log in again and come back here. */
-export async function relogin(): Promise<void> {
+/** Some things need a recent login: log in again and come back here – to the account page, or to `hash`. */
+export async function relogin(hash = "#/account"): Promise<void> {
   await client.logout().catch(() => undefined);
-  window.location.assign(`/login/account?next=${encodeURIComponent("/app/#/account")}`);
+  window.location.assign(`/login/account?next=${encodeURIComponent(`/app/${hash}`)}`);
 }

@@ -6,6 +6,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../../app.svelte.js";
   import { t } from "../../i18n.js";
+  import { sure } from "../../ui/sure.svelte.js";
   import { admin, every, need } from "../api.svelte.js";
   import { Action, when } from "../ui.svelte.js";
   import Area from "../ui/Area.svelte";
@@ -91,8 +92,8 @@
               type="button"
               class="quiet"
               disabled={action.busy}
-              onclick={() =>
-                window.confirm(t("Use this key from now on? The key active now is replaced.")) &&
+              onclick={async () =>
+                (await sure(t("Use this key from now on? The key active now is replaced."), t("Activate"), { danger: false })) &&
                 void change(() => need(admin.POST("/v1/credentials/keys/{id}/activate", { params: { path: { id: key.id } } })), t("The key is active."))}
             >
               {t("Activate")}
@@ -101,8 +102,8 @@
               type="button"
               class="quiet danger"
               disabled={action.busy}
-              onclick={() =>
-                window.confirm(t("Delete this key?")) &&
+              onclick={async () =>
+                (await sure(t("Delete this key?"), t("Delete"))) &&
                 void change(() => need(admin.DELETE("/v1/credentials/keys/{id}", { params: { path: { id: key.id } } })))}
             >
               {t("Delete")}
