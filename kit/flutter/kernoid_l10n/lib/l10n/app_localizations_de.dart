@@ -96,7 +96,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get retry => 'Erneut versuchen';
 
   @override
-  String get e2eUnavailable => 'Dieser Server bietet keine Ende-zu-Ende-Verschlüsselung.';
+  String get e2eUnavailable =>
+      'Dieser Server bietet keine Ende-zu-Ende-Verschlüsselung.';
 
   @override
   String get e2eNoKey =>
@@ -132,7 +133,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get compatibleKind => 'kompatibel (Curve25519)';
 
   @override
-  String get tenantRecovers => 'Deine Organisation kann deinen Schlüssel wiederherstellen.';
+  String get tenantRecovers =>
+      'Deine Organisation kann deinen Schlüssel wiederherstellen.';
 
   @override
   String get recoveryTitle => 'Dein Wiederherstellungscode';
@@ -224,7 +226,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get create => 'Anlegen';
 
   @override
-  String get appPasswordWrong => 'Die Adresse oder das App-Passwort ist falsch.';
+  String get appPasswordWrong =>
+      'Die Adresse oder das App-Passwort ist falsch.';
 
   @override
   String get drive => 'Ablage';
@@ -336,4 +339,85 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get moreOptions => 'Mehr';
+
+  @override
+  String get notifications => 'Benachrichtigungen';
+
+  @override
+  String unreadNotifications(int count) {
+    return '$count ungelesen';
+  }
+
+  @override
+  String get unread => 'Ungelesen';
+
+  @override
+  String get markAllRead => 'Alle als gelesen markieren';
+
+  @override
+  String get markRead => 'Als gelesen markieren';
+
+  @override
+  String get markUnread => 'Als ungelesen markieren';
+
+  @override
+  String get noNotifications => 'Keine Benachrichtigungen.';
+
+  @override
+  String get loadOlder => 'Ältere laden';
+
+  @override
+  String get noticeGone => 'Worum es ging, lässt sich hier nicht öffnen.';
+
+  @override
+  String get noticeSettingsHint =>
+      'Jeder Hinweis liegt im Posteingang hinter der Glocke. Hier wählst du, wie du sonst davon erfährst.';
+
+  @override
+  String get noticeSettingsSignIn =>
+      'Wie du von welcher Art Hinweis erfährst, stellst du in der Web-App ein – oder hier, wenn du dich im Browser anmeldest.';
+
+  @override
+  String get noticeAsTenant => 'Wie deine Organisation es einstellt';
+
+  @override
+  String get noticeOwn => 'Eigene Wahl';
+
+  @override
+  String get noticePush => 'Auf meinen Geräten';
+
+  @override
+  String get noticeMail => 'Per E-Mail';
+
+  @override
+  String get noticeWhen => 'Wann E-Mails kommen';
+
+  @override
+  String get noticeNow => 'Sofort';
+
+  @override
+  String get noticeHourly => 'Stündlich, in einer E-Mail';
+
+  @override
+  String get noticeDaily => 'Täglich, in einer E-Mail';
+
+  @override
+  String get noticeWeekly => 'Wöchentlich, in einer E-Mail';
+
+  @override
+  String get noticeSecurity =>
+      'Betrifft deine Sicherheit: Die E-Mail kommt immer.';
+
+  @override
+  String get noticeTaskAlert => 'Erinnerungen an Aufgaben';
+
+  @override
+  String get noticePasswordSet => 'Dein Passwort wurde neu gesetzt';
+
+  @override
+  String get noticeLinkArrivals =>
+      'Dateien, die über einen deiner Links hinzukamen';
+
+  @override
+  String get noticeWebhookPaused => 'Ein Webhook erhält nichts mehr';
 }

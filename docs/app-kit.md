@@ -22,7 +22,7 @@ design, end-to-end encryption and Rust core; its packages come from git, at a re
 | `kernoid_bridge` | the Rust crate `kernoid_bridge` (on the kit's crates) and the Dart code flutter_rust_bridge generates from it; a program's part (`program`); the core of the system file-manager integrations (`provider`). No native build |
 | `kernoid_native` | the FFI plugin that builds the bridge's crate into kernoid's app with cargokit, and its platform folders. No Dart |
 | `kernoid_l10n` | the shared strings of the kit, English and German, as `KernoidLocalizations` |
-| `kernoid_shell` | the frame of an app: login (OpenID Connect, app passwords, kept login), the home with its side bar built from features, the account page, appearance, the tray, what the server offers |
+| `kernoid_shell` | the frame of an app: login (OpenID Connect, app passwords, kept login), the home with its side bar built from features, the account page, appearance, the tray, the inbox of notices, what the server offers |
 | `kernoid_mail` | mail: folders, list, reading (HTML, end to end), writing |
 | `kernoid_calendar` | calendars and events |
 | `kernoid_tasks` | task lists, tasks with subtasks and repetitions, reminders while the app is open |
@@ -40,15 +40,20 @@ Files registration, icons, entitlements), the integration tests, the release wor
 abstract class KFeature {
   String get id;                                   // "mail"
   IconData get icon;
-  String label(BuildContext context);
-  bool offeredBy(KServer server);                  // from the JMAP session and GET /v1/services
-  Widget build(BuildContext context, KAccount account);
+  String label(AppLocalizations l);
+  bool offeredBy(Kernoid account);                 // from the JMAP session and GET /v1/services
+  Widget page(Kernoid account);
+  Widget? pageFor(Kernoid account, Notice notice) => null;  // what a notice of the inbox is about
 }
 
 void main() => runKernoidApp(
   features: [MailFeature(), CalendarFeature(), TasksFeature(), ContactsFeature(), FilesFeature()],
 );
 ```
+
+Where the server keeps notices (KPR 0019), the frame shows the account's inbox behind a bell and lets one choose by kind
+how else one hears of them. A tap on a notice opens the page of the first feature that answers `pageFor`, otherwise the
+notice's link in the browser.
 
 A feature works on the server's data, on the device alone (`onDevice`), or both. `runKernoidApp(…, brand: KBrand(…))`
 gives the app its name, tokens and word mark.

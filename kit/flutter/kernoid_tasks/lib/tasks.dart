@@ -19,9 +19,12 @@ enum _TaskAction { edit, subtask, move, delete }
 /// The task lists the account reaches, and the tasks of one of them: what is open first, what is done folded away.
 /// Changes made elsewhere show by themselves.
 class TasksPage extends StatefulWidget {
-  const TasksPage({super.key, required this.account});
+  const TasksPage({super.key, required this.account, this.show});
 
   final Kernoid account;
+
+  /// The id of a task to show, wherever it is: its list is chosen and the task marked.
+  final String? show;
 
   @override
   State<TasksPage> createState() => _TasksPageState();
@@ -48,6 +51,9 @@ class _TasksPageState extends State<TasksPage> {
   /// Tasks ticked off or opened again that the server has not confirmed yet, by id.
   final _ticked = <String, bool>{};
   bool _showDone = false;
+
+  /// The task the page was opened for, until it is found.
+  late String? _wanted = widget.show;
 
   /// The task the quick field adds a subtask to.
   Task? _parent;
@@ -80,6 +86,27 @@ class _TasksPageState extends State<TasksPage> {
     super.dispose();
   }
 
+  /// The id of the whole task that is marked.
+  String? _marked;
+
+  /// Finds the task the page was opened for: which list it is in, whether it is done.
+  Future<void> _find(List<TaskList> lists) async {
+    final id = _wanted;
+    if (id == null) return;
+    for (final account in {for (final list in lists) list.accountId}) {
+      final task = await widget.account.task(accountId: account, id: id);
+      if (!mounted) return;
+      if (task == null) continue;
+      _wanted = null;
+      _selected = '$account/${task.listId}';
+      _marked = task.wholeId;
+      _showDone = task.closed;
+      return;
+    }
+    _wanted = null;
+    KToast.show(context, AppLocalizations.of(context).tasksText.taskGone);
+  }
+
   /// Loads the lists and the tasks of the chosen one; only the latest answer counts. With `silent` what is shown stays
   /// when it fails: the next change, or pulling, asks again.
   Future<void> _load({bool silent = false}) async {
@@ -87,6 +114,8 @@ class _TasksPageState extends State<TasksPage> {
     if (!silent) setState(() => _error = null);
     try {
       final lists = orderedLists(await widget.account.taskLists());
+      if (!mounted || ask != _asked) return;
+      await _find(lists);
       if (!mounted || ask != _asked) return;
       final made = lists.where((list) => list.sharedBy == null && list.id == _made).firstOrNull;
       if (made != null) _made = null;
@@ -600,6 +629,7 @@ class _TasksPageState extends State<TasksPage> {
     final urgency = Urgency.of(task.priority);
     return KListRow(
       key: ValueKey('task-${task.id}'),
+      selected: task.wholeId == _marked,
       indent: 24.0 * (depth > 5 ? 5 : depth),
       leading: Semantics(
         label: done ? l.tasksText.reopen(title) : l.tasksText.complete(title),

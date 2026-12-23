@@ -274,6 +274,12 @@ fn server() -> Server {
                 Answer::json(200, json!({ "methodResponses": responses, "sessionState": "s1" }))
             }
             ("GET", path) if path.starts_with("/jmap/download/") => Answer::bytes(b"hello"),
+            ("GET", "/v1/account/notification-preferences") => Answer::json(
+                200,
+                json!({ "preferences": [], "kinds": [{ "program": "kernoid", "program_name": "kernoid", "spec": {
+                    "name": "link.arrivals", "channels": ["mail", "push"], "delivery": { "every": "hourly" },
+                    "urgency": "normal", "may_be_mandatory": true, "security": false, "group": { "en": "{n}" } } }] }),
+            ),
             ("POST", "/jmap/upload/A/") | ("POST", "/jmap/upload/D/") => Answer::json(
                 201,
                 json!({ "accountId": "A", "blobId": "U1", "type": request.header("content-type"), "size": request.body.len() }),
@@ -627,6 +633,12 @@ async fn notifications_read_marked_and_their_preferences() {
 
     let preferences = notifications::preferences(&client).await.unwrap();
     assert_eq!(preferences[0].setting["channels"], json!(["push"]));
+    let kinds = notifications::kinds(&client).await.unwrap();
+    assert_eq!((kinds[0].program.as_str(), kinds[0].name.as_str()), ("kernoid", "link.arrivals"));
+    assert_eq!(
+        (kinds[0].channels.join(" "), kinds[0].every.as_str(), kinds[0].security),
+        ("mail push".into(), "hourly", false)
+    );
     notifications::set_preference(&client, "kernoid", "link.arrivals", Some(json!({ "channels": [] }))).await.unwrap();
     let created = &server.api_requests().pop().unwrap().calls()[0].1["create"]["p"];
     assert_eq!(created["kind"], "link.arrivals");

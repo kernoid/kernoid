@@ -62,7 +62,8 @@ import 'app_localizations_en.dart';
 /// be consistent with the languages listed in the AppLocalizations.supportedLocales
 /// property.
 abstract class AppLocalizations {
-  AppLocalizations(String locale) : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+  AppLocalizations(String locale)
+    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
 
   final String localeName;
 
@@ -70,7 +71,8 @@ abstract class AppLocalizations {
     return Localizations.of<AppLocalizations>(context, AppLocalizations)!;
   }
 
-  static const LocalizationsDelegate<AppLocalizations> delegate = _AppLocalizationsDelegate();
+  static const LocalizationsDelegate<AppLocalizations> delegate =
+      _AppLocalizationsDelegate();
 
   /// A list of this localizations delegate along with the default localizations
   /// delegates.
@@ -82,15 +84,19 @@ abstract class AppLocalizations {
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
   /// of delegates is preferred or required.
-  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates = <LocalizationsDelegate<dynamic>>[
-    delegate,
-    GlobalMaterialLocalizations.delegate,
-    GlobalCupertinoLocalizations.delegate,
-    GlobalWidgetsLocalizations.delegate,
-  ];
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+        delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+      ];
 
   /// A list of this localizations delegate's supported locales.
-  static const List<Locale> supportedLocales = <Locale>[Locale('de'), Locale('en')];
+  static const List<Locale> supportedLocales = <Locale>[
+    Locale('de'),
+    Locale('en'),
+  ];
 
   /// No description provided for @appTitle.
   ///
@@ -715,9 +721,160 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'More'**
   String get moreOptions;
+
+  /// No description provided for @notifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications'**
+  String get notifications;
+
+  /// No description provided for @unreadNotifications.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 unread} other{{count} unread}}'**
+  String unreadNotifications(int count);
+
+  /// No description provided for @unread.
+  ///
+  /// In en, this message translates to:
+  /// **'Unread'**
+  String get unread;
+
+  /// No description provided for @markAllRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark all read'**
+  String get markAllRead;
+
+  /// No description provided for @markRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark read'**
+  String get markRead;
+
+  /// No description provided for @markUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark unread'**
+  String get markUnread;
+
+  /// No description provided for @noNotifications.
+  ///
+  /// In en, this message translates to:
+  /// **'No notifications.'**
+  String get noNotifications;
+
+  /// No description provided for @loadOlder.
+  ///
+  /// In en, this message translates to:
+  /// **'Load older'**
+  String get loadOlder;
+
+  /// No description provided for @noticeGone.
+  ///
+  /// In en, this message translates to:
+  /// **'What this was about cannot be opened here.'**
+  String get noticeGone;
+
+  /// No description provided for @noticeSettingsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Every notice is in the inbox behind the bell. Here you choose how else you hear of it.'**
+  String get noticeSettingsHint;
+
+  /// No description provided for @noticeSettingsSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'How you hear of each kind of notice is set in the web app, or here after signing in in your browser.'**
+  String get noticeSettingsSignIn;
+
+  /// No description provided for @noticeAsTenant.
+  ///
+  /// In en, this message translates to:
+  /// **'As your organisation sets it'**
+  String get noticeAsTenant;
+
+  /// No description provided for @noticeOwn.
+  ///
+  /// In en, this message translates to:
+  /// **'My own choice'**
+  String get noticeOwn;
+
+  /// No description provided for @noticePush.
+  ///
+  /// In en, this message translates to:
+  /// **'On my devices'**
+  String get noticePush;
+
+  /// No description provided for @noticeMail.
+  ///
+  /// In en, this message translates to:
+  /// **'By email'**
+  String get noticeMail;
+
+  /// No description provided for @noticeWhen.
+  ///
+  /// In en, this message translates to:
+  /// **'When emails come'**
+  String get noticeWhen;
+
+  /// No description provided for @noticeNow.
+  ///
+  /// In en, this message translates to:
+  /// **'At once'**
+  String get noticeNow;
+
+  /// No description provided for @noticeHourly.
+  ///
+  /// In en, this message translates to:
+  /// **'Hourly, in one email'**
+  String get noticeHourly;
+
+  /// No description provided for @noticeDaily.
+  ///
+  /// In en, this message translates to:
+  /// **'Daily, in one email'**
+  String get noticeDaily;
+
+  /// No description provided for @noticeWeekly.
+  ///
+  /// In en, this message translates to:
+  /// **'Weekly, in one email'**
+  String get noticeWeekly;
+
+  /// No description provided for @noticeSecurity.
+  ///
+  /// In en, this message translates to:
+  /// **'It concerns your security: the email always comes.'**
+  String get noticeSecurity;
+
+  /// No description provided for @noticeTaskAlert.
+  ///
+  /// In en, this message translates to:
+  /// **'Reminders of tasks'**
+  String get noticeTaskAlert;
+
+  /// No description provided for @noticePasswordSet.
+  ///
+  /// In en, this message translates to:
+  /// **'Your password was set anew'**
+  String get noticePasswordSet;
+
+  /// No description provided for @noticeLinkArrivals.
+  ///
+  /// In en, this message translates to:
+  /// **'Files added through a link of yours'**
+  String get noticeLinkArrivals;
+
+  /// No description provided for @noticeWebhookPaused.
+  ///
+  /// In en, this message translates to:
+  /// **'A webhook gets nothing any more'**
+  String get noticeWebhookPaused;
 }
 
-class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
+class _AppLocalizationsDelegate
+    extends LocalizationsDelegate<AppLocalizations> {
   const _AppLocalizationsDelegate();
 
   @override
@@ -726,7 +883,8 @@ class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> 
   }
 
   @override
-  bool isSupported(Locale locale) => <String>['de', 'en'].contains(locale.languageCode);
+  bool isSupported(Locale locale) =>
+      <String>['de', 'en'].contains(locale.languageCode);
 
   @override
   bool shouldReload(_AppLocalizationsDelegate old) => false;

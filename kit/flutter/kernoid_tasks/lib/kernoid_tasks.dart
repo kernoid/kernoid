@@ -31,6 +31,12 @@ class TasksFeature extends KFeature {
   @override
   Widget page(Kernoid account) => TasksPage(account: account);
 
+  /// The task a reminder is about.
+  @override
+  Widget? pageFor(Kernoid account, Notice notice) => notice.program == 'kernoid' && notice.subject.startsWith('task:')
+      ? TasksPage(account: account, show: notice.subject.substring('task:'.length))
+      : null;
+
   /// Reminders show while the app is open, whatever page is.
   @override
   KFeatureSession start(BuildContext context, Kernoid account) => TaskReminders(context, account);

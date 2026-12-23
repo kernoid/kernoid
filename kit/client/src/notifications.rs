@@ -6,10 +6,11 @@
 
 use std::collections::BTreeMap;
 
+use kernoid_http::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{Client, Result};
+use crate::{Client, Error, Result};
 
 /// The capability of notifications.
 pub const NOTIFICATIONS: &str = "https://kernoid.dev/jmap/notifications";
@@ -86,6 +87,22 @@ pub struct Preference {
     pub program: String,
     pub kind: String,
     pub setting: Value,
+}
+
+/// A kind of notice a program declared, and what it does unless the tenant or the user says otherwise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kind {
+    /// `kernoid`, or the id of a program's project.
+    pub program: String,
+    /// The program's name as people read it.
+    pub program_name: String,
+    pub name: String,
+    /// The channels besides the inbox: `push`, `mail`.
+    pub channels: Vec<String>,
+    /// When mail goes: `now`, `hourly`, `daily` or `weekly`.
+    pub every: String,
+    /// About the account's security: always sent by mail.
+    pub security: bool,
 }
 
 /// Whether the server keeps notifications for the user.
@@ -195,4 +212,21 @@ pub async fn set_preference(client: &Client, program: &str, kind: &str, setting:
     };
     client.set(&[NOTIFICATIONS], "NotificationPreference", &account, change, json!({})).await?;
     Ok(())
+}
+
+/// The kinds of notices there are, to set preferences for. From kernoid's own API: it takes a session or an access
+/// token of kernoid's apps, not an app password, which gets [`Error::Unauthorized`].
+pub async fn kinds(client: &Client) -> Result<Vec<Kind>> {
+    let text = client.rest(Method::GET, "/v1/account/notification-preferences", None).await?;
+    let answer: Value = serde_json::from_str(&text).map_err(|error| Error::Protocol(error.to_string()))?;
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let kind = |kind: &Value| Kind {
+        program: text(&kind["program"]),
+        program_name: text(&kind["program_name"]),
+        name: text(&kind["spec"]["name"]),
+        channels: strings(&kind["spec"]["channels"]),
+        every: text(&kind["spec"]["delivery"]["every"]),
+        security: kind["spec"]["security"].as_bool().unwrap_or(false),
+    };
+    Ok(answer["kinds"].as_array().into_iter().flatten().map(kind).collect())
 }

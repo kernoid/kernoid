@@ -33,6 +33,11 @@ abstract class KFeature {
   /// The feature's page.
   Widget page(Kernoid account);
 
+  /// The feature's page showing what a notice of the inbox is about (KPR 0019, 1: `subject`), or none if it is not this
+  /// feature's. The home asks its features in their order and shows the first page; a notice no feature knows opens
+  /// its link.
+  Widget? pageFor(Kernoid account, Notice notice) => null;
+
   /// Work that runs while the account is signed in, whatever page is shown – folders kept in step, say. The shell
   /// starts it with the home and disposes of it with the home.
   KFeatureSession start(BuildContext context, Kernoid account) => KFeatureSession();
@@ -61,4 +66,5 @@ abstract final class KCapability {
   static const tasks = 'urn:ietf:params:jmap:tasks';
   static const contacts = 'urn:ietf:params:jmap:contacts';
   static const files = 'urn:ietf:params:jmap:filenode';
+  static const notifications = 'https://kernoid.dev/jmap/notifications';
 }

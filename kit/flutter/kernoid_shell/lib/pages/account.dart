@@ -10,8 +10,10 @@ import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
 import 'package:kernoid_ui/ui.dart';
 
+import '../app/notice_inbox.dart';
 import '../widgets/e2e.dart';
 import '../feature.dart';
+import 'notices.dart';
 
 /// The user's own account – never administration, which stays in the web app and the terminal app (docs/plan.md, 2):
 /// who is signed in, the look on this device, the vacation response, the end-to-end key – and, with a login of
@@ -25,6 +27,8 @@ class AccountPage extends StatelessWidget {
     required this.onSignOut,
     this.features = const [],
     this.picture,
+    this.inbox,
+    this.onOpenInbox,
   });
 
   final Kernoid account;
@@ -35,6 +39,12 @@ class AccountPage extends StatelessWidget {
 
   /// The account's own picture, shared with the side bar; changed here, it changes there.
   final ValueNotifier<Uint8List?>? picture;
+
+  /// The inbox of notices, where the server keeps one.
+  final NoticeInbox? inbox;
+
+  /// Shows the inbox – where it has no place of its own beside the page.
+  final VoidCallback? onOpenInbox;
 
   @override
   Widget build(BuildContext context) {
@@ -96,6 +106,33 @@ class AccountPage extends StatelessWidget {
                     _ProfileSection(account: account, picture: picture),
                     _LanguageSection(account: account),
                   ],
+                  if (inbox case final inbox?)
+                    KSection(
+                      title: l.notifications,
+                      icon: KIcons.bell,
+                      description: account.settingsAvailable() ? l.noticeSettingsHint : l.noticeSettingsSignIn,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (onOpenInbox != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: ListenableBuilder(
+                                listenable: inbox,
+                                builder: (context, _) => KSideItem(
+                                  key: const ValueKey('open-notices'),
+                                  icon: KIcons.bell,
+                                  label: l.notifications,
+                                  count: inbox.unread,
+                                  countUpTo: NoticeInbox.shownUpTo,
+                                  onTap: onOpenInbox!,
+                                ),
+                              ),
+                            ),
+                          if (account.settingsAvailable()) NoticeSettings(account: account),
+                        ],
+                      ),
+                    ),
                   for (final (feature, session) in features) ...feature.accountSections(context, account, session),
                   _KeyCard(account: account),
                   KSection(

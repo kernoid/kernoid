@@ -6,6 +6,7 @@
 import 'api/credentials.dart';
 import 'api/kernoid.dart';
 import 'api/key_store.dart';
+import 'api/notifications.dart';
 import 'api/program.dart';
 import 'api/tasks.dart';
 import 'api/windows_files.dart';
@@ -121,6 +122,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MailSettings dco_decode_box_autoadd_mail_settings(dynamic raw);
+
+  @protected
+  NoticeChoice dco_decode_box_autoadd_notice_choice(dynamic raw);
 
   @protected
   ReplyPhrases dco_decode_box_autoadd_reply_phrases(dynamic raw);
@@ -276,6 +280,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Mailbox> dco_decode_list_mailbox(dynamic raw);
 
   @protected
+  List<Notice> dco_decode_list_notice(dynamic raw);
+
+  @protected
+  List<NoticeAction> dco_decode_list_notice_action(dynamic raw);
+
+  @protected
+  List<NoticeKind> dco_decode_list_notice_kind(dynamic raw);
+
+  @protected
   List<Participant> dco_decode_list_participant(dynamic raw);
 
   @protected
@@ -312,6 +325,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mailbox dco_decode_mailbox(dynamic raw);
 
   @protected
+  Notice dco_decode_notice(dynamic raw);
+
+  @protected
+  NoticeAction dco_decode_notice_action(dynamic raw);
+
+  @protected
+  NoticeChoice dco_decode_notice_choice(dynamic raw);
+
+  @protected
+  NoticeKind dco_decode_notice_kind(dynamic raw);
+
+  @protected
+  NoticePage dco_decode_notice_page(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -319,6 +347,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
+
+  @protected
+  NoticeChoice? dco_decode_opt_box_autoadd_notice_choice(dynamic raw);
 
   @protected
   Task? dco_decode_opt_box_autoadd_task(dynamic raw);
@@ -495,6 +526,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MailSettings sse_decode_box_autoadd_mail_settings(SseDeserializer deserializer);
 
   @protected
+  NoticeChoice sse_decode_box_autoadd_notice_choice(SseDeserializer deserializer);
+
+  @protected
   ReplyPhrases sse_decode_box_autoadd_reply_phrases(SseDeserializer deserializer);
 
   @protected
@@ -648,6 +682,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Mailbox> sse_decode_list_mailbox(SseDeserializer deserializer);
 
   @protected
+  List<Notice> sse_decode_list_notice(SseDeserializer deserializer);
+
+  @protected
+  List<NoticeAction> sse_decode_list_notice_action(SseDeserializer deserializer);
+
+  @protected
+  List<NoticeKind> sse_decode_list_notice_kind(SseDeserializer deserializer);
+
+  @protected
   List<Participant> sse_decode_list_participant(SseDeserializer deserializer);
 
   @protected
@@ -684,6 +727,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Mailbox sse_decode_mailbox(SseDeserializer deserializer);
 
   @protected
+  Notice sse_decode_notice(SseDeserializer deserializer);
+
+  @protected
+  NoticeAction sse_decode_notice_action(SseDeserializer deserializer);
+
+  @protected
+  NoticeChoice sse_decode_notice_choice(SseDeserializer deserializer);
+
+  @protected
+  NoticeKind sse_decode_notice_kind(SseDeserializer deserializer);
+
+  @protected
+  NoticePage sse_decode_notice_page(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -691,6 +749,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
+  NoticeChoice? sse_decode_opt_box_autoadd_notice_choice(SseDeserializer deserializer);
 
   @protected
   Task? sse_decode_opt_box_autoadd_task(SseDeserializer deserializer);
@@ -876,6 +937,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_mail_settings(MailSettings self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_notice_choice(NoticeChoice self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_reply_phrases(ReplyPhrases self, SseSerializer serializer);
 
   @protected
@@ -1029,6 +1093,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_mailbox(List<Mailbox> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_notice(List<Notice> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_notice_action(List<NoticeAction> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_notice_kind(List<NoticeKind> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_participant(List<Participant> self, SseSerializer serializer);
 
   @protected
@@ -1065,6 +1138,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_mailbox(Mailbox self, SseSerializer serializer);
 
   @protected
+  void sse_encode_notice(Notice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_notice_action(NoticeAction self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_notice_choice(NoticeChoice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_notice_kind(NoticeKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_notice_page(NoticePage self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -1072,6 +1160,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_notice_choice(NoticeChoice? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_task(Task? self, SseSerializer serializer);

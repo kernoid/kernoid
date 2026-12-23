@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use kernoid_client::{Client, FILENODE, MAIL, Options, account, contacts, files, mail, push, tasks};
+use kernoid_client::{Client, FILENODE, MAIL, Options, account, contacts, files, mail, notifications, push, tasks};
 
 #[path = "support/old_vault.rs"]
 mod old_vault;
@@ -653,4 +653,27 @@ async fn a_task_list_with_what_a_person_writes() {
     assert!(matches!(refused, Err(kernoid_client::Error::Set { ref kind, .. }) if kind == "taskListHasTask"));
     tasks::destroy_list(&client, &home, true).await.unwrap();
     assert!(list(&id).await.is_none() && get(&water).await.is_none());
+}
+
+/// The kinds of notices are told to a login of kernoid's apps, not to an app password's or a password's.
+#[tokio::test]
+async fn the_kinds_of_notices() {
+    let Some(client) = client().await else { return };
+    assert!(matches!(notifications::kinds(&client).await, Err(kernoid_client::Error::Unauthorized)));
+    let client = by_token(&std::env::var("KERNOID_TEST_ADDRESS").unwrap()).await;
+    let kinds = notifications::kinds(&client).await.unwrap();
+    let alert = kinds.iter().find(|kind| kind.program == "kernoid" && kind.name == "task.alert").expect("task.alert");
+    assert!(!alert.security && !alert.every.is_empty() && !alert.program_name.is_empty());
+    assert!(kinds.iter().any(|kind| kind.security));
+
+    let setting = serde_json::json!({ "channels": ["push"], "delivery": { "every": "daily", "at": "08:00:00" } });
+    notifications::set_preference(&client, "kernoid", "task.alert", Some(setting)).await.unwrap();
+    let own = |all: Vec<notifications::Preference>| all.into_iter().find(|p| p.kind == "task.alert");
+    let set = own(notifications::preferences(&client).await.unwrap()).unwrap().setting;
+    assert_eq!(
+        (&set["channels"], &set["delivery"]["every"]),
+        (&serde_json::json!(["push"]), &serde_json::json!("daily"))
+    );
+    notifications::set_preference(&client, "kernoid", "task.alert", None).await.unwrap();
+    assert!(own(notifications::preferences(&client).await.unwrap()).is_none());
 }

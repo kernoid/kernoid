@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWid
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
+import 'package:kernoid_tasks/l10n/tasks_text.dart';
 import 'package:kernoid_tasks/model.dart';
 import 'package:kernoid_tasks/reminders.dart';
 import 'package:kernoid_tasks/tasks.dart';
@@ -131,7 +132,7 @@ class _Fake implements Kernoid {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<void> _show(WidgetTester tester, _Fake account, {Size size = const Size(1000, 700)}) async {
+Future<void> _show(WidgetTester tester, _Fake account, {Size size = const Size(1000, 700), String? show}) async {
   tester.view
     ..physicalSize = size
     ..devicePixelRatio = 1;
@@ -142,7 +143,7 @@ Future<void> _show(WidgetTester tester, _Fake account, {Size size = const Size(1
       onGenerateTitle: (_) => 'kernoid',
       localizationsDelegates: const [AppLocalizations.delegate, GlobalWidgetsLocalizations.delegate],
       supportedLocales: AppLocalizations.supportedLocales,
-      home: TasksPage(account: account),
+      home: TasksPage(account: account, show: show),
     ),
   );
   await tester.pumpAndSettle();
@@ -386,6 +387,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Reminder: Task t1 – '), findsOneWidget);
     reminders.dispose();
+    await _settle(tester);
+  });
+
+  testWidgets('opened for a task, the page shows it where it is, done or not; one that is gone is said', (
+    tester,
+  ) async {
+    KSideItem list(String id) => tester.widget(find.byKey(ValueKey('task-list-$id')));
+    final account = _Fake(tasks: [_task('a'), _task('b', closed: true)]);
+    await _show(tester, account, show: 'b');
+    expect(list('home').selected, isTrue);
+    expect(tester.widget<KListRow>(_k('task-b')).selected, isTrue);
+    expect(tester.widget<KListRow>(_k('task-a')).selected, isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+    await _show(tester, account, show: 'gone');
+    expect(find.text(AppLocalizations.of(tester.element(_k('task-a'))).tasksText.taskGone), findsOneWidget);
     await _settle(tester);
   });
 }

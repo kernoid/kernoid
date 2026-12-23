@@ -43,6 +43,12 @@ reactivates the account.
   pages; `Kernoid.watch` also tells of a connection that is back and of reminders), and in `kernoid_client::tasks` the
   form of a task (`TaskForm`), `current` – of a series the instance to do and the one done last –, `move_to` and the
   management of lists; `push::listen_with_alerts` hears `TaskAlert`.
+- **Notifications in the app kit:** `kernoid_shell` has the inbox of notices behind a bell with the number of unread
+  ones – on a phone behind the account –, where they are marked read or unread, deleted and opened: a feature answers
+  `KFeature.pageFor` with its page for what a notice is about (tasks and files do), otherwise the notice's link opens in
+  the browser. By kind one chooses on the account page how else one hears of them, with a login through the browser.
+  Sealed notices are left out. Below it `Kernoid.notices`, `noticeKinds` … in `kernoid_bridge` and
+  `kernoid_client::notifications::kinds`.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
 - **`kernoid bootstrap`** (KPR 0024, 7): the first instance, tenant and administrator of an empty installation – and, if
   asked, a service account with `instance_admin` – in one step and one transaction; run again it changes nothing. The

@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'notifications.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -38,6 +39,9 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// Changes a task, or with the id of an instance this one alone. Only what differs from the task as it is now is
   /// written.
   Future<void> changeTask({required String accountId, required String id, required TaskDraft draft});
+
+  /// Chooses how the account hears of a kind of notice; without a choice it is as the tenant sets it.
+  Future<void> chooseNotices({required String program, required String kind, NoticeChoice? choice});
 
   /// Ticks tasks of one account off at once – one with its subtasks –, or takes that back; with the id of an instance
   /// only this one.
@@ -104,6 +108,9 @@ abstract class Kernoid implements RustOpaqueInterface {
 
   /// Leaves one instance of a recurring event out; the people invited hear of it by email.
   Future<void> deleteInstance({required String accountId, required String eventId, required String recurrenceId});
+
+  /// Deletes notices from the inbox.
+  Future<void> deleteNotices({required List<String> ids});
 
   /// Deletes a list – with the tasks in it if `with_tasks`, else only an empty one.
   Future<void> deleteTaskList({required String accountId, required String listId, required bool withTasks});
@@ -232,8 +239,14 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// Makes the account's key here and returns its recovery code – to be shown once.
   Future<String> makeKey();
 
+  /// Marks every notice read that can be read here.
+  Future<void> markAllNoticesRead();
+
   /// Marks several emails: `$seen` (read) or `$flagged`, on or off.
   Future<void> markEmails({String? accountId, required List<String> ids, required String keyword, required bool on_});
+
+  /// Marks notices read or unread.
+  Future<void> markNotices({required List<String> ids, required bool read});
 
   /// Moves several emails into one mailbox of their account.
   Future<void> moveEmails({String? accountId, required List<String> ids, required String mailboxId});
@@ -253,6 +266,13 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// id. The old one stays until it is removed.
   /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<String> moveVault({required String accountId, required String vaultId});
+
+  /// The kinds of notices and what the account chose for each. Only with a login of OpenID Connect
+  /// ([`Kernoid::settings_available`]).
+  Future<List<NoticeKind>> noticeKinds();
+
+  /// The newest notices, up to `limit`.
+  Future<NoticePage> notices({required int limit});
 
   /// Whether the account's server offers a capability of JMAP – for the account itself or one shared with it
   /// (KPR 0008, 19: the app shows what the server offers).
@@ -434,6 +454,9 @@ abstract class Kernoid implements RustOpaqueInterface {
 
   /// Unlocks the key with the recovery code; it stays in this process's memory only.
   Future<E2eStatus> unlockKey({required String code});
+
+  /// How many notices are unread; 100 stands for that many or more.
+  Future<int> unreadNotices();
 
   /// Uploads files and whole directories into `parent_id` (in `vault_id`, encrypted, when it lies in a vault). A
   /// directory is made anew or, if one of the same name is there, filled; its files follow in name order. A file of
