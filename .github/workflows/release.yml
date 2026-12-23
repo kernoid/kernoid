@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # A release, from a tag `vX.Y.Z` on a commit of main. Nothing is built or checked again: the commit passed main's run
 # of ci.yml, whose images `sha-<commit>` say so. `candidate` finds those images – kernoid, and the relay by itself – and
-# checks the versions, `upgrade` checks the upgrade from the release before to that image. Then `approve` waits for a
+# checks the versions. Then `approve` waits for a
 # maintainer, once for everything that follows – the environment `release`, the only one with reviewers. Before it
 # nothing carries the version in public. After it `images` gives the images the version's tags, `chart` pushes the
 # operator's Helm chart, `crates` publishes on crates.io, `npm` stages the TypeScript SDK on npm, where a maintainer's
@@ -65,25 +65,10 @@ jobs:
           echo "kernoid=$kernoid" >> "$GITHUB_OUTPUT"
           echo "relay=$relay" >> "$GITHUB_OUTPUT"
 
-  # An installation of the last release, with mail and a file in it, upgraded to the image to release: the schema
-  # migrated to the newest migration, the data still there (scripts/upgrade-check.sh).
-  upgrade:
-    needs: candidate
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - env:
-          DIGEST: ${{ needs.candidate.outputs.kernoid }}
-        run: |
-          from=$(git describe --tags --abbrev=0 --match 'v*' HEAD^)
-          scripts/upgrade-check.sh "$from" "ghcr.io/kernoid/kernoid@$DIGEST"
-
-  # The one approval of a release, before anything carries its version in public: once the images are there and the
-  # upgrade to them passed. The environment `release` has the maintainers as required reviewers.
+  # The one approval of a release, before anything carries its version in public: once the images are
+  # there. The environment `release` has the maintainers as required reviewers.
   approve:
-    needs: [candidate, upgrade]
+    needs: candidate
     runs-on: ubuntu-latest
     environment: release
     permissions: {}

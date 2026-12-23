@@ -2,8 +2,8 @@
 # Format, lints, the sqlx query cache, tests against PostgreSQL and the API files of the documentation – on Linux and
 # on macOS; the kit (kit/, MIT); the web SDK, login UI and web app (types, tests, build); the terminal app (its own
 # Cargo workspace: format, lints, tests); the operator and its Helm chart; no Stalwart Enterprise License material; known
-# vulnerabilities and licences of the dependencies; the container image builds, and is pushed to ghcr.io from main,
-# and the upgrade from the last release to it is checked. Releases are release.yml's: a version tag checks nothing
+# vulnerabilities and licences of the dependencies; the container image builds, and is pushed to ghcr.io from main.
+# Releases are release.yml's: a version tag checks nothing
 # again, and this workflow holds no permission to publish crates (no `id-token`). The licence check
 # (REUSE) and the sign-off (DCO) come from falkoss/starterpack, pinned by commit. Actions are pinned by commit, with the
 # version as a comment.
@@ -546,17 +546,3 @@ jobs:
           for digest in *; do images+=("ghcr.io/kernoid/${{ matrix.image }}@sha256:$digest"); done
           docker buildx imagetools create "${tags[@]}" "${images[@]}"
           docker buildx imagetools inspect "ghcr.io/kernoid/${{ matrix.image }}:sha-${{ github.sha }}"
-
-  # An installation of the last release, with mail and a file in it, upgraded to the image main's run just pushed
-  # (`sha-<commit>`): the schema migrated to the newest migration, the data still there (scripts/upgrade-check.sh).
-  # release.yml runs the same check against the image it is about to release.
-  upgrade:
-    needs: manifest
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - run: |
-          from=$(git describe --tags --abbrev=0 --match 'v*' HEAD^)
-          scripts/upgrade-check.sh "$from" "ghcr.io/kernoid/kernoid:sha-${{ github.sha }}"

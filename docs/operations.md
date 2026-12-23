@@ -231,8 +231,8 @@ it says what to do besides migrating. Then:
 3. Start the new version.
 
 While the migration runs, processes of the old version keep running against the new schema; a release whose
-migrations the old version cannot work with says so in the changelog, and then the old processes stop first. Every release is checked by upgrading an installation of the release
-before it, with mail and files in it (`scripts/upgrade-check.sh`, CI job `upgrade`).
+migrations the old version cannot work with says so in the changelog, and then the old processes stop first. Before 1.0 upgrades are not
+checked with every release; `scripts/upgrade-check.sh` tries one, with mail and files in it.
 
 **Back to the version before.** Migrations go forward only, and `kernoid migrate` of an older version refuses a schema it
 does not know. Processes of the version before may go on with the new schema for a while, as during an upgrade; to stay

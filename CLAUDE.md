@@ -538,8 +538,7 @@ which checks nothing again (`ci.yml` does not run on tags and cannot publish: it
    Kubernetes examples, the Helm chart, `kernoid-operator crd`), `kernoid openapi`, and the changelog's section with
    the day of the release – in one commit, pushed to main.
 2. Once main's run of that commit passed (its image `sha-<commit>` is on ghcr.io), tag it `vX.Y.Z` and push the tag.
-3. `release.yml`: `candidate` finds the images of that commit and checks the versions, `upgrade` upgrades the release
-   before to that image, by its digest. Then `approve` waits, once for everything that follows – before it nothing
+3. `release.yml`: `candidate` finds the images of that commit and checks the versions. Then `approve` waits, once for everything that follows – before it nothing
    carries the version in public: the environment `release` is the only one with reviewers – it must exist with them
    before a tag, GitHub makes a missing one without. `images` gives those same images the version's tags, `chart` pushes
    the chart. `crates` publishes the kit's crates (`kit/scripts/publish-order.sh`), the server's
@@ -610,7 +609,7 @@ scripts/restore-check.sh  # a backup from before an erasure restored: erased aga
 (cd operator && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 scripts/semver-check.sh      # breaks in the kit's public interfaces since the last release (cargo-semver-checks 0.51.0)
 scripts/fuzz.sh 60           # libFuzzer on kernoid's own parsers, a minute each
-scripts/upgrade-check.sh v0.1.0 kernoid:local   # after `docker build -t kernoid:local .`
+scripts/upgrade-check.sh v0.1.0 kernoid:local   # after `docker build -t kernoid:local .`; not in CI before 1.0: no upgrades are promised
 ./scripts/check-sel.sh
 cargo deny check && (cd kit && cargo deny check) && (cd tui && cargo deny check) && (cd operator && cargo deny check)    # cargo-deny 0.20.2
 docker run --rm -v "$PWD":/data fsfe/reuse:6.2.0 lint
