@@ -10,7 +10,7 @@ import { type Links, brought, hasAttachments, sameLinks } from "../ui/attachment
 import { CALENDARS, type Jmap, JmapError, MAIL } from "../jmap.js";
 import type { Seen } from "./seen.js";
 import { following } from "./following.js";
-import { inviting, named } from "./participants.js";
+import { invited, inviting, named } from "./participants.js";
 import { between, changedOverride, daysOf, followed, timed } from "./series.js";
 import { localIn } from "../tasks/model.js";
 
@@ -238,6 +238,61 @@ export function times(event: CalendarEvent): [string, string] {
   }
   const start = new Date(event.utcStart ?? event.start);
   return [localInput(start), localInput(new Date(event.utcEnd ?? start))];
+}
+
+/** Whether a form's end is before its start. */
+export const backwards = (form: Pick<EventForm, "allDay" | "start" | "end">): boolean =>
+  form.allDay ? form.end.slice(0, 10) < form.start.slice(0, 10) : new Date(form.end) < new Date(form.start);
+
+/** What the form shows of an event or an instance, as it is typed. */
+export interface Shown {
+  title: string;
+  allDay: boolean;
+  start: string;
+  end: string;
+  location: string;
+  meeting: string;
+  description: string;
+  participants: string;
+  links: Links;
+}
+
+export function shownOf(event: CalendarEvent, own: string): Shown {
+  const [start, end] = times(event);
+  return {
+    title: event.title ?? "",
+    allDay: event.showWithoutTime ?? false,
+    start,
+    end,
+    location: Object.values(event.locations ?? {})[0]?.name ?? "",
+    meeting: Object.values(event.virtualLocations ?? {})[0]?.uri ?? "",
+    description: event.description ?? "",
+    participants: invited(event, own).join(", "),
+    links: event.links ?? {},
+  };
+}
+
+/** A form that was about `before` and is to be about `after`, from one event of a series to the whole of it or back: what
+ * somebody typed stays, all else is as in `after`. A time that was moved is moved as far from the other one's. */
+export function switched(form: Shown, before: Shown, after: Shown): Shown {
+  const read = (time: string): number => Date.parse(`${time.length > 10 ? time : `${time}T00:00`}Z`);
+  const moved = (name: "start" | "end"): string => {
+    const by = read(form[name]) - read(before[name]);
+    if (form[name] === before[name] || Number.isNaN(by)) return after[name];
+    return new Date(read(after[name]) + by).toISOString().slice(0, form[name].length);
+  };
+  const pick = <K extends keyof Shown>(name: K): Shown[K] => (form[name] === before[name] ? after[name] : form[name]);
+  return {
+    title: pick("title"),
+    allDay: pick("allDay"),
+    start: moved("start"),
+    end: moved("end"),
+    location: pick("location"),
+    meeting: pick("meeting"),
+    description: pick("description"),
+    participants: pick("participants"),
+    links: sameLinks(form.links, before.links) ? after.links : form.links,
+  };
 }
 
 /** What the form changes in an event or in one instance, but for its participants: nothing else is written, so what another
