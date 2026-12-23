@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0160). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0161). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 **Behind a reverse proxy, name it in `http.trusted_proxies`:** requests without a login are now bounded per client address
@@ -153,7 +153,8 @@ reactivates the account.
 - **Holds on single objects** (KPR 0020, 5.2; REST and GraphQL `object`, `kernoid privacy hold --object`): an email, thread,
   mailbox, file, folder, vault, calendar, task list, address book, an entry of one, or a space. An erasure holds back the
   kind the object is of, and the retention of trash and junk passes over it.
-  The administration of the web app sets them by an id or a link.
+  The administration of the web app sets them by an id or a link. The kind is kept with the hold and shown (`object_kind`,
+  `objectKind`; migration 0161; null for holds set before); name and owner are not.
 - **What a hold covers can no longer be deleted for good by people and programs** (KPR 0020, 5.3; migration 0160): JMAP answers
   `forbidden`, DAV 403, IMAP `NO`, POP3 `-ERR`, each saying that a hold is in force. The trash stays usable; every version
   of a held file is kept. Before, a hold stopped erasures and retention only. A hold on spaces keeps the space of a

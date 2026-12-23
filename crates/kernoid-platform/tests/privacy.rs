@@ -95,6 +95,15 @@ impl Holder for Notes {
         Box::pin(std::future::ready(Ok(theirs)))
     }
 
+    fn kind_of<'a>(
+        &'a self,
+        _tenant: &'a str,
+        id: &'a str,
+    ) -> kernoid_platform::privacy::kernoid_privacy::holder::BoxFuture<'a, Result<Option<String>, HolderError>> {
+        let kind = self.0.kept.lock().unwrap().get(id).map(|(_, kind)| kind.clone());
+        Box::pin(std::future::ready(Ok(kind)))
+    }
+
     fn export<'a>(
         &'a self,
         subject: &'a Subject,
@@ -311,6 +320,15 @@ async fn what_is_held_stays(db: Db) {
     }
     // One picture of Alice's: her pictures stay, and nothing else does.
     let hold = it.hold(Covers::Object("a2".into())).await;
+    // Its kind is kept with the hold; of an object nobody knows, and of other holds, there is none.
+    let more = [Covers::Object("gone".into()), Covers::Kind("recipes".into())];
+    let more = [it.hold(more[0].clone()).await, it.hold(more[1].clone()).await];
+    let kinds = it.privacy.holds(INSTANCE, TENANT, Timestamp::now()).await.unwrap();
+    let kind = |id: Uuid| kinds.iter().find(|held| held.id == id).unwrap().object_kind.as_deref();
+    assert_eq!((kind(hold), kind(more[0]), kind(more[1])), (Some("pictures"), None, None));
+    for hold in more {
+        it.privacy.lift_hold(INSTANCE, TENANT, hold, WHO).await.unwrap();
+    }
     let alice = it.ask("alice", Kind::Erase).await;
     let bob = it.ask("bob", Kind::Erase).await;
     it.work(Timestamp::now()).await;

@@ -176,6 +176,9 @@ pub struct RequestView {
 pub struct HoldView {
     pub id: Uuid,
     pub hold: Hold,
+    /// Of a hold on an object: the kind of data it is of. None if no holder knew the object when the hold was set, and for
+    /// holds set before 0.10.
+    pub object_kind: Option<String>,
     pub set_by: String,
     pub set_at: Timestamp,
 }
@@ -451,8 +454,13 @@ impl Privacy {
         if hold.reason.trim().is_empty() {
             return Err(refused("a hold needs a reason"));
         }
+        let object_kind = match &hold.covers {
+            Covers::Object(object) => self.kind_of(tenant, object).await?,
+            Covers::Kind(_) | Covers::Subject(_) => None,
+        };
         let id = Uuid::now_v7();
-        let event = HoldEvent::Set { covers: hold.covers.clone(), reason: hold.reason.clone(), end: hold.end };
+        let event =
+            HoldEvent::Set { covers: hold.covers.clone(), object_kind, reason: hold.reason.clone(), end: hold.end };
         self.command(
             (instance, tenant),
             &id.to_string(),
@@ -1668,6 +1676,7 @@ async fn holds_of(reader: &mut Reader<'_, '_>, instance: Uuid, tenant: Uuid, now
                     reason: row.get("reason")?,
                     end: row.get("ends_at")?,
                 },
+                object_kind: row.get("object_kind")?,
                 set_by: row.get("set_by")?,
                 set_at: row.get("set_at")?,
             })

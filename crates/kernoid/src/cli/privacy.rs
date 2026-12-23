@@ -226,7 +226,10 @@ pub(crate) async fn run(config: &Arc<Config>, command: PrivacyCommand) -> error:
                 let covers = match hold.hold.covers {
                     Covers::Subject(account) => format!("account {account}"),
                     Covers::Kind(kind) => format!("kind {kind}"),
-                    Covers::Object(object) => format!("object {object}"),
+                    Covers::Object(object) => match hold.object_kind {
+                        Some(kind) => format!("object {object} ({kind})"),
+                        None => format!("object {object}"),
+                    },
                 };
                 println!("{}\t{covers}\tuntil {}\t{}", hold.id, time(hold.hold.end), hold.hold.reason);
             }

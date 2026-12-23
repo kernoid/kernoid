@@ -896,17 +896,24 @@ async fn holds_on_objects(owner: PgPool) {
     // Another tenant's is not there.
     let (status, problem) = w.call(&officer, "POST", holds, json!({ "object": others, "reason": "a dispute" })).await;
     assert_eq!((status, &problem["errors"][0]["pointer"]), (404, &json!("#/object")), "{problem}");
-    for object in [mailbox, calendar, book] {
+    for (object, kind) in [(mailbox, "mail"), (calendar, "calendars"), (book, "contacts")] {
         let (status, set) = w.call(&officer, "POST", holds, json!({ "object": object, "reason": "a dispute" })).await;
-        assert_eq!((status, &set["object"]), (201, &json!(object)), "{set}");
+        assert_eq!((status, &set["object"], &set["object_kind"]), (201, &json!(object), &json!(kind)), "{set}");
     }
-    let query =
-        format!(r#"mutation {{ addPrivacyHold(hold: {{ object: "{hers}", reason: "a dispute" }}) {{ id object }} }}"#);
+    let query = format!(
+        r#"mutation {{ addPrivacyHold(hold: {{ object: "{hers}", reason: "a dispute" }}) {{ id object objectKind }} }}"#
+    );
     let set = w.graphql(&officer, &query).await["data"]["addPrivacyHold"].clone();
-    assert_eq!(set["object"], json!(hers), "{set}");
+    assert_eq!((&set["object"], &set["objectKind"]), (&json!(hers), &json!("files")), "{set}");
+    // One set before kinds were kept has none.
+    let hold = format!("{holds}/{}", set["id"].as_str().unwrap());
+    sqlx::query!("UPDATE privacy_holds SET object_kind = NULL WHERE covers_id = $1", hers.to_string())
+        .execute(&owner)
+        .await
+        .unwrap();
+    assert_eq!(w.call(&officer, "GET", &hold, Value::Null).await.1["object_kind"], Value::Null);
     let access = FileAccess::own(w.alice);
     assert!(matches!(files.destroy(&access, hers, true).await, Err(kernoid_files::FilesError::Held)));
-    let hold = format!("{holds}/{}", set["id"].as_str().unwrap());
     assert_eq!(w.call(&officer, "DELETE", &hold, Value::Null).await.0, 204);
     files.destroy(&access, hers, true).await.unwrap();
 }

@@ -167,7 +167,14 @@ pub(super) fn project_requests<'c>(tx: &'c mut Tx<'_>, events: &'c [Event]) -> B
 #[serde(tag = "type", content = "data")]
 pub enum HoldEvent {
     #[serde(rename = "privacy.hold_set")]
-    Set { covers: Covers, reason: String, end: Option<Timestamp> },
+    Set {
+        covers: Covers,
+        /// Of an object: the kind of data it was of when the hold was set.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        object_kind: Option<String>,
+        reason: String,
+        end: Option<Timestamp>,
+    },
     #[serde(rename = "privacy.hold_lifted")]
     Lifted,
 }
@@ -205,7 +212,7 @@ pub(super) fn project_holds<'c>(tx: &'c mut Tx<'_>, events: &'c [Event]) -> BoxF
         for event in events {
             let id = uuid_of(event)?;
             match decode::<HoldEvent>(event)? {
-                HoldEvent::Set { covers, reason, end } => {
+                HoldEvent::Set { covers, object_kind, reason, end } => {
                     let instance = event.aggregate.instance_id;
                     // Waits for a deletion that is being accepted, and the other way round.
                     lock_policy(tx, instance, event.owner).await?;
@@ -216,6 +223,7 @@ pub(super) fn project_holds<'c>(tx: &'c mut Tx<'_>, events: &'c [Event]) -> BoxF
                         .set("owner", event.owner)
                         .set("covers_type", covers_type)
                         .set("covers_id", covers_id)
+                        .set("object_kind", object_kind)
                         .set("reason", reason)
                         .set("ends_at", Value::from(end))
                         .set("set_by", &event.creator)

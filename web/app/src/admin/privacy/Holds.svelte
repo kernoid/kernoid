@@ -28,10 +28,16 @@
     object: () => t("Hold a single object"),
   };
 
+  /** What a held object is, in a word: its kind of data; nothing else of it is told. */
+  const kindOf = (hold: Schema<"PrivacyHoldView">) => (hold.object_kind ? dataText(hold.object_kind) : undefined);
+
   function covers(hold: Schema<"PrivacyHoldView">): string {
     if (hold.account) return directory.name("account", hold.account);
-    // What is in it stays with those who may see it: here there is its id alone.
-    if (hold.object) return t("a single object: {id}", { id: hold.object });
+    // What is in it stays with those who may see it: here there are its kind and its id alone.
+    if (hold.object) {
+      const kind = kindOf(hold);
+      return kind ? t("a single object ({kind}): {id}", { kind, id: hold.object }) : t("a single object: {id}", { id: hold.object });
+    }
     return t("{kind} of everyone", { kind: dataText(hold.kind ?? "") });
   }
 
@@ -73,6 +79,7 @@
         <td class="name">
           {#if hold.object}
             {t("A single object, with what is in it")}
+            {#if kindOf(hold)}<div class="small">{kindOf(hold)}</div>{/if}
             <div class="small id"><code>{hold.object}</code></div>
           {:else}
             {covers(hold)}

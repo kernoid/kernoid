@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE privacy_holds SET object_kind = NULL WHERE covers_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2e2000df92069dc9566e238227e84ecc9c0ce218a36485a12014f68d2a8c95e7"
+}

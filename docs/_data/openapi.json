@@ -23639,6 +23639,13 @@
                   ],
                   "description": "… or one object, by its id: a message, thread or mailbox, a file, folder or vault, a calendar, task list or address\nbook, an entry of one, or a space. When its account is erased, what is of the same kind is kept with it."
                 },
+                "object_kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The kind of data the object is of, as the inventory names it; nothing else of the object is told. None for holds\nset before 0.10."
+                },
                 "reason": {
                   "type": "string"
                 },
@@ -26524,6 +26531,13 @@
               "null"
             ],
             "description": "… or one object, by its id: a message, thread or mailbox, a file, folder or vault, a calendar, task list or address\nbook, an entry of one, or a space. When its account is erased, what is of the same kind is kept with it."
+          },
+          "object_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The kind of data the object is of, as the inventory names it; nothing else of the object is told. None for holds\nset before 0.10."
           },
           "reason": {
             "type": "string"
