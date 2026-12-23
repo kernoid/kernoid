@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Where the events of privacy stand and how a command writes them (KPR 0020, 2.4). In kernoid they are the tenant's, in
+//! Where the events of privacy stand and how a command writes them (KPR 0020, 4.5). In kernoid they are the tenant's, in
 //! the event store with all others. A program without kernoid has no event store: the same events, decided by the same
 //! commands and read into the same tables, stand in a small log of its own (`privacy_log`) – append-only, their personal
 //! data sealed as in kernoid. It holds nothing but privacy's events, and nobody follows it.
