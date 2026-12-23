@@ -485,6 +485,53 @@ fn refresh_request(setup: &Setup, refresh_token: &str) -> TokenRequest {
     }
 }
 
+/// Issuing tokens takes one connection at a time: a request that waited for a second while holding one could, with
+/// others like it, wait forever. So a pool of one is enough.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn the_token_endpoint_needs_one_connection(pool: PgPool) {
+    let main = Key::random().unwrap();
+    let main_again = Key::from_bytes(*main.as_bytes());
+    let setup = setup(&pool, main).await;
+    let options = AppOptions { access_token_format: TokenFormat::Jwt, offline_access: true, ..AppOptions::default() };
+    let update = ApplicationUpdate { options: Some(options), ..Default::default() };
+    setup.oidc.update_application(setup.app, &update, "test").await.unwrap();
+    let single = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(3))
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+        .unwrap();
+    let oidc = Oidc::new(EventStore::new(single), MainKeys::new(main_again, Vec::new()), "https");
+
+    let scope = format!("openid offline_access mail {ROLES_SCOPE}");
+    let code = query(&finish_with(&setup, &scope, None, true).await.unwrap())["code"].clone();
+    let tokens = oidc.token(&setup.instance, &token_request(&setup, &code)).await.unwrap();
+    let refresh = refresh_request(&setup, tokens.refresh_token.as_ref().unwrap());
+    oidc.token(&setup.instance, &refresh).await.unwrap();
+    assert!(matches!(oidc.token(&setup.instance, &refresh).await, Err(OidcError::InvalidGrant(_))), "used");
+
+    let (app, secret) = (setup.app.to_string(), Some(setup.secret.as_str()));
+    let device = oidc.device_authorization(&setup.instance, Some(&app), secret, Some(&scope)).await.unwrap();
+    let id = setup.oidc.device_request(&setup.instance, &setup.session, &device.user_code).await.unwrap();
+    setup.oidc.finish(&setup.instance, &id, &setup.session, true).await.unwrap();
+    oidc.token(&setup.instance, &device_token_request(&setup, &device.device_code)).await.unwrap();
+}
+
+/// Of the same refresh token presented many times at once, one gets tokens – and as it was copied, they end, too.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_refresh_token_is_used_once_at_the_same_time_too(pool: PgPool) {
+    let setup = setup(&pool, Key::random().unwrap()).await;
+    let code = code(&setup, "openid").await;
+    let tokens = setup.oidc.token(&setup.instance, &token_request(&setup, &code)).await.unwrap();
+    let refresh = refresh_request(&setup, tokens.refresh_token.as_ref().unwrap());
+    let one = || setup.oidc.token(&setup.instance, &refresh);
+    let (a, b, c, d) = tokio::join!(one(), one(), one(), one());
+    let given: Vec<_> = [a, b, c, d].into_iter().filter_map(Result::ok).collect();
+    assert_eq!(given.len(), 1);
+    let next = refresh_request(&setup, given[0].refresh_token.as_ref().unwrap());
+    assert!(matches!(setup.oidc.token(&setup.instance, &next).await, Err(OidcError::InvalidGrant(_))));
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn refresh_tokens_rotate(pool: PgPool) {
     let setup = setup(&pool, Key::random().unwrap()).await;

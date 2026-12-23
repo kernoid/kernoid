@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::{
     Oidc, OidcError, Result, TokenRequest, TokenResponse,
-    flow::{Grant, OFFLINE_SCOPE, require_consent, revoke_family, scopes, store},
+    flow::{Grant, OFFLINE_SCOPE, issue, require_consent, revoke_family, scopes, session_lives, store},
     internal, lifetime, lookup_hash, random_secret,
 };
 
@@ -155,9 +155,39 @@ impl Oidc {
         let client = self.authenticate_client(instance.id, client_id, request.client_secret.as_deref()).await?;
         let device_code =
             request.device_code.as_deref().ok_or_else(|| OidcError::InvalidRequest("device_code is missing".into()))?;
+        // Once the person finished the login: what it takes to issue tokens, before the transaction (as for a code).
+        let finished = sqlx::query!(
+            "SELECT r.id, r.scopes, s.id AS session, s.account_id, s.created_at, s.checks, s.expires_at
+             FROM auth_requests r JOIN sessions s ON s.id = r.session_id
+             WHERE r.device_code_hash = $1 AND r.instance_id = $2 AND r.application_id = $3 AND r.device_used_at IS NULL",
+            &lookup_hash(device_code)[..],
+            instance.id,
+            client.id,
+        )
+        .fetch_optional(self.pool())
+        .await
+        .map_err(store)?;
+        let ready = match finished {
+            None => None,
+            Some(login) => {
+                let grant = Grant {
+                    account: login.account_id,
+                    session: Some(login.session),
+                    offline: login.scopes.iter().any(|scope| scope == OFFLINE_SCOPE),
+                    family: login.id,
+                    scopes: login.scopes,
+                    nonce: None,
+                    auth_time: login.created_at.to_jiff(),
+                    checks: login.checks,
+                    session_expires: login.expires_at.to_jiff(),
+                };
+                let access_token = self.access_token(instance, &client, &grant).await?;
+                Some((login.session, grant, access_token))
+            }
+        };
         let mut tx = self.pool().begin().await.map_err(store)?;
         let found = sqlx::query!(
-            r#"SELECT id, instance_id, application_id, scopes, session_id, denied_at, device_used_at,
+            r#"SELECT id, instance_id, application_id, denied_at, device_used_at,
                       expires_at > now() AS "fresh!",
                       COALESCE(polled_at + make_interval(secs => poll_interval) > now(), false) AS "early!",
                       poll_interval AS "poll_interval!"
@@ -181,7 +211,8 @@ impl Oidc {
         if found.denied_at.is_some() {
             return Err(OidcError::DeviceDenied);
         }
-        let Some(session_id) = found.session_id else {
+        // One finished between the two looks is told to ask again.
+        let Some((session, grant, access_token)) = ready else {
             if !found.fresh {
                 return Err(OidcError::ExpiredToken);
             }
@@ -205,29 +236,9 @@ impl Oidc {
             .execute(&mut *tx)
             .await
             .map_err(store)?;
-        let session = sqlx::query!(
-            "SELECT s.account_id, s.created_at, s.checks, s.expires_at FROM sessions s
-             JOIN accounts a ON a.id = s.account_id JOIN tenants t ON t.id = s.tenant_id
-             WHERE s.id = $1 AND s.terminated_at IS NULL AND s.expires_at > now() AND a.active AND t.active",
-            session_id,
-        )
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(store)?
-        .ok_or_else(|| OidcError::InvalidGrant("the session has ended".into()))?;
-        let grant = Grant {
-            account: session.account_id,
-            session: Some(session_id),
-            offline: found.scopes.iter().any(|scope| scope == OFFLINE_SCOPE),
-            family: found.id,
-            scopes: found.scopes,
-            nonce: None,
-            auth_time: session.created_at.to_jiff(),
-            checks: session.checks,
-            session_expires: session.expires_at.to_jiff(),
-        };
+        session_lives(&mut tx, session).await?;
         require_consent(&mut tx, &client, grant.account, &grant.scopes).await?;
-        let (access_token, refresh_token) = self.issue(&mut tx, instance, &client, &grant).await?;
+        let refresh_token = issue(&mut tx, instance, &client, &grant, &access_token).await?;
         tx.commit().await.map_err(store)?;
         self.respond(instance, client.id, &grant, access_token, refresh_token).await
     }

@@ -208,6 +208,74 @@ pub(crate) fn store(error: sqlx::Error) -> OidcError {
     internal(error)
 }
 
+/// Stores an access token ([`Oidc::access_token`]) and a new refresh token for `grant`; returns the latter. It lives as
+/// long as the session; an offline one [`lifetime::OFFLINE_REFRESH`] from now, and the tokens of an offline grant are
+/// not bound to the session. The access token is stored by its hash whatever its form, so that revocation, introspection
+/// and userinfo work alike.
+pub(crate) async fn issue(
+    connection: &mut sqlx::PgConnection,
+    instance: &InstanceInfo,
+    client: &ApplicationInfo,
+    grant: &Grant,
+    access_token: &str,
+) -> Result<String> {
+    let bound = grant.session.filter(|_| !grant.offline);
+    sqlx::query!(
+        "INSERT INTO access_tokens
+                 (token_hash, instance_id, application_id, account_id, session_id, auth_request_id, scopes, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8))",
+        &lookup_hash(access_token)[..],
+        instance.id,
+        client.id,
+        grant.account,
+        bound,
+        grant.family,
+        &grant.scopes,
+        lifetime::ACCESS_TOKEN.as_secs() as f64,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(store)?;
+    let refresh_token = random_secret("krt1.")?;
+    let expires = if grant.offline { Timestamp::now() + lifetime::OFFLINE_REFRESH } else { grant.session_expires };
+    sqlx::query!(
+        "INSERT INTO refresh_tokens
+                 (token_hash, family, instance_id, application_id, account_id, session_id, scopes, expires_at, offline,
+                  auth_time, checks)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        &lookup_hash(&refresh_token)[..],
+        grant.family,
+        instance.id,
+        client.id,
+        grant.account,
+        grant.session,
+        &grant.scopes,
+        expires.to_sqlx(),
+        grant.offline,
+        grant.auth_time.to_sqlx(),
+        &grant.checks,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(store)?;
+    Ok(refresh_token)
+}
+
+/// Refuses tokens for a session that ended, or whose account or tenant was deactivated.
+pub(crate) async fn session_lives(connection: &mut sqlx::PgConnection, session: Uuid) -> Result<()> {
+    let lives = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM sessions s JOIN accounts a ON a.id = s.account_id JOIN tenants t ON t.id = s.tenant_id
+               WHERE s.id = $1 AND s.terminated_at IS NULL AND s.expires_at > now() AND a.active AND t.active
+           ) AS "lives!""#,
+        session,
+    )
+    .fetch_one(connection)
+    .await
+    .map_err(store)?;
+    if lives { Ok(()) } else { Err(OidcError::InvalidGrant("the session has ended".into())) }
+}
+
 /// Which of `scopes` an application gets only with the person's consent: staying connected and reaching their data.
 /// None for kernoid's own apps, which the person installed to use this account – the client made with the instance,
 /// of no tenant, not one that calls itself so.
@@ -573,7 +641,6 @@ impl Oidc {
         Ok(!info.role_check || !self.identity.account_project_roles(project, account).await?.is_empty())
     }
 
-    /// The project roles for tokens and userinfo – if the project asserts them or the scope asks for them.
     /// The tenant an account belongs to.
     async fn account_tenant(&self, account: Uuid) -> Result<Uuid> {
         sqlx::query_scalar!("SELECT tenant_id FROM accounts WHERE id = $1", account)
@@ -582,6 +649,7 @@ impl Oidc {
             .map_err(store)
     }
 
+    /// The project roles for tokens and userinfo – if the project asserts them or the scope asks for them.
     async fn role_claim(&self, application: Uuid, account: Uuid, scopes: &[String]) -> Result<Option<Value>> {
         let application = self.application(application).await?;
         let Some(project) = application.project else { return Ok(None) };
@@ -667,49 +735,30 @@ impl Oidc {
             return Err(OidcError::InvalidRequest("a code_verifier of 43 to 128 characters is required".into()));
         }
 
-        let mut tx = self.pool().begin().await.map_err(store)?;
+        // Everything that asks the database is done before the transaction: one that waited for a second connection
+        // while holding its own would, with enough of them at once, wait for itself. What may change until the code is
+        // locked is looked at again below.
         let found = sqlx::query!(
             r#"SELECT c.used_at, c.expires_at > now() AS "fresh!", c.session_id, c.account_id,
                       r.id AS auth_request, r.instance_id, r.application_id, r.redirect_uri, r.scopes, r.nonce,
-                      r.code_challenge
+                      r.code_challenge, s.created_at, s.checks, s.expires_at
                FROM authorization_codes c JOIN auth_requests r ON r.id = c.auth_request_id
-               WHERE c.code_hash = $1
-               FOR UPDATE OF c"#,
+               JOIN sessions s ON s.id = c.session_id
+               WHERE c.code_hash = $1"#,
             &lookup_hash(code)[..],
         )
-        .fetch_optional(&mut *tx)
+        .fetch_optional(self.pool())
         .await
         .map_err(store)?
         .ok_or_else(|| OidcError::InvalidGrant("the code is not valid".into()))?;
-        if found.used_at.is_some() {
-            // A code used twice may have been stolen: what was issued for it is withdrawn (RFC 6749, 4.1.2).
-            revoke_family(&mut tx, &found.auth_request).await?;
-            tx.commit().await.map_err(store)?;
-            tracing::warn!(application = %client.id, "authorization code presented a second time; tokens revoked");
-            return Err(OidcError::InvalidGrant("the code is not valid".into()));
-        }
         let valid = found.fresh
             && found.instance_id == instance.id
             && found.application_id == client.id
             && request.redirect_uri.as_deref() == Some(found.redirect_uri.as_str())
             && pkce::verify(verifier, &found.code_challenge);
-        if !valid {
+        if !valid && found.used_at.is_none() {
             return Err(OidcError::InvalidGrant("the code is not valid".into()));
         }
-        sqlx::query!("UPDATE authorization_codes SET used_at = now() WHERE code_hash = $1", &lookup_hash(code)[..])
-            .execute(&mut *tx)
-            .await
-            .map_err(store)?;
-        let session = sqlx::query!(
-            "SELECT s.created_at, s.checks, s.expires_at FROM sessions s
-             JOIN accounts a ON a.id = s.account_id JOIN tenants t ON t.id = s.tenant_id
-             WHERE s.id = $1 AND s.terminated_at IS NULL AND s.expires_at > now() AND a.active AND t.active",
-            found.session_id,
-        )
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(store)?
-        .ok_or_else(|| OidcError::InvalidGrant("the session has ended".into()))?;
         let grant = Grant {
             account: found.account_id,
             session: Some(found.session_id),
@@ -717,12 +766,35 @@ impl Oidc {
             family: found.auth_request,
             scopes: found.scopes,
             nonce: found.nonce,
-            auth_time: session.created_at.to_jiff(),
-            checks: session.checks,
-            session_expires: session.expires_at.to_jiff(),
+            auth_time: found.created_at.to_jiff(),
+            checks: found.checks,
+            session_expires: found.expires_at.to_jiff(),
         };
+        let access_token = self.access_token(instance, &client, &grant).await?;
+
+        let mut tx = self.pool().begin().await.map_err(store)?;
+        let used = sqlx::query_scalar!(
+            r#"SELECT used_at IS NOT NULL AS "used!" FROM authorization_codes WHERE code_hash = $1 FOR UPDATE"#,
+            &lookup_hash(code)[..],
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(store)?
+        .ok_or_else(|| OidcError::InvalidGrant("the code is not valid".into()))?;
+        if used {
+            // A code used twice may have been stolen: what was issued for it is withdrawn (RFC 6749, 4.1.2).
+            revoke_family(&mut tx, &grant.family).await?;
+            tx.commit().await.map_err(store)?;
+            tracing::warn!(application = %client.id, "authorization code presented a second time; tokens revoked");
+            return Err(OidcError::InvalidGrant("the code is not valid".into()));
+        }
+        sqlx::query!("UPDATE authorization_codes SET used_at = now() WHERE code_hash = $1", &lookup_hash(code)[..])
+            .execute(&mut *tx)
+            .await
+            .map_err(store)?;
+        session_lives(&mut tx, found.session_id).await?;
         require_consent(&mut tx, &client, grant.account, &grant.scopes).await?;
-        let (access_token, refresh_token) = self.issue(&mut tx, instance, &client, &grant).await?;
+        let refresh_token = issue(&mut tx, instance, &client, &grant, &access_token).await?;
         tx.commit().await.map_err(store)?;
         self.respond(instance, client.id, &grant, access_token, refresh_token).await
     }
@@ -738,7 +810,7 @@ impl Oidc {
             .refresh_token
             .as_deref()
             .ok_or_else(|| OidcError::InvalidRequest("refresh_token is missing".into()))?;
-        let mut tx = self.pool().begin().await.map_err(store)?;
+        // As for a code: what asks the database comes before the transaction, what may change is looked at again in it.
         let found = sqlx::query!(
             r#"SELECT r.used_at, r.expires_at > now() AS "fresh!", r.family, r.instance_id, r.application_id,
                       r.account_id, r.session_id, r.scopes, r.offline, r.auth_time, r.checks,
@@ -750,11 +822,10 @@ impl Oidc {
                LEFT JOIN sessions s ON s.id = r.session_id
                JOIN accounts a ON a.id = r.account_id
                JOIN tenants t ON t.id = a.tenant_id
-               WHERE r.token_hash = $1
-               FOR UPDATE OF r"#,
+               WHERE r.token_hash = $1"#,
             &lookup_hash(token)[..],
         )
-        .fetch_optional(&mut *tx)
+        .fetch_optional(self.pool())
         .await
         .map_err(store)?
         .ok_or_else(|| OidcError::InvalidGrant("the refresh token is not valid".into()))?;
@@ -762,10 +833,7 @@ impl Oidc {
             return Err(OidcError::InvalidGrant("the refresh token is not valid".into()));
         }
         if found.used_at.is_some() {
-            revoke_family(&mut tx, &found.family).await?;
-            tx.commit().await.map_err(store)?;
-            tracing::warn!(application = %client.id, "refresh token presented a second time; tokens revoked");
-            return Err(OidcError::InvalidGrant("the refresh token is not valid".into()));
+            return self.refresh_token_again(&client, &found.family).await;
         }
         if !found.fresh || !found.alive {
             return Err(OidcError::InvalidGrant("the refresh token has expired or its session ended".into()));
@@ -773,9 +841,6 @@ impl Oidc {
         // Offline access ends when the application may no longer ask for it, or the consent is withdrawn.
         if found.offline && !client.builtin && !client.options.offline_access {
             return Err(OidcError::InvalidGrant("offline access is no longer granted".into()));
-        }
-        if found.offline {
-            require_consent(&mut tx, &client, found.account_id, &[OFFLINE_SCOPE.to_owned()]).await?;
         }
         // A requirement switched on after the login applies to refreshing, too.
         if !kernoid_accounts::session::is_multi_factor(&found.checks)
@@ -797,11 +862,6 @@ impl Oidc {
                 asked
             }
         };
-        require_consent(&mut tx, &client, found.account_id, &scopes).await?;
-        sqlx::query!("UPDATE refresh_tokens SET used_at = now() WHERE token_hash = $1", &lookup_hash(token)[..])
-            .execute(&mut *tx)
-            .await
-            .map_err(store)?;
         let grant = Grant {
             account: found.account_id,
             session: found.session_id,
@@ -813,66 +873,54 @@ impl Oidc {
             checks: found.checks,
             session_expires: found.session_expires.map_or_else(Timestamp::now, |t| t.to_jiff()),
         };
-        let (access_token, refresh_token) = self.issue(&mut tx, instance, &client, &grant).await?;
+        let access_token = self.access_token(instance, &client, &grant).await?;
+
+        let mut tx = self.pool().begin().await.map_err(store)?;
+        let first = sqlx::query!(
+            "UPDATE refresh_tokens SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL",
+            &lookup_hash(token)[..],
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(store)?;
+        if first.rows_affected() != 1 {
+            // Used, or revoked, by another request in the meantime.
+            tx.rollback().await.map_err(store)?;
+            return self.refresh_token_again(&client, &grant.family).await;
+        }
+        if let Some(session) = grant.session.filter(|_| !grant.offline) {
+            session_lives(&mut tx, session).await?;
+        }
+        if grant.offline {
+            require_consent(&mut tx, &client, grant.account, &[OFFLINE_SCOPE.to_owned()]).await?;
+        }
+        require_consent(&mut tx, &client, grant.account, &grant.scopes).await?;
+        let refresh_token = issue(&mut tx, instance, &client, &grant, &access_token).await?;
         tx.commit().await.map_err(store)?;
         self.respond(instance, client.id, &grant, access_token, refresh_token).await
     }
 
-    /// Stores a new access token and refresh token for `grant`. The refresh token lives as long as the session; an
-    /// offline one [`lifetime::OFFLINE_REFRESH`] from now, and the tokens of an offline grant are not bound to the
-    /// session. The access token is opaque or, if the application wants it, a JWT (RFC 9068) – stored by its hash
-    /// either way, so that revocation, introspection and userinfo work alike.
-    pub(crate) async fn issue(
+    /// A refresh token that was used before: it has been copied, and nothing of its login stays valid.
+    async fn refresh_token_again(&self, client: &ApplicationInfo, family: &str) -> Result<TokenResponse> {
+        let mut tx = self.pool().begin().await.map_err(store)?;
+        revoke_family(&mut tx, family).await?;
+        tx.commit().await.map_err(store)?;
+        tracing::warn!(application = %client.id, "refresh token presented a second time; tokens revoked");
+        Err(OidcError::InvalidGrant("the refresh token is not valid".into()))
+    }
+
+    /// A new access token for `grant`, to be stored by [`issue`]: opaque or, if the application wants it, a JWT
+    /// (RFC 9068). Asks the database; not for use within a transaction.
+    pub(crate) async fn access_token(
         &self,
-        connection: &mut sqlx::PgConnection,
         instance: &InstanceInfo,
         client: &ApplicationInfo,
         grant: &Grant,
-    ) -> Result<(String, String)> {
-        let bound = grant.session.filter(|_| !grant.offline);
-        let access_token = match client.options.access_token_format {
-            TokenFormat::Opaque => random_secret("kat1.")?,
-            TokenFormat::Jwt => self.jwt_access_token(instance, client, grant).await?,
-        };
-        sqlx::query!(
-            "INSERT INTO access_tokens
-                 (token_hash, instance_id, application_id, account_id, session_id, auth_request_id, scopes, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8))",
-            &lookup_hash(&access_token)[..],
-            instance.id,
-            client.id,
-            grant.account,
-            bound,
-            grant.family,
-            &grant.scopes,
-            lifetime::ACCESS_TOKEN.as_secs() as f64,
-        )
-        .execute(&mut *connection)
-        .await
-        .map_err(store)?;
-        let refresh_token = random_secret("krt1.")?;
-        let expires = if grant.offline { Timestamp::now() + lifetime::OFFLINE_REFRESH } else { grant.session_expires };
-        sqlx::query!(
-            "INSERT INTO refresh_tokens
-                 (token_hash, family, instance_id, application_id, account_id, session_id, scopes, expires_at, offline,
-                  auth_time, checks)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-            &lookup_hash(&refresh_token)[..],
-            grant.family,
-            instance.id,
-            client.id,
-            grant.account,
-            grant.session,
-            &grant.scopes,
-            expires.to_sqlx(),
-            grant.offline,
-            grant.auth_time.to_sqlx(),
-            &grant.checks,
-        )
-        .execute(&mut *connection)
-        .await
-        .map_err(store)?;
-        Ok((access_token, refresh_token))
+    ) -> Result<String> {
+        match client.options.access_token_format {
+            TokenFormat::Opaque => random_secret("kat1."),
+            TokenFormat::Jwt => self.jwt_access_token(instance, client, grant).await,
+        }
     }
 
     /// An access token as a JWT (RFC 9068): for resource servers that check tokens without asking kernoid. Its
