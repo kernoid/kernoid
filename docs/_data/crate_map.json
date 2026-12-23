@@ -424,7 +424,7 @@
     {
      "name": "object",
      "enables": [],
-     "note": "Originals in object storage (`objects`): in memory, and what further features add."
+     "note": "Originals in object storage (`objects`): in memory, in a folder, and what further features add."
     },
     {
      "name": "s3",
@@ -2236,6 +2236,7 @@
      "enables": [
       "sqlite",
       "kernoid-base/cli",
+      "kernoid-blob/s3",
       "kernoid-crypt/secret",
       "sqlx/tls-rustls-aws-lc-rs",
       "tokio/macros",
@@ -2256,6 +2257,7 @@
    ],
    "depends": [
     "kernoid-base",
+    "kernoid-blob",
     "kernoid-crypt",
     "kernoid-db"
    ],

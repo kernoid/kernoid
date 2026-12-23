@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE blob_garbage SET due_at = now() + make_interval(secs => $3) WHERE tenant_id = $1 AND key = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "820da91fcd9914dd9382153da3bf866f45cc5f9ee112143e3c4d7624a774a246"
+}

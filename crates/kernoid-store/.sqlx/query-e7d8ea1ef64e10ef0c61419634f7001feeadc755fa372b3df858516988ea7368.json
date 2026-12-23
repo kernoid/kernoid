@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE blob_garbage SET due_at = $3\n         WHERE tenant_id = $1 AND starts_with(key, $2) AND due_at > now() AND due_at < $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e7d8ea1ef64e10ef0c61419634f7001feeadc755fa372b3df858516988ea7368"
+}

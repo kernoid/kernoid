@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE file_contents SET malware = $2 WHERE id = $1",
+  "query": "UPDATE file_contents SET scan_error = $2 WHERE id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -11,5 +11,5 @@
     },
     "nullable": []
   },
-  "hash": "886bd090764efa203b2abfa503d34d5289bb9dbb73c5f5f6f138cf5b492132d7"
+  "hash": "4b17e6a5072ac6c78504cbf08249688918d57d8f8e4d4b576365cac3c2508dc5"
 }

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE projection_cursors c SET transaction_id = r.number, position = $1\n         FROM (SELECT name, dense_rank() OVER (ORDER BY transaction_id, position) - 1 AS number\n               FROM projection_cursors) r\n         WHERE c.name = r.name",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "74e3e54dc8473ff1dcdd6661d47310f60f7c2b776ebf8b00a468be2f3fcf1724"
+}

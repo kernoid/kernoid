@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id, c.media_type, c.size, n.vault_id IS NOT NULL AS \"sealed!\"\n               FROM file_contents c JOIN file_nodes n ON n.id = c.node_id\n               WHERE c.body_search IS NULL ORDER BY c.id LIMIT $1",
+  "query": "SELECT c.id, c.media_type, c.size, n.vault_id IS NOT NULL AS \"sealed!\"\n               FROM file_contents c JOIN file_nodes n ON n.id = c.node_id\n               WHERE c.body_search IS NULL AND (c.index_after IS NULL OR c.index_after < now())\n               ORDER BY c.id LIMIT $1",
   "describe": {
     "columns": [
       {
@@ -55,5 +55,5 @@
       null
     ]
   },
-  "hash": "929cd7ae4c401d875c649c69e5ae0e80d2f70fc5f5b2bfe38698c53695685711"
+  "hash": "520ce4a0d81dddeacb87cff3f94f4703c17fae5db25aab3fd5812976e7778878"
 }

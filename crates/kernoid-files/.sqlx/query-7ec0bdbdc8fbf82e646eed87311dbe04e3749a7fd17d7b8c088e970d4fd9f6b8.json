@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH due AS (\n                   SELECT c.id, c.scanned_at AS before FROM file_contents c\n                   JOIN file_accounts f ON f.account_id = c.account_id\n                   WHERE EXISTS (SELECT 1 FROM tenant_modules m WHERE m.tenant_id = f.tenant_id AND m.module = $1)\n                     AND (c.scanned_at IS NULL\n                          OR ($2 > 0 AND c.scanned_at < now() - make_interval(days => $2)))\n                   ORDER BY c.scanned_at NULLS FIRST, c.created_at\n                   LIMIT $3\n                   FOR UPDATE OF c SKIP LOCKED)\n               UPDATE file_contents c SET scanned_at = now()\n               FROM due, file_accounts f\n               WHERE c.id = due.id AND f.account_id = c.account_id\n               RETURNING c.id, f.tenant_id, c.prefix, c.parts, c.size, c.sha256, due.before",
+  "query": "WITH due AS (\n                   SELECT c.id, c.scanned_at AS before FROM file_contents c\n                   JOIN file_accounts f ON f.account_id = c.account_id\n                   WHERE EXISTS (SELECT 1 FROM tenant_modules m WHERE m.tenant_id = f.tenant_id AND m.module = $1)\n                     AND (c.scanned_at IS NULL\n                          OR (c.scan_error IS NOT NULL AND c.scanned_at < now() - interval '1 hour')\n                          OR ($2 > 0 AND c.scanned_at < now() - make_interval(days => $2)))\n                   ORDER BY c.scanned_at NULLS FIRST, c.created_at\n                   LIMIT $3\n                   FOR UPDATE OF c SKIP LOCKED)\n               UPDATE file_contents c SET scanned_at = now()\n               FROM due, file_accounts f\n               WHERE c.id = due.id AND f.account_id = c.account_id\n               RETURNING c.id, f.tenant_id, c.prefix, c.parts, c.size, c.sha256, due.before",
   "describe": {
     "columns": [
       {
@@ -98,5 +98,5 @@
       true
     ]
   },
-  "hash": "de0a5498a05a258fc9b88feb4bfab88e7676c35c080883e2c5ec19b16ec8b6dc"
+  "hash": "7ec0bdbdc8fbf82e646eed87311dbe04e3749a7fd17d7b8c088e970d4fd9f6b8"
 }

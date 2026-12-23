@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT transaction_id, position FROM projection_cursors WHERE name = $1 FOR UPDATE SKIP LOCKED",
+  "query": "SELECT transaction_id, position,\n                      transaction_id::text::xid8 >= pg_snapshot_xmax(pg_current_snapshot()) AS \"restored!\"\n               FROM projection_cursors WHERE name = $1 FOR UPDATE SKIP LOCKED",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,12 @@
             "name": "position"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "restored!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -33,8 +39,9 @@
     },
     "nullable": [
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "f0a5d45c3fd161f21c013d807bbc1e4db4f50c2872ea5588fd11e21b9c065525"
+  "hash": "83fe5f56adaaa0ff558357138b053e1363991c435fb8c89210a1e88722af1fd3"
 }

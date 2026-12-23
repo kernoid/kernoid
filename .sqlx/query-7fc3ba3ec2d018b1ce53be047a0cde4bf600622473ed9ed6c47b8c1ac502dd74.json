@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO file_nodes (id, account_id, name, node_type, created, modified, accessed)\n         VALUES ($1, $2, 'Plans', 'directory', now(), now(), now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7fc3ba3ec2d018b1ce53be047a0cde4bf600622473ed9ed6c47b8c1ac502dd74"
+}
