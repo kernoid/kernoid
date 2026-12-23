@@ -45,6 +45,8 @@ export function stateText(request: Request, now = Date.now()): string {
     return isReady(request, now) ? t("ready until {date}", { date: day(request.export_expires ?? "") }) : t("no longer kept");
   }
   if (kind === "erase") {
+    // Without a grace period, or once it is over, the next round of the worker erases.
+    if (state === "waiting" && request.grace_ends && Date.parse(request.grace_ends) <= now) return t("out of use; erased for good within minutes");
     if (state === "waiting") return request.grace_ends ? t("out of use; erased for good on {date}", { date: day(request.grace_ends) }) : t("out of use");
     if (state === "restricted") {
       return request.held_until ? t("kept by a hold until {date}, out of use", { date: day(request.held_until) }) : t("kept by a hold, out of use");

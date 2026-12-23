@@ -20684,7 +20684,7 @@
             "items": {
               "type": "object"
             },
-            "description": "The kinds (KPR 0019, 1.1): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`."
+            "description": "The kinds (KPR 0019, 1.1): `name`, `title`, `channels`, `delivery`, `urgency`,\n`mayBeMandatory`, `group`; `title` and `group` are texts by language, at least `en`."
           },
           "name": {
             "type": [

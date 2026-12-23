@@ -4,6 +4,8 @@
 
 import type { TaskAlert } from "@kernoid/sdk";
 
+import { JmapError, problemOf } from "./errors.js";
+
 export const CORE = "urn:ietf:params:jmap:core";
 export const MAIL = "urn:ietf:params:jmap:mail";
 export const SUBMISSION = "urn:ietf:params:jmap:submission";
@@ -36,14 +38,7 @@ export interface JmapSession {
 
 export type Invocation = [string, Record<string, unknown>, string];
 
-export class JmapError extends Error {
-  constructor(
-    readonly type: string,
-    description?: string,
-  ) {
-    super(description ? `${type}: ${description}` : type);
-  }
-}
+export { JmapError };
 
 const HEADERS = { "content-type": "application/json", accept: "application/json", "kernoid-csrf": "1" };
 
@@ -54,19 +49,10 @@ function toLogin(): never {
 }
 
 /** The `detail` of a problem (RFC 9457) answered – e.g. why an upload was refused. */
-function problemDetail(body: string): string | undefined {
-  try {
-    const detail = (JSON.parse(body) as { detail?: unknown }).detail;
-    return typeof detail === "string" ? detail : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export async function fetchSession(): Promise<JmapSession> {
   const response = await fetch("/jmap/session", { headers: HEADERS, credentials: "same-origin" });
   if (response.status === 401) toLogin();
-  if (!response.ok) throw new JmapError("serverFail", `the session answered ${response.status}`);
+  if (!response.ok) throw problemOf(response.status, await response.text());
   return (await response.json()) as JmapSession;
 }
 
@@ -89,8 +75,8 @@ export class Jmap {
       body: JSON.stringify({ using: [CORE, ...using], methodCalls: calls }),
     });
     if (response.status === 401) toLogin();
-    const body = (await response.json()) as { methodResponses?: [string, Record<string, unknown>, string][]; detail?: string; type?: string };
-    if (!response.ok || !body.methodResponses) throw new JmapError(body.type ?? "serverFail", body.detail);
+    if (!response.ok) throw problemOf(response.status, await response.text());
+    const body = (await response.json()) as { methodResponses: [string, Record<string, unknown>, string][] };
     const out = new Map<string, Record<string, unknown>[]>();
     for (const [name, result, id] of body.methodResponses) {
       if (name === "error") throw new JmapError(String(result.type), result.description as string | undefined);
@@ -163,7 +149,7 @@ export class Jmap {
       body: file,
     });
     if (response.status === 401) toLogin();
-    if (!response.ok) throw new JmapError("uploadFailed", problemDetail(await response.text()) ?? `${response.status}`);
+    if (!response.ok) throw problemOf(response.status, await response.text());
     return (await response.json()) as { blobId: string; type: string; size: number };
   }
 
@@ -210,10 +196,10 @@ export class Jmap {
       request.upload.onprogress = (event) => progress(event.loaded, event.total || file.size);
       request.onload = () => {
         if (request.status === 401) toLogin();
-        if (request.status < 200 || request.status >= 300) reject(new JmapError("uploadFailed", problemDetail(request.responseText) ?? `${request.status}`));
+        if (request.status < 200 || request.status >= 300) reject(problemOf(request.status, request.responseText));
         else resolve(JSON.parse(request.responseText) as { blobId: string; size: number });
       };
-      request.onerror = () => reject(new JmapError("uploadFailed", "the connection broke"));
+      request.onerror = () => reject(new JmapError("uploadFailed"));
       request.send(file);
     });
   }

@@ -15,6 +15,7 @@
   import { loaded, resource, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
+  import { modal } from "../ui/modal.js";
   import { sure } from "../ui/sure.svelte.js";
   import {
     type Calendar,
@@ -31,7 +32,10 @@
     removeInstance,
     update,
     updateInstance,
+    elsewhere,
     encrypted,
+    move,
+    places,
   } from "./model.js";
   import Seen from "./Seen.svelte";
   import { seenChange, seenOf } from "./seen.js";
@@ -115,6 +119,8 @@
     if (!event || !series) return;
     [start, end] = scope === "all" ? times(event) : [startText, endText];
     repeat = (event.recurrenceRule?.frequency as EventForm["repeat"]) ?? "";
+    // An instance alone stays in the calendar of its series.
+    if (scope === "one" && initialCalendar) calendarId = `${initialCalendar.accountId}/${initialCalendar.id}`;
   });
 
   // The link goes into the description too: not every calendar program shows a conference (RFC 7986).
@@ -153,6 +159,10 @@
   }
 
   const chosen = $derived(calendars.find((calendar) => `${calendar.accountId}/${calendar.id}` === calendarId));
+  const offeredCalendars = $derived.by(() => {
+    if (!instance || !initialCalendar) return writable;
+    return single ? [initialCalendar] : places(base.value ?? instance, initialCalendar, writable);
+  });
   // An encrypted calendar sends no invitations (KPR 0006, 7: the server cannot read what it would send).
   const sealedChoice = $derived(chosen ? encrypted(chosen) : false);
   // What others see is the owner's to say, and whoever has the key of an encrypted calendar reads all of it.
@@ -172,6 +182,7 @@
       participants: participants.split(/[,;\s]+/).filter(Boolean),
       repeat,
       seen: seenChoice ? seenChange(seenBefore, seen) : {},
+      rule: (base.value ?? instance)?.recurrenceRule,
     };
   }
 
@@ -180,7 +191,11 @@
       const event = base.value;
       if (instance && single && event && instance.recurrenceId)
         await updateInstance(jmap, event, instance.recurrenceId, form(), own);
-      else if (instance) await update(jmap, instance.baseEventId ?? instance.id, form(), own);
+      else if (instance && initialCalendar && chosen && elsewhere(initialCalendar, chosen)) {
+        // What the server has, not what this page saw; an encrypted entry is only here.
+        if (!event && !encrypted(initialCalendar)) throw new Error(t("The event is not there any more."));
+        await move(jmap, event ?? instance, initialCalendar, form(), own);
+      } else if (instance) await update(jmap, instance.baseEventId ?? instance.id, form(), own);
       else await create(jmap, form(), own);
     });
   const destroy = () =>
@@ -196,9 +211,11 @@
     ["tentative", "Maybe"],
     ["declined", "Decline"],
   ] as const;
+
+  const keyboard = modal(() => onclose(false));
 </script>
 
-<div class="overlay" role="dialog" aria-modal="true" aria-label={instance?.title ?? t("New event")}>
+<div {@attach keyboard} class="overlay" role="dialog" aria-modal="true" aria-label={instance?.title ?? t("New event")}>
   <form
     class="dialog"
     onsubmit={(event) => {
@@ -252,7 +269,7 @@
     <label>
       <span>{t("Calendar")}</span>
       <select bind:value={calendarId} disabled={!canEdit}>
-        {#each writable as calendar (`${calendar.accountId}/${calendar.id}`)}
+        {#each offeredCalendars as calendar (`${calendar.accountId}/${calendar.id}`)}
           <option value={`${calendar.accountId}/${calendar.id}`}>
             {calendar.shared ? `${calendar.name} (${calendar.shared})` : calendar.name}
           </option>

@@ -193,6 +193,11 @@ the collection's key, which is shared like a vault's key.
 - JMAP: `kernoid:collectionKey` on `Calendar` and `AddressBook`; `kernoid:newEncrypted` (`publicKey`, `sealed`) on
   create; `SealedItem/get`, `SealedItem/set` (`collectionId`; `data`) – reading needs `read`, writing `write`;
   `CollectionKey/get`, `CollectionKey/set` (`members/<account id>`, for who administers the collection).
+- **Sharing** (KPR 0004, 9 and 14): a member's app that administers the collection grants access and wraps the key for
+  each account that has none, each member of a group too; an account without an OpenPGP key gets it when it is shared
+  again. Whoever it is not shared with any more loses access, and the app removes their copy of the key. The
+  collection's key stays the same, so a copy someone kept still opens entries they would get by other ways. **OPEN:** a
+  new key once someone is taken out – the server would have to replace the public key and all entries in one change.
 - CalDAV and CardDAV do not show such collections. The server cannot know when an event takes place: instances,
   free/busy and queries by time are computed by the apps, and no invitations are sent from such a calendar.
 

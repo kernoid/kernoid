@@ -5,6 +5,7 @@
   import { emptyText, loaded, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
+  import { modal } from "../ui/modal.js";
   import { type FileNode, type LinkMode, createLink, isDirectory, linkMode, links, removeLink } from "./model.js";
 
   let { account, node, onclose }: { account: string; node: FileNode; onclose: () => void } = $props();
@@ -49,9 +50,11 @@
   const modeLabel = (mode: LinkMode) =>
     ({ view: t("View and download"), add: t("View, download and add files"), drop: t("Only add files (drop box)") })[mode];
   const modes: LinkMode[] = ["view", "add", "drop"];
+
+  const keyboard = modal(() => onclose());
 </script>
 
-<div class="overlay" role="dialog" aria-modal="true" aria-label={t("Links")}>
+<div {@attach keyboard} class="overlay" role="dialog" aria-modal="true" aria-label={t("Links")}>
   <div class="dialog">
     <h2>{t("Links")} „{node.name}“</h2>
     <p class="muted small">

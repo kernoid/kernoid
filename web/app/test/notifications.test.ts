@@ -47,7 +47,10 @@ describe("preferences by kind", () => {
 
   it("begin with what the kind does by itself", () => {
     expect(withChannel({}, kind, "mail", false)).toEqual({ channels: ["push"] });
-    expect(kindName(kind)).toBeUndefined();
-    expect(kindName({ ...kind, program: "kernoid", spec: { ...kind.spec, name: "task.alert" } })).toBe("Reminders of tasks");
+  });
+
+  it("are named by the title their program gave", () => {
+    const titled = { ...kind, spec: { ...kind.spec, title: { en: "Tickets", de: "Vorgänge" } } };
+    expect([kindName(titled, "de"), kindName(titled, "fr"), kindName(kind, "de")]).toEqual(["Vorgänge", "Tickets", "P: k"]);
   });
 });

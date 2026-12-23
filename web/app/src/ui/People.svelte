@@ -4,20 +4,30 @@
 <script lang="ts" module>
   import type { Principal } from "../files/model.js";
 
-  export interface Shared {
+  export interface Shared<L extends Level = "read" | "edit" | "full"> {
     principal: Principal;
-    level: "read" | "edit" | "full";
+    level: L;
   }
+  /** `freebusy` and `rsvp` are of calendars. */
+  export type Level = "freebusy" | "read" | "rsvp" | "edit" | "full";
+
+  const NAMES: Record<Level, string> = {
+    freebusy: "Sees when you are busy",
+    read: "Can view",
+    rsvp: "Can view and answer invitations",
+    edit: "Can edit",
+    full: "Can edit and share",
+  };
 </script>
 
-<script lang="ts">
+<script lang="ts" generics="L extends Level">
   import { resource, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { findPrincipals } from "../files/model.js";
   import { t } from "../i18n.js";
   import { focused } from "./focus.js";
 
-  let { entries = $bindable() }: { entries: Shared[] } = $props();
+  let { entries = $bindable(), levels = ["read", "edit", "full"] as L[] }: { entries: Shared<L>[]; levels?: L[] } = $props();
 
   const jmap = useJmap();
   let search = $state("");
@@ -27,7 +37,7 @@
   );
 
   function add(principal: Principal): void {
-    if (!entries.some((entry) => entry.principal.id === principal.id)) entries = [...entries, { principal, level: "read" }];
+    if (!entries.some((entry) => entry.principal.id === principal.id)) entries = [...entries, { principal, level: "read" as L }];
     search = "";
   }
 </script>
@@ -40,9 +50,7 @@
         <span class="muted small"> {entry.principal.type === "group" ? t("Group") : (entry.principal.email ?? "")}</span>
       </span>
       <select bind:value={entries[index]!.level} aria-label={t("Share")}>
-        <option value="read">{t("Can view")}</option>
-        <option value="edit">{t("Can edit")}</option>
-        <option value="full">{t("Can edit and share")}</option>
+        {#each levels as level (level)}<option value={level}>{t(NAMES[level])}</option>{/each}
       </select>
       <button type="button" class="quiet danger" onclick={() => (entries = entries.filter((_, at) => at !== index))}>{t("Remove")}</button>
     </li>

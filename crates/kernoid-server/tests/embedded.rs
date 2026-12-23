@@ -104,6 +104,7 @@ async fn a_program_builds_in_identity_in_a_schema_of_its_own(pool: PgPool) {
     let notify = kernoid.notify().expect("notifications are on");
     let kind = KindSpec {
         name: "lesson.moved".into(),
+        title: std::collections::BTreeMap::new(),
         channels: [].into(),
         delivery: Cadence::Now,
         urgency: Urgency::Normal,

@@ -87,7 +87,8 @@ Free/busy requests of a program's scheduling outbox answer for accounts whose ca
 Events marked **private** show others only their time, **confidential** ones nothing at all – at every level, and only
 the owner changes them.
 
-Sharing is changed through the administration API and the CLI (`accounts.manage`), and by the owner itself; CalDAV's
+Calendars and task lists are shared in the web app by their owner and whoever has them with `admin`, all collections
+through JMAP (`shareWith`), the administration API and the CLI (`accounts.manage`); CalDAV's
 own ACL method is not offered – programs show the access but do not change it.
 
 ## Encrypted calendars, task lists and address books
@@ -106,10 +107,15 @@ OpenPGP message it cannot read.
   `kernoid:newEncrypted` (`publicKey`, `sealed`) on a new one; `SealedItem/get` and `SealedItem/set` (`collectionId`,
   entries with `data`) for its entries, `CollectionKey/get` and `/set` (`members/<account id>`) for its key. A plain
   event, task or contact is refused there.
+- **Sharing** one in the web app (the share button beside a calendar or task list) also gives everyone it is shared
+  with its key, wrapped for theirs, each member of a group too; for that, your key is unlocked. Who has no key of their
+  own yet waits, and gets it when you share it again. Taking someone out ends their access and removes their wrapped
+  key. The collection keeps its key: what they read before, or a key a program of theirs kept, is not taken back – but
+  kernoid gives them no entry any more.
 
 {: .note }
-OPEN: sharing an encrypted collection hands over its key only through the API so far (the web app
-does not offer to share one), invitations sent by the app, changed instances of a series.
+OPEN: a new key for an encrypted collection once someone is taken out, sharing address books in the web app, invitations
+sent by the app, changed instances of a series.
 
 ## Calendars, contacts and tasks without a server
 

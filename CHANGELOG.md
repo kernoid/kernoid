@@ -56,6 +56,15 @@ reactivates the account.
   end-to-end encrypted lists among it; reminders on the page, through the browser and by email.
 - **Notifications in the web app** (KPR 0019, 5): the inbox behind a bell, and on the account page how one hears of each
   kind. The service worker shows notices and reminders too; subscriptions made earlier are extended at the next visit.
+- **Kinds of notices have a readable title** (KPR 0019, 1.1): a program may declare `title` by language (`POST
+  /v1/notify/kinds`, GraphQL, `KindSpec`), which people choose the kind by; kernoid's own kinds have one. In Rust,
+  `KindSpec` has the new field `title`, and `kernoid_client::notifications::Kind` has `titles` and `title(language)`.
+- The web app **shares calendars**, and hands over the key of an encrypted calendar or task list when it shares one (KPR 0006,
+  7), to the members of a group too; taking someone out removes their key.
+- Dialogs of the web app keep the keyboard: it starts in the dialog and goes round in it, Escape closes it, and
+  afterwards it is where it was. The messages of a webhook's deliveries fit a phone.
+- The web app tells what the server refused in the person's language, by the type of the problem (KPR 0024, 10.5) or JMAP
+  error, with the server's own words beside it where they say more.
 - The web app shows private events in shared calendars as busy instead of as events without a subject.
 - **One's own data in the web app** (KPR 0020), on the account page: a copy of it as an archive, erasing the account where
   the tenant allows it, one's requests with their state, and consents.
@@ -414,6 +423,9 @@ reactivates the account.
 - A hold now keeps the trash and junk of whom it covers from being emptied by their retention.
 - A stream purged while the relay could not be reached is removed there even if another device gave it a new key
   meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
+- The web app moves an event to a calendar of another account or an encrypted one: it asked the wrong account to change it,
+  which failed. It is made there and removed here now; calendars that cannot take it as it is – with participants, or
+  private – are not offered. A repeating event keeps its interval and end when something else of it is changed.
 - An OpenPGP vault shared with a group gives its key to the group's members, as vaults on spaces do.
 - The relay refuses the devices of a deactivated account, or of an account of a deactivated tenant, in a vault (`401`)
   – until now they read and wrote on until a member's app removed the person.

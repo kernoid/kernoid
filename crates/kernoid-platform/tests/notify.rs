@@ -120,6 +120,7 @@ struct Setup {
 fn kind(name: &str, channels: &[Channel]) -> KindSpec {
     KindSpec {
         name: name.into(),
+        title: std::collections::BTreeMap::new(),
         channels: channels.iter().copied().collect(),
         delivery: Cadence::Now,
         urgency: Urgency::Normal,
@@ -282,6 +283,32 @@ async fn what_is_refused(db: Db) {
     s.send(notice("alice", "approval.waiting", "x:1", "x")).await.unwrap();
     s.send(notice("alice", "approval.waiting", "x:2", "x")).await.unwrap();
     assert!(matches!(s.send(notice("alice", "approval.waiting", "x:3", "x")).await, Err(NotifyError::TooMany)));
+}
+
+on_both!(notify: a_kind_has_a_title_beside_what_0_9_reads after kernoid_store::MIGRATOR);
+async fn a_kind_has_a_title_beside_what_0_9_reads(db: Db) {
+    let s = setup(db, Limits::default()).await;
+    let titles =
+        |en: &str| BTreeMap::from([("en".to_owned(), en.to_owned()), ("de".to_owned(), "Freigaben".to_owned())]);
+    let titled = KindSpec { title: titles("Approvals"), ..kind("approval.waiting", &[Channel::Push]) };
+    s.notify.declare(PROGRAM, "Approvals", std::slice::from_ref(&titled), false).await.unwrap();
+    let found =
+        async || s.notify.kinds(Some(PROGRAM)).await.unwrap().into_iter().map(|kind| kind.spec).collect::<Vec<_>>();
+    assert!(found().await.contains(&titled));
+    // A process of 0.9 refuses a field it does not know in `spec`: the title is not in it.
+    let kinds = kernoid_platform::notify::part().of("notify_kinds");
+    let row = s.db.get(kinds.at([PROGRAM, "approval.waiting"])).await.unwrap().unwrap();
+    assert!(row.get::<serde_json::Value>("spec").unwrap().get("title").is_none());
+    // Declared again without one, it has none.
+    let plain = KindSpec { title: BTreeMap::new(), ..titled.clone() };
+    s.notify.declare(PROGRAM, "Approvals", std::slice::from_ref(&plain), false).await.unwrap();
+    assert!(found().await.contains(&plain));
+    // English is needed, and one line that says something.
+    let german = BTreeMap::from([("de".to_owned(), "Freigaben".to_owned())]);
+    for title in [german, titles(" "), titles("Two\nlines"), titles(&"x".repeat(201))] {
+        let wrong = KindSpec { title, ..titled.clone() };
+        assert!(matches!(s.notify.declare(PROGRAM, "Approvals", &[wrong], false).await, Err(NotifyError::Invalid(_))));
+    }
 }
 
 on_both!(notify: an_undelivered_notice_is_replaced after kernoid_store::MIGRATOR);

@@ -346,6 +346,15 @@ pub struct DeclaredKind {
     pub spec: KindSpec,
 }
 
+/// A kind's specification from its row, where the title is a field of its own (`tables`).
+fn spec_of(row: &kernoid_db::Row) -> Result<Result<KindSpec, serde_json::Error>> {
+    let title = row.get::<Option<Value>>("title")?;
+    Ok(serde_json::from_value(row.get("spec")?).and_then(|spec: KindSpec| {
+        let title = title.map(serde_json::from_value).transpose()?.unwrap_or_default();
+        Ok(KindSpec { title, ..spec })
+    }))
+}
+
 /// Notifications of one installation – or of one program that takes them in.
 #[derive(Clone)]
 pub struct Notify {
@@ -468,16 +477,21 @@ impl Notify {
         }
         let kinds = kinds
             .iter()
-            .map(|kind| Ok((&kind.name, serde_json::to_value(kind)?)))
+            .map(|kind| {
+                let title = (!kind.title.is_empty()).then(|| serde_json::to_value(&kind.title)).transpose()?;
+                let spec = KindSpec { title: BTreeMap::new(), ..kind.clone() };
+                Ok((&kind.name, serde_json::to_value(spec)?, title))
+            })
             .collect::<Result<Vec<_>, serde_json::Error>>()
             .map_err(|error| NotifyError::Invalid(error.to_string()))?;
         kernoid_db::transaction!(self.inner.db, Isolation::Locked, |tx| {
-            for (kind, spec) in &kinds {
+            for (kind, spec, title) in &kinds {
                 let object = Object::new()
                     .set("program", program)
                     .set("kind", *kind)
                     .set("program_name", program_name)
                     .set("spec", spec.clone())
+                    .set("title", title.clone())
                     .set("declared_at", now());
                 tx.put(tables::kinds(), object).await?;
             }
@@ -495,7 +509,7 @@ impl Notify {
         let mut found = Vec::with_capacity(rows.len());
         for row in rows {
             // One that a later version wrote and this one cannot read is left out.
-            if let Ok(spec) = serde_json::from_value(row.get("spec")?) {
+            if let Ok(spec) = spec_of(&row)? {
                 found.push(DeclaredKind { program: row.get("program")?, program_name: row.get("program_name")?, spec });
             }
         }
@@ -505,7 +519,7 @@ impl Notify {
     async fn kind(&self, tx: &mut Tx<'_>, program: &str, kind: &str) -> Result<DeclaredKind> {
         let row = tx.get(kinds().at([program, kind])).await?;
         let row = row.ok_or_else(|| NotifyError::UnknownKind(format!("{program}/{kind}")))?;
-        let spec = serde_json::from_value(row.get("spec")?).map_err(|error| NotifyError::Invalid(error.to_string()))?;
+        let spec = spec_of(&row)?.map_err(|error| NotifyError::Invalid(error.to_string()))?;
         Ok(DeclaredKind { program: program.to_owned(), program_name: row.get("program_name")?, spec })
     }
 

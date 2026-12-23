@@ -128,7 +128,7 @@
       {#each directory.programs as program (program.id)}
         <tr>
           <td class="name">
-            <button type="button" class="quiet" onclick={() => go("service-accounts", program.id)}>{program.display_name}</button>
+            <button type="button" class="quiet file" onclick={() => go("service-accounts", program.id)}>{program.display_name}</button>
           </td>
           <td class="small">
             {#if !program.active}<span class="warn">{t("inactive")}</span>{/if}
