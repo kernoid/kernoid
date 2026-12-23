@@ -365,8 +365,9 @@ Roles through groups, project roles and postal addresses are OPEN.
 kernoid is its own authorization server for issuance. The **pre-authorized code** flow: an administrator makes a
 credential offer for an account and a type (`openid-credential-offer://`, valid 24 hours), with a six-digit
 transaction code shown once when asked for; the code is used up by the first token request, right or wrong; tokens are
-bound to the wallet's DPoP key (RFC 9449), each proof used once. Endpoints: metadata, token, nonce, credential –
-kernoid issues at once.
+bound to the wallet's DPoP key (RFC 9449), each proof used once. An access token serves one
+credential request: it is spent in the transaction that records the credentials, so that of several requests one is
+served, and none is lost if issuing fails. Endpoints: metadata, token, nonce, credential – kernoid issues at once.
 
 The **authorization code** flow: the wallet pushes its request (RFC 9126, `/credentials/<tenant>/par`, required) with
 `response_type=code`, PKCE with `S256` (RFC 7636; `plain` is refused), a redirect URI (HTTPS, a loopback address or a

@@ -1097,3 +1097,44 @@ async fn credentials_that_need_approval_come_later_and_inactive_accounts_lose_th
     assert!(issued.iter().all(|c| c.status == kernoid_credentials::status::INVALID), "{issued:?}");
     assert_eq!(deferred(&s, &dpop_key, &access, &waiting).await.unwrap_err().code, "credential_request_denied");
 }
+
+/// One token issues once, however many requests bring it at the same moment.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_access_token_issues_once_at_the_same_time_too(pool: PgPool) {
+    let s = setup(&pool).await;
+    let member = member_type(&s).await;
+    let (access, dpop_key) = access_token(&s, member).await;
+    let one = || credential(&s, &dpop_key, &access, "member_sd_jwt");
+    let (a, b, c, d) = tokio::join!(one(), one(), one(), one());
+    let answers = [a, b, c, d];
+    assert_eq!(answers.iter().filter(|a| a.is_ok()).count(), 1, "{answers:?}");
+    assert!(answers.iter().all(|a| a.as_ref().err().is_none_or(|e| e == "invalid_token")), "{answers:?}");
+    assert_eq!(s.oidc.issued_credentials(s.tenant, Some(s.alice)).await.unwrap().len(), 1);
+}
+
+/// Revoked is final, also when somebody sets another status in the same moment.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_revocation_is_not_lost_to_another_change(pool: PgPool) {
+    use kernoid_credentials::status;
+    let s = setup(&pool).await;
+    let member = member_type(&s).await;
+    let offer = s.oidc.make_credential_offer(&s.instance, s.tenant, s.alice, member, false, "test").await.unwrap();
+    redeem(&s, &offer.uri, None, "member_sd_jwt", 5).await;
+    for credential in s.oidc.issued_credentials(s.tenant, None).await.unwrap() {
+        let set = |value| s.oidc.set_issued_status(s.tenant, credential.id, value, "test");
+        let (revoked, ..) = tokio::join!(
+            set(status::INVALID),
+            set(status::SUSPENDED),
+            set(status::VALID),
+            set(status::SUSPENDED),
+            set(status::VALID)
+        );
+        // Revoking may lose to the others and be asked for again; once it was done, it stays.
+        if revoked.is_err() {
+            set(status::INVALID).await.unwrap();
+        }
+        assert!(set(status::VALID).await.is_err());
+        let all = s.oidc.issued_credentials(s.tenant, None).await.unwrap();
+        assert_eq!(all.iter().find(|c| c.id == credential.id).unwrap().status, status::INVALID);
+    }
+}
