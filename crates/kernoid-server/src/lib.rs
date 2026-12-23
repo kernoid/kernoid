@@ -731,7 +731,7 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
             get(scim::get_group).put(scim::replace_group).patch(scim::patch_group).delete(scim::delete_group),
         );
     let protocol = Router::new()
-        .route("/oauth/v2/authorize", get(oidc::authorize))
+        .route("/oauth/v2/authorize", get(oidc::authorize).post(oidc::authorize_posted))
         .route("/idp/start", get(federation::start_in_browser))
         .route("/idp/callback", get(federation::callback))
         .route("/oidc/v1/end_session", get(oidc::end_session_get).post(oidc::end_session_post))

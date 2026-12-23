@@ -9,6 +9,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
+use kernoid_accounts::InstanceInfo;
 use kernoid_codec::base64::STANDARD;
 use kernoid_passport::{
     AuthRequestInfo, AuthorizeRequest, Authorized, EndSession, EndSessionRequest, OidcError, TokenRequest, discovery,
@@ -93,7 +94,20 @@ pub(crate) async fn authorize(
     CurrentInstance(instance): CurrentInstance,
     Query(request): Query<AuthorizeRequest>,
 ) -> Response {
-    match state.oidc.authorize(&instance, &request).await {
+    start_login(&state, &instance, &request).await
+}
+
+/// The same, posted (OpenID Connect Core 3.1.2.1).
+pub(crate) async fn authorize_posted(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Form(request): Form<AuthorizeRequest>,
+) -> Response {
+    start_login(&state, &instance, &request).await
+}
+
+async fn start_login(state: &AppState, instance: &InstanceInfo, request: &AuthorizeRequest) -> Response {
+    match state.oidc.authorize(instance, request).await {
         Ok(Authorized::Login { url, .. } | Authorized::Error { url }) => Redirect::to(&url).into_response(),
         Err(error) => problem(error),
     }

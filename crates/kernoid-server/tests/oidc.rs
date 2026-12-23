@@ -202,6 +202,31 @@ async fn the_whole_flow_over_http(pool: PgPool) {
     assert_eq!((again.status, again.body["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_grant")));
 }
 
+/// OpenID Connect Core 3.1.2.1: the authorization endpoint takes GET and POST.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_authorize_request_may_be_posted(pool: PgPool) {
+    let setup = setup(&pool).await;
+    let path = authorize_path(&setup.client_id, CALLBACK);
+    let post = |form: &str| {
+        Request::post("/oauth/v2/authorize")
+            .header("host", HOST)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .header("origin", "https://app.firma.de")
+            .body(Body::from(form.to_owned()))
+            .unwrap()
+    };
+    let started = send(&setup.app, post(path.split_once('?').unwrap().1)).await;
+    assert_eq!(started.status, StatusCode::SEE_OTHER);
+    assert!(
+        started.headers[header::LOCATION].to_str().unwrap().starts_with("https://login.firma.de/login?authRequest=")
+    );
+    // A wrong redirect URI is shown, never followed.
+    let wrong = authorize_path(&setup.client_id, "https://evil.example/cb");
+    let wrong = send(&setup.app, post(wrong.split_once('?').unwrap().1)).await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
+    assert!(!wrong.headers.contains_key(header::LOCATION));
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn protocol_errors(pool: PgPool) {
     let setup = setup(&pool).await;
