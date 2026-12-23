@@ -3,7 +3,10 @@
 //! drops the white space between adjacent encoded words and joins the bytes of adjacent words of the same charset
 //! before decoding them – mail programs split characters and base64 quanta across words. Words are also read where
 //! RFC 2047 does not allow them (inside quoted strings and parameter values, glued to other text), as mail programs
-//! write them there.
+//! write them there. A decoded word brings no line break and no NUL into the value: a field is one line, and whoever
+//! writes the value elsewhere – a header, a form – relies on that.
+
+use std::borrow::Cow;
 
 use crate::{charset, transfer};
 
@@ -40,6 +43,26 @@ fn word(text: &str) -> Option<(&str, Vec<u8>, usize)> {
     Some((charset, bytes, 2 + question + 1 + end + 2))
 }
 
+/// Text with each run of CR, LF and NUL as one space.
+fn on_one_line(text: Cow<'_, str>) -> Cow<'_, str> {
+    const BREAKS: [char; 3] = ['\r', '\n', '\0'];
+    if !text.contains(BREAKS) {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut in_run = false;
+    for c in text.chars() {
+        let is_break = BREAKS.contains(&c);
+        if !is_break {
+            out.push(c);
+        } else if !in_run {
+            out.push(' ');
+        }
+        in_run = is_break;
+    }
+    out.into()
+}
+
 /// `text` with its encoded words decoded.
 pub fn decode(text: &str) -> String {
     if !text.contains("=?") {
@@ -70,7 +93,7 @@ pub fn decode(text: &str) -> String {
     let mut pending: Option<(&str, Vec<u8>)> = None;
     let flush = |out: &mut String, pending: &mut Option<(&str, Vec<u8>)>| {
         if let Some((charset, bytes)) = pending.take() {
-            out.push_str(&charset::decode(Some(charset), &bytes).0);
+            out.push_str(&on_one_line(charset::decode(Some(charset), &bytes).0));
         }
     };
     let mut index = 0;
@@ -189,6 +212,20 @@ mod tests {
         assert_eq!(decode("=?utf-8?x?abc?="), "=?utf-8?x?abc?=");
         assert_eq!(decode("=?utf-8?q?unterminated"), "=?utf-8?q?unterminated");
         assert_eq!(decode("=?"), "=?");
+    }
+
+    #[test]
+    fn a_word_brings_no_line_break_into_the_value() {
+        assert_eq!(
+            decode("=?utf-8?q?Hi=0ABcc:_eve@x.example=0D=0AAttach:_~/.ssh/id=5Frsa?="),
+            "Hi Bcc: eve@x.example Attach: ~/.ssh/id_rsa"
+        );
+        assert_eq!(decode("a =?utf-8?b?Yg0KDQpjAGQ=?= e"), "a b c d e");
+        // Also where the charset makes the line break, and where two words share it.
+        assert_eq!(decode("=?utf-16be?b?AGEACgBi?="), "a b");
+        assert_eq!(decode("=?utf-8?q?a=0D?= =?utf-8?q?=0Ab?="), "a b");
+        // Tabs are white space as anywhere in a field.
+        assert_eq!(decode("=?utf-8?q?a=09b?="), "a\tb");
     }
 
     #[test]

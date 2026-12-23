@@ -95,9 +95,10 @@ impl<'m> Header<'m> {
         unfold(&text_of(self.value))
     }
 
-    /// The value as unstructured text (RFC 5322, 3.2.5): unfolded, encoded words decoded, trimmed.
+    /// The value as unstructured text (RFC 5322, 3.2.5): unfolded, encoded words decoded, trimmed – one line, without
+    /// NUL.
     pub fn text(&self) -> String {
-        words::decode(&self.unfolded()).trim().to_owned()
+        words::decode(&self.unfolded().replace('\0', "")).trim().to_owned()
     }
 
     /// The value as an address list.
