@@ -66,7 +66,7 @@
     </div>
   {:else}
     <form class="dialog" onsubmit={(event) => void save(event)}>
-      <h2>{t("Share")} „{node.name}“</h2>
+      <h2>{t("Share")} {t("“{name}”", { name: node.name })}</h2>
       <People bind:entries />
       <Failure {error} />
       <div class="actions end">

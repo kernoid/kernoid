@@ -27,6 +27,7 @@ const de: Record<string, string> = {
   "{count} of {total} emails": "{count} von {total} E-Mails",
   "Show more": "Mehr anzeigen",
   "The end is before the start": "Das Ende liegt vor dem Beginn",
+  "“{name}”": "„{name}“",
   "Unknown ({id})": "Unbekannt ({id})",
   "Discard this email? What you have written is not kept.": "Diese E-Mail verwerfen? Was Sie geschrieben haben, wird nicht aufbewahrt.",
   Discard: "Verwerfen",

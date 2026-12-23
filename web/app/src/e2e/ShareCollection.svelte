@@ -65,7 +65,7 @@
 </script>
 
 <Dialog
-  title={waiting.length > 0 ? t("Shared – some still wait for the key") : `${t("Share")} „${collection.name}“`}
+  title={waiting.length > 0 ? t("Shared – some still wait for the key") : `${t("Share")} ${t("“{name}”", { name: collection.name })}`}
   onClose={() => onclose(waiting.length > 0)}
 >
   {#if waiting.length > 0}

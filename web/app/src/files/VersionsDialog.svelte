@@ -24,7 +24,7 @@
 
 <div {@attach keyboard} class="overlay" role="dialog" aria-modal="true" aria-label={t("Versions")}>
   <div class="dialog">
-    <h2>{t("Versions")} „{node.name}“</h2>
+    <h2>{t("Versions")} {t("“{name}”", { name: node.name })}</h2>
     <table class="nodes">
       <tbody>
         {#each list.value ?? [] as version (version.id)}

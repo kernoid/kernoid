@@ -5,6 +5,7 @@
 export type Lang = "en" | "de";
 
 const de = {
+  "Loading…": "Wird geladen …",
   // Frame and errors
   "Log in – kernoid": "Anmelden – kernoid",
   "Your account – kernoid": "Ihr Konto – kernoid",
