@@ -7,6 +7,7 @@ import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
 import 'package:kernoid_ui/ui.dart';
 import 'package:kernoid_shell/widgets/states.dart';
+import 'package:kernoid_shell/app/events.dart';
 import 'package:kernoid_shell/app/format.dart';
 import 'package:kernoid_mail/compose.dart';
 
@@ -27,6 +28,7 @@ class ContactsPage extends StatefulWidget {
 class _ContactsPageState extends State<ContactsPage> {
   final _search = TextEditingController();
   Timer? _debounce;
+  late final ChangeListener _changes;
   List<Contact>? _contacts;
   Object? _error;
   int _asked = 0;
@@ -34,25 +36,32 @@ class _ContactsPageState extends State<ContactsPage> {
   @override
   void initState() {
     super.initState();
+    _changes = ChangeListener(widget.account, const {'ContactCard', 'AddressBook'}, () => _load(silent: true));
     _load();
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
+    _changes.dispose();
     _search.dispose();
     super.dispose();
   }
 
-  /// Loads the contacts for what the search says; only the latest answer counts.
-  Future<void> _load() async {
+  /// Loads the contacts for what the search says; only the latest answer counts. With `silent` what is shown stays when
+  /// it fails: the next change, or pulling, asks again.
+  Future<void> _load({bool silent = false}) async {
     final ask = ++_asked;
-    setState(() => _error = null);
+    if (!silent) setState(() => _error = null);
     try {
       final contacts = await widget.account.contacts(search: _search.text);
-      if (mounted && ask == _asked) setState(() => _contacts = contacts);
+      if (!mounted || ask != _asked) return;
+      setState(() {
+        _error = null;
+        _contacts = contacts;
+      });
     } catch (error) {
-      if (mounted && ask == _asked) setState(() => _error = error);
+      if (mounted && ask == _asked && !(silent && _contacts != null)) setState(() => _error = error);
     }
   }
 
