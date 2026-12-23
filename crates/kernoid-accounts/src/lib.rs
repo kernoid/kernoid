@@ -23,6 +23,7 @@ pub mod app_password;
 pub mod audit;
 pub mod bootstrap;
 pub mod consent;
+pub mod contact;
 pub mod directory;
 mod dns;
 mod domain;

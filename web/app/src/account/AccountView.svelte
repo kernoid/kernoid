@@ -25,6 +25,7 @@
 
   const hasMail = hasJmap() && Boolean(useJmap().session.primaryAccounts[MAIL]);
   const session = loaded(() => client.session());
+  const contact = loaded(() => client.contact());
   const emailLanguage = loaded(() => client.emailLanguage());
   const factors = loaded(() => client.secondFactors());
   const passkeys = loaded(() => client.passkeys());
@@ -38,6 +39,25 @@
   let busy = $state(false);
   let totp = $state<{ secret: string; uri: string; qr_code: string }>();
   let codes = $state<string[]>();
+  let contactCode = $state(false);
+  /** Why the code did not confirm the address, said beside it. */
+  let contactRefused = $state<string>();
+
+  async function confirmContact(code: string): Promise<string | undefined> {
+    contactRefused = undefined;
+    try {
+      await client.confirmContact(code);
+    } catch (failure) {
+      const { kind } = failure as KernoidError;
+      if (kind === "unauthenticated") contactRefused = t("The code is wrong or no longer good.");
+      else if (kind === "conflict") contactRefused = t("Another account has this address already: log in to that one, or ask your administrator.");
+      else throw failure;
+      return undefined;
+    }
+    contactCode = false;
+    await contact.refetch();
+    return t("The address is confirmed.");
+  }
   let created = $state<{ name: string; password: string }>();
 
   /** `#/account/notifications` is the bell's way here, `#/account/privacy` the one back from logging in again. */
@@ -158,6 +178,55 @@
         {/each}
       </div>
     </section>
+
+    {#if contact.value?.email}
+      {@const address = contact.value}
+      <section>
+        <h2>{t("Contact address")}</h2>
+        <p>
+          {address.email}
+          <small class="muted"> – {address.verified ? t("confirmed") : t("not confirmed")}</small>
+        </p>
+        {#if !address.verified}
+          <p class="muted small">
+            {address.can_confirm
+              ? t("Until it is confirmed, kernoid does not write to it, and you cannot log in with it.")
+              : t("Until your administrator confirms it, kernoid does not write to it, and you cannot log in with it.")}
+          </p>
+        {/if}
+        {#if address.can_confirm}
+          {#if contactCode}
+            <form
+              class="row"
+              onsubmit={submit((field) => confirmContact(field("code").replace(/\s/g, "")))}
+            >
+              <input name="code" inputmode="numeric" autocomplete="one-time-code" required aria-label={t("Code from the email")} placeholder={t("Code from the email")} />
+              <button type="submit" class="primary" disabled={busy}>{t("Confirm")}</button>
+              <button type="button" class="quiet" onclick={() => (contactCode = false)}>{t("Cancel")}</button>
+            </form>
+            {#if contactRefused}
+              <p class="error" role="alert">{contactRefused}</p>
+            {:else}
+              <p class="muted small" role="status">{t("A code is on its way to {address}. It is good for an hour.", { address: address.email ?? "" })}</p>
+            {/if}
+          {:else}
+            <button
+              type="button"
+              disabled={busy}
+              onclick={() =>
+                run(async () => {
+                  await client.sendContactCode();
+                  contactCode = true;
+                  contactRefused = undefined;
+                  return undefined;
+                })}
+            >
+              {t("Send a code to confirm it")}
+            </button>
+          {/if}
+        {/if}
+      </section>
+    {/if}
 
     {#if emailLanguage.value}
       {@const language = emailLanguage.value}

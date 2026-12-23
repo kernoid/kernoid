@@ -96,6 +96,15 @@ export interface IdpLink {
   created_at: string;
 }
 
+/** The contact address of the account, of any domain. */
+export interface Contact {
+  email: string | null;
+  /** Shown to be the person's: then it is a login where the tenant allows it, and kernoid writes to it. */
+  verified: boolean;
+  /** A code can be sent to confirm it. */
+  can_confirm: boolean;
+}
+
 /** The language of the emails kernoid writes to the account – invitations sent for it, notices. */
 export interface EmailLanguage {
   /** The account's own choice; null follows its tenant's. */
@@ -531,6 +540,19 @@ export class LoginClient {
 
   updateProfile(displayName: string): Promise<void> {
     return this.http.request("PATCH", "/v1/account", { display_name: displayName });
+  }
+
+  contact(): Promise<Contact> {
+    return this.http.request("GET", "/v1/account/contact");
+  }
+
+  /** Has a code sent to the contact address that is not confirmed yet; it is good for an hour. */
+  sendContactCode(): Promise<void> {
+    return this.http.request("POST", "/v1/account/contact/code");
+  }
+
+  confirmContact(code: string): Promise<void> {
+    return this.http.request("POST", "/v1/account/contact/confirm", { code });
   }
 
   emailLanguage(): Promise<EmailLanguage> {

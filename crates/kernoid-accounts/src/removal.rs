@@ -216,6 +216,7 @@ pub(crate) async fn clear_tenant(connection: &mut PgConnection, tenant: Uuid) ->
         "DELETE FROM account_emails WHERE account_id IN (SELECT id FROM accounts WHERE tenant_id = $1)",
         "DELETE FROM tenant_domains WHERE tenant_id = $1",
         "DELETE FROM registrations WHERE tenant_id = $1",
+        "DELETE FROM contact_codes WHERE account_id IN (SELECT id FROM accounts WHERE tenant_id = $1)",
         // Who may do what: in the tenant, in the instance, in projects of others.
         "DELETE FROM instance_role_assignments
          WHERE principal_id IN (SELECT id FROM accounts WHERE tenant_id = $1

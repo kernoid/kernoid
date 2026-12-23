@@ -32,6 +32,13 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **Contact address:** a person's account may have one email address of any domain to reach it by
   (`account.email_set`, with whether it is verified). A verified contact address belongs to at most one account of an
   instance. A native account's primary address is its contact address unless another is set.
+  - The person confirms an unverified one with a code of eight digits that kernoid sends to it: `GET
+    /v1/account/contact`, `POST /v1/account/contact/code`, then `…/confirm`. Until then it stays unverified. A code is
+    for the one address it was sent to, kept as a hash (`contact_codes`), good for an hour, five tries and one use;
+    another one, or a change of the address, ends it. This needs a session – neither an application's token nor an app
+    password will do – and sets no other address: that is an administrator's.
+  - That another account has the address already is refused only once the right code came back: before, asking for a
+    code would tell anybody who has an account.
 - **Language:** the emails kernoid writes itself – invitations sent for the account, notices to it – are in the
   account's language (`account.language_set`: `de`, `en`, or none), else its tenant's (`tenant.language_set`), else
   English. Apps follow the browser's language instead.
@@ -160,7 +167,7 @@ tasks, contacts, files and spaces (KPR 0020, 3.1) – and keeps the id.
   - Mail programs, DAV clients, codes of a second factor and of a registration, links to set a password and user codes
     of the device flow are counted the same way.
 - **Without an attempt to fail**, requests are counted themselves within the same window: passkey logins begun per client
-  address (300), registrations per client address, and codes sent to one contact address (5). A registration does not
+  address (300), registrations per client address, and codes sent to one contact address (5) or asked for by one account to confirm its own (5). A registration does not
   end another one that is under way for the same address.
 - **Ended with what they rest on:** a new password (except the session that set it), resetting the second factors,
   deactivating or removing the account end its sessions in the same transaction. A login under way with the old

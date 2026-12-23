@@ -57,6 +57,7 @@ export {
   type AuthRequest,
   type Consent,
   type DeclineReason,
+  type Contact,
   type EmailLanguage,
   type IdpLink,
   isMultiFactor,

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO contact_codes AS c (account_id, email, code_hash, expires_at) VALUES ($1, $2, $3, $4)\n             ON CONFLICT (account_id) DO UPDATE\n             SET email = excluded.email, code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a34fb427dd6dc92e776aa912dc17bf08188ced097cc7e6e09d30065d41e6b06d"
+}

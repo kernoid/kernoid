@@ -51,6 +51,11 @@ someone who signs in with their Google account.
 - **Logins:** the address (primary or alias), a **username** where the tenant uses them, the **verified contact
   address** (any domain; on by default), and links to identity providers. kernoid tries them in that order. Usernames
   and verified contact addresses are unique in the instance.
+- <a id="contact-address"></a>**Confirming the contact address:** as long as it is not verified, kernoid neither lets it
+  log in nor writes to it. The account page sends a code to it (`POST /v1/account/contact/code`, good for an hour) and
+  takes it back (`POST /v1/account/contact/confirm`); `GET /v1/account/contact` says how things stand. Only a login
+  session may, and kernoid must be able to send mail. Administrators set another address, and may mark it verified
+  themselves.
 - **Services** are on, requested or off. A tenant decides who gets them when an account is created – `none`,
   `native` or `all` – and whether that waits for an administrator (`PUT /v1/tenant/service-policies/{service}`).
   By default native accounts get mail and with it calendars at once, and nobody gets files

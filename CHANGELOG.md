@@ -9,7 +9,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 What a review of 0.10.0 found, and what the programs built on kernoid asked for.
 
-**Upgrading:** stop the old workers, run `kernoid migrate` (migrations 0171 to 0200), then start the new version: old workers
+**Upgrading:** stop the old workers, run `kernoid migrate` (migrations 0171 to 0201), then start the new version: old workers
 do not know the leases of the mail queue (0181).
 **Whoever ever changed the main key:** put the old one back into `encryption.previous_main_keys` and run `kernoid keys rewrap`
 again before removing it. Not everything it sealed was sealed again (below); `kernoid keys status` now counts all of it.
@@ -23,8 +23,9 @@ another site gets none and keeps its own mark of the login it started (docs/logi
 `#link=…` with `own: true`, and `mfa-required` where the account has a second factor. Logins at a provider that are under way
 during the upgrade start again.
 **Tenants with a "Sign in with …" provider of their own:** new people whose address is not on a verified domain of the
-tenant have it as an unverified contact address: they do not log in with it, and get no messages there, until an
-administrator marks it as verified. Accounts that exist are not changed.
+tenant have it as an unverified contact address: they do not log in with it, and get no messages there, until they
+confirm it on their account page with a code sent there, or an administrator marks it as verified. Accounts that exist are
+not changed.
 **SAML providers** that send no `InResponseTo` in `SubjectConfirmationData`, or conditions beyond audience, one-time use and
 proxy restriction, are refused. With transient NameIDs, `register` creates no accounts.
 **Mail:** emails that IMAP programs marked `\Deleted` before the upgrade and had not expunged keep the mark only where it can
@@ -211,6 +212,10 @@ or root, and nobody else may write in it.
 
 ### Added
 
+- **Confirming one's own contact address:** the account page shows the address and, while it is unverified, sends a code
+  there; entering it verifies the address (`GET /v1/account/contact`, `POST /v1/account/contact/code` and `…/confirm`; in
+  the SDK `contact`, `sendContactCode`, `confirmContact`). It needs a session, and a kernoid that sends mail. A code is
+  good for an hour and five tries (KPR 0003, 1).
 - **`kernoid-auth`: where people go after logging out** – `Auth::with_after_logout(url)`, an address registered with
   the application (`post_logout_redirect_uris`).
 - **Into the trash of a store one cannot see** (KPR 0005, 4 and 9): `FileNode/set` takes `"kernoid:trash": true` as the only

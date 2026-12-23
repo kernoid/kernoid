@@ -555,6 +555,122 @@
         }
       }
     },
+    "/v1/account/contact": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "The contact address of one's own account, and whether it is confirmed.",
+        "operationId": "get_v1_account_contact",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnContactView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no valid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/contact/code": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Has a code sent to the unconfirmed contact address of one's own account. It is good for an hour; one asked for\nbefore is not good any more.",
+        "operationId": "post_v1_account_contact_code",
+        "responses": {
+          "202": {
+            "description": "sent"
+          },
+          "400": {
+            "description": "no address to confirm, or this kernoid sends no mail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no valid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too many codes for the account or to the address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/contact/confirm": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Confirms the contact address of one's own account with the code: from now on it is verified. After five wrong codes\na new one is needed.",
+        "operationId": "post_v1_account_contact_confirm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "description": "wrong, expired or used code, or no valid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "another account has the address: log in to that one instead",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/account/credential-links": {
       "get": {
         "tags": [
@@ -20587,6 +20703,18 @@
           }
         }
       },
+      "ContactCode": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "From the message."
+          }
+        }
+      },
       "ContactView": {
         "type": "object",
         "required": [
@@ -26200,6 +26328,30 @@
           "text": {
             "$ref": "#/components/schemas/ConsentTextView",
             "description": "The newest version."
+          }
+        }
+      },
+      "OwnContactView": {
+        "type": "object",
+        "required": [
+          "verified",
+          "can_confirm"
+        ],
+        "properties": {
+          "can_confirm": {
+            "type": "boolean",
+            "description": "A code can be sent to confirm it."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address, of any domain; null without one."
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "Whether it was shown to be the person's: then it is a login where the tenant allows it, and kernoid writes to it."
           }
         }
       },

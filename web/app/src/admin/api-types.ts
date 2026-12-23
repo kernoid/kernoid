@@ -184,6 +184,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/account/contact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The contact address of one's own account, and whether it is confirmed. */
+        get: operations["get_v1_account_contact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/account/contact/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Has a code sent to the unconfirmed contact address of one's own account. It is good for an hour; one asked for
+         *     before is not good any more.
+         */
+        post: operations["post_v1_account_contact_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/account/contact/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirms the contact address of one's own account with the code: from now on it is verified. After five wrong codes
+         *     a new one is needed.
+         */
+        post: operations["post_v1_account_contact_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/account/credential-links": {
         parameters: {
             query?: never;
@@ -5005,6 +5062,10 @@ export interface components {
             /** @description Verified addresses log in and are unique in the instance. */
             verified?: boolean;
         };
+        ContactCode: {
+            /** @description From the message. */
+            code: string;
+        };
         ContactView: {
             /** @description Null: it has none. */
             email?: string | null;
@@ -6735,6 +6796,14 @@ export interface components {
             /** @description The newest version. */
             text: components["schemas"]["ConsentTextView"];
         };
+        OwnContactView: {
+            /** @description A code can be sent to confirm it. */
+            can_confirm: boolean;
+            /** @description The address, of any domain; null without one. */
+            email?: string | null;
+            /** @description Whether it was shown to be the person's: then it is a login where the tenant allows it, and kernoid writes to it. */
+            verified: boolean;
+        };
         OwnGrantChange: {
             /** @description An address of an account of the tenant, or `$` and a group's name. */
             grantee: string;
@@ -8103,6 +8172,118 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_account_contact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnContactView"];
+                };
+            };
+            /** @description no valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_account_contact_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description sent */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no address to confirm, or this kernoid sends no mail */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description no valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description too many codes for the account or to the address */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_account_contact_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactCode"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description wrong, expired or used code, or no valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description another account has the address: log in to that one instead */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

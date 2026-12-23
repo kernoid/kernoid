@@ -37,6 +37,11 @@ struct Setup {
 }
 
 async fn setup(pool: &PgPool) -> Setup {
+    setup_sending(pool, false).await.0
+}
+
+/// With `queue`, kernoid keeps mail, and its own messages wait in the queue.
+async fn setup_sending(pool: &PgPool, queue: bool) -> (Setup, BlobStore) {
     let events = EventStore::new(pool.clone());
     let main = MainKeys::new(Key::random().unwrap(), Vec::new());
     let identity = Identity::with_secrets(events.clone(), main.clone());
@@ -61,9 +66,14 @@ async fn setup(pool: &PgPool) -> Setup {
         username: None,
         password: None,
     };
-    let state = AppState::new(pool.clone(), blobs, identity.clone(), oidc)
+    let mut state = AppState::new(pool.clone(), blobs.clone(), identity.clone(), oidc)
         .with_notifications("no-reply@firma.de".into())
         .with_notification_relay(&relay);
+    if queue {
+        let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());
+        let jmap = kernoid_jmap::Jmap::new(mail, 1_000_000, jiff::SignedDuration::from_hours(24));
+        state = state.with_jmap(jmap, kernoid_store::feed::Feed::default());
+    }
     let mut s = Setup {
         app: router(state, Router::new(), &Http::default()),
         identity,
@@ -73,7 +83,7 @@ async fn setup(pool: &PgPool) -> Setup {
         token: String::new(),
     };
     s.token = login(&s, PASSWORD).await.1["token"].as_str().unwrap().to_owned();
-    s
+    (s, blobs)
 }
 
 struct Answer {
@@ -406,6 +416,55 @@ async fn a_forgotten_password_is_set_anew(pool: PgPool) {
     s.token.clear();
     assert_eq!(login(&s, PASSWORD).await.0, 401);
     assert_eq!(login(&s, "a new long password").await.0, 201);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn people_confirm_their_contact_address_themselves(pool: PgPool) {
+    let (mut s, blobs) = setup_sending(&pool, true).await;
+    let (path, send, confirm) = ("/v1/account/contact", "/v1/account/contact/code", "/v1/account/contact/confirm");
+    let own = |email: Option<&str>, verified: bool, can_confirm: bool| json!({ "email": email, "verified": verified, "can_confirm": can_confirm });
+    assert_eq!(call(&s, "GET", path, &[], Value::Null).await.body, own(None, false, false));
+    assert_eq!(call(&s, "POST", send, &[], Value::Null).await.status, 400);
+
+    let home = "alice@home.example";
+    s.identity.set_contact_email(s.alice, Some(home), false, "test").await.unwrap();
+    assert_eq!(call(&s, "GET", path, &[], Value::Null).await.body, own(Some(home), false, true));
+    let sent = call(&s, "POST", send, &[], Value::Null).await;
+    assert_eq!(sent.status, 202, "{}", sent.body);
+    let code = json!({ "code": "no code" });
+    assert_eq!(call(&s, "POST", confirm, &[], code).await.status, 401);
+    // The mail goes to the address and carries the code.
+    let queued = sqlx::query!(
+        "SELECT m.id, m.tenant_id, r.address FROM outbound_messages m JOIN outbound_recipients r ON r.message_id = m.id"
+    );
+    let queued = queued.fetch_one(&pool).await.unwrap();
+    assert_eq!(queued.address, home);
+    let raw = blobs.get(queued.tenant_id, &format!("outbound/{}", queued.id)).await.unwrap();
+    let raw = String::from_utf8(raw.to_vec()).unwrap();
+    assert!(raw.contains(HOST), "{raw}");
+    let code = raw.split_once("Subject: =?utf-8?B?").unwrap().1.split_once("?=").unwrap().0;
+    let subject = String::from_utf8(kernoid_codec::base64::STANDARD.decode(code).unwrap()).unwrap();
+    let code = subject.split(' ').next().unwrap();
+    assert!(raw.contains(code), "{raw}");
+    assert_eq!(call(&s, "POST", confirm, &[], json!({ "code": code })).await.status, 204);
+    assert_eq!(call(&s, "GET", path, &[], Value::Null).await.body, own(Some(home), true, false));
+    // Once.
+    assert_eq!(call(&s, "POST", confirm, &[], json!({ "code": code })).await.status, 401);
+    assert_eq!(call(&s, "POST", send, &[], Value::Null).await.status, 400);
+
+    // Another account's address is not said to be one before the code came back.
+    let bob = json!({ "address": "bob@firma.de", "display_name": "Bob" });
+    let bob = call(&s, "POST", "/v1/accounts", &[], bob).await.body["id"].as_str().unwrap().parse().unwrap();
+    s.identity.set_contact_email(bob, Some("ours@home.example"), true, "test").await.unwrap();
+    s.identity.set_contact_email(s.alice, Some("ours@home.example"), false, "test").await.unwrap();
+    assert_eq!(call(&s, "POST", send, &[], Value::Null).await.status, 202);
+    let code = s.identity.start_own_contact(s.instance, &s.token).await.unwrap().code;
+    assert_eq!(call(&s, "POST", confirm, &[], json!({ "code": code })).await.status, 409);
+
+    s.token.clear();
+    for (method, path) in [("GET", path), ("POST", send)] {
+        assert_eq!(call(&s, method, path, &[], Value::Null).await.status, 401);
+    }
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

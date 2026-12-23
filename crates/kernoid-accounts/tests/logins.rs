@@ -433,3 +433,55 @@ async fn registrations_beside_each_other(pool: PgPool) {
     let accounts = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM accounts"#).fetch_one(&pool).await.unwrap();
     assert_eq!(accounts, 1);
 }
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_code_confirms_the_contact_address_it_was_sent_to(pool: PgPool) {
+    let identity = identity(pool.clone());
+    let (instance, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let meta = kernoid_accounts::session::ClientMeta::default();
+    let max = identity.add_account(tenant, &address("max@firma.de"), "Max", WHO).await.unwrap();
+    identity.set_password(max, PASSWORD, WHO).await.unwrap();
+    let session = identity.create_session(instance, "max@firma.de", PASSWORD, None, &meta).await.unwrap().token;
+    let set = async |email: &str| identity.set_contact_email(max, Some(email), false, WHO).await.unwrap();
+    let start = async || identity.start_own_contact(instance, &session).await;
+    let confirm = async |code: &str| identity.confirm_own_contact(instance, &session, code).await;
+    let verified = async || identity.contact_email(max).await.unwrap();
+
+    assert!(matches!(start().await, Err(IdentityError::Refused(_))), "nothing to confirm");
+    set("max@old.example").await;
+    let old = start().await.unwrap();
+    assert_eq!(old.email, "max@old.example");
+    // A code is for the address it went to, and the last one alone is good.
+    set("max@home.example").await;
+    assert!(matches!(confirm(&old.code).await, Err(IdentityError::InvalidCode)));
+    let first = start().await.unwrap();
+    let second = start().await.unwrap();
+    assert!(first.code == second.code || confirm(&first.code).await.is_err());
+    assert_eq!(verified().await, None);
+
+    // Five tries, however many come at once; a right one after them is too late.
+    for _ in 0..5 {
+        let _ = confirm("wrong").await;
+    }
+    assert!(matches!(confirm(&second.code).await, Err(IdentityError::InvalidCode)));
+    // It runs out, and is removed.
+    let late = start().await.unwrap();
+    sqlx::query!("UPDATE contact_codes SET expires_at = now()").execute(&pool).await.unwrap();
+    assert!(matches!(confirm(&late.code).await, Err(IdentityError::InvalidCode)));
+    assert_eq!(identity.prune_contact_codes().await.unwrap(), 1);
+
+    // Whose account it already is, who showed that the address is theirs gets to know.
+    let erika = identity.add_account(tenant, &address("erika@firma.de"), "Erika", WHO).await.unwrap();
+    identity.set_contact_email(erika, Some("max@home.example"), true, WHO).await.unwrap();
+    let taken = start().await.unwrap();
+    assert!(matches!(confirm(&taken.code).await.map_err(IdentityError::into_cause), Err(IdentityError::Exists(_))));
+    assert_eq!(verified().await, None);
+    identity.set_contact_email(erika, None, false, WHO).await.unwrap();
+    confirm(&taken.code).await.unwrap();
+    assert_eq!(verified().await.as_deref(), Some("max@home.example"));
+    identity.create_session(instance, "max@home.example", PASSWORD, None, &meta).await.unwrap();
+
+    // No more than five codes in a while, for an account and to an address.
+    set("max@home.example").await;
+    assert!(matches!(start().await, Err(IdentityError::TooManyAttempts { .. })));
+}

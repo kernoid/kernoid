@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM contact_codes WHERE account_id IN (SELECT id FROM accounts WHERE tenant_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f4d941ee9892c45eb52f340ad9091af8d35c7f0958076a8c166dfdfc9f71ae69"
+}

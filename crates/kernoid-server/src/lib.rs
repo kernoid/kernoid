@@ -11,6 +11,7 @@ mod app_passwords;
 mod autoconfig;
 mod avatars;
 mod consents;
+mod contact;
 mod cookie;
 mod cors;
 #[cfg(feature = "eudi")]
@@ -355,6 +356,9 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(sessions::change_password))
         .routes(routes!(sessions::change_profile))
         .routes(routes!(sessions::language, sessions::set_language))
+        .routes(routes!(contact::own))
+        .routes(routes!(contact::send_code))
+        .routes(routes!(contact::confirm))
         .routes(routes!(avatars::set, avatars::remove))
         .routes(routes!(avatars::list))
         .routes(routes!(avatars::get))

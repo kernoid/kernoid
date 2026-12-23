@@ -60,7 +60,9 @@ logins find it by that link alone – even if their address at the provider chan
   does not know, in its tenant or the instance's registration tenant, if that tenant allows registration.
   A provider for the whole instance vouches for the person's address; a tenant's own provider only for addresses on the
   tenant's verified domains – others are kept as unverified contact addresses (`email_verified` is `false` for
-  applications, no login by that address and no messages to it) until an administrator marks them verified.
+  applications, no login by that address and no messages to it) until the person confirms theirs with a code sent
+  there, on the account page ([contact address]({{ '/login/' | relative_url }}#contact-address)), or an administrator
+  marks it verified.
 - Otherwise the login is refused – an administrator links the account, or switches one of the options on.
 - Logged-in people link further providers from their account page (`POST /v1/account/idp-links`); back from the
   provider, the account's own session confirms the link (`POST /v1/idp-logins/link`).

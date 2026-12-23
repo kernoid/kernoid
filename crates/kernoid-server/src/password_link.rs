@@ -147,7 +147,7 @@ pub(crate) async fn set(
     Ok(account.address)
 }
 
-fn german(language: &str) -> bool {
+pub(crate) fn german(language: &str) -> bool {
     language == "de"
 }
 

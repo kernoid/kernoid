@@ -340,7 +340,7 @@ The protocol is unchanged; what changes is when a device sends.
 - **Refused for now** – another device registered a new generation and did not link its key yet, or the relay has no
   room (`full`) – the entry waits, with everything that needs it: what follows of its stream, and links below it. Other
   streams go on. `Streams::delayed` names such entries with what the relay said. One that waits for another device is
-  refused for good after a week; one that waits for room is not.
+  refused for good after a week and at least eight tries; one that waits for room is not.
 - **Refused for good** – `write` lost, the person taken out of the stream's audience, the stream purged – the entry
   leaves the outbox and is named in `StreamsReport::rejected`; what it wrote stays on the writing device only.
 - **Not sendable now** – the relay unreachable (`SyncError::Unreachable`), busy, too slow or failing – the entry waits

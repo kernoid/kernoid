@@ -17,7 +17,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    Address, AtMember, Identity, IdentityError, Result,
+    Address, AtMember, Identity, IdentityError, Result, contact,
     page::{Page, Paged},
     password, password_link,
     role::Principal,
@@ -608,6 +608,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
             }
             AccountEvent::EmailSet { email, verified } => {
                 password_link::remove(connection, id).await?;
+                contact::remove(connection, id).await?;
                 sqlx::query!("UPDATE accounts SET email = $2, email_verified = $3 WHERE id = $1", id, email, verified)
                     .execute(&mut *connection)
                     .await?;
@@ -1151,6 +1152,7 @@ async fn erase_rows(connection: &mut PgConnection, id: Uuid) -> std::result::Res
     .execute(&mut *connection)
     .await?;
     password_link::remove(connection, id).await?;
+    contact::remove(connection, id).await?;
     // Its names and the ways to log in.
     sqlx::query!("DELETE FROM addresses WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_usernames WHERE account_id = $1", id).execute(&mut *connection).await?;
