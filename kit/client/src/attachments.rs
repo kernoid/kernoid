@@ -73,7 +73,8 @@ impl Of {
     }
 }
 
-/// Attaches an upload to an event or a task – or to one instance of a series, by its id; the id of the new link.
+/// Attaches an upload to an event or a task – or to one task of a series, by its id; the id of the new link. What is
+/// attached to one event of a series is in the series' `recurrenceOverrides`: the server changes it only there.
 /// Who is invited to an event is sent the change, with what is attached in it.
 pub async fn attach(
     client: &Client,

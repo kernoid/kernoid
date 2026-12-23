@@ -121,12 +121,12 @@ pub async fn update_instance(
 ) -> Result<()> {
     let patch = instance_patch(form, "", &series.time_zone);
     let change = |event: &mut Object| {
-        // The zone is in the patch only where it differs from the series'.
-        let own = event.get_mut("recurrenceOverrides").and_then(|all| all.get_mut(recurrence_id));
-        if let Some(own) = own.and_then(Value::as_object_mut) {
-            own.remove("timeZone");
-        }
-        instances::set_override(event, recurrence_id, Some(&patch))
+        let before = event.get("recurrenceOverrides").and_then(|all| all.get(recurrence_id));
+        let one = super::changed_override(before, patch.clone());
+        // Not into what it said before, but in its place.
+        instances::set_override(event, recurrence_id, None)?;
+        event["recurrenceOverrides"][recurrence_id] = Value::Object(one);
+        Ok(())
     };
     e2e.change_sealed(client, of(calendar), series.event_id(), change).await
 }
