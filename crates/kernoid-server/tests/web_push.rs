@@ -3,7 +3,13 @@
 //! once verified, a StateChange when mail arrives – encrypted for the device and signed with the instance's VAPID key.
 //! Set `DATABASE_URL` as for the other tests.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use aws_lc_rs::signature::{self, ECDSA_P256_SHA256_FIXED};
 use axum::{
@@ -35,6 +41,17 @@ const HOST: &str = "login.firma.de";
 struct Received {
     headers: HeaderMap,
     body: Bytes,
+}
+
+/// The push service's answer to a message: 503 as often as `down` says, then it takes it.
+fn taken(down: &AtomicUsize, deliver: &mpsc::UnboundedSender<Received>, headers: HeaderMap, body: Bytes) -> StatusCode {
+    let left = down.load(Ordering::SeqCst);
+    if left > 0 {
+        down.store(left - 1, Ordering::SeqCst);
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
+    deliver.send(Received { headers, body }).unwrap();
+    StatusCode::CREATED
 }
 
 /// What the browser does with a message (RFC 8291, 3.4; RFC 8188, 2), with its own key and authentication secret.
@@ -91,12 +108,13 @@ async fn subscribe<F: Future<Output = Value>>(
 async fn a_device_is_woken_by_new_mail(pool: PgPool) {
     // The push service: it takes everything, but forgets the URL `/gone`.
     let (deliver, mut received) = mpsc::unbounded_channel();
+    let down = Arc::new(AtomicUsize::new(0));
     let service = Router::new()
         .route(
             "/push/{device}",
-            post(move |headers: HeaderMap, body: Bytes| async move {
-                deliver.send(Received { headers, body }).unwrap();
-                StatusCode::CREATED
+            post({
+                let down = down.clone();
+                move |headers: HeaderMap, body: Bytes| async move { taken(&down, &deliver, headers, body) }
             }),
         )
         .route("/gone", post(|| async { StatusCode::GONE }));
@@ -291,6 +309,13 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
         topics.push(pushed.headers["topic"].clone());
     }
     assert_eq!(topics[0], topics[1]);
+    // One the push service could not take now is tried again by who asked for it (KPR 0019, 2).
+    down.store(1, Ordering::SeqCst);
+    let failed = {
+        use kernoid_platform::notify::{Pusher, Urgency};
+        Pusher::push(&pusher, &account, "s3", Urgency::Normal).await
+    };
+    assert!(failed.is_err());
     api(json!([["PushSubscription/set", { "destroy": [everything] }, "0"]])).await;
 
     // A subscription the push service forgot is removed at the next push.
@@ -327,11 +352,12 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_device_of_a_login_for_tasks_is_woken_for_tasks_alone(pool: PgPool) {
     let (deliver, mut received) = mpsc::unbounded_channel();
+    let down = Arc::new(AtomicUsize::new(0));
     let service = Router::new().route(
         "/push/{device}",
-        post(move |headers: HeaderMap, body: Bytes| async move {
-            deliver.send(Received { headers, body }).unwrap();
-            StatusCode::CREATED
+        post({
+            let down = down.clone();
+            move |headers: HeaderMap, body: Bytes| async move { taken(&down, &deliver, headers, body) }
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -412,6 +438,12 @@ async fn a_device_of_a_login_for_tasks_is_woken_for_tasks_alone(pool: PgPool) {
     assert!(quiet(&mut received).await);
     api(task("Sand")).await;
     assert_eq!(kinds(&next_change(&mut received).await), ["Task", "TaskList", "TaskNotification"]);
+    // While the push service is down for a moment, a change is not forgotten: the device hears of it a little later.
+    down.store(1, Ordering::SeqCst);
+    api(task("Varnish")).await;
+    assert_eq!(kinds(&next_change(&mut received).await), ["Task", "TaskList", "TaskNotification"]);
+    assert_eq!(down.load(Ordering::SeqCst), 0);
+    assert!(quiet(&mut received).await, "told once");
     // An alert is pushed to it as well (KPR 0004, 15), until it wants something else only.
     let alert = json!({ "@type": "TaskAlert", "taskId": "t", "alertId": "a" });
     pusher.tell(alice, "TaskAlert", &alert, "high").await.unwrap();
