@@ -6,9 +6,10 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use kernoid_tui::{
     block,
     compose::Message,
+    forms::TaskText,
     jmap::{
         self,
-        calendars::{self, Calendar},
+        calendars::{self, Calendar, EventForm},
         contacts::{self, AddressBook},
         files::{self, FileNode, Level, Principal, Version},
         mail,
@@ -22,6 +23,7 @@ use super::{
     disk::{expand, free_path, write_new_bytes},
     files::Destination,
     sharing::{Linking, Sharing, link_expiry},
+    tasks::TaskEdit,
     text::stamp_text,
 };
 
@@ -195,6 +197,11 @@ pub enum Popup {
         edit: Edit,
         error: String,
     },
+    /// A series that repeats otherwise once it is saved: what single instances have of their own would be lost.
+    Loses {
+        saving: Saving,
+        changes: usize,
+    },
     /// With whom a directory is shared: add, change the level, remove, save.
     Share(Sharing),
     /// The links to a file or folder: make one (in a mode), remove one.
@@ -212,6 +219,14 @@ pub enum Popup {
         title: String,
         text: String,
     },
+}
+
+/// A series as written, before it is saved: an event by its account and id in the calendar of that index, or a task in the
+/// list it goes to.
+#[derive(Debug, Clone)]
+pub enum Saving {
+    Event { form: Box<EventForm>, calendar: usize, id: (String, String) },
+    Task { edit: Box<TaskEdit>, new: Box<TaskText>, list: Box<TaskList> },
 }
 
 /// The row chosen in a popup with a list.
@@ -561,6 +576,22 @@ impl App {
                 KeyCode::Char('e') | KeyCode::Enter => self.edit = Some(edit),
                 KeyCode::Char('c') | KeyCode::Char('n') | KeyCode::Esc => self.info("dropped"),
                 _ => self.popup = Some(Popup::Unsaved { edit, error }),
+            },
+            Popup::Loses { saving, changes } => match key.code {
+                KeyCode::Char('s') => match saving {
+                    Saving::Event { form, calendar, id } => self.store_event(*form, calendar, Some(id), None),
+                    Saving::Task { edit, new, list } => self.store_task(edit, *new, &list),
+                },
+                KeyCode::Char('e') | KeyCode::Enter => {
+                    self.edit = Some(match saving {
+                        Saving::Event { form, calendar, id } => {
+                            Edit::Event { form: *form, calendar, id: Some(id), instance: None }
+                        }
+                        Saving::Task { edit, new, .. } => Edit::Task(Box::new(TaskEdit { text: *new, ..*edit })),
+                    })
+                }
+                KeyCode::Char('c') | KeyCode::Char('n') | KeyCode::Esc => self.info("dropped"),
+                _ => self.popup = Some(Popup::Loses { saving, changes }),
             },
             Popup::Share(mut sharing) => match key.code {
                 KeyCode::Char('a') | KeyCode::Char('+') => {

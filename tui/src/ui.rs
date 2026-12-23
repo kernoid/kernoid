@@ -751,6 +751,31 @@ fn draw_popup(frame: &mut Frame, app: &App, popup: &Popup, region: &mut Option<P
             let text = Text::from(vec![Line::from(error.clone()).fg(Color::Red)]);
             text_popup(frame, region, &format!("The {what} was not saved"), text, "e edit again  c drop");
         }
+        Popup::Loses { saving, changes } => {
+            let task = matches!(saving, app::Saving::Task { .. });
+            let what = match (changes, task) {
+                (1, false) => "One event of this series was".to_owned(),
+                (1, true) => "One task of this series was".to_owned(),
+                (n, false) => format!("{n} events of this series were"),
+                (n, true) => format!("{n} tasks of this series were"),
+            };
+            let how = if task { "changed, ticked off, removed" } else { "changed, removed" };
+            let lines = vec![
+                Line::from(format!(
+                    "{what} {how} or added on {}.",
+                    if *changes == 1 { "its own" } else { "their own" }
+                )),
+                Line::from("If it repeats otherwise, that is lost.").fg(Color::Red),
+                Line::from("With another date or time alone it would go along."),
+            ];
+            text_popup(
+                frame,
+                region,
+                "Lose single changes?",
+                Text::from(lines),
+                "e edit again  s save, and lose them  c drop",
+            );
+        }
         Popup::Share(sharing) => {
             let mut items: Vec<ListItem> = sharing
                 .entries

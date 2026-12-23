@@ -3,6 +3,7 @@
 
 use std::sync::{OnceLock, mpsc};
 
+use jiff::ToSpan;
 use kernoid_crypt::openpgp::{
     Kind, SecretKey,
     keys::{normalize_recovery_code, recovery_code},
@@ -10,16 +11,19 @@ use kernoid_crypt::openpgp::{
 use kernoid_tui::{
     block,
     compose::Message,
+    forms::TaskText,
     jmap::{
         self, Client, Options,
+        calendars::{Event, EventForm},
         e2e::Shut,
         mail::{Identity, InlineFile, parse_addresses},
+        tasks::{Task, TaskForm, TaskList},
     },
 };
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};
 
-use super::{App, Popup, Tab};
+use super::{App, Edit, Popup, Tab, tasks::TaskEdit};
 
 // The SDK's own test server; its tests use more of it.
 #[allow(dead_code)]
@@ -59,6 +63,16 @@ fn session() -> Value {
     })
 }
 
+/// Weekly on Mondays, one removed and one with a title of its own.
+fn series(kind: &str) -> Value {
+    json!({
+        "@type": kind, "id": "s1", "title": "Water", "start": "2026-11-02T18:00:00", "due": "2026-11-02T18:00:00",
+        "timeZone": "Europe/Berlin", "duration": "PT1H", "calendarIds": { "c1": true }, "taskListIds": { "l1": true },
+        "recurrenceRule": { "@type": "RecurrenceRule", "frequency": "weekly", "interval": 2 },
+        "recurrenceOverrides": { "2026-11-16T18:00:00": { "excluded": true }, "2026-11-30T18:00:00": { "title": "Twice" } },
+    })
+}
+
 fn method(name: &str) -> Value {
     let (key, _, copies) = key();
     match name {
@@ -76,6 +90,8 @@ fn method(name: &str) -> Value {
             { "id": "c1", "name": "Calendar", "isDefault": true },
             { "id": "c2", "name": "Private", "kernoid:collectionKey": "a key" },
         ] }),
+        "CalendarEvent/get" => json!({ "list": [series("Event")] }),
+        "CalendarEvent/set" | "Task/set" => json!({ "updated": {} }),
         "Email/set" => json!({ "created": { "draft": { "id": "e9" } } }),
         "EmailSubmission/set" => json!({ "created": { "send": { "id": "s1" } } }),
         name if name.ends_with("/query") => json!({ "ids": [], "total": 0 }),
@@ -201,4 +217,81 @@ fn what_was_encrypted_leaves_unencrypted_only_when_asked() {
     }
     press(&mut app, KeyCode::Char('s'));
     assert!(app.popup.is_none(), "{}", app.status);
+}
+
+/// What was sent last to change `kind`.
+fn last_update(server: &Server, kind: &str) -> Value {
+    let calls: Vec<(String, Value)> = server.api_requests().iter().flat_map(Request::calls).collect();
+    let (_, arguments) = calls.into_iter().rfind(|(name, _)| *name == format!("{kind}/set")).unwrap();
+    arguments["update"]["s1"].clone()
+}
+
+#[test]
+fn single_events_go_along_or_are_lost_only_when_asked() {
+    let server = server();
+    let mut app = app(&server);
+    app.load_calendar();
+    let event: Event = serde_json::from_value(series("Event")).unwrap();
+    let form = EventForm::of(&event, &[]).unwrap();
+    let id = Some(("A".to_owned(), "s1".to_owned()));
+
+    let later = EventForm {
+        start: form.start.saturating_add(1.hour()),
+        end: form.end.saturating_add(1.hour()),
+        ..form.clone()
+    };
+    app.save_event(later, 0, id.clone(), None);
+    assert!(app.popup.is_none(), "{}", app.status);
+    let sent = last_update(&server, "CalendarEvent");
+    let moved = json!({ "2026-11-16T19:00:00": { "excluded": true }, "2026-11-30T19:00:00": { "title": "Twice" } });
+    assert_eq!((&sent["recurrenceOverrides"], &sent["recurrenceRule"]["interval"]), (&moved, &json!(2)));
+
+    let daily = EventForm { repeat: Some("daily".into()), ..form };
+    let sets =
+        || server.api_requests().iter().flat_map(Request::calls).filter(|(name, _)| name.ends_with("/set")).count();
+    let before = sets();
+    app.save_event(daily.clone(), 0, id.clone(), None);
+    assert!(matches!(app.popup, Some(Popup::Loses { changes: 2, .. })), "{}", app.status);
+    press(&mut app, KeyCode::Char('y'));
+    assert!(matches!(app.popup, Some(Popup::Loses { .. })), "no answer to this");
+    press(&mut app, KeyCode::Enter);
+    let Some(Edit::Event { form: again, .. }) = app.edit.take() else { panic!("not edited again") };
+    assert_eq!((again.repeat.as_deref(), sets()), (Some("daily"), before));
+    app.save_event(daily, 0, id, None);
+    press(&mut app, KeyCode::Char('s'));
+    assert!(app.popup.is_none(), "{}", app.status);
+    assert_eq!(last_update(&server, "CalendarEvent")["recurrenceOverrides"], Value::Null);
+}
+
+#[test]
+fn single_tasks_go_along_or_are_lost_only_when_asked() {
+    let server = server();
+    let mut app = app(&server);
+    let task: Task = serde_json::from_value(series("Task")).unwrap();
+    let list = TaskList { id: "l1".into(), account: "A".into(), name: "Tasks".into(), ..TaskList::default() };
+    let form = TaskForm::of(&task, jiff::tz::TimeZone::get("Europe/Berlin").unwrap());
+    let text = TaskText { form, privacy: None, instance: false, reminds: true };
+    let edit = Box::new(TaskEdit { text, list, task: Some(task) });
+    let written = |app: &App, from: &str, to: &str| {
+        let text = app.task_edit_text(&edit);
+        assert!(text.contains(from), "{text}");
+        Ok(text.replace(from, to))
+    };
+    let text = written(&app, "2026-11-02 18:00", "2026-11-03 18:00");
+    app.task_edited(edit.clone(), text);
+    assert!(app.popup.is_none(), "{}", app.status);
+    let moved = json!({ "2026-11-17T18:00:00": { "excluded": true }, "2026-12-01T18:00:00": { "title": "Twice" } });
+    assert_eq!(last_update(&server, "Task")["recurrenceOverrides"], moved);
+
+    let text = written(&app, "Repeat: weekly", "Repeat: daily");
+    app.task_edited(edit.clone(), text.clone());
+    assert!(matches!(app.popup, Some(Popup::Loses { changes: 2, .. })), "{}", app.status);
+    press(&mut app, KeyCode::Char('e'));
+    let Some(Edit::Task(again)) = app.edit.take() else { panic!("not edited again") };
+    assert_eq!(again.text.form.repeat.as_deref(), Some("daily"));
+    assert_eq!(last_update(&server, "Task")["recurrenceOverrides"], moved, "nothing sent");
+    app.task_edited(edit, text);
+    press(&mut app, KeyCode::Char('s'));
+    let sent = last_update(&server, "Task");
+    assert_eq!((&sent["recurrenceOverrides"], &sent["recurrenceRule"]["frequency"]), (&Value::Null, &json!("daily")));
 }
