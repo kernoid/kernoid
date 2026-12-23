@@ -4,6 +4,7 @@
 //! algorithm (its appendix) with a delimiter stack and a bracket stack; every search is bounded or remembered, so that
 //! no input takes more than near-linear time.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use super::Options;
@@ -36,6 +37,8 @@ struct Bracket {
 pub(super) struct InlineParser<'a> {
     tree: &'a mut Tree,
     refs: &'a References,
+    /// How many bytes references may still add to the document.
+    expansion: &'a Cell<usize>,
     options: &'a Options,
     s: &'a str,
     pos: usize,
@@ -54,10 +57,18 @@ pub(super) struct InlineParser<'a> {
 
 impl<'a> InlineParser<'a> {
     /// Parses `s` into the children of `parent`.
-    pub fn parse(tree: &'a mut Tree, refs: &'a References, options: &'a Options, parent: Id, s: &'a str) {
+    pub fn parse(
+        tree: &'a mut Tree,
+        refs: &'a References,
+        expansion: &'a Cell<usize>,
+        options: &'a Options,
+        parent: Id,
+        s: &'a str,
+    ) {
         let mut parser = InlineParser {
             tree,
             refs,
+            expansion,
             options,
             s,
             pos: 0,
@@ -488,6 +499,7 @@ impl<'a> InlineParser<'a> {
             return None;
         }
         let (url, title) = self.refs.get(&scan::normalize_label(label))?;
+        self.expansion.set(self.expansion.get().checked_sub(url.len() + title.len())?);
         Some((url.clone(), title.clone(), end))
     }
 

@@ -2,12 +2,22 @@
 //! What `fuzz/` and the smoke test feed with inputs nobody meant: each function takes any bytes, and must come back
 //! without a panic, in time and memory that grow with the input. Built for tests and with `cargo fuzz` only.
 
+/// Fails if the output is longer than what each byte of the input may become – a tag or two, a line's prefix – and what
+/// repetitions may add at most: an input that is written many times over has to be bounded by its parser.
+#[cfg(any(feature = "html", feature = "markdown"))]
+fn in_proportion(input: &[u8], output: &str) {
+    let most = 4_000_000 + 100 * input.len();
+    assert!(output.len() <= most, "{} bytes became {}", input.len(), output.len());
+}
+
 #[cfg(feature = "html")]
 /// HTML as text and as a preview.
 pub fn html(data: &[u8]) {
     use crate::html::{decode, to_preview, to_text};
     let text = String::from_utf8_lossy(data);
-    let _ = (to_text(&text, None), to_text(&text, Some(72)), to_preview(&text), decode(&text));
+    for written in [to_text(&text, None), to_text(&text, Some(72)), to_preview(&text), decode(&text)] {
+        in_proportion(data, &written);
+    }
 }
 
 #[cfg(feature = "markdown")]
@@ -18,7 +28,9 @@ pub fn markdown(data: &[u8]) {
     for options in [Options::default(), Options::gfm()] {
         let html = to_html(&text, options);
         assert!(!html.to_ascii_lowercase().contains("<script"), "raw HTML in the output");
-        let _ = (to_text(&text, options), to_preview(&text, options));
+        for written in [html, to_text(&text, options), to_preview(&text, options)] {
+            in_proportion(data, &written);
+        }
     }
 }
 

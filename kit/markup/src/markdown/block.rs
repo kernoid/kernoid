@@ -28,6 +28,8 @@ enum Start {
 pub(super) struct BlockParser<'o> {
     pub tree: Tree,
     pub refs: References,
+    /// How many cells table rows may still be filled up with.
+    filling: usize,
     options: &'o Options,
     tip: Id,
     old_tip: Id,
@@ -119,6 +121,7 @@ impl<'o> BlockParser<'o> {
         BlockParser {
             tree: Tree::new(),
             refs: HashMap::new(),
+            filling: 0,
             options,
             tip: ROOT,
             old_tip: ROOT,
@@ -140,6 +143,7 @@ impl<'o> BlockParser<'o> {
 
     /// Parses all lines and closes every block.
     pub fn parse(mut self, text: &str) -> (Tree, References) {
+        self.filling = text.len().max(super::EXPANSION);
         let b = text.as_bytes();
         let mut start = 0;
         let mut i = 0;
@@ -669,8 +673,13 @@ impl<'o> BlockParser<'o> {
         let Kind::Table(aligns) = &self.tree[table].kind else {
             return;
         };
-        let aligns = aligns.clone();
-        cells.resize(aligns.len(), String::new());
+        // A row has as many cells as the table has columns – as long as filling them up is in proportion to the text.
+        let columns = aligns.len();
+        cells.truncate(columns);
+        let missing = (columns - cells.len()).min(self.filling);
+        self.filling -= missing;
+        cells.resize(cells.len() + missing, String::new());
+        let aligns = aligns[..cells.len()].to_vec();
         let row = self.tree.add(Kind::TableRow { header }, self.line_number);
         self.tree[row].open = false;
         self.tree.append(table, row);
