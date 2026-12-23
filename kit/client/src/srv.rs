@@ -19,6 +19,8 @@ use hickory_proto::{
     rr::{Name, RData, RecordType},
 };
 
+use crate::Options;
+
 /// A server an SRV record names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -75,14 +77,19 @@ pub fn targets(answer: &[u8], id: u16) -> Result<Option<Vec<Target>>, String> {
         .iter()
         .filter_map(|record| match &record.data {
             RData::SRV(srv) => Some(Target {
-                host: srv.target.to_utf8().trim_end_matches('.').to_owned(),
+                // As the connection uses it: an internationalised name in its ASCII form, so that no look-alike is shown.
+                host: srv.target.to_ascii().trim_end_matches('.').to_owned(),
                 port: srv.port,
                 priority: srv.priority,
                 weight: srv.weight,
             }),
             _ => None,
         })
-        .filter(|target| !target.host.is_empty())
+        // A label in DNS may hold any byte; a `/` or `@` would make another host of the URL.
+        .filter(|target| {
+            !target.host.is_empty()
+                && target.host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
         .collect();
     out.sort_by_key(|target| (target.priority, std::cmp::Reverse(target.weight)));
     Ok(Some(out))
@@ -119,14 +126,26 @@ async fn ask(server: IpAddr, question: &[u8], id: u16) -> Result<Vec<Target>, St
     targets(&answer, id)?.ok_or_else(|| "the answer was cut over TCP too".into())
 }
 
-/// The JMAP servers of a domain, best first; empty if it names none.
+/// Whether the TLS handshake with the host of `session_url` fails – asked without credentials. Such a host is there and
+/// is not who it should be: whoever answers in its place may answer for DNS too, so a password must not go on to the
+/// servers [`lookup`] finds. A host that is not there, or serves no JMAP, is no such sign.
+pub async fn is_tls_refused(session_url: &str, options: &Options) -> crate::Result<bool> {
+    let (origin, _) =
+        crate::split_origin(session_url).ok_or_else(|| crate::Error::Protocol(format!("not a URL: {session_url}")))?;
+    let client = crate::http(origin, &options.user_agent, Some(Duration::from_secs(20)))?;
+    Ok(matches!(client.get(session_url).send().await, Err(error) if error.kind() == kernoid_http::Kind::Tls))
+}
+
+/// The JMAP servers of a domain, best first; empty if it names none. DNS can be forged: ask before a password goes to a
+/// host outside the domain, and see [`is_tls_refused`].
 pub async fn lookup(domain: &str) -> Result<Vec<Target>, String> {
     let resolv_conf = tokio::fs::read_to_string("/etc/resolv.conf").await.unwrap_or_default();
     let servers = name_servers(&resolv_conf);
     if servers.is_empty() {
         return Err("no name server in /etc/resolv.conf".into());
     }
-    let id = u16::try_from(std::process::id() % 65_536).unwrap_or(1) ^ 0x5a5a;
+    // Not to be guessed: with the port, it is all that tells the answer from one somebody else sends (RFC 5452).
+    let id = u16::from_be_bytes(kernoid_crypt::secret::random().map_err(|e| e.to_string())?);
     let question = query(domain, id)?;
     let mut last = String::new();
     for server in servers {
@@ -171,6 +190,48 @@ mod tests {
         assert!(targets(&answer.to_vec().unwrap(), 8).is_err());
         answer.metadata.truncation = true;
         assert_eq!(targets(&answer.to_vec().unwrap(), 7).unwrap(), None);
+    }
+
+    #[test]
+    fn a_target_is_a_host_and_shown_as_it_is_connected_to() {
+        let question = query("firma.example", 7).unwrap();
+        let mut answer = Message::from_vec(&question).unwrap();
+        answer.metadata.message_type = hickory_proto::op::MessageType::Response;
+        let name = Name::from_ascii("_jmap._tcp.firma.example.").unwrap();
+        let labels: [&[&[u8]]; 6] = [
+            &[b"evil.example/", b"firma", b"example"],
+            &[b"evil.example?", b"firma", b"example"],
+            &[b"user@evil", b"example"],
+            &[b"a b", b"firma", b"example"],
+            &[b"xn--frma-3nz", b"example"],
+            &[b"login", b"firma", b"example"],
+        ];
+        for labels in labels {
+            let host = Name::from_labels(labels.iter().copied()).unwrap();
+            answer.answers.push(Record::from_rdata(name.clone(), 300, RData::SRV(SRV::new(1, 1, 443, host))));
+        }
+        let found = targets(&answer.to_vec().unwrap(), 7).unwrap().unwrap();
+        let hosts: Vec<_> = found.iter().map(|t| t.host.as_str()).collect();
+        assert_eq!(hosts, ["xn--frma-3nz.example", "login.firma.example"]);
+    }
+
+    /// Only a failed handshake counts: a closed port, or a server without JMAP, is what the fallback is for.
+    #[tokio::test]
+    async fn a_failed_handshake_is_told_from_a_host_that_is_not_there() {
+        let options = Options::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://127.0.0.1:{}/.well-known/jmap", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut hello = [0; 1024];
+            let _ = stream.read(&mut hello).await;
+            // A fatal alert: handshake_failure (RFC 8446, 6).
+            stream.write_all(&[0x15, 3, 3, 0, 2, 2, 40]).await.unwrap();
+        });
+        assert!(is_tls_refused(&url, &options).await.unwrap());
+        server.await.unwrap();
+        assert!(!is_tls_refused(&url, &options).await.unwrap(), "nobody listens any more");
+        assert!(is_tls_refused("nonsense", &options).await.is_err());
     }
 
     /// Asks the real DNS: `cargo test -- --ignored srv` (needs the network).
