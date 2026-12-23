@@ -156,7 +156,7 @@ class _SpaceVaultViewState extends State<SpaceVaultView> {
     try {
       await work();
     } catch (error) {
-      messenger.show(l.error(errorText(error)));
+      messenger.show(failureText(l, error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -239,7 +239,7 @@ class _SpaceVaultViewState extends State<SpaceVaultView> {
       final path = await _fetch(entry, await saveDirectory());
       messenger.show(l.savedTo(path));
     } catch (error) {
-      messenger.show(l.error(errorText(error)));
+      messenger.show(failureText(l, error));
     }
   }
 

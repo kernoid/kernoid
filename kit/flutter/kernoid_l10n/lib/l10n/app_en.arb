@@ -32,6 +32,7 @@
   "signOut": "Sign out",
   "e2eTitle": "End-to-end encryption",
   "e2eBody": "Coming next: your key is made on this device and unlocked with your passkey. Mail to people with a key is encrypted without a setting, and vaults keep files only you can read.",
+  "held": "Your organisation has to keep this for now: a hold is in force. It cannot be deleted for good.",
   "error": "Something went wrong: {message}",
   "@error": {
     "placeholders": {

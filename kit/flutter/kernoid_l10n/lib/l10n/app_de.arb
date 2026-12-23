@@ -25,6 +25,7 @@
   "signOut": "Abmelden",
   "e2eTitle": "Ende-zu-Ende-Verschlüsselung",
   "e2eBody": "Kommt als Nächstes: Dein Schlüssel entsteht auf diesem Gerät und wird mit deinem Passkey entsperrt. Mail an Menschen mit Schlüssel wird ohne Einstellung verschlüsselt, und Tresore halten Dateien, die nur du lesen kannst.",
+  "held": "Deine Organisation muss das vorerst aufbewahren: Es gilt eine Sperre. Es lässt sich nicht endgültig löschen.",
   "error": "Etwas ist schiefgegangen: {message}",
   "retry": "Erneut versuchen",
   "e2eUnavailable": "Dieser Server bietet keine Ende-zu-Ende-Verschlüsselung.",

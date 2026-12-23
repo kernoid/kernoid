@@ -9,6 +9,7 @@ import 'package:kernoid_ui/ui.dart';
 import 'package:kernoid_shell/widgets/e2e.dart';
 import 'package:kernoid_shell/widgets/states.dart';
 import 'package:kernoid_shell/app/events.dart';
+import 'package:kernoid_shell/feature.dart';
 import 'package:kernoid_shell/app/format.dart';
 import 'package:kernoid_mail/compose.dart';
 
@@ -216,7 +217,7 @@ class ContactPage extends StatelessWidget {
         messenger.show(l.deleted);
         if (context.mounted) Navigator.of(context).pop(true);
       } catch (error) {
-        messenger.show(l.error(errorText(error)));
+        messenger.show(failureText(l, error));
       }
     }
 
@@ -241,12 +242,15 @@ class ContactPage extends StatelessWidget {
               leading: const Icon(KIcons.mail),
               title: Text(email.value),
               subtitle: Text(_labelled(l, l.contactsText.emails, email.labels)),
-              trailing: KIconButton(
-                key: ValueKey('write-to-${email.value}'),
-                tooltip: l.contactsText.writeEmail,
-                icon: KIcons.send,
-                onPressed: () => writeMessage(context, account, to: email.value),
-              ),
+              // Nothing to write with in an account without mail.
+              trailing: account.offers(capability: KCapability.mail)
+                  ? KIconButton(
+                      key: ValueKey('write-to-${email.value}'),
+                      tooltip: l.contactsText.writeEmail,
+                      icon: KIcons.send,
+                      onPressed: () => writeMessage(context, account, to: email.value),
+                    )
+                  : null,
             ),
           for (final phone in c.phones)
             KListRow(

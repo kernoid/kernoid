@@ -4839,7 +4839,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Calendar dco_decode_calendar(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8) throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9) throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return Calendar(
       id: dco_decode_String(arr[0]),
       accountId: dco_decode_String(arr[1]),
@@ -4848,7 +4848,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       color: dco_decode_opt_String(arr[4]),
       sharedBy: dco_decode_opt_String(arr[5]),
       encrypted: dco_decode_bool(arr[6]),
-      shut: dco_decode_opt_box_autoadd_shut(arr[7]),
+      canInvite: dco_decode_bool(arr[7]),
+      shut: dco_decode_opt_box_autoadd_shut(arr[8]),
     );
   }
 
@@ -6094,6 +6095,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_color = sse_decode_opt_String(deserializer);
     var var_sharedBy = sse_decode_opt_String(deserializer);
     var var_encrypted = sse_decode_bool(deserializer);
+    var var_canInvite = sse_decode_bool(deserializer);
     var var_shut = sse_decode_opt_box_autoadd_shut(deserializer);
     return Calendar(
       id: var_id,
@@ -6103,6 +6105,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       color: var_color,
       sharedBy: var_sharedBy,
       encrypted: var_encrypted,
+      canInvite: var_canInvite,
       shut: var_shut,
     );
   }
@@ -7765,6 +7768,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.color, serializer);
     sse_encode_opt_String(self.sharedBy, serializer);
     sse_encode_bool(self.encrypted, serializer);
+    sse_encode_bool(self.canInvite, serializer);
     sse_encode_opt_box_autoadd_shut(self.shut, serializer);
   }
 

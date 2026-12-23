@@ -35,7 +35,7 @@ Future<void> saveBlob(
     );
     messenger.show(l.savedTo(path));
   } catch (error) {
-    messenger.show(l.error(errorText(error)));
+    messenger.show(failureText(l, error));
   }
 }
 
@@ -54,6 +54,6 @@ Future<void> savePart(
     final path = await account.savePart(emailId: emailId, partIndex: part, name: name, directory: directory.path);
     messenger.show(l.savedTo(path));
   } catch (error) {
-    messenger.show(l.error(errorText(error)));
+    messenger.show(failureText(l, error));
   }
 }

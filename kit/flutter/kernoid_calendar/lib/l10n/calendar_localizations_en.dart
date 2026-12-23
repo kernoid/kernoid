@@ -178,14 +178,20 @@ class CalendarLocalizationsEn extends CalendarLocalizations {
   String get noInvitations => 'No invitations from an encrypted calendar yet';
 
   @override
-  String get deleteEncryptedConfirm => 'Delete this event?';
+  String get noInvitationsNoMail => 'Nobody can be invited or told from this calendar: its account has no mail';
 
   @override
-  String get deleteWhichEncrypted => 'Delete only this event or the whole series?';
+  String get answerNoted => 'Your answer is noted; the organizer is not told: this calendar\'s account has no mail';
 
   @override
-  String get instanceEditsOneEncrypted => 'Only this event of the series changes.';
+  String get deleteQuietConfirm => 'Delete this event?';
 
   @override
-  String get deleteRecurringEncryptedConfirm => 'Delete this event with all its repetitions?';
+  String get deleteWhichQuiet => 'Delete only this event or the whole series?';
+
+  @override
+  String get instanceEditsOneQuiet => 'Only this event of the series changes.';
+
+  @override
+  String get deleteRecurringQuietConfirm => 'Delete this event with all its repetitions?';
 }

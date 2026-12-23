@@ -36,9 +36,12 @@ class _Fake implements Kernoid {
   List<Contact> found = [];
   List<AddressBook> books = [_book('home', isDefault: true)];
   bool refuse = false;
+  bool mail = true;
   String? saved;
   final pushes = StreamController<AccountEvent>.broadcast();
 
+  @override
+  bool offers({required String capability}) => mail;
   @override
   Stream<AccountEvent> watch() => pushes.stream;
   @override
@@ -149,5 +152,28 @@ void main() {
     account.refuse = true;
     await _push(tester, account, ['AddressBook']);
     expect(find.text('Dora'), findsOneWidget);
+  });
+
+  testWidgets('a contact is written to where the account has mail, and only shown where it has none', (tester) async {
+    for (final mail in [true, false]) {
+      final account = _Fake()
+        ..mail = mail
+        ..found = [
+          const Contact(
+            id: 'c',
+            accountId: 'A',
+            name: 'Dora',
+            emails: [LabelledValue(value: 'dora@example.org', labels: [])],
+            phones: [],
+            notes: [],
+          ),
+        ];
+      await _show(tester, account);
+      await tester.tap(find.text('Dora'));
+      await tester.pumpAndSettle();
+      expect(find.text('dora@example.org'), findsWidgets);
+      expect(_k('write-to-dora@example.org').evaluate().length, mail ? 1 : 0);
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 }

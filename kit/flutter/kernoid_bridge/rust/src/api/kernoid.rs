@@ -502,6 +502,9 @@ pub struct Calendar {
     pub shared_by: Option<String>,
     /// End-to-end encrypted: nobody is invited from it, and its events stay in it.
     pub encrypted: bool,
+    /// People can be invited from it, and are told of changes: not from an encrypted one, nor from one of the user's own
+    /// account without mail. Of a calendar others share it says yes; the server refuses then if they have none.
+    pub can_invite: bool,
     /// Why its events cannot be read here, for an encrypted calendar; none if they can.
     pub shut: Option<Shut>,
 }
@@ -2286,6 +2289,7 @@ impl Kernoid {
     /// The calendars of every account with calendars – the own ones first.
     pub async fn calendars(&self) -> Result<Vec<Calendar>, KernoidError> {
         let this = self.here();
+        let client = this.client.clone();
         let list = run(async move {
             let mut out = Vec::new();
             for calendar in calendars::calendars(&this.client).await? {
@@ -2302,6 +2306,7 @@ impl Kernoid {
         Ok(list
             .into_iter()
             .map(|(c, shut)| Calendar {
+                can_invite: !c.is_encrypted() && calendars::can_invite(&client, &c.account),
                 writable: c.writable() && shut.is_none(),
                 encrypted: c.is_encrypted(),
                 shut,

@@ -88,6 +88,9 @@ class AppLocalizationsEn extends AppLocalizations {
       'Coming next: your key is made on this device and unlocked with your passkey. Mail to people with a key is encrypted without a setting, and vaults keep files only you can read.';
 
   @override
+  String get held => 'Your organisation has to keep this for now: a hold is in force. It cannot be deleted for good.';
+
+  @override
   String error(String message) {
     return 'Something went wrong: $message';
   }
@@ -96,8 +99,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get retry => 'Try again';
 
   @override
-  String get e2eUnavailable =>
-      'This server does not offer end-to-end encryption.';
+  String get e2eUnavailable => 'This server does not offer end-to-end encryption.';
 
   @override
   String get e2eNoKey =>
@@ -107,8 +109,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get e2eMakeKey => 'Make my key';
 
   @override
-  String get e2eLocked =>
-      'Your key is locked. Enter your recovery code to read encrypted mail and to send encrypted.';
+  String get e2eLocked => 'Your key is locked. Enter your recovery code to read encrypted mail and to send encrypted.';
 
   @override
   String get e2eUnlocked =>
@@ -271,8 +272,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get removePicture => 'Remove picture';
 
   @override
-  String get pictureHint =>
-      'PNG, JPEG or WebP, up to 1 MiB – best square. Others in your organisation see it.';
+  String get pictureHint => 'PNG, JPEG or WebP, up to 1 MiB – best square. Others in your organisation see it.';
 
   @override
   String get emailLanguage => 'Language of emails from kernoid';
@@ -343,12 +343,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String unreadNotifications(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count unread',
-      one: '1 unread',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count unread', one: '1 unread');
     return '$_temp0';
   }
 
@@ -409,8 +404,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noticeWeekly => 'Weekly, in one email';
 
   @override
-  String get noticeSecurity =>
-      'It concerns your security: the email always comes.';
+  String get noticeSecurity => 'It concerns your security: the email always comes.';
 
   @override
   String get noticeTaskAlert => 'Reminders of tasks';

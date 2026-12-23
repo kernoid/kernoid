@@ -71,7 +71,7 @@ class _NoticesPageState extends State<NoticesPage> {
     try {
       await work();
     } catch (error) {
-      messenger.show(l.error(errorText(error)));
+      messenger.show(failureText(l, error));
     }
     // The list follows, as it listens.
     await widget.inbox.refresh();

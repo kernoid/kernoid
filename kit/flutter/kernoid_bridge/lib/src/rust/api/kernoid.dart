@@ -746,6 +746,10 @@ class Calendar {
   /// End-to-end encrypted: nobody is invited from it, and its events stay in it.
   final bool encrypted;
 
+  /// People can be invited from it, and are told of changes: not from an encrypted one, nor from one of the user's own
+  /// account without mail. Of a calendar others share it says yes; the server refuses then if they have none.
+  final bool canInvite;
+
   /// Why its events cannot be read here, for an encrypted calendar; none if they can.
   final Shut? shut;
 
@@ -757,6 +761,7 @@ class Calendar {
     this.color,
     this.sharedBy,
     required this.encrypted,
+    required this.canInvite,
     this.shut,
   });
 
@@ -769,6 +774,7 @@ class Calendar {
       color.hashCode ^
       sharedBy.hashCode ^
       encrypted.hashCode ^
+      canInvite.hashCode ^
       shut.hashCode;
 
   @override
@@ -783,6 +789,7 @@ class Calendar {
           color == other.color &&
           sharedBy == other.sharedBy &&
           encrypted == other.encrypted &&
+          canInvite == other.canInvite &&
           shut == other.shut;
 }
 

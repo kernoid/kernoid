@@ -63,8 +63,10 @@
   "notGivenCalendars": "{names}: end-to-end encrypted, and you were not given the key yet.",
   "@notGivenCalendars": {"placeholders": {"names": {"type": "String"}}},
   "noInvitations": "No invitations from an encrypted calendar yet",
-  "deleteEncryptedConfirm": "Delete this event?",
-  "deleteWhichEncrypted": "Delete only this event or the whole series?",
-  "instanceEditsOneEncrypted": "Only this event of the series changes.",
-  "deleteRecurringEncryptedConfirm": "Delete this event with all its repetitions?"
+  "noInvitationsNoMail": "Nobody can be invited or told from this calendar: its account has no mail",
+  "answerNoted": "Your answer is noted; the organizer is not told: this calendar's account has no mail",
+  "deleteQuietConfirm": "Delete this event?",
+  "deleteWhichQuiet": "Delete only this event or the whole series?",
+  "instanceEditsOneQuiet": "Only this event of the series changes.",
+  "deleteRecurringQuietConfirm": "Delete this event with all its repetitions?"
 }
