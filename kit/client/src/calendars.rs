@@ -600,7 +600,8 @@ fn made_and_refused(result: &Value) -> (usize, Vec<String>) {
 /// What an instance of a series may differ in from its series.
 pub(crate) const OVERRIDDEN: [&str; 6] = ["title", "start", "duration", "showWithoutTime", "description", "locations"];
 
-/// Changes one instance of `series`: its override in the event's `recurrenceOverrides`.
+/// Changes one instance of `series`: its override in the event's `recurrenceOverrides`, where what else it says – what
+/// is attached to that one, reminders of its own – stays.
 pub async fn update_instance(
     client: &Client,
     series: &Event,
@@ -608,7 +609,21 @@ pub async fn update_instance(
     form: &EventForm,
     own: &str,
 ) -> Result<()> {
-    override_instance(client, series, recurrence_id, Value::Object(instance_patch(form, own, &series.time_zone))).await
+    let patch = instance_patch(form, own, &series.time_zone);
+    let before = series.recurrence_overrides.as_ref().and_then(|all| all.get(recurrence_id));
+    override_instance(client, series, recurrence_id, Value::Object(changed_override(before, patch))).await
+}
+
+/// The override of an instance, changed: what it said of a property – or of a part of it – goes with it, what else it
+/// says stays. The zone is in the patch only where it differs from the series'.
+fn changed_override(before: Option<&Value>, patch: serde_json::Map<String, Value>) -> serde_json::Map<String, Value> {
+    let mut one = before.and_then(Value::as_object).cloned().unwrap_or_default();
+    one.retain(|path, _| {
+        let name = path.split('/').next().unwrap_or(path);
+        !["excluded", "timeZone"].contains(&name) && !patch.contains_key(name)
+    });
+    one.extend(patch);
+    one
 }
 
 /// What a form says of one instance of a series in `zone`.
@@ -658,6 +673,18 @@ pub fn local_time_zone() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_instance_changed_again_keeps_what_else_it_says() {
+        let before = json!({
+            "title": "Rehearsal", "timeZone": "Asia/Tokyo", "locations/a/name": "Hall", "links": { "a": {} },
+            "alerts/x": null, "excluded": false,
+        });
+        let patch = json!({ "title": "Concert", "locations": null });
+        let after = changed_override(Some(&before), patch.as_object().unwrap().clone());
+        let kept = json!({ "title": "Concert", "locations": null, "links": { "a": {} }, "alerts/x": null });
+        assert_eq!(Value::Object(after), kept);
+    }
 
     #[test]
     fn durations() {

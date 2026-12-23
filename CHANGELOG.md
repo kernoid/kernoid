@@ -531,6 +531,9 @@ read either. Nothing else about services needs care while both run.
   instance stays the last.
 - The web app's form of a task that repeats dropped every single change, ticks too, when a date changed. "All tasks of the
   series" now shows the date the series begins at, as for events.
+- **One event of a series kept nothing else of its own when it was changed again** through the Rust SDK, and so in the
+  app kit and the terminal app: a file attached to it alone, a reminder or its busy status were lost
+  (`calendars::update_instance`).
 - The app kit moved an event made in another time zone by the hours between when anything in it was changed.
 - The web app says so where an erasure begins at once and cannot be withdrawn – no grace period is set –, names holds on
   single objects, and says that a deleted tenant is deleted again after an older backup is restored.
