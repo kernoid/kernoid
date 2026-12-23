@@ -7,7 +7,8 @@
 //! [`Relay::new`] is the relay of an installation of kernoid: in its PostgreSQL, with originals larger than 64 KiB in
 //! object storage through `BlobStore`, the tenants' quotas and the accounts' vaults. [`Relay::alone`] is a relay without
 //! kernoid around it, in a program of its own: in PostgreSQL or – with the feature `sqlite` – in one file of SQLite, which
-//! holds the originals, too.
+//! holds the originals, too. With the feature `program` it is a program ready to run (`program`): `kernoid-relay`, and
+//! `kernoid relay-alone`.
 //!
 //! A program's spaces are reached below `/relay/<scheme>/v2/spaces/{space}/`, `<scheme>` being the program's domain
 //! (`kernoid`, `example` …) as `relay.domains` allows it. The first version of the protocol (`/v1/`: member lists and
@@ -15,10 +16,14 @@
 
 mod around;
 /// The relay's spaces as a holder of personal data (KPR 0020).
+#[cfg(feature = "installation")]
 pub mod holder;
 /// A server as one more node of spaces of streams (KPR 0012, 15), with the feature `node`.
 #[cfg(feature = "node")]
 pub mod node;
+/// A relay by itself as a program: its commands, configuration, founding keys and server.
+#[cfg(feature = "program")]
+pub mod program;
 mod tables;
 mod v2;
 
@@ -41,7 +46,12 @@ use axum::{
 };
 use kernoid_base::SpaceId;
 use kernoid_crypt::Domain;
-use kernoid_db::{Db, Find, Isolation, Retry, op::is, transaction};
+use kernoid_db::{
+    Db, Find, Isolation, Retry,
+    op::{self, is},
+    transaction,
+};
+#[cfg(feature = "installation")]
 use kernoid_store::{BlobStore, PgPool};
 use serde::Serialize;
 use serde_json::json;
@@ -71,6 +81,11 @@ pub struct Founder {
 pub trait Founders: Send + Sync + std::fmt::Debug + 'static {
     /// The account whose token `kernoid-session` carries, of the instance the request is for; None if none is valid.
     fn founder<'a>(&'a self, extensions: &'a Extensions, headers: &'a HeaderMap) -> BoxFuture<'a, Option<Founder>>;
+
+    /// What is told to who founds a space without one, where not anyone may.
+    fn refusal(&self) -> &'static str {
+        "founding a space needs an account"
+    }
 }
 
 /// The relay of an installation, or one alone.
@@ -124,6 +139,7 @@ impl From<kernoid_db::Error> for RelayError {
     }
 }
 
+#[cfg(feature = "installation")]
 impl From<sqlx::Error> for RelayError {
     fn from(error: sqlx::Error) -> Self {
         tracing::error!(%error, "relay: database");
@@ -131,6 +147,7 @@ impl From<sqlx::Error> for RelayError {
     }
 }
 
+#[cfg(feature = "installation")]
 impl From<kernoid_store::BlobError> for RelayError {
     fn from(error: kernoid_store::BlobError) -> Self {
         tracing::error!(%error, "relay: object storage");
@@ -181,6 +198,7 @@ pub struct SpaceInfo {
 impl Relay {
     /// The relay of an installation of kernoid, for the programs `domains` names (their schemes); `open_for` lets anyone
     /// found a space, kept for that tenant.
+    #[cfg(feature = "installation")]
     pub fn new(
         db: PgPool,
         blobs: BlobStore,
@@ -198,14 +216,29 @@ impl Relay {
     /// a file store, accounts that are deactivated, sealing under a tenant's key – content is sealed end to end anyway –,
     /// the administration's API.
     pub fn alone(db: impl Into<Db>, domains: &[String], open_for: Option<Uuid>, founders: Arc<dyn Founders>) -> Self {
-        Self::with(db.into(), Around::Nothing { quota: None }, domains, open_for, founders)
+        Self::with(db.into(), Around::Nothing { limits: around::Limits::default() }, domains, open_for, founders)
     }
 
     /// What each tenant's spaces may take together on a relay alone, in bytes. In kernoid tenants have quotas of their
     /// own, and this changes nothing.
-    pub fn with_quota(mut self, bytes: u64) -> Self {
-        if let Around::Nothing { quota } = &mut self.around {
-            *quota = Some(i64::try_from(bytes).unwrap_or(i64::MAX));
+    pub fn with_quota(self, bytes: u64) -> Self {
+        self.limit(|limits| limits.tenant = Some(i64::try_from(bytes).unwrap_or(i64::MAX)))
+    }
+
+    /// What one space may take on a relay alone, in bytes.
+    pub fn with_space_quota(self, bytes: u64) -> Self {
+        self.limit(|limits| limits.space = Some(i64::try_from(bytes).unwrap_or(i64::MAX)))
+    }
+
+    /// How many spaces a tenant may have on a relay alone.
+    pub fn with_max_spaces(self, spaces: u32) -> Self {
+        self.limit(|limits| limits.spaces = Some(spaces))
+    }
+
+    #[cfg_attr(not(feature = "installation"), allow(irrefutable_let_patterns))]
+    fn limit(mut self, set: impl FnOnce(&mut around::Limits)) -> Self {
+        if let Around::Nothing { limits } = &mut self.around {
+            set(limits);
         }
         self
     }
@@ -227,7 +260,8 @@ impl Relay {
         self.domains.get(scheme).copied().ok_or_else(|| refused(StatusCode::NOT_FOUND, "no such program here"))
     }
 
-    /// Refuses `more` bytes when the tenant's spaces would take more than its relay quota.
+    /// Refuses `more` bytes when the tenant's spaces would take more than its relay quota in kernoid. A relay alone
+    /// keeps its limits in the transaction that writes (`v2`).
     async fn within_quota(&self, tenant: Uuid, more: i64) -> Result<(), RelayError> {
         let Some(quota) = self.around.quota(tenant).await? else { return Ok(()) };
         if self.used(tenant).await?.saturating_add(more) > quota {
@@ -275,6 +309,13 @@ impl Relay {
         Ok(removed)
     }
 
+    /// Removes the requests to join that waited longer than a day; how many. A program of a relay alone does it now and
+    /// then: it is otherwise done only when another request comes.
+    pub async fn remove_expired_requests(&self) -> Result<u64, kernoid_db::Error> {
+        let old = op::below("received_at", op::ago(REQUEST_LIFETIME));
+        self.db.remove_all(tables::of("relay_requests").all().when(old)).await
+    }
+
     /// Reads the roster of a space anew the next time.
     fn forget(&self, space: &str) {
         self.rosters.lock().expect("no panic while held").remove(space);
@@ -282,6 +323,7 @@ impl Relay {
 
     /// Removes the spaces of vaults destroyed in kernoid's file store (KPR 0006, 10), at most `batch` of them; returns
     /// how many were done.
+    #[cfg(feature = "installation")]
     pub async fn remove_destroyed_vaults(&self, batch: i64) -> Result<usize, kernoid_db::Error> {
         if matches!(self.around, Around::Nothing { .. }) {
             return Ok(0);
