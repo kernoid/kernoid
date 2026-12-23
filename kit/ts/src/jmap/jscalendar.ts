@@ -32,8 +32,9 @@ export interface Relation {
 
 export interface CalendarLink {
   "@type"?: "Link";
+  /** A link to somewhere else. */
   href?: string;
-  /** Instead of `href` when setting: data uploaded before. */
+  /** Instead of `href`: what is attached. Uploaded before when setting, and to download with when reading. */
   blobId?: Id;
   contentType?: string;
   size?: number;

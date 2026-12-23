@@ -29,6 +29,8 @@ reactivates the account.
   `attachments=false` –, a person's archive as files; imports and invitations with contents that made them too large are taken.
   CalDAV gives attachments out by an address that works with the same login, CardDAV pictures in the contact, and neither
   loses one when a program writes the object back; a `PUT` may be up to 8 MiB with a file in it, of which the text is 1 MiB.
+  The SDKs have both typed; in Rust `kernoid_client::attachments` attaches, removes and sets a contact's photo, and what is
+  written to a file or into another account has its attachments in it.
 - **`calendars` is an account's service of its own** (KPR 0003, 4; migration 0152) beside `mail` and `files`: calendars, tasks
   and contacts, for people without a mailbox too – who registered with an address from elsewhere or came through a provider.
   A tenant gives it to everybody with the rule `calendars: all`. Who has or gets mail keeps calendars as before: by default

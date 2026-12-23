@@ -91,6 +91,10 @@ extension type ContactCard(Json json) implements JmapObject {
     ].join(' ');
   }
 
+  /// Its photo: at a `uri`, or – to download – a `blobId`. An upload becomes one with
+  /// `{'media': {'p': {'@type': 'Media', 'kind': 'photo', 'blobId': uploaded.blobId, 'mediaType': uploaded.type}}}`.
+  Json? get photo => mapOf<Json>(json['media']).values.where((one) => one['kind'] == 'photo').firstOrNull;
+
   /// The mail addresses.
   List<String> get emails => [for (final one in mapOf<Json>(json['emails']).values) one['address']! as String];
 

@@ -7,6 +7,7 @@
 //! the terminal app and the apps share it.
 
 pub mod account;
+pub mod attachments;
 pub mod calendars;
 #[cfg(feature = "collections")]
 pub mod collections;

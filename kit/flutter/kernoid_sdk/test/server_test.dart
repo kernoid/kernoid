@@ -381,6 +381,21 @@ void main() {
       final series = (await client.get(Task.type, account, ids: [water.id])).list.single;
       expect(series.progress, Progress.needsAction);
 
+      // Attached: uploaded, named, read by who may read the task, and taken away again.
+      final minutes = utf8.encode('What we agreed on');
+      final uploaded = await client.upload(account, minutes, type: 'text/plain');
+      final link = CalendarLink.attachment(blobId: uploaded.blobId, title: 'Minutes.txt', contentType: uploaded.type);
+      await client.update(Task.type, account, child.id, {
+        'links': {'a': link},
+      });
+      Future<CalendarLink?> attached() async =>
+          (await client.get(Task.type, account, ids: [child.id])).list.single.links['a'];
+      final file = (await attached())!;
+      expect((file.title, file.contentType, file.size), ('Minutes.txt', 'text/plain', minutes.length));
+      expect(await client.download(account, file.blobId!), minutes);
+      await client.update(Task.type, account, child.id, {'links/a': null});
+      expect(await attached(), isNull);
+
       await expectLater(
         client.update(Task.type, account, child.id, {'percentComplete': 101}),
         throwsA(isA<SetException>().having((e) => e.properties, 'properties', ['percentComplete'])),

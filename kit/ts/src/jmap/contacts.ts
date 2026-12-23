@@ -86,6 +86,7 @@ export interface ContactCard {
   anniversaries?: Record<Id, { kind: string; date: Record<string, unknown> }>;
   notes?: Record<Id, { note: string; created?: UtcDate; author?: { name?: string; uri?: string } }>;
   links?: Record<Id, Labelled & { uri: string; kind?: string; mediaType?: string }>;
+  /** Pictures (`photo`, `logo`) and sounds: at a `uri`, or – uploaded before, to download – a `blobId`. */
   media?: Record<Id, Labelled & { kind: string; uri?: string; blobId?: Id; mediaType?: string }>;
   /** Of a group: its members' `uid`s. */
   members?: SetOf;
