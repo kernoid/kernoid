@@ -71,8 +71,11 @@ class _EventFormPageState extends State<EventFormPage> {
   late String? _repeat = widget.draft.repeat;
   bool _busy = false;
 
-  /// Nobody is invited from an encrypted calendar.
-  bool get _encrypted => widget.calendars.any((c) => c.encrypted && '${c.accountId}/${c.id}' == _calendar);
+  Calendar? get _chosen => widget.calendars.where((c) => '${c.accountId}/${c.id}' == _calendar).firstOrNull;
+
+  /// Nobody is invited from an encrypted calendar, nor from one whose account has no mail.
+  bool get _encrypted => _chosen?.encrypted ?? false;
+  bool get _canInvite => _chosen?.canInvite ?? true;
   String? _error;
 
   @override
@@ -141,6 +144,9 @@ class _EventFormPageState extends State<EventFormPage> {
         description: _description.text,
         participants: _encrypted
             ? const []
+            // Who is in the event stays, though nobody can be added.
+            : !_canInvite
+            ? widget.draft.participants
             : _invite.text.split(RegExp(r'[,;\s]+')).where((a) => a.contains('@')).toList(),
         repeat: _repeat,
       );
@@ -278,6 +284,8 @@ class _EventFormPageState extends State<EventFormPage> {
               const SizedBox(height: 8),
               if (_encrypted)
                 Text(l.calendarText.noInvitations, style: KText.small(context.k))
+              else if (!_canInvite)
+                Text(l.calendarText.noInvitationsNoMail, style: KText.small(context.k))
               else
                 KTextFormField(
                   key: const ValueKey('event-invite'),
@@ -298,7 +306,7 @@ class _EventFormPageState extends State<EventFormPage> {
             if (one) ...[
               const SizedBox(height: 8),
               Text(
-                _encrypted ? l.calendarText.instanceEditsOneEncrypted : l.calendarText.instanceEditsOne,
+                _canInvite ? l.calendarText.instanceEditsOne : l.calendarText.instanceEditsOneQuiet,
                 style: KText.small(context.k),
               ),
             ] else if (widget.eventId != null && widget.draft.repeat != null) ...[

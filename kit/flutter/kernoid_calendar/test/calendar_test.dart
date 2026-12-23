@@ -8,11 +8,18 @@ import 'package:kernoid_calendar/calendar.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_ui/ui.dart';
 
-Calendar _calendar(String id, {bool encrypted = false, Shut? shut}) =>
-    Calendar(id: id, accountId: 'A', name: 'Calendar $id', writable: shut == null, encrypted: encrypted, shut: shut);
+Calendar _calendar(String id, {bool encrypted = false, bool mail = true, Shut? shut}) => Calendar(
+  id: id,
+  accountId: 'A',
+  name: 'Calendar $id',
+  writable: shut == null,
+  encrypted: encrypted,
+  canInvite: mail && !encrypted,
+  shut: shut,
+);
 
 /// An event today, all day, in a calendar.
-Event _event(String title, {String calendar = 'home', String? recurrenceId}) {
+Event _event(String title, {String calendar = 'home', String? recurrenceId, String? invitationKey}) {
   String day(int ahead) {
     final day = DateTime.now().add(Duration(days: ahead));
     return DateTime(day.year, day.month, day.day).toIso8601String();
@@ -31,6 +38,7 @@ Event _event(String title, {String calendar = 'home', String? recurrenceId}) {
     recurring: recurrenceId != null,
     recurrenceId: recurrenceId,
     participants: const [],
+    invitationKey: invitationKey,
     editable: true,
   );
 }
@@ -40,6 +48,13 @@ class _Fake implements Kernoid {
   List<Calendar> list = [_calendar('home')];
   List<Event> found = [];
   bool refuse = false;
+
+  /// Who is in the event that is changed, and in which calendar it is.
+  List<String> invited = const [];
+  String calendar = 'sealed';
+
+  /// Why nothing can be deleted.
+  String? held;
   final pushes = StreamController<AccountEvent>.broadcast();
   EventDraft? saved;
   final instances = <String>[];
@@ -74,7 +89,7 @@ class _Fake implements Kernoid {
 
   @override
   Future<EventDraft> eventDraft({required String accountId, required String eventId}) async => EventDraft(
-    calendarId: 'sealed',
+    calendarId: calendar,
     accountId: 'A',
     title: eventId,
     allDay: true,
@@ -82,8 +97,20 @@ class _Fake implements Kernoid {
     end: '2027-01-09T00:00:00',
     location: '',
     description: '',
-    participants: const [],
+    participants: invited,
   );
+  @override
+  Future<void> answerEvent({
+    required String accountId,
+    required String eventId,
+    required String invitationKey,
+    required String status,
+  }) async {}
+  @override
+  Future<void> deleteEvent({required String accountId, required String eventId}) async {
+    if (held case final message?) throw KernoidError(unauthorized: false, message: message);
+  }
+
   @override
   Future<void> saveInstance({
     required String accountId,
@@ -240,6 +267,59 @@ void main() {
     await tester.tap(_k('save-event'));
     await tester.pumpAndSettle();
     expect((account.saved?.title, _k('confirm-action').evaluate().length), ('Weekly', 0));
+    await tester.pump(const Duration(seconds: 31));
+  });
+
+  testWidgets('nobody is invited from a calendar whose account has no mail; who is in an event stays', (tester) async {
+    const none = 'Nobody can be invited or told from this calendar: its account has no mail';
+    final account = _Fake()
+      ..list = [_calendar('home', mail: false)]
+      ..calendar = 'home'
+      ..invited = ['bob@example.org']
+      ..found = [_event('Picnic', invitationKey: 'p1')];
+    await _show(tester, account);
+    await tester.tap(_k('new-event'));
+    await tester.pumpAndSettle();
+    expect((_k('event-invite').evaluate().length, find.text(none).evaluate().length), (0, 1));
+    await tester.enterText(_k('event-title'), 'Alone');
+    await tester.tap(_k('save-event'));
+    await tester.pumpAndSettle();
+    expect(account.saved!.title, 'Alone');
+    expect(account.saved!.participants, isEmpty);
+
+    await tester.tap(find.text('Picnic'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('answer-accepted'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('the organizer is not told'), findsOneWidget);
+    await tester.tap(_k('delete-event'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete this event?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('edit-event'));
+    await tester.pumpAndSettle();
+    expect((_k('event-invite').evaluate().length, find.text(none).evaluate().length), (0, 1));
+    await tester.tap(_k('save-event'));
+    await tester.pumpAndSettle();
+    expect(account.saved!.title, 'Picnic');
+    expect(account.saved!.participants, ['bob@example.org']);
+    await tester.pump(const Duration(seconds: 31));
+  });
+
+  testWidgets('an event a hold keeps says so, not that something went wrong', (tester) async {
+    final account = _Fake()
+      ..found = [_event('Evidence')]
+      ..held = 'forbidden: a hold is in force: this cannot be deleted for good';
+    await _show(tester, account);
+    await tester.tap(find.text('Evidence'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('delete-event'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('confirm-delete'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Your organisation has to keep this for now'), findsOneWidget);
+    expect(find.textContaining('Something went wrong'), findsNothing);
     await tester.pump(const Duration(seconds: 31));
   });
 

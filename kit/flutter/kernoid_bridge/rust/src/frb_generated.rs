@@ -7107,6 +7107,7 @@ impl SseDecode for crate::api::kernoid::Calendar {
         let mut var_color = <Option<String>>::sse_decode(deserializer);
         let mut var_sharedBy = <Option<String>>::sse_decode(deserializer);
         let mut var_encrypted = <bool>::sse_decode(deserializer);
+        let mut var_canInvite = <bool>::sse_decode(deserializer);
         let mut var_shut = <Option<crate::api::kernoid::Shut>>::sse_decode(deserializer);
         return crate::api::kernoid::Calendar {
             id: var_id,
@@ -7116,6 +7117,7 @@ impl SseDecode for crate::api::kernoid::Calendar {
             color: var_color,
             shared_by: var_sharedBy,
             encrypted: var_encrypted,
+            can_invite: var_canInvite,
             shut: var_shut,
         };
     }
@@ -8870,6 +8872,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::kernoid::Calendar {
             self.color.into_into_dart().into_dart(),
             self.shared_by.into_into_dart().into_dart(),
             self.encrypted.into_into_dart().into_dart(),
+            self.can_invite.into_into_dart().into_dart(),
             self.shut.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -9951,6 +9954,7 @@ impl SseEncode for crate::api::kernoid::Calendar {
         <Option<String>>::sse_encode(self.color, serializer);
         <Option<String>>::sse_encode(self.shared_by, serializer);
         <bool>::sse_encode(self.encrypted, serializer);
+        <bool>::sse_encode(self.can_invite, serializer);
         <Option<crate::api::kernoid::Shut>>::sse_encode(self.shut, serializer);
     }
 }

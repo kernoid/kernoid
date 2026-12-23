@@ -21,7 +21,7 @@ class ErrorView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(l.error(errorText(error)), textAlign: TextAlign.center),
+            Text(failureText(l, error), textAlign: TextAlign.center),
             const SizedBox(height: 12),
             KButton(onPressed: onRetry, label: l.retry),
           ],

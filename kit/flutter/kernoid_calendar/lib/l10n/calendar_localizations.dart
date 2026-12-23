@@ -398,29 +398,41 @@ abstract class CalendarLocalizations {
   /// **'No invitations from an encrypted calendar yet'**
   String get noInvitations;
 
-  /// No description provided for @deleteEncryptedConfirm.
+  /// No description provided for @noInvitationsNoMail.
+  ///
+  /// In en, this message translates to:
+  /// **'Nobody can be invited or told from this calendar: its account has no mail'**
+  String get noInvitationsNoMail;
+
+  /// No description provided for @answerNoted.
+  ///
+  /// In en, this message translates to:
+  /// **'Your answer is noted; the organizer is not told: this calendar\'s account has no mail'**
+  String get answerNoted;
+
+  /// No description provided for @deleteQuietConfirm.
   ///
   /// In en, this message translates to:
   /// **'Delete this event?'**
-  String get deleteEncryptedConfirm;
+  String get deleteQuietConfirm;
 
-  /// No description provided for @deleteWhichEncrypted.
+  /// No description provided for @deleteWhichQuiet.
   ///
   /// In en, this message translates to:
   /// **'Delete only this event or the whole series?'**
-  String get deleteWhichEncrypted;
+  String get deleteWhichQuiet;
 
-  /// No description provided for @instanceEditsOneEncrypted.
+  /// No description provided for @instanceEditsOneQuiet.
   ///
   /// In en, this message translates to:
   /// **'Only this event of the series changes.'**
-  String get instanceEditsOneEncrypted;
+  String get instanceEditsOneQuiet;
 
-  /// No description provided for @deleteRecurringEncryptedConfirm.
+  /// No description provided for @deleteRecurringQuietConfirm.
   ///
   /// In en, this message translates to:
   /// **'Delete this event with all its repetitions?'**
-  String get deleteRecurringEncryptedConfirm;
+  String get deleteRecurringQuietConfirm;
 }
 
 class _CalendarLocalizationsDelegate extends LocalizationsDelegate<CalendarLocalizations> {

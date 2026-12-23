@@ -165,7 +165,7 @@ class _TasksPageState extends State<TasksPage> {
     try {
       await work();
     } catch (error) {
-      messenger.show(l.error(errorText(error)));
+      messenger.show(failureText(l, error));
       return false;
     }
     if (mounted) await _load(silent: true);
@@ -223,7 +223,7 @@ class _TasksPageState extends State<TasksPage> {
       final count = await widget.account.countTasks(accountId: list.accountId, listId: list.id);
       question = l.tasksText.deleteTaskListConfirm(count, ownName(l, list));
     } catch (error) {
-      messenger.show(l.error(errorText(error)));
+      messenger.show(failureText(l, error));
       return;
     }
     if (!mounted || !await confirmAction(context, text: question, confirm: l.delete, danger: true)) return;
@@ -384,7 +384,7 @@ class _TasksPageState extends State<TasksPage> {
     try {
       draft = await widget.account.taskDraft(accountId: task.accountId, id: id);
     } catch (error) {
-      messenger.show(l.error(errorText(error)));
+      messenger.show(failureText(l, error));
       return;
     }
     if (!mounted) return;

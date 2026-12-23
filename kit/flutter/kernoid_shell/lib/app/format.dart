@@ -67,3 +67,12 @@ String errorText(Object error) => switch (error) {
   PlatformException(:final message, :final code) => message ?? code,
   _ => error.toString(),
 };
+
+/// How kernoid's words begin where a hold refuses a deletion (KPR 0020, 5.2): not a matter of permissions.
+const _held = 'forbidden: a hold is in force';
+
+/// What went wrong, for the person: that a hold keeps something from being deleted in their language, else the message.
+String failureText(AppLocalizations l, Object error) {
+  final text = errorText(error);
+  return text.startsWith(_held) ? l.held : l.error(text);
+}

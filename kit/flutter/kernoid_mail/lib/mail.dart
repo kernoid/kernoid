@@ -314,7 +314,7 @@ class _MailPageState extends State<MailPage> {
       });
       _refreshCounts();
     } catch (error) {
-      messenger.show(l.error(errorText(error)));
+      messenger.show(failureText(l, error));
     }
   }
 
@@ -447,7 +447,7 @@ class _MailPageState extends State<MailPage> {
         if (inbox != null) _select(accountId, inbox);
       }
     } catch (error) {
-      messenger.show(l.error(errorText(error)));
+      messenger.show(failureText(l, error));
     }
   }
 

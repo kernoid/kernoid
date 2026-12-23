@@ -99,7 +99,7 @@ Future<void> openElsewhere(
       messenger.show(l.filesText.noAppFor(name));
     }
   } catch (error) {
-    messenger.show(l.error(errorText(error)));
+    messenger.show(failureText(l, error));
   }
 }
 

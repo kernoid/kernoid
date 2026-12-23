@@ -256,7 +256,7 @@ class _FilesPageState extends State<FilesPage> {
     try {
       await work();
     } catch (error) {
-      messenger.show(l.error(errorText(error)));
+      messenger.show(failureText(l, error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -515,7 +515,7 @@ class _FilesPageState extends State<FilesPage> {
       final path = await _fetch(node, directory);
       messenger.show(l.savedTo(path));
     } catch (error) {
-      messenger.show(l.error(errorText(error)));
+      messenger.show(failureText(l, error));
     }
   }
 

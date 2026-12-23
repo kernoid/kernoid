@@ -538,6 +538,10 @@ read either. Nothing else about services needs care while both run.
 - The web app says so where an erasure begins at once and cannot be withdrawn – no grace period is set –, names holds on
   single objects, and says that a deleted tenant is deleted again after an older backup is restored.
   `/v1/account/privacy` tells the days (`grace_days`).
+- The app kit offers no participants in a calendar whose account has no mail, and says why – the refusal came only on
+  saving; who is in an event already stays. `Calendar` of the bridge says it (`can_invite`). Nor does it say there that
+  others hear of a deletion or an answer, or offer to write to a contact.
+- Where a hold refuses a deletion, the app kit says so in the person's language, as the web app does.
 - The web app works for accounts without mail: they can make a key for encrypted calendars, task lists and address books,
   which failed, and are offered neither participants nor settings for mail; how
   programs connect names only what the account has.

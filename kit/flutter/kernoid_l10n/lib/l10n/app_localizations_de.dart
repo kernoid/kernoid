@@ -88,6 +88,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Kommt als Nächstes: Dein Schlüssel entsteht auf diesem Gerät und wird mit deinem Passkey entsperrt. Mail an Menschen mit Schlüssel wird ohne Einstellung verschlüsselt, und Tresore halten Dateien, die nur du lesen kannst.';
 
   @override
+  String get held =>
+      'Deine Organisation muss das vorerst aufbewahren: Es gilt eine Sperre. Es lässt sich nicht endgültig löschen.';
+
+  @override
   String error(String message) {
     return 'Etwas ist schiefgegangen: $message';
   }
@@ -96,8 +100,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get retry => 'Erneut versuchen';
 
   @override
-  String get e2eUnavailable =>
-      'Dieser Server bietet keine Ende-zu-Ende-Verschlüsselung.';
+  String get e2eUnavailable => 'Dieser Server bietet keine Ende-zu-Ende-Verschlüsselung.';
 
   @override
   String get e2eNoKey =>
@@ -133,8 +136,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get compatibleKind => 'kompatibel (Curve25519)';
 
   @override
-  String get tenantRecovers =>
-      'Deine Organisation kann deinen Schlüssel wiederherstellen.';
+  String get tenantRecovers => 'Deine Organisation kann deinen Schlüssel wiederherstellen.';
 
   @override
   String get recoveryTitle => 'Dein Wiederherstellungscode';
@@ -226,8 +228,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get create => 'Anlegen';
 
   @override
-  String get appPasswordWrong =>
-      'Die Adresse oder das App-Passwort ist falsch.';
+  String get appPasswordWrong => 'Die Adresse oder das App-Passwort ist falsch.';
 
   @override
   String get drive => 'Ablage';
@@ -405,8 +406,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get noticeWeekly => 'Wöchentlich, in einer E-Mail';
 
   @override
-  String get noticeSecurity =>
-      'Betrifft deine Sicherheit: Die E-Mail kommt immer.';
+  String get noticeSecurity => 'Betrifft deine Sicherheit: Die E-Mail kommt immer.';
 
   @override
   String get noticeTaskAlert => 'Erinnerungen an Aufgaben';
@@ -415,8 +415,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get noticePasswordSet => 'Dein Passwort wurde neu gesetzt';
 
   @override
-  String get noticeLinkArrivals =>
-      'Dateien, die über einen deiner Links hinzukamen';
+  String get noticeLinkArrivals => 'Dateien, die über einen deiner Links hinzukamen';
 
   @override
   String get noticeWebhookPaused => 'Ein Webhook erhält nichts mehr';

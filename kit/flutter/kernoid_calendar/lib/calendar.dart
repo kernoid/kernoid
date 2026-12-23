@@ -570,9 +570,9 @@ class _EventPageState extends State<EventPage> {
   bool _busy = false;
   bool _answered = false;
 
-  /// The event is in an encrypted calendar: nobody was invited.
-  bool get _encrypted => widget.calendars.any(
-    (c) => c.encrypted && c.accountId == widget.event.accountId && widget.event.calendarIds.contains(c.id),
+  /// Nobody hears of what is done to the event: its calendar is encrypted, or its account has no mail.
+  bool get _quiet => widget.calendars.any(
+    (c) => !c.canInvite && c.accountId == widget.event.accountId && widget.event.calendarIds.contains(c.id),
   );
 
   Future<void> _answer(String status) async {
@@ -589,9 +589,9 @@ class _EventPageState extends State<EventPage> {
       );
       _answered = true;
       if (mounted) setState(() => _status = status);
-      messenger.show(l.calendarText.answerSent);
+      messenger.show(_quiet ? l.calendarText.answerNoted : l.calendarText.answerSent);
     } catch (error) {
-      messenger.show(l.error(errorText(error)));
+      messenger.show(failureText(l, error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -636,7 +636,16 @@ class _EventPageState extends State<EventPage> {
           : await widget.account.eventDraft(accountId: e.accountId, eventId: e.eventId);
       if (!mounted) return;
       final calendars = widget.calendars.isEmpty
-          ? [Calendar(id: draft.calendarId, accountId: draft.accountId, name: '', writable: true, encrypted: false)]
+          ? [
+              Calendar(
+                id: draft.calendarId,
+                accountId: draft.accountId,
+                name: '',
+                writable: true,
+                encrypted: false,
+                canInvite: true,
+              ),
+            ]
           : widget.calendars;
       final saved = await Navigator.of(context).push<bool>(
         KPageRoute(
@@ -655,7 +664,7 @@ class _EventPageState extends State<EventPage> {
         Navigator.of(context).pop(true);
       }
     } catch (error) {
-      messenger.show(l.error(errorText(error)));
+      messenger.show(failureText(l, error));
     }
   }
 
@@ -665,14 +674,14 @@ class _EventPageState extends State<EventPage> {
     final messenger = KToast.of(context);
     final bool? one;
     if (e.recurrenceId != null) {
-      one = await _which(_encrypted ? l.calendarText.deleteWhichEncrypted : l.calendarText.deleteWhich);
+      one = await _which(_quiet ? l.calendarText.deleteWhichQuiet : l.calendarText.deleteWhich);
     } else {
       final sure = await showKDialog<bool>(
         context,
         builder: (context) => KDialog(
-          content: Text(switch ((_encrypted, e.recurring)) {
-            (true, true) => l.calendarText.deleteRecurringEncryptedConfirm,
-            (true, false) => l.calendarText.deleteEncryptedConfirm,
+          content: Text(switch ((_quiet, e.recurring)) {
+            (true, true) => l.calendarText.deleteRecurringQuietConfirm,
+            (true, false) => l.calendarText.deleteQuietConfirm,
             (false, true) => l.calendarText.deleteRecurringConfirm,
             (false, false) => l.calendarText.deleteEventConfirm,
           }),
@@ -699,7 +708,7 @@ class _EventPageState extends State<EventPage> {
       messenger.show(l.deleted);
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
-      messenger.show(l.error(errorText(error)));
+      messenger.show(failureText(l, error));
     }
   }
 

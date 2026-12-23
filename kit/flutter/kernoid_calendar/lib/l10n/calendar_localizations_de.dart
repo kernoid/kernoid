@@ -179,14 +179,22 @@ class CalendarLocalizationsDe extends CalendarLocalizations {
   String get noInvitations => 'Aus einem verschlüsselten Kalender gehen noch keine Einladungen hinaus';
 
   @override
-  String get deleteEncryptedConfirm => 'Diesen Termin löschen?';
+  String get noInvitationsNoMail =>
+      'Aus diesem Kalender kann niemand eingeladen oder benachrichtigt werden: Sein Konto hat keine Mail';
 
   @override
-  String get deleteWhichEncrypted => 'Nur diesen Termin oder die ganze Serie löschen?';
+  String get answerNoted =>
+      'Deine Antwort ist vermerkt; wer einlädt, erfährt sie nicht: Das Konto dieses Kalenders hat keine Mail';
 
   @override
-  String get instanceEditsOneEncrypted => 'Nur dieser Termin der Serie ändert sich.';
+  String get deleteQuietConfirm => 'Diesen Termin löschen?';
 
   @override
-  String get deleteRecurringEncryptedConfirm => 'Diesen Termin mit allen Wiederholungen löschen?';
+  String get deleteWhichQuiet => 'Nur diesen Termin oder die ganze Serie löschen?';
+
+  @override
+  String get instanceEditsOneQuiet => 'Nur dieser Termin der Serie ändert sich.';
+
+  @override
+  String get deleteRecurringQuietConfirm => 'Diesen Termin mit allen Wiederholungen löschen?';
 }
