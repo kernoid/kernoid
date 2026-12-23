@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -91,10 +90,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('sync-deleted-A')));
     await tester.pumpAndSettle();
     expect(account.answers, [null]);
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('confirm-action')));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-    });
+    await tester.tap(find.byKey(const ValueKey('confirm-action')));
+    // The round reads and writes files, outside the test's own time.
+    for (var i = 0; i < 100 && account.answers.length < 2; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    }
     await tester.pumpAndSettle();
     expect(account.answers, [null, SyncAnswer.deleted]);
     expect(sync.statusOf('A').refused, isNull);
@@ -102,5 +103,16 @@ void main() {
     // The word was for one round.
     await tester.runAsync(sync.syncAll);
     expect(account.answers.last, isNull);
+  });
+
+  testWidgets('a round that fails unexpectedly says so and the next one runs', (tester) async {
+    final account = _Fake()..round = (_) async => throw StateError('the disk is gone');
+    final sync = await chosen(tester, account);
+    expect(sync.statusOf('A').running, isFalse);
+    expect(sync.statusOf('A').error, contains('the disk is gone'));
+    account.round = (_) async => _report();
+    await tester.runAsync(sync.syncAll);
+    expect(sync.statusOf('A').error, isNull);
+    expect(sync.statusOf('A').last, isNotNull);
   });
 }

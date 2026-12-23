@@ -242,6 +242,9 @@ class SyncFolders extends ChangeNotifier {
           : SyncStatus(last: before.last, report: before.report, refused: report.refused);
     } on KernoidError catch (error) {
       _status[folder.store] = SyncStatus(last: before.last, report: before.report, error: error.message);
+    } catch (error) {
+      // Whatever else goes wrong ends this folder's round, not the rounds of the others.
+      _status[folder.store] = SyncStatus(last: before.last, report: before.report, error: '$error');
     }
     _changed();
   }
