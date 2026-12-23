@@ -29,7 +29,7 @@ use kernoid_codec::x509::{self as base, ext::GeneralName};
 use super::{
     der::{self, DerError, Oid, Tlv, tag},
     time::Time,
-    x509::{CertError, Hash, Name, algorithm_identifier, key_usage, oid},
+    x509::{CertError, Hash, MAX_CHECKS, MAX_POOL, Name, algorithm_identifier, key_usage, oid, one_more},
 };
 
 /// `id-kp-serverAuth` (RFC 5280, 4.2.1.12).
@@ -593,8 +593,15 @@ impl Certificate {
     }
 
     /// Whether `issuer` – a CA's certificate – issued it: the names match and its key verifies the signature.
-    fn issued_by(&self, issuer: &Certificate) -> bool {
-        self.issuer() == issuer.subject() && issuer.key.verify(self.algorithm, self.inner.tbs(), self.inner.signature())
+    fn issued_by(&self, issuer: &Certificate, checks: &mut usize) -> bool {
+        self.issuer() == issuer.subject()
+            && one_more(checks)
+            && issuer.key.verify(self.algorithm, self.inner.tbs(), self.inner.signature())
+    }
+
+    /// Whether both are of one name and key: two certificates of one CA.
+    fn same_ca(&self, other: &Certificate) -> bool {
+        self.subject() == other.subject() && self.inner.public_key().as_der() == other.inner.public_key().as_der()
     }
 }
 
@@ -651,8 +658,9 @@ impl Anchor {
         self.certificate.as_deref()
     }
 
-    fn issued(&self, certificate: &Certificate) -> bool {
+    fn issued(&self, certificate: &Certificate, checks: &mut usize) -> bool {
         self.name.as_ref().is_none_or(|name| name == certificate.issuer())
+            && one_more(checks)
             && self.key.verify(certificate.algorithm, certificate.inner.tbs(), certificate.inner.signature())
     }
 }
@@ -693,7 +701,8 @@ pub enum TlsError {
 /// certificates the server sent, in any order – to `anchor`: the leaf valid, no CA, for TLS servers and naming a
 /// host; each CA on the way valid, a CA by `basicConstraints`, `keyCertSign` if it has a key usage, for TLS servers,
 /// within its path length; the names below each CA and below the anchor within their name constraints. Returns the
-/// chain, leaf first, the anchor not in it.
+/// chain, leaf first, the anchor not in it. The work is bounded whatever the server sends: [`MAX_POOL`] certificates
+/// are looked at, [`MAX_CHECKS`] signatures checked.
 pub fn verify_server(
     leaf: &Certificate,
     pool: &[Certificate],
@@ -714,10 +723,10 @@ pub fn verify_server(
         return Err(TlsError::Name(hosts.join(", ")));
     }
     let pool: Vec<&Certificate> =
-        pool.iter().filter(|certificate| Some(certificate.as_der()) != anchor.as_der()).collect();
-    let mut best = TlsError::NoPath;
+        pool.iter().take(MAX_POOL).filter(|certificate| Some(certificate.as_der()) != anchor.as_der()).collect();
+    let mut search = Search { checks: MAX_CHECKS, best: TlsError::NoPath };
     let mut path = vec![leaf.clone()];
-    if extend(&mut path, &pool, anchor, at, &mut best) { Ok(path) } else { Err(best) }
+    if extend(&mut path, &pool, anchor, at, &mut search) { Ok(path) } else { Err(search.best) }
 }
 
 fn check_ca(ca: &Certificate, below: usize, at: Time) -> Result<(), TlsError> {
@@ -762,32 +771,49 @@ fn check_constraints(path: &[Certificate], anchor: &Anchor) -> Result<(), TlsErr
     Ok(())
 }
 
-fn extend(path: &mut Vec<Certificate>, pool: &[&Certificate], anchor: &Anchor, at: Time, best: &mut TlsError) -> bool {
+/// What a search for a chain has left to spend, and why it failed so far.
+struct Search {
+    /// How many signatures may still be checked.
+    checks: usize,
+    best: TlsError,
+}
+
+fn extend(
+    path: &mut Vec<Certificate>,
+    pool: &[&Certificate],
+    anchor: &Anchor,
+    at: Time,
+    search: &mut Search,
+) -> bool {
     let last = path.last().expect("the leaf at least").clone();
     let below = path.len() - 1;
-    if anchor.issued(&last) {
+    if anchor.issued(&last, &mut search.checks) {
         let outcome = match anchor.path_length {
             Some(limit) if below as u64 > limit => Err(TlsError::PathLength("the anchor".into())),
             _ => check_constraints(path, anchor),
         };
         match outcome {
             Ok(()) => return true,
-            Err(error) => *best = error,
+            Err(error) => search.best = error,
         }
     }
     if path.len() > MAX_CHAIN {
         return false;
     }
     for candidate in pool {
-        if path.contains(candidate) || !last.issued_by(candidate) {
+        // A CA is on a way once, whichever of its certificates: a way through two of them has a shorter one.
+        if path.contains(candidate)
+            || path[1..].iter().any(|ca| ca.same_ca(candidate))
+            || !last.issued_by(candidate, &mut search.checks)
+        {
             continue;
         }
         if let Err(error) = check_ca(candidate, below, at) {
-            *best = error;
+            search.best = error;
             continue;
         }
         path.push((*candidate).clone());
-        if extend(path, pool, anchor, at, best) {
+        if extend(path, pool, anchor, at, search) {
             return true;
         }
         path.pop();
