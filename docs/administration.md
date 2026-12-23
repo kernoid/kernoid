@@ -194,6 +194,8 @@ People can ask for their own erasure, too, unless the tenant leaves that to its 
 
 Service accounts are deleted the same way (`DELETE /v1/service-accounts/{id}`), and so are shared mailboxes, under
 `/v1/accounts/{id}`. In GraphQL: `removeAccount`, `removeServiceAccount`; on the command line `kernoid account remove <ACCOUNT>`.
+In the web app's administration the page of a deactivated account, and the list of tenants, have *Delete for good*, which
+asks for the name first.
 
 **A tenant** is deleted by the instance's administrators (`tenants.manage`): deactivate it, then
 `DELETE /v1/instance/tenants/{id}`, GraphQL `removeTenant`, `kernoid tenant remove <TENANT>`. Everything it owns goes with it: accounts and

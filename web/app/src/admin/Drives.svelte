@@ -31,7 +31,7 @@
 </Head>
 <Outcome {action} />
 {#each list as drive (drive.id)}
-  <Drive {drive} />
+  <Drive {drive} onRemoved={() => void drives.refetch()} />
 {:else}
   <p class="muted">{emptyText(drives, t("No team folders yet."))}</p>
 {/each}

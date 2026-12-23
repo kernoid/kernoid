@@ -22,7 +22,8 @@ and which periods and holds that means, is yours to decide; kernoid gives the fu
 
 **People** ask for their own export or erasure (`POST /v1/account/privacy/requests`, `requestMyPrivacy`), with a login not
 older than 15 minutes – in the web app under Account → Your data, where the archive is fetched, too. **Administrators** with `privacy.manage` ask for an account of their tenant – as long as they hold
-every permission that account holds –, see all requests and withdraw them:
+every permission that account holds –, see all requests and withdraw them
+– in the web app under Administration → Privacy, which has everything below as well –, or over the API:
 
 ```sh
 curl -X POST https://login.example.org/v1/privacy/requests -H "Authorization: Bearer $TOKEN" \

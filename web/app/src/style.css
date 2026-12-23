@@ -508,6 +508,7 @@ a.button { display: inline-block; text-decoration: none; color: inherit; padding
 .tenant-pick { display: grid; gap: 3px; margin-bottom: 8px; }
 .tenant-pick select { width: 100%; }
 .page.admin > * { max-width: 980px; }
+.page.admin > .overlay { max-width: none; }
 .head { margin-bottom: 4px; flex-wrap: wrap; }
 .head h1 { margin: 0; }
 .page .stack label:not(.inline) input:not([type="checkbox"]):not([type="radio"]), .page .stack label select, .page .stack label textarea,

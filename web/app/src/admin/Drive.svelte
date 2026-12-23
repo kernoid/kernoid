@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- One team folder: its usage and quota, who may do what in it, and granting access. -->
+<!-- One team folder: its usage and quota, who may do what in it, granting access, and deleting it. -->
 <script lang="ts">
   import { loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
   import { ask } from "../ui/ask.svelte.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { type DriveView, type FilesOverviewView, admin, every, need } from "./api.svelte.js";
   import Grants, { FILE_LEVELS as LEVELS } from "./Grants.svelte";
   import Buttons from "./ui/Buttons.svelte";
@@ -14,7 +15,7 @@
   import Select from "./ui/Select.svelte";
   import { Action, bytes, parseBytes, principal } from "./ui.svelte.js";
 
-  let { drive }: { drive: DriveView } = $props();
+  let { drive, onRemoved }: { drive: DriveView; onRemoved: () => void } = $props();
 
   const action = new Action();
   const id = () => drive.id;
@@ -24,6 +25,17 @@
   );
   const shown = $derived(overview.error ? undefined : overview.value);
   let granting = $state(false);
+
+  async function remove(): Promise<void> {
+    const question = t("Delete the team folder {name} for good? This cannot be undone.", { name: drive.name });
+    const files = shown
+      ? t("Every file in it, also its trash and earlier versions ({used})", { used: bytes(shown.used_bytes) })
+      : t("Every file in it, also its trash and earlier versions");
+    const details = [files, t("Everybody's access to it, and links to its files")];
+    if (!(await sure(question, t("Delete for good"), { details, typed: drive.name }))) return;
+    const done = await action.run(() => need(admin.DELETE("/v1/drives/{id}", { params: { path: { id: id() }, query: { with_content: true } } })));
+    if (done) onRemoved();
+  }
 </script>
 
 <section>
@@ -48,6 +60,7 @@
       {t("Quota")}
     </button>
     <button type="button" onclick={() => (granting = true)}>{t("Grant access")}</button>
+    <button type="button" class="quiet danger" disabled={action.busy} onclick={() => void remove()}>{t("Delete for good")}</button>
   </div>
   <Outcome {action} />
   <Grants

@@ -51,6 +51,9 @@ reactivates the account.
 - The web app shows private events in shared calendars as busy instead of as events without a subject.
 - **One's own data in the web app** (KPR 0020), on the account page: a copy of it as an archive, erasing the account where
   the tenant allows it, one's requests with their state, and consents.
+- **Privacy in the web app's administration** (KPR 0020): requests with their periods, records of erasures, holds,
+  retention, consent texts, and whether people may ask for their own erasure. Deactivated accounts, service accounts and
+  tenants can be deleted for good there, and team folders – each after typing its name.
 - The web app asks before it deletes something in a dialog of its own instead of the browser's: with what follows from a
   yes, a button that says what it does, and the keyboard on Cancel.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.

@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Administration, as a section of the app (#/admin/<page>/<id>): the tenant's settings, domains, accounts, groups,
-     team folders, roles, projects and applications, identity providers, provisioning and digital credentials – and,
+     team folders, roles, projects and applications, identity providers, provisioning, digital credentials and privacy – and,
      for instance administrators, the instance, its tenants, roles, signing keys, keys and trust of digital
      credentials and mail queue. Pages appear as the account's
      permissions allow; kernoid checks them again on every request. Instance administrators pick the tenant they
@@ -25,6 +25,7 @@
     Server,
     Settings as SettingsIcon,
     ShieldCheck,
+    ShieldUser,
     Users,
     UsersRound,
   } from "../ui/icons.js";
@@ -45,6 +46,7 @@
   import TenantCredentials from "./credentials/TenantCredentials.svelte";
   import Instance from "./Instance.svelte";
   import MailQueue from "./MailQueue.svelte";
+  import Privacy from "./Privacy.svelte";
   import Projects from "./Projects.svelte";
   import Providers from "./Providers.svelte";
   import Roles from "./Roles.svelte";
@@ -68,6 +70,7 @@
     | "providers"
     | "scim"
     | "credentials"
+    | "privacy"
     | "audit"
     | "instance"
     | "tenants"
@@ -89,6 +92,7 @@
     ["providers", "Identity providers", "identity_providers.manage"],
     ["scim", "Provisioning (SCIM)", "provisioning.manage"],
     ["credentials", "Digital credentials", "directory.read"],
+    ["privacy", "Privacy", "privacy.manage"],
     ["audit", "Audit log", "directory.read"],
   ];
   const INSTANCE_PAGES: [Page, string][] = [
@@ -112,6 +116,7 @@
     providers: Fingerprint,
     scim: RefreshCw,
     credentials: IdCard,
+    privacy: ShieldUser,
     audit: ScrollText,
     instance: Server,
     tenants: Building,
@@ -154,6 +159,8 @@
     reload() {
       void accounts.refetch();
       void groups.refetch();
+      // The tenants to choose from, where one was made, renamed or deleted.
+      if (access.value?.instance) void tenants.refetch();
     },
     name(kind, id) {
       if (kind === "group") return (groups.value ?? []).find((group) => group.id === id)?.name ?? id;
@@ -258,6 +265,8 @@
           <Scim />
         {:else if page === "credentials"}
           <TenantCredentials tab={hash.id} {may} />
+        {:else if page === "privacy"}
+          <Privacy tab={hash.id} />
         {:else if page === "audit"}
           <Audit object={hash.id} instance={access.value.instance} />
         {:else if page === "instance"}

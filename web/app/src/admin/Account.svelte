@@ -3,7 +3,6 @@
      its mail and files, sessions, applications, linked providers and linked credentials. -->
 <script lang="ts" module>
   import { t } from "../i18n.js";
-  import { sure } from "../ui/sure.svelte.js";
   import type { AccountDetails } from "./api.svelte.js";
 
   export function kindOf(account: AccountDetails): string {
@@ -15,6 +14,8 @@
 <script lang="ts">
   import { services as installation } from "../services.svelte.js";
   import { emptyText, loaded } from "../app.svelte.js";
+  import { sure } from "../ui/sure.svelte.js";
+  import { toast } from "../ui/toasts.svelte.js";
   import Failure from "../Failure.svelte";
   import {
     type ConsentView,
@@ -79,6 +80,30 @@
   const change = async (work: () => Promise<unknown>, done: string, after: () => unknown) => {
     if (await action.run(work, done)) await after();
   };
+  /** Deletes a deactivated account; there is no way back and no time to withdraw (KPR 0024, 4). */
+  async function remove(gone: AccountDetails): Promise<void> {
+    const name = gone.address || gone.display_name;
+    const yes = await sure(t("Delete the account {name} for good? This cannot be undone, and there is no time to withdraw it.", { name }), t("Delete for good"), {
+      details: gone.shared
+        ? [t("All mail in it, its scripts and settings, and who may use it"), t("Its address, which can be given to somebody else at once")]
+        : [
+            t("Its mail, calendars, tasks, contacts and files, with everything shared from them"),
+            t("Its logins, memberships, roles and grants"),
+            t("Its addresses and names, which can be given to somebody else at once"),
+          ],
+      typed: name,
+    });
+    if (!yes) return;
+    await change(
+      () => need(admin.DELETE("/v1/accounts/{id}", { params: path })),
+      "",
+      () => {
+        directory.reload();
+        toast(t("The account {name} is deleted. What it kept is erased within minutes.", { name }), { seconds: 8 });
+        go("accounts");
+      },
+    );
+  }
   const patch = (body: Schema<"AccountChange">) => need(admin.PATCH("/v1/accounts/{id}", { params: path, body }));
 </script>
 
@@ -95,7 +120,7 @@
       onclick={() =>
         void change(
           () => patch({ active: !me.active }),
-          me.active ? t("The account is deactivated.") : t("The account is active again."),
+          me.active ? t("The account is deactivated. It keeps what it holds, and can now be deleted for good.") : t("The account is active again."),
           () => {
             void account.refetch();
             directory.reload();
@@ -104,6 +129,9 @@
     >
       {me.active ? t("Deactivate") : t("Reactivate")}
     </button>
+    {#if !me.active}
+      <button type="button" class="danger" disabled={action.busy} onclick={() => void remove(me)}>{t("Delete for good")}</button>
+    {/if}
   </Head>
   <Outcome {action} />
 

@@ -33,6 +33,16 @@
       await secrets.refetch();
     }
   }
+
+  async function remove(gone: string, name: string): Promise<void> {
+    const question = t("Delete the service account {name} for good? This cannot be undone. Its secrets and roles go with it.", { name });
+    if (!(await sure(question, t("Delete for good"), { typed: name }))) return;
+    const done = await action.run(() => need(admin.DELETE("/v1/service-accounts/{id}", { params: { path: { id: gone } } })));
+    if (done) {
+      directory.reload();
+      go("service-accounts");
+    }
+  }
 </script>
 
 {#if id}
@@ -49,6 +59,9 @@
           }
         }}>{account.active ? t("Deactivate") : t("Activate")}</button
       >
+      {#if !account.active}
+        <button type="button" class="danger" disabled={action.busy} onclick={() => void remove(account.id, account.display_name)}>{t("Delete for good")}</button>
+      {/if}
     {/if}
   </Head>
   <Outcome {action} />
