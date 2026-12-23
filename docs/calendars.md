@@ -101,6 +101,15 @@ OpenPGP message it cannot read.
 OPEN: sharing an encrypted collection hands over its key only through the API so far (the web app's sharing of
 calendars comes with it), invitations sent by the app, changed instances of a series.
 
+## Calendars, contacts and tasks without a server
+
+Programs can keep the same events, tasks and contacts in an end-to-end encrypted **space** – over a relay, among devices
+that reach each other, or on one device ([Building on kernoid]({{ '/building-on-kernoid/#calendars-contacts-and-tasks-in-a-space' | relative_url }})).
+Everyone who sees such a collection sees all of it, private events included, and it sends no invitations.
+
+{: .note }
+OPEN: kernoid's web app, terminal app and apps do not show these collections yet.
+
 ## Invitations
 
 When an account creates, changes or deletes an event it organizes – or answers one it is invited to – kernoid sends

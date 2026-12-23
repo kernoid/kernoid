@@ -131,6 +131,11 @@ reactivates the account.
   The event stream and the WebSocket also tell of shared calendars and address books and of notifications, honour `types`
   and `dataTypes`, and hear of new shares within a minute. After the first, a `StateChange` names only what moved. The
   state of `EmailDelivery` is now the inbox's next UID.
+- **Calendars, contacts and tasks without a server** (KPR 0004, 23; KPR 0025, 2): collections of an end-to-end encrypted
+  space, over a relay, among peers and offline – `kernoid_spaces::collections` and, with the types and names of the calls
+  to a server, `kernoid_client::collections` (each with the feature `collections`). Simultaneous changes to different
+  properties both hold; to the same one the last holds and the other is shown as a conflict; a change beats a deletion.
+  iCalendar and vCard files go in and out. kernoid's apps do not show them yet.
 - **A folder kept in step without a server:** `kernoid-tui sync` (found, invite, join, run as a service …; new page
   [Folders without a server](https://kernoid.dev/peer-sync/)), `kernoid_client::sync::space` and `sync::device` in the
   SDK (the feature `peer`), `kernoid_spaces::vault::tree`; `scripts/peer-check.sh` runs it with real processes. Each device

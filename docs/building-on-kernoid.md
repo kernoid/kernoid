@@ -121,7 +121,8 @@ kernoid's foundation ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kp
 only its members read: a **space** is a log of events and originals, encrypted on the devices, merged by union, and
 synchronised through a **relay** that checks signatures and the space's roster but never sees content. The crates are in
 kernoid's kit, under MIT, for apps of any licence: `kernoid-base`, `-blob`, `-crypt` and `-spaces` (a device's
-spaces: their store in SQLite and their synchronisation through a relay; with the feature `vault`, vaults on spaces).
+spaces: their store in SQLite and their synchronisation through a relay; with the features `vault` and `collections`, vaults and calendars,
+contacts and tasks on spaces).
 A space of streams ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md)) lives on the device
 first – `Streams::found_local` – and goes to a relay later with `Streams::publish`; what is written offline waits in an
 outbox until `sync`.
@@ -155,6 +156,42 @@ on a blocking thread (`spawn_blocking`); `as_server` marks the node's devices in
 server's operator reads what the node is shown. The node's seed, the keys of streams and the events it reads are
 sealed under `key`, a secret of the program's; one database holds several nodes by name. Its tables come with kernoid's migrations: a program
 that builds kernoid in has them already; any other runs `node::migrate(&Db::from(pool))` as their owner.
+
+### Calendars, contacts and tasks in a space
+
+With the feature `collections`, `kernoid_spaces::collections` keeps calendars, task lists and address books in a space
+([KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 23): the JSCalendar and
+JSContact objects a kernoid serves, end to end encrypted, over a relay, among peers, on one device, offline.
+
+```rust
+use kernoid_spaces::collections::{self, Kind, Properties};
+
+let work = Properties { name: "Work".into(), takes: [Kind::Event, Kind::Task].into(), ..Default::default() };
+let work = collections::make(&mut streams, &space, None, &work)?;       // for everyone in the space
+let done = collections::import(&mut streams, &space, &work, collections::from_ics(&text)?)?;
+
+let contents = collections::read(&streams, &space, &work)?;
+let week = contents.between(monday, next_monday, &contents.zone());     // what repeats by its instances
+let shown = contents.item(&id).unwrap();
+let mut wanted = shown.object.clone();
+wanted.insert("title".into(), "Better plans".into());
+collections::change(&mut streams, &space, &work, shown, wanted)?;       // writes the title, nothing else
+streams.sync(&space)?;
+```
+
+Changes made at the same time come together: to different properties both hold; to the same one the last holds, and the
+other is in `Item::conflicts` until someone writes the property again or calls `settle`. A change beats a deletion.
+**Everyone who sees a collection sees all of it** – there are no private events; what is for some only goes into a
+collection made for a person (`make` with one) and shown to others with `Streams::share`. Who may write in the space may
+write in all of them.
+
+An async app takes `kernoid_client::collections` (feature `collections`) instead: the calls of `kernoid_client::{calendars,
+tasks, contacts}` with the same types, on a space. A server's calendar goes into a space and back by copying –
+`raw_event` on one side, `import` on the other –; the two are not kept in step, and no invitations are sent from a
+space.
+
+{: .note }
+OPEN: kernoid's own apps do not show the collections of a space yet.
 
 ### Signed events, checkpoints and heads
 
