@@ -460,3 +460,148 @@ async fn a_file_in_memory_uploaded_for_a_plain_message() {
     let upload = server.requests().into_iter().find(|r| r.path == "/jmap/upload/A/").unwrap();
     assert_eq!((upload.header("content-type"), upload.body.as_slice()), (Some("text/plain"), &b"step one"[..]));
 }
+
+/// The entries of an encrypted list as the server has them: ids and ciphertexts.
+type Entries = Arc<std::sync::Mutex<Vec<(String, String)>>>;
+
+/// A server that keeps one encrypted task list, blind: entries by id, a state that counts up. Before the first change of
+/// an entry another device is faster.
+fn list_server() -> (Server, Entries) {
+    use kernoid_crypt::openpgp::message;
+    let keys = keys();
+    let copy =
+        json!({ "protected": b64(&keys.alice.protect(&normalize_recovery_code(&keys.code)).unwrap()), "salt": null });
+    // As the web app makes and writes them.
+    let list = SecretKey::generate(Kind::Pqc, &["collection-1@vault.invalid"]).unwrap();
+    let wrapped = message::encrypt(list.export().unwrap().as_bytes(), &[&keys.alice.public()], None, false).unwrap();
+    let write = |value: Value| {
+        b64(&message::encrypt(value.to_string().as_bytes(), &[&list.public()], Some(&keys.alice), false).unwrap())
+    };
+    let series = |title: &str| {
+        write(json!({ "@type": "Task", "uid": "u1", "title": title, "created": "2026-12-01T00:00:00Z",
+            "updated": "2026-12-01T00:00:00Z", "start": "2026-12-01T08:00:00", "due": "2026-12-01T08:30:00",
+            "timeZone": "Europe/Berlin",
+            "recurrenceRule": { "@type": "RecurrenceRule", "frequency": "daily", "interval": 2 },
+            "recurrenceOverrides": { "2026-12-21T08:00:00": { "progress": "completed" },
+                                     "2026-12-23T08:00:00": { "excluded": true } } }))
+    };
+    let (first, second) = (series("Water"), series("Water the roses"));
+    let kept = Arc::new(std::sync::Mutex::new(vec![("i1".to_owned(), first), ("bad".to_owned(), b64(b"no message"))]));
+    let (entries, state) = (kept.clone(), std::sync::Mutex::new(1));
+    let secret = b64(list.export().unwrap().as_bytes());
+    let wrapped = b64(&wrapped);
+    // For the test to read with.
+    kept.lock().unwrap().push(("key".into(), secret));
+    let mut session = session();
+    for part in ["/capabilities", "/accounts/A/accountCapabilities"] {
+        session.pointer_mut(part).unwrap()["urn:ietf:params:jmap:tasks"] = json!({});
+    }
+    let server = Server::start(move |request: &Request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/.well-known/jmap") => Answer::redirect("/jmap/session"),
+        ("GET", "/jmap/session") => Answer::json(200, session.clone()),
+        _ => {
+            let (name, arguments) = request.calls().remove(0);
+            let mut entries = entries.lock().unwrap();
+            let mut state = state.lock().unwrap();
+            let answer = match name.as_str() {
+                "OpenPgpKey/get" => json!({ "list": [{ "id": keys.alice.fingerprint(), "kind": "pqc", "publicKey": "",
+                    "retired": null, "copies": { "recovery": copy } }] }),
+                "CollectionKey/get" => json!({ "list": [{ "id": "l", "sealed": wrapped }] }),
+                "SealedItem/get" => {
+                    let wanted = |id: &str| arguments["ids"].as_array().is_none_or(|ids| ids.contains(&json!(id)));
+                    let list: Vec<Value> = entries
+                        .iter()
+                        .filter(|(id, _)| id != "key" && wanted(id))
+                        .map(|(id, data)| json!({ "id": id, "data": data }))
+                        .collect();
+                    json!({ "state": state.to_string(), "list": list })
+                }
+                "SealedItem/set" if *state == 1 && arguments["update"].is_object() => {
+                    *state = 2;
+                    entries[0].1 = second.clone();
+                    json!({ "type": "stateMismatch" })
+                }
+                "SealedItem/set" => {
+                    assert_eq!(arguments["collectionId"], "l");
+                    *state += 1;
+                    for (id, change) in arguments["update"].as_object().into_iter().flatten() {
+                        entries.iter_mut().find(|(kept, _)| kept == id).unwrap().1 =
+                            change["data"].as_str().unwrap().into();
+                    }
+                    if let Some(data) = arguments["create"]["e"]["data"].as_str() {
+                        entries.push(("i2".into(), data.into()));
+                    }
+                    json!({ "created": { "e": { "id": "i2" } } })
+                }
+                _ => json!({ "list": [] }),
+            };
+            let name = if answer["type"].is_string() { "error" } else { name.as_str() };
+            let mut responses = vec![json!([name, answer, request.json()["methodCalls"][0][2]])];
+            if let Some(more) = request.json()["methodCalls"].get(1) {
+                responses.push(json!([more[0], { "list": [] }, more[2]]));
+            }
+            Answer::json(200, json!({ "methodResponses": responses, "sessionState": "s1" }))
+        }
+    });
+    (server, kept)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tasks_of_an_encrypted_list() {
+    use kernoid_client::tasks::{TaskList, sealed};
+    let (server, kept) = list_server();
+    let entry = |id: &str| -> (Value, bool) {
+        let kept = kept.lock().unwrap();
+        let find = |id: &str| STANDARD.decode(&kept.iter().find(|(kept, _)| kept == id).unwrap().1).unwrap();
+        let key = SecretKey::import(&find("key")).unwrap();
+        let opened = kernoid_crypt::openpgp::message::decrypt(&find(id), &[&key], &[&keys().alice.public()]).unwrap();
+        (serde_json::from_slice(&opened.data).unwrap(), opened.verified_by.is_some())
+    };
+    let client = connect(&server).await;
+    let mut e2e = E2e::load(&client).await.unwrap();
+    let list = TaskList { id: "l".into(), account: "A".into(), ..TaskList::default() };
+    assert!(sealed::tasks(&client, &mut e2e, &list).await.unwrap().is_none(), "locked");
+    e2e.unlock(&keys().code).unwrap();
+
+    // What the web app wrote is read – and what is no entry left out.
+    let now: jiff::ZonedDateTime = "2026-12-23T12:00[Europe/Berlin]".parse().unwrap();
+    let mut found = sealed::current(&client, &mut e2e, &list, &now).await.unwrap().unwrap();
+    // Every other day: the 21st is done, the 23rd left out.
+    assert_eq!(found.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["i1_20261225T080000", "i1_20261221T080000"]);
+    let next = found.remove(0);
+    assert_eq!((next.due.as_deref(), next.is_closed()), (Some("2026-12-25T08:30:00"), false));
+    assert!(found[0].is_closed());
+
+    // One instance changed – on what another device made of the task meanwhile.
+    let patch = json!({ "description": "Two cans", "priority": null });
+    sealed::update(&client, &mut e2e, &list, &next.id, &patch).await.unwrap();
+    let (value, signed) = entry("i1");
+    assert!(signed);
+    assert_eq!(value["title"], "Water the roses");
+    assert_eq!(value["recurrenceOverrides"]["2026-12-25T08:00:00"], patch);
+    assert_ne!(value["updated"], "2026-12-01T00:00:00Z");
+    assert!(value.get("id").is_none() && value.get("taskListIds").is_none());
+    let one = sealed::task(&client, &mut e2e, &list, &next.id).await.unwrap().unwrap();
+    assert_eq!((one.description.as_deref(), one.whole_id()), (Some("Two cans"), "i1"));
+
+    // The whole: null takes a property away. Another instance left out.
+    sealed::update(&client, &mut e2e, &list, "i1", &json!({ "due": null, "priority": 1 })).await.unwrap();
+    sealed::destroy_all(&client, &mut e2e, &list, &["i1_20261227T080000".into()]).await.unwrap();
+    let (value, _) = entry("i1");
+    assert!(value.get("due").is_none() && value["priority"] == 1);
+    assert_eq!(value["recurrenceOverrides"]["2026-12-27T08:00:00"], json!({ "excluded": true }));
+
+    // A new one says what the web app's say.
+    let new = json!({ "title": "Buy seeds" }).as_object().unwrap().clone();
+    assert_eq!(sealed::create(&client, &mut e2e, &list, new).await.unwrap(), "i2");
+    let (value, signed) = entry("i2");
+    let mut names: Vec<&str> = value.as_object().unwrap().keys().map(String::as_str).collect();
+    names.sort_unstable();
+    assert!(signed);
+    assert_eq!(names, ["@type", "created", "title", "uid", "updated"]);
+    // Nothing of it went over the wire in the clear.
+    let sent = server.api_requests().iter().any(|r| String::from_utf8_lossy(&r.body).contains("Buy seeds"));
+    assert!(!sent);
+    let gone = sealed::update(&client, &mut e2e, &list, "gone", &json!({})).await;
+    assert!(matches!(gone, Err(kernoid_client::Error::Set { ref kind, .. }) if kind == "notFound"), "{gone:?}");
+}
