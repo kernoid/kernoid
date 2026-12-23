@@ -578,3 +578,70 @@ async fn tasks_of_the_account() {
     let left = tasks::tasks(&client, list).await.unwrap();
     assert!(!left.iter().any(|task| [&move_house, &pack, &water].contains(&&task.id)));
 }
+
+/// A server's calendar and address book into a space and back (KPR 0004, 23.5).
+#[cfg(feature = "collections")]
+#[tokio::test]
+async fn collections_go_into_a_space_and_back() {
+    use kernoid_client::{calendars, collections, e2e::Vaults};
+    use serde_json::{Map, Value, json};
+    let Some(client) = client().await else { return };
+    let object = |value: Value| -> Map<String, Value> { value.as_object().unwrap().clone() };
+    let spaces = Vaults::in_memory("laptop").unwrap().collections();
+    let space = spaces.with(|streams| Ok(streams.found_local(None, Some("Alice"))?.0.to_string())).await.unwrap();
+    for (name, kind) in [("Work", collections::Kind::Event), ("People", collections::Kind::Card)] {
+        let takes = [kind].into();
+        let properties = collections::Properties { name: name.into(), takes, ..Default::default() };
+        spaces.make(&space, &properties, false).await.unwrap();
+    }
+    let there = calendars::calendars(&client).await.unwrap().into_iter().find(|c| c.shared.is_none()).unwrap();
+    let here = collections::calendars::calendars(&spaces).await.unwrap().remove(0);
+
+    let series = object(json!({
+        "@type": "Event", "uid": "into-a-space@test", "title": "Stand-up", "start": "2026-11-02T09:00:00",
+        "timeZone": "Europe/Berlin", "duration": "PT15M", "keywords": { "team": true },
+        "locations": { "l": { "@type": "Location", "name": "Hall" } },
+        "recurrenceRule": { "@type": "RecurrenceRule", "frequency": "daily", "count": 5 },
+        "recurrenceOverrides": { "2026-11-04T09:00:00": { "title": "Review" } },
+    }));
+    assert_eq!(calendars::import(&client, &there, vec![series]).await.unwrap(), (1, vec![]));
+    let (after, before) = ("2026-11-01T00:00:00Z".parse().unwrap(), "2026-11-30T00:00:00Z".parse().unwrap());
+    let titles = |events: Vec<calendars::Event>| -> Vec<(Option<String>, Option<String>)> {
+        let ours = events.into_iter().filter(|event| ["Stand-up", "Review"].contains(&event.title.as_deref().unwrap()));
+        ours.map(|event| (event.title, event.utc_start)).collect()
+    };
+    let list = std::slice::from_ref(&there);
+    let found = calendars::instances(&client, list, after, before).await.unwrap();
+    let id = found.iter().find(|event| event.title.as_deref() == Some("Review")).unwrap().event_id().to_owned();
+    let on_server = titles(found);
+    assert_eq!(on_server.len(), 5);
+
+    // Into the space: the same instances.
+    let raw = calendars::raw_event(&client, &there.account, &id).await.unwrap();
+    assert_eq!(collections::calendars::import(&spaces, &here, vec![raw]).await.unwrap(), (1, vec![]));
+    calendars::destroy(&client, &there.account, &id).await.unwrap();
+    let list = std::slice::from_ref(&here);
+    let found = collections::calendars::instances(&spaces, list, after, before).await.unwrap();
+    let id = found[0].event_id().to_owned();
+    assert_eq!(titles(found), on_server);
+
+    // And back.
+    let raw = collections::calendars::raw_event(&spaces, &space, &id).await.unwrap();
+    assert_eq!(calendars::import(&client, &there, vec![raw]).await.unwrap(), (1, vec![]));
+    let found = calendars::instances(&client, std::slice::from_ref(&there), after, before).await.unwrap();
+    let id = found.iter().find(|event| event.title.as_deref() == Some("Review")).unwrap().event_id().to_owned();
+    assert_eq!(titles(found), on_server);
+    calendars::destroy(&client, &there.account, &id).await.unwrap();
+
+    let book = collections::contacts::address_books(&spaces).await.unwrap().remove(0);
+    let form = contacts::CardForm { name: "Nora Space".into(), note: "x".into(), ..Default::default() };
+    collections::contacts::create(&spaces, &book, &form).await.unwrap();
+    let ids: Vec<String> =
+        collections::contacts::cards(&spaces, "").await.unwrap().into_iter().map(|card| card.id).collect();
+    let raw = collections::contacts::raw_cards(&spaces, &space, &ids).await.unwrap();
+    let there = contacts::address_books(&client).await.unwrap().remove(0);
+    assert_eq!(contacts::import(&client, &there, raw).await.unwrap(), (1, vec![]));
+    let made = contacts::cards(&client, "Nora Space").await.unwrap();
+    assert_eq!(made[0].notes(), ["x"]);
+    contacts::destroy(&client, &there.account, &made[0].id).await.unwrap();
+}
