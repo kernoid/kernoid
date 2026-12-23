@@ -515,17 +515,22 @@ pub fn my_level(streams: &Streams, space: &SpaceId) -> Result<Level> {
 }
 
 /// Makes an account a member at `level`: a person named by its id, and its recovery code – for the caller to hand to
-/// the account (sealed to its key). Nothing happens for a member already there (`None`).
+/// the account (sealed to its key). For a member already there nothing changes: `None`, or the code again if none of
+/// their devices came in with it yet and it was made here – it may not have reached them.
 pub fn add_member(streams: &mut Streams, space: &SpaceId, account: &str, level: Level) -> Result<Option<RecoveryCode>> {
     streams.read_on(space)?;
-    if members(streams, space)?.iter().any(|m| m == account) {
-        return Ok(None);
+    let there: Vec<PersonId> =
+        streams.roster(space)?.persons().filter(|p| p.name.as_deref() == Some(account)).map(|p| p.id.clone()).collect();
+    if !there.is_empty() {
+        let kept = streams.recovery_codes(space)?;
+        return Ok(kept.into_iter().find(|(person, _)| there.contains(person)).map(|(_, code)| code));
     }
     let (_, code) = streams.add_person(space, Some(account), level.permissions())?;
     Ok(Some(code))
 }
 
-/// What [`set_members`] did: the accounts that need a (new) recovery code, and those that left.
+/// What [`set_members`] did: the accounts that need a recovery code – a new one, or the one they were not seen to use –,
+/// and those that left.
 #[derive(Debug, Default)]
 pub struct Membership {
     pub codes: Vec<(String, RecoveryCode)>,
@@ -582,12 +587,15 @@ pub fn remove_member(streams: &mut Streams, space: &SpaceId, account: &str) -> R
 }
 
 /// Reads what is new; a device removed from the vault – its person left, maybe to come in again at another level –
-/// forgets it and says so (`false`), for the caller to come in again with the account's code.
+/// says so (`false`), for the caller to come in again with the account's code. The vault is forgotten, unless something
+/// written here has not been sent: that stays, and is sent once the device is in again ([`Streams::recover`]).
 pub fn sync(streams: &mut Streams, space: &SpaceId) -> Result<bool> {
     match streams.read_on(space) {
         Ok(()) => Ok(true),
         Err(error) if crate::streams::is_removed(&error) => {
-            streams.forget(space)?;
+            if streams.queued(space)? == 0 {
+                streams.forget(space)?;
+            }
             Ok(false)
         }
         Err(error) => Err(error),

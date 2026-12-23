@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: MIT
 //! The outbox: what waits to be sent, and sending it (KPR 0012, 11).
 
+use std::collections::BTreeSet;
+
 use kernoid_base::log::Event;
 use kernoid_base::{Bytes, Sha256Hash, SpaceId, from_root, to_root};
+use kernoid_crypt::pq::HybridKeys;
 use kernoid_crypt::signed;
 use kernoid_crypt::signed::Signed;
-use kernoid_crypt::stream::{PersonId, StreamId, StreamKey, StreamRecord, Token};
+use kernoid_crypt::stream::{Permission, PersonId, StreamId, StreamKey, StreamRecord, Token};
 use serde::{Deserialize, Serialize};
 
 use super::Streams;
-use super::client::{Client, Tokens, refused_status, stream_tokens, transient};
+use super::client::{Client, Tokens, refusal, refused_status, stream_tokens, transient};
+use super::joining::now_s;
 use super::sync::StreamsReport;
 use crate::store::streams::{Outgoing, Parent, StreamBackend};
 use crate::{SyncError, state_error};
@@ -22,6 +26,51 @@ pub struct Rejected {
     pub kind: String,
     /// Why.
     pub reason: String,
+}
+
+/// An entry of the outbox the relay does not take for now ([`Streams::delayed`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delayed {
+    pub stream: StreamId,
+    /// `stream`, `event`, `link`, `original` or `purge`.
+    pub kind: String,
+    /// What the relay said last.
+    pub reason: String,
+    /// Since when, in seconds since 1970.
+    pub since: u64,
+}
+
+/// How long an entry that may still be taken is tried, in seconds – long enough for the device that began to renew a
+/// stream to come back – …
+pub(super) const HOLD_FOR: u64 = 7 * 24 * 60 * 60;
+/// … and how many times at least, however long this device was off or its clock wrong.
+const HOLD_TRIES: u32 = 8;
+
+/// What a device notes of an entry of its outbox the relay refused for now.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Held {
+    since: u64,
+    tries: u32,
+    reason: String,
+}
+
+/// What a refusal of an entry means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    Final,
+    /// It may pass later: another device is renewing the stream.
+    ForNow,
+    /// There is no room at the relay: it passes when there is, whenever that is.
+    NoRoom,
+}
+
+/// Where the record made for something is kept until the relay has it, to be sent again as it is.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Keep<'a> {
+    /// With an entry of the outbox.
+    Entry(&'a Outgoing),
+    /// With the renewal of a stream.
+    Renewal(&'a StreamId),
 }
 
 /// What waits in the outbox, in the clear: sealed, chained and given a generation only when it is sent.
@@ -70,7 +119,33 @@ impl Pending {
     }
 }
 
+/// The stream an entry of the outbox needs besides its own: the one it is linked below.
+fn above(entry: &Outgoing) -> Option<StreamId> {
+    match serde_json::from_slice(&entry.payload) {
+        Ok(Pending::Link { above, .. }) => above,
+        _ => None,
+    }
+}
+
 impl<B: StreamBackend> Streams<B> {
+    /// The entries of a space's outbox the relay does not take for now – while another device renews the stream, or
+    /// without room for them –, with what it said. They are tried again with every synchronisation; those that wait
+    /// for another device for a week at most, then they are refused for good ([`StreamsReport::rejected`]). They count
+    /// in [`StreamsReport::queued`].
+    pub fn delayed(&self, space: &SpaceId) -> Result<Vec<Delayed>, SyncError> {
+        let held = self.state(space)?.held;
+        Ok(self
+            .store
+            .outbox(space)?
+            .into_iter()
+            .filter_map(|entry| {
+                let held = held.get(&entry.seq)?;
+                let (reason, since) = (held.reason.clone(), held.since);
+                Some(Delayed { stream: entry.stream, kind: entry.kind, reason, since })
+            })
+            .collect())
+    }
+
     /// How many entries of a space's outbox wait for the relay.
     pub fn queued(&self, space: &SpaceId) -> Result<usize, SyncError> {
         Ok(self.store.outbox(space)?.len())
@@ -96,7 +171,9 @@ impl<B: StreamBackend> Streams<B> {
         let mut refused = None;
         match self.flush_with(space, &mut report, |seq| seqs.contains(&seq), &mut refused) {
             Err(error) if transient(&error) => {}
-            result => result?,
+            result => {
+                result?;
+            }
         }
         match refused {
             Some(error) => Err(error),
@@ -104,8 +181,9 @@ impl<B: StreamBackend> Streams<B> {
         }
     }
 
-    /// Sends what waits in the outbox of a space, in order, and stops at the first entry that cannot be sent now.
-    pub(super) fn flush(&mut self, space: &SpaceId, report: &mut StreamsReport) -> Result<(), SyncError> {
+    /// Sends what waits in the outbox of a space, in order, once the renewals that broke off are done. Stops when the relay
+    /// cannot be reached and returns false; what it does not take for now stays, with everything that needs it.
+    pub(super) fn flush(&mut self, space: &SpaceId, report: &mut StreamsReport) -> Result<bool, SyncError> {
         self.flush_with(space, report, |_| false, &mut None)
     }
 
@@ -115,64 +193,184 @@ impl<B: StreamBackend> Streams<B> {
         report: &mut StreamsReport,
         watched: impl Fn(i64) -> bool,
         refused: &mut Option<SyncError>,
-    ) -> Result<(), SyncError> {
+    ) -> Result<bool, SyncError> {
         let state = self.state(space)?;
-        let Some(relay) = state.relay.clone() else { return Ok(()) };
+        let Some(relay) = state.relay.clone() else { return Ok(true) };
         let keys = self.device_keys(&state)?;
         self.flushing = true;
-        let result = (|| {
-            for entry in self.store.outbox(space)? {
-                let client = Client::new(&self.transport, &relay, self.domain, &keys);
-                let mut outcome = self.send_outgoing(space, &client, &entry);
-                // The stream moved on to a generation this device had not read of, or another device renewed it at
-                // the same time: read, then once more – sealed anew, unless the relay had taken it before.
-                if let Err(error) = &outcome
-                    && matches!(refused_status(error), Some(403 | 409))
-                {
-                    match self.read_on(space) {
-                        Err(error) if transient(&error) => return Ok(()),
-                        result => result?,
-                    };
-                    let Some(mut entry) = self.store.outbox(space)?.into_iter().find(|o| o.seq == entry.seq) else {
-                        continue;
-                    };
-                    outcome = if self.taken(space, &entry)? {
-                        Ok(())
-                    } else {
-                        self.store.set_outgoing_record(space, entry.seq, None)?;
-                        entry.record = None;
-                        self.send_outgoing(space, &client, &entry)
-                    };
-                }
-                match outcome {
-                    Ok(()) => {
-                        self.store.dequeue(space, entry.seq)?;
-                        report.sent += 1;
-                    }
-                    Err(error) if transient(&error) => return Ok(()),
-                    Err(error @ (SyncError::Store(_) | SyncError::Blob(_))) => return Err(error),
-                    Err(error) => {
-                        // A stream that stays at the relay is shown here again.
-                        if entry.kind == "purge" {
-                            self.store.set_purging(space, &entry.stream, false)?;
-                        }
-                        self.store.dequeue(space, entry.seq)?;
-                        report.rejected.push(Rejected {
-                            stream: entry.stream.clone(),
-                            kind: entry.kind.clone(),
-                            reason: error.to_string(),
-                        });
-                        if watched(entry.seq) && refused.is_none() {
-                            *refused = Some(error);
-                        }
-                    }
-                }
-            }
-            Ok(())
-        })();
+        let result = self.send_outbox(space, &relay, &keys, report, watched, refused);
         self.flushing = false;
         report.queued = self.queued(space)?;
         result
+    }
+
+    fn send_outbox(
+        &mut self,
+        space: &SpaceId,
+        relay: &str,
+        keys: &HybridKeys,
+        report: &mut StreamsReport,
+        watched: impl Fn(i64) -> bool,
+        refused: &mut Option<SyncError>,
+    ) -> Result<bool, SyncError> {
+        if !self.finish_renewals(space)? {
+            return Ok(false);
+        }
+        // The streams an entry that stays is of: what follows of them, or needs them, stays behind it.
+        let mut behind: BTreeSet<StreamId> = BTreeSet::new();
+        // Reading again brought nothing the last time: another device is not done, no need to ask for every entry.
+        let mut read_in_vain = false;
+        for entry in self.store.outbox(space)? {
+            // A purge makes room, and what waits before it is of the stream it removes.
+            if entry.kind != "purge"
+                && (behind.contains(&entry.stream) || above(&entry).is_some_and(|above| behind.contains(&above)))
+            {
+                continue;
+            }
+            let client = Client::new(&self.transport, relay, self.domain, keys);
+            let mut outcome = self.send_outgoing(space, &client, &entry);
+            // The stream moved on to a generation this device had not read of, or another device renewed it at
+            // the same time: read, then once more – sealed anew, unless the relay had taken it before.
+            if let Err(error) = &outcome
+                && matches!(refused_status(error), Some(403 | 409))
+                && !read_in_vain
+            {
+                match self.read_on(space) {
+                    Err(error) if transient(&error) => return Ok(false),
+                    result => result?,
+                };
+                let Some(mut entry) = self.store.outbox(space)?.into_iter().find(|o| o.seq == entry.seq) else {
+                    continue;
+                };
+                outcome = if self.taken(space, &entry)? {
+                    Ok(())
+                } else {
+                    self.store.set_outgoing_record(space, entry.seq, None)?;
+                    entry.record = None;
+                    self.send_outgoing(space, &client, &entry)
+                };
+                read_in_vain = outcome.is_err();
+            }
+            let error = match outcome {
+                Ok(()) => {
+                    self.store.dequeue(space, entry.seq)?;
+                    self.hold(space, entry.seq, None)?;
+                    report.sent += 1;
+                    continue;
+                }
+                Err(error) if transient(&error) => return Ok(false),
+                Err(error @ (SyncError::Store(_) | SyncError::Blob(_))) => return Err(error),
+                Err(error) => error,
+            };
+            let refusal = match self.refusal(space, &client, &entry, &error) {
+                Err(error) if transient(&error) => return Ok(false),
+                refusal => refusal?,
+            };
+            if refusal != Refusal::Final {
+                let mut held = self.state(space)?.held.remove(&entry.seq).unwrap_or_else(|| Held {
+                    since: now_s(),
+                    tries: 0,
+                    reason: String::new(),
+                });
+                held.tries = held.tries.saturating_add(1);
+                held.reason = error.to_string();
+                let long = now_s().saturating_sub(held.since) >= HOLD_FOR && held.tries >= HOLD_TRIES;
+                if refusal == Refusal::NoRoom || !long {
+                    self.hold(space, entry.seq, Some(held))?;
+                    behind.insert(entry.stream.clone());
+                    continue;
+                }
+            }
+            // A stream that stays at the relay is shown here again.
+            if entry.kind == "purge" {
+                self.store.set_purging(space, &entry.stream, false)?;
+            }
+            self.store.dequeue(space, entry.seq)?;
+            self.hold(space, entry.seq, None)?;
+            report.rejected.push(Rejected {
+                stream: entry.stream.clone(),
+                kind: entry.kind.clone(),
+                reason: error.to_string(),
+            });
+            if watched(entry.seq) && refused.is_none() {
+                *refused = Some(error);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Notes that an entry of the outbox stays for now, or no longer.
+    fn hold(&self, space: &SpaceId, seq: i64, held: Option<Held>) -> Result<(), SyncError> {
+        let mut state = self.state(space)?;
+        let changed = match held {
+            Some(held) => {
+                state.held.insert(seq, held);
+                true
+            }
+            None => state.held.remove(&seq).is_some(),
+        };
+        if changed { self.save_state(space, &state) } else { Ok(()) }
+    }
+
+    /// Whether an entry the relay refused – after this device read what is new – may still be taken later. The relay
+    /// says why in words alone, and those of the relays there are are told apart here; what it says otherwise is meant
+    /// for good.
+    fn refusal(
+        &self,
+        space: &SpaceId,
+        client: &Client<'_>,
+        entry: &Outgoing,
+        error: &SyncError,
+    ) -> Result<Refusal, SyncError> {
+        let Some((status, text)) = refusal(error) else { return Ok(Refusal::Final) };
+        Ok(match status {
+            // One request larger than the relay takes any is as large the next time.
+            413 if text.contains("length limit") => Refusal::Final,
+            413 if ["the space holds", "the storage", "quota"].iter().any(|full| text.contains(full)) => {
+                Refusal::NoRoom
+            }
+            // Whatever stands before the relay has limits of its own.
+            413 => Refusal::ForNow,
+            409 if text.contains("ask again") => Refusal::ForNow,
+            // The newest generation is one this device cannot open yet: whoever makes it links it last – unless this
+            // device may no longer write, or the stream is gone.
+            403 if text.contains("token") || text.contains("latest generation") => {
+                let permission = if entry.kind == "purge" { Permission::Purge } else { Permission::Write };
+                let stream = above(entry).unwrap_or_else(|| entry.stream.clone());
+                if self.may(space, permission).is_err()
+                    || !self.store.has_stream(space, &stream)?
+                    || !self.is_shown(space, &stream, &mut BTreeSet::new())?
+                {
+                    return Ok(Refusal::Final);
+                }
+                let (generation, key) = self.current(space, &stream)?;
+                if self.is_open_with(space, client, &stream, &key, generation)? {
+                    Refusal::ForNow
+                } else {
+                    Refusal::Final
+                }
+            }
+            _ => Refusal::Final,
+        })
+    }
+
+    /// Whether a stream is still shown to this device's person, as far as this device knows: whoever was taken out of the
+    /// group it is below holds a key that opens what was written before, and gets none of a newer generation.
+    fn is_shown(&self, space: &SpaceId, stream: &StreamId, seen: &mut BTreeSet<StreamId>) -> Result<bool, SyncError> {
+        if !seen.insert(stream.clone()) {
+            return Ok(false);
+        }
+        if let Some(audience) = self.audience_sent(space, stream)? {
+            return Ok(audience.contains(&self.person(space)?));
+        }
+        let parents = self.store.parents(space, stream)?;
+        for parent in &parents {
+            match parent {
+                Parent::Stream(above) if !self.is_shown(space, above, seen)? => {}
+                _ => return Ok(true),
+            }
+        }
+        Ok(parents.is_empty())
     }
 
     /// Whether the record made for an entry is among those this node received back – the relay took it before.
@@ -187,25 +385,28 @@ impl<B: StreamBackend> Streams<B> {
             .any(|(_, canonical)| from_root::<StreamRecord>(canonical).is_ok_and(|kept| kept.id == record.id)))
     }
 
-    /// The record kept for an entry if it is still of `generation`, or a new one – kept before it is sent, so that it
+    /// The record kept for something if it is still of `generation`, or a new one – kept before it is sent, so that it
     /// goes again as it is after a break.
     pub(super) fn record_for(
         &self,
         space: &SpaceId,
-        entry: Option<&Outgoing>,
+        keep: Keep<'_>,
         generation: u32,
         make: impl FnOnce() -> Result<StreamRecord, SyncError>,
     ) -> Result<StreamRecord, SyncError> {
-        if let Some(record) = entry
-            .and_then(|entry| entry.record.as_deref())
-            .and_then(|bytes| from_root::<StreamRecord>(bytes).ok())
-            .filter(|record| record.generation == generation)
-        {
+        let kept = match keep {
+            Keep::Entry(entry) => entry.record.as_deref().and_then(|bytes| from_root::<StreamRecord>(bytes).ok()),
+            Keep::Renewal(stream) => self.renewal_record(space, stream)?,
+        };
+        if let Some(record) = kept.filter(|record| record.generation == generation) {
             return Ok(record);
         }
         let record = make()?;
-        if let Some(entry) = entry {
-            self.store.set_outgoing_record(space, entry.seq, Some(&to_root(&record).expect("canonical")))?;
+        match keep {
+            Keep::Entry(entry) => {
+                self.store.set_outgoing_record(space, entry.seq, Some(&to_root(&record).expect("canonical")))?;
+            }
+            Keep::Renewal(stream) => self.keep_renewal_record(space, stream, Some(&record))?,
         }
         Ok(record)
     }
@@ -248,7 +449,7 @@ impl<B: StreamBackend> Streams<B> {
                     Some(_) => None,
                     None => Some(Event::read(&event.0)?),
                 };
-                let record = self.record_for(space, Some(entry), generation, || {
+                let record = self.record_for(space, Keep::Entry(entry), generation, || {
                     let writer = self.writer(space, &keys, &roster, stream)?;
                     Ok(match (&signed, &event) {
                         (Some(signed), _) => StreamRecord::signed_event(&writer, stream, generation, &key, signed),
@@ -268,7 +469,7 @@ impl<B: StreamBackend> Streams<B> {
                 if let Parent::Stream(above) = &parent {
                     self.renew_if_due(space, above)?;
                 }
-                self.send_link(space, client, stream, &parent, Some(entry))?;
+                self.send_link(space, client, stream, &parent, Keep::Entry(entry))?;
             }
             Pending::Original { parts } => {
                 let blobs = self.blobs.clone().ok_or_else(|| state_error("no store of originals on this device"))?;

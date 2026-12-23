@@ -60,8 +60,8 @@ impl<B: StreamBackend> Streams<B> {
             Some(to_root(&record).expect("canonical")),
             &[201],
         )?;
-        self.store.add_roster_record(self.domain, &record)?;
-        self.mark_due(space)
+        // With the mark on every stream here, in one step.
+        Ok(self.store.add_roster_records(self.domain, space, std::slice::from_ref(&record), true)?)
     }
 
     /// A new key of each person that loses one of `targets`, for its devices left.
@@ -111,8 +111,8 @@ impl<B: StreamBackend> Streams<B> {
             Some(to_root(&record).expect("canonical")),
             &[201],
         )?;
-        self.store.add_roster_record(self.domain, &record)?;
-        self.mark_due(space)
+        // With the mark on every stream here, in one step.
+        Ok(self.store.add_roster_records(self.domain, space, std::slice::from_ref(&record), true)?)
     }
 
     /// Gives a person permissions (KPR 0012, 6): every device of the person has them from the roster's next record on –

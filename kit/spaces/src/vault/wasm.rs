@@ -2,8 +2,8 @@
 //! The web app's view (`@kernoid/vault`): [`WebVaults`] keeps the spaces of an account's vaults in a store in memory,
 //! which the page saves as bytes (IndexedDB) after each change and gives back when it opens them again. The relay is
 //! reached through a function of the page – synchronous, so it runs in a worker (a synchronous `XMLHttpRequest`):
-//! `send(method, url, headers, body)` returns `{ status, body }`, `headers` being pairs and `body` a `Uint8Array` or
-//! null. Identities and names go in and out as text, lists as JSON.
+//! `send(method, url, headers, body)` returns `{ status, body, date }`, `headers` being pairs, `body` a `Uint8Array` or
+//! null and `date` the answer's header `Date` or null (it may be left out: a wrong clock then looks like a removal). Identities and names go in and out as text, lists as JSON.
 
 use std::sync::Arc;
 
@@ -39,6 +39,16 @@ impl Transport for PageTransport {
         headers: &[(&str, &str)],
         body: Option<Vec<u8>>,
     ) -> Result<(u16, Vec<u8>), String> {
+        self.send_dated(method, url, headers, body).map(|(status, body, _)| (status, body))
+    }
+
+    fn send_dated(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<Vec<u8>>,
+    ) -> Result<(u16, Vec<u8>, Option<u64>), String> {
         let pairs = Array::new();
         for (name, value) in headers {
             pairs.push(&Array::of2(&JsValue::from_str(name), &JsValue::from_str(value)));
@@ -54,7 +64,8 @@ impl Transport for PageTransport {
             .ok_or("an answer without a status")?;
         let body = Reflect::get(&answer, &JsValue::from_str("body")).map_err(|_| "an answer without a body")?;
         let body = if body.is_null() || body.is_undefined() { Vec::new() } else { Uint8Array::new(&body).to_vec() };
-        Ok((status as u16, body))
+        let date = Reflect::get(&answer, &JsValue::from_str("date")).ok().and_then(|date| date.as_string());
+        Ok((status as u16, body, date.as_deref().and_then(crate::transport::read_date)))
     }
 }
 

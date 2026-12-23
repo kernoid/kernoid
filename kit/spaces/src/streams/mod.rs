@@ -29,6 +29,7 @@ mod outbox;
 pub(crate) mod peers;
 #[cfg(all(test, feature = "peer"))]
 pub(crate) mod peers_tests;
+mod renewing;
 #[cfg(feature = "peer")]
 mod room;
 mod sync;
@@ -55,7 +56,7 @@ use crate::{SyncError, state_error};
 
 pub use joining::invitation_text;
 pub use originals::PART;
-pub use outbox::Rejected;
+pub use outbox::{Delayed, Rejected};
 #[cfg(feature = "peer")]
 pub use peers::{PeerReport, PeerStatus};
 #[cfg(feature = "peer")]
@@ -67,7 +68,7 @@ pub use sync::StreamsReport;
 pub const AUDIENCE: &str = "kernoid_audience";
 
 /// The state of a space of streams on this device.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct State {
     /// The relay the space is kept at; none for a space on this device alone, until [`Streams::publish`].
     #[serde(default)]
@@ -89,6 +90,19 @@ struct State {
     /// Of a space among peers (KPR 0012, 16).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     among: Option<Among>,
+    /// New generations of streams that are not finished: kept before the relay hears of them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    renewals: BTreeMap<StreamId, renewing::Renewal>,
+    /// Entries of the outbox the relay refused for now, by their place.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    held: BTreeMap<i64, outbox::Held>,
+    /// The request this device asks to join with (canonical, base64url), until the relay has it: the same again after a
+    /// break, as the inviting device takes an invitation once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asking: Option<String>,
+    /// The recovery codes of persons added from here, until a device of theirs came in with one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    codes: Vec<joining::Code>,
 }
 
 /// What a device notes of a space among peers. Kept by a build without the feature `peer` too, which changes nothing
@@ -130,6 +144,8 @@ pub struct Streams<B: StreamBackend = Store> {
     blobs: Option<Arc<dyn Blobs>>,
     /// Whether the outbox is being sent: what that does inside (renewing, reading again) sends nothing more.
     flushing: bool,
+    /// The streams being renewed, each because the one before it is linked below it.
+    renewing: Vec<StreamId>,
     #[cfg(feature = "peer")]
     views: peers::Views,
     #[cfg(feature = "peer")]
@@ -150,6 +166,8 @@ pub struct Streams<B: StreamBackend> {
     blobs: Option<Arc<dyn Blobs>>,
     /// Whether the outbox is being sent: what that does inside (renewing, reading again) sends nothing more.
     flushing: bool,
+    /// The streams being renewed, each because the one before it is linked below it.
+    renewing: Vec<StreamId>,
     #[cfg(feature = "peer")]
     views: peers::Views,
     #[cfg(feature = "peer")]
@@ -184,6 +202,7 @@ impl<B: StreamBackend> Streams<B> {
             heads: Heads::default(),
             blobs: None,
             flushing: false,
+            renewing: Vec::new(),
             #[cfg(feature = "peer")]
             views: peers::Views::default(),
             #[cfg(feature = "peer")]

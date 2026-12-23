@@ -173,6 +173,9 @@ Below `/relay/<scheme>/v2/spaces/{space}/`:
 | `DELETE streams/{stream}` | removes a stream with its originals (a member with `purge`, write token); not the space stream or a person stream |
 
 - The relay takes a record it already holds once; sending it again creates no second record.
+- An answer to `GET records` and `POST follow` holds at most 1000 records of a stream, and about 64 MiB of all streams
+  together. Where there are more, `more` is true – also with no records, for a stream the answer did not come to – and
+  the device asks again after the last position. `follow` takes at most 1000 streams at once.
 - The relay keeps the rosters it has checked and reads only what was added.
 - Storage, quotas and limits are as in section 14, in the tables `relay_roster`, `relay_streams`,
   `relay_stream_tokens`, `relay_stream_records` and `relay_stream_originals`.
@@ -287,7 +290,9 @@ first time is sealed then. `kernoid_spaces::streams::Streams`:
 - founds a space with a recovery code; invites devices of the inviting person and new persons;
 - follows the streams a device can open;
 - writes into a stream, first making a new generation when it is due, and the generation of a stream above when that
-  is due too;
+  is due too. The new key is kept, with each record made for it, before the relay hears of it, and the stream stays due
+  until its last link is sent: after a break the device goes on where it stopped (`sync`, or the next write). An answer
+  that was lost it makes up for by reading with the new read token – the relay takes it only if it has the generation;
 - makes streams below a stream or for a person, shares a stream with a person;
 - keeps originals in parts of 16 MiB;
 - removes devices and persons, recovers, purges.
@@ -314,10 +319,18 @@ The protocol is unchanged; what changes is when a device sends.
   again unchanged after a break. When the relay refuses an entry because the stream moved on (403) or was renewed by
   another device at the same time (409), the device reads the space again – if its record came back, it was taken – and
   otherwise seals the entry anew, once.
-- **Refused for good** – `write` lost, the stream purged – the entry leaves the outbox and is named in
-  `StreamsReport::rejected`; what it wrote stays on the writing device only.
-- **Not sendable now** – the relay unreachable (`SyncError::Unreachable`), busy or failing – the entry waits
+- **Refused for now** – another device registered a new generation and did not link its key yet, or the relay has no
+  room (413) – the entry waits, with everything that needs it: what follows of its stream, and links below it. Other
+  streams go on. `Streams::delayed` names such entries with what the relay said. One that waits for another device is
+  refused for good after a week; one that waits for room is not.
+- **Refused for good** – `write` lost, the person taken out of the stream's audience, the stream purged – the entry
+  leaves the outbox and is named in `StreamsReport::rejected`; what it wrote stays on the writing device only.
+- **Not sendable now** – the relay unreachable (`SyncError::Unreachable`), busy, too slow or failing – the entry waits
   (`StreamsReport::queued`, `Streams::queued`); the operation does not fail.
+- **A wrong clock.** The relay refuses a request signed more than five minutes off its own time like one of a device it
+  does not know (401). A device compares its clock with the `Date` of that answer before it takes the refusal for its
+  removal, and says that its clock is wrong. A vault a device was removed from is forgotten there only when nothing
+  waits in its outbox; what waits is sent once the device came in again.
 - **Online only:** everything that writes the roster – inviting, joining, adding and removing devices and persons,
   recovering – and making a new generation (`renew`, `remove_from_group`), which first sends the outbox and fails while
   anything waits. A space on the device alone has one device and only the first generation of each stream until it is
@@ -374,12 +387,14 @@ belongs to its scheme and does not exist under another.
 The protocol is that of sections 1 to 11, below `/relay/<scheme>/v2/spaces/{space}/…`. (Its predecessor below `/v1/` – member lists and
 envelopes – was served until 0.9; migration 0117 stops while the relay still holds a space of it.)
 
-**Storage.** Rosters, streams, records and their order are kept in PostgreSQL (tables `relay_spaces`, `relay_requests` and
-those of section 5), in kernoid's one migration history. Originals larger than 64 KiB go through the blob store, sealed
-with the tenant's key as all content (a second layer; the first is the space's), and become garbage when their space is
-removed. One writer per space at a time: who writes locks the space first. The relay's tables are declared for every database
-(KPR 0025, 3), so that a relay without kernoid around it can keep them, and all originals, in PostgreSQL or SQLite. What such a
-relay leaves out – quotas by tenant, deactivated accounts, vaults, administration – and the program that runs one are in KPR 0025, 2.
+**Storage.** Rosters, streams, records and their order are kept in PostgreSQL (tables `relay_spaces`, `relay_requests`
+and those of section 5), in kernoid's one migration history. Originals larger than 64 KiB go through the blob store,
+sealed with the tenant's key as all content (a second layer; the first is the space's), and become garbage when their
+space is removed. One writer per space at a time: who writes locks the space first, and whether the device is still a
+member and its token still the newest generation's is checked again under the lock. The relay's tables are declared for
+every database (KPR 0025, 3), so that a relay without kernoid around it can keep them, and all originals, in PostgreSQL
+or SQLite. What such a relay leaves out – quotas by tenant, deactivated accounts, vaults, administration – and the
+program that runs one are in KPR 0025, 2.
 
 **Founding.** A space MAY be founded by:
 
@@ -391,8 +406,10 @@ relay leaves out – quotas by tenant, deactivated accounts, vaults, administrat
 On a relay without accounts (KPR 0025, 2) the header carries a founding key instead, or nothing where anyone may found.
 
 **Quota.** A tenant's spaces together MUST NOT exceed its **relay quota** (event `tenant.relay_quota_set`; REST
-`/v1/relay/quota`, GraphQL `relayQuota`, CLI `kernoid relay quota`). What would exceed it is refused with
-`413`; what is stored stays. A relay without accounts has limits of its own (KPR 0025, 2).
+`/v1/relay/quota`, GraphQL `relayQuota`, CLI `kernoid relay quota`). Whatever is kept counts: rosters, streams and their
+generations, records, originals. Of rosters and keys 16 MiB more are taken, so that somebody can still be removed. What
+would exceed it is refused with `413`; what is stored stays. A relay without accounts has limits of its own (KPR 0025,
+2).
 
 **Access.** Members write and read by signed requests; the relay checks each signature against the roster. The relay never
 holds a key of a space. A vault's persons are accounts of the installation (KPR 0006, 10): the relay refuses a request of a
