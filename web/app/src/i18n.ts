@@ -27,6 +27,13 @@ const de: Record<string, string> = {
   "{count} of {total} emails": "{count} von {total} E-Mails",
   "Show more": "Mehr anzeigen",
   "The end is before the start": "Das Ende liegt vor dem Beginn",
+  "Nothing was uploaded: you may not add files here.": "Nichts hochgeladen: Hier dürfen Sie keine Dateien hinzufügen.",
+  "Nothing was uploaded: the vault is not open yet.": "Nichts hochgeladen: Der Tresor ist noch nicht geöffnet.",
+  "Nothing was uploaded: you may only read this vault.": "Nichts hochgeladen: Sie dürfen in diesem Tresor nur lesen.",
+  "Nothing was uploaded: this is the trash of the vault.": "Nichts hochgeladen: Das ist der Papierkorb des Tresors.",
+  "Nothing was uploaded: the vault is still busy. Try again in a moment.": "Nichts hochgeladen: Der Tresor ist noch beschäftigt. Versuchen Sie es gleich noch einmal.",
+  "This message names another sender inside: {names}. Do not trust it: it came from the address shown here, and that is where a reply goes.":
+    "Diese Nachricht nennt innen einen anderen Absender: {names}. Verlassen Sie sich nicht darauf: Sie kam von der hier gezeigten Adresse, und dorthin geht eine Antwort.",
   "“{name}”": "„{name}“",
   "Unknown ({id})": "Unbekannt ({id})",
   "Discard this email? What you have written is not kept.": "Diese E-Mail verwerfen? Was Sie geschrieben haben, wird nicht aufbewahrt.",

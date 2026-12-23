@@ -183,6 +183,7 @@ mod tests {
             body_values: BTreeMap::new(),
             blob_id: None,
             sealed: None,
+            claimed_from: None,
             inner: None,
         }
     }

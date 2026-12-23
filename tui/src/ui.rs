@@ -14,7 +14,7 @@ use kernoid_tui::{
     jmap::{
         e2e::Shut,
         files::{LinkMode, StoreKind},
-        mail::{Conversation, Sealed, format_addresses},
+        mail::{Conversation, EmailAddress, Sealed, format_addresses},
     },
     tasks::{Row, due_text, is_overdue, is_withheld, list_name, title},
 };
@@ -225,6 +225,9 @@ fn draw_mail(frame: &mut Frame, app: &mut App, area: Rect) {
                 let line = field("E2E", state);
                 lines.push(if sealed.locked || !sealed.verified { line.fg(Color::Yellow) } else { line.fg(ACCENT) });
             }
+            if let Some(claimed) = &email.claimed_from {
+                lines.push(field("Warning", claimed_text(claimed)).fg(Color::Yellow));
+            }
             if !email.attachments.is_empty() {
                 let names: Vec<String> = email
                     .attachments
@@ -245,6 +248,11 @@ fn draw_mail(frame: &mut Frame, app: &mut App, area: Rect) {
             Paragraph::new(text).block(pane(&title, true)).wrap(Wrap { trim: false }).scroll((app.mail.scroll, 0));
         frame.render_widget(reader, area);
     }
+}
+
+/// What the reader says about a sender named only inside the encryption.
+fn claimed_text(claimed: &[EmailAddress]) -> String {
+    format!("inside, the message names another sender: {} – do not trust it", format_addresses(claimed))
 }
 
 fn email_line(row: &Conversation, width: usize, to: bool) -> ListItem<'static> {

@@ -47,6 +47,8 @@ see [Mail]({{ '/mail/' | relative_url }})). The key is unlocked per page – wit
 
 - Encrypted emails show their subject and preview in the list and read as usual; their text and attachments are
   decrypted and read in the browser, never sent back. Attachments are saved, not opened in the app.
+  The sender shown is the one the email was delivered from; if it names another one inside the encryption, the app
+  warns, and a reply does not go there.
 - An email to recipients who all have keys (other accounts with one, or addresses whose domain publishes them in a Web
   Key Directory) goes out end-to-end encrypted and signed – the writing window says whether it will – and its copy in
   Sent is encrypted to the sender. If it said so and a recipient turns out to have no key, nothing goes out until you
