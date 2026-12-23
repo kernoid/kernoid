@@ -159,9 +159,9 @@ async fn a_bucket_refills_and_goes(db: Db) {
 /// Two programs with a pool each, asking at once: exactly as many as allowed get through.
 #[sqlx::test(migrations = false)]
 async fn several_processes_share_one_count(pool: sqlx::PgPool) {
-    let (limits, _, _) = limits(pool.clone().into()).await;
+    let (limits, _, clock) = limits(pool.clone().into()).await;
     let other = sqlx::postgres::PgPoolOptions::new().connect_with((*pool.connect_options()).clone()).await.unwrap();
-    let other = Limits::new(other);
+    let other = Limits::new(Db::from(other).with_clock(Clock::Manual(clock)));
     let rate = Rate { burst: 20, per_second: 0 };
     let mut tasks = Vec::new();
     for n in 0..60 {
