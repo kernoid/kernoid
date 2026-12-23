@@ -12,6 +12,7 @@ use std::{
 use kernoid_store::events::{
     AggregateId, Error, Event, EventStore, Expected, NewEvent,
     projection::{CatchUp, Projection, Runner},
+    restore::renumber_restored,
 };
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
@@ -219,4 +220,68 @@ async fn several_workers_share_a_projection(pool: PgPool) {
     }
     // Each event once, in order – whichever worker applied it.
     assert_eq!(seen(&pool).await, names);
+}
+
+/// Makes the events and cursors look as after a restore from a cluster that had counted `ahead` transactions more.
+async fn from_another_cluster(pool: &PgPool, ahead: i64) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE events DISABLE TRIGGER events_no_update_or_delete").execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE events SET transaction_id = (transaction_id::text::int8 + $1)::text::xid8")
+        .bind(ahead)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE events ENABLE TRIGGER events_no_update_or_delete").execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE projection_cursors SET transaction_id = transaction_id + $1 WHERE transaction_id > 0")
+        .bind(ahead)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn events_go_on_after_a_restore_into_another_cluster(pool: PgPool) {
+    let store = setup(&pool).await;
+    // Nothing was restored: nothing changes.
+    add(&store, "a").await;
+    assert_eq!(renumber_restored(&pool).await.unwrap(), 0);
+    let runner = Runner::new(pool.clone(), Recorder::default()).batch(1);
+    for id in ["b", "c", "d"] {
+        add(&store, id).await;
+    }
+    // Two readers stood at different places when the backup was taken, a third had read nothing.
+    catch_up(&runner, 2).await;
+    sqlx::query(
+        "INSERT INTO projection_cursors (name, transaction_id, position)
+         SELECT 'test.ahead', transaction_id::text::int8, position FROM events WHERE aggregate_id = 'c'
+         UNION ALL SELECT 'test.new', 0, 0",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    from_another_cluster(&pool, 1_000_000_000).await;
+    // Written before anybody ran `kernoid migrate`: the reader says that it stands still, and passes over nothing.
+    add(&store, "e").await;
+    assert!(matches!(runner.catch_up().await, Err(Error::Restored)));
+
+    assert_eq!(renumber_restored(&pool).await.unwrap(), 4);
+    assert_eq!(renumber_restored(&pool).await.unwrap(), 0, "done once");
+    add(&store, "f").await;
+    catch_up(&runner, 4).await;
+    assert_eq!(seen(&pool).await, ["a", "b", "c", "d", "e", "f"]);
+    for (name, left) in [("test.ahead", vec!["d", "e", "f"]), ("test.new", vec!["a", "b", "c", "d", "e", "f"])] {
+        let next: Vec<String> = sqlx::query_scalar(
+            "SELECT e.aggregate_id FROM events e, projection_cursors c
+             WHERE c.name = $1 AND (e.transaction_id, e.position) > (c.transaction_id::text::xid8, c.position)
+             ORDER BY e.transaction_id, e.position",
+        )
+        .bind(name)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(next, left, "{name}");
+    }
+    // Events are append-only again.
+    assert!(sqlx::query("UPDATE events SET creator = 'x'").execute(&pool).await.is_err());
 }

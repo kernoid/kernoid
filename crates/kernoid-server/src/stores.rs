@@ -25,7 +25,7 @@ pub enum StartError {
     Owner(#[from] kernoid_store::OwnerError),
     #[error("object storage: {0}")]
     Blob(#[from] kernoid_store::BlobError),
-    #[error("sealing account events: {0}")]
+    #[error("events: {0}")]
     Events(#[from] kernoid_store::events::Error),
     #[error("the queue: {0}")]
     Queue(#[from] kernoid_platform::jobs::QueueError),
@@ -56,11 +56,19 @@ pub fn main_keys(config: &Config) -> Result<MainKeys, StartError> {
     ))
 }
 
-/// Brings what the building blocks on kernoid-db keep (KPR 0025, 3) up to date, after the tables kernoid's own migrations
-/// made, as the `owner` of the schema. `separated`: the server works under a role of its own (`database.url`), which gets
+/// Renumbers the events of a restored database, and brings what the building blocks on kernoid-db keep (KPR 0025, 3) up to
+/// date, after the tables kernoid's own migrations made, as the `owner` of the schema. `separated`: the server works under a role of its own (`database.url`), which gets
 /// what it needs of those kernoid's migrations do not know.
 pub async fn migrate_parts(owner: &PgPool, config: &Config, separated: bool) -> Result<(), StartError> {
     use kernoid_platform::{jobs, limits, notify, privacy, webhooks};
+    // Before anything serves again: webhooks and other followers of the events would pass over what comes now.
+    let renumbered = kernoid_store::events::restore::renumber_restored(owner).await?;
+    if renumbered > 0 {
+        tracing::info!(
+            events = renumbered,
+            "events of another PostgreSQL cluster renumbered: the database was restored"
+        );
+    }
     let db = jobs::kernoid_db::postgres::PostgresDb::new(owner.clone());
     jobs::migrate(&db.clone().into()).await?;
     limits::migrate(&db.clone().into()).await?;

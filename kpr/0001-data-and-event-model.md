@@ -136,6 +136,10 @@ Read models come in two kinds:
 transactions older than the oldest one still running (`pg_snapshot_xmin`). No locks are needed between writers and
 readers.
 
+Transaction ids belong to a PostgreSQL cluster. After a logical restore into another one the events are from transactions
+it has not come to: `kernoid migrate` numbers them anew, in their order and each still on its side of every cursor, and a
+projection whose cursor is ahead of the cluster refuses to run before.
+
 ## 6. Keys
 
 - **Content keys** per tenant, 256 bits, wrapped by the 256-bit main key; both seal with XChaCha20-Poly1305

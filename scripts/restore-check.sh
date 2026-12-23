@@ -9,7 +9,9 @@
 # 4. the backup is restored into an empty database. The list of who was erased is kept, as object storage would be: here
 #    it is a row of `blob_objects` (`[blob] kind = "database"`), saved before and put back;
 # 5. Carol is taken off the list; `kernoid migrate`, `kernoid serve`: Alice and the other tenant go again, Bob and Carol
-#    have their calendars.
+#    have their calendars;
+# 6. the backup counts as one of another PostgreSQL cluster, which had made far more transactions: a webhook still gets
+#    what was not sent to it yet when the backup was taken, and what happens after the restore, nothing twice.
 #
 #   scripts/restore-check.sh [BINARY]
 #
@@ -130,7 +132,29 @@ for id in "$alice" "$bob" "$carol"; do
     kernoid collections export "$id" "$calendar" | grep -q "Before the backup" || fail "no event for $id"
 done
 
+# A webhook that has heard of all there is, and one event it has not.
+deliveries() { kernoid webhooks deliveries "$webhook" | grep -c "account.changed" || true; }
+unread() {
+    echo "SELECT count(*) FROM events e, projection_cursors c WHERE c.name = 'webhooks'
+          AND (e.transaction_id, e.position) > (c.transaction_id::text::xid8, c.position)" | sql_in
+}
+all_read() { [ "$(unread)" = 0 ]; }
+webhook=$(kernoid webhooks add "$tenant" Check https://hook.invalid/ --event account.changed |
+    grep -oE '[0-9a-f]{8}-[0-9a-f-]{27}' | head -n 1)
+serve
+until_true all_read || fail "the webhooks do not read the events"
+stop
+kernoid account rename "$bob" Robert >/dev/null
+[ "$(unread)" -ge 1 ] || fail "nothing waits for the webhook"
+
 step "the backup"
+# The cluster it comes from had counted a thousand million transactions more.
+sql_in <<'SQL'
+ALTER TABLE events DISABLE TRIGGER events_no_update_or_delete;
+UPDATE events SET transaction_id = (transaction_id::text::int8 + 1000000000)::text::xid8;
+ALTER TABLE events ENABLE TRIGGER events_no_update_or_delete;
+UPDATE projection_cursors SET transaction_id = transaction_id + 1000000000 WHERE transaction_id > 0;
+SQL
 dump --no-owner --no-privileges >"$work/backup.sql"
 
 step "Alice and Carol are erased, the other tenant is deleted"
@@ -162,7 +186,10 @@ kernoid account list "$tenant" | grep -q alice && fail "Alice is still there"
 serve
 until_true other_is_gone || fail "the other tenant is still there"
 until_true open_requests || fail "the erasures are not done again"
+kernoid account rename "$bob" Bob >/dev/null
+until_true all_read || fail "the webhooks do not read the events after the restore"
 stop
+[ "$(deliveries)" = 2 ] || fail "the webhook gets $(deliveries) changes of accounts instead of 2"
 for id in "$bob" "$carol"; do
     calendar=$(kernoid collections list "$id" | grep -oE '[0-9a-f]{8}-[0-9a-f-]{27}' | head -n 1)
     kernoid collections export "$id" "$calendar" | grep -q "Before the backup" || fail "$id has lost its calendar"

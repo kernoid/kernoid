@@ -282,7 +282,10 @@ the object storage would refer to content that is missing – avoid it by the or
 
 **Restoring:**
 
-1. Restore PostgreSQL (as the owner), then run `kernoid migrate` – a restored older schema is brought up to date.
+1. Restore PostgreSQL (as the owner), then run `kernoid migrate`, always and before anything serves: it brings a restored
+   older schema up to date, and after a `pg_dump` it lets webhooks go on where they stood – a new PostgreSQL cluster counts
+   its transactions from the start, and without this step no new event would be sent. Until it ran, the worker logs
+   `the database was restored into another PostgreSQL cluster`.
 2. Restore the object storage bucket.
 3. Configure the main key (and `previous_main_keys`, if the backup is older than the last change of main key).
 4. Check before serving: `kernoid keys status` must show nothing under `unknown`; `kernoid check-config`
