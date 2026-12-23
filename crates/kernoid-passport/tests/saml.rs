@@ -141,6 +141,46 @@ fn responses_for_others_or_out_of_time_fail() {
     assert!(verify_response(&encode(&doctype), expected(&certificates)).unwrap_err().to_string().contains("DTD"));
 }
 
+/// SAML Core 2.5.1 and Profiles 4.1.4: every condition holds, or the assertion is not used.
+#[test]
+fn conditions_kernoid_cannot_say_yes_to_fail() {
+    let signer = new_signer();
+    let certificates = [signer.certificate.clone()];
+    let template = template("u-123", SP, REQUEST, Timestamp::now() + SignedDuration::from_mins(5));
+    let check = |from: &str, to: &str| {
+        let changed = template.replace(from, to);
+        assert_ne!(changed, template);
+        verify_response(&encode(&sign(&signer, &changed)), expected(&certificates))
+    };
+    let end = "</saml:Conditions>";
+    let restriction = |audience: &str| {
+        format!("<saml:AudienceRestriction><saml:Audience>{audience}</saml:Audience></saml:AudienceRestriction>{end}")
+    };
+    // Another restriction kernoid is in, a list kernoid is one of, and conditions that are met by using it once here.
+    check(end, &restriction(SP)).unwrap();
+    check("<saml:Audience>", "<saml:Audience>https://other.example/sp</saml:Audience><saml:Audience>").unwrap();
+    check(end, &format!("<saml:OneTimeUse/><saml:ProxyRestriction Count=\"0\"/>{end}")).unwrap();
+    let later = (Timestamp::now() + SignedDuration::from_hours(8)).strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+    check("SessionIndex=", &format!("SessionNotOnOrAfter=\"{later}\" SessionIndex=")).unwrap();
+
+    let in_response = format!("<saml:SubjectConfirmationData InResponseTo=\"{REQUEST}\"");
+    let past = (Timestamp::now() - SignedDuration::from_mins(10)).strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+    for (from, to, why) in [
+        (end, restriction("https://other.example/sp"), "a restriction kernoid is not in"),
+        (end, format!("<x:Condition xmlns:x=\"urn:x\"/>{end}"), "an unknown condition"),
+        (end, format!("<saml:Condition/>{end}"), "a condition of an unknown type"),
+        (in_response.as_str(), "<saml:SubjectConfirmationData".into(), "no request in the confirmation"),
+        (
+            in_response.as_str(),
+            format!("<saml:SubjectConfirmationData NotBefore=\"{later}\" InResponseTo=\"{REQUEST}\""),
+            "not confirmed yet",
+        ),
+        ("SessionIndex=", format!("SessionNotOnOrAfter=\"{past}\" SessionIndex="), "a session that is over"),
+    ] {
+        assert!(check(from, &to).is_err(), "{why}");
+    }
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_saml_login_creates_the_account_once(pool: PgPool) {
     let events = EventStore::new(pool.clone());
@@ -332,20 +372,44 @@ async fn open(oidc: &Oidc, instance: &kernoid_accounts::InstanceInfo, url: &str)
 
 /// A login at the provider with `make` turning the signed Response into what the provider posts; returns the session.
 async fn saml_login(s: &SamlSetup, make: impl Fn(String) -> String) -> kernoid_accounts::session::NewSession {
+    let signed = |xml: String| make(sign(&s.signer, &xml));
+    let fragment = saml_answer(s, signed).await;
+    let login = fragment.get("login").unwrap_or_else(|| panic!("{fragment:?}"));
+    s.oidc.exchange_idp_login(s.instance.id, login, &browser(), None, &ClientMeta::default()).await.unwrap().session
+}
+
+/// The same with `make` turning the unsigned Response into it; returns what the login UI gets.
+async fn saml_answer(s: &SamlSetup, make: impl Fn(String) -> String) -> HashMap<String, String> {
     let start =
         open(&s.oidc, &s.instance, &s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap()).await;
     let query: HashMap<String, String> = start.query_pairs().into_owned().collect();
     let request = kernoid_codec::deflate::inflate(&STANDARD.decode(&query["SAMLRequest"]).unwrap()).unwrap();
     let request = String::from_utf8(request).unwrap();
     let request_id = request.split("ID=\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
-    let response =
-        make(sign(&s.signer, &template("ext-bob", SP, &request_id, Timestamp::now() + SignedDuration::from_mins(5))));
+    let response = make(template("ext-bob", SP, &request_id, Timestamp::now() + SignedDuration::from_mins(5)));
     let back =
         s.oidc.saml_acs(&s.instance, Some(&query["RelayState"]), Some(&encode(&response)), Some(&"b".repeat(43))).await;
-    let fragment: HashMap<String, String> =
-        kernoid_codec::percent::form::parse(back.split_once('#').unwrap().1).collect();
-    let login = fragment.get("login").unwrap_or_else(|| panic!("{fragment:?}"));
-    s.oidc.exchange_idp_login(s.instance.id, login, &browser(), None, &ClientMeta::default()).await.unwrap().session
+    kernoid_codec::percent::form::parse(back.split_once('#').unwrap().1).collect()
+}
+
+/// A transient NameID is another at each login: registering by it would make another account each time. Who is known
+/// – by it, as some providers call a name that stays "transient", or by the address – still logs in.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_transient_name_registers_nobody(pool: PgPool) {
+    let s = saml_setup(&pool, false).await;
+    let info = s.oidc.identity_provider(s.idp).await.unwrap();
+    let open = IdpSettings { auto_create: false, register: true, ..info.settings };
+    s.oidc.update_identity_provider(s.tenant, s.idp, &open, "test").await.unwrap();
+    s.identity.set_registration(s.tenant, true, &[], "test").await.unwrap();
+    let transient = |xml: String| {
+        let xml = xml.replace("bob@firma.de", "bob@elsewhere.example");
+        sign(&s.signer, &xml.replace("nameid-format:persistent", "nameid-format:transient"))
+    };
+    let refused = saml_answer(&s, transient).await;
+    assert!(refused["error"].contains("no kernoid account"), "{refused:?}");
+    let persistent = |xml: String| sign(&s.signer, &xml.replace("bob@firma.de", "bob@elsewhere.example"));
+    assert!(saml_answer(&s, persistent).await.contains_key("login"));
+    assert!(saml_answer(&s, transient).await.contains_key("login"), "the name is known now");
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

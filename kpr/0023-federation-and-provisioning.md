@@ -164,8 +164,11 @@ RFC 8174) when, and only when, they appear in all capitals.
   comments are dropped. The message is parsed once, and values are read from the very
   element that was verified.
 - **Checks:** the one Assertion is taken only if a valid signature covers it or the Response around it (every
-  signature present must verify); issuer, `InResponseTo`, destination, recipient, time windows and audience are
-  checked. The NameID is the subject; an `AuthnContextClassRef` for more than one factor counts as `idp_mfa`. An
+  signature present must verify); issuer, `InResponseTo` (of the Response and of the subject confirmation),
+  destination, recipient and time windows are checked, `SessionNotOnOrAfter` included. Every condition must hold (SAML
+  Core 2.5.1): kernoid is an audience of each `AudienceRestriction`, of which there is at least one; a condition other
+  than that, `OneTimeUse` and `ProxyRestriction` refuses the assertion. The NameID is the subject; with
+  a transient one – another at each login – nobody is registered; an `AuthnContextClassRef` for more than one factor counts as `idp_mfa`. An
   address the tenant's own SAML provider asserts on a verified domain of the tenant counts as verified.
 - **kernoid's SAML key** (`saml_sp_keys`): RSA 2048, made at first use, sealed with the main key, with a self-signed
   certificate (ten years) that the metadata publishes for signing and encryption. With `sign_requests`, AuthnRequests

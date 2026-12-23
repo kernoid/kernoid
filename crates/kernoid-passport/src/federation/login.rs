@@ -510,7 +510,7 @@ impl Oidc {
         login: &PendingLogin,
         response: &str,
     ) -> Result<(Resolved, SamlSubject)> {
-        let info = self.identity_provider(login.idp).await?;
+        let mut info = self.identity_provider(login.idp).await?;
         let (Some(saml), Some(request)) = (&info.settings.saml, &login.saml_request) else {
             return Err(refused("The login could not be completed."));
         };
@@ -544,6 +544,11 @@ impl Oidc {
         // The provider is the tenant's own: an address it asserts on a verified domain of the tenant counts as verified.
         let email = verified.email(saml.email_attribute.as_deref()).map(str::to_owned);
         let name = verified.name(saml.name_attribute.as_deref()).map(str::to_owned);
+        if verified.transient() && info.settings.register {
+            // A new account at each login is no registration. Whoever has one is found, or known by the address.
+            tracing::warn!(idp = %login.idp, "transient NameIDs register nobody: have the provider send persistent ones");
+            info.settings.register = false;
+        }
         let found = self
             .resolve_account(
                 &info,

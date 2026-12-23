@@ -80,7 +80,9 @@ multi-factor SAML authentication context), it counts as two – and satisfies a 
   SHA-256 or more; RSA (2048 bits or more) or ECDSA; only the configured certificates count, never a key in the
   message. Duplicate IDs, DTDs, entities and processing instructions are refused, and kernoid reads the very element
   whose signature it verified (against XML signature wrapping). Every signature present must verify, and one must
-  cover the Assertion. kernoid checks issuer, `InResponseTo`, destination, recipient, time windows and audience. An
+  cover the Assertion. kernoid checks issuer, `InResponseTo`, destination, recipient, time windows and every
+  condition (audience; one kernoid does not know refuses the login). The provider should send a **persistent** NameID,
+  or one that stays the same such as the email address: with a transient one, `register` creates no accounts. An
   encrypted Assertion (RSA-OAEP with AES-GCM; AES-CBC only when the provider signs the whole Response – AD FS:
   `SamlResponseSignature` `MessageAndAssertion`) is decrypted with kernoid's key of the instance (made at first use,
   sealed with the main key), then checked the same way.
