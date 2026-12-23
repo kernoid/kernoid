@@ -22,14 +22,14 @@ use kernoid_blob::FolderBlobs;
 use kernoid_crypt::seal::Key;
 use kernoid_crypt::stream::{Device as Member, Permission};
 use kernoid_spaces::SyncError;
-use kernoid_spaces::peer::{Limits, PeerNode, join};
+use kernoid_spaces::peer::{Limits, PeerNode, Room, join};
 use kernoid_spaces::store::Store;
 use kernoid_spaces::vault;
 use kernoid_spaces::vault::tree::{self, Item, Tree};
 use serde::{Deserialize, Serialize};
 
 use super::keys::{Keep, Keys};
-use super::room::{self, Amount, Usage};
+use super::room::{self, Amount, Others, Usage};
 use super::space::SpaceFolder;
 use super::state::State;
 use super::{Error, Report, Result};
@@ -39,6 +39,7 @@ const ASKED: u64 = 1 << 20;
 /// How often it is looked for what can be removed.
 const SWEPT: Duration = Duration::from_secs(60 * 60);
 const FOR_EVER: &str = "forever";
+const NO_LIMIT: &str = "none";
 
 /// What a device that comes in may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -108,6 +109,22 @@ pub enum Question {
     Keep {
         days: Option<u32>,
     },
+    /// The most this device keeps of what others wrote, in bytes, from now on; none for no limit. A lower one removes
+    /// nothing.
+    Limit {
+        what: Limited,
+        most: Option<u64>,
+    },
+}
+
+/// What of others' a device limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Limited {
+    /// Contents of files, old versions and the trash with them.
+    Contents,
+    /// Names, versions, who may what.
+    Records,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +175,8 @@ pub struct Status {
     /// Records whose author's right is not shown, and gaps in what a device wrote (KPR 0012, 18).
     pub aside: usize,
     pub missing: usize,
+    /// What is kept of others, and whether something waits with them for want of room.
+    pub others: Others,
     /// Where the key is that this device's keys are sealed with.
     pub key: Option<Keep>,
 }
@@ -203,6 +222,8 @@ pub enum Happening {
     Round(Report),
     /// Old versions and what was in the trash for long were removed from this device.
     Cleaned(Amount),
+    /// What others wrote no longer fits into what this device takes: it stays with them until there is room.
+    Full(Others),
     Problem(String),
 }
 
@@ -226,6 +247,19 @@ struct Shared {
 
 fn failed(error: impl std::fmt::Display) -> Error {
     Error::State(error.to_string())
+}
+
+/// How much of others' this device takes: as it was told, else the default.
+fn room(settings: &State) -> Result<Room> {
+    let limit = |key: &str, default: Option<u64>| {
+        Ok::<_, Error>(match settings.meta(key)?.as_deref() {
+            Some(NO_LIMIT) => None,
+            Some(most) => most.parse().ok().or(default),
+            None => default,
+        })
+    };
+    let Room { records, originals } = Room::default();
+    Ok(Room { records: limit("most-records", records)?, originals: limit("most-contents", originals)? })
 }
 
 /// Makes a device's directory, for its user alone.
@@ -340,7 +374,8 @@ impl Device {
         let space: SpaceId = meta("space")?.parse().map_err(|_| failed("the space's id is not one"))?;
         let (key, keep) = keys.unlock(dir, &settings)?;
         let streams = streams(dir, &meta("device")?, key)?;
-        let node = PeerNode::with_partials(streams, Limits::default(), Some(dir.join("partial")))?;
+        let limits = Limits { room: room(&settings)?, ..Limits::default() };
+        let node = PeerNode::with_partials(streams, limits, Some(dir.join("partial")))?;
         let folder = SpaceFolder::open(meta("folder")?, &space, &dir.join("folder.db"))?;
         let shared = Arc::new(Shared { node, space, settings, dir: dir.to_owned(), key: keep });
         Ok(Device { shared, folder, _lock: lock })
@@ -432,10 +467,19 @@ impl Device {
         }
         let mut seen = 0;
         let mut trouble = None;
+        let mut full = (false, false);
         while !stop.load(Ordering::SeqCst) {
-            if !node.with(|streams| streams.peer_status(space))?.member {
+            let (known, room) =
+                node.with(|streams| Ok::<_, SyncError>((streams.peer_status(space)?, streams.room())))?;
+            if !known.member {
                 return Err(failed("this device was removed from the space; the folder stays as it is"));
             }
+            let others = Others::of(known.room, room);
+            let now = (others.records_left, others.contents_left);
+            if now != full && others.is_full() {
+                on(Happening::Full(others));
+            }
+            full = now;
             let began = Instant::now();
             let mut again = false;
             // What arrives from here on is for the next round.
@@ -619,6 +663,8 @@ impl Shared {
                     usage.database += std::fs::metadata(self.dir.join(name)).map_or(0, |meta| meta.len());
                 }
                 usage.days = self.days()?;
+                usage.others = node
+                    .with(|streams| Ok::<_, SyncError>(Others::of(streams.peer_status(space)?.room, streams.room())))?;
                 Ok(Answer::Usage(Box::new(usage)))
             }
             Question::Clean => {
@@ -636,6 +682,18 @@ impl Shared {
             Question::Keep { days } => {
                 let days = days.map_or_else(|| FOR_EVER.to_owned(), |days| days.to_string());
                 self.settings.set_meta("keep", &days)?;
+                Ok(Answer::Done)
+            }
+            Question::Limit { what, most } => {
+                let mut room = room(&self.settings)?;
+                let (limit, key) = match what {
+                    Limited::Contents => (&mut room.originals, "most-contents"),
+                    Limited::Records => (&mut room.records, "most-records"),
+                };
+                *limit = *most;
+                self.settings.set_meta(key, &most.map_or_else(|| NO_LIMIT.to_owned(), |most| most.to_string()))?;
+                node.with(|streams| streams.set_room(room));
+                node.wake();
                 Ok(Answer::Done)
             }
         }
@@ -671,6 +729,7 @@ impl Shared {
         };
         status.devices = known.devices.iter().map(|device| show(device, false)).collect();
         status.devices.extend(known.suspended.iter().map(|device| show(device, true)));
+        status.others = Others::of(known.room, node.with(|streams| streams.room()));
         (status.member, status.aside, status.missing, status.name) = (known.member, known.aside, known.missing, name);
         Ok(status)
     }

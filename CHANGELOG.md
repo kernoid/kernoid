@@ -186,13 +186,16 @@ reactivates the account.
   space, over a relay, among peers and offline – `kernoid_spaces::collections` and, with the types and names of the calls
   to a server, `kernoid_client::collections` (each with the feature `collections`). Simultaneous changes to different
   properties both hold; to the same one the last holds and the other is shown as a conflict; a change beats a deletion.
-  iCalendar and vCard files go in and out. kernoid's apps do not show them yet.
+  iCalendar and vCard files go in and out; `kernoid_client::tasks::raw_tasks` and `import` take tasks from a server and
+  back. kernoid's apps do not show them yet.
 - **A folder kept in step without a server:** `kernoid-tui sync` (found, invite, join, run as a service …; new page
   [Folders without a server](https://kernoid.dev/peer-sync/)), `kernoid_client::sync::space` and `sync::device` in the
   SDK (the feature `peer`), `kernoid_spaces::vault::tree`; `scripts/peer-check.sh` runs it with real processes. Each device
   clears old versions and trash of its own copy after 30 days in which it reached another one (`sync usage`, `clean`,
   `keep`; `sync::room`), and its keys are sealed with a key in the system's key store, a file or under a passphrase
-  (`--key`; `sync::keys`); folders set up before are taken over.
+  (`--key`; `sync::keys`); folders set up before are taken over. What a device takes of what others put in has a limit,
+  100 GiB of contents and 1 GiB of names and versions at first (`sync limit`; `peer::Room`): what is beyond it is left with
+  them, told, and fetched once there is room.
 - **`RANGE=THISANDFUTURE`** (RFC 5545, 3.2.13): an override of a series that stands for all later instances, too, is
   applied everywhere – times, free/busy, CalDAV's expansion, JMAP's instances –, and a cancellation of "this and all that
   follow" calls off all of them, not only the first. `kernoid_pim::jscalendar::override_at`.
@@ -260,7 +263,7 @@ reactivates the account.
   - For programs: `kernoid_auth::{outbound, provider}` take and give `kernoid_http::Client`; `outbound::client` takes a
     `Reach`; `relying::Settings` has a field `trust_proxy`;
     `kernoid_client::Error::from` takes `kernoid_http::Error`.
-- New streams are named after their first key (KPR 0012, 19), at a relay too. The store of a device goes to version 5 when it is opened.
+- New streams are named after their first key (KPR 0012, 19), at a relay too. The store of a device goes to version 6 when it is opened.
 - `kernoid_client::e2e::Vaults::open` takes that key: no store of vaults is written in the clear any more. A program's
   own `StreamBackend` gets `set_purging`, `StreamState` the field `purging`.
 - **`kernoid_platform::jobs`:** `Queue::new` takes a pool of either database or a `Db`, `add` and `schedule` a connection or

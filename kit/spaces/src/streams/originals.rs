@@ -100,6 +100,7 @@ impl<B: StreamBackend> Streams<B> {
         if let Some(blobs) = &self.blobs {
             blobs.remove(part)?;
         }
+        self.rooms.recount_originals();
         Ok(self.peers()?.forget_peer_original(part)?)
     }
 

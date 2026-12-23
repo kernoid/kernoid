@@ -279,7 +279,7 @@ A person is removed the same way, without step 2.
 ## 10. On a device
 
 `kernoid_spaces::store` keeps the roster, streams, their keys, parents, records, events, positions, due marks and the
-outbox in SQLite (schema version 4). Opened with a key (`Store::open_sealed`), it seals the secrets in it under that
+outbox in SQLite (schema version 6). Opened with a key (`Store::open_sealed`), it seals the secrets in it under that
 key, each bound to what it is and where it belongs: the state of a space with the device's and the person's seeds,
 stream keys, the events read, the outbox. A sealed store opens only with its key; a store opened with a key for the
 first time is sealed then. `kernoid_spaces::streams::Streams`:
@@ -634,10 +634,31 @@ network.
 | range of an original | 1 MiB |
 | records kept aside per space | 100 000; more are dropped, and everything is read again when a cut names one not held |
 | idle connection | 90 seconds |
+| kept of what others wrote, per space | 1 GiB of records, 100 GiB of originals |
 
 They are settings of the program (`peer::Limits`). Someone with many addresses in the network can still take every place of
-the unproven, for as long as they go on. There is no quota for what a member stores with the others: a member with `write` can fill their
-disks. **OPEN:** a limit per space.
+the unproven, for as long as they go on.
+
+**A device's room.** Whoever has `write` can make every other device store something. So each device has a limit of
+its own, per space, for what it keeps of what **others** wrote (`streams::Room`). Nothing of the exchange depends on
+it, and no other device is told of it:
+
+- What does not fit is **left, not refused**. The cursor of section 20 stays before the first record left, and a
+  stream whose earlier records were not all taken does not count as read, also across a restart. Meanwhile the device
+  reads on from further along the log, only in its memory: smaller records, and all the following, still come. Once a
+  record left would fit – the limit was raised, something was purged –, it reads from the kept place again; what it
+  has already is passed over.
+- The **roster** has no limit, so that a removal always arrives; only who has `members` adds to it. Purges and cuts are taken up to 16 MiB beyond the
+  limit: they are what makes room.
+- An original is left when its size is known, before its bytes are taken. It stays wanted and is fetched once there is
+  room.
+- What the device **writes itself** does not count and is never refused.
+- It is told: `PeerStatus::room` has what is taken and whether something was left. A record that names one left before
+  it counts as one with a gap (section 18) until that comes. A lower limit removes nothing.
+
+A device that is full does not hand on what it left; others get that from those who have it. Within the limit a member
+can still crowd out the others' records: whose they are is not weighed. Then the members remove it, and purge what it
+filled.
 
 ## 22. What is guaranteed among peers, and what is not
 
@@ -665,7 +686,7 @@ Guaranteed, if the cryptography holds and the software of the devices named keep
 | downgrade | there is one version and one key exchange; a peer without it is not spoken to |
 | a member dates its events in the far future | they stay the last ones of their kind, so a file it changed is what it says for good; the versions before it are there as after any change. Everyone's clocks go on after them |
 | a member sends names that mean something to a terminal or a file system | names that are paths, or that the system takes for another entry's, are not written; `kernoid-tui` prints no control characters |
-| exhausting a device | limits of section 21; a member can still cause work and fill disks |
+| exhausting a device | limits of section 21; a member can still cause work, and fill what each device lets others fill |
 | who sees what on the network | addresses, times and sizes; a peer also sees which streams another reads of those it reads itself, and every member sees that something was sealed to a person, by whom and when |
 
 **Keys at rest.** `kernoid-tui sync` and `kernoid_client::sync::device` seal a device's store (`Store::open_sealed`) with a

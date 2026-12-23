@@ -18,6 +18,7 @@ use serde_json::json;
 
 use super::joining::now_s;
 use super::outbox::Pending;
+use super::room::Taken;
 use super::{Among, State, Streams};
 use crate::store::Store;
 use crate::store::peers::{Kept, Verdict};
@@ -44,6 +45,8 @@ pub struct PeerReport {
     pub roster: bool,
     /// Whether everything is read again: something is needed that was dropped before.
     pub again: bool,
+    /// Records are left with the other device for want of room ([`super::Room`]): the size of the smallest.
+    pub left: Option<u64>,
 }
 
 impl PeerReport {
@@ -53,6 +56,7 @@ impl PeerReport {
         self.refused += other.refused;
         self.roster |= other.roster;
         self.again |= other.again;
+        self.left = self.left.into_iter().chain(other.left).min();
     }
 
     /// Whether anything of the space changed here.
@@ -81,6 +85,8 @@ pub struct PeerStatus {
     pub aside: usize,
     /// Records that name one before them this device was not handed.
     pub missing: usize,
+    /// What is kept of others, and whether something was left with them for want of room.
+    pub room: Taken,
 }
 
 /// What a device computes from the roster's tree and its keys, kept until either changes.
@@ -151,6 +157,7 @@ impl<B: StreamBackend> Streams<B> {
     pub(super) fn forget_view(&self, space: &SpaceId) {
         self.views.lock().expect("no panic while held").remove(space);
         self.heads.lock().expect("no panic while held").retain(|(of, _), _| of != space);
+        self.rooms.recount(space);
     }
 
     pub(super) fn view_of(&self, space: &SpaceId, state: &State, tree: RosterTree) -> Result<View, SyncError> {
@@ -340,6 +347,7 @@ impl<B: StreamBackend> Streams<B> {
             forks: resolved.forks.clone(),
             aside: store.count_aside(space)?,
             missing: store.count_missing(space)?,
+            room: self.room_taken(space)?,
         })
     }
 
@@ -454,7 +462,7 @@ impl<B: StreamBackend> Streams<B> {
             Pending::Original { parts } => {
                 for part in parts {
                     let hash: Sha256Hash = part.parse().map_err(|_| state_error("not a hash of a part"))?;
-                    self.peers()?.add_peer_original(space, stream, &hash)?;
+                    self.peers()?.add_peer_original(space, stream, &hash, None)?;
                 }
             }
             Pending::Purge { .. } => self.purge_among_peers(space, stream)?,

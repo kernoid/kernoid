@@ -29,6 +29,8 @@ mod outbox;
 pub(crate) mod peers;
 #[cfg(all(test, feature = "peer"))]
 pub(crate) mod peers_tests;
+#[cfg(feature = "peer")]
+mod room;
 mod sync;
 mod tree;
 mod writing;
@@ -56,6 +58,8 @@ pub use originals::PART;
 pub use outbox::Rejected;
 #[cfg(feature = "peer")]
 pub use peers::{PeerReport, PeerStatus};
+#[cfg(feature = "peer")]
+pub use room::{Room, Taken};
 pub use sync::StreamsReport;
 
 /// The kind of the event that names a stream's audience – the members of a group (KPR 0012, 8): the persons whose
@@ -128,6 +132,8 @@ pub struct Streams<B: StreamBackend = Store> {
     flushing: bool,
     #[cfg(feature = "peer")]
     views: peers::Views,
+    #[cfg(feature = "peer")]
+    rooms: room::Rooms,
 }
 
 /// What one node – a device, or a server – holds of its spaces of streams, and how it synchronises them; kept in a
@@ -146,6 +152,8 @@ pub struct Streams<B: StreamBackend> {
     flushing: bool,
     #[cfg(feature = "peer")]
     views: peers::Views,
+    #[cfg(feature = "peer")]
+    rooms: room::Rooms,
 }
 
 /// The identity of the record this node wrote last into each stream it wrote into since it started: what its next
@@ -178,6 +186,8 @@ impl<B: StreamBackend> Streams<B> {
             flushing: false,
             #[cfg(feature = "peer")]
             views: peers::Views::default(),
+            #[cfg(feature = "peer")]
+            rooms: room::Rooms::default(),
         }
     }
 

@@ -161,23 +161,26 @@ that builds kernoid in has them already; any other runs `node::migrate(&Db::from
 
 With the feature `collections`, `kernoid_spaces::collections` keeps calendars, task lists and address books in a space
 ([KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 23): the JSCalendar and
-JSContact objects a kernoid serves, end to end encrypted, over a relay, among peers, on one device, offline.
+JSContact objects a kernoid serves, end to end encrypted, over a relay, among peers, on one device, offline. With
+`streams`, a `&mut Streams`, and a `space` in it:
 
 ```rust
 use kernoid_spaces::collections::{self, Kind, Properties};
 
 let work = Properties { name: "Work".into(), takes: [Kind::Event, Kind::Task].into(), ..Default::default() };
-let work = collections::make(&mut streams, &space, None, &work)?;       // for everyone in the space
-let done = collections::import(&mut streams, &space, &work, collections::from_ics(&text)?)?;
+let work = collections::make(streams, space, None, &work)?;             // for everyone in the space
+let done = collections::import(streams, space, &work, collections::from_ics(text)?)?;
+assert!(done.refused.is_empty());
 
-let contents = collections::read(&streams, &space, &work)?;
+let contents = collections::read(streams, space, &work)?;
 let week = contents.between(monday, next_monday, &contents.zone());     // what repeats by its instances
-let shown = contents.item(&id).unwrap();
+let shown = contents.items().next().ok_or("nothing in it")?;
 let mut wanted = shown.object.clone();
 wanted.insert("title".into(), "Better plans".into());
-collections::change(&mut streams, &space, &work, shown, wanted)?;       // writes the title, nothing else
-streams.sync(&space)?;
+collections::change(streams, space, &work, shown, wanted)?;             // writes the title, nothing else
 ```
+
+What is changed is here at once; `streams.sync(space)` takes it to the relay and brings what is new.
 
 Changes made at the same time come together: to different properties both hold; to the same one the last holds, and the
 other is in `Item::conflicts` until someone writes the property again or calls `settle`. A change beats a deletion.
@@ -186,8 +189,10 @@ collection made for a person (`make` with one) and shown to others with `Streams
 write in all of them.
 
 An async app takes `kernoid_client::collections` (feature `collections`) instead: the calls of `kernoid_client::{calendars,
-tasks, contacts}` with the same types, on a space. A server's calendar goes into a space and back by copying –
-`raw_event` on one side, `import` on the other –; the two are not kept in step, and no invitations are sent from a
+tasks, contacts}` with the same types, on a space – forms, patches and ids of instances work on both alike. What
+is in a collection moves into another one, also of another space (`tasks::move_to`): it is made there before it is
+deleted here, and a move that broke off can be made again. A server's calendar or task list goes into a space and back
+by copying – `raw_event` or `raw_tasks` on one side, `import` on the other –; the two are not kept in step, and no invitations are sent from a
 space.
 
 {: .note }
