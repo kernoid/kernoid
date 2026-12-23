@@ -1,233 +1,275 @@
 // SPDX-License-Identifier: MIT
-//! The tasks of encrypted lists (KPR 0004, 17): entries only the client can read, once the account's key is unlocked
-//! ([`E2e::unlock`]), stored as the web app stores them. What the server does for other lists – telling instances,
-//! changing a part – is done here; a change reads the task anew first. The server reminds of nothing in them, and they
-//! do not move to other lists.
+//! The tasks of encrypted lists (KPR 0004, 17; KPR 0006, 7): entries only the members read, each with its key unlocked.
+//! What the server does for other lists – telling instances, changing a part – is done here. The server reminds of
+//! nothing in them, and they are not shown over CalDAV. The web app writes the same (`web/app/src/tasks/sealed.ts`): a
+//! JSCalendar `Task` without `id` and `taskListIds`, which are the server's to say.
 
-use jiff::{Span, Timestamp, ZonedDateTime, civil::DateTime, tz::TimeZone};
-use kernoid_pim::{expand, jmap, jscalendar, task as pim, time};
+use jiff::{Span, Timestamp, ZonedDateTime};
+use kernoid_pim::{jmap, task as pim};
 use serde_json::{Map, Value, json};
 
 use super::{Task, TaskList, YEAR, time_error};
 use crate::{
     Client, Error, Result, TASKS,
-    e2e::{
-        E2e, random_uuid,
-        sealed::{self, Collection},
-    },
+    e2e::{Collection, E2e, Object, SealedEntry, Shut, random_uuid},
+    instances,
 };
 
-/// So many instances of a series are looked at.
-const INSTANCES: usize = 3000;
-
-type Object = Map<String, Value>;
-
 fn of(list: &TaskList) -> Collection<'_> {
-    Collection { using: TASKS, account: &list.account, id: &list.id }
+    Collection { capability: TASKS, account: &list.account, id: &list.id }
 }
 
-fn now() -> Value {
-    json!(time::format_utc(Timestamp::now()))
+/// The time now, as `updated` says it.
+fn stamp() -> Value {
+    json!(format!("{:.0}", Timestamp::now()))
 }
 
-/// A task as `Task/get` would tell it; `None` for what is none.
-fn read(mut object: Object, id: &str, list: &TaskList) -> Option<Task> {
-    object.retain(|_, value| !value.is_null());
-    object.insert("id".into(), json!(id));
-    object.insert("taskListIds".into(), json!({ list.id.as_str(): true }));
-    let mut task: Task = serde_json::from_value(Value::Object(object)).ok()?;
+/// Why an encrypted list cannot be read here; none if it can.
+pub async fn shut(client: &Client, e2e: &mut E2e, list: &TaskList) -> Result<Option<Shut>> {
+    e2e.shut(client, of(list)).await
+}
+
+fn read(list: &TaskList, object: Object) -> Result<Task> {
+    let mut task: Task =
+        serde_json::from_value(Value::Object(object)).map_err(|error| Error::Protocol(error.to_string()))?;
+    task.task_list_ids = [(list.id.clone(), true)].into();
     list.account.clone_into(&mut task.account);
-    Some(task)
+    Ok(task)
 }
 
-/// An id taken apart: the entry, and – for an instance – its key in `recurrenceOverrides`.
-fn parts(id: &str) -> (&str, Option<String>) {
-    let instance = id
-        .split_once('_')
-        .and_then(|(entry, at)| Some((entry, time::format_local(DateTime::strptime("%Y%m%dT%H%M%S", at).ok()?))));
-    instance.map_or((id, None), |(entry, key)| (entry, Some(key)))
+/// The tasks of an encrypted list, a recurring one once, or why they cannot be read here.
+pub async fn tasks(client: &Client, e2e: &mut E2e, list: &TaskList) -> Result<std::result::Result<Vec<Task>, Shut>> {
+    let entries = e2e.sealed_entries(client, of(list)).await?;
+    Ok(entries.map(|entries| {
+        entries.into_iter().filter_map(|entry| read(list, instances::object(&entry.id, entry.value)).ok()).collect()
+    }))
 }
 
-/// The series as its instance at `key`: the series' own progress gone, its override applied.
-fn instance(series: &Object, id: &str, key: &str) -> Object {
-    let mut object = series.clone();
-    object.retain(|name, _| !name.starts_with("recurrence") && name != "excludedRecurrenceRules" && name != "progress");
-    pim::move_to(&mut object, key);
-    if let Some(patch) = jscalendar::override_at(series, key) {
-        let mut patched = object.clone();
-        if jmap::patch(&mut patched, &patch).is_ok() {
-            object = patched;
-        }
-    }
-    object.insert("recurrenceId".into(), json!(key));
-    object.insert("baseTaskId".into(), json!(id));
-    object
-}
-
-fn instance_id(id: &str, key: &str) -> String {
-    format!("{id}_{}", key.replace(['-', ':'], ""))
-}
-
-/// The instances of a series that begin from one moment to another, in order.
-fn instances(series: &Object, id: &str, list: &TaskList, window: (Timestamp, Timestamp), zone: &TimeZone) -> Vec<Task> {
-    let mut whole = series.clone();
-    whole.entry("updated").or_insert_with(now);
-    let Ok(calendar) = jscalendar::to_icalendar(&[whole], "-//kernoid//kernoid-client//EN") else { return Vec::new() };
-    let found = expand::expand(&calendar, zone, Some(window), INSTANCES).instances;
-    let keys = jscalendar::recurrence_keys(&calendar, &found);
-    let begun = found.iter().zip(keys).filter(|(found, _)| found.start >= window.0 && found.start < window.1);
-    begun
-        .filter_map(|(_, key)| key)
-        .filter_map(|key| read(instance(series, id, &key), &instance_id(id, &key), list))
-        .collect()
-}
-
-/// The tasks of an encrypted list, a recurring one once; `None` while they cannot be read here: the account's key is
-/// locked, or nobody gave it the list's.
-pub async fn tasks(client: &Client, e2e: &mut E2e, list: &TaskList) -> Result<Option<Vec<Task>>> {
-    let Some((_, entries)) = e2e.sealed_entries(client, of(list), None).await? else { return Ok(None) };
-    Ok(Some(entries.into_iter().filter_map(|(id, object)| read(object, &id, list)).collect()))
-}
-
-/// One task of an encrypted list, or one instance of a recurring one; `None` if it is gone, or cannot be read here.
-pub async fn task(client: &Client, e2e: &mut E2e, list: &TaskList, id: &str) -> Result<Option<Task>> {
-    let (entry, key) = parts(id);
-    let Some((_, entries)) = e2e.sealed_entries(client, of(list), Some(entry)).await? else { return Ok(None) };
-    let Some((_, object)) = entries.into_iter().find(|(found, _)| found == entry) else { return Ok(None) };
-    Ok(match key {
-        Some(key) => read(instance(&object, entry, &key), id, list),
-        None => read(object, id, list),
-    })
-}
-
-/// The tasks of an encrypted list as someone at `now` wants to see them, of a task that repeats the instances that count
-/// – as [`super::current`] tells them of other lists; `None` while they cannot be read here.
+/// The tasks of an encrypted list as [`tasks::current`](super::current) shows those of others, or why they cannot be
+/// read here. A task whose repetition is not understood is shown as a whole.
 pub async fn current(
     client: &Client,
     e2e: &mut E2e,
     list: &TaskList,
     now: &ZonedDateTime,
-) -> Result<Option<Vec<Task>>> {
-    let Some((_, entries)) = e2e.sealed_entries(client, of(list), None).await? else { return Ok(None) };
-    let tomorrow = now.date().tomorrow().map_err(time_error)?.at(0, 0, 0, 0);
+) -> Result<std::result::Result<Vec<Task>, Shut>> {
+    let entries = match e2e.sealed_entries(client, of(list)).await? {
+        Ok(entries) => entries,
+        Err(shut) => return Ok(Err(shut)),
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        // What another program wrote and nobody can make sense of does not hide the rest.
+        out.extend(shown(list, entry, now).unwrap_or_default());
+    }
+    Ok(Ok(out))
+}
+
+fn shown(list: &TaskList, entry: SealedEntry, now: &ZonedDateTime) -> Result<Vec<Task>> {
+    let object = instances::object(&entry.id, entry.value);
+    let whole = read(list, object.clone())?;
+    if whole.recurrence_rule.is_none() || whole.is_closed() {
+        return Ok(vec![whole]);
+    }
+    let zone = now.time_zone();
+    let tomorrow = now.date().tomorrow().map_err(time_error)?;
     let day = |days: i64| -> Result<Timestamp> {
         let day = tomorrow.checked_add(Span::new().days(days)).map_err(time_error)?;
-        Ok(time::to_timestamp(now.time_zone(), day))
+        Ok(zone.to_zoned_datetime(day.at(0, 0, 0, 0)).map_err(time_error)?.timestamp())
     };
-    let (from, tomorrow, until) = (day(-YEAR)?, day(0)?, day(YEAR)?);
-    let mut out = Vec::new();
-    for (id, object) in entries {
-        let Some(whole) = read(object.clone(), &id, list) else { continue };
-        if whole.recurrence_rule.is_none() || whole.is_closed() {
-            out.push(whole);
-            continue;
-        }
-        let within = |from, until| instances(&object, &id, list, (from, until), now.time_zone());
-        let came = within(from, tomorrow).pop().filter(|task| !task.is_closed());
-        let open = came.or_else(|| within(tomorrow, until).into_iter().find(|task| !task.is_closed()));
-        let done = whole.last_closed().and_then(|last| {
-            let key = parts(&last).1?;
-            read(instance(&object, &id, &key), &last, list)
-        });
-        if open.is_none() && done.is_none() {
-            out.push(Task { progress: Some("completed".into()), ..whole });
-        } else {
-            out.extend(open.into_iter().chain(done));
-        }
+    let (from, tomorrow, until) = (day(-YEAR)?, day(0)?.as_second(), day(YEAR)?);
+    let Some(found) = instances::between(&object, from, until, zone) else { return Ok(vec![whole]) };
+    let mut found: Vec<(i64, Task)> = found
+        .into_iter()
+        .filter_map(|one| {
+            let (start, due) = pim::instants(&one, zone);
+            Some((start.or(due)?, read(list, one).ok()?))
+        })
+        .collect();
+    found.sort_by_key(|(at, _)| *at);
+    let came = found.iter().rfind(|(at, _)| *at < tomorrow).filter(|(_, task)| !task.is_closed());
+    let open = came.or_else(|| found.iter().find(|(at, task)| *at >= tomorrow && !task.is_closed()));
+    let done = whole.last_closed().and_then(|id| instances::parts(&id).1);
+    let done = done.and_then(|key| instances::instance(&object, &key)).map(|one| read(list, one)).transpose()?;
+    let mut told: Vec<Task> = open.map(|(_, task)| task.clone()).into_iter().chain(done).collect();
+    if told.is_empty() {
+        told.push(Task { progress: Some("completed".into()), ..whole });
     }
-    Ok(Some(out))
+    Ok(told)
+}
+
+/// One task of an encrypted list, or one instance of a recurring one; none if it is gone.
+pub async fn task(client: &Client, e2e: &mut E2e, list: &TaskList, id: &str) -> Result<Option<Task>> {
+    let (whole, key) = instances::parts(id);
+    let Some(value) = e2e.sealed_entry(client, of(list), whole).await? else { return Ok(None) };
+    let object = instances::object(whole, value);
+    let object = match key {
+        Some(key) => instances::instance(&object, &key),
+        None => Some(object),
+    };
+    object.map(|object| read(list, object)).transpose()
+}
+
+/// How many tasks an encrypted list has, also of one that cannot be read here.
+pub async fn count(client: &Client, list: &TaskList) -> Result<usize> {
+    E2e::count_sealed(client, of(list)).await
 }
 
 /// Makes a task in an encrypted list from its properties; its id.
-pub async fn create(client: &Client, e2e: &mut E2e, list: &TaskList, properties: Object) -> Result<String> {
-    let mut task = Object::new();
-    task.insert("@type".into(), json!("Task"));
-    task.insert("uid".into(), json!(random_uuid()));
-    task.insert("created".into(), now());
-    task.insert("updated".into(), now());
-    task.extend(properties);
-    e2e.put_sealed(client, of(list), None, &task, None).await
+pub async fn create(client: &Client, e2e: &mut E2e, list: &TaskList, task: Map<String, Value>) -> Result<String> {
+    let now = stamp();
+    let mut value = Object::new();
+    value.insert("@type".into(), json!("Task"));
+    value.insert("uid".into(), json!(random_uuid()));
+    value.insert("created".into(), now.clone());
+    value.insert("updated".into(), now);
+    value.extend(task.into_iter().filter(|(name, value)| !value.is_null() && !is_the_servers(name)));
+    e2e.add_sealed(client, of(list), &value).await
 }
 
-/// Changes a task of an encrypted list, or one instance of a recurring one, by a patch (RFC 8620, 5.3).
-pub async fn update(client: &Client, e2e: &mut E2e, list: &TaskList, id: &str, patch: &Value) -> Result<()> {
-    let patch = patch.as_object().ok_or_else(|| Error::E2e("a patch is an object".into()))?;
-    let (entry, key) = parts(id);
-    let change = |task: &mut Object| match &key {
-        Some(key) => set_override(task, key, patch),
-        None => jmap::patch(task, patch)
-            .map_err(|error| Error::Set { kind: "invalidPatch".into(), description: Some(error.to_string()) }),
-    };
-    change_entry(client, e2e, list, entry, change).await
+/// What of a task is not in its entry: the server says it, or it follows from the entry.
+fn is_the_servers(name: &str) -> bool {
+    matches!(name, "id" | "taskListIds" | "baseTaskId" | "recurrenceId")
 }
 
-/// Adds to what one instance has of its own.
-fn set_override(task: &mut Object, key: &str, patch: &Object) -> Result<()> {
-    let overrides = task.entry("recurrenceOverrides").or_insert_with(|| json!({}));
-    let overrides = overrides.as_object_mut().ok_or_else(|| Error::Protocol("recurrenceOverrides".into()))?;
-    match overrides.get_mut(key).and_then(Value::as_object_mut) {
-        Some(own) => own.extend(patch.clone()),
-        None => drop(overrides.insert(key.to_owned(), json!(patch))),
-    }
-    Ok(())
-}
-
-async fn change_entry(
+/// Changes a task, or one instance of a recurring one, by a patch (RFC 8620, 5.3).
+pub async fn update(
     client: &Client,
     e2e: &mut E2e,
     list: &TaskList,
     id: &str,
-    change: impl Fn(&mut Object) -> Result<()>,
+    patch: &Map<String, Value>,
 ) -> Result<()> {
-    let change = |task: &mut Object| {
-        change(task)?;
-        // The server's to say, and no part of what is encrypted.
-        task.retain(|name, _| name != "id" && name != "taskListIds");
-        task.insert("updated".into(), now());
-        Ok(())
-    };
-    e2e.change_sealed(client, of(list), id, change).await
+    let (whole, key) = instances::parts(id);
+    e2e.change_sealed(client, of(list), whole, |value| change(value, key.as_deref(), Some(patch))).await
 }
 
-/// Ticks tasks of an encrypted list off, or takes that back; with the id of an instance only this one.
+/// Changes what an entry says of the task or of its instance at `key`; without a patch, that instance is left out.
+fn change(value: &mut Object, key: Option<&str>, patch: Option<&Map<String, Value>>) -> Result<()> {
+    match (key, patch) {
+        (Some(key), patch) => {
+            let all = value.entry("recurrenceOverrides").or_insert_with(|| json!({}));
+            if all.is_null() {
+                *all = json!({});
+            }
+            let all = all.as_object_mut().ok_or_else(|| Error::Protocol("the series cannot be read".into()))?;
+            match patch {
+                Some(patch) => {
+                    let one = all.entry(key).or_insert_with(|| json!({}));
+                    match one.as_object_mut() {
+                        Some(one) => one.extend(patch.clone()),
+                        None => *one = Value::Object(patch.clone()),
+                    }
+                }
+                None => {
+                    all.insert(key.to_owned(), json!({ "excluded": true }));
+                }
+            }
+        }
+        (None, Some(patch)) => {
+            jmap::patch(value, patch).map_err(|error| Error::Protocol(error.to_string()))?;
+        }
+        (None, None) => {}
+    }
+    value.retain(|name, _| !is_the_servers(name));
+    value.insert("updated".into(), stamp());
+    Ok(())
+}
+
+/// Ticks tasks off – one with its subtasks –, or takes that back.
 pub async fn complete_all(client: &Client, e2e: &mut E2e, list: &TaskList, ids: &[String], done: bool) -> Result<()> {
-    let patch = json!({ "progress": if done { "completed" } else { "needs-action" } });
+    let progress = if done { "completed" } else { "needs-action" };
+    let patch: Map<String, Value> = [("progress".to_owned(), json!(progress))].into_iter().collect();
     for id in ids {
         update(client, e2e, list, id, &patch).await?;
     }
     Ok(())
 }
 
-/// Removes tasks of an encrypted list, or leaves instances out.
+/// Removes tasks; with the id of an instance that one is left out.
 pub async fn destroy_all(client: &Client, e2e: &mut E2e, list: &TaskList, ids: &[String]) -> Result<()> {
-    let mut whole = Vec::new();
+    let mut wholes = Vec::new();
     for id in ids {
-        let (entry, Some(key)) = parts(id) else {
-            whole.push(id.clone());
-            continue;
-        };
-        let leave_out = |task: &mut Object| {
-            let overrides = task.entry("recurrenceOverrides").or_insert_with(|| json!({}));
-            overrides[key.as_str()] = json!({ "excluded": true });
-            Ok(())
-        };
-        change_entry(client, e2e, list, entry, leave_out).await?;
+        match instances::parts(id) {
+            (whole, Some(key)) => {
+                e2e.change_sealed(client, of(list), whole, |value| change(value, Some(&key), None)).await?;
+            }
+            (whole, None) => wholes.push(whole.to_owned()),
+        }
     }
-    if whole.is_empty() { Ok(()) } else { sealed::destroy(client, of(list), &whole).await }
+    if wholes.is_empty() {
+        return Ok(());
+    }
+    E2e::remove_sealed(client, of(list), &wholes).await
 }
 
-/// How many tasks an encrypted list has, also one that cannot be read here.
-pub async fn count(client: &Client, list: &TaskList) -> Result<usize> {
-    sealed::count(client, of(list)).await
-}
-
-/// Makes an encrypted task list among the user's own, for the account's key alone; its id.
+/// Makes an encrypted task list among the user's own, for which the account's key has to be unlocked; its id.
 pub async fn create_list(client: &Client, e2e: &mut E2e, name: &str, color: Option<&str>) -> Result<String> {
-    let account = client.primary(TASKS)?;
-    let mut list = Object::new();
+    let mut list = Map::new();
     list.insert("name".into(), json!(name));
     if let Some(color) = color {
         list.insert("color".into(), json!(color));
     }
-    e2e.create_sealed(client, TASKS, "TaskList", &account, list).await
+    e2e.create_sealed(client, TASKS, "TaskList", list).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(value: Value) -> SealedEntry {
+        let Value::Object(value) = value else { panic!() };
+        SealedEntry { id: "s".into(), value }
+    }
+
+    fn told(value: Value) -> Vec<(String, bool)> {
+        let list = TaskList { id: "l".into(), account: "a".into(), ..TaskList::default() };
+        let berlin = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+        let now = ZonedDateTime::new("2026-11-05T14:00:00Z".parse().unwrap(), berlin);
+        let shown = shown(&list, entry(value), &now).unwrap();
+        shown.into_iter().map(|task| (task.id.clone(), task.is_closed())).collect()
+    }
+
+    fn series(more: Value) -> Value {
+        let mut series = json!({
+            "@type": "Task", "uid": "u", "title": "Water", "showWithoutTime": true, "start": "2026-11-02T00:00:00",
+            "due": "2026-11-02T00:00:00", "recurrenceRule": { "@type": "RecurrenceRule", "frequency": "daily" },
+        });
+        series.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        series
+    }
+
+    // What the web app shows of the same (`web/app/test/sealedTasks.test.ts`).
+    #[test]
+    fn the_newest_instance_until_it_is_done_then_the_next() {
+        let one = |day: &str, closed: bool| (format!("s_202611{day}T000000"), closed);
+        assert_eq!(told(series(json!({}))), [one("05", false)]);
+        let done = json!({ "recurrenceOverrides": { "2026-11-05T00:00:00": { "progress": "completed" } } });
+        assert_eq!(told(series(done)), [one("06", false), one("05", true)]);
+        let until = json!({ "@type": "RecurrenceRule", "frequency": "daily", "until": "2026-11-03T00:00:00" });
+        assert_eq!(told(series(json!({ "recurrenceRule": until }))), [one("03", false)]);
+        let over = json!({
+            "recurrenceRule": until, "recurrenceOverrides": { "2026-11-03T00:00:00": { "progress": "completed" } },
+        });
+        assert_eq!(told(series(over)), [one("03", true)]);
+        let left_out = json!({ "recurrenceOverrides": { "2026-11-05T00:00:00": { "excluded": true } } });
+        assert_eq!(told(series(left_out)), [one("04", false)]);
+        assert_eq!(told(json!({ "title": "Once" })), [("s".to_owned(), false)]);
+    }
+
+    #[test]
+    fn a_change_is_written_as_the_web_app_writes_it() {
+        let Value::Object(mut value) = series(json!({ "description": "x", "id": "s" })) else { panic!() };
+        let patch = |value: Value| value.as_object().unwrap().clone();
+        let at = "2026-11-05T00:00:00";
+        change(&mut value, Some(at), Some(&patch(json!({ "title": "Twice", "description": null })))).unwrap();
+        change(&mut value, Some(at), Some(&patch(json!({ "progress": "completed" })))).unwrap();
+        let one = json!({ "title": "Twice", "description": null, "progress": "completed" });
+        assert_eq!(value["recurrenceOverrides"][at], one);
+        change(&mut value, Some(at), None).unwrap();
+        assert_eq!(value["recurrenceOverrides"][at], json!({ "excluded": true }));
+        change(&mut value, None, Some(&patch(json!({ "description": null, "priority": 1 })))).unwrap();
+        assert!(!value.contains_key("description") && !value.contains_key("id"));
+        assert!(value["priority"] == 1 && value["updated"].as_str().unwrap().ends_with('Z'));
+    }
 }

@@ -56,6 +56,7 @@ class _Fake implements Kernoid {
     mailOnArrival: false,
     tenantRecovers: false,
     vaultsAllowed: false,
+    collectionsAllowed: false,
   );
   @override
   Stream<AccountEvent> watch() => pushes.stream;

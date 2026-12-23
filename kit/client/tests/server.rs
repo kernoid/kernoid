@@ -87,7 +87,7 @@ async fn a_file_up_down_changed_and_seen_by_push() {
 
 /// Tasks in an encrypted list (KPR 0004, 17): the server counts them and knows nothing else.
 async fn encrypted_tasks(client: &Client, e2e: &mut kernoid_client::e2e::E2e, code: &str) {
-    use kernoid_client::tasks::sealed;
+    use kernoid_client::{e2e::Shut, tasks::sealed};
     let zone = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
     assert!(e2e.collections_allowed());
     let id = sealed::create_list(client, e2e, "Geheimes", Some("#3ddc97")).await.unwrap();
@@ -125,7 +125,7 @@ async fn encrypted_tasks(client: &Client, e2e: &mut kernoid_client::e2e::E2e, co
 
     // Locked, nothing is read or written; with the recovery code again.
     e2e.lock();
-    assert!(sealed::tasks(client, e2e, &list).await.unwrap().is_none());
+    assert_eq!(sealed::tasks(client, e2e, &list).await.unwrap().err(), Some(Shut::Locked));
     assert!(sealed::create(client, e2e, &list, form.properties()).await.is_err());
     e2e.unlock(code).unwrap();
     sealed::destroy_all(client, e2e, &list, std::slice::from_ref(&cake)).await.unwrap();

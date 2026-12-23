@@ -6,11 +6,10 @@
   "renameTaskList": "Aufgabenliste umbenennen",
   "deleteTaskList": "Aufgabenliste löschen",
   "deleteTaskListConfirm": "{count, plural, =0{Aufgabenliste {name} löschen?} =1{Aufgabenliste {name} und die eine Aufgabe darin löschen?} other{Aufgabenliste {name} und die {count} Aufgaben darin löschen?}}",
-  "deleteEncryptedConfirm": "Aufgabenliste {name} mit allem darin löschen? Sie ist verschlüsselt; wie viele Aufgaben sie enthält, ist hier nicht bekannt.",
   "listMenu": "Was mit dieser Liste geschehen soll",
   "sharedBy": "geteilt von {name}",
   "noTaskLists": "Keine Aufgabenlisten",
-  "encryptedList": "Diese Liste ist Ende-zu-Ende-verschlüsselt. Die App zeigt ihre Aufgaben noch nicht.",
+  "encryptedList": "Diese Liste ist Ende-zu-Ende-verschlüsselt. Ihre Aufgaben erscheinen, sobald dein Schlüssel entsperrt ist.",
   "readOnlyList": "Du darfst diese Liste lesen, nicht ändern. Eine Erinnerung gilt nur für dich.",
   "addTask": "Aufgabe hinzufügen",
   "addSubtask": "Unteraufgabe hinzufügen",
@@ -69,5 +68,9 @@
   "changeWhich": "Nur diese Aufgabe oder die ganze Serie ändern?",
   "deleteWhich": "Nur diese Aufgabe oder die ganze Serie löschen?",
   "deleteTaskConfirm": "{count, plural, =0{Diese Aufgabe löschen?} =1{Diese Aufgabe und eine Unteraufgabe löschen?} other{Diese Aufgabe und {count} Unteraufgaben löschen?}}",
-  "taskGone": "Diese Aufgabe gibt es nicht mehr."
+  "taskGone": "Diese Aufgabe gibt es nicht mehr.",
+  "encryptedNotGiven": "Diese Liste ist Ende-zu-Ende-verschlüsselt, und du hast ihren Schlüssel noch nicht bekommen.",
+  "newEncryptedList": "Neue verschlüsselte Liste",
+  "newEncryptedListNote": "Nur du kannst ihre Aufgaben lesen. Keine Erinnerungen, und Kalenderprogramme zeigen sie nicht.",
+  "noEncryptedReminders": "Keine Erinnerungen aus einer verschlüsselten Liste: kernoid kann nicht lesen, wann darin etwas fällig ist."
 }

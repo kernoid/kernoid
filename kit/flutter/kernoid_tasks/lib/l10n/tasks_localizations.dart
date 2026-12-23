@@ -128,12 +128,6 @@ abstract class TasksLocalizations {
   /// **'{count, plural, =0{Delete the task list {name}?} =1{Delete the task list {name} and the one task in it?} other{Delete the task list {name} and the {count} tasks in it?}}'**
   String deleteTaskListConfirm(int count, String name);
 
-  /// No description provided for @deleteEncryptedConfirm.
-  ///
-  /// In en, this message translates to:
-  /// **'Delete the task list {name} with everything in it? It is encrypted; how many tasks it holds is not known here.'**
-  String deleteEncryptedConfirm(String name);
-
   /// No description provided for @listMenu.
   ///
   /// In en, this message translates to:
@@ -155,7 +149,7 @@ abstract class TasksLocalizations {
   /// No description provided for @encryptedList.
   ///
   /// In en, this message translates to:
-  /// **'This list is end-to-end encrypted. The app does not show its tasks yet.'**
+  /// **'This list is end-to-end encrypted. Its tasks show once your key is unlocked.'**
   String get encryptedList;
 
   /// No description provided for @readOnlyList.
@@ -511,6 +505,30 @@ abstract class TasksLocalizations {
   /// In en, this message translates to:
   /// **'This task is no longer there.'**
   String get taskGone;
+
+  /// No description provided for @encryptedNotGiven.
+  ///
+  /// In en, this message translates to:
+  /// **'This list is end-to-end encrypted, and you were not given its key yet.'**
+  String get encryptedNotGiven;
+
+  /// No description provided for @newEncryptedList.
+  ///
+  /// In en, this message translates to:
+  /// **'New encrypted list'**
+  String get newEncryptedList;
+
+  /// No description provided for @newEncryptedListNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Only you can read its tasks. No reminders, and calendar programs do not show it.'**
+  String get newEncryptedListNote;
+
+  /// No description provided for @noEncryptedReminders.
+  ///
+  /// In en, this message translates to:
+  /// **'No reminders from an encrypted list: kernoid cannot read when something in it is due.'**
+  String get noEncryptedReminders;
 }
 
 class _TasksLocalizationsDelegate extends LocalizationsDelegate<TasksLocalizations> {

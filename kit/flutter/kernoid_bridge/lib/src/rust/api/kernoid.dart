@@ -10,9 +10,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'tasks.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account`, `addresses`, `children`, `count`, `directory`, `draft`, `event_form`, `event`, `file_node`, `hex`, `html_of`, `identity`, `kept`, `key`, `link_mode_name`, `mail_account`, `options`, `own_addresses`, `principal`, `read_codes`, `recipients`, `renew`, `run`, `sdk_client`, `shell_vaults`, `signed_in`, `space_vault`, `status`, `stop_renewing`, `unique_path`, `vault_entry`, `vault_node`, `vaults`, `walk`, `write`
+// These functions are ignored because they are not marked as `pub`: `account`, `addresses`, `children`, `count`, `directory`, `draft`, `event_form`, `event`, `file_node`, `here`, `hex`, `html_of`, `identity`, `kept`, `key`, `link_mode_name`, `mail_account`, `options`, `own_addresses`, `principal`, `read_codes`, `recipients`, `renew`, `run`, `sdk_client`, `shell_vaults`, `signed_in`, `space_vault`, `status`, `stays`, `stop_renewing`, `unique_path`, `vault_entry`, `vault_node`, `vaults`, `walk`, `write`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Kept`, `Login`, `ShellVaults`, `Step`, `Target`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Kernoid>>
 abstract class Kernoid implements RustOpaqueInterface {
@@ -90,7 +90,8 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<String> createSpaceVault({required String accountId, String? parentId, required String name});
 
-  /// Makes a task in a list, as a subtask of the one with the uid `parent_uid` if given; its id.
+  /// Makes a task in a list, as a subtask of the one with the uid `parent_uid` if given; its id. In an encrypted list a
+  /// reminder is not kept: it would never come.
   Future<String> createTask({
     required String accountId,
     required String listId,
@@ -98,8 +99,8 @@ abstract class Kernoid implements RustOpaqueInterface {
     required TaskDraft draft,
   });
 
-  /// Makes a task list among the account's own; its id.
-  Future<String> createTaskList({required String name});
+  /// Makes a task list among the account's own; its id. An `encrypted` one needs the account's key unlocked.
+  Future<String> createTaskList({required String name, required bool encrypted});
 
   Future<void> deleteContact({required String accountId, required String contactId});
 
@@ -176,7 +177,7 @@ abstract class Kernoid implements RustOpaqueInterface {
   Future<EventDraft> eventDraft({required String accountId, required String eventId});
 
   /// The events of the visible calendars between `from` and `to` (RFC 3339) – recurring ones as their instances,
-  /// by start.
+  /// by start; of encrypted calendars those that can be read here.
   Future<List<Event>> events({required String from, required String to});
 
   Future<List<FileLink>> fileLinks({required String accountId, required String id});
@@ -254,7 +255,8 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// Moves a folder into `parent_id`, or to the top.
   Future<void> moveMailbox({String? accountId, required String id, String? parentId});
 
-  /// Moves tasks – as wholes, not instances – to another list, also one of another account.
+  /// Moves tasks – as wholes, not instances – to another list, also one of another account; not from or to an encrypted
+  /// list.
   Future<void> moveTasks({
     required String accountId,
     required List<String> ids,
@@ -357,7 +359,7 @@ abstract class Kernoid implements RustOpaqueInterface {
   Future<void> saveContact({String? accountId, String? contactId, required ContactDraft draft});
 
   /// Makes an event, or – with `event_id` – changes one; the people invited hear of it by email. The time zone is the
-  /// device's.
+  /// device's. Nobody is invited from an encrypted calendar, and an event does not move from or to one.
   Future<void> saveEvent({String? eventId, required EventDraft draft});
 
   /// Changes one instance of a recurring event alone – its title, time, place and description; the people invited
@@ -671,6 +673,12 @@ class Calendar {
   /// The owner's name, for a calendar shared with the account.
   final String? sharedBy;
 
+  /// End-to-end encrypted: nobody is invited from it, a series changes only as a whole, and its events stay in it.
+  final bool encrypted;
+
+  /// Why its events cannot be read here, for an encrypted calendar; none if they can.
+  final Shut? shut;
+
   const Calendar({
     required this.id,
     required this.accountId,
@@ -678,11 +686,20 @@ class Calendar {
     required this.writable,
     this.color,
     this.sharedBy,
+    required this.encrypted,
+    this.shut,
   });
 
   @override
   int get hashCode =>
-      id.hashCode ^ accountId.hashCode ^ name.hashCode ^ writable.hashCode ^ color.hashCode ^ sharedBy.hashCode;
+      id.hashCode ^
+      accountId.hashCode ^
+      name.hashCode ^
+      writable.hashCode ^
+      color.hashCode ^
+      sharedBy.hashCode ^
+      encrypted.hashCode ^
+      shut.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -694,7 +711,9 @@ class Calendar {
           name == other.name &&
           writable == other.writable &&
           color == other.color &&
-          sharedBy == other.sharedBy;
+          sharedBy == other.sharedBy &&
+          encrypted == other.encrypted &&
+          shut == other.shut;
 }
 
 /// A contact card of one of the account's address books.
@@ -862,6 +881,9 @@ class E2eStatus {
   /// Vaults can be made: the server has them and the tenant does not forbid them (KPR 0006, 6).
   final bool vaultsAllowed;
 
+  /// Encrypted task lists can be made: the server has them and the tenant does not forbid them (KPR 0006, 7).
+  final bool collectionsAllowed;
+
   const E2eStatus({
     required this.available,
     required this.hasKey,
@@ -871,6 +893,7 @@ class E2eStatus {
     required this.mailOnArrival,
     required this.tenantRecovers,
     required this.vaultsAllowed,
+    required this.collectionsAllowed,
   });
 
   @override
@@ -882,7 +905,8 @@ class E2eStatus {
       kind.hashCode ^
       mailOnArrival.hashCode ^
       tenantRecovers.hashCode ^
-      vaultsAllowed.hashCode;
+      vaultsAllowed.hashCode ^
+      collectionsAllowed.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -896,7 +920,8 @@ class E2eStatus {
           kind == other.kind &&
           mailOnArrival == other.mailOnArrival &&
           tenantRecovers == other.tenantRecovers &&
-          vaultsAllowed == other.vaultsAllowed;
+          vaultsAllowed == other.vaultsAllowed &&
+          collectionsAllowed == other.collectionsAllowed;
 }
 
 class Email {
@@ -1768,6 +1793,15 @@ class SendPlan {
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is SendPlan && runtimeType == other.runtimeType && encrypted == other.encrypted && reason == other.reason;
+}
+
+/// Why an encrypted calendar or task list cannot be read on this device (KPR 0006, 7).
+enum Shut {
+  /// The account's key is locked: [`Kernoid::unlock_key`].
+  locked,
+
+  /// No member has given the account the key of it.
+  notGiven,
 }
 
 /// What a round of keeping a folder in step did (`kernoid_client::sync`).

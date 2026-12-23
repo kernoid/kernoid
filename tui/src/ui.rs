@@ -12,6 +12,7 @@ use ratatui::{
 
 use kernoid_tui::{
     jmap::{
+        e2e::Shut,
         files::{LinkMode, StoreKind},
         mail::{Conversation, Sealed, format_addresses},
     },
@@ -469,7 +470,7 @@ fn draw_tasks(frame: &mut Frame, app: &mut App, area: Rect) {
     if items.is_empty() {
         let empty = if today { "nothing is due today" } else { "nothing to do here" };
         // What could not be read is not nothing.
-        let text = match (app.tasks.unread, today) {
+        let text = match (app.tasks.shut.is_some(), today) {
             (true, false) => "",
             _ => empty,
         };
@@ -477,12 +478,12 @@ fn draw_tasks(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     let name = app.task_list().map_or_else(|| now.strftime("Today, %a %d %b").to_string(), list_name);
     let mut block = pane(&name, app.tasks_focus == TasksFocus::Tasks);
-    if app.tasks.unread {
+    if let Some(shut) = app.tasks.shut {
         let what = if today { "an encrypted list is left out" } else { "this list is end-to-end encrypted" };
-        let why = match (app.e2e.has_key(), app.e2e.is_unlocked()) {
-            (_, true) => "you were not given its key yet",
-            (true, false) => "K unlocks your key",
-            (false, false) => "your account has no key",
+        let why = match shut {
+            Shut::NotGiven => "you were not given its key yet",
+            Shut::Locked if app.e2e.has_key() => "K unlocks your key",
+            Shut::Locked => "your account has no key",
         };
         block = block.title_bottom(Line::from(format!(" {what}: {why} ")).fg(Color::Yellow));
     }

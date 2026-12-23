@@ -14,6 +14,7 @@ use kernoid_tui::{
     forms::TaskText,
     jmap::{
         self,
+        e2e::Shut,
         push::TaskAlert,
         tasks::{self, Reminder, Task, TaskForm, TaskList, here, sealed},
     },
@@ -47,8 +48,8 @@ pub struct TasksState {
     pub list: ListState,
     /// Whether the completed ones are shown.
     pub unfolded: bool,
-    /// An encrypted list is among those shown, and could not be read.
-    pub unread: bool,
+    /// Why an encrypted list among those shown could not be read.
+    pub shut: Option<Shut>,
     /// The day the rows were made for.
     day: Option<Date>,
     pub loaded: bool,
@@ -99,12 +100,14 @@ impl App {
             None => self.tasks.lists.clone(),
         };
         let now = ZonedDateTime::now();
-        let (mut found, mut unread) = (Vec::new(), false);
+        let (mut found, mut shut) = (Vec::new(), None);
         for list in shown {
             if list.is_encrypted() {
                 match self.attempt(|app| block(sealed::current(&app.client, &mut app.e2e, &list, &now))) {
-                    Some(Some(tasks)) => found.extend(tasks),
-                    _ => unread = true,
+                    Some(Ok(tasks)) => found.extend(tasks),
+                    // Locked says more: it is what one can change.
+                    Some(Err(why)) => shut = shut.filter(|shut| *shut == Shut::Locked).or(Some(why)),
+                    None => {}
                 }
             } else if let Some(tasks) = self.attempt(|app| block(tasks::current(&app.client, &list, &now))) {
                 found.extend(tasks);
@@ -112,7 +115,7 @@ impl App {
         }
         let selected = self.selected_task().map(|task| task.id.clone());
         self.tasks.tasks = found;
-        self.tasks.unread = unread;
+        self.tasks.shut = shut;
         self.arrange_tasks(selected);
     }
 
@@ -414,9 +417,9 @@ impl App {
                 if new.privacy.is_some() && private != was {
                     patch["privacy"] = json!(private);
                 }
-                if patch.as_object().is_some_and(|patch| !patch.is_empty()) {
+                if let Some(changes) = patch.as_object().filter(|patch| !patch.is_empty()) {
                     if edit.list.is_encrypted() {
-                        block(sealed::update(&self.client, &mut self.e2e, &edit.list, &task.id, &patch))
+                        block(sealed::update(&self.client, &mut self.e2e, &edit.list, &task.id, changes))
                     } else {
                         block(tasks::update(&self.client, &task.account, &task.id, patch))
                     }
