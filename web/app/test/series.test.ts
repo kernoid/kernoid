@@ -51,6 +51,24 @@ describe("the instances of an encrypted calendar's event", () => {
   });
 });
 
+describe("a series the server keeps", () => {
+  it("takes its changed and removed instances along to another time", async () => {
+    let sent: { update: Record<string, Record<string, unknown>> } | undefined;
+    const jmap = { session: { accounts: { a: { isPersonal: false } } }, set: async (...args: unknown[]) => void (sent = args[3] as typeof sent) } as unknown as Jmap;
+    const shown = timed(event({ title: "Water", start: "2026-11-02T00:00:00", duration: "P1D", showWithoutTime: true, recurrenceRule: { frequency: "daily" }, recurrenceOverrides: { "2026-11-04T00:00:00": { excluded: true } } }));
+    const form = {
+      calendar: { id: "c", accountId: "a" }, title: "Water", allDay: true, start: "2026-11-03", end: "2026-11-03", location: "", meeting: "", description: "", participants: [], repeat: "daily", seen: {}, rule: shown.recurrenceRule,
+    } as unknown as EventForm;
+    await update(jmap, shown, form, "a@x");
+    expect(sent?.update.e).toEqual({
+      start: "2026-11-03T00:00:00", duration: "P1D", showWithoutTime: true, timeZone: null, recurrenceOverrides: { "2026-11-05T00:00:00": { excluded: true } },
+      participants: null, organizerCalendarAddress: null, calendarIds: { c: true },
+    });
+    await update(jmap, shown, { ...form, start: "2026-11-02", end: "2026-11-02", repeat: "weekly" }, "a@x");
+    expect(sent?.update.e).toMatchObject({ recurrenceRule: { frequency: "weekly" }, recurrenceOverrides: null });
+  });
+});
+
 describe("an event of an encrypted calendar, saved", () => {
   const calendar = { id: "c", accountId: "a", "kernoid:collectionKey": "key" } as Calendar;
   const lunch = known.events[0]!.entry as Record<string, unknown>;

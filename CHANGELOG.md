@@ -429,6 +429,8 @@ reactivates the account.
 - The web app shows changed and removed instances of a series in an encrypted calendar, and changes or removes one itself.
   It left them out, and saving the series **deleted them**, with all else another program had written of the event. Events
   there are shown in their own time zone.
+- A series the web app moves to another time takes its changed and removed instances along, in every calendar: a removed one
+  came back, and a changed one stayed beside the new one.
 - An all-day event has no time of day in the web app's dialog, which showed the day before west of UTC.
 - The web app moves an event to a calendar of another account or an encrypted one: it asked the wrong account to change it,
   which failed. It is made there and removed here now; calendars that cannot take it as it is – with participants, or

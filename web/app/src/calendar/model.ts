@@ -251,7 +251,7 @@ export function times(event: CalendarEvent): [string, string] {
   return [localInput(start), localInput(new Date(event.utcEnd ?? start))];
 }
 
-/** What the form changes in an event of an encrypted calendar, or in one instance: nothing else is written, so what another
+/** What the form changes in an event or in one instance, but for its participants: nothing else is written, so what another
  * program made of the rest stays. An event keeps the time zone it was made in. */
 export function changes(shown: CalendarEvent, form: EventForm, own: string): Record<string, unknown> {
   const value = sealedObject(form, own);
@@ -272,13 +272,18 @@ export function changes(shown: CalendarEvent, form: EventForm, own: string): Rec
   return value;
 }
 
-/** The event with these changes. What single instances had goes along to another time; a series that repeats otherwise has
- * other instances. */
+/** What becomes of a series' single instances with these changes: they go along to another time; a series that repeats
+ * otherwise has other instances. */
+function following(event: Pick<CalendarEvent, "start" | "recurrenceOverrides">, patch: Record<string, unknown>): Record<string, unknown> {
+  const overrides = event.recurrenceOverrides;
+  if (!overrides) return {};
+  if ("recurrenceRule" in patch) return { recurrenceOverrides: null };
+  return typeof patch.start === "string" ? { recurrenceOverrides: movedAlong(overrides, event.start, patch.start) } : {};
+}
+
+/** The event with these changes. */
 export function withChanges<T extends Pick<CalendarEvent, "start" | "recurrenceOverrides">>(event: T, patch: Record<string, unknown>): T {
-  const out: Record<string, unknown> = { ...event, ...patch };
-  if ("recurrenceRule" in patch) out.recurrenceOverrides = null;
-  else if (event.recurrenceOverrides && typeof patch.start === "string") out.recurrenceOverrides = movedAlong(event.recurrenceOverrides, event.start, patch.start);
-  return Object.fromEntries(Object.entries(out).filter(([, value]) => value !== null)) as T;
+  return Object.fromEntries(Object.entries({ ...event, ...patch, ...following(event, patch) }).filter(([, value]) => value !== null)) as T;
 }
 
 /** Whether invitations and answers can be sent from an account's calendars: they are email, and the user's own account may
@@ -330,7 +335,10 @@ export async function update(jmap: Jmap, shown: CalendarEvent, form: EventForm, 
     await changeSealed<Entry>(jmap, CALENDARS, form.calendar.accountId, form.calendar.id, id, (event) => withChanges(event, patch));
     return;
   }
-  await change(jmap, form.calendar.accountId, { update: { [id]: { ...object(form, own), calendarIds: { [form.calendar.id]: true } } } });
+  const { participants, organizerCalendarAddress } = object(form, own);
+  const patch = changes(shown, form, own);
+  const whole = { ...patch, ...following(shown, patch), ...form.seen, participants, organizerCalendarAddress, calendarIds: { [form.calendar.id]: true } };
+  await change(jmap, form.calendar.accountId, { update: { [id]: whole } });
 }
 
 const key = (calendar: Calendar): string => `${calendar.accountId}/${calendar.id}`;
@@ -391,22 +399,14 @@ export async function move(jmap: Jmap, event: CalendarEvent, from: Calendar, for
 export const elsewhere = (from: Calendar, to: Calendar): boolean =>
   key(from) !== key(to) && (from.accountId !== to.accountId || encrypted(from) || encrypted(to));
 
-/** What an instance of a series may differ in from its series. */
-const OVERRIDDEN = ["title", "start", "duration", "showWithoutTime", "description", "locations", "virtualLocations"];
-
 /** Changes one instance of a series, `shown` in the form: its override in the event's `recurrenceOverrides` (RFC 8984,
- * 4.3.5). */
+ * 4.3.5), where what else it says stays. */
 export async function updateInstance(jmap: Jmap, series: CalendarEvent, shown: CalendarEvent, form: EventForm, own: string): Promise<void> {
   const id = shown.recurrenceId ?? "";
-  if (encrypted(form.calendar)) {
-    const { recurrenceRule: _rule, ...patch } = changes({ ...shown, recurrenceRule: series.recurrenceRule ?? null }, form, own);
-    await sealedOverride(jmap, form.calendar, series.id, id, (before) => changedOverride(before, patch));
-    return;
-  }
-  const whole = object(form, own);
-  const patch: Record<string, unknown> = Object.fromEntries(OVERRIDDEN.map((key) => [key, whole[key]]));
-  if (whole.timeZone !== series.timeZone) patch.timeZone = whole.timeZone;
-  await overrideInstance(jmap, series, id, patch);
+  const { recurrenceRule: _rule, ...patch } = changes({ ...shown, recurrenceRule: series.recurrenceRule ?? null }, form, own);
+  if (patch.timeZone === series.timeZone) delete patch.timeZone;
+  if (encrypted(form.calendar)) await sealedOverride(jmap, form.calendar, series.id, id, (before) => changedOverride(before, patch));
+  else await overrideInstance(jmap, series, id, changedOverride(series.recurrenceOverrides?.[id], patch));
 }
 
 /** Leaves one instance of a series out. */
