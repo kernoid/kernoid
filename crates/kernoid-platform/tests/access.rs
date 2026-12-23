@@ -11,6 +11,7 @@ use common::on_both;
 use kernoid_access::{
     Access, Actor, At, Change, GrantError, Keys, Object, PageRequest, Position, Subject, Timestamp, Tuple, verify,
 };
+use kernoid_platform::access::kernoid_db;
 use kernoid_platform::access::kernoid_db::op::{above, any, at_most, empty};
 use kernoid_platform::access::kernoid_db::{Db, Isolation};
 use kernoid_platform::access::{ChangeKind, Grants, GrantsError, MIGRATOR, migrate, part};
@@ -150,6 +151,52 @@ async fn questions_as_of_a_revision(db: Db) {
     assert_eq!(grants.revision().await.unwrap(), removed + 1);
     assert_eq!(grants.changed_since(removed, 10).await.unwrap()[0].kind, ChangeKind::Prune);
     assert_eq!(grants.prune(removed).await.unwrap(), 0);
+}
+
+/// Between two readings of one question, tuples it needs are pruned: it is refused, not answered as if they had not been.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn pruning_during_a_question_refuses_it(pool: PgPool) {
+    let db = Db::from(pool.clone());
+    migrate(&db).await.unwrap();
+    let grants = organisation(&db).await;
+    let until = Timestamp::from_millis(Timestamp::now().millis() + 86_400_000).unwrap();
+    let mut reader = add("user:ada", "repo:o/r#reader@user:cy");
+    reader.tuple.until = Some(until);
+    let banned = grants.write_now(&[reader, add("user:ada", "repo:o/r#banned@user:cy")]).await.unwrap();
+    grants.write_now(&[remove("user:ada", "repo:o/r#banned@user:cy")]).await.unwrap();
+    let as_of = At::as_of(Timestamp::now(), Position::Revision(banned));
+    assert!(!grants.check(&s("user:cy"), "read", &o("repo:o/r"), &as_of).await.unwrap());
+
+    // The question reads the state, then who may read, then who is banned.
+    for between in 1..=2 {
+        let (user, repo) = (s("user:cy"), o("repo:o/r"));
+        let (started, pruning) = (std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), grants.clone());
+        let asking = started.clone();
+        let first = std::sync::atomic::AtomicUsize::new(0);
+        let before: common::Before = std::sync::Arc::new(move |_| {
+            let order = std::sync::atomic::Ordering::SeqCst;
+            let now = asking.load(order) && first.fetch_add(1, order) == between;
+            let grants = pruning.clone();
+            Box::pin(async move {
+                if now {
+                    let latest = grants.revision().await.unwrap();
+                    grants.prune(latest).await.unwrap();
+                }
+            })
+        });
+        let observed =
+            common::Observed(kernoid_db::postgres::PostgresDb::new(pool.clone()), before, Default::default());
+        let asked = Grants::install(Db::new(std::sync::Arc::new(observed)), SCHEMA).await.unwrap();
+        started.store(true, std::sync::atomic::Ordering::SeqCst);
+        let latest = At::as_of(Timestamp::now(), Position::Revision(grants.revision().await.unwrap()));
+        let answer = asked.check(&user, "read", &repo, if between == 1 { &as_of } else { &latest }).await;
+        started.store(false, std::sync::atomic::Ordering::SeqCst);
+        match between {
+            1 => assert!(matches!(answer, Err(GrantsError::Pruned { .. })), "{answer:?}"),
+            // Of a revision that is kept, the same question is answered.
+            _ => assert!(answer.unwrap()),
+        }
+    }
 }
 
 on_both!(access: lists_and_proofs);

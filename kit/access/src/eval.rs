@@ -84,6 +84,11 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// Tuples read and steps taken so far.
+    pub fn spent(&self) -> u64 {
+        self.read + self.steps
+    }
+
     fn count(&mut self, n: usize) -> Result<(), Fail> {
         self.read += n as u64;
         if self.read > u64::from(self.limits.tuples) { Err(Fail::TooComplex) } else { Ok(()) }

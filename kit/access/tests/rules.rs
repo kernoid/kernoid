@@ -389,3 +389,106 @@ fn pages_are_complete_or_fail() {
         Err(AccessError::Cursor)
     );
 }
+
+/// `editor apart viewer`, directly, through a team, and through a folder.
+const APART: &str = "type user {}
+     type team { relation member: user | user:* }
+     type folder { relation reader: user | team#member }
+     type doc {
+       relation folder: folder
+       relation viewer: user | user:* | team#member
+       relation editor: user
+       permission view = viewer | folder->reader
+       assert a: editor apart view
+     }";
+
+#[test]
+fn assertions_are_kept_for_the_time_ahead() {
+    let schema = Schema::parse(APART).unwrap();
+    let access = Access::new(&schema);
+    let refused = Err(GrantError::Assertion("a".into()));
+    let add = |tuple| Change::add(Actor::System, tuple);
+    let at = At::time(t(100));
+
+    // One that counts later, against one that counts now, or later as well.
+    let viewer = tuple("doc:d#viewer@user:ada");
+    for viewer in [viewer.clone(), viewer.clone().valid(Some(t(500)), None), viewer.clone().valid(None, Some(t(500)))] {
+        let memory = Memory::of_tuples([viewer]);
+        let editor = |from, until| add(tuple("doc:d#editor@user:ada").valid(from, until));
+        assert_eq!(access.admit(&memory, &editor(Some(t(400)), None), &at), refused);
+        assert_eq!(access.admit(&memory, &editor(None, None), &at), refused);
+    }
+    // One after the other is allowed.
+    let memory = Memory::of_tuples([viewer.clone().valid(None, Some(t(500)))]);
+    let editor = tuple("doc:d#editor@user:ada");
+    access.admit(&memory, &add(editor.clone().valid(Some(t(500)), None)), &at).unwrap();
+    let memory = Memory::of_tuples([viewer.clone().valid(Some(t(500)), None)]);
+    access.admit(&memory, &add(editor.clone().valid(None, Some(t(500)))), &at).unwrap();
+    // What is over does not count.
+    let memory = Memory::of_tuples([viewer.valid(None, Some(t(100)))]);
+    access.admit(&memory, &add(editor.clone()), &at).unwrap();
+
+    // A membership that begins later.
+    let memory =
+        Memory::of_tuples([tuple("team:t#member@user:ada").valid(Some(t(500)), None), tuple("doc:d#editor@user:ada")]);
+    assert_eq!(access.admit(&memory, &add(tuple("doc:d#viewer@team:t#member")), &at), refused);
+    let memory = Memory::of_tuples([
+        tuple("doc:d#viewer@team:t#member").valid(Some(t(500)), Some(t(600))),
+        tuple("doc:d#editor@user:ada"),
+    ]);
+    let member = tuple("team:t#member@user:ada");
+    assert_eq!(access.admit(&memory, &add(member.clone()), &at), refused);
+    access.admit(&memory, &add(member.clone().valid(None, Some(t(500)))), &at).unwrap();
+    access.admit(&memory, &add(member.valid(Some(t(600)), None)), &at).unwrap();
+
+    // The same, asked for tuple by tuple.
+    let memory = Memory::of_tuples([tuple("doc:d#viewer@user:ada")]);
+    let later = add(editor.valid(Some(t(400)), None));
+    let asked = access.start(kernoid_access::sansio::Question::Admit(later), at).run(&memory);
+    assert_eq!(asked.map(|_| ()), refused);
+}
+
+#[test]
+fn a_right_of_everyone_is_one_of_those_named_already() {
+    let schema = Schema::parse(APART).unwrap();
+    let access = Access::new(&schema);
+    let refused = Err(GrantError::Assertion("a".into()));
+    let at = At::time(t(0));
+    let add = |text: &str| Change::add(Actor::System, tuple(text));
+    let memory = Memory::of_tuples([tuple("doc:d#editor@user:ada"), tuple("doc:e#viewer@user:bob")]);
+    assert_eq!(access.admit(&memory, &add("doc:d#viewer@user:*"), &at), refused);
+    access.admit(&memory, &add("doc:e#viewer@user:*"), &at).unwrap();
+    // Everyone, as a member of a set – whichever of the two comes last.
+    let memory = Memory::of_tuples([tuple("doc:d#editor@user:ada"), tuple("team:t#member@user:*")]);
+    assert_eq!(access.admit(&memory, &add("doc:d#viewer@team:t#member"), &at), refused);
+    let memory = Memory::of_tuples([tuple("doc:d#editor@user:ada"), tuple("doc:d#viewer@team:t#member")]);
+    assert_eq!(access.admit(&memory, &add("team:t#member@user:*"), &at), refused);
+
+    // More are named than the limits let check.
+    let access = access.with_limits(Limits { confirmations: 10, ..Limits::default() });
+    let memory = Memory::of_tuples((0..20).map(|i| tuple(&format!("doc:d#editor@user:{i}"))));
+    let change = add("doc:d#viewer@user:*");
+    assert_eq!(access.admit(&memory, &change, &at), Err(GrantError::AssertionUnchecked));
+    access.admit(&memory, &Change { accept_unchecked: true, ..change }, &at).unwrap();
+}
+
+#[test]
+fn a_followed_relation_brings_the_rights_of_what_it_leads_to() {
+    let schema = Schema::parse(APART).unwrap();
+    let access = Access::new(&schema);
+    let at = At::time(t(0));
+    let add = |text: &str| Change::add(Actor::System, tuple(text));
+    let memory = Memory::of_tuples([tuple("folder:f#reader@user:ada"), tuple("doc:d#editor@user:ada")]);
+    assert_eq!(access.admit(&memory, &add("doc:d#folder@folder:f"), &at), Err(GrantError::Assertion("a".into())));
+    access.admit(&memory, &add("doc:e#folder@folder:f"), &at).unwrap();
+}
+
+#[test]
+fn many_that_end_one_by_one_are_checked_within_the_limits() {
+    let schema = Schema::parse(APART).unwrap();
+    let access = Access::new(&schema);
+    let ending = |i: i64| tuple(&format!("team:t#member@user:{i}")).valid(None, Some(t(1_000 + i)));
+    let memory = Memory::of_tuples((0..500).map(ending));
+    let change = Change::add(Actor::System, tuple("doc:d#viewer@team:t#member"));
+    access.admit(&memory, &change, &At::time(t(0))).unwrap();
+}

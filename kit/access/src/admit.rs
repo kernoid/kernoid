@@ -2,15 +2,112 @@
 //! Who may give a right (KPR 0016, 7) and the assertions kept at every write (10): [`Access::admit`] checks a change
 //! before it is written; [`Access::audit`] finds stored tuples a schema no longer allows.
 
-use std::collections::BTreeSet;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use crate::{
     Access, AccessError,
     eval::{Engine, Fail},
-    model::{Actor, At, Change, Object, Op, Stored, Subject},
-    schema::{Allowed, Claim, Member, Unfit},
-    store::{Overlay, Tuples},
+    model::{Actor, At, Change, Name, Object, Op, RelationName, Stored, Subject},
+    schema::{Allowed, Claim, Member, Schema, Unfit},
+    store::{Overlay, StoreError, Tuples},
+    time::Timestamp,
 };
+
+/// Objects a change reaches and subjects it touches.
+type Touched = (Vec<Object>, BTreeSet<Subject>);
+
+/// A store in which every tuple counts that will at some time from the question's on.
+struct AnyTime<'a>(&'a dyn Tuples);
+
+impl AnyTime<'_> {
+    fn widen(from: usize, at: &At, out: &mut Vec<Stored>) {
+        let mut found = out.split_off(from);
+        found.retain(|stored| stored.tuple.until.is_none_or(|until| until > at.time));
+        for stored in &mut found {
+            (stored.tuple.from, stored.tuple.until) = (None, None);
+        }
+        out.append(&mut found);
+    }
+}
+
+impl Tuples for AnyTime<'_> {
+    fn of(&self, object: &Object, relation: &RelationName, at: &At, out: &mut Vec<Stored>) -> Result<(), StoreError> {
+        let from = out.len();
+        self.0.of(object, relation, at, out)?;
+        Self::widen(from, at, out);
+        Ok(())
+    }
+
+    fn naming(&self, subject: &Subject, at: &At, out: &mut Vec<Stored>) -> Result<(), StoreError> {
+        let from = out.len();
+        self.0.naming(subject, at, out)?;
+        Self::widen(from, at, out);
+        Ok(())
+    }
+}
+
+/// A store that notes when what was read of it changes next: a tuple there begins to count, or ceases to.
+struct Ahead<'a> {
+    schema: &'a Schema,
+    base: &'a dyn Tuples,
+    seen: RefCell<Seen>,
+}
+
+/// The next time, for everybody, and that of tuples which say something of one object alone.
+#[derive(Default)]
+struct Seen {
+    all: Option<Timestamp>,
+    of: BTreeMap<Object, Timestamp>,
+}
+
+impl Seen {
+    fn next(&self, subject: &Subject) -> Option<Timestamp> {
+        let own = if let Subject::Object(object) = subject { self.of.get(object).copied() } else { None };
+        self.all.into_iter().chain(own).min()
+    }
+}
+
+impl Ahead<'_> {
+    fn note(&self, found: &[Stored], at: &At) {
+        let mut seen = self.seen.borrow_mut();
+        for stored in found.iter().filter(|stored| stored.written(at)) {
+            let tuple = &stored.tuple;
+            let Some(next) = [tuple.from, tuple.until].into_iter().flatten().filter(|time| *time > at.time).min()
+            else {
+                continue;
+            };
+            let earlier = |known: Option<Timestamp>| known.map_or(next, |known| known.min(next));
+            match &tuple.subject {
+                Subject::Object(object)
+                    if !self.schema.followed_or_asserted(tuple.object.ty.as_str()).contains(&tuple.relation) =>
+                {
+                    let known = seen.of.get(object).copied();
+                    seen.of.insert(object.clone(), earlier(known));
+                }
+                _ => seen.all = Some(earlier(seen.all)),
+            }
+        }
+    }
+}
+
+impl Tuples for Ahead<'_> {
+    fn of(&self, object: &Object, relation: &RelationName, at: &At, out: &mut Vec<Stored>) -> Result<(), StoreError> {
+        let from = out.len();
+        self.base.of(object, relation, at, out)?;
+        self.note(&out[from..], at);
+        Ok(())
+    }
+
+    fn naming(&self, subject: &Subject, at: &At, out: &mut Vec<Stored>) -> Result<(), StoreError> {
+        let from = out.len();
+        self.base.naming(subject, at, out)?;
+        self.note(&out[from..], at);
+        Ok(())
+    }
+}
 
 /// Why a change is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -66,7 +163,7 @@ impl Access<'_> {
     /// Checks a change before it is written, at the point it will take (`at`: what is written before it, the time of
     /// the write): the tuple fits the schema, the actor has the relation's `granted by` – or is the program, or removes
     /// a tuple that names itself –, the validity satisfies the relation's options, and every assertion still holds
-    /// for the subjects the change touches on the objects it reaches (KPR 0016, 7 and 10).
+    /// for the subjects the change touches on the objects it reaches, from then on (KPR 0016, 7 and 10).
     pub fn admit(&self, tuples: &dyn Tuples, change: &Change, at: &At) -> Result<(), GrantError> {
         let tuple = &change.tuple;
         self.schema.fits(tuple)?;
@@ -120,32 +217,15 @@ impl Access<'_> {
         self.assertions(tuples, change, at)
     }
 
-    /// The assertions at a write: on every object the change reaches, for every subject it touches, after the change.
+    /// The assertions at a write: on every object the change reaches, for every subject it touches, after the change –
+    /// at its time, and at every later one at which a tuple begins or ceases to count.
     fn assertions(&self, tuples: &dyn Tuples, change: &Change, at: &At) -> Result<(), GrantError> {
         let checked = self.schema.types().values().any(|t| t.assertions.values().any(|a| !a.proven));
         if !checked {
             return Ok(());
         }
-        let tuple = &change.tuple;
         let unchecked = || if change.accept_unchecked { Ok(()) } else { Err(GrantError::AssertionUnchecked) };
-        let mut engine = Engine::new(self.schema, self.limits, tuples, at);
-        // The subjects it touches: the tuple's, and the members of a subject set.
-        let mut subjects = BTreeSet::from([tuple.subject.clone()]);
-        if let Subject::Set(q, r) = &tuple.subject {
-            match engine.subject_candidates(q, r) {
-                Ok(found) if found.0.len() <= self.limits.confirmations as usize => {
-                    subjects.extend(found.0.into_keys())
-                }
-                Ok(_) | Err(Fail::TooComplex) => return unchecked(),
-                Err(fail) => return Err(fail.into()),
-            }
-        }
-        // The objects it reaches: its own, and whatever reaches it as a subject set or by a followed relation.
-        let reached = match self.reached(&mut engine, &tuple.object) {
-            Ok(Some(reached)) => reached,
-            Ok(None) | Err(Fail::TooComplex) => return unchecked(),
-            Err(fail) => return Err(fail.into()),
-        };
+        let tuple = &change.tuple;
         let after: Box<dyn Tuples + '_> = match change.op {
             Op::Add => Box::new(Overlay::adding(
                 tuples,
@@ -160,15 +240,82 @@ impl Access<'_> {
             )),
             Op::Remove => Box::new(Overlay::removing(tuples, tuple.clone())),
         };
-        let mut engine = Engine::new(self.schema, self.limits, &*after, at);
-        for object in &reached {
-            for subject in &subjects {
-                if let Some(name) = self.broken(&mut engine, object, subject)? {
-                    return Err(GrantError::Assertion(name));
+        let (reached, subjects) = match self.touched(&*after, change, at) {
+            Ok(Some(touched)) => touched,
+            Ok(None) | Err(Fail::TooComplex) => return unchecked(),
+            Err(fail) => return Err(fail.into()),
+        };
+        // When to look at whom: everybody at the change, and each again when a tuple that may matter to them begins or
+        // ceases to count. Between two such times nothing changes.
+        let mut times = BTreeMap::from([(at.time, subjects)]);
+        let mut spent = 0;
+        while let Some((time, subjects)) = times.pop_first() {
+            let at = At { time, ..at.clone() };
+            let ahead = Ahead { schema: self.schema, base: &*after, seen: RefCell::default() };
+            let mut engine = Engine::new(self.schema, self.limits, &ahead, &at);
+            for object in &reached {
+                for subject in &subjects {
+                    if let Some(name) = self.broken(&mut engine, object, subject)? {
+                        return Err(GrantError::Assertion(name));
+                    }
                 }
+            }
+            spent += engine.spent();
+            let seen = ahead.seen.into_inner();
+            for subject in subjects {
+                if let Some(next) = seen.next(&subject) {
+                    times.entry(next).or_default().insert(subject);
+                }
+            }
+            // As much as one question may take, for all times together.
+            if !times.is_empty() && spent > u64::from(self.limits.tuples).saturating_mul(64) {
+                return unchecked();
             }
         }
         Ok(())
+    }
+
+    /// The objects a change reaches – its own, and whatever reaches it as a subject set or by a followed relation – and
+    /// the subjects it touches, now or later; none if more than the limits allow.
+    fn touched(&self, after: &dyn Tuples, change: &Change, at: &At) -> Result<Option<Touched>, Fail> {
+        let tuple = &change.tuple;
+        let most = self.limits.confirmations as usize;
+        // More tuples only lead to more objects and candidates: with every tuple that counts at some time ahead, all of
+        // any time are found.
+        let any_time = AnyTime(after);
+        let mut engine = Engine::new(self.schema, self.limits, &any_time, at);
+        let Some(reached) = self.reached(&mut engine, &tuple.object)? else { return Ok(None) };
+        // The tuple's subject, and the members of a subject set.
+        let mut subjects = BTreeSet::from([tuple.subject.clone()]);
+        if let Subject::Set(q, r) = &tuple.subject {
+            subjects.extend(engine.subject_candidates(q, r)?.0.into_keys());
+        }
+        // A right of everyone is one of each who has another there; and what a followed relation leads to, or no longer
+        // does, are the rights of whoever has some there.
+        let everyone: BTreeSet<Name> = subjects
+            .iter()
+            .filter_map(|subject| if let Subject::Everyone(ty) = subject { Some(ty.clone()) } else { None })
+            .collect();
+        let follows = matches!(tuple.subject, Subject::Object(_))
+            && self.schema.followed_or_asserted(tuple.object.ty.as_str()).contains(&tuple.relation);
+        if follows || !everyone.is_empty() {
+            for object in &reached {
+                let Some(def) = self.schema.ty(object.ty.as_str()) else { continue };
+                if def.assertions.values().all(|assertion| assertion.proven) {
+                    continue;
+                }
+                for name in def.members.keys() {
+                    let named = engine.subject_candidates(object, name)?.0.into_keys();
+                    subjects.extend(named.filter(|subject| {
+                        follows || matches!(subject, Subject::Object(o) if everyone.contains(&o.ty))
+                    }));
+                    if subjects.len() > most {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        Ok((subjects.len() <= most).then_some((reached, subjects)))
     }
 
     /// Objects whose permissions may depend on `object`; none if more than the limits allow.
