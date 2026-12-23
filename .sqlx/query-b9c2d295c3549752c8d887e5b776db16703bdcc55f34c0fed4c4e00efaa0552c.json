@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT account_id, array_agg(id) AS \"ids!\" FROM (\n                   SELECT account_id, id FROM calendar_notifications WHERE created_at < now() - interval '30 days'\n                   LIMIT $1) AS old\n               GROUP BY account_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "calendar_notifications",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ids!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "b9c2d295c3549752c8d887e5b776db16703bdcc55f34c0fed4c4e00efaa0552c"
+}

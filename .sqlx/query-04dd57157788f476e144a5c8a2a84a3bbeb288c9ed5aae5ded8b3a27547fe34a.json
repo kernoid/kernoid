@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE calendars SET\n                 name = coalesce($3, name),\n                 description = CASE WHEN $4 THEN $5 ELSE description END,\n                 color = CASE WHEN $6 THEN $7 ELSE color END,\n                 sort_order = coalesce($8, sort_order),\n                 timezone = CASE WHEN $9 THEN $10 ELSE timezone END,\n                 is_default = coalesce($11, is_default),\n                 is_subscribed = coalesce($12, is_subscribed),\n                 is_visible = coalesce($13, is_visible),\n                 is_default_tasks = coalesce($14, is_default_tasks),\n                 task_alerts = CASE WHEN $15 THEN $16 ELSE task_alerts END,\n                 dead_properties = coalesce($17, dead_properties)\n             WHERE id = $1 AND account_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bool",
+        "Text",
+        "Bool",
+        "Text",
+        "Int8",
+        "Bool",
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bytea",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "04dd57157788f476e144a5c8a2a84a3bbeb288c9ed5aae5ded8b3a27547fe34a"
+}
