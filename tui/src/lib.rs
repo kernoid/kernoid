@@ -7,6 +7,7 @@ pub mod compose;
 pub mod config;
 pub mod forms;
 pub mod login;
+pub mod servers;
 pub mod system;
 pub mod tasks;
 

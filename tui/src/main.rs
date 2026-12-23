@@ -7,7 +7,7 @@ mod sync;
 mod ui;
 
 use std::{
-    io::Write,
+    io::{IsTerminal, Write},
     path::PathBuf,
     process::ExitCode,
     sync::mpsc,
@@ -19,7 +19,9 @@ use kernoid_tui::{
     jmap::{
         self, Client,
         push::{self, Heard},
+        srv::Target,
     },
+    servers,
 };
 use ratatui::crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind},
@@ -110,7 +112,7 @@ fn run(args: Args) -> Result<(), String> {
         log_in(&session_url, server.is_none(), &address, &password, &options)?
     };
     if args.check {
-        println!("logged in to {} as {}", client.origin(), client.session.username);
+        println!("logged in to {} as {}", client.origin(), sync::plain(&client.session.username));
         for (id, account) in &client.session.accounts {
             let mut capabilities: Vec<&str> = account
                 .account_capabilities
@@ -119,7 +121,8 @@ fn run(args: Args) -> Result<(), String> {
                 .collect();
             capabilities.sort_unstable();
             let drive = if account.drive { " (drive)" } else { "" };
-            println!("{id}  {}{drive}  {}", account.name, capabilities.join(" "));
+            let line = format!("{id}  {}{drive}  {}", account.name, capabilities.join(" "));
+            println!("{}", sync::plain(&line));
         }
         return Ok(());
     }
@@ -177,7 +180,8 @@ fn run(args: Args) -> Result<(), String> {
 }
 
 /// Logs in at `session_url`; when no server was given and the domain of the address serves no JMAP, at the servers
-/// its SRV records `_jmap._tcp` name (RFC 8620, 2.2).
+/// its SRV records `_jmap._tcp` name (RFC 8620, 2.2) – those outside the domain once the person confirmed them, and none
+/// if somebody answers for the domain without its certificate.
 fn log_in(
     session_url: &str,
     discover: bool,
@@ -195,6 +199,11 @@ fn log_in(
         Err(error) if !discover => return Err(refused(session_url, error)),
         Err(error) => refused(session_url, error),
     };
+    if block(jmap::srv::is_tls_refused(session_url, options)).unwrap_or(true) {
+        return Err(format!(
+            "{first}; the connection is not safe, so no other server is tried: name one with --server"
+        ));
+    }
     let domain = address.rsplit_once('@').map(|(_, domain)| domain).unwrap_or_default();
     let targets = match block(jmap::srv::lookup(domain)) {
         Ok(targets) if !targets.is_empty() => targets,
@@ -202,8 +211,13 @@ fn log_in(
         Err(error) => return Err(format!("{first}; and _jmap._tcp.{domain}: {error}")),
     };
     let mut errors = vec![first];
+    let known = config::state_directory().map(|directory| directory.join("servers"));
     for target in targets {
         let url = target.session_url();
+        if !servers::is_allowed(domain, &target, known.as_deref(), || confirm(domain, &target))? {
+            errors.push(format!("{}: not confirmed", target.host));
+            continue;
+        }
         match block(Client::connect(&url, address, password, options)) {
             Ok(client) => return Ok(client),
             Err(jmap::Error::Unauthorized) => return Err(refused(&url, jmap::Error::Unauthorized)),
@@ -211,6 +225,23 @@ fn log_in(
         }
     }
     Err(errors.join("; "))
+}
+
+/// Asks whether the password may go to a server outside the domain of the address.
+fn confirm(domain: &str, target: &Target) -> Result<bool, String> {
+    let url = target.session_url();
+    if !std::io::stdin().is_terminal() {
+        return Err(format!(
+            "DNS names a server outside {domain}: {}; if it is yours, name it with --server https://{}",
+            target.host,
+            url.trim_start_matches("https://").trim_end_matches("/.well-known/jmap")
+        ));
+    }
+    eprintln!("{domain} serves no JMAP itself; DNS names a server outside it: {} (port {})", target.host, target.port);
+    eprint!("Send your address and password there? It is asked once. [y/N] ");
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
+    Ok(matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes"))
 }
 
 /// Logs in as a device at the server of `session_url`: with the login kept in the key store, or with a code the
@@ -266,8 +297,14 @@ fn edit(text: &str) -> Result<String, String> {
         if !status.success() {
             return Err(format!("{editor} ended with {status}"));
         }
-        std::fs::read_to_string(&path).map_err(|e| e.to_string())
+        std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
     })();
+    // What was written until an error is not lost.
+    if let Err(error) = &result
+        && std::fs::read_to_string(&path).is_ok_and(|written| written != text)
+    {
+        return Err(format!("{error}; the text is in {}", path.display()));
+    }
     let _ = std::fs::remove_file(&path);
     result
 }

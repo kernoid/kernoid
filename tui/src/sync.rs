@@ -410,8 +410,8 @@ fn read_invitation() -> Result<String, String> {
     Ok(text)
 }
 
-/// Names and reasons come from other devices: nothing in them may steer the terminal or turn the line around.
-fn plain(text: &str) -> String {
+/// Names and reasons come from other devices, or from a server: nothing in them may steer the terminal or turn the line around.
+pub(crate) fn plain(text: &str) -> String {
     let steers = |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     text.chars().map(|c| if steers(c) { '\u{fffd}' } else { c }).collect()
 }

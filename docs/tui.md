@@ -59,7 +59,10 @@ kernoid-tui --address alice@firma.example --server https://login.firma.example
 - **Server:** `--server` (or `KERNOID_SERVER`) names the instance – the host that serves `/.well-known/jmap`. Without
   it, the app tries the domain of the address (`https://firma.example/.well-known/jmap`), and when that serves no
   JMAP, the servers the domain's SRV records name (`_jmap._tcp.firma.example`, RFC 8620, 2.2), asked of the name
-  servers in `/etc/resolv.conf`. An operator publishes, for instance,
+  servers in `/etc/resolv.conf`. DNS can be forged, so a server outside the domain is asked about on the terminal before
+  the password goes there – once: a yes is kept in `$XDG_STATE_HOME/kernoid/servers` (or
+  `~/.local/state/kernoid/servers`); without a terminal, name it with `--server`. If the domain answers without a valid
+  certificate, no other server is tried. An operator publishes, for instance,
   `_jmap._tcp.firma.example. 3600 IN SRV 0 1 443 login.firma.example.` The app sends the password only to the host it
   logs in to: links in the session that name another host are followed on that host.
 - **Password:** never as an argument. In this order: the environment variable `KERNOID_PASSWORD`, the output of
@@ -275,5 +278,5 @@ sharing a list from here.
 | Tasks | JMAP for Tasks (draft-ietf-jmap-tasks; [KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md)): `TaskList`, `Task`; for encrypted lists kernoid's `CollectionKey/get`, `SealedItem/get` and `/set` |
 | Notices | kernoid's `Notification/query`, `/get` and `/set` (KPR 0019) |
 | Files of events and contacts | iCalendar and vCard read and written by kernoid-pim, the library kernoid stores them with; imported into the first calendar or address book you may write, without invitations; a file that is there already is not written over |
-| Finding the server | SRV records `_jmap._tcp` (RFC 8620, 2.2), DNS messages through hickory-proto |
+| Finding the server | SRV records `_jmap._tcp` (RFC 8620, 2.2; confirmed where they lead outside the domain), DNS messages through hickory-proto |
 | Push | the event source of RFC 8620, 7.3 – the app opens it again after a break (the dot next to the address shows whether it is open); reminders of tasks as its event `taskAlert` |
