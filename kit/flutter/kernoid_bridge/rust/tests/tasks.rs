@@ -6,10 +6,10 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use kernoid_bridge::api::kernoid::Kernoid;
-use kernoid_bridge::api::tasks::{Task, TaskDraft};
+use kernoid_bridge::api::kernoid::{Calendar, Event, EventDraft, Kernoid, Shut};
+use kernoid_bridge::api::tasks::{Task, TaskDraft, TaskList};
 use kernoid_client::push::{Heard, listen_with_alerts};
-use kernoid_client::{Client, Options, TASKS, files};
+use kernoid_client::{Client, Options, TASKS, calendars, e2e::E2e, files};
 use serde_json::json;
 
 fn setup() -> Option<(String, String, String, String)> {
@@ -51,7 +51,7 @@ async fn a_shared_list_from_both_sides() {
     let alice = Kernoid::login(server.clone(), address.clone(), password.clone()).await.unwrap();
     let carol = Kernoid::login(server.clone(), other, password.clone()).await.unwrap();
     let name = format!("Shared {}", std::process::id());
-    let id = alice.create_task_list(name.clone()).await.unwrap();
+    let id = alice.create_task_list(name.clone(), false).await.unwrap();
     let list = alice.task_lists().await.unwrap().into_iter().find(|list| list.id == id).unwrap();
     assert!(list.writable && list.deletable && !list.encrypted && list.shared_by.is_none());
     let account = list.account_id.clone();
@@ -145,4 +145,137 @@ async fn a_reminder_is_heard() {
     let task = alice.task(alert.account_id.clone(), alert.id()).await.unwrap().unwrap();
     assert_eq!(task.title, "Soon");
     alice.delete_tasks(alert.account_id, vec![task.id]).await.unwrap();
+}
+
+/// An encrypted list and an encrypted calendar: read and written with the key unlocked, on another device too, and
+/// shut without it. The server does not see what is in them.
+#[tokio::test]
+async fn encrypted_collections_are_read_with_the_key_alone() {
+    let Some((server, address, _, password)) = setup() else { return };
+    let login = || Kernoid::login(server.clone(), address.clone(), password.clone());
+    let alice = login().await.unwrap();
+    if alice.key_status().await.has_key {
+        eprintln!("not tested: {address} has a key already, whose recovery code nobody knows");
+        return;
+    }
+    assert!(alice.create_task_list("Too early".into(), true).await.is_err());
+    let code = alice.make_key().await.unwrap();
+    let id = alice.create_task_list("Secret".into(), true).await.unwrap();
+    let find = |lists: Vec<TaskList>| lists.into_iter().find(|list| list.id == id).unwrap();
+    let list = find(alice.task_lists().await.unwrap());
+    assert!(list.encrypted && list.writable && list.shut.is_none());
+    let account = list.account_id.clone();
+
+    // Made, with a subtask and one that repeats; a reminder is not kept.
+    let mut house = draft("Umzug – geheim");
+    (house.due, house.reminder_minutes) = (Some("2027-01-08T18:00:00".into()), Some(10));
+    alice.create_task(account.clone(), id.clone(), None, house).await.unwrap();
+    let read = || async { alice.tasks(account.clone(), id.clone()).await.unwrap() };
+    let house = titled(&read().await, "Umzug – geheim").clone();
+    assert!(!house.reminder && !house.private && house.list_id == id);
+    alice.create_task(account.clone(), id.clone(), Some(house.uid.clone()), draft("Pack")).await.unwrap();
+    let mut water = draft("Water");
+    (water.due, water.repeat) = (Some("2026-12-01T18:00:00".into()), Some("daily".into()));
+    alice.create_task(account.clone(), id.clone(), None, water).await.unwrap();
+    assert_eq!(alice.count_tasks(account.clone(), id.clone()).await.unwrap(), 3);
+
+    // Another device: shut until the key is unlocked, then the same tasks.
+    let other = login().await.unwrap();
+    let locked = find(other.task_lists().await.unwrap());
+    assert_eq!((locked.shut, locked.writable), (Some(Shut::Locked), false));
+    let error = other.tasks(account.clone(), id.clone()).await.unwrap_err();
+    assert!(error.message.contains("unlock"), "{}", error.message);
+    assert_eq!(other.count_tasks(account.clone(), id.clone()).await.unwrap(), 3);
+    other.unlock_key(code.clone()).await.unwrap();
+    assert!(find(other.task_lists().await.unwrap()).shut.is_none());
+    let seen = other.tasks(account.clone(), id.clone()).await.unwrap();
+    assert_eq!(titled(&seen, "Pack").parent_uid.as_deref(), Some(house.uid.as_str()));
+
+    // One instance is ticked off there; it is changed and left out here.
+    let instance = titled(&seen, "Water").clone();
+    assert!(instance.recurring && instance.id != instance.whole_id);
+    other.complete_tasks(account.clone(), vec![instance.id.clone()], true).await.unwrap();
+    let after = read().await;
+    let next = titled(&after, "Water").clone();
+    assert!(next.due > instance.due && after.iter().any(|task| task.id == instance.id && task.closed));
+    let mut change = alice.task_draft(account.clone(), next.id.clone()).await.unwrap();
+    change.title = "Water twice".into();
+    alice.change_task(account.clone(), next.id.clone(), change).await.unwrap();
+    assert_eq!(alice.task(account.clone(), next.id.clone()).await.unwrap().unwrap().title, "Water twice");
+    alice.delete_tasks(account.clone(), vec![next.id.clone()]).await.unwrap();
+    assert!(alice.task(account.clone(), next.id).await.unwrap().is_none());
+    let mut change = alice.task_draft(account.clone(), house.id.clone()).await.unwrap();
+    (change.due, change.priority) = (None, 1);
+    alice.change_task(account.clone(), house.id.clone(), change).await.unwrap();
+    let house = titled(&read().await, "Umzug – geheim").clone();
+    assert_eq!((house.due, house.priority), (None, 1));
+
+    // Its tasks stay in it, and the server reads none of it.
+    let plain = alice.task_lists().await.unwrap().into_iter().find(|list| list.is_default).unwrap();
+    let to = (plain.account_id, plain.id);
+    assert!(alice.move_tasks(account.clone(), vec![house.id.clone()], to.0, to.1).await.is_err());
+    let raw = client(&server, &address, &password).await;
+    let using = [TASKS, kernoid_client::e2e::OPENPGP];
+    let stored = json!({ "accountId": account, "collectionId": id });
+    let stored = raw.call(&using, "SealedItem/get", stored).await.unwrap().to_string();
+    assert!(stored.len() > 1000 && !stored.contains("geheim"));
+    alice.delete_tasks(account.clone(), vec![house.id]).await.unwrap();
+    assert_eq!(alice.count_tasks(account.clone(), id.clone()).await.unwrap(), 2);
+
+    // A calendar, made through the SDK.
+    let mut e2e = E2e::load(&raw).await.unwrap();
+    assert!(calendars::sealed::create_calendar(&raw, &mut e2e, "Too early").await.is_err());
+    alice.delete_task_list(account.clone(), id.clone(), true).await.unwrap();
+    e2e.unlock(&code).unwrap();
+    let calendar = calendars::sealed::create_calendar(&raw, &mut e2e, "Secret").await.unwrap();
+    encrypted_calendar(&alice, &other, &login().await.unwrap(), calendar).await;
+}
+
+fn event(calendar: &Calendar, title: &str) -> EventDraft {
+    EventDraft {
+        calendar_id: calendar.id.clone(),
+        account_id: calendar.account_id.clone(),
+        title: title.into(),
+        all_day: false,
+        start: "2027-01-08T12:00:00".into(),
+        end: "2027-01-08T13:00:00".into(),
+        location: "Café".into(),
+        description: String::new(),
+        participants: Vec::new(),
+        repeat: Some("weekly".into()),
+    }
+}
+
+async fn events(app: &Kernoid) -> Vec<Event> {
+    app.events("2027-01-01T00:00:00Z".into(), "2027-01-20T00:00:00Z".into()).await.unwrap()
+}
+
+async fn encrypted_calendar(alice: &Kernoid, other: &Kernoid, locked: &Kernoid, id: String) {
+    let find = |list: Vec<Calendar>| list.into_iter().find(|calendar| calendar.id == id).unwrap();
+    let calendar = find(alice.calendars().await.unwrap());
+    assert!(calendar.encrypted && calendar.writable && calendar.shut.is_none());
+    let mut invited = event(&calendar, "Lunch");
+    invited.participants = vec!["bob@firma.test".into()];
+    assert!(alice.save_event(None, invited).await.is_err());
+    alice.save_event(None, event(&calendar, "Lunch")).await.unwrap();
+
+    let seen: Vec<_> = events(other).await.into_iter().filter(|e| e.title == "Lunch").collect();
+    assert_eq!(seen.len(), 2);
+    let one = seen[0].clone();
+    assert!(one.recurring && one.recurrence_id.is_none() && one.editable && one.location.as_deref() == Some("Café"));
+    let mut change = other.event_draft(one.account_id.clone(), one.event_id.clone()).await.unwrap();
+    assert_eq!((change.calendar_id.as_str(), change.repeat.as_deref()), (id.as_str(), Some("weekly")));
+    (change.title, change.repeat) = ("Late lunch".into(), None);
+    other.save_event(Some(one.event_id.clone()), change.clone()).await.unwrap();
+    let plain = other.calendars().await.unwrap().into_iter().find(|c| !c.encrypted && c.writable).unwrap();
+    change.calendar_id = plain.id;
+    assert!(other.save_event(Some(one.event_id.clone()), change).await.is_err());
+    let seen: Vec<_> = events(alice).await.into_iter().filter(|e| e.title == "Late lunch").collect();
+    assert_eq!(seen.len(), 1);
+
+    let shut = find(locked.calendars().await.unwrap());
+    assert_eq!((shut.shut, shut.writable), (Some(Shut::Locked), false));
+    assert!(events(locked).await.iter().all(|event| event.title != "Late lunch"));
+    alice.delete_event(one.account_id.clone(), one.event_id).await.unwrap();
+    assert!(events(alice).await.iter().all(|event| event.title != "Late lunch"));
 }

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT
 //! Tasks for Dart (KPR 0004, 10 to 21): the task lists an account reaches and their tasks as a person at this device
 //! sees them – times by the device's clock, a task that repeats as the one instance that counts. The rules are the
-//! SDK's (`kernoid_client::tasks`).
+//! SDK's (`kernoid_client::tasks`). Tasks of encrypted lists (KPR 0006, 7) are read and written here, with the account's
+//! key unlocked; the calls are the same.
 
 use jiff::{SignedDuration, ZonedDateTime, civil::DateTime};
 use kernoid_client::{
     self as client, Client, TASKS,
-    tasks::{self, Reminder, TaskForm},
+    tasks::{self, Reminder, TaskForm, sealed},
 };
 
-use super::kernoid::{Kernoid, KernoidError, run};
+use super::kernoid::{Kernoid, KernoidError, Shut, run};
+use crate::sealed::list_of;
 
 /// A task list the account reaches: its own or one shared with it.
 #[derive(Debug, Clone)]
@@ -27,8 +29,10 @@ pub struct TaskList {
     pub deletable: bool,
     /// The owner's name, for a list shared with the account.
     pub shared_by: Option<String>,
-    /// End-to-end encrypted: its tasks are not told here.
+    /// End-to-end encrypted: kernoid reminds of nothing in it, and its tasks stay in it.
     pub encrypted: bool,
+    /// Why its tasks cannot be read here, for an encrypted list; none if they can.
+    pub shut: Option<Shut>,
     /// Reminders set in it come; of a list shared with the account only once it subscribes – [`Kernoid::create_task`]
     /// and [`Kernoid::change_task`] do that with the first reminder.
     pub subscribed: bool,
@@ -77,11 +81,6 @@ pub struct TaskDraft {
     pub reminder_other: bool,
     /// `daily`, `weekly`, `monthly`, `yearly` or none.
     pub repeat: Option<String>,
-}
-
-/// What the SDK needs of a list to work with it.
-fn list_of(account_id: String, id: String) -> tasks::TaskList {
-    tasks::TaskList { id, account: account_id, ..tasks::TaskList::default() }
 }
 
 /// Whether an account is another person's, who shares lists.
@@ -172,15 +171,29 @@ fn gone() -> client::Error {
 impl Kernoid {
     /// The task lists of every account with tasks – the own ones first, the default list foremost.
     pub async fn task_lists(&self) -> Result<Vec<TaskList>, KernoidError> {
-        let client = self.client.clone();
-        let mut lists = run(async move { tasks::lists(&client).await }).await?;
-        lists.sort_by_key(|list| (list.shared.clone(), !list.is_default));
+        let this = self.here();
+        let mut lists = run(async move {
+            let mut out = Vec::new();
+            for list in tasks::lists(&this.client).await? {
+                this.sealed.lock().unwrap().collection(&list.account, &list.id, list.is_encrypted());
+                let shut = if list.is_encrypted() {
+                    sealed::shut(&this.client, &mut *this.e2e.lock().await, &list).await?.map(Shut::from)
+                } else {
+                    None
+                };
+                out.push((list, shut));
+            }
+            Ok(out)
+        })
+        .await?;
+        lists.sort_by_key(|(list, _)| (list.shared.clone(), !list.is_default));
         Ok(lists
             .into_iter()
-            .map(|list| TaskList {
+            .map(|(list, shut)| TaskList {
                 encrypted: list.is_encrypted(),
                 subscribed: list.is_subscribed,
-                writable: list.my_rights.may_write && !list.is_encrypted(),
+                writable: list.my_rights.may_write && shut.is_none(),
+                shut,
                 deletable: list.my_rights.may_delete,
                 id: list.id,
                 account_id: list.account,
@@ -192,10 +205,17 @@ impl Kernoid {
             .collect())
     }
 
-    /// Makes a task list among the account's own; its id.
-    pub async fn create_task_list(&self, name: String) -> Result<String, KernoidError> {
-        let client = self.client.clone();
-        run(async move { tasks::create_list(&client, name.trim(), None).await }).await
+    /// Makes a task list among the account's own; its id. An `encrypted` one needs the account's key unlocked.
+    pub async fn create_task_list(&self, name: String, encrypted: bool) -> Result<String, KernoidError> {
+        let this = self.here();
+        run(async move {
+            if encrypted {
+                sealed::create_list(&this.client, &mut *this.e2e.lock().await, name.trim(), None).await
+            } else {
+                tasks::create_list(&this.client, name.trim(), None).await
+            }
+        })
+        .await
     }
 
     /// Renames a list; of one shared with the account, how the account sees it – its owner's name stays.
@@ -212,9 +232,14 @@ impl Kernoid {
 
     /// How many tasks a list holds, done ones included, one that repeats once – to say before it is deleted.
     pub async fn count_tasks(&self, account_id: String, list_id: String) -> Result<u32, KernoidError> {
-        let client = self.client.clone();
-        let found = run(async move { tasks::tasks(&client, &list_of(account_id, list_id)).await }).await?;
-        Ok(u32::try_from(found.len()).unwrap_or(u32::MAX))
+        let this = self.here();
+        let found = run(async move {
+            if this.is_sealed_list(&account_id, &list_id).await? {
+                return sealed::count(&this.client, &list_of(account_id, list_id)).await;
+            }
+            Ok(tasks::tasks(&this.client, &list_of(account_id, list_id)).await?.len())
+        });
+        Ok(u32::try_from(found.await?).unwrap_or(u32::MAX))
     }
 
     /// Deletes a list – with the tasks in it if `with_tasks`, else only an empty one.
@@ -231,11 +256,21 @@ impl Kernoid {
     /// The tasks of a list, open and done; of one that repeats the instance to do – the last that has come if it is
     /// open, else the next open one – and the one done last.
     pub async fn tasks(&self, account_id: String, list_id: String) -> Result<Vec<Task>, KernoidError> {
-        let client = self.client.clone();
+        let this = self.here();
         run(async move {
             let now = ZonedDateTime::now().with_time_zone(tasks::here());
-            let shared = is_shared(&client, &account_id);
-            let found = tasks::current(&client, &list_of(account_id, list_id), &now).await?;
+            if this.is_sealed_list(&account_id, &list_id).await? {
+                let list = list_of(account_id, list_id);
+                let found = sealed::current(&this.client, &mut *this.e2e.lock().await, &list, &now).await??;
+                let mut known = this.sealed.lock().unwrap();
+                for task in &found {
+                    known.entry(&list.account, &task.id, &list.id);
+                }
+                // Whoever has the list's key reads all of it: nothing in it is private to its members.
+                return Ok(found.into_iter().map(|task| shown(task, false)).collect());
+            }
+            let shared = is_shared(&this.client, &account_id);
+            let found = tasks::current(&this.client, &list_of(account_id, list_id), &now).await?;
             Ok(found.into_iter().map(|task| shown(task, shared)).collect())
         })
         .await
@@ -243,10 +278,10 @@ impl Kernoid {
 
     /// One task, or one instance of a task that repeats; none if it is gone.
     pub async fn task(&self, account_id: String, id: String) -> Result<Option<Task>, KernoidError> {
-        let client = self.client.clone();
+        let this = self.here();
         run(async move {
-            let shared = is_shared(&client, &account_id);
-            Ok(tasks::task(&client, &account_id, &id).await?.map(|task| shown(task, shared)))
+            let shared = is_shared(&this.client, &account_id) && this.sealed_list_of(&account_id, &id).is_none();
+            Ok(this.one_task(&account_id, &id).await?.map(|task| shown(task, shared)))
         })
         .await
     }
@@ -254,21 +289,33 @@ impl Kernoid {
     /// Ticks tasks of one account off at once – one with its subtasks –, or takes that back; with the id of an instance
     /// only this one.
     pub async fn complete_tasks(&self, account_id: String, ids: Vec<String>, done: bool) -> Result<(), KernoidError> {
-        let client = self.client.clone();
-        run(async move { tasks::complete_all(&client, &account_id, &ids, done).await }).await
+        let this = self.here();
+        run(async move {
+            for (list, ids) in this.by_list(&account_id, ids) {
+                match list {
+                    Some(list) => {
+                        sealed::complete_all(&this.client, &mut *this.e2e.lock().await, &list, &ids, done).await?;
+                    }
+                    None => tasks::complete_all(&this.client, &account_id, &ids, done).await?,
+                }
+            }
+            Ok(())
+        })
+        .await
     }
 
     /// A task as a draft, to change it – with the id of an instance this one, without how it repeats.
     pub async fn task_draft(&self, account_id: String, id: String) -> Result<TaskDraft, KernoidError> {
-        let client = self.client.clone();
+        let this = self.here();
         run(async move {
-            let task = tasks::task(&client, &account_id, &id).await?.ok_or_else(gone)?;
+            let task = this.one_task(&account_id, &id).await?.ok_or_else(gone)?;
             Ok(draft(TaskForm::of(&task, tasks::here())))
         })
         .await
     }
 
-    /// Makes a task in a list, as a subtask of the one with the uid `parent_uid` if given; its id.
+    /// Makes a task in a list, as a subtask of the one with the uid `parent_uid` if given; its id. In an encrypted list a
+    /// reminder is not kept: it would never come.
     pub async fn create_task(
         &self,
         account_id: String,
@@ -276,16 +323,25 @@ impl Kernoid {
         parent_uid: Option<String>,
         draft: TaskDraft,
     ) -> Result<String, KernoidError> {
-        let client = self.client.clone();
+        let this = self.here();
         run(async move {
-            if draft.reminder_minutes.is_some() {
-                subscribe(&client, &account_id, &list_id).await?;
+            let client = &this.client;
+            let encrypted = this.is_sealed_list(&account_id, &list_id).await?;
+            if draft.reminder_minutes.is_some() && !encrypted {
+                subscribe(client, &account_id, &list_id).await?;
             }
             let mut task = form(draft)?.properties();
             if let Some(parent) = parent_uid {
                 task.insert("relatedTo".into(), serde_json::json!({ parent: { "relation": { "parent": true } } }));
             }
-            tasks::create(&client, &list_of(account_id, list_id), task).await
+            let list = list_of(account_id, list_id);
+            if encrypted {
+                task.remove("alerts");
+                let id = sealed::create(client, &mut *this.e2e.lock().await, &list, task).await?;
+                this.sealed.lock().unwrap().entry(&list.account, &id, &list.id);
+                return Ok(id);
+            }
+            tasks::create(client, &list, task).await
         })
         .await
     }
@@ -293,22 +349,33 @@ impl Kernoid {
     /// Changes a task, or with the id of an instance this one alone. Only what differs from the task as it is now is
     /// written.
     pub async fn change_task(&self, account_id: String, id: String, draft: TaskDraft) -> Result<(), KernoidError> {
-        let client = self.client.clone();
+        let this = self.here();
         run(async move {
-            let task = tasks::task(&client, &account_id, &id).await?.ok_or_else(gone)?;
-            if let (Some(_), Some(list)) = (draft.reminder_minutes, task.task_list_ids.keys().next()) {
-                subscribe(&client, &account_id, list).await?;
+            let client = &this.client;
+            let task = this.one_task(&account_id, &id).await?.ok_or_else(gone)?;
+            let encrypted = this.sealed_list_of(&account_id, &id);
+            if let (Some(_), Some(list), None) = (draft.reminder_minutes, task.task_list_ids.keys().next(), &encrypted)
+            {
+                subscribe(client, &account_id, list).await?;
             }
-            let patch = form(draft)?.patch(&task);
-            if patch.as_object().is_some_and(serde_json::Map::is_empty) {
-                return Ok(());
+            let mut patch = form(draft)?.patch(&task);
+            if let (Some(patch), Some(_)) = (patch.as_object_mut(), &encrypted) {
+                // As in `create_task`; one that goes with the due time still goes.
+                patch.retain(|name, value| name != "alerts" || value.is_null());
             }
-            tasks::update(&client, &account_id, &id, patch).await
+            match (patch.as_object(), encrypted) {
+                (Some(patch), _) if patch.is_empty() => Ok(()),
+                (Some(patch), Some(list)) => {
+                    sealed::update(client, &mut *this.e2e.lock().await, &list, &id, patch).await
+                }
+                _ => tasks::update(client, &account_id, &id, patch).await,
+            }
         })
         .await
     }
 
-    /// Moves tasks – as wholes, not instances – to another list, also one of another account.
+    /// Moves tasks – as wholes, not instances – to another list, also one of another account; not from or to an encrypted
+    /// list.
     pub async fn move_tasks(
         &self,
         account_id: String,
@@ -316,13 +383,30 @@ impl Kernoid {
         to_account_id: String,
         to_list_id: String,
     ) -> Result<(), KernoidError> {
-        let client = self.client.clone();
-        run(async move { tasks::move_to(&client, &account_id, &ids, &list_of(to_account_id, to_list_id)).await }).await
+        let this = self.here();
+        run(async move {
+            if this.is_sealed_list(&to_account_id, &to_list_id).await?
+                || ids.iter().any(|id| this.sealed_list_of(&account_id, id).is_some())
+            {
+                return Err(client::Error::E2e("tasks do not move from or to an encrypted list".into()));
+            }
+            tasks::move_to(&this.client, &account_id, &ids, &list_of(to_account_id, to_list_id)).await
+        })
+        .await
     }
 
     /// Deletes tasks; with the id of an instance it alone is left out.
     pub async fn delete_tasks(&self, account_id: String, ids: Vec<String>) -> Result<(), KernoidError> {
-        let client = self.client.clone();
-        run(async move { tasks::destroy_all(&client, &account_id, &ids).await }).await
+        let this = self.here();
+        run(async move {
+            for (list, ids) in this.by_list(&account_id, ids) {
+                match list {
+                    Some(list) => sealed::destroy_all(&this.client, &mut *this.e2e.lock().await, &list, &ids).await?,
+                    None => tasks::destroy_all(&this.client, &account_id, &ids).await?,
+                }
+            }
+            Ok(())
+        })
+        .await
     }
 }

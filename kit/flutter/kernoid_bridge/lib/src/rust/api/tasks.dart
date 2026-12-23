@@ -4,10 +4,11 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'kernoid.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `draft`, `form`, `gone`, `is_shared`, `list_of`, `shown`, `subscribe`
+// These functions are ignored because they are not marked as `pub`: `draft`, `form`, `gone`, `is_shared`, `shown`, `subscribe`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
 
 /// A task as it is shown. Of a task that repeats, the instance that counts now.
@@ -178,8 +179,11 @@ class TaskList {
   /// The owner's name, for a list shared with the account.
   final String? sharedBy;
 
-  /// End-to-end encrypted: its tasks are not told here.
+  /// End-to-end encrypted: kernoid reminds of nothing in it, and its tasks stay in it.
   final bool encrypted;
+
+  /// Why its tasks cannot be read here, for an encrypted list; none if they can.
+  final Shut? shut;
 
   /// Reminders set in it come; of a list shared with the account only once it subscribes – [`Kernoid::create_task`]
   /// and [`Kernoid::change_task`] do that with the first reminder.
@@ -195,6 +199,7 @@ class TaskList {
     required this.deletable,
     this.sharedBy,
     required this.encrypted,
+    this.shut,
     required this.subscribed,
   });
 
@@ -209,6 +214,7 @@ class TaskList {
       deletable.hashCode ^
       sharedBy.hashCode ^
       encrypted.hashCode ^
+      shut.hashCode ^
       subscribed.hashCode;
 
   @override
@@ -225,5 +231,6 @@ class TaskList {
           deletable == other.deletable &&
           sharedBy == other.sharedBy &&
           encrypted == other.encrypted &&
+          shut == other.shut &&
           subscribed == other.subscribed;
 }

@@ -24,6 +24,7 @@ pub async fn calendars(collections: &Collections) -> Result<Vec<Calendar>> {
             name: collection.properties.name,
             color: collection.properties.color,
             is_visible: None,
+            collection_key: None,
             my_rights: Some(CalendarRights { may_write_all: collection.writable, may_rsvp: collection.writable }),
             account,
             shared: None,

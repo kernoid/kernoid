@@ -548,7 +548,10 @@ fn list_server() -> (Server, Entries) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tasks_of_an_encrypted_list() {
-    use kernoid_client::tasks::{TaskList, sealed};
+    use kernoid_client::{
+        e2e::Shut,
+        tasks::{TaskList, sealed},
+    };
     let (server, kept) = list_server();
     let entry = |id: &str| -> (Value, bool) {
         let kept = kept.lock().unwrap();
@@ -560,7 +563,7 @@ async fn tasks_of_an_encrypted_list() {
     let client = connect(&server).await;
     let mut e2e = E2e::load(&client).await.unwrap();
     let list = TaskList { id: "l".into(), account: "A".into(), ..TaskList::default() };
-    assert!(sealed::tasks(&client, &mut e2e, &list).await.unwrap().is_none(), "locked");
+    assert_eq!(sealed::tasks(&client, &mut e2e, &list).await.unwrap().err(), Some(Shut::Locked));
     e2e.unlock(&keys().code).unwrap();
 
     // What the web app wrote is read – and what is no entry left out.
@@ -574,7 +577,7 @@ async fn tasks_of_an_encrypted_list() {
 
     // One instance changed – on what another device made of the task meanwhile.
     let patch = json!({ "description": "Two cans", "priority": null });
-    sealed::update(&client, &mut e2e, &list, &next.id, &patch).await.unwrap();
+    sealed::update(&client, &mut e2e, &list, &next.id, patch.as_object().unwrap()).await.unwrap();
     let (value, signed) = entry("i1");
     assert!(signed);
     assert_eq!(value["title"], "Water the roses");
@@ -585,7 +588,8 @@ async fn tasks_of_an_encrypted_list() {
     assert_eq!((one.description.as_deref(), one.whole_id()), (Some("Two cans"), "i1"));
 
     // The whole: null takes a property away. Another instance left out.
-    sealed::update(&client, &mut e2e, &list, "i1", &json!({ "due": null, "priority": 1 })).await.unwrap();
+    let whole = json!({ "due": null, "priority": 1 });
+    sealed::update(&client, &mut e2e, &list, "i1", whole.as_object().unwrap()).await.unwrap();
     sealed::destroy_all(&client, &mut e2e, &list, &["i1_20261227T080000".into()]).await.unwrap();
     let (value, _) = entry("i1");
     assert!(value.get("due").is_none() && value["priority"] == 1);
@@ -602,6 +606,6 @@ async fn tasks_of_an_encrypted_list() {
     // Nothing of it went over the wire in the clear.
     let sent = server.api_requests().iter().any(|r| String::from_utf8_lossy(&r.body).contains("Buy seeds"));
     assert!(!sent);
-    let gone = sealed::update(&client, &mut e2e, &list, "gone", &json!({})).await;
+    let gone = sealed::update(&client, &mut e2e, &list, "gone", &serde_json::Map::new()).await;
     assert!(matches!(gone, Err(kernoid_client::Error::Set { ref kind, .. }) if kind == "notFound"), "{gone:?}");
 }

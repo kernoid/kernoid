@@ -213,7 +213,11 @@ abstract class RustLibApi extends BaseApi {
     required TaskDraft draft,
   });
 
-  Future<String> crateApiKernoidKernoidCreateTaskList({required Kernoid that, required String name});
+  Future<String> crateApiKernoidKernoidCreateTaskList({
+    required Kernoid that,
+    required String name,
+    required bool encrypted,
+  });
 
   Future<void> crateApiKernoidKernoidDeleteContact({
     required Kernoid that,
@@ -1433,25 +1437,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
-  Future<String> crateApiKernoidKernoidCreateTaskList({required Kernoid that, required String name}) {
+  Future<String> crateApiKernoidKernoidCreateTaskList({
+    required Kernoid that,
+    required String name,
+    required bool encrypted,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoid(that, serializer);
           sse_encode_String(name, serializer);
+          sse_encode_bool(encrypted, serializer);
           pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_String, decodeErrorData: sse_decode_kernoid_error),
         constMeta: kCrateApiKernoidKernoidCreateTaskListConstMeta,
-        argValues: [that, name],
+        argValues: [that, name, encrypted],
         apiImpl: this,
       ),
     );
   }
 
   TaskConstMeta get kCrateApiKernoidKernoidCreateTaskListConstMeta =>
-      const TaskConstMeta(debugName: "Kernoid_create_task_list", argNames: ["that", "name"]);
+      const TaskConstMeta(debugName: "Kernoid_create_task_list", argNames: ["that", "name", "encrypted"]);
 
   @override
   Future<void> crateApiKernoidKernoidDeleteContact({
@@ -4679,6 +4688,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Shut dco_decode_box_autoadd_shut(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_shut(raw);
+  }
+
+  @protected
   Task dco_decode_box_autoadd_task(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_task(raw);
@@ -4712,7 +4727,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Calendar dco_decode_calendar(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6) throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 8) throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return Calendar(
       id: dco_decode_String(arr[0]),
       accountId: dco_decode_String(arr[1]),
@@ -4720,6 +4735,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       writable: dco_decode_bool(arr[3]),
       color: dco_decode_opt_String(arr[4]),
       sharedBy: dco_decode_opt_String(arr[5]),
+      encrypted: dco_decode_bool(arr[6]),
+      shut: dco_decode_opt_box_autoadd_shut(arr[7]),
     );
   }
 
@@ -4794,7 +4811,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   E2eStatus dco_decode_e_2_e_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8) throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9) throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return E2eStatus(
       available: dco_decode_bool(arr[0]),
       hasKey: dco_decode_bool(arr[1]),
@@ -4804,6 +4821,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       mailOnArrival: dco_decode_bool(arr[5]),
       tenantRecovers: dco_decode_bool(arr[6]),
       vaultsAllowed: dco_decode_bool(arr[7]),
+      collectionsAllowed: dco_decode_bool(arr[8]),
     );
   }
 
@@ -5376,6 +5394,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Shut? dco_decode_opt_box_autoadd_shut(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_shut(raw);
+  }
+
+  @protected
   Task? dco_decode_opt_box_autoadd_task(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_task(raw);
@@ -5487,6 +5511,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Shut dco_decode_shut(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return Shut.values[raw as int];
+  }
+
+  @protected
   SyncReport dco_decode_sync_report(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -5558,7 +5588,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskList dco_decode_task_list(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10) throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11) throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return TaskList(
       id: dco_decode_String(arr[0]),
       accountId: dco_decode_String(arr[1]),
@@ -5569,7 +5599,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deletable: dco_decode_bool(arr[6]),
       sharedBy: dco_decode_opt_String(arr[7]),
       encrypted: dco_decode_bool(arr[8]),
-      subscribed: dco_decode_bool(arr[9]),
+      shut: dco_decode_opt_box_autoadd_shut(arr[9]),
+      subscribed: dco_decode_bool(arr[10]),
     );
   }
 
@@ -5868,6 +5899,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Shut sse_decode_box_autoadd_shut(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_shut(deserializer));
+  }
+
+  @protected
   Task sse_decode_box_autoadd_task(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_task(deserializer));
@@ -5906,6 +5943,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_writable = sse_decode_bool(deserializer);
     var var_color = sse_decode_opt_String(deserializer);
     var var_sharedBy = sse_decode_opt_String(deserializer);
+    var var_encrypted = sse_decode_bool(deserializer);
+    var var_shut = sse_decode_opt_box_autoadd_shut(deserializer);
     return Calendar(
       id: var_id,
       accountId: var_accountId,
@@ -5913,6 +5952,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       writable: var_writable,
       color: var_color,
       sharedBy: var_sharedBy,
+      encrypted: var_encrypted,
+      shut: var_shut,
     );
   }
 
@@ -6004,6 +6045,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_mailOnArrival = sse_decode_bool(deserializer);
     var var_tenantRecovers = sse_decode_bool(deserializer);
     var var_vaultsAllowed = sse_decode_bool(deserializer);
+    var var_collectionsAllowed = sse_decode_bool(deserializer);
     return E2eStatus(
       available: var_available,
       hasKey: var_hasKey,
@@ -6013,6 +6055,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       mailOnArrival: var_mailOnArrival,
       tenantRecovers: var_tenantRecovers,
       vaultsAllowed: var_vaultsAllowed,
+      collectionsAllowed: var_collectionsAllowed,
     );
   }
 
@@ -6894,6 +6937,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Shut? sse_decode_opt_box_autoadd_shut(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_shut(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   Task? sse_decode_opt_box_autoadd_task(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -7030,6 +7084,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Shut sse_decode_shut(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return Shut.values[inner];
+  }
+
+  @protected
   SyncReport sse_decode_sync_report(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_downloaded = sse_decode_u_32(deserializer);
@@ -7136,6 +7197,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_deletable = sse_decode_bool(deserializer);
     var var_sharedBy = sse_decode_opt_String(deserializer);
     var var_encrypted = sse_decode_bool(deserializer);
+    var var_shut = sse_decode_opt_box_autoadd_shut(deserializer);
     var var_subscribed = sse_decode_bool(deserializer);
     return TaskList(
       id: var_id,
@@ -7147,6 +7209,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deletable: var_deletable,
       sharedBy: var_sharedBy,
       encrypted: var_encrypted,
+      shut: var_shut,
       subscribed: var_subscribed,
     );
   }
@@ -7472,6 +7535,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_shut(Shut self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_shut(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_task(Task self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_task(self, serializer);
@@ -7510,6 +7579,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.writable, serializer);
     sse_encode_opt_String(self.color, serializer);
     sse_encode_opt_String(self.sharedBy, serializer);
+    sse_encode_bool(self.encrypted, serializer);
+    sse_encode_opt_box_autoadd_shut(self.shut, serializer);
   }
 
   @protected
@@ -7573,6 +7644,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.mailOnArrival, serializer);
     sse_encode_bool(self.tenantRecovers, serializer);
     sse_encode_bool(self.vaultsAllowed, serializer);
+    sse_encode_bool(self.collectionsAllowed, serializer);
   }
 
   @protected
@@ -8188,6 +8260,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_shut(Shut? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_shut(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_task(Task? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -8298,6 +8380,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_shut(Shut self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_sync_report(SyncReport self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.downloaded, serializer);
@@ -8364,6 +8452,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.deletable, serializer);
     sse_encode_opt_String(self.sharedBy, serializer);
     sse_encode_bool(self.encrypted, serializer);
+    sse_encode_opt_box_autoadd_shut(self.shut, serializer);
     sse_encode_bool(self.subscribed, serializer);
   }
 
@@ -8595,7 +8684,8 @@ class KernoidImpl extends RustOpaque implements Kernoid {
       .api
       .crateApiKernoidKernoidCreateSpaceVault(that: this, accountId: accountId, parentId: parentId, name: name);
 
-  /// Makes a task in a list, as a subtask of the one with the uid `parent_uid` if given; its id.
+  /// Makes a task in a list, as a subtask of the one with the uid `parent_uid` if given; its id. In an encrypted list a
+  /// reminder is not kept: it would never come.
   Future<String> createTask({
     required String accountId,
     required String listId,
@@ -8609,9 +8699,9 @@ class KernoidImpl extends RustOpaque implements Kernoid {
     draft: draft,
   );
 
-  /// Makes a task list among the account's own; its id.
-  Future<String> createTaskList({required String name}) =>
-      RustLib.instance.api.crateApiKernoidKernoidCreateTaskList(that: this, name: name);
+  /// Makes a task list among the account's own; its id. An `encrypted` one needs the account's key unlocked.
+  Future<String> createTaskList({required String name, required bool encrypted}) =>
+      RustLib.instance.api.crateApiKernoidKernoidCreateTaskList(that: this, name: name, encrypted: encrypted);
 
   Future<void> deleteContact({required String accountId, required String contactId}) =>
       RustLib.instance.api.crateApiKernoidKernoidDeleteContact(that: this, accountId: accountId, contactId: contactId);
@@ -8729,7 +8819,7 @@ class KernoidImpl extends RustOpaque implements Kernoid {
       RustLib.instance.api.crateApiKernoidKernoidEventDraft(that: this, accountId: accountId, eventId: eventId);
 
   /// The events of the visible calendars between `from` and `to` (RFC 3339) – recurring ones as their instances,
-  /// by start.
+  /// by start; of encrypted calendars those that can be read here.
   Future<List<Event>> events({required String from, required String to}) =>
       RustLib.instance.api.crateApiKernoidKernoidEvents(that: this, from: from, to: to);
 
@@ -8822,7 +8912,8 @@ class KernoidImpl extends RustOpaque implements Kernoid {
   Future<void> moveMailbox({String? accountId, required String id, String? parentId}) => RustLib.instance.api
       .crateApiKernoidKernoidMoveMailbox(that: this, accountId: accountId, id: id, parentId: parentId);
 
-  /// Moves tasks – as wholes, not instances – to another list, also one of another account.
+  /// Moves tasks – as wholes, not instances – to another list, also one of another account; not from or to an encrypted
+  /// list.
   Future<void> moveTasks({
     required String accountId,
     required List<String> ids,
@@ -8965,7 +9056,7 @@ class KernoidImpl extends RustOpaque implements Kernoid {
       .crateApiKernoidKernoidSaveContact(that: this, accountId: accountId, contactId: contactId, draft: draft);
 
   /// Makes an event, or – with `event_id` – changes one; the people invited hear of it by email. The time zone is the
-  /// device's.
+  /// device's. Nobody is invited from an encrypted calendar, and an event does not move from or to one.
   Future<void> saveEvent({String? eventId, required EventDraft draft}) =>
       RustLib.instance.api.crateApiKernoidKernoidSaveEvent(that: this, eventId: eventId, draft: draft);
 
