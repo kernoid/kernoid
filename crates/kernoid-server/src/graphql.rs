@@ -669,8 +669,10 @@ impl Mutation {
         let oidc = context.data::<Oidc>()?;
         let meta = context.data::<ClientMeta>()?;
         let lifetime = lifetime_seconds.map(Duration::from_secs);
-        let result =
-            oidc.exchange_idp_login(instance(context)?.id, &login, lifetime, meta).await.map_err(oidc_error)?;
+        let result = oidc
+            .exchange_idp_login(instance(context)?.id, &login, context.data()?, lifetime, meta)
+            .await
+            .map_err(oidc_error)?;
         Ok(ExchangedIdpLogin { session: result.session.into(), auth_request: result.auth_request })
     }
 
@@ -731,6 +733,7 @@ pub async fn handler(
         Err(_) => {}
     }
     if let Some(instance) = instance {
+        request = request.data(crate::cookie::login_browser(&state, &headers, &instance));
         request = request.data(instance);
     }
     if let Some(client) = client {

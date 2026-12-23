@@ -703,6 +703,46 @@ async fn saml_endpoints_answer(pool: PgPool) {
     let response = s.app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert!(response.headers()["location"].to_str().unwrap().starts_with("https://login.firma.de/login/idp#error="));
+
+    use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
+    let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
+    let certificate = Params::new(["idp.example"]).self_signed(&key).unwrap();
+    let certificate = kernoid_codec::base64::STANDARD.encode(certificate.der());
+    // A login is the browser's that started it: kernoid sends it to the provider with a cookie of its own.
+    let alice = login(&s.app, "alice@firma.de").await;
+    let new = json!({ "name": "SAML", "issuer": "https://idp.example/entity", "saml": {
+        "sso_url": "https://idp.example/sso", "certificates": [certificate] } });
+    let (status, created) = Call::new(&s.app, &alice).send("POST", "/v1/identity-providers", Some(new)).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let start = json!({ "identity_provider": created["id"] });
+    let (status, started) = Call::anonymous(&s.app).send("POST", "/v1/idp-logins", Some(start)).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let path = started["url"].as_str().unwrap().strip_prefix("https://login.firma.de").expect("kernoid's address");
+    let request = Request::get(path).header("host", HOST).body(Body::empty()).unwrap();
+    let response = s.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let to_provider = response.headers()["location"].to_str().unwrap().to_owned();
+    assert!(to_provider.starts_with("https://idp.example/sso?"), "{to_provider}");
+    let cookie = response.headers()["set-cookie"].to_str().unwrap().to_owned();
+    assert!(cookie.starts_with("__Host-kernoid-login="), "{cookie}");
+    for attribute in ["; Path=/", "; HttpOnly", "; Secure", "; SameSite=None", "; Max-Age=600"] {
+        assert!(cookie.contains(attribute), "{cookie}");
+    }
+    let state =
+        url::Url::parse(&to_provider).unwrap().query_pairs().find(|(k, _)| k == "RelayState").unwrap().1.into_owned();
+    let cookie = cookie.split(';').next().unwrap().to_owned();
+    for (cookies, says) in [(None, "not+started"), (Some(format!("a=b; {cookie}")), "not+accepted")] {
+        let mut request = Request::post("/idp/saml/acs")
+            .header("host", HOST)
+            .header("content-type", "application/x-www-form-urlencoded");
+        if let Some(cookies) = cookies {
+            request = request.header("cookie", cookies);
+        }
+        let body = Body::from(format!("SAMLResponse=PHg%2B&RelayState={state}"));
+        let response = s.app.clone().oneshot(request.body(body).unwrap()).await.unwrap();
+        let location = response.headers()["location"].to_str().unwrap().replace("%20", "+");
+        assert!(location.contains(says), "{location}");
+    }
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

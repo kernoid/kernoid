@@ -126,6 +126,14 @@ RFC 8174) when, and only when, they appear in all capitals.
   provider's keys (RS256/384/512, PS256, ES256/384; issuer, audience, `azp`, expiry, nonce) and sends the browser to
   `/login/idp` with a one-time code in the fragment, which the UI exchanges for a session
   (`POST /v1/idp-logins/session`). No session token ever appears in a URL.
+- **One browser:** a login belongs to the browser that started it. What starting it answers is an address of kernoid's,
+  `/idp/start?login=<login id>.<code>`, which leaves a cookie (`__Host-kernoid-login`; HttpOnly, `SameSite=None` for
+  SAML's posted answers, ten minutes) and goes on to the provider; it opens for one browser only. The provider's answer
+  is taken only with that cookie, and so are the one-time codes that come of it on a page of the instance's domains. A
+  login UI on another site gets no cookie: the codes are its to keep to the browser it sent.
+- **A link** started on the account page is written once the account's own session confirms it
+  (`POST /v1/idp-logins/link`), as with a proposal (KPR 0003, 3) – not by the provider's answer: whoever logged in there
+  need not be who started it.
 - **Factors:** the session's checks are `idp`, and `idp_mfa` when the provider's `amr` contains `mfa`; a tenant that
   requires a second factor accepts such logins.
 - **Outbound requests** to providers follow KPR 0024, 9.

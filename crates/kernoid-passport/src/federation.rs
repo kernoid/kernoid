@@ -33,13 +33,13 @@ use uuid::Uuid;
 use crate::{Oidc, OidcError};
 
 pub use link::LinkProposal;
-pub use login::IdpLoginResult;
+pub use login::{Browser, IdpLoginResult, IdpStart};
 #[cfg(feature = "saml")]
 pub use saml_keys::SamlKeyInfo;
 pub use settings::{IdentityProvider, IdpEvent, IdpSettings, SamlSettings};
 
 /// How long a login at a provider may take, from start to the exchange of its result.
-const LOGIN_LIFETIME: Duration = Duration::from_secs(10 * 60);
+pub const LOGIN_LIFETIME: Duration = Duration::from_secs(10 * 60);
 
 /// Who owns an identity provider: a tenant, or the instance – whose provider serves the domains of all its tenants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

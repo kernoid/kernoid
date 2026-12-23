@@ -60,7 +60,7 @@ A phone number is not a login name: whoever takes over the number would take ove
 - One external identity is linked to one account; an account may have links to several providers and a password at
   the same time.
 - **Linking is proved by logging in to both.** A logged-in user links another provider from the account page (the
-  provider's login with the intent *link*).
+  provider's login with the intent *link*; back from there, the account's recent session confirms it).
 - After a provider login that finds no linked account, kernoid checks whether the provider's verified email address is
   a native address or verified contact address of an account of the instance. If so, it **proposes linking** – the
   user logs in to that account (password, passkey) and the link is made – or, if the tenant allows registration,

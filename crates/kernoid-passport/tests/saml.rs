@@ -9,7 +9,7 @@ use kernoid_accounts::{DomainName, Identity, session::ClientMeta};
 use kernoid_codec::base64::STANDARD;
 use kernoid_passport::{
     Oidc,
-    federation::{IdpSettings, SamlSettings},
+    federation::{Browser, IdpSettings, SamlSettings},
     saml::{
         Expected,
         keys::{PublicKey, SigningKey},
@@ -179,7 +179,7 @@ async fn a_saml_login_creates_the_account_once(pool: PgPool) {
     assert_eq!(oidc.identity_provider(idp).await.unwrap().settings.kind(), "saml");
 
     // The AuthnRequest kernoid sends: deflated, base64, with the RelayState kernoid gets back.
-    let start = url::Url::parse(&oidc.start_idp_login(&instance, idp, None, None).await.unwrap()).unwrap();
+    let start = open(&oidc, &instance, &oidc.start_idp_login(&instance, idp, None, None).await.unwrap()).await;
     assert!(start.as_str().starts_with("https://idp.example/saml/sso?"));
     let query: HashMap<String, String> = start.query_pairs().into_owned().collect();
     let request = kernoid_codec::deflate::inflate(&STANDARD.decode(&query["SAMLRequest"]).unwrap()).unwrap();
@@ -190,23 +190,34 @@ async fn a_saml_login_creates_the_account_once(pool: PgPool) {
     // The provider posts a signed Response for it.
     let response =
         sign(&signer, &template("ext-bob", SP, &request_id, Timestamp::now() + SignedDuration::from_mins(5)));
-    let back = oidc.saml_acs(&instance, Some(&query["RelayState"]), Some(&encode(&response))).await;
+    let back =
+        oidc.saml_acs(&instance, Some(&query["RelayState"]), Some(&encode(&response)), Some(&"b".repeat(43))).await;
     let fragment: HashMap<String, String> =
         kernoid_codec::percent::form::parse(back.split_once('#').unwrap().1).collect();
     let login = fragment.get("login").unwrap_or_else(|| panic!("{fragment:?}"));
-    let result = oidc.exchange_idp_login(instance.id, login, None, &ClientMeta::default()).await.unwrap();
+    let result = oidc.exchange_idp_login(instance.id, login, &browser(), None, &ClientMeta::default()).await.unwrap();
     assert_eq!(result.session.account.address, "bob@firma.de");
     assert_eq!(result.session.account.display_name, "Bob");
     let checks = identity.session(instance.id, &result.session.token).await.unwrap().checks;
     assert_eq!(checks, ["idp", "idp_mfa"]);
 
+    // The Response posted in a browser that did not start the login.
+    let start = open(&oidc, &instance, &oidc.start_idp_login(&instance, idp, None, None).await.unwrap()).await;
+    let state = start.query_pairs().find(|(name, _)| name == "RelayState").unwrap().1.into_owned();
+    for other in [None, Some("o".repeat(43))] {
+        let back = oidc.saml_acs(&instance, Some(&state), Some(&encode(&response)), other.as_deref()).await;
+        assert!(back.contains("not+started") || back.contains("not%20started"), "{back}");
+    }
+
     // The same Response again is refused: its login is used up.
-    let again = oidc.saml_acs(&instance, Some(&query["RelayState"]), Some(&encode(&response))).await;
+    let again =
+        oidc.saml_acs(&instance, Some(&query["RelayState"]), Some(&encode(&response)), Some(&"b".repeat(43))).await;
     assert!(again.contains("error="), "{again}");
     // A Response for another request is refused too.
-    let start = url::Url::parse(&oidc.start_idp_login(&instance, idp, None, None).await.unwrap()).unwrap();
+    let start = open(&oidc, &instance, &oidc.start_idp_login(&instance, idp, None, None).await.unwrap()).await;
     let query: HashMap<String, String> = start.query_pairs().into_owned().collect();
-    let replayed = oidc.saml_acs(&instance, Some(&query["RelayState"]), Some(&encode(&response))).await;
+    let replayed =
+        oidc.saml_acs(&instance, Some(&query["RelayState"]), Some(&encode(&response)), Some(&"b".repeat(43))).await;
     assert!(replayed.contains("error="), "{replayed}");
     let metadata = oidc.saml_metadata(&instance).await.unwrap();
     assert!(metadata.contains(&format!("entityID=\"{SP}\"")) && metadata.contains(ACS));
@@ -307,20 +318,34 @@ async fn saml_setup(pool: &PgPool, sign_requests: bool) -> SamlSetup {
     SamlSetup { oidc, identity, instance, tenant, signer, idp }
 }
 
+/// The browser of these tests, as its cookie has it.
+fn browser() -> Browser {
+    Browser { secret: Some("b".repeat(43)), own_page: true }
+}
+
+/// Opens the address a login starts with in that browser; returns where kernoid sends it: to the provider.
+async fn open(oidc: &Oidc, instance: &kernoid_accounts::InstanceInfo, url: &str) -> url::Url {
+    let login = url.strip_prefix("https://login.firma.de/idp/start?login=").expect("an address of kernoid's");
+    let start = oidc.idp_start(instance, login, browser().secret.as_deref()).await.unwrap();
+    url::Url::parse(&start.url).unwrap()
+}
+
 /// A login at the provider with `make` turning the signed Response into what the provider posts; returns the session.
 async fn saml_login(s: &SamlSetup, make: impl Fn(String) -> String) -> kernoid_accounts::session::NewSession {
-    let start = url::Url::parse(&s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap()).unwrap();
+    let start =
+        open(&s.oidc, &s.instance, &s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap()).await;
     let query: HashMap<String, String> = start.query_pairs().into_owned().collect();
     let request = kernoid_codec::deflate::inflate(&STANDARD.decode(&query["SAMLRequest"]).unwrap()).unwrap();
     let request = String::from_utf8(request).unwrap();
     let request_id = request.split("ID=\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
     let response =
         make(sign(&s.signer, &template("ext-bob", SP, &request_id, Timestamp::now() + SignedDuration::from_mins(5))));
-    let back = s.oidc.saml_acs(&s.instance, Some(&query["RelayState"]), Some(&encode(&response))).await;
+    let back =
+        s.oidc.saml_acs(&s.instance, Some(&query["RelayState"]), Some(&encode(&response)), Some(&"b".repeat(43))).await;
     let fragment: HashMap<String, String> =
         kernoid_codec::percent::form::parse(back.split_once('#').unwrap().1).collect();
     let login = fragment.get("login").unwrap_or_else(|| panic!("{fragment:?}"));
-    s.oidc.exchange_idp_login(s.instance.id, login, None, &ClientMeta::default()).await.unwrap().session
+    s.oidc.exchange_idp_login(s.instance.id, login, &browser(), None, &ClientMeta::default()).await.unwrap().session
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -328,8 +353,9 @@ async fn encrypted_assertions_and_signed_requests(pool: PgPool) {
     let s = saml_setup(&pool, true).await;
     let key = s.oidc.saml_sp_key(&s.instance).await.unwrap();
     // The AuthnRequest is signed with kernoid's key.
-    let start = s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap();
-    let message = kernoid_passport::saml::read_redirect(url::Url::parse(&start).unwrap().query().unwrap()).unwrap();
+    let start =
+        open(&s.oidc, &s.instance, &s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap()).await;
+    let message = kernoid_passport::saml::read_redirect(start.query().unwrap()).unwrap();
     assert!(message.request && message.xml.contains("AuthnRequest"));
     message.verify(std::slice::from_ref(&key.certificate)).unwrap();
     assert!(message.verify(std::slice::from_ref(&s.signer.certificate)).is_err());
@@ -446,8 +472,9 @@ async fn the_saml_key_changes_with_an_overlap(pool: PgPool) {
     let metadata = s.oidc.saml_metadata(&s.instance).await.unwrap();
     assert_eq!(metadata.matches("<md:KeyDescriptor use=\"signing\">").count(), 2);
     assert!(metadata.contains(&STANDARD.encode(&old.certificate)));
-    let start = s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap();
-    let message = kernoid_passport::saml::read_redirect(url::Url::parse(&start).unwrap().query().unwrap()).unwrap();
+    let start =
+        open(&s.oidc, &s.instance, &s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap()).await;
+    let message = kernoid_passport::saml::read_redirect(start.query().unwrap()).unwrap();
     message.verify(std::slice::from_ref(&old.certificate)).unwrap();
     // A provider that took in the new certificate already encrypts for it: decrypted.
     let new_certificate = metadata
@@ -467,8 +494,9 @@ async fn the_saml_key_changes_with_an_overlap(pool: PgPool) {
     let metadata = s.oidc.saml_metadata(&s.instance).await.unwrap();
     assert_eq!(metadata.matches("<md:KeyDescriptor use=\"signing\">").count(), 1);
     assert!(!metadata.contains(&STANDARD.encode(&old.certificate)));
-    let start = s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap();
-    let message = kernoid_passport::saml::read_redirect(url::Url::parse(&start).unwrap().query().unwrap()).unwrap();
+    let start =
+        open(&s.oidc, &s.instance, &s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap()).await;
+    let message = kernoid_passport::saml::read_redirect(start.query().unwrap()).unwrap();
     message.verify(std::slice::from_ref(&new.certificate)).unwrap();
     // What a provider still encrypts for the retired key is read all the same.
     let old_certificate = old.certificate.clone();

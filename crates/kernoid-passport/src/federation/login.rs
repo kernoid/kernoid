@@ -20,6 +20,8 @@ use crate::{
     internal, lookup_hash, random_secret,
 };
 
+const EXPIRED: &str = "This login was not started in this browser, or it has expired. Please start again.";
+
 /// A login waiting for a provider's answer.
 struct PendingLogin {
     id: Uuid,
@@ -59,6 +61,35 @@ pub struct IdpLoginResult {
     pub auth_request: Option<String>,
 }
 
+/// The browser that finishes a login at a provider: the login belongs to the one that started it (KPR 0023, 2).
+/// Without that, whoever starts a login – or a link – could have someone else finish it.
+#[derive(Debug, Clone, Default)]
+pub struct Browser {
+    /// What its cookie holds ([`Oidc::idp_start`]).
+    pub secret: Option<String>,
+    /// A browser that would have sent the cookie: the page is on one of the instance's domains. Without the cookie, a
+    /// login UI elsewhere – or its server – is taken at its word; the provider's answer itself always needs it.
+    pub own_page: bool,
+}
+
+impl Browser {
+    pub(super) fn hash(&self) -> Option<Vec<u8>> {
+        self.secret.as_deref().map(|secret| lookup_hash(secret).to_vec())
+    }
+}
+
+/// Where to send a browser that starts a login at a provider, and what its cookie holds from then on.
+#[derive(Debug, Clone)]
+pub struct IdpStart {
+    pub url: String,
+    pub secret: String,
+}
+
+/// A cookie's value kernoid may have made: what [`random_secret`] returns.
+fn is_secret(value: &str) -> bool {
+    value.len() == 43 && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
 impl Oidc {
     // The login
 
@@ -96,7 +127,8 @@ impl Oidc {
         .collect())
     }
 
-    /// Starts a login at a provider of a tenant of `instance`; returns the URL to send the browser to.
+    /// Starts a login at a provider of a tenant of `instance`; returns the URL to send the browser to – kernoid's own,
+    /// which sends it on ([`Self::idp_start`]).
     pub async fn start_idp_login(
         &self,
         instance: &InstanceInfo,
@@ -116,6 +148,58 @@ impl Oidc {
             return Err(IdentityError::NotFound("the identity provider").into());
         }
         self.start_login(instance, idp, None, None, Some(session.account.id)).await
+    }
+
+    /// The browser arrives at `/idp/start?login=<login id>.<code>`: from now on the login is this browser's, by the
+    /// secret in its cookie – the one it had (`known`; several logins may be under way) or a new one. An address
+    /// opened in another browser as well starts nothing. Fails with the login UI's address that shows why.
+    pub async fn idp_start(
+        &self,
+        instance: &InstanceInfo,
+        login: &str,
+        known: Option<&str>,
+    ) -> std::result::Result<IdpStart, String> {
+        let expired = || self.fail_to_ui(instance, EXPIRED, None);
+        let (id, code) = login.split_once('.').ok_or_else(expired)?;
+        let id = Uuid::parse_str(id).map_err(|_| expired())?;
+        let failed = |error: OidcError| {
+            tracing::error!(%error, "starting an identity provider login");
+            self.fail_to_ui(instance, "The login could not be completed.", None)
+        };
+        let secret = match known.filter(|known| is_secret(known)) {
+            Some(known) => known.to_owned(),
+            None => random_secret("").map_err(failed)?,
+        };
+        let url = sqlx::query_scalar!(
+            r#"UPDATE idp_logins SET browser_hash = $4
+               WHERE id = $1 AND instance_id = $2 AND start_hash = $3 AND expires_at > now() AND handoff_hash IS NULL
+                 AND (browser_hash IS NULL OR browser_hash = $4)
+               RETURNING start_url AS "start_url!""#,
+            id,
+            instance.id,
+            &lookup_hash(code)[..],
+            &lookup_hash(&secret)[..],
+        )
+        .fetch_optional(self.pool())
+        .await
+        .map_err(|error| failed(internal(error)))?
+        .ok_or_else(expired)?;
+        Ok(IdpStart { url, secret })
+    }
+
+    /// Keeps where the login goes on at the provider, and returns kernoid's address that leads there.
+    async fn started(&self, instance: &InstanceInfo, id: Uuid, url: &str) -> Result<String> {
+        let code = random_secret("")?;
+        sqlx::query!(
+            "UPDATE idp_logins SET start_hash = $2, start_url = $3 WHERE id = $1",
+            id,
+            &lookup_hash(&code)[..],
+            url,
+        )
+        .execute(self.pool())
+        .await
+        .map_err(internal)?;
+        Ok(format!("{}/idp/start?login={id}.{code}", self.issuer(&instance.primary_domain)))
     }
 
     async fn start_login(
@@ -161,7 +245,7 @@ impl Oidc {
             let (sp, acs) =
                 (self.saml_entity_id(&instance.primary_domain), self.saml_acs_url(&instance.primary_domain));
             let key = if saml.sign_requests { Some(self.saml_sp_key(instance).await?) } else { None };
-            return crate::saml::authn_request_url(
+            let url = crate::saml::authn_request_url(
                 &saml.sso_url,
                 &request_id,
                 &sp,
@@ -170,7 +254,8 @@ impl Oidc {
                 Timestamp::now(),
                 key.as_ref(),
             )
-            .map_err(|e| refused(e.to_string()));
+            .map_err(|e| refused(e.to_string()))?;
+            return self.started(instance, id, &url).await;
         }
         let metadata = external::discover(&self.outbound, &info.settings.issuer, self.allow_private)
             .await
@@ -210,7 +295,7 @@ impl Oidc {
                 query.append_pair("login_hint", hint);
             }
         }
-        Ok(url.into())
+        self.started(instance, id, url.as_str()).await
     }
 
     /// The login UI's address after a login at a provider – with a one-time code or with an error.
@@ -225,13 +310,22 @@ impl Oidc {
         }
     }
 
-    /// Finds the login a provider answers by its `state` (OpenID Connect) or `RelayState` (SAML).
-    async fn pending_login(&self, instance: &InstanceInfo, state: &str) -> std::result::Result<PendingLogin, String> {
+    /// Finds the login a provider answers by its `state` (OpenID Connect) or `RelayState` (SAML) – in the browser that
+    /// started it, by the secret of its cookie.
+    async fn pending_login(
+        &self,
+        instance: &InstanceInfo,
+        state: &str,
+        browser: Option<&str>,
+    ) -> std::result::Result<PendingLogin, String> {
+        let Some(browser) = browser else { return Err(self.fail_to_ui(instance, EXPIRED, None)) };
         let row = sqlx::query!(
             "SELECT id, idp_id, verifier, nonce, auth_request_id, saml_request_id, link_account FROM idp_logins
-             WHERE state_hash = $1 AND instance_id = $2 AND expires_at > now() AND handoff_hash IS NULL",
+             WHERE state_hash = $1 AND instance_id = $2 AND expires_at > now() AND handoff_hash IS NULL
+               AND browser_hash = $3",
             &lookup_hash(state)[..],
             instance.id,
+            &lookup_hash(browser)[..],
         )
         .fetch_optional(self.pool())
         .await;
@@ -245,7 +339,7 @@ impl Oidc {
                 saml_request: row.saml_request_id,
                 link_account: row.link_account,
             }),
-            Ok(None) => Err(self.fail_to_ui(instance, "This login has expired. Please start again.", None)),
+            Ok(None) => Err(self.fail_to_ui(instance, EXPIRED, None)),
             Err(error) => {
                 tracing::error!(%error, "reading an identity provider login");
                 Err(self.fail_to_ui(instance, "The login could not be completed.", None))
@@ -359,11 +453,12 @@ impl Oidc {
         state: Option<&str>,
         code: Option<&str>,
         error: Option<&str>,
+        browser: Option<&str>,
     ) -> String {
         let Some(state) = state else {
             return self.fail_to_ui(instance, "The identity provider's answer is incomplete.", None);
         };
-        let login = match self.pending_login(instance, state).await {
+        let login = match self.pending_login(instance, state, browser).await {
             Ok(login) => login,
             Err(redirect) => return redirect,
         };
@@ -387,11 +482,17 @@ impl Oidc {
 
     #[cfg(feature = "saml")]
     /// A SAML provider's Response at `/idp/saml/acs` (HTTP-POST binding); returns where to send the browser.
-    pub async fn saml_acs(&self, instance: &InstanceInfo, relay_state: Option<&str>, response: Option<&str>) -> String {
+    pub async fn saml_acs(
+        &self,
+        instance: &InstanceInfo,
+        relay_state: Option<&str>,
+        response: Option<&str>,
+        browser: Option<&str>,
+    ) -> String {
         let (Some(relay_state), Some(response)) = (relay_state, response) else {
             return self.fail_to_ui(instance, "The identity provider's answer is incomplete.", None);
         };
-        let login = match self.pending_login(instance, relay_state).await {
+        let login = match self.pending_login(instance, relay_state, browser).await {
             Ok(login) => login,
             Err(redirect) => return redirect,
         };
@@ -510,11 +611,13 @@ impl Oidc {
         self.resolve_account(&info, &subject, email, name, multi_factor, link_account).await
     }
 
-    /// Exchanges the one-time code from `/idp/callback` (`<login id>.<code>`) for a session – once.
+    /// Exchanges the one-time code from `/idp/callback` (`<login id>.<code>`) for a session – once, in the browser the
+    /// login was started in.
     pub async fn exchange_idp_login(
         &self,
         instance: Uuid,
         handoff: &str,
+        browser: &Browser,
         lifetime: Option<Duration>,
         client: &ClientMeta,
     ) -> Result<IdpLoginResult> {
@@ -524,12 +627,14 @@ impl Oidc {
         let row = sqlx::query!(
             "UPDATE idp_logins SET used_at = now()
              WHERE id = $1 AND instance_id = $2 AND handoff_hash = $3 AND used_at IS NULL AND expires_at > now()
-                 AND account_id IS NOT NULL
+                 AND account_id IS NOT NULL AND (browser_hash = $4 OR ($4::bytea IS NULL AND NOT $5))
              RETURNING account_id, checks, auth_request_id, idp_id, saml_name_id, saml_name_id_format,
                        saml_session_index",
             id,
             instance,
             &lookup_hash(code)[..],
+            browser.hash(),
+            browser.own_page,
         )
         .fetch_optional(self.pool())
         .await

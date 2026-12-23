@@ -62,6 +62,18 @@ async function returned(): Promise<void> {
  * provider – or create a separate account. */
 async function propose(link: string, request: string | null, next: (authRequest: string | null) => Promise<void>): Promise<void> {
   const proposal = await client.linkProposal(link);
+  const confirm = async (): Promise<void> => {
+    await client.confirmIdpLink(link);
+    await next(request);
+  };
+  if (proposal.own) {
+    // Asked for on this account's page, a moment ago. Without its session – another account's, or an old one –: log in.
+    try {
+      return await confirm();
+    } catch (error) {
+      return showLogin(confirm, { address: proposal.email, notice: describe(error) });
+    }
+  }
   show(Choice, {
     title: t("Link {provider}?", { provider: proposal.provider }),
     notice: {
@@ -72,13 +84,7 @@ async function propose(link: string, request: string | null, next: (authRequest:
       {
         label: t("Log in and link"),
         run: async () =>
-          showLogin(
-            async () => {
-              await client.confirmIdpLink(link);
-              await next(request);
-            },
-            { address: proposal.email },
-          ),
+          showLogin(confirm, { address: proposal.email }),
         kind: "primary",
       },
       ...(proposal.may_register

@@ -17,6 +17,7 @@ use axum::{
 };
 use jiff::Timestamp;
 use kernoid_accounts::{IdentityError, InstanceInfo};
+use kernoid_passport::federation::Browser;
 
 use crate::{AppState, Problem, sessions};
 
@@ -56,16 +57,53 @@ pub(crate) fn present(headers: &HeaderMap) -> bool {
 
 /// The session token in the request's cookies, if any.
 pub(crate) fn from_cookie(headers: &HeaderMap) -> Option<String> {
+    value(headers, |name| name == SECURE_NAME || name == PLAIN_NAME)
+        // Only a session is ever put there; a token to administer comes in the header alone (KPR 0024, 6).
+        .filter(|token| !kernoid_passport::admin_scope::is_admin_token(token))
+}
+
+/// The value of the first cookie with such a name, unless it is empty.
+fn value(headers: &HeaderMap, named: impl Fn(&str) -> bool) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == SECURE_NAME || *name == PLAIN_NAME)
-        .map(|(_, token)| token.trim().to_owned())
-        // Only a session is ever put there; a token to administer comes in the header alone (KPR 0024, 6).
-        .filter(|token| !token.is_empty() && !kernoid_passport::admin_scope::is_admin_token(token))
+        .find(|(name, _)| named(name))
+        .map(|(_, value)| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+const LOGIN_SECURE_NAME: &str = "__Host-kernoid-login";
+const LOGIN_PLAIN_NAME: &str = "kernoid-login";
+
+fn login_name(secure: bool) -> &'static str {
+    if secure { LOGIN_SECURE_NAME } else { LOGIN_PLAIN_NAME }
+}
+
+/// `Set-Cookie` for a browser that goes to an identity provider: the login it starts is its own (KPR 0023, 2).
+/// `SameSite=None`, as a SAML provider's answer is a form another site posts; it opens nothing by itself. Browsers take
+/// that with `Secure` alone, so without HTTPS it is left to their default.
+pub(crate) fn set_login(state: &AppState, secret: &str) -> HeaderValue {
+    let secure = secure(state);
+    let attributes = if secure { "; SameSite=None; Secure" } else { "" };
+    let seconds = kernoid_passport::federation::LOGIN_LIFETIME.as_secs();
+    let cookie = format!("{}={secret}; Path=/; HttpOnly; Max-Age={seconds}{attributes}", login_name(secure));
+    HeaderValue::from_str(&cookie).expect("a cookie header value")
+}
+
+/// What that cookie holds. The name fits the installation: without `__Host-`, another subdomain could have set it.
+pub(crate) fn login(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    value(headers, |name| name == login_name(secure(state)))
+}
+
+/// The browser a login at an identity provider is finished in.
+pub(crate) fn login_browser(state: &AppState, headers: &HeaderMap, instance: &InstanceInfo) -> Browser {
+    let origin = headers.get(header::ORIGIN).and_then(|origin| origin.to_str().ok());
+    let host = origin.and_then(|origin| url::Url::parse(origin).ok()?.host_str().map(str::to_owned));
+    let own_page = host.is_some_and(|host| instance.domains.iter().any(|domain| domain.eq_ignore_ascii_case(&host)));
+    Browser { secret: login(state, headers), own_page }
 }
 
 fn forged() -> Response {

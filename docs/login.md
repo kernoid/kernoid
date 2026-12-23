@@ -30,7 +30,11 @@ kernoid brings its own login UI, served at `https://<instance domain>/login`:
 - **A login UI of one's own:** an instance can send logins elsewhere – `PUT /v1/instance/login-ui` with an HTTPS URL
   (needs `instance.manage`). Authorization requests then go to `<that URL>?authRequest=<id>`, logins at an identity
   provider come back to `<that URL>/idp`, and that origin – no other – may call the `/v1` API from the browser (CORS,
-  without cookies). Build it on the [SDK]({{ '/sdk/' | relative_url }}).
+  without cookies). Build it on the [SDK]({{ '/sdk/' | relative_url }}). A login at a provider belongs to the browser
+  that opened the address `POST /v1/idp-logins` answers with; on one of the instance's own domains the page must send
+  its cookies with the calls that follow (`/v1/idp-logins/…`), too. A login UI on another site gets none: it takes the
+  `login` or `link` of the fragment only in a browser it sent to a provider itself – keep a mark in its
+  `sessionStorage` –, or somebody could be logged in to an account that is not theirs.
 
 It is a small PWA in TypeScript (`web/login`, AGPL) on the [SDK]({{ '/sdk/' | relative_url }}). Its pages carry a
 strict Content-Security-Policy and may not be framed. It speaks English and German – the browser's first language of

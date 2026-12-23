@@ -43,6 +43,8 @@ pub struct LinkProposal {
     email: String,
     provider: String,
     may_register: bool,
+    /// Started on the account's own page (`startIdpLink`): confirm it with that account's session.
+    own: bool,
 }
 
 #[derive(Debug, Default)]
@@ -77,8 +79,13 @@ impl LoginsQuery {
     /// What a provider login that found an account with its verified address proposes; does not use the code up.
     async fn link_proposal(&self, context: &Context<'_>, login: String) -> async_graphql::Result<LinkProposal> {
         let oidc = context.data::<Oidc>()?;
-        let proposal = oidc.link_proposal(instance(context)?.id, &login).await.map_err(oidc_error)?;
-        Ok(LinkProposal { email: proposal.email, provider: proposal.provider, may_register: proposal.may_register })
+        let proposal = oidc.link_proposal(instance(context)?.id, &login, context.data()?).await.map_err(oidc_error)?;
+        Ok(LinkProposal {
+            email: proposal.email,
+            provider: proposal.provider,
+            may_register: proposal.may_register,
+            own: proposal.own,
+        })
     }
 
     /// The services of an account (needs `directory.read`).
@@ -210,7 +217,7 @@ impl LoginsMutation {
     /// Links the provider login of a proposal to the bearer token's account.
     async fn confirm_idp_link(&self, context: &Context<'_>, login: String) -> async_graphql::Result<bool> {
         let oidc = context.data::<Oidc>()?;
-        oidc.confirm_link(instance(context)?.id, &login, token(context)?).await.map_err(oidc_error)?;
+        oidc.confirm_link(instance(context)?.id, &login, context.data()?, token(context)?).await.map_err(oidc_error)?;
         Ok(true)
     }
 
@@ -224,7 +231,10 @@ impl LoginsMutation {
         let oidc = context.data::<Oidc>()?;
         let meta = context.data::<ClientMeta>()?;
         let lifetime = lifetime_seconds.map(Duration::from_secs);
-        let result = oidc.register_instead(instance(context)?.id, &login, lifetime, meta).await.map_err(oidc_error)?;
+        let result = oidc
+            .register_instead(instance(context)?.id, &login, context.data()?, lifetime, meta)
+            .await
+            .map_err(oidc_error)?;
         Ok(ExchangedIdpLogin { session: result.session.into(), auth_request: result.auth_request })
     }
 

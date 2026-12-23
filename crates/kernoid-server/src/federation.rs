@@ -7,7 +7,7 @@ use std::time::Duration;
 use axum::{
     Json,
     extract::{Extension, Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
 use serde::{Deserialize, Serialize};
@@ -65,7 +65,8 @@ pub(crate) struct StartLogin {
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct StartedLogin {
-    /// Send the browser here.
+    /// Send the browser here: an address of kernoid's, which marks the browser as the one that started the login and
+    /// sends it on to the provider. Good for that one browser.
     url: String,
 }
 
@@ -90,6 +91,34 @@ pub(crate) async fn start(
 }
 
 #[derive(Debug, Deserialize)]
+pub(crate) struct Start {
+    login: Option<String>,
+}
+
+/// The browser's first stop of a login at an identity provider: leaves the cookie the login is bound to, then on to the
+/// provider.
+pub(crate) async fn start_in_browser(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    headers: HeaderMap,
+    Query(query): Query<Start>,
+) -> Response {
+    let known = crate::cookie::login(&state, &headers);
+    let started = state.oidc.idp_start(&instance, query.login.as_deref().unwrap_or(""), known.as_deref()).await;
+    let mut response = match &started {
+        Ok(start) => Redirect::to(&start.url).into_response(),
+        Err(login_ui) => Redirect::to(login_ui).into_response(),
+    };
+    let answer = response.headers_mut();
+    answer.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    answer.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    if let Ok(start) = &started {
+        answer.insert(header::SET_COOKIE, crate::cookie::set_login(&state, &start.secret));
+    }
+    response
+}
+
+#[derive(Debug, Deserialize)]
 pub(crate) struct Callback {
     state: Option<String>,
     code: Option<String>,
@@ -100,10 +129,12 @@ pub(crate) struct Callback {
 pub(crate) async fn callback(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
+    headers: HeaderMap,
     Query(query): Query<Callback>,
 ) -> Response {
-    let target =
-        state.oidc.idp_callback(&instance, query.state.as_deref(), query.code.as_deref(), query.error.as_deref()).await;
+    let browser = crate::cookie::login(&state, &headers);
+    let (code, error) = (query.code.as_deref(), query.error.as_deref());
+    let target = state.oidc.idp_callback(&instance, query.state.as_deref(), code, error, browser.as_deref()).await;
     Redirect::to(&target).into_response()
 }
 
@@ -128,7 +159,7 @@ pub(crate) struct ExchangedLogin {
 /// Exchanges the result of a login at an identity provider for a session – once.
 #[utoipa::path(post, path = "/v1/idp-logins/session", tag = "login", request_body = ExchangeLogin, responses(
     (status = 201, body = ExchangedLogin),
-    (status = 401, description = "unknown, expired or used already", body = Problem),
+    (status = 401, description = "unknown, expired, used already or started in another browser", body = Problem),
 ))]
 pub(crate) async fn exchange(
     State(state): State<AppState>,
@@ -139,7 +170,8 @@ pub(crate) async fn exchange(
 ) -> Response {
     let meta = client_meta(client.as_ref().map(|c| &c.0), &headers);
     let lifetime = body.lifetime_seconds.map(Duration::from_secs);
-    match state.oidc.exchange_idp_login(instance.id, &body.login, lifetime, &meta).await {
+    let browser = crate::cookie::login_browser(&state, &headers, &instance);
+    match state.oidc.exchange_idp_login(instance.id, &body.login, &browser, lifetime, &meta).await {
         Ok(result) => {
             let set = body.cookie.then(|| crate::cookie::set(&state, &result.session.token, result.session.expires_at));
             let mut session = SessionCreated::from(result.session);
@@ -150,7 +182,7 @@ pub(crate) async fn exchange(
                 (StatusCode::CREATED, Json(ExchangedLogin { session, auth_request: result.auth_request }))
                     .into_response();
             if let Some(set) = set {
-                response.headers_mut().insert(axum::http::header::SET_COOKIE, set);
+                response.headers_mut().insert(header::SET_COOKIE, set);
             }
             response
         }
@@ -172,9 +204,12 @@ pub(crate) struct AcsForm {
 pub(crate) async fn saml_acs(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
+    headers: HeaderMap,
     axum::Form(form): axum::Form<AcsForm>,
 ) -> Response {
-    let target = state.oidc.saml_acs(&instance, form.relay_state.as_deref(), form.saml_response.as_deref()).await;
+    let browser = crate::cookie::login(&state, &headers);
+    let (relay_state, response) = (form.relay_state.as_deref(), form.saml_response.as_deref());
+    let target = state.oidc.saml_acs(&instance, relay_state, response, browser.as_deref()).await;
     Redirect::to(&target).into_response()
 }
 
@@ -189,9 +224,7 @@ pub(crate) async fn saml_metadata(
         Err(error) => return oidc::problem(error),
     };
     let mut response = metadata.into_response();
-    response
-        .headers_mut()
-        .insert(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/samlmetadata+xml"));
+    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/samlmetadata+xml"));
     response
 }
 
@@ -265,8 +298,7 @@ pub(crate) async fn logout(
 ) -> Response {
     match state.oidc.logout(&instance, &token).await {
         Ok(redirect) => {
-            ([(axum::http::header::SET_COOKIE, crate::cookie::clear(&state))], Json(LoggedOut { redirect }))
-                .into_response()
+            ([(header::SET_COOKIE, crate::cookie::clear(&state))], Json(LoggedOut { redirect })).into_response()
         }
         Err(error) => oidc::problem(error),
     }
@@ -280,29 +312,35 @@ pub(crate) struct Handoff {
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct LinkProposalView {
-    /// The provider's verified address, which an account of the instance has.
+    /// The provider's verified address, which an account of the instance has – or, if `own`, what that account logs in
+    /// with.
     email: String,
     provider: String,
     /// A separate account may be created instead (`POST /v1/idp-logins/register`).
     may_register: bool,
+    /// Started on the account's own page (`POST /v1/account/idp-links`): confirm it with that account's session.
+    own: bool,
 }
 
 /// What a provider login that found an account with its verified address proposes (KPR 0003, 3): log in to that
 /// account to link it – or, where registration is open, create a separate one. Does not use the code up.
 #[utoipa::path(post, path = "/v1/idp-logins/proposal", tag = "login", request_body = Handoff, responses(
     (status = 200, body = LinkProposalView),
-    (status = 401, description = "unknown, expired or used already", body = Problem),
+    (status = 401, description = "unknown, expired, used already or started in another browser", body = Problem),
 ))]
 pub(crate) async fn proposal(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
+    headers: HeaderMap,
     Json(body): Json<Handoff>,
 ) -> Response {
-    match state.oidc.link_proposal(instance.id, &body.login).await {
+    let browser = crate::cookie::login_browser(&state, &headers, &instance);
+    match state.oidc.link_proposal(instance.id, &body.login, &browser).await {
         Ok(proposal) => Json(LinkProposalView {
             email: proposal.email,
             provider: proposal.provider,
             may_register: proposal.may_register,
+            own: proposal.own,
         })
         .into_response(),
         Err(error) => oidc::problem(error),
@@ -314,15 +352,17 @@ pub(crate) async fn proposal(
 #[utoipa::path(post, path = "/v1/idp-logins/link", tag = "login", request_body = Handoff, responses(
     (status = 204),
     (status = 400, description = "the session is not the proposed account's", body = Problem),
-    (status = 401, description = "no valid session, or the code is unknown, expired or used", body = Problem),
+    (status = 401, description = "no valid session, or the code is unknown, expired, used or of another browser", body = Problem),
 ))]
 pub(crate) async fn confirm_link(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
     crate::sessions::SessionToken(token): crate::sessions::SessionToken,
+    headers: HeaderMap,
     Json(body): Json<Handoff>,
 ) -> Response {
-    match state.oidc.confirm_link(instance.id, &body.login, &token).await {
+    let browser = crate::cookie::login_browser(&state, &headers, &instance);
+    match state.oidc.confirm_link(instance.id, &body.login, &browser, &token).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => oidc::problem(error),
     }
@@ -333,7 +373,7 @@ pub(crate) async fn confirm_link(
 #[utoipa::path(post, path = "/v1/idp-logins/register", tag = "login", request_body = ExchangeLogin, responses(
     (status = 201, body = ExchangedLogin),
     (status = 400, description = "registering is not possible here", body = Problem),
-    (status = 401, description = "unknown, expired or used already", body = Problem),
+    (status = 401, description = "unknown, expired, used already or started in another browser", body = Problem),
 ))]
 pub(crate) async fn register_instead(
     State(state): State<AppState>,
@@ -344,7 +384,8 @@ pub(crate) async fn register_instead(
 ) -> Response {
     let meta = client_meta(client.as_ref().map(|c| &c.0), &headers);
     let lifetime = body.lifetime_seconds.map(Duration::from_secs);
-    match state.oidc.register_instead(instance.id, &body.login, lifetime, &meta).await {
+    let browser = crate::cookie::login_browser(&state, &headers, &instance);
+    match state.oidc.register_instead(instance.id, &body.login, &browser, lifetime, &meta).await {
         Ok(result) => {
             let set = body.cookie.then(|| crate::cookie::set(&state, &result.session.token, result.session.expires_at));
             let mut session = SessionCreated::from(result.session);
@@ -355,7 +396,7 @@ pub(crate) async fn register_instead(
                 (StatusCode::CREATED, Json(ExchangedLogin { session, auth_request: result.auth_request }))
                     .into_response();
             if let Some(set) = set {
-                response.headers_mut().insert(axum::http::header::SET_COOKIE, set);
+                response.headers_mut().insert(header::SET_COOKIE, set);
             }
             response
         }
