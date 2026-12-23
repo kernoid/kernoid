@@ -21,6 +21,10 @@ use super::Backend as _;
 use super::streams::identity;
 use super::{Store, StoreError};
 
+/// What version 6 adds to version 5.
+#[cfg(feature = "sqlite")]
+pub(crate) const SIZES: &str = "ALTER TABLE peer_originals ADD COLUMN size INTEGER NOT NULL DEFAULT 0;";
+
 /// Version 5: spaces among peers.
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS peer_roster (
@@ -78,6 +82,7 @@ CREATE TABLE IF NOT EXISTS peer_originals (
     space TEXT NOT NULL,
     stream TEXT NOT NULL,
     hash TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,            -- of one fetched from others; 0: made here
     PRIMARY KEY (space, stream, hash)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS peer_originals_hash ON peer_originals (hash);
@@ -621,18 +626,58 @@ impl Store {
         Ok(())
     }
 
-    /// Notes that a part of an original belongs to a stream.
+    /// How much the records of others than `me` take.
+    pub(crate) fn size_of_records(&self, space: &SpaceId, me: &DeviceKeyId) -> Result<u64, StoreError> {
+        let size: i64 = self.connection.query_row(
+            "SELECT coalesce(sum(length(canonical)), 0) FROM peer_records WHERE space = ?1 AND author <> ?2",
+            params![space.as_str(), me.to_string()],
+            |row| row.get(0),
+        )?;
+        Ok(size as u64)
+    }
+
+    /// How much a part of an original takes that was fetched from others; 0 if it was not.
+    pub(crate) fn size_of_original(
+        &self,
+        space: &SpaceId,
+        stream: &StreamId,
+        hash: &Sha256Hash,
+    ) -> Result<u64, StoreError> {
+        let size: Option<i64> = self
+            .connection
+            .prepare_cached("SELECT size FROM peer_originals WHERE space = ?1 AND stream = ?2 AND hash = ?3")?
+            .query_row(params![space.as_str(), stream.as_str(), hash.to_string()], |row| row.get(0))
+            .optional()?;
+        Ok(size.unwrap_or_default() as u64)
+    }
+
+    /// How much the parts of originals take that were fetched from others, one that is in several streams once.
+    pub(crate) fn size_of_originals(&self, space: &SpaceId) -> Result<u64, StoreError> {
+        let size: i64 = self.connection.query_row(
+            "SELECT coalesce(sum(size), 0) FROM
+             (SELECT max(size) AS size FROM peer_originals WHERE space = ?1 GROUP BY hash)",
+            params![space.as_str()],
+            |row| row.get(0),
+        )?;
+        Ok(size as u64)
+    }
+
+    /// Notes that a part of an original belongs to a stream, and the size of one that was fetched.
     pub(crate) fn add_peer_original(
         &self,
         space: &SpaceId,
         stream: &StreamId,
         hash: &Sha256Hash,
+        fetched: Option<u64>,
     ) -> Result<(), StoreError> {
+        // Without a size it is what is known of the part from other streams.
         self.connection
             .prepare_cached(
-                "INSERT INTO peer_originals (space, stream, hash) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+                "INSERT INTO peer_originals (space, stream, hash, size) VALUES (?1, ?2, ?3,
+                 coalesce(?4, (SELECT max(size) FROM peer_originals WHERE space = ?1 AND hash = ?3), 0))
+                 ON CONFLICT (space, stream, hash) DO UPDATE SET size = coalesce(?4, size)",
             )?
-            .execute(params![space.as_str(), stream.as_str(), hash.to_string()])?;
+            .execute(params![space.as_str(), stream.as_str(), hash.to_string(), fetched.map(|size| size as i64)])?;
         Ok(())
     }
 

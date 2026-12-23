@@ -41,6 +41,12 @@ keep /x	exit 2
 keep /x soon	exit 2
 keep /x -- -1	exit 2
 keep /x -1	exit 2
+limit /x 50G	Sync { state: None, passphrase_file: None, command: Limit { folder: "/x", most: Most(Some(53687091200)), records: false } }
+limit /x none --records	Sync { state: None, passphrase_file: None, command: Limit { folder: "/x", most: Most(None), records: true } }
+limit /x	exit 2
+limit /x 50	exit 2
+limit /x G	exit 2
+limit /x 99999999999T	exit 2
 frobnicate /x	exit 2
 run --help	exit 0
 help	exit 0

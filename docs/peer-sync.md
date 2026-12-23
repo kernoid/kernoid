@@ -136,6 +136,16 @@ kernoid-tui sync keep ~/Shared 7         # shorter, on this device; or: forever
 kernoid-tui sync clean ~/Shared          # now, on this device; only while another device is connected
 ```
 
+**What the others put in has a limit** on each device: 100 GiB of contents and 1 GiB of names and versions, so that
+nobody can fill your disk through the folder. What is beyond it stays with them; `run` and `status` say so. Nothing is
+lost or deleted: it comes as soon as there is room, because you raised the limit or old versions were cleared. Your
+own files do not count, and always go out. Set it to what this machine can spare:
+
+```sh
+kernoid-tui sync limit ~/Shared 20G              # of contents; or: none
+kernoid-tui sync limit ~/Shared 200M --records   # of names and versions, with who may what
+```
+
 `trash` says of which files the content was cleared from this device; `restore` brings those back only on a device that still has it.
 There is no command yet to bring back an older version of a file that is there. The list of what was
 written (names, versions, not contents) is never cleared.
@@ -158,7 +168,7 @@ The databases with names, sizes and addresses are not encrypted.
 
 On the network, others see that two addresses exchange data, when and how much. Someone who finds the port learns nothing about the
 folder or its devices, except a device that was once in and is told that it no longer is. Every device you let in with write
-access can fill the disks of the others. The full list is in KPR 0012, 22.
+access can fill the disks of the others up to the limit they have set. The full list is in KPR 0012, 22.
 
 On Windows, `status`, `invite` and the other commands work only while `run` is stopped – but an invited device can only join while it
 runs: make the invitation first, then start `run`. `clean` does not work there; `keep ~/Shared 0` clears everything old while `run`

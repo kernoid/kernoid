@@ -301,7 +301,7 @@ export async function createLink(
   const made = result.created?.l;
   if (!made) {
     const failure = result.notCreated?.l;
-    throw new Error(failure?.description ?? failure?.type ?? "notCreated");
+    throw new JmapError(failure?.type ?? "notCreated", failure?.description);
   }
   const template = String(jmap.session.capabilities[FILE_LINKS]?.urlTemplate ?? "");
   return template.replace("{token}", made.token);

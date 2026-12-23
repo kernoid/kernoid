@@ -108,7 +108,8 @@ export interface Setting {
 export interface Kind {
   program: string;
   program_name: string;
-  spec: { name: string; channels: Channel[]; delivery: Cadence; security: boolean };
+  /** `title` by language, at least English, if the program gave one. */
+  spec: { name: string; title?: Record<string, string>; channels: Channel[]; delivery: Cadence; security: boolean };
 }
 
 export interface Preferences {
@@ -116,16 +117,10 @@ export interface Preferences {
   kinds: Kind[];
 }
 
-/** kernoid's own kinds by what they are for; another program's by their names. */
-const NAMES: Record<string, string> = {
-  "task.alert": "Reminders of tasks",
-  "account.password_set": "Your password was set anew",
-  "link.arrivals": "Files added through a link of yours",
-  "webhook.paused": "A webhook gets nothing any more",
-};
-
-export function kindName(kind: Kind): string | undefined {
-  return kind.program === "kernoid" ? NAMES[kind.spec.name] : undefined;
+/** What people choose a kind by: its title in their language or in English, else the program's name with the kind's own. */
+export function kindName(kind: Kind, language: string): string {
+  const { name, title } = kind.spec;
+  return title?.[language] ?? title?.en ?? `${kind.program_name}: ${name}`;
 }
 
 /** The setting with a channel switched, from what the kind does by itself if nothing was chosen. */

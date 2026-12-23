@@ -7,6 +7,7 @@ use kernoid_client::calendars::EventForm;
 use kernoid_client::collections::{Collections, Kind, Properties, calendars, contacts, from_ics, tasks};
 use kernoid_client::contacts::{CardForm, Labelled};
 use kernoid_client::e2e::Vaults;
+use kernoid_client::tasks::{Reminder, Task, TaskForm};
 use serde_json::json;
 
 const OWN: &str = "ann@x.example";
@@ -141,6 +142,142 @@ async fn contacts_and_tasks_as_on_a_server() {
     assert_eq!(tasks::import(&all, &list, from_ics(ics).unwrap()).await.unwrap(), (1, vec![]));
     tasks::destroy(&all, &space, &water).await.unwrap();
     assert_eq!(tasks::tasks(&all, &list).await.unwrap()[0].title.as_deref(), Some("Pack"));
+}
+
+/// What `a_task_list_with_what_a_person_writes` asks of a server (tests/server.rs), word for word but for ids: they are
+/// of a task in a list.
+#[tokio::test]
+async fn a_task_list_with_what_a_person_writes() {
+    let (all, space) = alone().await;
+    let zone = || jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+    let id = tasks::create_list(&all, &space, "Garden", Some("#3ddc97")).await.unwrap();
+    let list = async |id: &str| tasks::lists(&all).await.unwrap().into_iter().find(|list| list.id == id);
+    tasks::update_list(&all, &list(&id).await.unwrap(), json!({ "name": "Home" })).await.unwrap();
+    let home = list(&id).await.unwrap();
+    assert_eq!((home.name.as_str(), home.color.as_deref()), ("Home", Some("#3ddc97")));
+    assert!(home.my_rights.may_delete);
+    for bad in [json!({ "name": null }), json!({ "color": 1 }), json!({ "sortOrder": 1 }), json!({ "timeZone": "x" })] {
+        assert!(tasks::update_list(&all, &home, bad).await.is_err());
+    }
+
+    let mut form = TaskForm::new("Water the plants", zone());
+    form.due = Some(at("2027-01-04T18:00"));
+    form.repeat = Some("daily".into());
+    form.reminder = Reminder::Before(jiff::SignedDuration::from_mins(15));
+    form.priority = 5;
+    let water = tasks::create(&all, &home, form.properties()).await.unwrap();
+    let get = async |id: &str| tasks::task(&all, &space, id).await.unwrap();
+    assert_eq!(TaskForm::of(&get(&water).await.unwrap(), zone()), form);
+    let now: jiff::ZonedDateTime = "2027-01-07T12:00[Europe/Berlin]".parse().unwrap();
+    let current = async || {
+        let mut found = tasks::current(&all, &home, &now).await.unwrap();
+        found.retain(|task| !task.is_closed());
+        assert_eq!(found.len(), 1, "{found:?}");
+        found.remove(0)
+    };
+    let today = current().await;
+    assert_eq!((today.due.as_deref(), today.whole_id()), (Some("2027-01-07T18:00:00"), water.as_str()));
+    assert_eq!(get(&today.id).await.unwrap().due, today.due);
+    tasks::complete(&all, &space, &today.id, true).await.unwrap();
+    assert_eq!(current().await.due.as_deref(), Some("2027-01-08T18:00:00"));
+    let done = tasks::current(&all, &home, &now).await.unwrap().into_iter().find(Task::is_closed);
+    assert_eq!(done.unwrap().id, today.id);
+    tasks::complete(&all, &space, &today.id, false).await.unwrap();
+    assert_eq!(current().await.id, today.id);
+
+    let mut one = TaskForm::of(&today, zone());
+    one.due = Some(at("2027-01-07T20:00"));
+    one.description = "Also the roses".into();
+    tasks::update(&all, &space, &today.id, one.patch(&today)).await.unwrap();
+    let today = current().await;
+    assert_eq!(
+        (today.due.as_deref(), today.description.as_deref()),
+        (Some("2027-01-07T20:00:00"), Some("Also the roses"))
+    );
+    assert_eq!(get(&water).await.unwrap().description, None);
+
+    let whole = get(&water).await.unwrap();
+    let mut form = TaskForm::of(&whole, zone());
+    (form.repeat, form.all_day, form.reminder, form.priority) = (None, true, Reminder::None, 0);
+    tasks::update(&all, &space, &water, form.patch(&whole)).await.unwrap();
+    let whole = get(&water).await.unwrap();
+    assert!(whole.show_without_time && whole.time_zone.is_none() && !whole.is_recurring());
+    assert!(whole.start.is_none() && whole.recurrence_overrides.is_none());
+    let mut form = TaskForm::of(&whole, zone());
+    form.due = None;
+    tasks::update(&all, &space, &water, form.patch(&whole)).await.unwrap();
+    assert_eq!(get(&water).await.unwrap().due, None);
+
+    let main = tasks::create_list(&all, &space, "Main", None).await.unwrap();
+    let main = list(&main).await.unwrap();
+    tasks::move_to(&all, &space, std::slice::from_ref(&water), &main).await.unwrap();
+    assert!(get(&water).await.is_none(), "an id is of a task in a list");
+    let there = tasks::tasks(&all, &main).await.unwrap().remove(0);
+    assert_eq!(there.uid, whole.uid);
+    tasks::move_to(&all, &space, &[there.id], &home).await.unwrap();
+    assert!(get(&water).await.is_some(), "back, it is the same");
+    let refused = tasks::destroy_list(&all, &home, false).await;
+    assert!(matches!(refused, Err(kernoid_client::Error::Set { ref kind, .. }) if kind == "taskListHasTask"));
+    tasks::destroy_list(&all, &home, true).await.unwrap();
+    assert!(list(&id).await.is_none() && get(&water).await.is_none());
+}
+
+#[tokio::test]
+async fn tasks_at_once_and_into_another_space() {
+    let (all, space) = alone().await;
+    let other = all.with(|streams| Ok(streams.found_local(None, Some("Ann"))?.0.to_string())).await.unwrap();
+    for (space, name) in [(&space, "A"), (&other, "B")] {
+        tasks::create_list(&all, space, name, None).await.unwrap();
+    }
+    let both = tasks::lists(&all).await.unwrap();
+    let (a, b) = (both.iter().find(|l| l.name == "A").unwrap(), both.iter().find(|l| l.name == "B").unwrap());
+    let make = async |task: serde_json::Value| tasks::create(&all, a, task.as_object().unwrap().clone()).await.unwrap();
+    let pack = make(json!({ "title": "Pack", "uid": "pack" })).await;
+    let socks = make(json!({ "title": "Socks", "relatedTo": { "pack": { "relation": { "parent": true } } } })).await;
+    let daily = json!({
+        "title": "Water", "due": "2027-01-04T18:00:00", "start": "2027-01-04T18:00:00",
+        "recurrenceRule": { "@type": "RecurrenceRule", "frequency": "daily", "count": 5 },
+    });
+    let water = make(daily).await;
+    let day = |day: u8| format!("{water}_2027010{day}T180000");
+
+    // What is gone is told, and does not stop the others; two instances of one series are both ticked off.
+    let some = [pack.clone(), socks.clone(), "gone".into(), day(4), day(6)];
+    assert!(tasks::complete_all(&all, &space, &some, true).await.is_err());
+    let closed = async |id: &str| tasks::task(&all, &space, id).await.unwrap().is_some_and(|task| task.is_closed());
+    assert!(closed(&pack).await && closed(&socks).await && closed(&day(4)).await && closed(&day(6)).await);
+    assert!(!closed(&day(5)).await && !closed(&water).await);
+    tasks::destroy_all(&all, &space, &[day(7), day(8)]).await.unwrap();
+    assert!(tasks::task(&all, &space, &day(7)).await.unwrap().is_none());
+
+    // Into the other space, by an instance as a whole; again, after it stopped before anything was deleted here.
+    let copy = tasks::raw_tasks(&all, &space, std::slice::from_ref(&pack)).await.unwrap();
+    tasks::import(&all, b, copy).await.unwrap();
+    let ids = [pack.clone(), socks.clone(), day(5), "gone".into()];
+    tasks::move_to(&all, &space, &ids, b).await.unwrap();
+    assert!(tasks::tasks(&all, a).await.unwrap().is_empty());
+    tasks::move_to(&all, &space, &ids, b).await.unwrap();
+    let mut there = tasks::tasks(&all, b).await.unwrap();
+    there.sort_by(|a, b| a.title.cmp(&b.title));
+    let titles: Vec<_> = there.iter().map(|task| task.title.as_deref().unwrap()).collect();
+    assert_eq!(titles, ["Pack", "Socks", "Water"]);
+    assert_eq!(there[1].parent(), Some("pack"));
+    assert_eq!(there[2].recurrence_overrides.as_ref().unwrap().len(), 4);
+
+    // One that is there with other contents stays where it is, and nothing is overwritten.
+    let pack = make(json!({ "title": "Another", "uid": "pack" })).await;
+    let shoes = make(json!({ "title": "Shoes" })).await;
+    assert!(tasks::move_to(&all, &space, &[pack.clone(), shoes], b).await.is_err());
+    let left = tasks::tasks(&all, a).await.unwrap();
+    assert_eq!((left.len(), &left[0].id), (1, &pack));
+    assert_eq!(tasks::tasks(&all, b).await.unwrap().len(), 4);
+
+    // A list that holds events too is not only the tasks'.
+    all.make(&space, &named("Mixed", &[Kind::Event, Kind::Task]), false).await.unwrap();
+    let mixed = calendars::calendars(&all).await.unwrap().remove(0);
+    calendars::create(&all, &mixed, &form("Plans"), OWN).await.unwrap();
+    let mixed = tasks::lists(&all).await.unwrap().into_iter().find(|list| list.id == mixed.id).unwrap();
+    assert!(tasks::destroy_list(&all, &mixed, true).await.is_err());
 }
 
 #[cfg(feature = "peer")]

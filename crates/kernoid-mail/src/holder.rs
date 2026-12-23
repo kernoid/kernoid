@@ -11,7 +11,7 @@ use kernoid_privacy::{
 };
 use kernoid_store::{
     garbage,
-    subject::{Person, person},
+    subject::{Person, person, uuids},
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -227,6 +227,30 @@ impl Holder for MailHolder {
             location: Location::Server,
             retention: "until the person deletes it; trash and junk as long as the tenant keeps them".into(),
         }]
+    }
+
+    /// Messages, their threads and submissions, mailboxes and scripts.
+    fn objects<'a>(
+        &'a self,
+        subject: &'a Subject,
+        ids: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<(String, String)>, HolderError>> {
+        Box::pin(async move {
+            let person = person(&self.mail.pool, subject).await?;
+            let theirs = sqlx::query_scalar!(
+                r#"SELECT id AS "id!" FROM emails WHERE account_id = $1 AND id = ANY($2)
+                   UNION SELECT id FROM threads WHERE account_id = $1 AND id = ANY($2)
+                   UNION SELECT id FROM email_submissions WHERE account_id = $1 AND id = ANY($2)
+                   UNION SELECT id FROM mailboxes WHERE account_id = $1 AND id = ANY($2)
+                   UNION SELECT id FROM sieve_scripts WHERE account_id = $1 AND id = ANY($2)"#,
+                person.account,
+                &uuids(ids),
+            )
+            .fetch_all(&self.mail.pool)
+            .await
+            .map_err(failed)?;
+            Ok(theirs.into_iter().map(|id| (id.to_string(), KIND.to_owned())).collect())
+        })
     }
 
     fn export<'a>(

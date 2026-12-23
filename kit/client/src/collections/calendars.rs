@@ -126,12 +126,12 @@ pub async fn update_instance(
 
 /// Leaves one instance of `series` out.
 pub async fn destroy_instance(collections: &Collections, series: &Event, recurrence_id: &str) -> Result<()> {
-    collections.destroy(&series.account, &instance_id(series, recurrence_id)).await
+    collections.destroy(&series.account, &[instance_id(series, recurrence_id)]).await
 }
 
 /// Removes an event (all instances of a recurring one).
 pub async fn destroy(collections: &Collections, account: &str, id: &str) -> Result<()> {
-    collections.destroy(account, id).await
+    collections.destroy(account, &[id.to_owned()]).await
 }
 
 /// Notes the answer of the participant `key`: `accepted`, `tentative` or `declined`. Only the space hears of it.

@@ -218,6 +218,17 @@ impl Holder for AccountHolder {
         Box::pin(self.objection_to(subject))
     }
 
+    /// The account itself.
+    fn objects<'a>(
+        &'a self,
+        subject: &'a Subject,
+        ids: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<(String, String)>, HolderError>> {
+        Box::pin(async move {
+            Ok(ids.iter().filter(|id| **id == subject.id).map(|id| (id.clone(), KIND.to_owned())).collect())
+        })
+    }
+
     fn export<'a>(
         &'a self,
         subject: &'a Subject,

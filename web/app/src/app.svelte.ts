@@ -110,7 +110,4 @@ export function emptyText(value: Resource<unknown>, text: string): string {
   return value.loading ? t("Loading") : text;
 }
 
-/** A failure as text. */
-export function message(failure: unknown): string {
-  return failure instanceof Error ? failure.message : String(failure);
-}
+export { message } from "./errors.js";

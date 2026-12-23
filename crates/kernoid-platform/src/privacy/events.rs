@@ -3,17 +3,24 @@
 //! consents – each in the tenant's audit log, each with a read model in its `privacy_` table, kept current inline.
 
 use jiff::Timestamp;
-use jiff_sqlx::ToSqlx;
+use kernoid_db::{BoxFuture, Changes, Object, Tx, Value};
 use kernoid_privacy::{
     request::{Kind, Periods, State},
     retention::Covers,
 };
 use kernoid_store::events::{
-    Error, Event, InlineFuture,
+    Error, Event,
     aggregate::{Aggregate, DomainEvent},
 };
 use serde::{Deserialize, Serialize};
-use sqlx::PgConnection;
+
+use super::{
+    PrivacyError,
+    tables::{consent_texts, consents, holds, lock_policy, requests, retention, settings},
+};
+
+/// Brings the read models up to date with events, in the transaction that writes them.
+pub(super) type Project = for<'c, 'd> fn(&'c mut Tx<'d>, &'c [Event]) -> BoxFuture<'c, Result<(), PrivacyError>>;
 
 fn decode<E: DomainEvent>(event: &Event) -> Result<E, Error> {
     E::decode(&event.event_type, event.revision, event.payload.clone())
@@ -25,6 +32,11 @@ fn uuid_of(event: &Event) -> Result<uuid::Uuid, Error> {
         revision: event.revision,
         message: "the aggregate id is not a UUID".into(),
     })
+}
+
+/// What an event adds is new: there already, the event and the tables contradict each other.
+fn added(new: bool) -> Result<(), PrivacyError> {
+    if new { Ok(()) } else { Err(PrivacyError::Corrupt("an event adds what is there already")) }
 }
 
 // --- requests -------------------------------------------------------------------------------------------------------
@@ -78,58 +90,45 @@ impl Aggregate for Request {
     }
 }
 
-pub(crate) fn project_requests<'c>(connection: &'c mut PgConnection, events: &'c [Event]) -> InlineFuture<'c> {
+pub(super) fn project_requests<'c>(tx: &'c mut Tx<'_>, events: &'c [Event]) -> BoxFuture<'c, Result<(), PrivacyError>> {
     Box::pin(async move {
         for event in events {
-            let id = uuid_of(event)?;
-            let at = event.created_at.to_sqlx();
+            let (id, at) = (uuid_of(event)?, event.created_at);
             match decode::<RequestEvent>(event)? {
                 RequestEvent::Requested { subject, kind, requested_by, due } => {
-                    sqlx::query!(
-                        "INSERT INTO privacy_requests (id, instance_id, owner, subject, kind, state, requested_by,
-                                                       requested_at, due_at, state_since)
-                         VALUES ($1, $2, $3, $4, $5, 'requested', $6, $7, $8, $7)",
-                        id,
-                        event.aggregate.instance_id,
-                        event.owner,
-                        subject,
-                        kind.as_str(),
-                        requested_by,
-                        at,
-                        due.map(|due| due.to_sqlx()),
-                    )
-                    .execute(&mut *connection)
-                    .await?;
+                    let request = Object::new()
+                        .set("id", id)
+                        .set("instance_id", event.aggregate.instance_id)
+                        .set("owner", event.owner)
+                        .set("subject", subject)
+                        .set("kind", kind.as_str())
+                        .set("state", State::Requested.as_str())
+                        .set("requested_by", requested_by)
+                        .set("requested_at", at)
+                        .set("due_at", Value::from(due))
+                        .set("state_since", at);
+                    added(tx.insert(requests(), request).await?)?;
                 }
                 RequestEvent::Moved { state, grace_ends, held_until } => {
-                    sqlx::query!(
-                        "UPDATE privacy_requests
-                         SET state = $2, state_since = $3, grace_ends_at = coalesce($4, grace_ends_at),
-                             held_until = $5, attempts = 0, last_error = NULL
-                         WHERE id = $1",
-                        id,
-                        state.as_str(),
-                        at,
-                        grace_ends.map(|t| t.to_sqlx()),
-                        held_until.map(|t| t.to_sqlx()),
-                    )
-                    .execute(&mut *connection)
-                    .await?;
+                    let mut moved = Changes::new()
+                        .set("state", state.as_str())
+                        .set("state_since", at)
+                        .set("held_until", Value::from(held_until))
+                        .set("attempts", 0)
+                        .clear("last_error");
+                    if let Some(grace_ends) = grace_ends {
+                        moved = moved.set("grace_ends_at", grace_ends);
+                    }
+                    tx.change(requests().at([id]), moved).await?;
                 }
                 RequestEvent::Collected => {}
                 RequestEvent::Exported { object, manifest, expires, size } => {
-                    sqlx::query!(
-                        "UPDATE privacy_requests SET export_object = $2, export_manifest = $3, export_expires_at = $4,
-                                                     export_size = $5
-                         WHERE id = $1",
-                        id,
-                        object,
-                        manifest,
-                        expires.to_sqlx(),
-                        size as i64,
-                    )
-                    .execute(&mut *connection)
-                    .await?;
+                    let exported = Changes::new()
+                        .set("export_object", object)
+                        .set("export_manifest", manifest)
+                        .set("export_expires_at", expires)
+                        .set("export_size", size as i64);
+                    tx.change(requests().at([id]), exported).await?;
                 }
             }
         }
@@ -176,38 +175,31 @@ fn covers_parts(covers: &Covers) -> (&'static str, &str) {
     }
 }
 
-pub(crate) fn project_holds<'c>(connection: &'c mut PgConnection, events: &'c [Event]) -> InlineFuture<'c> {
+pub(super) fn project_holds<'c>(tx: &'c mut Tx<'_>, events: &'c [Event]) -> BoxFuture<'c, Result<(), PrivacyError>> {
     Box::pin(async move {
         for event in events {
             let id = uuid_of(event)?;
             match decode::<HoldEvent>(event)? {
                 HoldEvent::Set { covers, reason, end } => {
+                    let instance = event.aggregate.instance_id;
+                    // Waits for a deletion that is being accepted, and the other way round.
+                    lock_policy(tx, instance, event.owner).await?;
                     let (covers_type, covers_id) = covers_parts(&covers);
-                    sqlx::query!(
-                        "INSERT INTO privacy_holds (id, instance_id, owner, covers_type, covers_id, reason, ends_at,
-                                                    set_by, set_at)
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-                        id,
-                        event.aggregate.instance_id,
-                        event.owner,
-                        covers_type,
-                        covers_id,
-                        reason,
-                        end.map(|t| t.to_sqlx()),
-                        event.creator,
-                        event.created_at.to_sqlx(),
-                    )
-                    .execute(&mut *connection)
-                    .await?;
+                    let hold = Object::new()
+                        .set("id", id)
+                        .set("instance_id", instance)
+                        .set("owner", event.owner)
+                        .set("covers_type", covers_type)
+                        .set("covers_id", covers_id)
+                        .set("reason", reason)
+                        .set("ends_at", Value::from(end))
+                        .set("set_by", &event.creator)
+                        .set("set_at", event.created_at);
+                    added(tx.insert(holds(), hold).await?)?;
                 }
                 HoldEvent::Lifted => {
-                    sqlx::query!(
-                        "UPDATE privacy_holds SET lifted_at = $2 WHERE id = $1",
-                        id,
-                        event.created_at.to_sqlx()
-                    )
-                    .execute(&mut *connection)
-                    .await?;
+                    let lifted = Changes::new().set("lifted_at", event.created_at);
+                    tx.change(holds().at([id]), lifted).await?;
                 }
             }
         }
@@ -243,58 +235,35 @@ impl Aggregate for Policy {
     fn apply(&mut self, _event: PolicyEvent) {}
 }
 
-pub(crate) fn project_policy<'c>(connection: &'c mut PgConnection, events: &'c [Event]) -> InlineFuture<'c> {
+pub(super) fn project_policy<'c>(tx: &'c mut Tx<'_>, events: &'c [Event]) -> BoxFuture<'c, Result<(), PrivacyError>> {
     Box::pin(async move {
         for event in events {
             let (instance, owner) = (event.aggregate.instance_id, event.owner);
+            let set = |changes: Changes| (settings().at([instance, owner]), changes);
             match decode::<PolicyEvent>(event)? {
                 PolicyEvent::RetentionSet { kind, minimum_days, maximum_days } => {
-                    sqlx::query!(
-                        "INSERT INTO privacy_retention (instance_id, owner, kind, minimum_days, maximum_days)
-                         VALUES ($1, $2, $3, $4, $5)
-                         ON CONFLICT (instance_id, owner, kind)
-                         DO UPDATE SET minimum_days = EXCLUDED.minimum_days, maximum_days = EXCLUDED.maximum_days",
-                        instance,
-                        owner,
-                        kind,
-                        minimum_days.map(|d| d as i32),
-                        maximum_days.map(|d| d as i32),
-                    )
-                    .execute(&mut *connection)
-                    .await?;
+                    let rule = Object::new()
+                        .set("instance_id", instance)
+                        .set("owner", owner)
+                        .set("kind", kind)
+                        .set("minimum_days", Value::from(minimum_days))
+                        .set("maximum_days", Value::from(maximum_days));
+                    tx.put(retention(), rule).await?;
                 }
                 PolicyEvent::RetentionRemoved { kind } => {
-                    sqlx::query!(
-                        "DELETE FROM privacy_retention WHERE instance_id = $1 AND owner = $2 AND kind = $3",
-                        instance,
-                        owner,
-                        kind
-                    )
-                    .execute(&mut *connection)
-                    .await?;
+                    let rule = [Value::from(instance), Value::from(owner), Value::from(kind)];
+                    tx.remove(retention().at(rule)).await?;
                 }
                 PolicyEvent::PeriodsSet { periods } => {
                     let periods = serde_json::to_value(periods).map_err(|error| Error::Encode(error.to_string()))?;
-                    sqlx::query!(
-                        "INSERT INTO privacy_settings (instance_id, owner, periods) VALUES ($1, $2, $3)
-                         ON CONFLICT (instance_id, owner) DO UPDATE SET periods = EXCLUDED.periods",
-                        instance,
-                        owner,
-                        periods,
-                    )
-                    .execute(&mut *connection)
-                    .await?;
+                    lock_policy(tx, instance, owner).await?;
+                    let (one, changes) = set(Changes::new().set("periods", periods));
+                    tx.change(one, changes).await?;
                 }
                 PolicyEvent::OwnErasureSet { allowed } => {
-                    sqlx::query!(
-                        "INSERT INTO privacy_settings (instance_id, owner, own_erasure) VALUES ($1, $2, $3)
-                         ON CONFLICT (instance_id, owner) DO UPDATE SET own_erasure = EXCLUDED.own_erasure",
-                        instance,
-                        owner,
-                        allowed,
-                    )
-                    .execute(&mut *connection)
-                    .await?;
+                    lock_policy(tx, instance, owner).await?;
+                    let (one, changes) = set(Changes::new().set("own_erasure", allowed));
+                    tx.change(one, changes).await?;
                 }
             }
         }
@@ -329,23 +298,22 @@ impl Aggregate for ConsentText {
     }
 }
 
-pub(crate) fn project_consent_texts<'c>(connection: &'c mut PgConnection, events: &'c [Event]) -> InlineFuture<'c> {
+pub(super) fn project_consent_texts<'c>(
+    tx: &'c mut Tx<'_>,
+    events: &'c [Event],
+) -> BoxFuture<'c, Result<(), PrivacyError>> {
     Box::pin(async move {
         for event in events {
             let ConsentTextEvent::Published { text, version, texts, covers } = decode(event)?;
             let encode = |value: serde_json::Result<serde_json::Value>| value.map_err(|e| Error::Encode(e.to_string()));
-            sqlx::query!(
-                "INSERT INTO privacy_consent_texts (instance_id, owner, text_id, version, texts, covers)
-                 VALUES ($1, $2, $3, $4, $5, $6)",
-                event.aggregate.instance_id,
-                event.owner,
-                text,
-                version as i32,
-                encode(serde_json::to_value(texts))?,
-                encode(serde_json::to_value(covers))?,
-            )
-            .execute(&mut *connection)
-            .await?;
+            let text = Object::new()
+                .set("instance_id", event.aggregate.instance_id)
+                .set("owner", event.owner)
+                .set("text_id", text)
+                .set("version", version)
+                .set("texts", encode(serde_json::to_value(texts))?)
+                .set("covers", encode(serde_json::to_value(covers))?);
+            added(tx.insert(consent_texts(), text).await?)?;
         }
         Ok(())
     })
@@ -382,28 +350,24 @@ impl Aggregate for Consents {
     fn apply(&mut self, _event: ConsentEvent) {}
 }
 
-pub(crate) fn project_consents<'c>(connection: &'c mut PgConnection, events: &'c [Event]) -> InlineFuture<'c> {
+pub(super) fn project_consents<'c>(tx: &'c mut Tx<'_>, events: &'c [Event]) -> BoxFuture<'c, Result<(), PrivacyError>> {
     Box::pin(async move {
         for event in events {
             let (text, version, given, by) = match decode::<ConsentEvent>(event)? {
                 ConsentEvent::Given { text, version, by } => (text, version, true, by),
                 ConsentEvent::Withdrawn { text, version, by } => (text, version, false, by),
             };
-            sqlx::query!(
-                "INSERT INTO privacy_consents (instance_id, owner, subject, sequence, text_id, version, given, on_behalf, at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-                event.aggregate.instance_id,
-                event.owner,
-                event.aggregate.aggregate_id,
-                event.sequence,
-                text,
-                version as i32,
-                given,
-                by.is_some_and(|by| !by.is_empty()),
-                event.created_at.to_sqlx(),
-            )
-            .execute(&mut *connection)
-            .await?;
+            let decision = Object::new()
+                .set("instance_id", event.aggregate.instance_id)
+                .set("owner", event.owner)
+                .set("subject", &event.aggregate.aggregate_id)
+                .set("sequence", event.sequence)
+                .set("text_id", text)
+                .set("version", version)
+                .set("given", given)
+                .set("on_behalf", by.is_some_and(|by| !by.is_empty()))
+                .set("at", event.created_at);
+            added(tx.insert(consents(), decision).await?)?;
         }
         Ok(())
     })

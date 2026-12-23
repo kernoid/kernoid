@@ -147,6 +147,10 @@ pub fn valid_name(name: &str) -> bool {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KindSpec {
     pub name: String,
+    /// What people choose it by, by language – then at least `en` –, such as "Approvals waiting for you". Without one
+    /// they see `name`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub title: BTreeMap<String, String>,
     /// The default channels besides the inbox.
     #[serde(default)]
     pub channels: BTreeSet<Channel>,
@@ -183,6 +187,18 @@ impl KindSpec {
         }
         if self.group.len() > 50 || self.group.iter().any(|(language, text)| language.len() > 35 || text.len() > 500) {
             return Err(format!("the group texts of {} are too long", self.name));
+        }
+        if self.title.is_empty() {
+            return Ok(());
+        }
+        if !self.title.contains_key("en") {
+            return Err(format!("the kind {} has a title, but none in English", self.name));
+        }
+        let unfit = |(language, text): (&String, &String)| {
+            language.len() > 35 || text.trim().is_empty() || text.len() > 200 || text.contains(char::is_control)
+        };
+        if self.title.len() > 50 || self.title.iter().any(unfit) {
+            return Err(format!("the titles of {} are empty, too long or not one line", self.name));
         }
         Ok(())
     }
@@ -371,6 +387,7 @@ mod tests {
     fn kind(channels: &[Channel]) -> KindSpec {
         KindSpec {
             name: "approval.waiting".into(),
+            title: BTreeMap::new(),
             channels: channels.iter().copied().collect(),
             delivery: Cadence::Now,
             urgency: Urgency::Normal,

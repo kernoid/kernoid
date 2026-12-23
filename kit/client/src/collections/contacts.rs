@@ -86,5 +86,5 @@ pub async fn import(
 }
 
 pub async fn destroy(collections: &Collections, account: &str, id: &str) -> Result<()> {
-    collections.destroy(account, id).await
+    collections.destroy(account, &[id.to_owned()]).await
 }

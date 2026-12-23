@@ -13,7 +13,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-description = "kernoid's server building blocks in PostgreSQL: access grants, a job queue with runners, notifications, privacy and retention"
+description = "kernoid's server building blocks in PostgreSQL and SQLite: access grants, a job queue with runners, notifications, privacy and retention"
 keywords = ["kernoid", "authorization", "queue", "notifications", "postgresql"]
 categories = ["authentication", "asynchronous", "database"]
 
@@ -27,7 +27,7 @@ access = ["dep:kernoid-access", "dep:kernoid-base", "dep:kernoid-db", "tokio/tim
 jobs = ["dep:axum", "dep:kernoid-crypt", "kernoid-crypt/secret", "dep:kernoid-db", "dep:kernoid-jobs", "dep:sha2", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/time", "tokio/macros"]
 # Meters, bounds and blocks shared by all processes (`limits`, KPR 0021).
 limits = ["dep:kernoid-db"]
-# The parts that are on kernoid-db (`access`, `jobs`, `limits`, `notify`, `webhooks`) in SQLite, too: a server on one machine.
+# Every part in SQLite, too: a server on one machine.
 sqlite = ["kernoid-db?/sqlite"]
 # Runners log in as service accounts of kernoid (`jobs::runner` through kernoid-auth).
 service-accounts = ["jobs", "dep:kernoid-auth"]
@@ -36,7 +36,7 @@ notify = ["dep:kernoid-crypt", "kernoid-crypt/secret", "dep:kernoid-db", "dep:ke
 # Webhooks: endpoints, signed deliveries in order, retries and their log (`webhooks`), on the queue.
 webhooks = ["jobs", "kernoid-crypt/webhook", "dep:futures-util"]
 # Inventory, export, erasure, retention and holds; subject keys and erasable payloads (`privacy`).
-privacy = ["dep:bytes", "dep:futures-util", "dep:kernoid-crypt", "kernoid-crypt/seal", "kernoid-crypt/secret", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/macros", "tokio/rt", "tokio/sync"]
+privacy = ["dep:bytes", "dep:futures-util", "dep:kernoid-crypt", "kernoid-crypt/seal", "kernoid-crypt/secret", "dep:kernoid-db", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/macros", "tokio/rt", "tokio/sync"]
 
 [dependencies]
 jiff = { version = "1.0.1", features = ["serde"] }
@@ -52,7 +52,6 @@ uuid = { version = "1.28.0", features = ["v7", "serde"] }
 # access
 kernoid-access = { version = "0.9.0", path = "../../kit/access", optional = true }
 kernoid-base = { version = "0.9.0", path = "../../kit/base", optional = true }
-# all but privacy
 kernoid-db = { version = "0.9.0", path = "../../kit/db", features = ["postgres"], optional = true }
 # jobs
 axum = { version = "0.8.9", optional = true }
@@ -97,6 +96,10 @@ required-features = ["limits"]
 [[test]]
 name = "notify"
 required-features = ["notify"]
+
+[[test]]
+name = "privacy"
+required-features = ["privacy"]
 
 [[example]]
 name = "queue-speed"

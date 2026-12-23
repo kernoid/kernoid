@@ -659,8 +659,10 @@ or one instance and the title of the series. Two changes to the same instance ar
 and a change too. Whoever moves a series while another changes one of its instances finds that instance beside the series, at its
 old time: nothing is lost, and it is left to them.
 
-**Moving** to another collection writes the object there and deletes it here, in this order. Changed here by someone who did
-not know, it is in both.
+**Moving** to another collection, of the same space or another one, writes the object there and deletes it here, in
+this order. Changed here by someone who did not know, it is in both. A move that stopped in between is made again:
+what is there already as it is here is only deleted here; what is there with other contents stays in both, and that is
+said. Its id is another one there, its uid the same, so relations hold. Conflicts are not carried along.
 
 ### 23.3 Rights
 

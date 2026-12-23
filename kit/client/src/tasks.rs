@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     Client, Error, Result, TASKS,
-    calendars::{format_duration, parse_duration},
+    calendars::{format_duration, make_all, parse_duration},
     ids_of,
 };
 
@@ -142,7 +142,7 @@ impl Task {
     }
 
     /// The id of the instance that was ticked off last, for a task that repeats.
-    fn last_closed(&self) -> Option<String> {
+    pub(crate) fn last_closed(&self) -> Option<String> {
         let own = self.recurrence_overrides.as_ref()?.iter().rev();
         let (instance, _) = own
             .into_iter()
@@ -260,15 +260,7 @@ pub async fn current(client: &Client, list: &TaskList, now: &ZonedDateTime) -> R
                 let list = responses.get(call).and_then(|response| response.get("list")).cloned();
                 Ok(parse::<Task>(list.ok_or_else(|| Error::Protocol(format!("no response to {call}")))?)?.pop())
             };
-            let open = match one(came)?.filter(|task| !task.is_closed()) {
-                Some(task) => Some(task),
-                None => one(next)?,
-            };
-            let mut instances: Vec<Task> = open.into_iter().chain(one(done)?).collect();
-            if instances.is_empty() {
-                instances.push(Task { progress: Some("completed".into()), ..series.clone() });
-            }
-            for mut task in instances {
+            for mut task in that_count(series, one(came)?, one(next)?, one(done)?) {
                 list.account.clone_into(&mut task.account);
                 out.push(task);
             }
@@ -277,12 +269,22 @@ pub async fn current(client: &Client, list: &TaskList, now: &ZonedDateTime) -> R
     Ok(out)
 }
 
+/// What [`current`] shows of a series: of the instance that has come last, the next open one, and the one ticked off last.
+pub(crate) fn that_count(series: &Task, came: Option<Task>, next: Option<Task>, done: Option<Task>) -> Vec<Task> {
+    let open = came.filter(|task| !task.is_closed()).or(next);
+    let mut instances: Vec<Task> = open.into_iter().chain(done).collect();
+    if instances.is_empty() {
+        instances.push(Task { progress: Some("completed".into()), ..series.clone() });
+    }
+    instances
+}
+
 /// How far [`current`] looks for instances, in days: within the 400 a server expands (`maxExpandedQueryDuration`).
-const YEAR: i64 = 380;
+pub(crate) const YEAR: i64 = 380;
 /// Five calls each: 15 of the 16 a server takes in a request at least (RFC 8620, 2).
 const RECURRING_AT_ONCE: usize = 3;
 
-fn time_error(error: jiff::Error) -> Error {
+pub(crate) fn time_error(error: jiff::Error) -> Error {
     Error::Protocol(error.to_string())
 }
 
@@ -347,6 +349,37 @@ pub async fn create(client: &Client, list: &TaskList, mut task: Map<String, Valu
 pub async fn update(client: &Client, account: &str, id: &str, patch: Value) -> Result<()> {
     client.set(&[TASKS], "Task", account, json!({ "update": { id: patch } }), json!({})).await?;
     Ok(())
+}
+
+/// Tasks as stored – every property –, for writing them to a file or into a space. What is gone is passed over.
+pub async fn raw_tasks(client: &Client, account: &str, ids: &[String]) -> Result<Vec<Map<String, Value>>> {
+    let mut out = Vec::new();
+    for part in ids.chunks(client.objects_in_get()) {
+        let mut result = client.call(&[TASKS], "Task/get", json!({ "accountId": account, "ids": part })).await?;
+        let mut tasks = parse::<Map<String, Value>>(result["list"].take())?;
+        // What of a file has no place in a Task – such as when it was done – is told only if asked for.
+        let arguments = json!({ "accountId": account, "ids": part, "properties": ["iCalProps", "iCalComponents"] });
+        let mut result = client.call(&[TASKS], "Task/get", arguments).await?;
+        for kept in parse::<Map<String, Value>>(result["list"].take())? {
+            if let Some(task) = tasks.iter_mut().find(|task| task.get("id") == kept.get("id")) {
+                task.extend(kept.into_iter().filter(|(_, value)| !value.is_null()));
+            }
+        }
+        out.append(&mut tasks);
+    }
+    Ok(out)
+}
+
+/// Makes the tasks read from a file or a space in `list`; how many were made, and why the others were not.
+pub async fn import(
+    client: &Client,
+    list: &TaskList,
+    mut tasks: Vec<Map<String, Value>>,
+) -> Result<(usize, Vec<String>)> {
+    for task in &mut tasks {
+        task.insert("taskListIds".into(), json!({ list.id.as_str(): true }));
+    }
+    make_all(client, TASKS, "Task", json!({ "accountId": list.account }), tasks).await
 }
 
 /// Moves tasks of one account – recurring ones as wholes – to another list, also one of another account: there they are

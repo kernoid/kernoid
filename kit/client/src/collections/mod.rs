@@ -209,13 +209,9 @@ impl Collections {
         Ok((done.made, done.refused))
     }
 
-    async fn destroy(&self, account: &str, id: &str) -> Result<()> {
-        let (space, id) = (space_of(account)?, id.to_owned());
-        self.with(move |streams| {
-            let (stream, _) = kept::find(streams, &space, &id)?;
-            kept::remove(streams, &space, &stream, &id)
-        })
-        .await
+    async fn destroy(&self, account: &str, ids: &[String]) -> Result<()> {
+        let (space, ids) = (space_of(account)?, ids.to_vec());
+        self.with(move |streams| kept::remove_all(streams, &space, &ids)).await
     }
 
     /// The contents of a collection.

@@ -134,6 +134,14 @@ pub trait Holder: Send + Sync {
     fn objection<'a>(&'a self, _subject: &'a Subject) -> BoxFuture<'a, Result<Option<HeldBack>, HolderError>> {
         Box::pin(std::future::ready(Ok(None)))
     }
+    /// Which of the objects `ids` – ids a hold names, of this holder or of others – are the subject's here, and of which
+    /// kind (id, kind). Erasing the subject leaves those kinds alone while the hold is in force, so a holder that leaves one
+    /// out loses what is held.
+    fn objects<'a>(
+        &'a self,
+        subject: &'a Subject,
+        ids: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<(String, String)>, HolderError>>;
     /// Everything about the subject, as entries of the archive.
     fn export<'a>(
         &'a self,

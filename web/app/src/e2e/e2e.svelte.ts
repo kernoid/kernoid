@@ -6,12 +6,13 @@
 
 import { base64urlEncode, requestOptions } from "@kernoid/sdk";
 
+import { problemOf } from "../errors.js";
 import { type Jmap, MAIL } from "../jmap.js";
 
 export const OPENPGP = "https://kernoid.dev/jmap/openpgp";
 
 type Wasm = typeof import("@kernoid/e2e");
-type Keyring = InstanceType<Wasm["Keyring"]>;
+export type Keyring = InstanceType<Wasm["Keyring"]>;
 
 export type Rule = "allowed" | "required" | "forbidden";
 
@@ -109,7 +110,7 @@ async function passkeyPrf(salts: Record<string, Uint8Array> | Uint8Array): Promi
     headers: { "kernoid-csrf": "1", accept: "application/json" },
     credentials: "same-origin",
   });
-  if (!response.ok) throw new Error("no passkey to ask");
+  if (!response.ok) throw problemOf(response.status, await response.text());
   const { options } = (await response.json()) as { options: unknown };
   const { publicKey } = requestOptions(options);
   let prf: Record<string, unknown>;
@@ -127,12 +128,12 @@ async function passkeyPrf(salts: Record<string, Uint8Array> | Uint8Array): Promi
         byLabel.set(label, salt);
       }
     }
-    if (Object.keys(byCredential).length === 0) throw new Error("no passkey unlocks the key");
+    if (Object.keys(byCredential).length === 0) throw new Error("None of your passkeys unlocks this key.");
     prf = { evalByCredential: byCredential };
   }
   const credential = (await navigator.credentials.get({ publicKey: { ...publicKey, extensions: { prf } as AuthenticationExtensionsClientInputs } })) as PublicKeyCredential | null;
   const first = (credential?.getClientExtensionResults() as { prf?: { results?: { first?: ArrayBuffer } } }).prf?.results?.first;
-  if (!credential || !first) throw new Error("this passkey cannot unlock keys (no PRF)");
+  if (!credential || !first) throw new Error("This passkey cannot unlock keys.");
   const label = await passkeyLabel(credential.rawId);
   return { label, secret: base64(new Uint8Array(first)), salt: salts instanceof Uint8Array ? salts : (byLabel.get(label) ?? new Uint8Array()) };
 }
@@ -197,7 +198,7 @@ export async function importRecovered(jmap: Jmap, armored: Uint8Array): Promise<
   const fingerprint = keys.importSecret(armored);
   if (fingerprint !== key.id) {
     keys.forget(fingerprint);
-    throw new Error("this is not the key in use");
+    throw new Error("This is not the key in use.");
   }
   e2e.unlocked = fingerprint;
   const code = module.recoveryCode();

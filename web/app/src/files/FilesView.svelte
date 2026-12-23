@@ -31,6 +31,7 @@
   import { changed, resource, touch, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
+  import { modal } from "../ui/modal.js";
   import { sure } from "../ui/sure.svelte.js";
   import { ask } from "../ui/ask.svelte.js";
   import CopyDialog from "./CopyDialog.svelte";
@@ -496,7 +497,7 @@
     />
   {/if}
   {#if connecting}
-    <div class="overlay" role="dialog" aria-modal="true" aria-label={t("Connect a file manager")}>
+    <div {@attach modal(() => (connecting = false))} class="overlay" role="dialog" aria-modal="true" aria-label={t("Connect a file manager")}>
       <div class="dialog">
         <h2>{t("Connect a file manager")}</h2>
         <p class="muted">{t("Your files also appear in Finder, Explorer or the file manager of your phone (WebDAV).")}</p>

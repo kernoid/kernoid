@@ -82,6 +82,10 @@ name = "collections"
 required-features = ["sqlite", "collections"]
 
 [[test]]
+name = "guide"
+required-features = ["sqlite", "collections"]
+
+[[test]]
 name = "peers"
 required-features = ["peer"]
 

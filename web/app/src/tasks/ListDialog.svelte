@@ -65,7 +65,7 @@
           {t("End-to-end encrypted")}
           <small class="muted">
             – {e2e.unlocked
-              ? t("only you can read its tasks; no reminders, and calendar programs do not show it")
+              ? t("only you and those you share it with can read its tasks; no reminders, and calendar programs do not show it")
               : t("Unlock your key on the account page first")}
           </small>
         </span>
