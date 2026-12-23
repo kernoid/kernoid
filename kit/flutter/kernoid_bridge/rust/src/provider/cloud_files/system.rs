@@ -40,7 +40,7 @@ use windows::Win32::Storage::CloudFilters::{
     CF_REGISTER_FLAG_UPDATE, CF_REVERT_FLAG_NONE, CF_SYNC_POLICIES, CF_SYNC_REGISTRATION, CF_UPDATE_FLAG_DEHYDRATE,
     CF_UPDATE_FLAG_MARK_IN_SYNC, CF_UPDATE_FLAG_VERIFY_IN_SYNC, CfConnectSyncRoot, CfConvertToPlaceholder,
     CfCreatePlaceholders, CfDisconnectSyncRoot, CfExecute, CfGetPlaceholderStateFromAttributeTag, CfRegisterSyncRoot,
-    CfRevertPlaceholder, CfReportProviderProgress, CfSetInSyncState, CfUnregisterSyncRoot, CfUpdatePlaceholder,
+    CfReportProviderProgress, CfRevertPlaceholder, CfSetInSyncState, CfUnregisterSyncRoot, CfUpdatePlaceholder,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_TEMPORARY,
@@ -347,8 +347,15 @@ fn safe(store: &str) -> String {
     store.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
 }
 
-/// Stops the shell; with `forget` also unregisters the sync roots and drops the state and the login – the folders
-/// stay, with what was downloaded.
+/// A session with the login kept in `login`.
+fn open_kept(login: &Path) -> Result<Core, Failure> {
+    let data = fs::read(login).map_err(|_| Failure { message: "not set up".into(), unauthorized: true })?;
+    let kept = String::from_utf8(unprotect(&data).map_err(Failure::new)?).map_err(|e| Failure::new(e.to_string()))?;
+    Core::open(&kept, login.to_owned())
+}
+
+/// Stops the shell; with `forget` also unregisters the sync roots, ends the login at the server and drops it and the
+/// state – the folders stay, with what was downloaded.
 pub(crate) fn stop(state_dir: &str, forget: bool) -> Result<(), Failure> {
     let provider = lock(&PROVIDER).take();
     let mut folders = Vec::new();
@@ -359,7 +366,10 @@ pub(crate) fn stop(state_dir: &str, forget: bool) -> Result<(), Failure> {
         }
         disconnect(&provider.roots);
         folders.extend(provider.roots.iter().map(|c| c.shared.root().path.clone()));
-        let _ = provider.core.call(json!({ "op": "close" }));
+        let _ = provider.core.call(json!({ "op": if forget { "revoke" } else { "close" } }));
+    } else if forget && let Ok(core) = open_kept(&PathBuf::from(state_dir).join(LOGIN_FILE)) {
+        // Not running, but its login is still good at the server.
+        let _ = core.call(json!({ "op": "revoke" }));
     }
     lock(&FOLDERS).clear();
     lock(&STATUS).running = false;

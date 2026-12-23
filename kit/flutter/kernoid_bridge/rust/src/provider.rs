@@ -19,11 +19,13 @@
 //! on spaces are shown and changed as in the app, the shell a device of its own in each (`spaces`).
 //!
 //! Operations: `open {kept, renew}` (or `{server, address, password}` with an app password; `vaults: {store, codes,
-//! key}` besides what the kept login names) → `{session, kept}`; `close {session}`; `stores {session}`; `list {session, store,
+//! key}` besides what the kept login names) → `{session, kept}`; `close {session}`; `revoke
+//! {session}` (ends the login at the server too); `stores {session}`; `list {session, store,
 //! parent}`; `changes {session, store, since}` → `{items, deleted, anchor, more}` (no `since`: everything); `item
 //! {session, store, id}`; `fetch {session, store, id, to}` (the content into a file); `create {session, store, parent,
 //! name, directory, from}`; `modify {session, store, id, name, parent, from}` (each optional; `parent: null` is the
-//! top); `delete {session, store, id, forever}` (into the store's Trash; `forever: true` destroys it).
+//! top); `delete {session, store, id, forever}` (into the store's Trash, refused where this account sees none; `forever: true`
+//! destroys it).
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char};
@@ -164,6 +166,14 @@ async fn answer(request: &Value) -> Result<Value, KernoidError> {
         SESSIONS.lock().map_err(|_| error("the sessions are broken"))?.remove(&id);
         return Ok(json!({}));
     }
+    if op == "revoke" {
+        // Signed out: the shell's login ends at the server too.
+        let session = SESSIONS.lock().map_err(|_| error("the sessions are broken"))?.remove(&id);
+        if let Some(session) = session {
+            session.account.sign_out().await?;
+        }
+        return Ok(json!({}));
+    }
     let (client, shell) = {
         let sessions = SESSIONS.lock().map_err(|_| error("the sessions are broken"))?;
         let session = sessions.get(&id).ok_or_else(|| error("no such session"))?;
@@ -206,9 +216,13 @@ async fn answer(request: &Value) -> Result<Value, KernoidError> {
         "delete" => {
             let (store, id) = (text(request, "store")?, text(request, "id")?);
             let forever = request.get("forever").and_then(Value::as_bool).unwrap_or(false);
-            match files::trash(&client, store).await?.map(|trash| trash.id).filter(|_| !forever) {
-                Some(trash) => files::move_to(&client, store, id, Some(&trash)).await?,
-                None => files::destroy(&client, store, id).await?,
+            if forever {
+                files::destroy(&client, store, id).await?;
+            } else if let Some(trash) = files::trash(&client, store).await? {
+                files::move_to(&client, store, id, Some(&trash.id)).await?;
+            } else {
+                // Of a folder shared with the user the trash may be out of sight: nothing goes for good unasked.
+                return Err(error("not deleted: this account cannot reach the trash of this store"));
             }
             json!({})
         }

@@ -93,9 +93,20 @@ class _ComposePageState extends State<ComposePage> {
   Timer? _debounce;
   int _asked = 0;
 
+  /// What the view held before the user changed anything: leaving it then asks nothing.
+  String _begun = '';
+
+  String get _content => [
+    for (final field in [_to, _cc, _bcc, _subject, _text]) field.text,
+    for (final a in _forwarded) a.blobId,
+    for (final p in _forwardedParts) p.name,
+    for (final file in _files) file.path,
+  ].join('\u0000');
+
   @override
   void initState() {
     super.initState();
+    _begun = _content;
     for (final field in [_to, _cc, _bcc]) {
       field.addListener(_toChanged);
     }
@@ -134,6 +145,7 @@ class _ComposePageState extends State<ComposePage> {
         _references = draft.references;
         _forwarded.addAll(draft.attachments);
         _forwardedParts.addAll(draft.parts);
+        _begun = _content;
       });
     } catch (error) {
       if (mounted) setState(() => _error = errorText(error));
@@ -182,14 +194,29 @@ class _ComposePageState extends State<ComposePage> {
     });
   }
 
-  Future<void> _send() async {
+  /// Leaves the view – a message not sent yet only when the user says so.
+  Future<void> _leave() async {
+    if (_busy) return;
+    final l = AppLocalizations.of(context);
+    if (_content != _begun &&
+        !await confirmAction(context, text: l.mailText.discardAsk, confirm: l.mailText.discard, danger: true)) {
+      return;
+    }
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  /// Sends it. What the view promised holds: a message that turns out not to be encrypted – a key locked or changed
+  /// meanwhile – goes only if the view said so, or after asking.
+  Future<void> _send({bool plain = false}) async {
     if (!_form.currentState!.validate()) return;
+    final shown = _plan;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final encrypted = await widget.account.sendDraft(
+      final sending = await widget.account.sendDraft(
+        plain: plain || (shown != null && !shown.encrypted),
         draft: EmailDraft(
           to: _to.text,
           cc: _cc.text,
@@ -203,9 +230,26 @@ class _ComposePageState extends State<ComposePage> {
           files: [for (final file in _files) file.path],
         ),
       );
-      if (mounted) Navigator.of(context).pop(encrypted ? Sent.encrypted : Sent.plain);
+      if (!mounted) return;
+      if (sending.sent) {
+        Navigator.of(context).pop(sending.encrypted ? Sent.encrypted : Sent.plain);
+        return;
+      }
+      final reason = sending.reason ?? '';
+      setState(() {
+        _busy = false;
+        _plan = SendPlan(encrypted: false, reason: reason);
+      });
+      final l = AppLocalizations.of(context);
+      final sure = await confirmAction(
+        context,
+        text: l.mailText.sendPlainAsk(reason),
+        confirm: l.mailText.sendPlain,
+        danger: true,
+      );
+      if (sure && mounted) await _send(plain: true);
     } catch (error) {
-      setState(() => _error = errorText(error));
+      if (mounted) setState(() => _error = errorText(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -215,138 +259,144 @@ class _ComposePageState extends State<ComposePage> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final plan = _plan;
-    return KScaffold(
-      topBar: KTopBar(
-        title: l.mailText.write,
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: KButton(
-              tone: KTone.primary,
-              key: const ValueKey('send'),
-              onPressed: _busy || _loading ? null : _send,
-              icon: plan?.encrypted ?? false ? KIcons.lock : KIcons.send,
-              label: l.mailText.send,
-            ),
-          ),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: KSpinner())
-          : Form(
-              key: _form,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  KTextFormField(
-                    key: const ValueKey('to'),
-                    controller: _to,
-                    label: l.mailText.to,
-                    suffix: _copies
-                        ? null
-                        : KButton(
-                            tone: KTone.quiet,
-                            key: const ValueKey('show-cc'),
-                            onPressed: () => setState(() => _copies = true),
-                            label: '${l.mailText.cc} ${l.mailText.bcc}',
-                          ),
-                    keyboardType: TextInputType.emailAddress,
-                    autocorrect: false,
-                    validator: (_) => _recipients.isEmpty ? l.required : null,
-                  ),
-                  if (_copies) ...[
-                    KTextFormField(
-                      key: const ValueKey('cc'),
-                      controller: _cc,
-                      label: l.mailText.cc,
-                      keyboardType: TextInputType.emailAddress,
-                      autocorrect: false,
-                    ),
-                    KTextFormField(
-                      key: const ValueKey('bcc'),
-                      controller: _bcc,
-                      label: l.mailText.bcc,
-                      keyboardType: TextInputType.emailAddress,
-                      autocorrect: false,
-                    ),
-                  ],
-                  if (plan != null)
-                    Padding(
-                      key: const ValueKey('send-plan'),
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Row(
-                        children: [
-                          Icon(
-                            plan.encrypted ? KIcons.lock : KIcons.lockOpen,
-                            size: 16,
-                            color: plan.encrypted ? context.k.accent : context.k.muted,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              plan.encrypted ? l.mailText.willEncrypt : l.mailText.wontEncrypt(plan.reason ?? ''),
-                              style: KText.small(context.k)
-                                  .copyWith(color: plan.encrypted ? context.k.accent : context.k.muted),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  KTextFormField(key: const ValueKey('subject'), controller: _subject, label: l.mailText.subject),
-                  const SizedBox(height: 12),
-                  KTextFormField(
-                    key: const ValueKey('text'),
-                    controller: _text,
-                    label: l.mailText.message,
-                    minLines: 10,
-                    maxLines: null,
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      for (final a in _forwarded)
-                        KChip(
-                          key: ValueKey('attachment-${a.name}'),
-                          icon: KIcons.paperclip,
-                          label: '${a.name} · ${bytes(a.size)}',
-                          tooltip: l.remove,
-                          onDeleted: () => setState(() => _forwarded.remove(a)),
-                        ),
-                      for (final p in _forwardedParts)
-                        KChip(
-                          key: ValueKey('attachment-${p.name}'),
-                          icon: KIcons.lock,
-                          label: '${p.name} · ${bytes(p.size)}',
-                          tooltip: l.remove,
-                          onDeleted: () => setState(() => _forwardedParts.remove(p)),
-                        ),
-                      for (final file in _files)
-                        KChip(
-                          key: ValueKey('attachment-${file.name}'),
-                          icon: KIcons.paperclip,
-                          label: file.name,
-                          tooltip: l.remove,
-                          onDeleted: () => setState(() => _files.remove(file)),
-                        ),
-                      KButton(
-                        tone: KTone.quiet,
-                        key: const ValueKey('attach'),
-                        onPressed: _busy ? null : _attach,
-                        icon: KIcons.paperclip,
-                        label: l.mailText.attachFile,
-                      ),
-                    ],
-                  ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(_error!, style: TextStyle(color: context.k.error)),
-                  ],
-                ],
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) _leave();
+      },
+      child: KScaffold(
+        topBar: KTopBar(
+          title: l.mailText.write,
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: KButton(
+                tone: KTone.primary,
+                key: const ValueKey('send'),
+                onPressed: _busy || _loading ? null : _send,
+                icon: plan?.encrypted ?? false ? KIcons.lock : KIcons.send,
+                label: l.mailText.send,
               ),
             ),
+          ],
+        ),
+        body: _loading
+            ? const Center(child: KSpinner())
+            : Form(
+                key: _form,
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    KTextFormField(
+                      key: const ValueKey('to'),
+                      controller: _to,
+                      label: l.mailText.to,
+                      suffix: _copies
+                          ? null
+                          : KButton(
+                              tone: KTone.quiet,
+                              key: const ValueKey('show-cc'),
+                              onPressed: () => setState(() => _copies = true),
+                              label: '${l.mailText.cc} ${l.mailText.bcc}',
+                            ),
+                      keyboardType: TextInputType.emailAddress,
+                      autocorrect: false,
+                      validator: (_) => _recipients.isEmpty ? l.required : null,
+                    ),
+                    if (_copies) ...[
+                      KTextFormField(
+                        key: const ValueKey('cc'),
+                        controller: _cc,
+                        label: l.mailText.cc,
+                        keyboardType: TextInputType.emailAddress,
+                        autocorrect: false,
+                      ),
+                      KTextFormField(
+                        key: const ValueKey('bcc'),
+                        controller: _bcc,
+                        label: l.mailText.bcc,
+                        keyboardType: TextInputType.emailAddress,
+                        autocorrect: false,
+                      ),
+                    ],
+                    if (plan != null)
+                      Padding(
+                        key: const ValueKey('send-plan'),
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Row(
+                          children: [
+                            Icon(
+                              plan.encrypted ? KIcons.lock : KIcons.lockOpen,
+                              size: 16,
+                              color: plan.encrypted ? context.k.accent : context.k.muted,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                plan.encrypted ? l.mailText.willEncrypt : l.mailText.wontEncrypt(plan.reason ?? ''),
+                                style: KText.small(context.k)
+                                    .copyWith(color: plan.encrypted ? context.k.accent : context.k.muted),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    KTextFormField(key: const ValueKey('subject'), controller: _subject, label: l.mailText.subject),
+                    const SizedBox(height: 12),
+                    KTextFormField(
+                      key: const ValueKey('text'),
+                      controller: _text,
+                      label: l.mailText.message,
+                      minLines: 10,
+                      maxLines: null,
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        for (final a in _forwarded)
+                          KChip(
+                            key: ValueKey('attachment-${a.name}'),
+                            icon: KIcons.paperclip,
+                            label: '${a.name} · ${bytes(a.size)}',
+                            tooltip: l.remove,
+                            onDeleted: () => setState(() => _forwarded.remove(a)),
+                          ),
+                        for (final p in _forwardedParts)
+                          KChip(
+                            key: ValueKey('attachment-${p.name}'),
+                            icon: KIcons.lock,
+                            label: '${p.name} · ${bytes(p.size)}',
+                            tooltip: l.remove,
+                            onDeleted: () => setState(() => _forwardedParts.remove(p)),
+                          ),
+                        for (final file in _files)
+                          KChip(
+                            key: ValueKey('attachment-${file.name}'),
+                            icon: KIcons.paperclip,
+                            label: file.name,
+                            tooltip: l.remove,
+                            onDeleted: () => setState(() => _files.remove(file)),
+                          ),
+                        KButton(
+                          tone: KTone.quiet,
+                          key: const ValueKey('attach'),
+                          onPressed: _busy ? null : _attach,
+                          icon: KIcons.paperclip,
+                          label: l.mailText.attachFile,
+                        ),
+                      ],
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_error!, style: TextStyle(color: context.k.error)),
+                    ],
+                  ],
+                ),
+              ),
+      ),
     );
   }
 }

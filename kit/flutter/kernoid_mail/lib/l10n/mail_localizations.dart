@@ -194,6 +194,36 @@ abstract class MailLocalizations {
   /// **'Will be sent end-to-end encrypted and signed.'**
   String get willEncrypt;
 
+  /// No description provided for @sendPlainAsk.
+  ///
+  /// In en, this message translates to:
+  /// **'This message will not be end-to-end encrypted: {reason}. Send it anyway?'**
+  String sendPlainAsk(String reason);
+
+  /// No description provided for @sendPlain.
+  ///
+  /// In en, this message translates to:
+  /// **'Send unencrypted'**
+  String get sendPlain;
+
+  /// No description provided for @discardAsk.
+  ///
+  /// In en, this message translates to:
+  /// **'This message has not been sent. Discard it?'**
+  String get discardAsk;
+
+  /// No description provided for @discard.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard'**
+  String get discard;
+
+  /// No description provided for @claimedFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'Inside, this message names another sender: {who}. It came from the address shown above – do not trust the other one.'**
+  String claimedFrom(String who);
+
   /// No description provided for @wontEncrypt.
   ///
   /// In en, this message translates to:

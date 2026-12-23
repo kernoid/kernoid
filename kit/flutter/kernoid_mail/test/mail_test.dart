@@ -47,13 +47,35 @@ class _Fake implements Kernoid {
     return EmailPage(emails: found, total: found.length);
   }
 
+  List<Address> from = const [Address(name: 'Bob', email: 'bob@firma.test')];
+
+  /// Whom the encrypted email names inside, besides the address it came from.
+  List<Address> claimed = const [];
+
+  @override
+  Future<Email> email({String? accountId, required String id}) async => Email(
+    id: id,
+    from: from,
+    claimedFrom: claimed,
+    to: const [],
+    cc: const [],
+    subject: id,
+    receivedAt: '2027-01-08T12:00:00Z',
+    text: 'Pay this at once.',
+    attachments: const [],
+    encrypted: true,
+    locked: false,
+    signed: true,
+    verified: claimed.isEmpty,
+  );
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<void> _show(WidgetTester tester, _Fake account) async {
+Future<void> _show(WidgetTester tester, _Fake account, {double width = 1000}) async {
   tester.view
-    ..physicalSize = const Size(1000, 700)
+    ..physicalSize = Size(width, 700)
     ..devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
@@ -76,6 +98,45 @@ Future<void> _push(WidgetTester tester, _Fake account, List<String> types) async
 }
 
 void main() {
+  testWidgets('a sender only named inside an encrypted email is warned of, not shown as who it is from', (
+    tester,
+  ) async {
+    final account = _Fake()..claimed = const [Address(name: 'The Boss', email: 'boss@firma.test')];
+    await _show(tester, account, width: 1600);
+    await tester.tap(find.text('First'));
+    await tester.pumpAndSettle();
+    final warning = find.byKey(const ValueKey('claimed-from'));
+    expect(warning, findsOneWidget);
+    expect(find.descendant(of: warning, matching: find.textContaining('The Boss <boss@firma.test>')), findsOneWidget);
+    expect(find.textContaining('boss@firma.test'), findsOneWidget);
+    expect(find.textContaining('bob@firma.test'), findsWidgets);
+
+    // Without another one there is nothing to warn of.
+    account.claimed = const [];
+    await tester.tap(find.text('Second'));
+    await tester.pumpAndSettle();
+    expect(warning, findsNothing);
+  });
+
+  testWidgets('beside a signature by the sender stands the address of everyone it is from', (tester) async {
+    final account = _Fake()..from = const [Address(name: 'The Boss', email: 'bob@firma.test')];
+    await _show(tester, account, width: 1600);
+    final address = find.byKey(const ValueKey('from-address'));
+    await tester.tap(find.text('First'));
+    await tester.pumpAndSettle();
+    expect(find.text('signature checked'), findsOneWidget);
+    expect(find.text('The Boss'), findsOneWidget);
+    expect(tester.widget<Text>(address).data, 'bob@firma.test');
+
+    account.from = const [
+      Address(name: 'Bob', email: 'bob@firma.test'),
+      Address(name: 'The Boss', email: 'eve@firma.test'),
+    ];
+    await tester.tap(find.text('Second'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(address).data, 'bob@firma.test, eve@firma.test');
+  });
+
   testWidgets('new mail shows by itself; what is chosen stays chosen, and all stays when asking fails', (tester) async {
     final account = _Fake();
     await _show(tester, account);

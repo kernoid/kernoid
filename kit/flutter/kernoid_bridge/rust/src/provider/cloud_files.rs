@@ -13,7 +13,8 @@
 //! The flow: `start` opens the core with the kept login, registers a sync root per store (`CfRegisterSyncRoot`, the
 //! whole namespace placed by the shell: `CF_POPULATION_POLICY_ALWAYS_FULL`), connects it (`CfConnectSyncRoot`) and runs
 //! a round every minute: `changes` since the store's anchor → placeholders made, renamed, moved, given new content
-//! (dehydrated, unless changed here too) or removed; then files and folders new in Explorer are uploaded and turned
+//! (dehydrated, unless changed here too) or removed – but for what changed here and is not uploaded yet, which stays with
+//! the folders it is in and is uploaded anew ([`stays`]) –; then files and folders new in Explorer are uploaded and turned
 //! into placeholders, and changed ones uploaded again. Opening a placeholder calls FETCH_DATA: the core fetches the
 //! content into a temporary file, which is handed over in pieces (`CfExecute`, TRANSFER_DATA). Deleting and renaming
 //! in Explorer call NOTIFY_DELETE and NOTIFY_RENAME: the item goes into the store's Trash, or is renamed or moved at

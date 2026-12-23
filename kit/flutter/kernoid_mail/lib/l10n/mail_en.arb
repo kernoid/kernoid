@@ -17,6 +17,25 @@
   "unlockToRead": "Unlock your key to read it",
   "lockedEmail": "This message is end-to-end encrypted. Unlock your key to read it.",
   "willEncrypt": "Will be sent end-to-end encrypted and signed.",
+  "sendPlainAsk": "This message will not be end-to-end encrypted: {reason}. Send it anyway?",
+  "@sendPlainAsk": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sendPlain": "Send unencrypted",
+  "discardAsk": "This message has not been sent. Discard it?",
+  "discard": "Discard",
+  "claimedFrom": "Inside, this message names another sender: {who}. It came from the address shown above – do not trust the other one.",
+  "@claimedFrom": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
   "wontEncrypt": "Not end-to-end encrypted: {reason}",
   "@wontEncrypt": {
     "placeholders": {

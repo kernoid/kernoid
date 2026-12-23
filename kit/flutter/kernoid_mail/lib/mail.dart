@@ -255,17 +255,24 @@ class _MailPageState extends State<MailPage> {
     );
   }
 
+  /// The mailbox the list shows: what is done to its emails leaves the others they are in alone. None in a search, which
+  /// finds them wherever they are.
+  String? get _shownIn => _query.isEmpty ? _mailbox?.id : null;
+
   Future<void> _moveTo(Mailbox target) async {
     final ids = [for (final e in _chosenEmails) e.id];
-    await _act(() => widget.account.moveEmails(accountId: _accountId, ids: ids, mailboxId: target.id));
+    final from = _shownIn;
+    await _act(() => widget.account.moveEmails(accountId: _accountId, ids: ids, fromId: from, mailboxId: target.id));
   }
 
-  /// Deletes the chosen emails: into the Trash – out of the Trash or Junk for good, once confirmed.
+  /// Deletes the chosen emails: into the Trash – out of the Trash or Junk for good, once confirmed. What a search finds
+  /// may lie anywhere: it goes into the Trash.
   Future<void> _delete() async {
     final l = AppLocalizations.of(context);
     final ids = [for (final e in _chosenEmails) e.id];
     final trash = (_boxes[_accountId] ?? const <Mailbox>[]).where((b) => b.role == 'trash').firstOrNull;
-    final forGood = trash == null || _mailbox?.role == 'trash' || _mailbox?.role == 'junk';
+    final from = _shownIn;
+    final forGood = trash == null || (from != null && (_mailbox?.role == 'trash' || _mailbox?.role == 'junk'));
     if (forGood) {
       final sure = await showKDialog<bool>(
         context,
@@ -283,9 +290,9 @@ class _MailPageState extends State<MailPage> {
         ),
       );
       if (!(sure ?? false)) return;
-      await _act(() => widget.account.destroyEmails(accountId: _accountId, ids: ids));
+      await _act(() => widget.account.destroyEmails(accountId: _accountId, ids: ids, fromId: from));
     } else {
-      await _act(() => widget.account.moveEmails(accountId: _accountId, ids: ids, mailboxId: trash.id));
+      await _act(() => widget.account.moveEmails(accountId: _accountId, ids: ids, fromId: from, mailboxId: trash.id));
     }
   }
 
@@ -1108,7 +1115,14 @@ class _EmailViewState extends State<EmailView> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(people(e.from), style: KText.body(k).copyWith(fontWeight: FontWeight.w600)),
-                        if (sender != null && sender.name != null) Text(sender.email, style: KText.small(k)),
+                        // A name says what its writer likes: the address of every sender stands beside it, also where
+                        // the signature is said to be theirs.
+                        if (e.from.any((a) => (a.name ?? '').isNotEmpty))
+                          Text(
+                            e.from.map((a) => a.email).join(', '),
+                            key: const ValueKey('from-address'),
+                            style: KText.small(k),
+                          ),
                         const SizedBox(height: 4),
                         _Line(l.mailText.to, people(e.to)),
                         if (e.cc.isNotEmpty) _Line(l.mailText.cc, people(e.cc)),
@@ -1121,6 +1135,7 @@ class _EmailViewState extends State<EmailView> {
                 ],
               ),
               if (e.encrypted) ...[const SizedBox(height: 12), SealBadge(email: e)],
+              if (e.claimedFrom.isNotEmpty) ...[const SizedBox(height: 8), _ClaimedFrom(e.claimedFrom)],
               const SizedBox(height: 14),
               Wrap(
                 spacing: 8,
@@ -1235,6 +1250,34 @@ class _AttachmentCard extends StatelessWidget {
           KIconButton(icon: KIcons.download, tooltip: save, onPressed: onSave, size: 32),
         ],
       ),
+    );
+  }
+}
+
+/// Warns of a sender only named inside an encrypted message: whoever encrypted it wrote that, and nobody checked it.
+class _ClaimedFrom extends StatelessWidget {
+  const _ClaimedFrom(this.claimed);
+
+  final List<Address> claimed;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.k;
+    // The addresses, not only the names – those say what their writer likes.
+    final who = claimed.map((a) => (a.name ?? '').isEmpty ? a.email : '${a.name} <${a.email}>').join(', ');
+    return Row(
+      key: const ValueKey('claimed-from'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(KIcons.shieldAlert, size: 16, color: k.error),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            AppLocalizations.of(context).mailText.claimedFrom(who),
+            style: KText.small(k).copyWith(color: k.error),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -412,6 +412,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SendPlan dco_decode_send_plan(dynamic raw);
 
   @protected
+  Sending dco_decode_sending(dynamic raw);
+
+  @protected
   Shut dco_decode_shut(dynamic raw);
 
   @protected
@@ -848,6 +851,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SendPlan sse_decode_send_plan(SseDeserializer deserializer);
+
+  @protected
+  Sending sse_decode_sending(SseDeserializer deserializer);
 
   @protected
   Shut sse_decode_shut(SseDeserializer deserializer);
@@ -1295,6 +1301,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_send_plan(SendPlan self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sending(Sending self, SseSerializer serializer);
 
   @protected
   void sse_encode_shut(Shut self, SseSerializer serializer);

@@ -200,7 +200,10 @@ async fn messages_are_written_replied_to_and_forwarded() {
         parts: Vec::new(),
         files: vec![file.to_string_lossy().into_owned()],
     };
-    assert!(!app.send_draft(draft).await.expect("send"), "the key is locked: plain");
+    let refused = app.send_draft(draft.clone(), false).await.expect("send");
+    assert!(!refused.sent && refused.reason.is_some(), "not unless the user knows it goes plain");
+    let sent = app.send_draft(draft, true).await.expect("send");
+    assert!(sent.sent && !sent.encrypted, "the key is locked: plain");
     let written = in_sent(&subject).await;
     assert_eq!(written.cc.first().map(|a| a.email.as_str()), Some("carol@example.org"));
     let attached = written.attachments.first().expect("the file");
@@ -229,7 +232,7 @@ async fn messages_are_written_replied_to_and_forwarded() {
     assert!(forward.text.contains("Weitergeleitete Nachricht ----------\nVon: "), "{}", forward.text);
     assert_eq!(forward.attachments.len(), 1);
     let forward = EmailDraft { to: address.clone(), cc: String::new(), ..forward };
-    app.send_draft(forward).await.expect("forward");
+    app.send_draft(forward, true).await.expect("forward");
     let forwarded = in_sent(&format!("Fwd: {subject}")).await;
     assert_eq!(forwarded.attachments.first().map(|a| a.name.as_str()), Some(attached.name.as_str()));
     assert!(app.reply_draft(None, written.id, "sideways".into(), reply_phrases()).await.is_err());
@@ -290,7 +293,7 @@ async fn an_encrypted_message_is_forwarded_with_its_attachment() {
         parts: Vec::new(),
         files: vec![file.to_string_lossy().into_owned()],
     };
-    assert!(app.send_draft(draft).await.expect("send"), "sent encrypted");
+    assert!(app.send_draft(draft, false).await.expect("send").encrypted, "sent encrypted");
     let _ = std::fs::remove_file(&file);
     let written = in_sent(&subject).await;
     assert!(written.encrypted && !written.locked);
@@ -302,7 +305,7 @@ async fn an_encrypted_message_is_forwarded_with_its_attachment() {
     assert_eq!(forward.parts.len(), 1);
     assert_eq!(forward.parts[0].name, written.attachments[0].name);
     let forward = EmailDraft { to: address.clone(), ..forward };
-    assert!(app.send_draft(forward).await.expect("send forward"), "forwarded encrypted");
+    assert!(app.send_draft(forward, false).await.expect("send forward").encrypted, "forwarded encrypted");
 
     let forwarded = in_sent(&format!("Fwd: {subject}")).await;
     assert!(forwarded.encrypted);

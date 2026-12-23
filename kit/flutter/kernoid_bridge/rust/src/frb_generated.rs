@@ -1602,6 +1602,7 @@ fn wire__crate__api__kernoid__Kernoid_destroy_emails_impl(
                 );
             let api_account_id = <Option<String>>::sse_decode(&mut deserializer);
             let api_ids = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_from_id = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::kernoid::KernoidError>(
@@ -1617,9 +1618,13 @@ fn wire__crate__api__kernoid__Kernoid_destroy_emails_impl(
                             }
                         }
                         let api_that_guard = api_that_guard.unwrap();
-                        let output_ok =
-                            crate::api::kernoid::Kernoid::destroy_emails(&*api_that_guard, api_account_id, api_ids)
-                                .await?;
+                        let output_ok = crate::api::kernoid::Kernoid::destroy_emails(
+                            &*api_that_guard,
+                            api_account_id,
+                            api_ids,
+                            api_from_id,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -3200,6 +3205,7 @@ fn wire__crate__api__kernoid__Kernoid_move_emails_impl(
                 );
             let api_account_id = <Option<String>>::sse_decode(&mut deserializer);
             let api_ids = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_from_id = <Option<String>>::sse_decode(&mut deserializer);
             let api_mailbox_id = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
@@ -3220,6 +3226,7 @@ fn wire__crate__api__kernoid__Kernoid_move_emails_impl(
                             &*api_that_guard,
                             api_account_id,
                             api_ids,
+                            api_from_id,
                             api_mailbox_id,
                         )
                         .await?;
@@ -4686,6 +4693,7 @@ fn wire__crate__api__kernoid__Kernoid_send_draft_impl(
                     &mut deserializer,
                 );
             let api_draft = <crate::api::kernoid::EmailDraft>::sse_decode(&mut deserializer);
+            let api_plain = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::kernoid::KernoidError>(
@@ -4701,7 +4709,8 @@ fn wire__crate__api__kernoid__Kernoid_send_draft_impl(
                             }
                         }
                         let api_that_guard = api_that_guard.unwrap();
-                        let output_ok = crate::api::kernoid::Kernoid::send_draft(&*api_that_guard, api_draft).await?;
+                        let output_ok =
+                            crate::api::kernoid::Kernoid::send_draft(&*api_that_guard, api_draft, api_plain).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -7243,6 +7252,7 @@ impl SseDecode for crate::api::kernoid::Email {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_from = <Vec<crate::api::kernoid::Address>>::sse_decode(deserializer);
+        let mut var_claimedFrom = <Vec<crate::api::kernoid::Address>>::sse_decode(deserializer);
         let mut var_to = <Vec<crate::api::kernoid::Address>>::sse_decode(deserializer);
         let mut var_cc = <Vec<crate::api::kernoid::Address>>::sse_decode(deserializer);
         let mut var_subject = <String>::sse_decode(deserializer);
@@ -7257,6 +7267,7 @@ impl SseDecode for crate::api::kernoid::Email {
         return crate::api::kernoid::Email {
             id: var_id,
             from: var_from,
+            claimed_from: var_claimedFrom,
             to: var_to,
             cc: var_cc,
             subject: var_subject,
@@ -8333,6 +8344,16 @@ impl SseDecode for crate::api::kernoid::SendPlan {
     }
 }
 
+impl SseDecode for crate::api::kernoid::Sending {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_sent = <bool>::sse_decode(deserializer);
+        let mut var_encrypted = <bool>::sse_decode(deserializer);
+        let mut var_reason = <Option<String>>::sse_decode(deserializer);
+        return crate::api::kernoid::Sending { sent: var_sent, encrypted: var_encrypted, reason: var_reason };
+    }
+}
+
 impl SseDecode for crate::api::kernoid::Shut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -9055,6 +9076,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::kernoid::Email {
         [
             self.id.into_into_dart().into_dart(),
             self.from.into_into_dart().into_dart(),
+            self.claimed_from.into_into_dart().into_dart(),
             self.to.into_into_dart().into_dart(),
             self.cc.into_into_dart().into_dart(),
             self.subject.into_into_dart().into_dart(),
@@ -9610,6 +9632,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::kernoid::SendPlan> for crate:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::kernoid::Sending {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.sent.into_into_dart().into_dart(),
+            self.encrypted.into_into_dart().into_dart(),
+            self.reason.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::kernoid::Sending {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::kernoid::Sending> for crate::api::kernoid::Sending {
+    fn into_into_dart(self) -> crate::api::kernoid::Sending {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::kernoid::Shut {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -10119,6 +10158,7 @@ impl SseEncode for crate::api::kernoid::Email {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.id, serializer);
         <Vec<crate::api::kernoid::Address>>::sse_encode(self.from, serializer);
+        <Vec<crate::api::kernoid::Address>>::sse_encode(self.claimed_from, serializer);
         <Vec<crate::api::kernoid::Address>>::sse_encode(self.to, serializer);
         <Vec<crate::api::kernoid::Address>>::sse_encode(self.cc, serializer);
         <String>::sse_encode(self.subject, serializer);
@@ -10931,6 +10971,15 @@ impl SseEncode for crate::api::credentials::RequestedCredential {
 impl SseEncode for crate::api::kernoid::SendPlan {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.encrypted, serializer);
+        <Option<String>>::sse_encode(self.reason, serializer);
+    }
+}
+
+impl SseEncode for crate::api::kernoid::Sending {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.sent, serializer);
         <bool>::sse_encode(self.encrypted, serializer);
         <Option<String>>::sse_encode(self.reason, serializer);
     }

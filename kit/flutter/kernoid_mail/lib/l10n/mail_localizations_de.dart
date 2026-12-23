@@ -62,6 +62,25 @@ class MailLocalizationsDe extends MailLocalizations {
   String get willEncrypt => 'Wird Ende-zu-Ende verschlüsselt und signiert gesendet.';
 
   @override
+  String sendPlainAsk(String reason) {
+    return 'Diese Nachricht wird nicht Ende-zu-Ende verschlüsselt: $reason. Trotzdem senden?';
+  }
+
+  @override
+  String get sendPlain => 'Unverschlüsselt senden';
+
+  @override
+  String get discardAsk => 'Diese Nachricht wurde nicht gesendet. Verwerfen?';
+
+  @override
+  String get discard => 'Verwerfen';
+
+  @override
+  String claimedFrom(String who) {
+    return 'Im Inneren nennt diese Nachricht einen anderen Absender: $who. Sie kam von der oben gezeigten Adresse – vertraue der anderen nicht.';
+  }
+
+  @override
   String wontEncrypt(String reason) {
     return 'Nicht Ende-zu-Ende verschlüsselt: $reason';
   }
