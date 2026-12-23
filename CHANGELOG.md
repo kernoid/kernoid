@@ -49,6 +49,8 @@ reactivates the account.
 - **Notifications in the web app** (KPR 0019, 5): the inbox behind a bell, and on the account page how one hears of each
   kind. The service worker shows notices and reminders too; subscriptions made earlier are extended at the next visit.
 - The web app shows private events in shared calendars as busy instead of as events without a subject.
+- **One's own data in the web app** (KPR 0020), on the account page: a copy of it as an archive, erasing the account where
+  the tenant allows it, one's requests with their state, and consents.
 - The web app asks before it deletes something in a dialog of its own instead of the browser's: with what follows from a
   yes, a button that says what it does, and the keyboard on Cancel.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
