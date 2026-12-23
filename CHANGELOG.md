@@ -7,16 +7,13 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0161). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0114 to 0161; from 0.9.0 also 0113, see 0.9.1). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 **Behind a reverse proxy, name it in `http.trusted_proxies`:** requests without a login are now bounded per client address
 (below), and a proxy kernoid does not know makes all clients one.
 **Set a rule for the new service `calendars`, or grant it alone, only once every process runs the new version:** 0.9 cannot
 read either. Nothing else about services needs care while both run.
-Clients of calendars shared with someone fetch these once anew. Accounts restricted by 0.9.0 (an erasure in its grace
-period or held) count as deactivated: if such a request is withdrawn or released afterwards, an administrator
-reactivates the account.
 
 ### Added
 
@@ -325,7 +322,7 @@ reactivates the account.
     `Reach`; `relying::Settings` has a field `trust_proxy`;
     `kernoid_client::Error::from` takes `kernoid_http::Error`.
 - New streams are named after their first key (KPR 0012, 19), at a relay too. The store of a device goes to version 6 when it is opened.
-- `kernoid_client::e2e::Vaults::open` takes that key: no store of vaults is written in the clear any more. A program's
+- `kernoid_client::e2e::Vaults::open` takes the key the device's store is sealed with (`Store::open_sealed`): no store of vaults is written in the clear any more. A program's
   own `StreamBackend` gets `set_purging`, `StreamState` the field `purging`.
 - **`kernoid_platform::jobs`:** `Queue::new` takes a pool of either database or a `Db`, `add` and `schedule` a connection or
   transaction of either; `Queue::pool` and `channel` are gone (`db`, `listen`). `QueueError::Database` holds
@@ -526,21 +523,57 @@ reactivates the account.
 - An OpenPGP vault shared with a group gives its key to the group's members, as vaults on spaces do.
 - The relay refuses the devices of a deactivated account, or of an account of a deactivated tenant, in a vault (`401`)
   – until now they read and wrote on until a member's app removed the person.
-- **Input that took a parser down or kept it busy**, found by the fuzzing above. A message or an invitation from anyone
-  could carry the first six, so update:
-  - calendars and contact cards with blocks nested without end ended the process; now 16 deep at most;
+- A job with a deduping key that failed or lost its lease while another of its key waited could neither end nor be taken
+  back – and held up taking back every other lost lease. It ends cancelled now; the one waiting does its work.
+- A runner's log line or an error with a NUL character was refused by the database; the character is replaced.
+- The terminal app's export of contacts wrote those of an address book several times when own and shared books were
+  listed together.
+- **Two changes at the same moment to one event or contact overwrote each other** (JMAP; two devices, or an answer to an
+  invitation while its organizer changed it): each was worked out from what it had read and stored over what had come in
+  between. Now both are kept; of the same property the later one stays. A change of an object with a move to another
+  calendar or address book is one change. Two CalDAV writes with the same `If-Schedule-Tag-Match` could both be stored
+  and send their messages; one gets 412 now. In Rust: `Groupware::change_event` and `change_contact`,
+  `GroupwareError::Changed`.
+- The terminal app no longer locks an unlocked key again when something arrives while another area is open.
+
+### Security
+
+- A new password, a second factor's reset, and what else administrators do to another account were checked before the
+  transaction, not in it: two changes at the same moment could get around the check for the last administrator.
+
+## [0.9.1] – 2026-12-22
+
+Security and corrections. **Update every installation that receives mail or shares calendars.** **Upgrading:** run
+`kernoid migrate` (migration 0113). Clients of calendars shared with someone fetch these once anew.
+Accounts restricted by 0.9.0 (an erasure in its grace period or held) count as deactivated: if such a request is
+withdrawn or released afterwards, an administrator reactivates the account.
+
+### Security
+
+- **Input that ended the process or kept it busy**, found by fuzzing kernoid's own parsers. An invitation in a mail from
+  anyone whose domain passes DMARC could carry the first four:
+  - calendars and contact cards with blocks nested without end overflowed the stack and ended the process; now 16 deep
+    at most;
   - a recurrence rule with a `BYDAY` that ends within a character panicked;
   - rules that recur by the second, or ask for millions of occurrences a year, were followed one by one; now there is a
     budget of work – what lies beyond it is reported as incomplete – and the time before the range asked for is passed
     over;
   - many overrides of events, and many folded lines, took time with their square;
-  - so did subjects of nothing but list markers;
-  - and domain labels of thousands of characters; now 1,000 at most;
+  - so did subjects of nothing but list markers, and domain labels of thousands of characters – now 1,000 at most;
   - `nameMatch` of files with many `*`, IMAP sequence sets with thousands of ranges, CBOR maps with many keys or great
     lengths announced, and ZIP archives with entries over the same bytes or places beyond any archive.
-- A job with a deduping key that failed or lost its lease while another of its key waited could neither end nor be taken
-  back – and held up taking back every other lost lease. It ends cancelled now; the one waiting does its work.
-- A runner's log line or an error with a NUL character was refused by the database; the character is replaced.
+- **Private and confidential events in shared calendars** (KPR 0004, 9.1): `CLASS` / `privacy` was stored but not
+  applied – whoever a calendar was shared with at `read` or more could read title, description, place and participants
+  of private events and see confidential ones, over CalDAV and JMAP, and with `write` change them. Now others see of a
+  private event only its time, and nothing of a confidential one – in reading, search, synchronization, copies and
+  free/busy –, and only the owner of the calendar changes either. `*/changes` of calendars and contacts no longer names
+  objects of collections that are not shared with the caller. An unknown `privacy` counts as private and is no longer
+  dropped.
+- `kernoid-groupware`: reading and writing events takes a `Viewer` – the owner, or a guest – instead of the account's
+  id.
+
+### Fixed
+
 - `kernoid-crypt` in WebAssembly no longer chooses where random numbers come from: every use of `seal` or `secret` on
   `wasm32-unknown-unknown` turned on getrandom's `wasm_js`, so that a program with a backend of its own did not compile.
   Only `openpgp-wasm`, made for web pages, does it still. A program for the browser that relied on it adds
@@ -561,29 +594,6 @@ reactivates the account.
   events; the terminal app 0.9.0 cannot import more than 500 at once into this release.
 - The SDK reads a file store of more than 500 files and folders (`kernoid_client::files::snapshot`) – before, the first
   synchronization of such a store failed with `requestTooLarge`.
-- The terminal app's export of contacts wrote those of an address book several times when own and shared books were
-  listed together.
-- **Two changes at the same moment to one event or contact overwrote each other** (JMAP; two devices, or an answer to an
-  invitation while its organizer changed it): each was worked out from what it had read and stored over what had come in
-  between. Now both are kept; of the same property the later one stays. A change of an object with a move to another
-  calendar or address book is one change. Two CalDAV writes with the same `If-Schedule-Tag-Match` could both be stored
-  and send their messages; one gets 412 now. In Rust: `Groupware::change_event` and `change_contact`,
-  `GroupwareError::Changed`.
-- The terminal app no longer locks an unlocked key again when something arrives while another area is open.
-
-### Security
-
-- A new password, a second factor's reset, and what else administrators do to another account were checked before the
-  transaction, not in it: two changes at the same moment could get around the check for the last administrator.
-- **Private and confidential events in shared calendars** (KPR 0004, 9.1): `CLASS` / `privacy` was stored but not
-  applied – whoever a calendar was shared with at `read` or more could read title, description, place and participants
-  of private events and see confidential ones, over CalDAV and JMAP, and with `write` change them. Now others see of a
-  private event only its time, and nothing of a confidential one – in reading, search, synchronization, copies and
-  free/busy –, and only the owner of the calendar changes either. `*/changes` of calendars and contacts no longer names
-  objects of collections that are not shared with the caller. An unknown `privacy` counts as private and is no longer
-  dropped.
-- `kernoid-groupware`: reading and writing events takes a `Viewer` – the owner, or a guest – instead of the account's
-  id.
 
 ## [0.9.0] – 2026-12-20
 
@@ -1933,7 +1943,8 @@ Marked `OPEN` in the documentation, among them: public links to files, resumable
 OAUTHBEARER and LDAP, IMAP `SORT` and `THREAD`, a week and a day view, an audit log in the web app, a Kubernetes
 operator – planned for 0.2.
 
-[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/kernoid/kernoid/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/kernoid/kernoid/compare/v0.8.6...v0.9.0
 [0.8.6]: https://github.com/kernoid/kernoid/compare/v0.8.5...v0.8.6
 [0.8.5]: https://github.com/kernoid/kernoid/compare/v0.8.4...v0.8.5
