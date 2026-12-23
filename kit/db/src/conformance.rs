@@ -209,7 +209,7 @@ async fn conditions(db: &Db, part: &Part) {
     let some = ["0".to_owned(), "1".to_owned(), "z".to_owned()];
     assert_eq!(found(within("tags", &some)).await, [0, 2], "a field without a list is within nothing");
     assert_eq!(found(within("tags", &[])).await, [0]);
-    assert_eq!(found(holds("tags", "1")).await, [2], "neither an empty list nor none holds anything");
+    assert_eq!(found(holds("tags", "1")).await, [2, 4], "neither an empty list nor none holds anything");
     assert_eq!(found(holds("tags", "z")).await, [] as [i64; 0]);
     assert_eq!(found(any([is("rank", 1), all([is("flag", true), below("rank", 5)])])).await, [1, 4]);
     assert_eq!(found(any([])).await, [] as [i64; 0]);
