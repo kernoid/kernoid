@@ -318,12 +318,25 @@ fn multipart(subtype: &str, parts: &[String]) -> String {
     out
 }
 
-/// A file name for the plain `name`/`filename` parameters: ASCII, quotes and backslashes replaced.
+/// A file name for the plain `name`/`filename` parameters: ASCII, with quotes, backslashes and control characters
+/// replaced.
 fn ascii_name(name: &str) -> String {
-    name.chars().map(|c| if c.is_ascii() && !matches!(c, '"' | '\\' | '\r' | '\n') { c } else { '_' }).collect()
+    name.chars().map(|c| if matches!(c, ' '..='~') && !matches!(c, '"' | '\\') { c } else { '_' }).collect()
 }
 
 /// RFC 2231's percent-encoding of UTF-8.
 fn percent(text: &str) -> String {
     kernoid_codec::percent::encode(text, &kernoid_codec::percent::ATTRIBUTE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::body;
+
+    #[test]
+    fn a_file_name_brings_no_control_characters_into_the_header() {
+        let part = body("text/plain", Some("a\0b\tc\x1bd\x7fe\"f\\g\r\nh.txt"), b"x");
+        assert_eq!(part.matches("name=\"a_b_c_d_e_f_g__h.txt\"").count(), 2, "{part:?}");
+        assert!(part.chars().all(|c| !c.is_control() || matches!(c, '\r' | '\n')), "{part:?}");
+    }
 }
