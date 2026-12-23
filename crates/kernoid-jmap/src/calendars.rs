@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
+    attached::{Known, Within, show},
     contacts::only_one,
     instances::{self, Named},
     js,
@@ -140,6 +141,7 @@ fn zone_of(zones: &Zones, calendar: Uuid) -> TimeZone {
 /// An event, or the instance of it that `named` names, as `CalendarEvent/get` shows it; `None` if there is none.
 fn event_object(id: &str, named: &Named, event: &EventInfo, text: &str, zones: &Zones) -> Option<Object> {
     let mut object = js::event_to_json(text)?;
+    show(&mut object, Within::Links, Some(event.id));
     let calendar = kernoid_pim::ical::parse(text).ok()?;
     let zone = zone_of(zones, event.calendar);
     let occurrence = match &named.instance {
@@ -479,6 +481,7 @@ impl Context<'_> {
         object.entry("@type").or_insert(json!("Event"));
         check_type(&object)?;
         object.entry("uid").or_insert_with(|| json!(format!("{}@kernoid", Uuid::now_v7())));
+        self.attach(groupware, access.viewer(), Within::Links, &mut object, &Known::new()).await?;
         let text = js::json_to_event(&object).map_err(SetError::invalid)?;
         let event = if schedule {
             groupware.refuse_unsent(access.owner, None, Some(&text)).await?;
@@ -537,10 +540,12 @@ impl Context<'_> {
         let mut changed = None;
         if !patch.is_empty() {
             let mut object = js::event_to_json(&text).ok_or_else(|| SetError::invalid("unreadable"))?;
+            let known = show(&mut object, Within::Links, Some(id));
             js::patch(&mut object, &patch).map_err(SetError::invalid)?;
             if patch.keys().any(|key| key == "@type") {
                 check_type(&object)?;
             }
+            self.attach(groupware, viewer, Within::Links, &mut object, &known).await?;
             let new = js::json_to_event(&object).map_err(SetError::invalid)?;
             if schedule {
                 groupware.refuse_unsent(access.owner, Some(&text), Some(&new)).await?;
@@ -624,8 +629,11 @@ impl Context<'_> {
             if get.ids.as_ref().is_some_and(|ids| !ids.contains(&id)) {
                 continue;
             }
-            let event =
-                groupware.notification_data(owner, note.id).await.ok().and_then(|text| js::event_to_json(&text));
+            let event = groupware.notification_data(owner, note.id).await.ok();
+            let mut event = event.and_then(|text| js::event_to_json(&text));
+            if let Some(event) = &mut event {
+                show(event, Within::Links, None);
+            }
             let object = json!({
                 "id": id,
                 "created": note.created_at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),

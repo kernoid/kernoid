@@ -4,6 +4,7 @@
 //! 13) and files (KPR 0005, 8). HTTP, authentication and the push stream are the server's; this crate takes a caller that is logged
 //! in already.
 
+mod attached;
 pub mod blob;
 mod blob_methods;
 mod calendars;

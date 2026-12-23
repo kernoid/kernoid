@@ -90,6 +90,9 @@ pub enum GroupwareError {
     /// An object names an attachment that is not there, or not for who writes it (KPR 0004, 20).
     #[error("an attachment does not exist")]
     NoAttachment,
+    /// An invitation goes to somebody who cannot fetch what is attached here (KPR 0004, 20).
+    #[error("attachments go with an invitation to people elsewhere, up to 5 MiB in all: attach less, or a link")]
+    InvitationTooLarge,
     /// Messages were asked for that can only go by mail (KPR 0004, 7).
     #[error("this account has no mail: it neither sends nor receives invitations")]
     NoMail,

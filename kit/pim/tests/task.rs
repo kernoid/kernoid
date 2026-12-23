@@ -179,9 +179,8 @@ fn relations_keep_what_they_do_not_show() {
 
 #[test]
 fn links_to_something_else_and_foreign_lines_are_kept() {
-    let task = read(&vtodo(
-        "LINK;LINKREL=SOURCE;VALUE=UID:other\nX-KERNOID-EXTERNAL;X-PROGRAM=p:not json\nX-MINE;X-P=1:v\nATTACH;ENCODING=BASE64;VALUE=BINARY:AAEC",
-    ));
+    let task =
+        read(&vtodo("LINK;LINKREL=SOURCE;VALUE=UID:other\nX-KERNOID-EXTERNAL;X-PROGRAM=p:not json\nX-MINE;X-P=1:v"));
     assert!(!task.contains_key("links") && !task.contains_key("kernoid:external"));
     let text = write(&task);
     for line in ["LINK;LINKREL=SOURCE;VALUE=UID:other", "X-KERNOID-EXTERNAL;X-PROGRAM=p:not json", "X-MINE;X-P=1:v"] {
@@ -314,7 +313,8 @@ fn what_a_task_may_not_say() {
         ("recurrenceOverrides", json!({ "recurrenceOverrides": [] })),
         ("start", json!({ "recurrenceRule": { "frequency": "daily" }, "due": "2026-11-05T09:00:00" })),
         ("links/a", json!({ "links": { "a": { "href": "nowhere" } } })),
-        ("links/a", json!({ "links": { "a": { "blobId": "b" } } })),
+        ("links/a", json!({ "links": { "a": { "blobId": "b", "href": "https://example.com" } } })),
+        ("links/a", json!({ "links": { "a": { "blobId": 7 } } })),
         ("relatedTo/u", json!({ "relatedTo": { "u": { "relation": { "parent": true }, "gap": "P1D" } } })),
         ("relatedTo/u", json!({ "relatedTo": { "u": { "relation": { "depends-on": true }, "gap": "P1D" } } })),
         ("relatedTo/u", json!({ "relatedTo": { "u": { "relation": { "finishtostart": true }, "gap": "soon" } } })),
@@ -364,4 +364,32 @@ fn an_instance_of_a_series() {
 
     assert_eq!(jscalendar::instance_parts("s_20261109T180000"), Some(("s", "2026-11-09T18:00:00".to_owned())));
     assert_eq!((jscalendar::instance_parts("s"), jscalendar::instance_parts("s_x")), (None, None));
+}
+
+/// What is attached (RFC 5545, 3.8.1.1; RFC 8607, 4.3): its size is kept, and a content in the object is a `data:` URI.
+#[test]
+fn attachments_there_and_back() {
+    let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VTODO\r\nUID:a\r\nDTSTAMP:20261101T080000Z\r\n\
+        SUMMARY:Read\r\nATTACH;FMTTYPE=text/plain;SIZE=10;FILENAME=a.txt:https://example.org/a\r\n\
+        ATTACH;FMTTYPE=text/plain;ENCODING=BASE64;VALUE=BINARY:aGVs\r\n bG8=\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    for text in
+        [text.to_owned(), text.replace("VTODO", "VEVENT").replace("SUMMARY", "DTSTART:20261110T100000Z\r\nSUMMARY")]
+    {
+        let object = read(&text);
+        let links: Vec<&Value> = object["links"].as_object().unwrap().values().collect();
+        let linked = links.iter().find(|link| link["href"] == "https://example.org/a").unwrap();
+        assert_eq!(linked["size"], 10, "{object:?}");
+        assert!(links.iter().any(|link| link["href"] == "data:text/plain;base64,aGVsbG8="), "{object:?}");
+        let back = write(&object);
+        assert!(back.contains("SIZE=10"), "{back}");
+        let inline = back.lines().find(|line| line.ends_with(":aGVsbG8=")).unwrap_or_else(|| panic!("{back}"));
+        for param in ["ENCODING=BASE64", "VALUE=BINARY", "FMTTYPE=text/plain"] {
+            assert!(inline.contains(param), "{inline}");
+        }
+        // One is changed by its id: the others keep theirs when it is gone.
+        let mut less = object.clone();
+        let (gone, stays) = ("k1", object["links"]["k2"].clone());
+        less["links"].as_object_mut().unwrap().remove(gone);
+        assert_eq!(read(&write(&less))["links"], json!({ "k2": stays }));
+    }
 }

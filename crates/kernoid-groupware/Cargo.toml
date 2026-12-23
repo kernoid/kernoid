@@ -17,6 +17,7 @@ bytes = "1.12.1"
 futures-util = { version = "0.3.34", default-features = false }
 jiff = { version = "1.0.1", features = ["serde", "tzdb-bundle-always"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
+kernoid-codec = { version = "0.9.0", path = "../../kit/codec", features = ["base64"] }
 kernoid-mail = { version = "0.9.0", path = "../kernoid-mail" }
 # iCalendar, vCard, recurrences, JSCalendar and JSContact – the kit's library (MIT), by path as kernoid-crypt.
 kernoid-pim = { version = "0.9.0", path = "../../kit/pim" }

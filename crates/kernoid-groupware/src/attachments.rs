@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use bytes::Bytes;
 use futures_util::Stream;
 use jiff::Timestamp;
-use kernoid_mail::StoreChange;
+use kernoid_mail::{Recipient, StoreChange};
 use kernoid_pim::{Component, Property, ical, vcard};
 use kernoid_store::{
     BlobError, garbage,
@@ -22,10 +22,13 @@ use kernoid_store::{
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Groupware, GroupwareError, Level, Result, Viewer, contact_path, event_path};
+use crate::{Groupware, GroupwareError, Level, Result, Viewer, contact_path, event_path, scheduling::ItipMessage};
 
 /// Most attachments one object names.
 pub const MAX_ATTACHMENTS: usize = 20;
+
+/// The most bytes of contents that go out in one invitation (KPR 0004, 20).
+const MAX_SENT: u64 = 5 * 1024 * 1024;
 
 /// The scheme of the URI that names a content in a stored object. It is never sent: each protocol above puts its own
 /// address in its place.
@@ -133,6 +136,23 @@ pub(crate) fn rewritten(text: &str, mut change: impl FnMut(&mut Property, Uuid) 
         out.push_str(&card.to_string());
     }
     Some(out)
+}
+
+/// An object without what names contents: a text from outside names none of ours.
+pub(crate) fn without(text: &str) -> Option<String> {
+    rewritten(text, |_, _| false)
+}
+
+/// A property with the content in it, as RFC 5545 (3.8.1.1) has it.
+fn embed(property: &mut Property, content: &[u8]) {
+    if !property.is("ATTACH") && !property.is("IMAGE") {
+        // A LINK holds no content.
+        property.name = "ATTACH".into();
+        property.remove_param("LINKREL");
+    }
+    property.set_param("ENCODING", "BASE64");
+    property.set_param("VALUE", "BINARY");
+    property.value = kernoid_codec::base64::STANDARD.encode(content);
 }
 
 /// Holds, until the transaction ends, what decides whether parts are still named: the rows of several accounts may
@@ -372,39 +392,7 @@ impl Groupware {
         .fetch_optional(self.pool())
         .await?
         .ok_or(MISSING)?;
-        let uses = sqlx::query!(
-            r#"SELECT u.event_id, coalesce(e.component, '') AS "component!",
-                      coalesce(e.calendar_id, c.addressbook_id) AS "collection!"
-               FROM groupware_blob_uses u
-               LEFT JOIN calendar_events e ON e.id = u.event_id LEFT JOIN contacts c ON c.id = u.contact_id
-               WHERE u.blob_id = $1"#,
-            id,
-        )
-        .fetch_all(self.pool())
-        .await?;
-        let access = self.access(user, account).await?;
-        let mut readable = false;
-        for used in uses {
-            let wanted = match used.event_id {
-                Some(_) if used.component == "VTODO" => of.tasks,
-                Some(_) => of.events,
-                None => of.contacts,
-            };
-            if !wanted || !access.allows(used.collection, Level::Read) {
-                continue;
-            }
-            readable = match used.event_id {
-                Some(event) if !access.owned => {
-                    let shown = self.event_data(access.viewer(), &[event]).await?.pop();
-                    shown.is_some_and(|(_, text)| named(&text).contains(&id))
-                }
-                _ => true,
-            };
-            if readable {
-                break;
-            }
-        }
-        if !readable {
+        if self.uses(user, account, id, of, true).await?.is_empty() {
             return Err(MISSING);
         }
         let sha256 = row.sha256.as_slice().try_into().map_err(|_| GroupwareError::Unreadable)?;
@@ -417,6 +405,65 @@ impl Groupware {
             prefix: row.prefix,
             stored: Stored { parts: row.parts as u32, size: row.size as u64, sha256 },
         })
+    }
+
+    /// The objects of `account` that name a content and are shown to `user` with it, of the kinds in `of`, each with its
+    /// JMAP type.
+    pub async fn attached_to(
+        &self,
+        user: Uuid,
+        account: Uuid,
+        id: Uuid,
+        of: AttachedTo,
+    ) -> Result<Vec<(Uuid, &'static str)>> {
+        self.uses(user, account, id, of, false).await
+    }
+
+    /// [`Self::attached_to`], or only the first of them.
+    async fn uses(
+        &self,
+        user: Uuid,
+        account: Uuid,
+        id: Uuid,
+        of: AttachedTo,
+        first: bool,
+    ) -> Result<Vec<(Uuid, &'static str)>> {
+        let uses = sqlx::query!(
+            r#"SELECT u.event_id, u.contact_id, coalesce(e.component, '') AS "component!",
+                      coalesce(e.calendar_id, c.addressbook_id) AS "collection!"
+               FROM groupware_blob_uses u JOIN groupware_blobs b ON b.id = u.blob_id
+               LEFT JOIN calendar_events e ON e.id = u.event_id LEFT JOIN contacts c ON c.id = u.contact_id
+               WHERE u.blob_id = $1 AND b.account_id = $2 ORDER BY u.event_id, u.contact_id"#,
+            id,
+            account,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        let access = self.access(user, account).await?;
+        let mut shown = Vec::new();
+        for used in uses {
+            let (object, kind, wanted) = match (used.event_id, used.contact_id) {
+                (Some(task), _) if used.component == "VTODO" => (task, "Task", of.tasks),
+                (Some(event), _) => (event, "CalendarEvent", of.events),
+                (None, Some(contact)) => (contact, "ContactCard", of.contacts),
+                (None, None) => continue,
+            };
+            if !wanted || !access.allows(used.collection, Level::Read) {
+                continue;
+            }
+            // Others' events may be shown without it (KPR 0004, 9.1).
+            if used.event_id.is_some() && !access.owned {
+                let found = self.event_data(access.viewer(), &[object]).await?.pop();
+                if !found.is_some_and(|(_, text)| named(&text).contains(&id)) {
+                    continue;
+                }
+            }
+            shown.push((object, kind));
+            if first {
+                break;
+            }
+        }
+        Ok(shown)
     }
 
     /// The bytes of a content from `start` to `end` (exclusive), as they are read.
@@ -462,7 +509,10 @@ impl Groupware {
         let tenant = read.tenant();
         read.finish().await?;
         if tenant != attachment.tenant {
-            return Err(GroupwareError::NoAttachment);
+            // Sealed with another key: a copy.
+            let content = self.read_attachment(attachment, 0, attachment.size);
+            let (user, media_type) = (writer.user(), &attachment.media_type);
+            return Ok(self.store_attachment(user, account, media_type, content, attachment.size).await?.id);
         }
         let taken = Attachment { id: Uuid::now_v7(), account, ..attachment.clone() };
         Ok(self.stage(writer.user(), taken).await?.id)
@@ -489,6 +539,60 @@ impl Groupware {
             None => false,
         });
         Ok(rewritten.unwrap_or(text))
+    }
+
+    /// Whether invitations can be sent with what is attached: whoever is not of this installation gets the contents in
+    /// the message. Asked before the change is made that sends them.
+    pub(crate) async fn check_sent(&self, messages: &[ItipMessage]) -> Result<()> {
+        for message in messages {
+            let ids: Vec<Uuid> = named_in(&message.message).into_iter().collect();
+            if ids.is_empty() || self.sizes(&ids).await? <= MAX_SENT {
+                continue;
+            }
+            for to in &message.to {
+                if matches!(self.mail().resolve_recipient(&to.to_lowercase()).await?, Recipient::NotLocal) {
+                    return Err(GroupwareError::InvitationTooLarge);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn sizes(&self, ids: &[Uuid]) -> Result<u64> {
+        let sum = sqlx::query_scalar!(
+            r#"SELECT coalesce(sum(size), 0)::bigint AS "sum!" FROM groupware_blobs WHERE id = ANY($1)"#,
+            ids,
+        )
+        .fetch_one(self.pool())
+        .await?;
+        Ok(sum as u64)
+    }
+
+    /// An object of the account as it goes out by mail: with the contents in it, or without them if they are too large –
+    /// [`Self::check_sent`] sees to it that nobody misses them.
+    pub(crate) async fn with_contents(&self, account: Uuid, text: &str) -> Result<String> {
+        let ids: Vec<Uuid> = named(text).into_iter().collect();
+        if ids.is_empty() {
+            return Ok(text.to_owned());
+        }
+        let mut contents = std::collections::BTreeMap::new();
+        if self.sizes(&ids).await? <= MAX_SENT {
+            for id in ids {
+                match self.attachment(account, account, id, AttachedTo::ANY).await {
+                    Ok(found) => drop(contents.insert(id, self.attachment_bytes(&found).await?)),
+                    Err(GroupwareError::NoAttachment) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        let sent = rewritten(text, |property, id| match contents.get(&id) {
+            Some(content) => {
+                embed(property, content);
+                true
+            }
+            None => false,
+        });
+        Ok(sent.unwrap_or_else(|| text.to_owned()))
     }
 
     /// Counts again what objects name that a process of an earlier version changed, gives up what no object names, and

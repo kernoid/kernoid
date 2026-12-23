@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Blobs (RFC 8620, 6): an email's raw message (`m-…`), one of its parts (`p-…-n`), an upload (`u-…`), or the
-//! content of a file (`f-…`, KPR 0005, 8).
+//! Blobs (RFC 8620, 6): an email's raw message (`m-…`), one of its parts (`p-…-n`), an upload (`u-…`), the
+//! content of a file (`f-…`, KPR 0005, 8), or what is attached to events, tasks and contacts (`a-…`, `i-…`, KPR 0004, 20).
 
 use bytes::Bytes;
 use futures_util::{Stream, stream};
@@ -8,6 +8,7 @@ use kernoid_mime::{Kind, Message, PartRef};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use kernoid_groupware::attachments::AttachedTo;
 use kernoid_mail::{Access, EmailInfo, Rights};
 
 use crate::{Caller, Jmap};
@@ -20,6 +21,10 @@ pub enum BlobId {
     Upload(Uuid),
     /// The content of a file, by its content id.
     File(Uuid),
+    /// What is attached to events, tasks and contacts (KPR 0004, 20).
+    Attachment(Uuid),
+    /// A content in the text of an event, task or contact, by the object's id and the start of the content's digest.
+    Inline(Uuid, [u8; 16]),
 }
 
 impl BlobId {
@@ -32,6 +37,14 @@ impl BlobId {
         }
         if let Some(id) = value.strip_prefix("f-") {
             return Uuid::parse_str(id).ok().map(Self::File);
+        }
+        if let Some(id) = value.strip_prefix("a-") {
+            return Uuid::parse_str(id).ok().map(Self::Attachment);
+        }
+        if let Some(rest) = value.strip_prefix("i-") {
+            let (id, digest) = rest.rsplit_once('-')?;
+            let digest = kernoid_codec::hex::decode(digest).ok()?.try_into().ok()?;
+            return Some(Self::Inline(Uuid::parse_str(id).ok()?, digest));
         }
         let rest = value.strip_prefix("p-")?;
         let (id, part) = rest.rsplit_once('-')?;
@@ -46,6 +59,8 @@ impl std::fmt::Display for BlobId {
             Self::Part(id, part) => write!(f, "p-{id}-{part}"),
             Self::Upload(id) => write!(f, "u-{id}"),
             Self::File(id) => write!(f, "f-{id}"),
+            Self::Attachment(id) => write!(f, "a-{id}"),
+            Self::Inline(id, digest) => write!(f, "i-{id}-{}", kernoid_codec::hex::encode(digest)),
         }
     }
 }
@@ -173,7 +188,7 @@ impl Download {
         Ok(Bytes::from(out))
     }
 
-    fn whole(content: Bytes, kind: Option<String>, range: Option<(u64, Option<u64>)>) -> Self {
+    pub(crate) fn whole(content: Bytes, kind: Option<String>, range: Option<(u64, Option<u64>)>) -> Self {
         let size = content.len() as u64;
         let (start, end) = bounds(size, range);
         let part = content.slice(start as usize..end as usize);
@@ -192,15 +207,17 @@ pub(crate) fn bounds(size: u64, range: Option<(u64, Option<u64>)>) -> (u64, u64)
     }
 }
 
-/// What the caller may do in an account: with its mail, with its files.
+/// What the caller may do in an account: with its mail, with its files, with its calendars and address books.
 struct Reach {
     owner: Uuid,
     mail: Option<Access>,
     files: Option<kernoid_files::FileAccess>,
+    /// Something of them is shared with the caller, and whether they may write in it.
+    groupware: Option<bool>,
 }
 
 impl Jmap {
-    /// The account the caller names, if it is theirs or – mail or files – shared with them.
+    /// The account the caller names, if it is theirs or something in it is shared with them.
     async fn reach(&self, caller: &Caller, account: &str) -> Result<Reach, BlobError> {
         let owner = Uuid::parse_str(account).map_err(|_| BlobError::Forbidden)?;
         let mail = match caller.mail {
@@ -209,10 +226,30 @@ impl Jmap {
         };
         let files = self.file_access(caller, owner).await?;
         let own = owner == caller.account && (caller.mail || caller.files || caller.calendars);
-        if mail.is_none() && files.is_none() && !own {
+        let groupware = if own { None } else { self.shared_groupware(caller, owner).await? };
+        if mail.is_none() && files.is_none() && groupware.is_none() && !own {
             return Err(BlobError::Forbidden);
         }
-        Ok(Reach { owner, mail, files })
+        Ok(Reach { owner, mail, files, groupware })
+    }
+
+    /// Whether another account shares calendars, task lists or address books with the caller – with a login for tasks
+    /// alone, only task lists count –, and whether the caller may write in one.
+    async fn shared_groupware(&self, caller: &Caller, owner: Uuid) -> Result<Option<bool>, BlobError> {
+        let Some(groupware) = self.groupware.as_ref().filter(|_| caller.calendars) else { return Ok(None) };
+        let failed = |error: kernoid_groupware::GroupwareError| match error {
+            kernoid_groupware::GroupwareError::Store(error) => BlobError::Mail(error.into()),
+            kernoid_groupware::GroupwareError::Mail(error) => BlobError::Mail(error),
+            _ => BlobError::Forbidden,
+        };
+        let access = groupware.access(caller.account, owner).await.map_err(failed)?;
+        let mut shared = access.readable();
+        if caller.tasks_only && !shared.is_empty() {
+            let lists = groupware.task_lists(access.viewer()).await.map_err(failed)?;
+            shared.retain(|id| lists.iter().any(|list| list.id == *id));
+        }
+        let writes = shared.iter().any(|id| access.allows(*id, kernoid_groupware::Level::Write));
+        Ok((!shared.is_empty()).then_some(writes))
     }
 
     /// Whether the caller may read email `id` of the store: it is in a mailbox they may read.
@@ -239,8 +276,8 @@ impl Jmap {
             other => BlobError::Mail(other),
         };
         let blob = BlobId::parse(blob).ok_or(BlobError::NotFound)?;
-        // With a login for tasks alone, only what was uploaded is there (KPR 0004, 13.6).
-        if caller.tasks_only && !matches!(blob, BlobId::Upload(_)) {
+        // With a login for tasks alone, only what was uploaded or is attached to tasks is there (KPR 0004, 13.6).
+        if caller.tasks_only && !matches!(blob, BlobId::Upload(_) | BlobId::Attachment(_) | BlobId::Inline(..)) {
             return Err(BlobError::NotFound);
         }
         let mail_access = || reach.mail.as_ref().ok_or(BlobError::NotFound);
@@ -278,11 +315,17 @@ impl Jmap {
                 Err(kernoid_files::FilesError::NotFound(_)) => Err(BlobError::NotFound),
                 Err(error) => Err(error.into()),
             },
+            BlobId::Attachment(_) | BlobId::Inline(..) if caller.calendars => {
+                // On the heap: every way that reads a blob holds this one's state.
+                Box::pin(self.attached(caller.account, account, self.attached_to(caller), blob, range)).await
+            }
+            BlobId::Attachment(_) | BlobId::Inline(..) => Err(BlobError::NotFound),
         }
     }
 
     /// Stores an upload (RFC 8620, 6.1) as it arrives; the answer names its blob. Uploads go to an account whose mail
-    /// the caller may change, or whose files it may add to or write.
+    /// the caller may change, whose files it may add to or write, or in whose calendars, task lists or address books it may
+    /// write.
     pub async fn upload<S, E>(&self, caller: &Caller, account: &str, kind: &str, content: S) -> Result<Value, BlobError>
     where
         S: Stream<Item = Result<Bytes, E>>,
@@ -296,7 +339,8 @@ impl Jmap {
             access.owned || writing(access.store) || access.nodes.values().any(|rights| writing(*rights))
         });
         let own = reach.owner == caller.account;
-        if !own && !writes_files && !reach.mail.as_ref().is_some_and(Access::may_change) {
+        let writes = writes_files || reach.groupware == Some(true);
+        if !own && !writes && !reach.mail.as_ref().is_some_and(Access::may_change) {
             return Err(BlobError::Forbidden);
         }
         let account = reach.owner;
@@ -351,6 +395,11 @@ impl Jmap {
                 files.read_all(&readable.content, self.max_size).await.ok()
             }
             BlobId::File(_) => None,
+            BlobId::Attachment(_) | BlobId::Inline(..) if access.owned => {
+                let found = Box::pin(self.attached(account, account, AttachedTo::ANY, blob, None)).await.ok()?;
+                if found.size > self.max_size { None } else { found.collect().await.ok() }
+            }
+            BlobId::Attachment(_) | BlobId::Inline(..) => None,
         }
     }
 }
@@ -378,9 +427,18 @@ mod tests {
     #[test]
     fn blob_ids_round_trip() {
         let id = Uuid::now_v7();
-        for blob in [BlobId::Email(id), BlobId::Part(id, 3), BlobId::Upload(id), BlobId::File(id)] {
+        for blob in [
+            BlobId::Email(id),
+            BlobId::Part(id, 3),
+            BlobId::Upload(id),
+            BlobId::File(id),
+            BlobId::Attachment(id),
+            BlobId::Inline(id, [7; 16]),
+        ] {
             assert_eq!(BlobId::parse(&blob.to_string()), Some(blob));
         }
-        assert_eq!(BlobId::parse("x-1"), None);
+        for wrong in ["x-1", "a-1", "i-1-07", &format!("i-{id}-07"), &format!("i-{id}")] {
+            assert_eq!(BlobId::parse(wrong), None, "{wrong}");
+        }
     }
 }

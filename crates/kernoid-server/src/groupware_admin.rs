@@ -245,6 +245,8 @@ impl From<GroupwareAdminError> for Failure {
             | GroupwareError::NotEmpty
             | GroupwareError::Held
             | GroupwareError::Private
+            | GroupwareError::NoAttachment
+            | GroupwareError::InvitationTooLarge
             | GroupwareError::GuestPrivacy
             | GroupwareError::CannotCalculateChanges => Code::BadRequest,
             _ => return Self::internal("calendars and contacts", &error),

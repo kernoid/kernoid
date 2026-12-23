@@ -174,7 +174,9 @@ impl Dav {
                 | GroupwareError::NotEmpty
                 | GroupwareError::Private
                 | GroupwareError::GuestPrivacy => status(StatusCode::FORBIDDEN),
-                error @ GroupwareError::Held => text(StatusCode::FORBIDDEN, &error.to_string()),
+                error @ (GroupwareError::Held | GroupwareError::NoAttachment | GroupwareError::InvitationTooLarge) => {
+                    text(StatusCode::FORBIDDEN, &error.to_string())
+                }
                 GroupwareError::CannotCalculateChanges => condition(StatusCode::FORBIDDEN, Condition::ValidSyncToken),
                 other => {
                     tracing::warn!(error = %other, "dav request failed");

@@ -1215,6 +1215,7 @@
    "default": [],
    "features": [],
    "depends": [
+    "kernoid-codec",
     "kernoid-mail",
     "kernoid-mime",
     "kernoid-pim",

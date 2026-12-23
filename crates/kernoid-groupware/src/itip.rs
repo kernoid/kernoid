@@ -8,7 +8,7 @@ use kernoid_pim::{Component, Property, ical};
 use uuid::Uuid;
 
 use crate::{
-    Attempts, EventChange, EventInfo, Expect, Groupware, GroupwareError, Result, Viewer, Written,
+    Attempts, EventChange, EventInfo, Expect, Groupware, GroupwareError, Result, Viewer, Written, attachments,
     event::Put,
     scheduling::{self, ItipError, Received},
 };
@@ -109,6 +109,7 @@ impl Groupware {
             }
             Err(error) => return Err(GroupwareError::Invalid(format!("scheduling: {error:?}"))),
         };
+        self.check_sent(&messages).await?;
         let changed_text = ical.to_string();
         let written = self.put(viewer, calendar, name, &changed_text, expect, Put::Scheduled).await?;
         let sent = self.send_itip(account, messages).await?;
@@ -176,6 +177,13 @@ impl Groupware {
     /// its calendars (KPR 0004, 7); returns the messages to send in turn (such as an answer to a refresh).
     /// An account without calendars only has the email.
     pub async fn receive_itip(&self, account: Uuid, sender: &str, text: &str) -> Result<usize> {
+        // What names contents of an account here did not come by mail.
+        let named = attachments::without(text);
+        self.receive_own_itip(account, sender, named.as_deref().unwrap_or(text)).await
+    }
+
+    /// [`Self::receive_itip`] of a message this installation made, which may name contents of the account.
+    pub(crate) async fn receive_own_itip(&self, account: Uuid, sender: &str, text: &str) -> Result<usize> {
         if !self.has_calendars(account).await? {
             return Ok(0);
         }

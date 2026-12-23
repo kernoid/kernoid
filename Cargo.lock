@@ -2442,6 +2442,7 @@ dependencies = [
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",
+ "kernoid-codec",
  "kernoid-mail",
  "kernoid-mime",
  "kernoid-pim",

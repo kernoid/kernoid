@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0160). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0170). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 **Behind a reverse proxy, name it in `http.trusted_proxies`:** requests without a login are now bounded per client address
@@ -20,6 +20,12 @@ reactivates the account.
 
 ### Added
 
+- **Attachments of events and tasks, pictures of contacts** (KPR 0004, 20; migration 0170): `links` and `media` take a
+  `blobId` over JMAP – an upload, a file, a part of an email –, also for one instance of a series. The content is kept with the
+  object, counts towards the quota of the account it is in, is open to whoever may read the object and to nobody else,
+  and is gone with the last object that names it. At most 20 per object, each up to `maxSizeUpload`, pictures up to 5 MiB.
+  Invitations to accounts of the installation bring them along; to people elsewhere they go in the message, up to 5 MiB in
+  all – more is refused. Encrypted collections take none yet.
 - **`calendars` is an account's service of its own** (KPR 0003, 4; migration 0152) beside `mail` and `files`: calendars, tasks
   and contacts, for people without a mailbox too – who registered with an address from elsewhere or came through a provider.
   A tenant gives it to everybody with the rule `calendars: all`. Who has or gets mail keeps calendars as before: by default
@@ -272,6 +278,9 @@ reactivates the account.
 
 ### Changed
 
+- **Contents inside events, tasks and contacts are answered as blobs** over JMAP, as RFC 9610 wants it: a photo another program
+  wrote into a contact, or a file into an event, has a `blobId` to download it by instead of a `data:` URI with all of it.
+  What is stored does not change. For programs that showed `uri` as it was.
 - `kernoid-relay`: what only a relay inside kernoid needs – `Relay::new`, `holder`, `remove_destroyed_vaults` – is in the
   feature `installation`, on by default.
 - Certificates from files (`mail.tls`, and `http.tls` beside ACME) are refused, with a message, when the key is another's; a changed pair
@@ -457,7 +466,8 @@ reactivates the account.
   events, tasks, contacts, their collections and files, also when sharing is all that changes; such a call answers
   `stateMismatch` and changes nothing. `ifFromInState` of `Task/copy` and `FileNode/copy` holds for what is copied, and
   `FileNode/copy` reads `destroyFromIfInState`, which it ignored.
-- A `blobId` in an event's `links` or a contact's `media` is refused with `invalidProperties`; it was dropped unsaid.
+- A `blobId` in an event's `links` or a contact's `media` was dropped unsaid; it is kept now (Added).
+- The entries of an event's `links` keep their ids over JMAP; they were numbered anew with each change.
 - A tenant the relay is open for (`relay.open_for_tenant`) cannot be deleted while the configuration names it; a relay that
   finds it deleted says so in the log and is open for no one.
 - Deleting an account, a service account or a tenant where the installation has no privacy answers 403 to whoever may not

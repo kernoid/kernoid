@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
+    attached::{Known, Within, show},
     js,
     method::{self, Found, Object, Page, Set, SetError, Since, all_ids, comparators, filter, filter_texts, matches},
     request::{Context, MethodResult},
@@ -35,6 +36,10 @@ impl From<GroupwareError> for SetError {
             GroupwareError::NotEmpty => "addressBookHasContents",
             // draft-ietf-jmap-calendars, 5.9: no method to send them by.
             GroupwareError::NoMail => "noSupportedScheduleMethods",
+            GroupwareError::InvitationTooLarge => {
+                return Self::invalid(error.to_string()).with("properties", json!(["links"]));
+            }
+            GroupwareError::NoAttachment => "blobNotFound",
             GroupwareError::GuestPrivacy => {
                 return Self::invalid(error.to_string()).with("properties", json!(["privacy"]));
             }
@@ -103,6 +108,7 @@ fn book_object(book: &AddressBookInfo, access: &CollectionAccess, shares: &Share
 /// A contact as `ContactCard/get` shows it; `None` if its vCard cannot be read.
 fn contact_object(contact: &ContactInfo, text: &str, selected: Option<&[String]>) -> Option<Value> {
     let mut card = js::card_to_json(text)?;
+    show(&mut card, Within::Media, Some(contact.id));
     card.insert("id".into(), json!(contact.id.to_string()));
     card.insert("addressBookIds".into(), json!({ contact.addressbook.to_string(): true }));
     if let Some(selected) = selected {
@@ -359,6 +365,7 @@ impl Context<'_> {
         object.entry("@type").or_insert(json!("Card"));
         object.entry("version").or_insert(json!("1.0"));
         object.entry("uid").or_insert_with(|| json!(format!("urn:uuid:{}", Uuid::now_v7())));
+        self.attach(groupware, access.viewer(), Within::Media, &mut object, &Known::new()).await?;
         let card = js::json_to_card(&object).map_err(SetError::invalid)?;
         let contact = groupware.create_contact(access.viewer(), book, &card).await?;
         Ok(json!({ "id": contact.id.to_string(), "uid": contact.uid }))
@@ -385,7 +392,9 @@ impl Context<'_> {
         let mut changed = None;
         if !patch.is_empty() {
             let mut card = js::card_to_json(&text).ok_or_else(|| SetError::invalid("unreadable"))?;
+            let known = show(&mut card, Within::Media, Some(id));
             js::patch(&mut card, &patch).map_err(SetError::invalid)?;
+            self.attach(groupware, access.viewer(), Within::Media, &mut card, &known).await?;
             changed = Some(js::json_to_card(&card).map_err(SetError::invalid)?);
         }
         if changed.is_some() || target.is_some() {
