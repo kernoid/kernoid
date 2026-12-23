@@ -434,6 +434,68 @@ async fn invitations_travel_and_answers_come_back(pool: PgPool) {
     assert!(cancelled.contains("STATUS:CANCELLED"), "{cancelled}");
 }
 
+/// KPR 0004, 7: only its organizer changes or calls off a meeting, by mail as among accounts of one installation.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn others_neither_replace_nor_cancel_a_meeting(pool: PgPool) {
+    let setup = setup(pool).await;
+    let groupware = &setup.groupware;
+    let [alice, bob, mallory] = [setup.account("alice").await, setup.account("bob").await, setup.account("m").await];
+    let meeting = |method: &str, organizer: &str, more: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\n{method}BEGIN:VEVENT\r\nUID:meeting@firma\r\n\
+             DTSTAMP:20261001T080000Z\r\nDTSTART:20261110T100000Z\r\nDURATION:PT1H\r\n{more}\
+             ORGANIZER:mailto:{organizer}\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:bob@firma.example\r\n\
+             ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:alice@firma.example\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    let put = async |account: Uuid, text: &str| {
+        let calendar = groupware.default_calendar(account).await.unwrap().id;
+        let viewer = Viewer::owner(account);
+        groupware.put_event_scheduled(viewer, calendar, "m.ics", text, Expect::Any).await.unwrap().unwrap();
+    };
+    let copies = async || {
+        let mut out = Vec::new();
+        for account in [alice, bob] {
+            let viewer = Viewer::owner(account);
+            let event = groupware.events_by_uid(viewer, "meeting@firma").await.unwrap().remove(0);
+            out.push(groupware.event_data(viewer, &[event.id]).await.unwrap().remove(0).1);
+        }
+        out
+    };
+    put(alice, &meeting("", "alice@firma.example", "SUMMARY:Planning\r\n")).await;
+    let before = copies().await;
+
+    // An account of the installation organizes a meeting of its own under the same UID, and calls it off.
+    put(mallory, &meeting("", "m@firma.example", "SUMMARY:Mine now\r\n")).await;
+    let event = groupware.events_by_uid(Viewer::owner(mallory), "meeting@firma").await.unwrap().remove(0);
+    groupware.destroy_event_scheduled(Viewer::owner(mallory), event.id, Expect::Any).await.unwrap();
+    assert_eq!(copies().await, before);
+
+    // Mail from outside, whose sender is who it says.
+    for method in ["REQUEST", "ADD", "CANCEL"] {
+        let ics = meeting(&format!("METHOD:{method}\r\n"), "eve@elsewhere.example", "SEQUENCE:9\r\nSUMMARY:Hers\r\n");
+        let raw = format!(
+            "From: Eve <eve@elsewhere.example>\r\nTo: bob@firma.example\r\nMIME-Version: 1.0\r\n\
+             Content-Type: text/calendar; method={method}; charset=utf-8\r\n\r\n{ics}"
+        );
+        for account in [alice, bob] {
+            groupware.receive_imip(account, raw.as_bytes(), true).await;
+        }
+        assert_eq!(copies().await, before, "{method}");
+    }
+
+    // Bob answers from another address of his own.
+    let alias = Address::parse("robert@firma.example").unwrap();
+    setup.identity.add_alias(bob, &alias, WHO).await.unwrap();
+    let answer = meeting("METHOD:REPLY\r\n", "alice@firma.example", "")
+        .replace("ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:alice@firma.example\r\n", "")
+        .replace("NEEDS-ACTION:mailto:bob@", "ACCEPTED:mailto:robert@");
+    groupware.receive_itip(alice, "robert@firma.example", &answer).await.unwrap();
+    let alices = copies().await.remove(0).replace("\r\n ", "");
+    let line = alices.lines().find(|line| line.contains("mailto:bob@")).unwrap();
+    assert!(line.contains("PARTSTAT=ACCEPTED") && !alices.contains("robert"), "{alices}");
+}
+
 /// Answers that arrive at the same moment (KPR 0004, 8.2): the organizer has all of them.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn answers_at_the_same_moment_are_all_kept(pool: PgPool) {

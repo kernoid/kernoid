@@ -55,6 +55,18 @@ impl Groupware {
         })
     }
 
+    /// Every address of the active account that has `address`: whoever writes from one of them is the same person.
+    pub(crate) async fn addresses_beside(&self, address: &str) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT lower(other.address) AS "address!"
+               FROM addresses one JOIN accounts a ON a.id = one.account_id JOIN addresses other ON other.account_id = a.id
+               WHERE lower(one.address) = lower($1) AND a.active"#,
+            address,
+        )
+        .fetch_all(self.pool())
+        .await?)
+    }
+
     /// The active accounts with calendars of a tenant whose name or address contains `text` (DAV
     /// `principal-property-search`), at most `limit`. Who has no address here is found by what JMAP's principals show in
     /// its place (KPR 0003, 2): the username, else the contact address – a contact address behind either stays unseen.

@@ -127,15 +127,40 @@ Invitations follow iTIP (RFC 5546) carried by mail, iMIP (RFC 6047). The server 
   `SCHEDULE-AGENT=CLIENT` is left to the client. Recipients that are accounts of the installation get the email
   delivered at once and the message applied to their calendars.
 - **Receiving.** A delivered email (KPR 0002) with a `text/calendar` part carrying a method is applied to the
-  recipient's calendars only if **the sender is who the iTIP message names**: the `From` address is the organizer
-  (`REQUEST`, `ADD`, `CANCEL`) or the answering attendee (`REPLY`), and the email passed DMARC for that address or was
-  sent by an account of the instance. Then:
-  - a `REQUEST` for an unknown event adds it to the default calendar with the recipient's participation
-    `NEEDS-ACTION`; for a known one it updates it;
-  - a `REPLY` updates that attendee's participation in the organizer's event;
-  - a `CANCEL` marks the event or instance cancelled.
+  recipient's calendars only if the sender is authenticated – the email passed DMARC for its `From` address, or was sent
+  by an account of the instance – and **may do what the message asks**. What the account has stored decides that, never
+  what the message says of itself:
 
-  Each such change writes a notification. The email stays in the mailbox either way.
+  | Method | Without a stored copy | With one |
+  |---|---|---|
+  | `REQUEST` | the organizer the message names | the stored organizer |
+  | `ADD` | nobody | the stored organizer |
+  | `CANCEL` | nobody | the stored organizer |
+  | `REPLY`, `REFRESH` | nobody | a stored attendee, if the account organizes the event |
+
+  - A message is about one UID, one kind of component and one organizer; any other is refused.
+  - A stored copy keeps its organizer. An event the account organizes itself, or one without an organizer, is never
+    replaced or cancelled by a message.
+  - Any address of an account of the installation stands for the account: an attendee may answer from an alias, and an
+    organizer write from another of its addresses.
+  - `SENT-BY` counts only where the stored event already names it: a message cannot appoint its own sender. A first
+    invitation sent on somebody's behalf therefore stays an email.
+  - A message older than what is stored – by `SEQUENCE`, then by `DTSTAMP` (RFC 5546, 2.1.5) – changes nothing. For
+    answers, the `DTSTAMP` of an attendee's last one is kept as the parameter `X-KERNOID-ANSWERED` of their `ATTENDEE`
+    in the organizer's copy; it is not sent to others.
+
+  Then:
+  - a `REQUEST` for an unknown event adds it to the default calendar with the recipient's participation
+    `NEEDS-ACTION`; for a known one it updates it. The recipient's participation is theirs: a message neither answers
+    for them nor changes an answer they gave to the same version. So are alarms – those of a message are dropped –,
+    `TRANSP` and `CATEGORIES`; and `CLASS` never becomes less strict than what is stored;
+  - an `ADD` adds instances, a `CANCEL` marks the event or instance cancelled;
+  - a `REPLY` updates that attendee's participation in the organizer's event – for one instance only if the series has
+    it;
+  - a `REFRESH` is answered with what of the event the asking attendee attends.
+
+  Each such change writes a notification. The email stays in the mailbox either way. Messages between accounts of the
+  installation, delivered at once, follow the same rules.
 - **Without `mail`** an account has no address to be invited at. Others who name one of its addresses do not reach its
   calendars. CalDAV shows it no scheduling – neither the compliance classes, the inbox and the outbox nor
   `calendar-user-address-set` – and keeps what a client writes, participants included, without a message. JMAP refuses a
@@ -756,8 +781,9 @@ log (KPR 0013, 2.1) once it is long; clearing a removed collection from the stor
 
 - **In a space nobody is kept from anything by the program:** a member who sees a collection reads all of it, `private`
   events included, and may claim to have seen changes it did not (section 23.4). Rights are the space's keys and roster.
-- Invitations change a recipient's calendar only when the sender is authenticated as the organizer or attendee the
-  iTIP message names (DMARC pass or a local account); otherwise the email is only mail.
+- Invitations change a recipient's calendar only when the sender is authenticated (DMARC pass or a local account) and
+  is the organizer or attendee of the event **as it is stored** (section 7); otherwise the email is only mail. A UID is
+  no secret – every attendee knows it –, so knowing it gives no right to the event.
 - An attachment is given only to whoever may read an object that names it, asked at each download; knowing its id, or
   writing it into an object of one's own, opens nothing (section 20).
 - Content is sealed with the tenant's key; only the index fields of section 3 are in the clear in the database.
