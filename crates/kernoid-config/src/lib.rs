@@ -3,15 +3,17 @@
 //!
 //! The configuration is read from a TOML file and can be overridden by environment variables: `KERNOID__A__B=value`
 //! sets the key `a.b` (two underscores separate the levels). Values from the environment are parsed as TOML values
-//! where possible (`true`, `10`, `["api"]`) and taken as strings otherwise.
+//! where possible (`true`, `10`, `["api"]`) and taken as strings otherwise; a setting that is text gets the text of the
+//! variable either way, so that a password may consist of digits.
 
+mod env;
 pub mod error;
 #[cfg(feature = "log")]
 pub mod log;
 #[cfg(feature = "serve")]
 pub mod serve;
 
-use std::{fmt, net::SocketAddr, path::Path};
+use std::{collections::BTreeMap, fmt, net::SocketAddr, path::Path};
 
 use serde::Deserialize;
 
@@ -37,7 +39,7 @@ pub struct Config {
     pub encryption: Encryption,
     /// One table per module, `[modules.<name>]`; a module is on only with `enabled = true` (see kernoid-modules).
     #[serde(default)]
-    pub modules: std::collections::BTreeMap<String, toml::Table>,
+    pub modules: Modules,
     #[serde(default)]
     pub log: Log,
     #[serde(default)]
@@ -57,6 +59,41 @@ pub struct Config {
     pub imap: Option<Imap>,
     /// The directory over LDAP for software that reads one (KPR 0023, 4); without this table, no process listens.
     pub ldap: Option<Ldap>,
+}
+
+/// The tables of the modules, by their names. What is a secret in them only the module knows, so `Debug` prints which
+/// settings there are, and no values but `enabled`.
+#[derive(Clone, Default, Deserialize)]
+pub struct Modules(BTreeMap<String, toml::Table>);
+
+impl std::ops::Deref for Modules {
+    type Target = BTreeMap<String, toml::Table>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Modules {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        struct Settings<'a>(&'a toml::Table);
+        impl fmt::Debug for Settings<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                let shown = |(key, value): (&'_ String, &'_ toml::Value)| match value {
+                    toml::Value::Boolean(on) if key == "enabled" => (key.clone(), on.to_string()),
+                    _ => (key.clone(), "***".to_owned()),
+                };
+                f.debug_map().entries(self.0.iter().map(shown).map(|(key, value)| (Plain(key), Plain(value)))).finish()
+            }
+        }
+        struct Plain(String);
+        impl fmt::Debug for Plain {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+        f.debug_map().entries(self.0.iter().map(|(name, table)| (name, Settings(table)))).finish()
+    }
 }
 
 /// LDAP: a directory of each tenant's people and groups, to read – only with certificates, since binding needs TLS.
@@ -683,7 +720,8 @@ fn default_relay_domains() -> Vec<String> {
     vec!["kernoid".into()]
 }
 
-/// Where kernoid keeps content: message bodies, attachments, files.
+/// Where kernoid keeps content: message bodies, attachments, files. A setting of a kind is text or a boolean: a number
+/// from an environment variable arrives here as its text (`env.rs`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Blob {
@@ -849,15 +887,20 @@ pub fn read<T: serde::de::DeserializeOwned>(
     prefix: &str,
 ) -> Result<T, Error> {
     let mut table: toml::Table = toml.parse()?;
+    let mut texts = env::Texts::new();
     for (name, value) in env {
         let Some(key) = name.strip_prefix(prefix) else { continue };
         let path: Vec<String> = key.split("__").map(str::to_lowercase).collect();
         if path.iter().any(String::is_empty) {
             return Err(Error::EnvKey(name));
         }
-        set(&mut table, &path, parse_env_value(&value)).map_err(|()| Error::EnvConflict(name))?;
+        let parsed = parse_env_value(&value);
+        let text = (!parsed.is_str()).then_some(value);
+        set(&mut table, &path, parsed).map_err(|()| Error::EnvConflict(name))?;
+        texts.remove(&path);
+        texts.extend(text.map(|text| (path, text)));
     }
-    Ok(table.try_into()?)
+    Ok(T::deserialize(env::Setting::root(table, &texts))?)
 }
 
 fn parse_env_value(value: &str) -> toml::Value {
@@ -998,6 +1041,54 @@ mod tests {
         let Blob::S3(s3) = config.blob else { panic!("expected S3") };
         assert_eq!(s3.bucket, "kernoid");
         assert_eq!(s3.region, "us-east-1");
+    }
+
+    #[test]
+    fn text_from_the_environment_stays_what_it_is() {
+        // Passwords that are a number, a truth value, a date or a list to TOML.
+        for secret in ["123456", "0123", "1e5", "0x1f", "true", "2026-12-23", "[1]", "\"quoted\""] {
+            let s3 = MINIMAL.replace("\"memory\"", "\"s3\"\nbucket = \"kernoid\"\naccess_key_id = \"id\"");
+            let config = Config::from_sources(
+                &s3,
+                env(&[
+                    ("KERNOID__MAIL__NOTIFICATION_RELAY__HOST", "relay.example.org"),
+                    ("KERNOID__MAIL__NOTIFICATION_RELAY__USERNAME", secret),
+                    ("KERNOID__MAIL__NOTIFICATION_RELAY__PASSWORD", secret),
+                    ("KERNOID__MAIL__NOTIFICATION_RELAY__PORT", "465"),
+                    ("KERNOID__ENCRYPTION__MAIN_KEY", secret),
+                    ("KERNOID__BLOB__SECRET_ACCESS_KEY", if secret.starts_with(['t', '[']) { "77" } else { secret }),
+                    ("KERNOID__BLOB__ALLOW_HTTP", "true"),
+                    ("KERNOID__MODULES__CLAMAV__MAX_SIZE", "1000"),
+                    ("KERNOID__MODULES__CLAMAV__ENABLED", "true"),
+                ]),
+            )
+            .unwrap();
+            // Quotes say that it is text.
+            let expected = secret.trim_matches('"');
+            let relay = config.mail.notification_relay.unwrap();
+            assert_eq!(relay.username.as_deref(), Some(expected));
+            assert_eq!(relay.password.unwrap().expose(), expected);
+            assert_eq!(relay.port, 465);
+            assert_eq!(config.encryption.main_key.expose(), expected);
+            let Blob::S3(s3) = config.blob else { panic!("{:?}", config.blob) };
+            assert_eq!(s3.secret_access_key.expose(), if secret.starts_with(['t', '[']) { "77" } else { expected });
+            assert!(s3.allow_http);
+            assert_eq!(config.modules["clamav"]["max_size"].as_integer(), Some(1000));
+            assert_eq!(config.modules["clamav"]["enabled"].as_bool(), Some(true));
+        }
+    }
+
+    #[test]
+    fn settings_of_modules_stay_out_of_debug_output() {
+        let modules = "\n[modules.jitsi]\nenabled = true\nurl = \"https://meet.example.org\"\nsecret = \"hunter2\"\npin = 4711\n\
+                       [modules.jitsi.more]\ntoken = \"swordfish\"\n";
+        let config = Config::from_sources(&format!("{MINIMAL}{modules}"), []).unwrap();
+        for debug in [format!("{config:?}"), format!("{config:#?}")] {
+            for hidden in ["hunter2", "4711", "swordfish"] {
+                assert!(!debug.contains(hidden), "{debug}");
+            }
+            assert!(debug.contains("enabled: true") && debug.contains("secret: ***"), "{debug}");
+        }
     }
 
     #[test]

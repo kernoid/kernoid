@@ -8,8 +8,10 @@ permalink: /configuration/
 
 kernoid reads one TOML file (`--config <file>` or `KERNOID_CONFIG`). Every key can be set or overridden by an
 environment variable: `KERNOID__A__B=value` sets `a.b` – two underscores separate the levels. Values are read as TOML
-where they parse (`true`, `10`, `["api"]`), as strings otherwise. Unknown keys are an error, so a misspelt key does
-not go unnoticed. `kernoid check-config` prints what kernoid read, with secrets hidden; secrets never appear in logs.
+where they parse (`true`, `10`, `["api"]`), as strings otherwise; a setting that is text takes the value as it is, so a
+password may consist of digits. Only in the tables of modules (`[modules.…]`) does text that TOML reads as something
+else need quotes of its own: `KERNOID__MODULES__JITSI__APP_ID='"123456"'`. Unknown keys are an error, so a misspelt key does
+not go unnoticed. `kernoid check-config` prints what kernoid read, with secrets hidden – of modules the names of the settings only; secrets never appear in logs.
 
 ```toml
 roles = ["all"]
