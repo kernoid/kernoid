@@ -50,6 +50,11 @@ files = false
 kind = "database"
 ```
 
+**Calendars without mail** – where mail is elsewhere – need nothing but PostgreSQL either: `calendars = true`, the others
+`false`. Nobody has a mailbox then, also who has the service `mail`; calendars, tasks and contacts work as with mail, but
+kernoid sends no invitations, and notices go to the address a person confirmed. Switched on later, mail comes with new
+mailboxes, and the calendars stay as they are.
+
 A **relay alone** – the spaces of a program's apps on a small server – needs nothing but PostgreSQL as well: with
 only `relay = true` in `[services]`, `[blob] kind = "database"` keeps its originals larger than 64 KiB in PostgreSQL.
 `deploy/compose/relay.yaml` runs one. Only mail and files need object storage.

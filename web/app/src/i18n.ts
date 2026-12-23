@@ -828,7 +828,9 @@ const de: Record<string, string> = {
   "New encrypted address book": "Neues verschlüsseltes Adressbuch",
   "Encrypted address books show their contacts once your key is unlocked on this page.": "Verschlüsselte Adressbücher zeigen ihre Kontakte, sobald Ihr Schlüssel auf dieser Seite entsperrt ist.",
   "Its contacts only those it is shared with can read": "Seine Kontakte können nur die lesen, mit denen es geteilt ist",
-  "No invitations from an encrypted calendar yet": "Aus einem verschlüsselten Kalender gehen noch keine Einladungen hinaus",  Vault: "Tresor",
+  "No invitations from an encrypted calendar yet": "Aus einem verschlüsselten Kalender gehen noch keine Einladungen hinaus",
+  "Nobody can be invited or told from this calendar: its account has no mail":
+    "Aus diesem Kalender kann niemand eingeladen oder benachrichtigt werden: Sein Konto hat keine Mail",  Vault: "Tresor",
   "Opening the vault …": "Tresor wird geöffnet …",
   "No member has given you access to this vault yet. Once one shares it with you again, it opens here.": "Noch hat Ihnen kein Mitglied Zugang zu diesem Tresor gegeben. Sobald es ihn erneut mit Ihnen teilt, öffnet er sich hier.",
   "Move onto a space": "Auf einen Space umziehen",

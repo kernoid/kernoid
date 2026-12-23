@@ -88,6 +88,14 @@ extension type JmapSession(Json json) implements Json {
   /// By capability: the person's own account.
   Map<String, Id> get primaryAccounts => (json['primaryAccounts']! as Json).cast<String, Id>();
 
+  /// Whether the calendars of an account can invite people: the person's own may be without mail, which carries
+  /// invitations; `/set` with `sendSchedulingMessages` is then refused with `noSupportedScheduleMethods`. Of an account
+  /// that shares a calendar the session does not say it.
+  bool canInvite(Id accountId) {
+    final account = accounts[accountId];
+    return account == null || !account.isPersonal || account.accountCapabilities.containsKey(mailCapability);
+  }
+
   /// Who is logged in.
   String get username => json['username']! as String;
 

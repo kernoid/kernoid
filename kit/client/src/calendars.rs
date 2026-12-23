@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 //! Calendars over JMAP (draft-ietf-jmap-calendars): the calendars of every account the user reaches, the
 //! instances of their events in a window of time, as JSCalendar; events made, changed and removed, and invitations
-//! answered – with `sendSchedulingMessages`, so participants hear of it (iTIP).
+//! answered – with `sendSchedulingMessages`, so participants hear of it (iTIP), if the account has mail.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::{SignedDuration, Timestamp, civil::DateTime};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{CALENDARS, Client, Error, Result};
+use crate::{CALENDARS, Client, Error, MAIL, Result};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -411,19 +411,42 @@ impl EventForm {
 
 const SCHEDULE: &str = "sendSchedulingMessages";
 
-/// Makes an event in a calendar; its id.
+/// Whether invitations and answers can be sent from the calendars of `account`: they are email, and the user's own account
+/// may be without mail. Of an account that shares a calendar the session does not say it; the server refuses then.
+pub fn can_invite(client: &Client, account: &str) -> bool {
+    let account = client.session.accounts.get(account);
+    account.is_none_or(|account| !account.is_personal || account.account_capabilities.contains_key(MAIL))
+}
+
+/// Refuses an event naming people nobody can invite: kept in silence, it would look as if they had been.
+fn refuse_uninvited(object: &Value, before: Option<&Value>) -> Result<()> {
+    let named = |event: &Value| -> BTreeSet<String> {
+        let participants = event["participants"].as_object().into_iter().flat_map(|all| all.values());
+        participants.filter_map(|one| Some(one["calendarAddress"].as_str()?.to_lowercase())).collect()
+    };
+    if named(object).is_subset(&before.map(named).unwrap_or_default()) {
+        return Ok(());
+    }
+    Err(Error::Set {
+        kind: "noSupportedScheduleMethods".into(),
+        description: Some("nobody can be invited from this calendar: its account has no mail".into()),
+    })
+}
+
+/// Changes events of `account`, telling the participants if it can.
+async fn change(client: &Client, account: &str, change: Value) -> Result<Value> {
+    let extra = json!({ SCHEDULE: can_invite(client, account) });
+    client.set(&[CALENDARS], "CalendarEvent", account, change, extra).await
+}
+
+/// Makes an event in a calendar; its id. With participants it needs mail ([`can_invite`]).
 pub async fn create(client: &Client, calendar: &Calendar, form: &EventForm, own: &str) -> Result<String> {
     let mut object = form.object(own);
     object["calendarIds"] = json!({ calendar.id.as_str(): true });
-    let result = client
-        .set(
-            &[CALENDARS],
-            "CalendarEvent",
-            &calendar.account,
-            json!({ "create": { "e": object } }),
-            json!({ SCHEDULE: true }),
-        )
-        .await?;
+    if !can_invite(client, &calendar.account) {
+        refuse_uninvited(&object, None)?;
+    }
+    let result = change(client, &calendar.account, json!({ "create": { "e": object } })).await?;
     result
         .pointer("/created/e/id")
         .and_then(Value::as_str)
@@ -431,12 +454,16 @@ pub async fn create(client: &Client, calendar: &Calendar, form: &EventForm, own:
         .ok_or_else(|| Error::Protocol("the event has no id".into()))
 }
 
-/// Changes an event (all instances of a recurring one), and moves it to `calendar`.
+/// Changes an event (all instances of a recurring one), and moves it to `calendar`. More participants need mail
+/// ([`can_invite`]).
 pub async fn update(client: &Client, calendar: &Calendar, id: &str, form: &EventForm, own: &str) -> Result<()> {
     let mut object = form.object(own);
     object["calendarIds"] = json!({ calendar.id.as_str(): true });
-    let change = json!({ "update": { id: object } });
-    client.set(&[CALENDARS], "CalendarEvent", &calendar.account, change, json!({ SCHEDULE: true })).await?;
+    if !can_invite(client, &calendar.account) && !form.participants.is_empty() {
+        let before = Value::Object(raw_event(client, &calendar.account, id).await?);
+        refuse_uninvited(&object, Some(&before))?;
+    }
+    change(client, &calendar.account, json!({ "update": { id: object } })).await?;
     Ok(())
 }
 
@@ -545,22 +572,22 @@ pub async fn destroy_instance(client: &Client, series: &Event, recurrence_id: &s
 async fn override_instance(client: &Client, series: &Event, recurrence_id: &str, patch: Value) -> Result<()> {
     let mut overrides = series.recurrence_overrides.clone().unwrap_or_default();
     overrides.insert(recurrence_id.to_owned(), patch);
-    let change = json!({ "update": { series.id.as_str(): { "recurrenceOverrides": overrides } } });
-    client.set(&[CALENDARS], "CalendarEvent", &series.account, change, json!({ SCHEDULE: true })).await?;
+    let update = json!({ "update": { series.id.as_str(): { "recurrenceOverrides": overrides } } });
+    change(client, &series.account, update).await?;
     Ok(())
 }
 
 /// Removes an event (all instances of a recurring one).
 pub async fn destroy(client: &Client, account: &str, id: &str) -> Result<()> {
-    client.set(&[CALENDARS], "CalendarEvent", account, json!({ "destroy": [id] }), json!({ SCHEDULE: true })).await?;
+    change(client, account, json!({ "destroy": [id] })).await?;
     Ok(())
 }
 
-/// Answers an invitation: the participant `key` (the user) gets `status` – `accepted`, `tentative` or `declined`.
+/// Answers an invitation: the participant `key` (the user) gets `status` – `accepted`, `tentative` or `declined`. Without
+/// mail ([`can_invite`]) the answer is noted, and the organizer is not told.
 pub async fn answer(client: &Client, account: &str, id: &str, key: &str, status: &str) -> Result<()> {
     let path = format!("participants/{key}/participationStatus");
-    let change = json!({ "update": { id: { path: status } } });
-    client.set(&[CALENDARS], "CalendarEvent", account, change, json!({ SCHEDULE: true })).await?;
+    change(client, account, json!({ "update": { id: { path: status } } })).await?;
     Ok(())
 }
 

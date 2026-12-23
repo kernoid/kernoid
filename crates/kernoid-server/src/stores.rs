@@ -147,8 +147,14 @@ impl Stores {
         use crate::notify::{AccountRecipients, TenantSealer};
         let http = &self.config.http;
         let recipients = AccountRecipients::new(self.db.clone(), http.public_scheme.as_str(), http.public_port);
+        let recipients = if self.runs_mail() { recipients } else { recipients.without_mail() };
         let sealer = TenantSealer::new(self.keys.clone(), self.main_keys.clone());
         Notify::new(self.db.clone(), Arc::new(recipients), Arc::new(sealer))
+    }
+
+    /// Whether this installation keeps its accounts' mail (KPR 0008, 4).
+    fn runs_mail(&self) -> bool {
+        self.config.services.mail && cfg!(feature = "mail")
     }
 
     /// The operator's relay for kernoid's own messages, where kernoid keeps no mail (`mail.notification_relay`).
@@ -214,7 +220,9 @@ impl Stores {
             max_message_size: self.config.mail.max_message_size,
             queue_lifetime: self.queue_lifetime(),
         };
-        kernoid_mail::Mail::new(self.db.clone(), self.blobs.clone(), limits).with_sending(self.limits().sending())
+        let mail =
+            kernoid_mail::Mail::new(self.db.clone(), self.blobs.clone(), limits).with_sending(self.limits().sending());
+        if self.runs_mail() { mail } else { mail.without_mail() }
     }
 
     pub fn groupware(&self) -> kernoid_groupware::Groupware {

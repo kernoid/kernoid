@@ -35,7 +35,8 @@ The same calendars and contacts are in JMAP – the session at `/.well-known/jma
 (`expandRecurrences` with `after` and `before`). Accounts that share calendars or address books with the user appear
 as accounts of their own. With `sendSchedulingMessages`, changes send invitations as CalDAV's do.
 Invitations are email: for an account without mail, a change that would send one is refused
-(`noSupportedScheduleMethods`); without `sendSchedulingMessages` it is kept, and nobody is told. Calendars and address books are shared through
+(`noSupportedScheduleMethods`); without `sendSchedulingMessages` it is kept, and nobody is told. The clients and SDKs of
+kernoid tell from the session whether an account can invite (`canInvite`). Calendars and address books are shared through
 `shareWith`, by the owner and by whom they gave the right to share.
 
 ## Tasks
