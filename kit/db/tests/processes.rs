@@ -64,6 +64,8 @@ async fn a_child() {
             tokio::time::sleep(Duration::from_millis(5)).await;
             continue;
         };
+        // Long enough that a killed process holds a job, and that the jobs outlast the first kills on a fast machine.
+        tokio::time::sleep(Duration::from_millis(10)).await;
         let own = jobs.at(job.key().unwrap()).when(is("state", me.as_str()));
         kernoid_db::transaction!(db, Isolation::Serializable, |tx| {
             if tx.change(own.clone(), Changes::new().set("state", "done")).await?.is_some() {
