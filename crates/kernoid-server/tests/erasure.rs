@@ -317,7 +317,7 @@ impl World {
         };
         mail_store.enqueue(sent).await.unwrap();
         let upload = futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from(format!("{marker} upload")))]);
-        mail_store.put_upload(account, "text/plain", upload, 1000).await.unwrap();
+        mail_store.put_upload(account, account, "text/plain", upload, 1000).await.unwrap();
         self.calendars(account, marker).await;
         self.notice(account, marker).await;
         let file = self.file(account, account, &format!("{marker}.txt"), &format!("Diary of {marker}")).await;
@@ -456,8 +456,8 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
         .node;
     // An upload of Alice's that became a file on the drive: its bytes lie under her uploads.
     let content = futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from(format!("{KEPT} uploaded")))]);
-    let (upload, _) = world.stores.mail().put_upload(alice, "text/plain", content, 1000).await.unwrap();
-    let (prefix, stored) = world.stores.mail().upload_info(alice, upload).await.unwrap().parts.unwrap();
+    let (upload, _) = world.stores.mail().put_upload(alice, alice, "text/plain", content, 1000).await.unwrap();
+    let (prefix, stored) = world.stores.mail().upload_info(alice, alice, upload).await.unwrap().parts.unwrap();
     let taken = files
         .create(
             &FileAccess::own(drive),

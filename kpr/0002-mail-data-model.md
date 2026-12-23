@@ -401,7 +401,8 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   `*/get` names twice are answered once, `#<creation id>` stands for an id in every method of the request, and members
   of a `*/set` answer without content are null.
 - **Blobs:** an email's blob is its raw message; each body part has a blob of its own (`p-<email>-<n>`, numbered in
-  the order of the parts, the top part first). Uploads are kept a day (`jmap_uploads`, in object storage).
+  the order of the parts, the top part first). Uploads are kept a day (`jmap_uploads`, in object storage)
+  and are their uploader's alone until something uses them (KPR 0005, 5).
 - **Identities** are the account's addresses with its display name, and in the account's own store also the addresses
   of groups whose members may send as them (10.1), with the group's name. They cannot be changed.
 - **EmailSubmission** sends a stored email with the checks of 10.1: to local recipients at once, to others through the

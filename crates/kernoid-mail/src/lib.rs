@@ -42,7 +42,7 @@ pub use scripts::{SieveScript, check_script};
 pub use settings::{MAX_UNDO_SEND_SECONDS, MailSettings};
 pub use store::{StoreChange, StoreRead};
 pub use submission::{HELD_SUBMISSION, SendError};
-pub use uploads::{UPLOAD_LIFETIME, Upload};
+pub use uploads::{UPLOAD_LIFETIME, UPLOAD_ROOM, Upload};
 pub use vacation::VacationResponse;
 
 use kernoid_store::{BlobError, BlobStore, PgPool, expected::Expected, holds::Held};

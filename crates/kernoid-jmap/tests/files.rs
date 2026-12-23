@@ -1036,3 +1036,32 @@ async fn a_link_gives_nothing_its_maker_does_not_have(pool: PgPool) {
     assert_eq!(answers[0]["notCreated"]["l"]["type"], "forbidden", "{}", answers[0]);
     assert!(answers[1]["created"]["l"]["token"].is_string(), "{}", answers[1]);
 }
+
+/// An upload in a store shared with others is its uploader's until something uses it (RFC 8620, 6.1).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_upload_is_its_uploaders(pool: PgPool) {
+    let setup = setup(pool).await;
+    let one = setup.caller("one", false).await;
+    let two = setup.caller("two", false).await;
+    let drive = setup.identity.add_drive(setup.tenant, "Acme", WHO).await.unwrap();
+    for caller in [&one, &two] {
+        setup.identity.set_file_access(drive, None, Principal::Account(caller.account), "randws", WHO).await.unwrap();
+    }
+    let blob = setup.upload_to(&one, drive, b"draft").await;
+    assert_eq!(setup.download(&one, drive, &blob).await, b"draft");
+    let refused = setup.jmap.download(&two, &drive.to_string(), &blob, None).await;
+    assert!(matches!(refused, Err(kernoid_jmap::blob::BlobError::NotFound)));
+    let (_, got) = setup.in_account(&two, drive, "Blob/get", json!({ "ids": [blob] })).await;
+    assert_eq!(got["notFound"], json!([blob]), "{got}");
+    let join = json!({ "create": { "j": { "data": [{ "blobId": blob }] } } });
+    let (_, joined) = setup.in_account(&two, drive, "Blob/upload", join).await;
+    assert_eq!(joined["notCreated"]["j"]["type"], "blobNotFound", "{joined}");
+    let create =
+        json!({ "create": { "f": { "@type": "File", "parentId": null, "name": "draft.txt", "blobId": blob } } });
+    let (_, set) = setup.in_account(&two, drive, "FileNode/set", create.clone()).await;
+    assert_eq!(set["notCreated"]["f"]["type"], "blobNotFound", "{set}");
+    // Used by who made it, the content is there for all who may read the file.
+    let (_, set) = setup.in_account(&one, drive, "FileNode/set", create).await;
+    let content = set["created"]["f"]["blobId"].as_str().unwrap();
+    assert_eq!(setup.download(&two, drive, content).await, b"draft");
+}

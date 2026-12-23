@@ -324,7 +324,7 @@ impl Jmap {
                 Ok(Download::whole(part_content(&raw, part).ok_or(BlobError::NotFound)?, None, range))
             }
             BlobId::Upload(id) => {
-                let upload = self.mail().upload_info(account, id).await.map_err(not_found)?;
+                let upload = self.mail().upload_info(account, caller.account, id).await.map_err(not_found)?;
                 let (start, end) = bounds(upload.size, range);
                 Ok(Download {
                     size: upload.size,
@@ -366,10 +366,12 @@ impl Jmap {
         }
         let account = reach.owner;
         let (id, size) =
-            self.mail().put_upload(account, kind, content, self.max_size).await.map_err(|error| match error {
-                kernoid_mail::MailError::TooLarge { .. } => BlobError::TooLarge(error.to_string()),
-                kernoid_mail::MailError::Refused(refused) => BlobError::Refused(refused),
-                other => BlobError::Mail(other),
+            self.mail().put_upload(account, caller.account, kind, content, self.max_size).await.map_err(|error| {
+                match error {
+                    kernoid_mail::MailError::TooLarge { .. } => BlobError::TooLarge(error.to_string()),
+                    kernoid_mail::MailError::Refused(refused) => BlobError::Refused(refused),
+                    other => BlobError::Mail(other),
+                }
             })?;
         Ok(
             json!({ "accountId": account.to_string(), "blobId": BlobId::Upload(id).to_string(), "type": kind, "size": size }),
@@ -420,7 +422,7 @@ impl Jmap {
                 let raw = self.mail().raw_email(account, id).await.map_err(failed)?;
                 part_content(&raw, part).ok_or(BlobError::NotFound)
             }
-            BlobId::Upload(id) => Ok(self.mail().upload(account, id).await.map_err(failed)?.0),
+            BlobId::Upload(id) => Ok(self.mail().upload(account, access.user, id).await.map_err(failed)?.0),
             BlobId::File(content) if access.owned => {
                 let files = self.files().ok_or(BlobError::NotFound)?;
                 let readable = files.readable(&kernoid_files::FileAccess::own(account), content).await;

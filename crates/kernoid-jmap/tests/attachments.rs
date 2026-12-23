@@ -430,7 +430,9 @@ async fn blobs_are_copied_between_accounts(pool: PgPool) {
     let own = setup.upload(&bob, &bob, "text/plain", b"from bob").await;
     let answer = copy(&bob, &of_bob, &of_alice, json!([own])).await;
     let brought = answer[1]["copied"][&own].as_str().unwrap_or_else(|| panic!("{answer}"));
-    assert_eq!(&setup.download(&alice, &alice, brought).await.unwrap().1[..], b"from bob");
+    assert_eq!(&setup.download(&bob, &alice, brought).await.unwrap().1[..], b"from bob");
+    // Until something uses it, it is the guest's alone.
+    assert!(matches!(setup.download(&alice, &alice, brought).await, Err(BlobError::NotFound)));
     let refused = copy(&carol, &carol.account.to_string(), &of_alice, json!([own])).await;
     assert_eq!(refused[1]["type"], "accountNotFound");
 

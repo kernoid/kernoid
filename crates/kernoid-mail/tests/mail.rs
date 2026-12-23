@@ -1117,40 +1117,56 @@ if header :matches "Subject" "*" { fileinto :create "Lists/${1}"; }"#;
     }
 }
 
-/// Uploads take no more room than four of the largest; the oldest go, except what a file took of them.
+/// What a person uploads to an account takes no more room than four of the largest uploads, and a gigabyte at least; their
+/// oldest go, except what a file took of them, and nobody else's.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn old_uploads_make_room_for_new_ones(pool: PgPool) {
+    use kernoid_mail::UPLOAD_ROOM;
     use kernoid_store::garbage;
     let setup = setup(pool.clone(), Limits::default()).await;
     let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
     let mail = &setup.mail;
-    let upload = async |account, size: usize| {
-        let content = futures_util::stream::iter([Ok::<_, std::convert::Infallible>(Bytes::from(vec![b'x'; size]))]);
-        mail.put_upload(account, "text/plain", content, 100).await
+    let upload = async |uploader, largest: u64| {
+        let content = futures_util::stream::iter([Ok::<_, std::convert::Infallible>(Bytes::from(vec![b'x'; 100]))]);
+        let id = mail.put_upload(alice, uploader, "text/plain", content, largest).await?.0;
+        // As if it were as large as it may be.
+        sqlx::query!("UPDATE jmap_uploads SET size = $2 WHERE id = $1", id, largest as i64)
+            .execute(&pool)
+            .await
+            .unwrap();
+        Ok::<_, MailError>(id)
     };
-    let other = upload(bob, 100).await.unwrap().0;
+    let largest = UPLOAD_ROOM / 2;
+    // What Bob uploads to Alice's account is his: she neither finds it nor makes it go.
+    let other = upload(bob, largest).await.unwrap();
     let mut made = Vec::new();
     for _ in 0..4 {
-        made.push(upload(alice, 100).await.unwrap().0);
+        made.push(upload(alice, largest).await.unwrap());
     }
     // A file takes the second one.
     let part = |id: Uuid| format!("upload/{alice}/{id}/0");
     assert!(garbage::keep(&mut pool.acquire().await.unwrap(), setup.tenant, &part(made[1])).await.unwrap());
     for id in &made {
-        mail.upload_info(alice, *id).await.unwrap();
+        mail.upload_info(alice, alice, *id).await.unwrap();
     }
     for _ in 0..2 {
-        made.push(upload(alice, 100).await.unwrap().0);
+        made.push(upload(alice, largest).await.unwrap());
     }
     // One that is too large takes no room.
-    assert!(matches!(upload(alice, 101).await, Err(MailError::TooLarge { limit: 100 })));
+    assert!(matches!(upload(alice, 99).await, Err(MailError::TooLarge { limit: 99 })));
     for (n, id) in made.iter().enumerate() {
-        assert_eq!(mail.upload_info(alice, *id).await.is_ok(), n >= 2, "{n}");
+        assert_eq!(mail.upload_info(alice, alice, *id).await.is_ok(), n >= 2, "{n}");
     }
-    mail.upload_info(bob, other).await.unwrap();
+    mail.upload_info(alice, bob, other).await.unwrap();
+    assert!(mail.upload_info(alice, alice, other).await.is_err());
     while garbage::collect(&pool, &setup.blobs, 100).await.unwrap() > 0 {}
     assert!(setup.blobs.get(setup.tenant, &part(made[0])).await.is_err());
     for id in &made[1..] {
         setup.blobs.get(setup.tenant, &part(*id)).await.unwrap();
     }
+    // Where the largest upload is small, there is room for a gigabyte.
+    for _ in 0..12 {
+        upload(bob, 100).await.unwrap();
+    }
+    mail.upload_info(alice, bob, other).await.unwrap();
 }

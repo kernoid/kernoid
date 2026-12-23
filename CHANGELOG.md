@@ -9,7 +9,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 What a review of 0.10.0 found, and what the programs built on kernoid asked for.
 
-**Upgrading:** stop the old workers, run `kernoid migrate` (migrations 0171 to 0202), then start the new version: old workers
+**Upgrading:** stop the old workers, run `kernoid migrate` (migrations 0171 to 0203), then start the new version: old workers
 do not know the leases of the mail queue (0181).
 **Whoever ever changed the main key:** put the old one back into `encryption.previous_main_keys` and run `kernoid keys rewrap`
 again before removing it. Not everything it sealed was sealed again (below); `kernoid keys status` now counts all of it.
@@ -56,6 +56,9 @@ or root, and nobody else may write in it.
   the answer is taken only with it. Linking from the account page is confirmed with the account's own session.
 - **Addresses claimed by a tenant's own provider** at registration count as verified only on the tenant's verified
   domains.
+- **Uploads belong to whoever made them** (RFC 8620, 6.1; migration 0203): in an account shared with others, everybody who
+  reached it could read and use an upload nothing had taken yet, if they knew its id. `kernoid-mail`: `put_upload`,
+  `upload_info` and `upload` take the uploader.
 - **Tokens of a deactivated application** open nothing any more: neither userinfo nor JMAP, DAV, IMAP and SMTP.
 - **LDAP:** a bound connection ends when its account is deactivated (at the next search) or its login is taken away
   (within five minutes).
@@ -304,8 +307,8 @@ or root, and nobody else may write in it.
   so deleting files makes room only once the trash is emptied. What `MOVE` and `COPY` replace (`Overwrite: T`) goes there
   as well, with its versions, instead of being destroyed – also the old copies of programs that save by moving a new file
   over the old one. JMAP's `onExists: "replace"` still destroys; `kernoid-files` has `OnExists::Trash`.
-- **Room for uploads** (KPR 0005, 5; migration 0196): the uploads of an account together take at most four times the largest
-  upload; the oldest go first, except what a file took of them. Nothing limited them before, and one `Blob/upload` could make
+- **Room for uploads** (KPR 0005, 5; migrations 0196 and 0203): what one person uploads to an account takes together at most
+  four times the largest upload, and 1 GiB at least; their oldest go first, except what a file took of them. Nothing limited them before, and one `Blob/upload` could make
   many large ones. What fails is garbage at once, what is cut off within an hour.
 - `[blob] kind = "database"` takes objects up to 64 MiB instead of 4: originals of the relay, which come in parts of up to
   16 MiB, were refused.

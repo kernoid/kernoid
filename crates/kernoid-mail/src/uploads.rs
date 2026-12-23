@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Blobs uploaded for an account (JMAP, KPR 0002, 11.1), kept a day: streamed into parts below
 //! `upload/<account>/<id>` (KPR 0005, 5), each part marked as garbage due when the upload expires, so nothing has
-//! to remember to remove them. They belong to the account, not to its mail store: files take them as well, without
+//! to remember to remove them. They belong to an account, not to its mail store: files take them as well, without
 //! copying – a file that takes an upload takes its parts back from the garbage. Uploads from before parts are one
 //! object at the prefix itself.
 
@@ -17,9 +17,13 @@ use crate::{Mail, MailError, Result};
 /// How long an upload is kept.
 pub const UPLOAD_LIFETIME: SignedDuration = SignedDuration::from_hours(24);
 
-/// How many times the largest upload an account's uploads take together: a file in pieces, the file they make, and as
-/// much again. Beyond it the oldest go (RFC 8620, 6.1).
-const UPLOADS_KEPT: u32 = 4;
+/// The room for what a person uploads to an account: four times the largest upload – a file in pieces, the file they make,
+/// and as much again –, and at least this. Beyond it their oldest go (RFC 8620, 6.1).
+pub const UPLOAD_ROOM: u64 = 1 << 30;
+
+fn upload_room(max_size: u64) -> u64 {
+    max_size.saturating_mul(4).max(UPLOAD_ROOM)
+}
 
 fn key(account: Uuid, id: Uuid) -> String {
     format!("upload/{account}/{id}")
@@ -50,11 +54,12 @@ impl From<parts::PartsError> for MailError {
 }
 
 impl Mail {
-    /// Stores an upload of at most `max_size` bytes as it arrives; returns its id and size. The account's oldest uploads
-    /// make room for it; what a file took of them stays.
+    /// Stores what `uploader` uploads to `account` as it arrives, at most `max_size` bytes; returns its id and size. The
+    /// oldest of what they uploaded there make room for it; what a file took of them stays.
     pub async fn put_upload<S, E>(
         &self,
         account: Uuid,
+        uploader: Uuid,
         content_type: &str,
         content: S,
         max_size: u64,
@@ -75,8 +80,8 @@ impl Mail {
         let mut tx = self.pool.begin().await?;
         garbage::later(&mut tx, tenant, &format!("{}/", key(account, id)), expires).await?;
         sqlx::query!(
-            "INSERT INTO jmap_uploads (id, account_id, tenant_id, content_type, size, expires_at, parts, sha256)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            "INSERT INTO jmap_uploads (id, account_id, tenant_id, content_type, size, expires_at, parts, sha256, uploader_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             id,
             account,
             tenant,
@@ -85,18 +90,20 @@ impl Mail {
             expires.to_sqlx(),
             stored.parts as i32,
             &stored.sha256[..],
+            uploader,
         )
         .execute(&mut *tx)
         .await?;
         let oldest = sqlx::query_scalar!(
             "DELETE FROM jmap_uploads WHERE id <> $1 AND id IN (
                  SELECT id FROM (SELECT id, (sum(size) OVER (ORDER BY expires_at DESC, id DESC))::float8 AS together
-                                 FROM jmap_uploads WHERE account_id = $2) AS uploads
+                                 FROM jmap_uploads WHERE account_id = $2 AND uploader_id = $4) AS uploads
                  WHERE together > $3)
              RETURNING id",
             id,
             account,
-            max_size as f64 * f64::from(UPLOADS_KEPT),
+            upload_room(max_size) as f64,
+            uploader,
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -107,13 +114,14 @@ impl Mail {
         Ok((id, stored.size))
     }
 
-    /// An upload of the account that has not expired.
-    pub async fn upload_info(&self, account: Uuid, id: Uuid) -> Result<Upload> {
+    /// What `uploader` uploaded to the account, unless it has expired: nobody else is told of it (RFC 8620, 6.1).
+    pub async fn upload_info(&self, account: Uuid, uploader: Uuid, id: Uuid) -> Result<Upload> {
         let row = sqlx::query!(
             "SELECT tenant_id, content_type, size, parts, sha256 FROM jmap_uploads
-             WHERE id = $1 AND account_id = $2 AND expires_at > now()",
+             WHERE id = $1 AND account_id = $2 AND uploader_id = $3 AND expires_at > now()",
             id,
             account,
+            uploader,
         )
         .fetch_optional(&self.pool)
         .await?
@@ -133,8 +141,8 @@ impl Mail {
     }
 
     /// An upload's content in memory, and its type – for uploads no larger than a message may be.
-    pub async fn upload(&self, account: Uuid, id: Uuid) -> Result<(Bytes, String)> {
-        let upload = self.upload_info(account, id).await?;
+    pub async fn upload(&self, account: Uuid, uploader: Uuid, id: Uuid) -> Result<(Bytes, String)> {
+        let upload = self.upload_info(account, uploader, id).await?;
         if upload.size > self.limits.max_message_size {
             return Err(MailError::TooLarge { limit: self.limits.max_message_size });
         }
