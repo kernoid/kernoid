@@ -6,7 +6,7 @@ permalink: /tui/
 
 # Terminal app
 
-`kernoid-tui` is kernoid's app for the terminal: mail, files, calendars and contacts, by keyboard. Like the
+`kernoid-tui` is kernoid's app for the terminal: mail, files, calendars, contacts and tasks, by keyboard. Like the
 [web app]({{ '/app/' | relative_url }}) it talks to kernoid only through JMAP – it shares no code with the server and
 works against any kernoid installation. It is under the AGPL-3.0-or-later like the server, and built on kernoid's
 Rust SDK (`kernoid-client`, MIT), which other apps can use as well.
@@ -21,6 +21,10 @@ selects text in most terminals (to copy a link's address).
 | Files | the account's own files, the tenant's drives and what others share; folders, search by name and content (the hits with where they are), downloads and uploads of any size with progress (a file of the same name gets the upload as new content, the old one stays as a version), a file's versions – saving an earlier one, or restoring it –, details, sharing folders with people and groups (read, edit, or edit and share – as in the web app), links for people without an account (to view – and, for a folder, to add files, or only to add them: a drop box –, with an expiry and a password; the address shown once), new folders, renaming, copying and moving – within a store, or to another (own files, drives, what others share) –, deleting (to the trash); vaults on spaces ([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md), 10) opened with your key unlocked – their folders, files saved decrypted, uploads, new folders, renaming, deleting into the vault's trash; the vault is kept in `$XDG_STATE_HOME/kernoid` (or `~/.local/state/kernoid`), sealed with a key in the system's key store (the Keychain on macOS, the Credential Manager on Windows, elsewhere the Secret Service over D-Bus – GNOME Keyring, KeePassXC and others; the key under the service `kernoid-tui vaults` and the account's address). Making a vault and sharing one is for the web app and the apps |
 | Calendar | the account's calendars and those shared with it, two weeks at a time; repeating events as their instances, all-day events, place, participants with their answers, description; making, changing and deleting events – participants are invited by email; one event of a series on its own, or the whole series –, answering invitations (accept, maybe, decline); events the organizer called off are shown cancelled; an event saved as an `.ics` file, the events of one imported |
 | Contacts | the cards of the account's address books with search; name, organisations, addresses and phone numbers – as many as a card has, with labels such as `(work)` or `(mobile)` –, notes; making, changing and deleting contacts; writing an email to a contact; the contacts listed saved as a `.vcf` file, the contacts of one imported |
+| Tasks | what is overdue and due today over all lists, and each list, one's own and shared ones, end-to-end encrypted lists among them; adding a task in one line, or in your editor with notes, due date, priority, reminder, repetition and privacy; ticking off and reopening, subtasks, moving to another list, one task of a series on its own or the whole series; making, renaming and deleting lists; reminders while the app is open – where the server offers tasks |
+
+Notices of kernoid and its programs ([Notifications]({{ '/notifications/' | relative_url }})) come while the app is
+open: on top stands how many are unread, `!` lists them.
 
 Not yet (`OPEN`): finding the server through DNS on Windows (there is no
 `/etc/resolv.conf`; give `--server`).
@@ -114,14 +118,16 @@ downloads = "/Users/alice/Downloads/kernoid"   # default: the download directory
 
 | Where | Keys |
 |---|---|
-| Everywhere | `1`–`4` or `Tab`: Mail, Files, Calendar, Contacts · `g` or `F5`: load again (in Files also the session: stores shared since) · `?` help · `q` or `Ctrl-C` quit |
+| Everywhere | `1`–`5` or `Tab`: Mail, Files, Calendar, Contacts, Tasks · `!` notices (`Enter` read/unread, `a` archive, `x` remove) · `g` or `F5`: load again (in Files also the session: stores shared since) · `?` help · `q` or `Ctrl-C` quit |
 | Lists | `j`/`k` or arrows · `Enter` or `l` open · `h` or `←` back · `PgUp`/`PgDn` |
-| Mail | `c` write · `/` search (`Esc` clears) · `r` reply · `R` reply to all · `f` forward · `m` move · `d` delete · `u` read/unread · `s` flag · `t` conversations or single emails · `a` next account (in the mailboxes) · `K` unlock the key for end-to-end encrypted mail (again: lock it) |
+| Mail | `c` write · `/` search (`Esc` clears) · `r` reply · `R` reply to all · `f` forward · `m` move · `d` delete · `u` read/unread · `s` flag · `t` conversations or single emails · `e` go on writing a draft · `a` next account (in the mailboxes) · `K` unlock the key for end-to-end encrypted mail (again: lock it) |
 | Reading | `Space`/`PgDn` scroll · `n`/`p` next/previous · `A` attachments (`Enter` saves) · `Esc` back |
 | Files | `Enter` open a folder, or a file's versions · `←`/`Backspace` up · `d` download · `u` upload · `v` versions (`Enter` save, `r` restore) · `i` details · `S` share a folder · `n` new folder · `R` rename · `D` delete |
 | Sharing | `a` add a person or group (by name or address) · `Enter` next level · `x` remove · `s` save · `Esc` cancel |
 | Calendar | `[`/`]` or `←`/`→` a week back or on · `t` today · `Enter` details · `n` new · `e` edit (a series: all of it) · `E` edit this one of a series · `D` delete (a series: `o` this one, `y` all) · `a` accept · `m` maybe · `x` decline · `X` save as `.ics` · `I` import an `.ics` file |
 | Contacts | `/` search · `n` new · `e` or `Enter` edit · `D` delete · `c` write to the contact · `X` save the contacts listed as `.vcf` · `I` import a `.vcf` file |
+| Tasks | `Space` or `x` done, or open again · `Enter` details · `a` add in one line · `s` add a subtask · `n` new, in the editor · `e` edit (a series: all of it) · `E` edit this one of a series · `m` move to another list · `D` delete (a series: `o` this one, `y` all) · `z` show or fold the completed · `←` to the lists · `K` unlock the key for encrypted lists |
+| Task lists | `Enter` or `→` to the tasks · `n` new · `N` new, end-to-end encrypted · `R` rename · `D` delete, with its tasks |
 
 Downloads ask where to save, starting with the download directory; a name that is taken there gets a number. A file
 is written as `<name>.part` and renamed once complete.
@@ -148,6 +154,9 @@ the original's attachments as `Attached:` lines – remove one to leave it out. 
 sent it moves to Sent (RFC 8621, 7.5). The text goes into a file of the system's temporary directory, readable only
 by you, removed once the editor closed.
 
+`e` on a draft opens it to go on writing. What is then kept or sent takes the place of the draft it was (nothing in
+JMAP changes an email); a draft written elsewhere with formatting is plain text from then on.
+
 ## End-to-end encrypted mail
 
 Where the account has a key for end-to-end encryption ([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md),
@@ -170,9 +179,11 @@ made in the web app), the app reads and sends encrypted mail as the web app does
   envelope – the server sees neither text nor attachments. Otherwise it goes as before; the question after the
   editor closes says which, and why not. A message with `Bcc` goes unencrypted: an OpenPGP message names every
   recipient's key, so the others would see them. Drafts kept while the key is unlocked (from your own account, without `Bcc`) are encrypted to you.
+- **Forwarding and drafts:** the attachments of an encrypted email go along when it is forwarded, and stay with a
+  draft that is changed – from memory, decrypted here. If the new message cannot be encrypted, they go out unencrypted
+  like its text; the question after the editor closes says so.
 
-`OPEN`: forwarding the attachments of an encrypted email (they are left out), changing a draft kept encrypted,
-search over the text of encrypted mail, a device's own copy of the key (`device:<id>`, KPR 0006, 4.2).
+`OPEN`: search over the text of encrypted mail, a device's own copy of the key (`device:<id>`, KPR 0006, 4.2).
 
 ## Conversations
 
@@ -181,7 +192,7 @@ of the newest. Opening one shows all its messages, oldest first – also those i
 replies in Sent; a reply answers the newest. Moving, deleting, flagging and marking read act on the conversation's
 messages in the mailbox shown; your replies in Sent stay where they are.
 
-## Events and contacts
+## Events, tasks and contacts
 
 They are written in the editor too:
 
@@ -206,6 +217,36 @@ organizer changes an event – those invited answer it; deleting an invitation r
 telling the organizer (decline for that). Contacts have `Name`, `Email`, `Phone`, `Organization`, `Address book` and
 a note after the blank line. Something the server did not take, or that could not be read, opens again with `e`.
 
+A task:
+
+```text
+Title: Send the invoices
+Due: 2026-10-30 12:00
+Priority: high
+Reminder: 1 hour before
+Repeat: monthly
+Privacy: public
+List: Tasks
+
+The numbers are in Projects.
+```
+
+`Due` is a day (`2026-10-30`) or a time, or empty; what repeats, or reminds, needs it. `Privacy` says what those you
+share the list with see: `public` everything, `private` only when it is, `secret` nothing; it is there in your own lists
+only. Another `List` moves the task, and those below it along; into and out of an encrypted list nothing moves. If you
+change the date or the repetition of a series, it begins anew. With one task of a series (`E`), repetition, privacy and
+list are left out: they belong to all of it.
+
+A reminder shows in the status line while the app is open. From a shared list reminders come only to those subscribed
+to it: saving one there subscribes you.
+
+The tasks of an [encrypted list]({{ '/calendars/' | relative_url }}) are read and written here once your key is unlocked
+(`K`), stored as the web app stores them. kernoid cannot read them, so it reminds of nothing in them; the name of the
+list is not encrypted.
+
+`OPEN`: the encrypted calendars and address books (the web app shows them), tasks written to a file or read from one,
+sharing a list from here.
+
 ## Protocols
 
 | What | Protocol |
@@ -217,6 +258,8 @@ a note after the blank line. Something the server did not take, or that could no
 | Files | JMAP for files ([draft-ietf-jmap-filenode-19](https://datatracker.ietf.org/doc/draft-ietf-jmap-filenode/)): `FileNode` with `shareWith`; kernoid's `FileVersion/get` (`https://kernoid.dev/jmap/file-versions`); principals (RFC 9670) to find people and groups |
 | Calendars | JMAP for Calendars (draft-ietf-jmap-calendars): `Calendar`, `CalendarEvent/query` with `expandRecurrences`, `CalendarEvent/set` with `sendSchedulingMessages` (invitations, answers, cancellations through iTIP) |
 | Contacts | JMAP for Contacts (RFC 9610): `AddressBook`, `ContactCard` (`/set` too) |
+| Tasks | JMAP for Tasks (draft-ietf-jmap-tasks; [KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md)): `TaskList`, `Task`; for encrypted lists kernoid's `CollectionKey/get`, `SealedItem/get` and `/set` |
+| Notices | kernoid's `Notification/query`, `/get` and `/set` (KPR 0019) |
 | Files of events and contacts | iCalendar and vCard read and written by kernoid-pim, the library kernoid stores them with; imported into the first calendar or address book you may write, without invitations; a file that is there already is not written over |
 | Finding the server | SRV records `_jmap._tcp` (RFC 8620, 2.2), DNS messages through hickory-proto |
-| Push | the event source of RFC 8620, 7.3 – the app opens it again after a break (the dot next to the address shows whether it is open) |
+| Push | the event source of RFC 8620, 7.3 – the app opens it again after a break (the dot next to the address shows whether it is open); reminders of tasks as its event `taskAlert` |

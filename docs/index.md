@@ -36,7 +36,7 @@ developer accounts.
 | [Calendars, tasks and contacts]({{ '/calendars/' | relative_url }}) | CalDAV, CardDAV, JMAP, sharing, invitations |
 | [Files]({{ '/files/' | relative_url }}) | the file store, JMAP for files, quotas |
 | [Web app]({{ '/app/' | relative_url }}) | mail, calendar, tasks, contacts and files in the browser |
-| [Terminal app]({{ '/tui/' | relative_url }}) | mail, files, calendars and contacts in the terminal |
+| [Terminal app]({{ '/tui/' | relative_url }}) | mail, files, calendars, contacts and tasks in the terminal |
 | [Modules]({{ '/modules/' | relative_url }}) | virus scanning (ClamAV) and video meetings (Jitsi), switched on per tenant |
 | [Building on kernoid]({{ '/building-on-kernoid/' | relative_url }}) | identity alone, logging other programs in, kernoid built in, end-to-end encrypted spaces, building blocks for programs |
 | [App kit]({{ '/app-kit/' | relative_url }}) | an app of one's own from kernoid's Flutter packages |

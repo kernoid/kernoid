@@ -55,7 +55,8 @@ find it over CalDAV; programs that speak JMAP use the capability
   address – that needs the service `notifications`. Calendar programs set off the alarms they know themselves, as before.
 
 The [web app]({{ '/app/' | relative_url }}) shows all lists, [encrypted](#encrypted-calendars-task-lists-and-address-books)
-ones once the account's key is unlocked.
+ones once the account's key is unlocked. So does the
+[terminal app]({{ '/tui/' | relative_url }}).
 
 kernoid's app for phones and computers shows them from 0.10.0: lists of one's own and shared ones, subtasks, tasks that
 repeat, priorities and reminders – these while the app is open. Tasks of an encrypted list it does not show yet.
