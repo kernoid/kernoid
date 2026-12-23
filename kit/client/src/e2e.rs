@@ -135,8 +135,9 @@ pub struct Outgoing<'a> {
 }
 
 /// What this run knows of end-to-end encryption: whether the server has it, the account's keys and settings, those
-/// unlocked here, and the public keys of others looked up so far.
-#[derive(Default)]
+/// unlocked here, and the public keys of others looked up so far. A clone works with the keys as they were when it was
+/// made – for long work beside others, a round of the folder sync or a large upload.
+#[derive(Default, Clone)]
 pub struct E2e {
     pub available: bool,
     pub keys: Vec<Key>,
@@ -350,7 +351,8 @@ impl E2e {
     }
 
     /// An email to read: an encrypted one downloaded, decrypted and read into its parts here, its signature checked
-    /// against its sender's keys – locked if the key is not unlocked or does not open it. Other emails as they are.
+    /// against its sender's keys – locked if the key is not unlocked or does not open it. Other emails as they are. The
+    /// sender stays the one it was delivered from; another one named inside is `claimed_from`.
     pub async fn open(&mut self, client: &Client, account: &str, mut email: Email) -> Result<Email> {
         if !email.summary.encrypted {
             return Ok(email);
@@ -365,7 +367,15 @@ impl E2e {
         let Some(blob) = email.blob_id.clone().filter(|_| self.is_unlocked()) else { return Ok(locked) };
         let mut raw = Vec::new();
         client.download(account, &blob, "message.eml", "message/rfc822", &mut raw, &mut |_, _| {}).await?;
-        let senders: Vec<String> = email.summary.from.iter().flatten().map(|a| a.email.clone()).collect();
+        // Whose keys the signature is checked against, and so the only ones it can speak for.
+        let outer: Vec<Address> = email
+            .summary
+            .from
+            .iter()
+            .flatten()
+            .map(|a| Address { name: a.name.clone(), email: a.email.clone() })
+            .collect();
+        let senders: Vec<String> = outer.iter().map(|a| a.email.clone()).collect();
         let senders: Vec<PublicKey> = if senders.is_empty() {
             Vec::new()
         } else {
@@ -374,6 +384,7 @@ impl E2e {
         let senders: Vec<&PublicKey> = senders.iter().collect();
         let Ok(opened) = mime::decrypt_message(&raw, &self.secrets(), &senders) else { return Ok(locked) };
         let Ok(parsed) = compose::parse(&opened.data) else { return Ok(locked) };
+        let sender = mime::sender(&outer, &parsed.from, &opened);
         let addresses = |list: Vec<Address>| -> Vec<EmailAddress> {
             list.into_iter().map(|a| EmailAddress { name: a.name, email: a.email }).collect()
         };
@@ -386,14 +397,16 @@ impl E2e {
             inner: None,
         };
         email.summary.subject = parsed.subject;
-        if !parsed.from.is_empty() {
-            email.summary.from = Some(addresses(parsed.from));
-        }
+        email.summary.from = Some(addresses(sender.from));
+        email.claimed_from = sender.claimed.map(addresses);
         if !parsed.to.is_empty() {
             email.summary.to = Some(addresses(parsed.to));
         }
         email.cc = Some(addresses(parsed.cc));
-        email.reply_to = Some(addresses(parsed.reply_to));
+        // Whoever names another sender inside does not say either where an answer goes.
+        if email.claimed_from.is_none() {
+            email.reply_to = Some(addresses(parsed.reply_to));
+        }
         email.sent_at = parsed.sent_at.or(email.sent_at);
         email.message_id = parsed.message_id.map(|id| vec![id]).or(email.message_id);
         if !parsed.references.is_empty() {
@@ -426,7 +439,7 @@ impl E2e {
             .collect();
         email.summary.has_attachment = !email.attachments.is_empty();
         email.inner = Some(Inner(opened.data));
-        email.sealed = Some(Sealed { locked: false, signed: opened.signed, verified: opened.verified_by.is_some() });
+        email.sealed = Some(Sealed { locked: false, signed: opened.signed, verified: sender.verified });
         Ok(email)
     }
 

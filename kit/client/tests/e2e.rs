@@ -62,8 +62,13 @@ fn session() -> Value {
 /// Bob's message to Alice, encrypted to her key and signed by his – as kernoid stores it after encrypting it on
 /// arrival, or as Bob's app sends it.
 fn message() -> Vec<u8> {
+    message_from("Bob", "bob@x.example")
+}
+
+/// The same with another `From` inside – still signed by Bob.
+fn message_from(name: &str, email: &str) -> Vec<u8> {
     let draft = compose::Draft {
-        from: Some(compose::Mailbox { name: Some("Bob".into()), email: "bob@x.example".into() }),
+        from: Some(compose::Mailbox { name: Some(name.into()), email: email.into() }),
         to: vec![compose::Mailbox { name: None, email: "alice@firma.example".into() }],
         subject: "The secret plan".into(),
         message_id: "m1@x.example".into(),
@@ -163,6 +168,10 @@ struct Stored {
 }
 
 fn server() -> Server {
+    server_with(message())
+}
+
+fn server_with(message: Vec<u8>) -> Server {
     let keys = keys();
     let copy = |key: &SecretKey| json!({ "protected": b64(&key.protect(&normalize_recovery_code(&keys.code)).unwrap()), "salt": null });
     let stored = Arc::new(Stored {
@@ -170,7 +179,7 @@ fn server() -> Server {
         retired_copy: copy(&keys.retired),
         summary_current: summary(&keys.alice.public()),
         summary_retired: summary(&keys.retired.public()),
-        message: message(),
+        message,
     });
     Server::start(move |request: &Request| match (request.method.as_str(), request.path.split('?').next().unwrap()) {
         ("GET", "/.well-known/jmap") => Answer::redirect("/jmap/session"),
@@ -277,6 +286,7 @@ async fn reading_an_encrypted_email() {
     let sealed = read.sealed.unwrap();
     assert!(!sealed.locked && sealed.signed && sealed.verified, "{sealed:?}");
     assert_eq!(read.summary.subject.as_deref(), Some("The secret plan"));
+    assert!(read.claimed_from.is_none());
     assert_eq!(read.text(80), "Meet at noon.");
     assert_eq!(read.message_id.as_deref(), Some(&["m1@x.example".to_owned()][..]));
     assert_eq!(read.attachments.len(), 1);
@@ -287,6 +297,38 @@ async fn reading_an_encrypted_email() {
     // The raw message was downloaded; nothing went to Email/parse.
     assert!(server.requests().iter().any(|r| r.path.starts_with("/jmap/download/A/R1/")));
     assert!(!server.api_requests().iter().flat_map(|r| r.calls()).any(|(name, _)| name == "Email/parse"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_sender_named_inside_is_only_claimed() {
+    use kernoid_client::reply::{Kind, Phrases, start};
+    // Bob writes in the name of Alice's boss, encrypted and signed – with his own key, from his own address.
+    let server = server_with(message_from("The boss", "boss@firma.example"));
+    let client = connect(&server).await;
+    let mut e2e = E2e::load(&client).await.unwrap();
+    e2e.unlock(&keys().code).unwrap();
+    let mut email = mail::email(&client, "A", "e1").await.unwrap().unwrap();
+    let outer = parse_addresses("answers@x.example");
+    email.reply_to = Some(outer.clone());
+    let read = e2e.open(&client, "A", email.clone()).await.unwrap();
+    assert_eq!(read.summary.from.as_deref().unwrap()[0].email, "bob@x.example");
+    assert_eq!(read.claimed_from.as_deref().unwrap()[0].email, "boss@firma.example");
+    assert!(read.sealed.unwrap().verified, "signed by Bob, who is shown");
+    // An answer goes where the message as delivered says, and quotes who is shown.
+    let reply = start(Kind::Reply, Some((&read, "Hi")), &[identity()], &Phrases::default());
+    assert_eq!(reply.to, outer);
+    assert!(reply.body.contains("bob@x.example") && !reply.body.contains("boss@firma.example"), "{}", reply.body);
+
+    // Delivered from somebody else: his signature speaks for nobody shown.
+    email.summary.from = Some(parse_addresses("mallory@evil.example"));
+    let read = e2e.open(&client, "A", email.clone()).await.unwrap();
+    assert_eq!(read.summary.from.as_deref().unwrap()[0].email, "mallory@evil.example");
+    assert!(read.claimed_from.is_some() && !read.sealed.unwrap().verified);
+
+    // Without a sender outside nobody is shown.
+    email.summary.from = None;
+    let read = e2e.open(&client, "A", email).await.unwrap();
+    assert!(read.summary.from.unwrap_or_default().is_empty() && read.claimed_from.is_some());
 }
 
 #[tokio::test(flavor = "multi_thread")]
