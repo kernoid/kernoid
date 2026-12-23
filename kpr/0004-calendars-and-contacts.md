@@ -200,6 +200,7 @@ same state (one `modseq` per account) and push.
   - An instance an override moved keeps the recurrence id it was moved from, not its new start.
   - An override is written back as a whole component (the series with the patch applied); one without an end of its
     own lasts as long as its series.
+  - A `blobId` in `links` or `media` is refused, not left out (section 20).
   - A video meeting (module `jitsi`) is a `virtualLocations` entry, iCalendar `CONFERENCE`.
   - `shareWith` on `Calendar` and `AddressBook` reads and writes the grants of section 9 with principals (RFC 9670). It is
     shown to, and changed by, the owner and grantees with `admin`; others see null. A set of rights is refused with
@@ -529,22 +530,45 @@ A **project** is a task list; a **milestone** is a subtask with a `due` and no `
 | Property | iCalendar | Holds |
 |---|---|---|
 | `categories` | `CONCEPT` (RFC 9253) | a set of URIs naming what kind of thing the task is |
-| `links` | `LINK`, `ATTACH`, `URL` | per link `href`, `rel` (`LINKREL`), `contentType` (`FMTTYPE`), `title` (`LABEL`). A `LINK` to a `uid` or an XML reference is kept, not shown. A link with a `blobId` is refused (see below) |
+| `links` | `LINK`, `ATTACH`, `URL` | per link `href`, `rel` (`LINKREL`), `contentType` (`FMTTYPE`), `title` (`LABEL`). A `LINK` to a `uid` or an XML reference is kept, not shown. A `blobId` is refused (see below) |
 | `kernoid:refIds` | `REFID` | a set of names; tasks with one in common belong together. At most 32, each up to 255 characters |
 | `kernoid:external` | `X-KERNOID-EXTERNAL` | what programs keep about the task, below |
 
-**OPEN: links with a `blobId`.** An upload is kept for a day (KPR 0002, 11.1), and neither events, contacts nor tasks
-keep blobs: their content is one sealed iCalendar or vCard text. A file does keep one, but as its own content, reached
-through the rights on the file. What is missing for a task:
+**OPEN: attachments with a `blobId`.** JMAP Calendars (draft 26, 5.3) lets a client give a `Link` of `rel` `enclosure` a
+`blobId` instead of an `href`, JMAP Contacts (RFC 9610, 3) a `Media` object one instead of a `uri`. An upload is kept for a
+day (KPR 0002, 11.1), and neither events, contacts nor tasks keep blobs: their content is one sealed iCalendar or vCard text.
+So a `blobId` is refused with `invalidProperties` in all three, also in the override of an instance. Until then a program
+puts the content where it has a URI, such as a file of the account, and links that; a small image fits a card as a `data:`
+URI.
 
-- a reference from the task to the content that takes the upload out of the garbage, counts against the quota of the
-  list's owner, and gives the content back when the link or the task goes – also when a CalDAV client leaves the
-  `ATTACH` out, and in `Task/copy` and `MOVE` to another account;
-- a blob id that everyone who may read the task may download, and nobody else, also with the scope of section 13.6, which
-  today reaches the token's own uploads only;
-- a form for CalDAV: managed attachments (RFC 8607), or an `ATTACH` with a URI the client can fetch.
+Proposed, not built:
 
-Until then a program puts the content where it has a URI, such as a file of the account, and links that with `href`.
+- **What is stored.** The upload's parts are taken over without copying, as files do it (KPR 0005, 5): a row per content
+  (prefix, parts, size, SHA-256, media type, the owning account) and a row per use by an event, task or contact. The
+  text names it, `ATTACH;MANAGED-ID=<id>;FMTTYPE=…;SIZE=…;FILENAME=…`, and stays what counts: every write, by whatever
+  protocol, counts the uses anew from the text, in the transaction that takes the store's row. So an attachment a CalDAV
+  client leaves out is gone, and one it sends back unchanged stays. With the last use the content is garbage (KPR 0002, 7).
+- **Whom it belongs to.** The collection's owner: it counts against that account's quota, once per content, and is
+  exported and erased with the collections. `Task/copy` and a `MOVE` to another account make a new row there that shares
+  the parts, as files that share content do.
+- **Who may read it.** The blob id `a-<id>` is answered to whoever may read an object that uses it – the uses are
+  looked up, not the id trusted –, in the scope of section 13.6 for tasks. A private event shows others no attachments
+  already (9.1), and gives them none.
+- **CalDAV and CardDAV** see the content as a URI below `/dav/`, fetched with the same login; `MANAGED-ID` and `SIZE` tell
+  clients that know RFC 8607 what it is. Its `POST` actions are not offered. CardDAV sees a photo as a `data:` URI.
+- **Processes until 0.9** beside the new schema show the stored URI as it is and count no uses; the worker counts them
+  anew, before anything becomes garbage.
+
+To be decided first:
+
+1. **Invitations.** A guest elsewhere cannot fetch the blob, and the draft wants it embedded as a `data:` URI. That sends
+   the whole content with every change of the event. Proposed: embed up to 5 MiB in all, and refuse an invitation with
+   more (`invalidProperties`) instead of leaving something out unsaid.
+2. **Encrypted collections** (section 17, KPR 0006): the server cannot see uses. Proposed: refused there, until sealed
+   entries name the sealed blobs they need outside of what is sealed.
+3. **Bounds.** Proposed: 20 attachments per object, each up to `maxSizeUpload`, a photo up to 5 MiB.
+4. **Photos of cards that exist.** RFC 9610 wants `data:` URIs answered as a `blobId`, which changes what clients of today
+   are given. Proposed: together with the rest, not before.
 
 **`kernoid:external`** lets a program that manages tasks elsewhere – a tracker, a forge – find its own again. It maps
 the id of the program's project (KPR 0001, 7.5) to an entry:
