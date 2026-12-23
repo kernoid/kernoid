@@ -201,23 +201,41 @@ pub(crate) fn store(error: sqlx::Error) -> OidcError {
     internal(error)
 }
 
-/// Whether a redirect URI is one registered: the same – or, for loopback addresses over HTTP, the same but for the
-/// port, which a native app picks when it listens (RFC 8252, 7.3).
+/// Whether a redirect URI is one registered: the same – or, for the loopback addresses 127.0.0.1 and [::1] over HTTP,
+/// the same but for the port, which a native app picks when it listens (RFC 8252, 7.3).
 pub(crate) fn redirect_allowed(registered: &str, given: &str) -> bool {
-    if registered == given {
-        return true;
+    registered == given || matches!((loopback(registered), loopback(given)), (Some(a), Some(b)) if a == b)
+}
+
+/// The host of a loopback redirect URI and what follows its authority (`/` for nothing), leaving out the port. Read as
+/// a browser reads it – parsed, without userinfo or fragment – and compared as written: whatever a parser would
+/// rewrite (another spelling of the address, backslashes, white space) is none.
+fn loopback(uri: &str) -> Option<(&'static str, &str)> {
+    let parsed = url::Url::parse(uri).ok()?;
+    if parsed.scheme() != "http" || !crate::application::plain(uri, &parsed) || parsed.fragment().is_some() {
+        return None;
     }
-    let loopback = |uri: &str| -> Option<(String, String)> {
-        let rest = uri.strip_prefix("http://")?;
-        let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
-        let host = if let Some(v6) = authority.strip_prefix('[') {
-            format!("[{}]", v6.split_once(']')?.0)
-        } else {
-            authority.split_once(':').map_or(authority, |(host, _)| host).to_owned()
-        };
-        (host == "127.0.0.1" || host == "[::1]").then(|| (host, path.to_owned()))
+    let host = match parsed.host()? {
+        url::Host::Ipv4(std::net::Ipv4Addr::LOCALHOST) => "127.0.0.1",
+        url::Host::Ipv6(std::net::Ipv6Addr::LOCALHOST) => "[::1]",
+        _ => return None,
     };
-    matches!((loopback(registered), loopback(given)), (Some(a), Some(b)) if a == b)
+    let rest = uri.strip_prefix("http://")?.strip_prefix(host)?;
+    let rest = match rest.strip_prefix(':') {
+        Some(port) => {
+            let rest = port.trim_start_matches(|c: char| c.is_ascii_digit());
+            if rest.len() == port.len() {
+                return None;
+            }
+            rest
+        }
+        None => rest,
+    };
+    match rest.chars().next() {
+        None => Some((host, "/")),
+        Some('/' | '?') => Some((host, rest)),
+        Some(_) => None,
+    }
 }
 
 /// The discovery document of an instance (OpenID Connect Discovery 1.0), with the client id of kernoid's own apps.
@@ -1281,6 +1299,76 @@ mod tests {
     fn scope_lists() {
         assert_eq!(scopes(" openid  email openid profile "), ["openid", "email", "profile"]);
         assert_eq!(scopes(&"x ".repeat(100)).len(), 1);
+    }
+
+    #[test]
+    fn a_loopback_redirect_may_differ_only_in_its_port() {
+        let v4 = "http://127.0.0.1/oauth";
+        let v6 = "http://[::1]/oauth";
+        for (registered, given) in [
+            (v4, "http://127.0.0.1/oauth"),
+            (v4, "http://127.0.0.1:53817/oauth"),
+            (v4, "http://127.0.0.1:80/oauth"),
+            (v6, "http://[::1]:53817/oauth"),
+            ("http://127.0.0.1:4711/cb?x=1", "http://127.0.0.1:53817/cb?x=1"),
+            ("http://127.0.0.1", "http://127.0.0.1:53817/"),
+            ("http://127.0.0.1/", "http://127.0.0.1:53817"),
+            ("https://app.example/cb", "https://app.example/cb"),
+        ] {
+            assert!(redirect_allowed(registered, given), "{registered} {given}");
+        }
+        for (registered, given) in [
+            // Userinfo that looks like the host.
+            (v4, "http://127.0.0.1:80@evil.example/oauth"),
+            (v4, "http://127.0.0.1@evil.example/oauth"),
+            (v4, "http://127.0.0.1:@evil.example/oauth"),
+            (v4, "http://127.0.0.1:80@127.0.0.1/oauth"),
+            (v4, "http://user@127.0.0.1/oauth"),
+            (v4, "http://user:secret@127.0.0.1:80/oauth"),
+            (v6, "http://[::1]@evil.example/oauth"),
+            (v6, "http://[::1]:80@evil.example/oauth"),
+            // What a browser reads as a slash, or not at all.
+            (v4, "http://127.0.0.1\\@evil.example/oauth"),
+            (v4, "http://evil.example\\@127.0.0.1/oauth"),
+            (v4, "http://127.0.0.1:80\\oauth"),
+            (v4, "http:\\\\127.0.0.1/oauth"),
+            (v4, "http://127.0.0.1:80\t@evil.example/oauth"),
+            (v4, "http://127.0.0.1:53817/oa\nuth"),
+            (v4, " http://127.0.0.1:53817/oauth"),
+            // Fragments.
+            (v4, "http://127.0.0.1:53817/oauth#"),
+            (v4, "http://127.0.0.1:53817/oauth#x"),
+            (v4, "http://127.0.0.1#@evil.example/oauth"),
+            (v4, "http://127.0.0.1?@evil.example/oauth"),
+            // Other spellings and names of loopback.
+            (v4, "http://127.1:53817/oauth"),
+            (v4, "http://2130706433/oauth"),
+            (v4, "http://0x7f.0.0.1/oauth"),
+            (v4, "http://127.0.0.1.:53817/oauth"),
+            (v4, "http://127.0.0.2/oauth"),
+            (v4, "http://localhost:53817/oauth"),
+            (v4, "http://[::ffff:127.0.0.1]/oauth"),
+            (v4, v6),
+            (v6, v4),
+            (v6, "http://[0:0:0:0:0:0:0:1]/oauth"),
+            // Another host, scheme, path or query.
+            (v4, "http://127.0.0.1.evil.example/oauth"),
+            (v4, "http://127.0.0.1:80.evil.example/oauth"),
+            (v6, "http://[::1].evil.example/oauth"),
+            (v4, "https://127.0.0.1:53817/oauth"),
+            (v4, "HTTP://127.0.0.1:53817/oauth"),
+            (v4, "http://127.0.0.1:53817/oauth/"),
+            (v4, "http://127.0.0.1:53817/x/../oauth"),
+            (v4, "http://127.0.0.1:53817/oauth?x=1"),
+            (v4, "http://127.0.0.1:99999/oauth"),
+            (v4, "http://127.0.0.1:/oauth"),
+            // Only loopback addresses have the exception.
+            ("https://app.example/cb", "https://app.example:8443/cb"),
+            ("http://localhost/cb", "http://localhost:8080/cb"),
+            ("http://127.0.0.2/cb", "http://127.0.0.2:8080/cb"),
+        ] {
+            assert!(!redirect_allowed(registered, given), "{registered} {given}");
+        }
     }
 
     #[test]

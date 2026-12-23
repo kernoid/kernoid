@@ -1370,7 +1370,19 @@ async fn kernoids_own_apps_have_a_client_on_every_instance(pool: PgPool) {
     );
 
     // Other redirects than the registered ones are refused, also on loopback with another path or host.
-    for wrong in ["http://127.0.0.1:53817/other", "http://localhost:53817/oauth", "dev.kernoid.other:/oauth"] {
+    // – nor with a userinfo, a backslash or a fragment that hides where the browser really goes.
+    for wrong in [
+        "http://127.0.0.1:53817/other",
+        "http://localhost:53817/oauth",
+        "dev.kernoid.other:/oauth",
+        "http://127.0.0.1:80@evil.example/oauth",
+        "http://127.0.0.1@evil.example/oauth",
+        "http://[::1]@evil.example/oauth",
+        "http://[::1]:80@evil.example/oauth",
+        "http://127.0.0.1\\@evil.example/oauth",
+        "http://127.0.0.1:53817/oauth#x",
+        "http://127.1:53817/oauth",
+    ] {
         let request = AuthorizeRequest { redirect_uri: Some(wrong.into()), ..authorize_request(client, "openid") };
         assert!(matches!(setup.oidc.authorize(&setup.instance, &request).await, Err(OidcError::InvalidRedirectUri)));
     }

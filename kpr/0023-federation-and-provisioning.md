@@ -19,9 +19,10 @@ RFC 8174) when, and only when, they appear in all capitals.
 ## 1. OpenID Connect
 
 - **Applications** are OpenID Connect clients of one tenant: *confidential* (a secret, shown once, stored as SHA-256)
-  or *public* (no secret). Redirect URIs are matched exactly, except that a loopback redirect over `http` matches on
-  any port (RFC 8252, 7.3). Accepted are `https`, `http` only for loopback, and private-use schemes with a dot
-  (RFC 8252).
+  or *public* (no secret). Redirect URIs are matched exactly, except that a loopback redirect over `http` – to
+  `127.0.0.1` or `[::1]`, written so – matches on any port (RFC 8252, 7.3): host, path and query must be the
+  registered ones. Accepted are `https`, `http` only for loopback, and private-use schemes with a dot (RFC 8252). A
+  redirect URI MUST NOT contain a userinfo, a fragment, a backslash, white space or control characters.
 - **kernoid's own apps** sign in with a **built-in public client per instance**: of no tenant, usable by every account
   of the instance, made with the instance, changed by nobody, and therefore no aggregate. The discovery document names
   it (`kernoid_apps_client_id`); its redirect URIs are `dev.kernoid.kernoid:/oauth` and `http://127.0.0.1/oauth`,
