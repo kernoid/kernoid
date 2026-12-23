@@ -216,6 +216,10 @@ impl Folder {
     /// folder is made only for a new state.
     pub fn open(root: impl Into<PathBuf>, store: &str, state: &Path) -> Result<Folder> {
         let root = root.into();
+        // Without a state nothing counts as deleted, so that a place made here takes nothing away.
+        if let Some(beside) = state.parent().filter(|beside| !beside.as_os_str().is_empty()) {
+            std::fs::create_dir_all(beside)?;
+        }
         let state = State::open(state)?;
         match state.meta("store")? {
             Some(known) if known != store => {
