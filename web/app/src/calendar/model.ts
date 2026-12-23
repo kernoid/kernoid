@@ -300,7 +300,7 @@ const named = (event: { participants?: unknown }) =>
 
 /** Changes events, telling the participants if the account can. An event that names someone new it cannot invite is refused:
  * kept in silence, it would look as if they had been invited. */
-async function change(jmap: Jmap, accountId: string, what: Parameters<Jmap["set"]>[3]): Promise<void> {
+async function change(jmap: Jmap, accountId: string, what: Parameters<Jmap["set"]>[3]): ReturnType<Jmap["set"]> {
   const sendSchedulingMessages = canInvite(jmap, accountId);
   if (!sendSchedulingMessages) {
     for (const event of Object.values(what.create ?? {})) if (named(event as CalendarEvent).length > 0) throw nobodyInvited();
@@ -313,7 +313,7 @@ async function change(jmap: Jmap, accountId: string, what: Parameters<Jmap["set"
     }
   }
   try {
-    await jmap.set([CALENDARS], "CalendarEvent", accountId, what, { sendSchedulingMessages });
+    return await jmap.set([CALENDARS], "CalendarEvent", accountId, what, { sendSchedulingMessages });
   } catch (error) {
     throw error instanceof JmapError && error.type === "noSupportedScheduleMethods" ? nobodyInvited() : error;
   }
@@ -379,7 +379,7 @@ export async function move(jmap: Jmap, event: CalendarEvent, from: Calendar, for
     made = await putSealed(jmap, CALENDARS, to.accountId, to.id, undefined, value);
   } else {
     const create = { e: { ...value, calendarIds: { [to.id]: true } } };
-    const result = await jmap.set([CALENDARS], "CalendarEvent", to.accountId, { create }, { sendSchedulingMessages: true });
+    const result = await change(jmap, to.accountId, { create });
     made = (result.created as Record<string, { id: string }>).e?.id ?? "";
   }
   // Nobody is told of the removal: there it had no participants (`places`).

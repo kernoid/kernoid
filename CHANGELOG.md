@@ -28,7 +28,8 @@ reactivates the account.
   reminders and notices reach people without a mailbox here at the address they confirmed. An installation with calendars
   but `services.mail = false` treats all its accounts so, whatever services they have. The web app, `kernoid-client` and
   what builds on it ask for invitations only where the account has mail, and say so where nobody can be invited
-  (`can_invite`; `canInvite` in both SDKs).
+  (`can_invite`; `canInvite` in both SDKs). Over CalDAV and CardDAV such people are found and shared with by that address
+  too, as over JMAP; service accounts are no longer among JMAP's principals.
 - **A relay by itself, ready to run** (KPR 0012, 14; KPR 0025, 2): the program `kernoid-relay` keeps the end-to-end
   encrypted spaces of the programs one names in one file of SQLite – or in PostgreSQL –, without accounts and object
   storage. Holders of a founding key found spaces, or anyone, or nobody; with limits of storage and requests, backups

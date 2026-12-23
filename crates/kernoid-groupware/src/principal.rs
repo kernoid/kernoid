@@ -56,7 +56,8 @@ impl Groupware {
     }
 
     /// The active accounts with calendars of a tenant whose name or address contains `text` (DAV
-    /// `principal-property-search`), at most `limit`.
+    /// `principal-property-search`), at most `limit`. Who has no address here is found by what JMAP's principals show in
+    /// its place (KPR 0003, 2): the username, else the contact address – a contact address behind either stays unseen.
     pub async fn search_principals(&self, tenant: Uuid, text: &str, limit: i64) -> Result<Vec<PrincipalInfo>> {
         let pattern = format!("%{}%", text.to_lowercase().replace(['%', '_', '\\'], ""));
         let ids = sqlx::query_scalar!(
@@ -64,6 +65,7 @@ impl Groupware {
                WHERE a.tenant_id = $1 AND a.active
                  AND EXISTS (SELECT 1 FROM account_services s WHERE s.account_id = a.id AND s.service = 'calendars' AND s.state = 'on')
                  AND (lower(a.display_name) LIKE $2
+                      OR (a.primary_address IS NULL AND lower(coalesce(a.username, a.email)) LIKE $2)
                       OR EXISTS (SELECT 1 FROM addresses d WHERE d.account_id = a.id AND lower(d.address) LIKE $2))
                ORDER BY a.display_name, a.id LIMIT $3"#,
             tenant,
@@ -79,11 +81,14 @@ impl Groupware {
         Ok(principals)
     }
 
-    /// The active account with calendars in `tenant` that has `address`.
+    /// The active account with calendars in `tenant` that has `address` – or, without an address here, is known by it: a
+    /// contact address it confirmed (nobody else in the instance has it then).
     pub async fn account_by_address(&self, tenant: Uuid, address: &str) -> Result<Option<Uuid>> {
         Ok(sqlx::query_scalar!(
-            "SELECT a.id FROM addresses d JOIN accounts a ON a.id = d.account_id
-             WHERE lower(d.address) = $1 AND a.tenant_id = $2 AND a.active
+            "SELECT a.id FROM accounts a
+             WHERE a.tenant_id = $2 AND a.active
+               AND (EXISTS (SELECT 1 FROM addresses d WHERE d.account_id = a.id AND lower(d.address) = $1)
+                    OR (a.primary_address IS NULL AND a.username IS NULL AND a.email_verified AND lower(a.email) = $1))
                AND EXISTS (SELECT 1 FROM account_services s WHERE s.account_id = a.id AND s.service = 'calendars' AND s.state = 'on')",
             address.to_lowercase(),
             tenant,

@@ -150,8 +150,8 @@ invite="{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:calenda
 answer=$(curl -fsS -H "Host: $host:$port" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
     -d "$invite" "http://127.0.0.1:$port/jmap/api")
 case $answer in *noSupportedScheduleMethods*) ;; *) fail "an invitation without mail: $answer" ;; esac
-mailboxes=$(echo "SELECT count(*) FROM mailboxes" | sql_in "$name" | tr -dc '0-9')
-[ "$mailboxes" = 0 ] || fail "$mailboxes mailboxes without mail"
+mailboxes=$(echo "SELECT 'mailboxes: ' || count(*) || '.' FROM mailboxes" | sql_in "$name")
+case $mailboxes in *'mailboxes: 0.'*) ;; *) fail "mailboxes without mail: $mailboxes" ;; esac
 echo "calendars without mail work: no object storage, no mailboxes, invitations refused"
 
 # A relay alone, open for the tenant: the same database, other services.
