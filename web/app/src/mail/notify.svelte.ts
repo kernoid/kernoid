@@ -60,7 +60,7 @@ export function inboxWatcher(jmap: Jmap): { check: () => Promise<void>; stop: ()
       Notification.permission !== "granted" ||
       document.hasFocus() ||
       // With Web Push, the service worker shows them – once.
-      remembered(PUSH_ID) !== null;
+      pushed();
     if (quiet) {
       since = new Date().toISOString();
       return;
@@ -98,11 +98,18 @@ export function inboxWatcher(jmap: Jmap): { check: () => Promise<void>; stop: ()
 }
 
 // Web Push (KPR 0019, 10.3): with notifications on, the browser's push service wakes the service worker
-// (public/push-worker.js) when mail arrives, also while no page of the app is open. The subscription lives 7 days on
+// (public/push-worker.js) when mail, a reminder or a notice comes, also while no page of the app is open. The subscription lives 7 days on
 // the server; every start of the app renews it.
 export const WEB_PUSH = "https://kernoid.dev/jmap/web-push";
 const PUSH_ID = "kernoid.push.subscription";
 const PUSH_DEVICE = "kernoid.push.device";
+/** What the service worker is woken for: mail, reminders of tasks (KPR 0004, 15) and notices (KPR 0019, 2). */
+const PUSH_TYPES = ["EmailDelivery", "TaskAlert", "Notification"];
+
+/** Whether the service worker shows what comes: then the page does not as well. */
+export function pushed(): boolean {
+  return remembered(PUSH_ID) !== null;
+}
 
 function remembered(key: string): string | null {
   try {
@@ -158,7 +165,7 @@ export async function syncPush(jmap: Jmap, wanted: boolean): Promise<void> {
     // Renewed while it is the same; otherwise made anew.
     const found = await jmap.call<{ list: { id: string }[] }>([], "PushSubscription/get", { ids: [known] });
     if (found.list.length > 0 && remembered(`${PUSH_ID}.url`) === endpoint) {
-      await jmap.call([], "PushSubscription/set", { update: { [known]: { expires: null } } });
+      await jmap.call([], "PushSubscription/set", { update: { [known]: { expires: null, types: PUSH_TYPES } } });
       return;
     }
     await jmap.call([], "PushSubscription/set", { destroy: [known] }).catch(() => undefined);
@@ -169,7 +176,7 @@ export async function syncPush(jmap: Jmap, wanted: boolean): Promise<void> {
     remember(PUSH_DEVICE, device);
   }
   const result = await jmap.call<{ created?: Record<string, { id: string }> }>([], "PushSubscription/set", {
-    create: { push: { deviceClientId: device, url: endpoint, keys, types: ["EmailDelivery"] } },
+    create: { push: { deviceClientId: device, url: endpoint, keys, types: PUSH_TYPES } },
   });
   const id = result.created?.push?.id;
   remember(PUSH_ID, id ?? null);

@@ -393,6 +393,12 @@ a.button.primary { background: var(--accent); color: var(--accent-text); border-
 .event { justify-content: flex-start; text-align: left; font-size: 0.8rem; padding: 1px 4px; border-width: 0 0 0 3px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .event .time { color: var(--muted); }
 
+/* Between a phone and a wide window the sections' names go below their icons, and the theme is in the account's menu. */
+@media (max-width: 1120px) {
+  .theme-switch { display: none; }
+  .bar { gap: 12px; }
+  .sections a { flex-direction: column; justify-content: center; gap: 1px; height: 48px; padding: 0 9px; font-size: 0.72rem; white-space: nowrap; }
+}
 @media (max-width: 760px) {
   .three, .two { grid-template-columns: 1fr; }
   .side { display: none; }
@@ -453,6 +459,7 @@ label.button.disabled { opacity: 0.5; cursor: default; }
 .progress { display: grid; grid-template-columns: minmax(0, 1fr) 2fr auto; align-items: center; gap: 8px; }
 .progress progress { width: 100%; }
 .shares li.row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.shares li.row button { width: auto; }
 
 /* The account (account/AccountView.svelte) and how programs connect (account/Connect.svelte). */
 .page { overflow: auto; min-height: 0; padding: 20px 24px 48px; }

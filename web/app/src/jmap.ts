@@ -2,10 +2,14 @@
 // JMAP (RFC 8620) from the browser: the session of the instance's HttpOnly cookie – the same login as the account
 // page – with the CSRF header kernoid asks for. Without a session the browser goes to the login, and comes back.
 
+import type { TaskAlert } from "@kernoid/sdk";
+
 export const CORE = "urn:ietf:params:jmap:core";
 export const MAIL = "urn:ietf:params:jmap:mail";
 export const SUBMISSION = "urn:ietf:params:jmap:submission";
 export const CALENDARS = "urn:ietf:params:jmap:calendars";
+export const TASKS = "urn:ietf:params:jmap:tasks";
+export const NOTIFICATIONS = "https://kernoid.dev/jmap/notifications";
 export const CONTACTS = "urn:ietf:params:jmap:contacts";
 export const FILENODE = "urn:ietf:params:jmap:filenode";
 export const FILE_VERSIONS = "https://kernoid.dev/jmap/file-versions";
@@ -214,8 +218,9 @@ export class Jmap {
     });
   }
 
-  /** Hears of changes (RFC 8620, 7.3): `changed` is called with the types whose state moved. */
-  listen(changed: (types: string[]) => void): () => void {
+  /** Hears of changes (RFC 8620, 7.3): `changed` is called with the types whose state moved, `alert` with each alert of
+   * a task that is due (KPR 0004, 15). */
+  listen(changed: (types: string[]) => void, alert?: (alert: TaskAlert) => void): () => void {
     const url = this.session.eventSourceUrl.replace("{types}", "*").replace("{closeafter}", "no").replace("{ping}", "60");
     const source = new EventSource(new URL(url).pathname + new URL(url).search, { withCredentials: true });
     source.addEventListener("state", (event) => {
@@ -226,6 +231,13 @@ export class Jmap {
         changed([...types]);
       } catch {
         // A ping or something unreadable: nothing changed.
+      }
+    });
+    source.addEventListener("taskAlert", (event) => {
+      try {
+        alert?.(JSON.parse((event as MessageEvent<string>).data) as TaskAlert);
+      } catch {
+        // Unreadable: nothing to remind of.
       }
     });
     return () => source.close();

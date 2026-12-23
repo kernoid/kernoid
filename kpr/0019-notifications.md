@@ -275,9 +275,10 @@ longer is not decided.
 ### 10.3 The web app
 
 With notifications switched on in the account, the web app registers its service worker (`/app/push-worker.js`,
-scope `/app/`) and a subscription for `EmailDelivery`, renewed at each start. The service worker confirms the
-verification. When mail arrived and no window of the app is in front, it asks kernoid over JMAP with the session
-cookie for new unread mail in the inbox and shows sender and subject.
+scope `/app/`) and a subscription for `EmailDelivery`, `TaskAlert` and `Notification`, renewed at each start. The
+service worker confirms the verification. When it is woken and no window of the app is in front, it asks kernoid over
+JMAP with the session cookie: after mail for new unread mail in the inbox, to show sender and subject; after a notice
+for the new unread ones that are not sealed; after an alert for the title of the task.
 
 ### 10.4 While an app is open
 

@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- The frame: navigation between mail, calendar, contacts and files (by the URL's fragment) – those the account has –,
+<!-- The frame: navigation between mail, calendar, tasks, contacts and files (by the URL's fragment) – those the account has –,
      the account (#/account), the administration (#/admin), and the views. -->
 <script lang="ts">
   import { LoginClient } from "@kernoid/sdk";
-  import { CalendarDays, Contact, FolderOpen, Mail, Monitor, Moon, Shield, Sun } from "./ui/icons.js";
+  import { CalendarDays, Contact, FolderOpen, ListTodo, Mail, Monitor, Moon, Shield, Sun } from "./ui/icons.js";
   import Icon from "./ui/Icon.svelte";
 
   import { loaded, message, provideJmap } from "./app.svelte.js";
@@ -13,6 +13,8 @@
   import MailNotifications from "./mail/MailNotifications.svelte";
   import MailView from "./mail/MailView.svelte";
   import CalendarView from "./calendar/CalendarView.svelte";
+  import TasksView from "./tasks/TasksView.svelte";
+  import { hasTasks } from "./tasks/model.js";
   import ContactsView from "./contacts/ContactsView.svelte";
   import FilesView from "./files/FilesView.svelte";
   import AccountView from "./account/AccountView.svelte";
@@ -23,7 +25,7 @@
   import Tooltip from "./ui/Tooltip.svelte";
   import UserMenu from "./ui/UserMenu.svelte";
 
-  type Section = "mail" | "calendar" | "contacts" | "files" | "account" | "admin";
+  type Section = "mail" | "calendar" | "tasks" | "contacts" | "files" | "account" | "admin";
 
   let { jmap, admin }: { jmap: Jmap | undefined; admin: boolean } = $props();
   // svelte-ignore state_referenced_locally
@@ -44,6 +46,7 @@
     const out: Section[] = [];
     if (primary[MAIL]) out.push("mail");
     if (primary[CALENDARS]) out.push("calendar");
+    if (hasTasks(jmap)) out.push("tasks");
     if (primary[CONTACTS]) out.push("contacts");
     // Files also for someone with no store of their own who reaches a drive or someone's shared folders.
     const accounts = Object.values(jmap.session.accounts);
@@ -76,6 +79,7 @@
   const links: [Section, string, typeof Mail][] = [
     ["mail", "Mail", Mail],
     ["calendar", "Calendar", CalendarDays],
+    ["tasks", "Tasks", ListTodo],
     ["contacts", "Contacts", Contact],
     ["files", "Files", FolderOpen],
   ];
@@ -128,8 +132,8 @@
       />
     </div>
   </header>
-  {#if available.includes("mail")}
-    <MailNotifications />
+  {#if jmap}
+    <MailNotifications mail={available.includes("mail")} />
   {/if}
   <svelte:boundary>
     {#key current}
@@ -137,6 +141,8 @@
         <MailView />
       {:else if current === "calendar"}
         <CalendarView />
+      {:else if current === "tasks"}
+        <TasksView />
       {:else if current === "contacts"}
         <ContactsView />
       {:else if current === "files"}
