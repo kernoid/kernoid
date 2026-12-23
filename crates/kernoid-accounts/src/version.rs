@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
-use crate::{Identity, Result, guard::Versions, role::Principal, services::Service, webhooks::WebhookOwner};
+use crate::{
+    Identity, Result, guard::Versions, limits::LimitScope, role::Principal, services::Service, webhooks::WebhookOwner,
+};
 
 /// Something with a version of its own: an object, or a part of one that has a path of its own.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +59,10 @@ const NOT_THE_TENANT: &[&str] = &[
     "tenant.webhook_set",
     "tenant.webhook_removed",
     "tenant.webhook_secret_changed",
+    "tenant.limit_set",
+    "tenant.limit_removed",
+    "tenant.sending_blocked",
+    "tenant.sending_unblocked",
 ];
 
 const NOT_THE_INSTANCE: &[&str] = &[
@@ -153,6 +159,11 @@ impl Versioned {
         Self::object("identity_provider", id, &[])
     }
 
+    /// A request about what is kept of an account (KPR 0020, 4). That its archive was fetched is no change of it.
+    pub fn privacy_request(id: Uuid) -> Self {
+        Self::object("privacy_request", id, &["privacy.export_collected"])
+    }
+
     fn part(
         (aggregate, id): (&'static str, Uuid),
         set: &'static [&'static str],
@@ -212,6 +223,22 @@ impl Versioned {
         }
     }
 
+    pub fn privacy_hold(id: Uuid) -> Self {
+        Self::part(("privacy_hold", id), &["privacy.hold_set"], &["privacy.hold_lifted"], json!({}))
+    }
+
+    /// How long a kind of data is kept; those kernoid applies itself are the tenant's settings below.
+    pub fn retention_rule(tenant: Uuid, kind: &str) -> Self {
+        let about = json!({ "kind": kind });
+        Self::part(("privacy_policy", tenant), &["privacy.retention_set"], &["privacy.retention_removed"], about)
+    }
+
+    /// That an account may not send, as an administrator said; a block a limit set has no version.
+    pub fn sending_block(tenant: Uuid, account: Uuid) -> Self {
+        let about = json!({ "account": account });
+        Self::part(("tenant", tenant), &["tenant.sending_blocked"], &["tenant.sending_unblocked"], about)
+    }
+
     fn setting((aggregate, id): (&'static str, Uuid), set: &'static [&'static str], about: Value) -> Self {
         Self { aggregate, id: id.to_string(), kind: Kind::Setting { set, about } }
     }
@@ -260,6 +287,17 @@ impl Versioned {
 
     pub fn files_retention(tenant: Uuid) -> Self {
         Self::setting(("tenant", tenant), &["tenant.files_retention_set"], json!({}))
+    }
+
+    /// The periods of requests about what is kept of accounts.
+    pub fn privacy_periods(tenant: Uuid) -> Self {
+        Self::setting(("privacy_policy", tenant), &["privacy.periods_set"], json!({}))
+    }
+
+    /// A limit, whether it is set or the wider one holds. How much was counted is no change of it.
+    pub fn limit(tenant: Uuid, meter: &str, scope: LimitScope) -> Self {
+        let about = json!({ "meter": meter, "scope": scope });
+        Self::setting(("tenant", tenant), &["tenant.limit_set", "tenant.limit_removed"], about)
     }
 
     /// The tenant where people without an address of a tenant register.

@@ -351,7 +351,7 @@ async fn holds_retention_and_periods(owner: PgPool) {
 
     // Retention: kernoid's own rules are the tenant's settings, wherever they are set; what nobody applies is refused.
     let rule = |kind: &str| format!("/v1/privacy/retention/{kind}");
-    assert_eq!(w.call(&officer, "PUT", &rule("mail.trash"), json!({ "maximum_days": 30 })).await.0, 204);
+    assert_eq!(w.call(&officer, "PUT", &rule("mail.trash"), json!({ "maximum_days": 30 })).await.0, 200);
     assert_eq!(w.stores.identity().mail_retention(w.tenant).await.unwrap(), (Some(30), None));
     assert_eq!(w.call(&officer, "PUT", &rule("mail.trash"), json!({ "minimum_days": 3 })).await.0, 400);
     assert_eq!(w.call(&officer, "PUT", &rule("mail"), json!({ "maximum_days": 30 })).await.0, 400);
@@ -359,7 +359,7 @@ async fn holds_retention_and_periods(owner: PgPool) {
         w.call(&officer, "PUT", &rule("crm.deals"), json!({ "minimum_days": 9, "maximum_days": 3 })).await.0,
         400
     );
-    assert_eq!(w.call(&officer, "PUT", &rule("crm.deals"), json!({ "minimum_days": 3 })).await.0, 204);
+    assert_eq!(w.call(&officer, "PUT", &rule("crm.deals"), json!({ "minimum_days": 3 })).await.0, 200);
     let (_, rules) = w.call(&officer, "GET", "/v1/privacy/retention", Value::Null).await;
     let kinds: Vec<&str> = rules["items"].as_array().unwrap().iter().map(|r| r["kind"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["crm.deals", "mail.trash"]);
@@ -426,16 +426,16 @@ async fn consents_and_a_program_over_graphql(owner: PgPool) {
     assert_eq!((&texts[0]["text"]["version"], &texts[0]["agreed"]), (&json!(2), &Value::Null), "{texts}");
     let agree = json!({ "text": "photos", "version": 2, "given": true });
     assert_eq!(w.call(&alice, "POST", own, agree).await.0, 204);
-    assert_eq!(w.call(&alice, "POST", own, json!({ "text": "photos", "version": 3, "given": true })).await.0, 400);
+    assert_eq!(w.call(&alice, "POST", own, json!({ "text": "photos", "version": 3, "given": true })).await.0, 404);
     assert_eq!(w.call(&alice, "GET", own, Value::Null).await.1[0]["agreed"], 2);
     // Someone else decides for the account: only with the permission, and it says who.
     let theirs = format!("/v1/accounts/{}/consent-decisions", w.alice);
     let withdraw = json!({ "text": "photos", "version": 2, "given": false, "by": "Mum" });
     assert_eq!(w.call(&alice, "POST", &theirs, withdraw.clone()).await.0, 403);
     assert_eq!(w.call(robot, "POST", &theirs, withdraw).await.0, 204);
-    let list = format!(r#"{{ consentDecisions(account: "{}") {{ version given by }} }}"#, w.alice);
+    let list = format!(r#"{{ consentDecisions(account: "{}") {{ items {{ version given by }} }} }}"#, w.alice);
     assert_eq!(
-        query(robot, &list).await["data"]["consentDecisions"],
+        query(robot, &list).await["data"]["consentDecisions"]["items"],
         json!([{ "version": 2, "given": true, "by": null }, { "version": 2, "given": false, "by": "Mum" }])
     );
     assert_eq!(w.call(&alice, "GET", own, Value::Null).await.1[0]["agreed"], Value::Null);
@@ -452,6 +452,175 @@ async fn consents_and_a_program_over_graphql(owner: PgPool) {
     assert_eq!(refused["errors"][0]["extensions"]["code"], "NOT_FOUND", "{refused}");
     // No program asks for itself.
     assert!(query(robot, r#"mutation { requestMyPrivacy(kind: "erase") { id } }"#).await["errors"].is_array());
+}
+
+/// The conventions of the administration API (KPR 0024, 4), where privacy has something of its own to say.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn requests_holds_rules_and_periods_have_versions(owner: PgPool) {
+    let w = world(&owner).await;
+    let officer = w.login("officer@firma.de").await;
+    let old = Some("\"1\"");
+
+    // A request: withdrawn only as the caller knows it.
+    let body = json!({ "account": w.alice, "kind": "erase" });
+    let (status, asked, request) = w.at(&officer, "POST", "/v1/privacy/requests", None, body).await;
+    assert_eq!(status, 201, "{request}");
+    let path = format!("/v1/privacy/requests/{}", request["id"].as_str().unwrap());
+    assert_eq!(w.at(&officer, "GET", &path, None, Value::Null).await.1, asked);
+    w.work(0).await;
+    let (_, waiting, _) = w.at(&officer, "GET", &path, None, Value::Null).await;
+    assert_ne!(waiting, asked);
+    let withdraw = format!("{path}/withdraw");
+    assert_eq!(w.at(&officer, "POST", &withdraw, asked.as_deref(), json!({})).await.0, 412);
+    assert_eq!(w.at(&officer, "GET", &path, None, Value::Null).await.2["state"], "waiting");
+    let (status, withdrawn, view) = w.at(&officer, "POST", &withdraw, waiting.as_deref(), json!({})).await;
+    assert_eq!((status, &view["state"]), (200, &json!("withdrawn")), "{view}");
+    assert_ne!(withdrawn, waiting);
+    w.login("alice@firma.de").await;
+
+    // A hold.
+    let body = json!({ "account": w.alice, "reason": "a dispute" });
+    let (_, set, hold) = w.at(&officer, "POST", "/v1/privacy/holds", None, body).await;
+    let hold = format!("/v1/privacy/holds/{}", hold["id"].as_str().unwrap());
+    assert_eq!(w.at(&officer, "GET", &hold, None, Value::Null).await.1, set);
+    assert_eq!(w.at(&officer, "DELETE", &hold, Some("\"9\""), Value::Null).await.0, 412);
+    assert_eq!(w.at(&officer, "DELETE", &hold, set.as_deref(), Value::Null).await.0, 204);
+    assert_eq!(w.at(&officer, "GET", &hold, None, Value::Null).await.0, 404);
+
+    // Rules: a program's, and those that are settings of the tenant.
+    for kind in ["crm.deals", "mail.trash", "files.trash"] {
+        let rule = format!("/v1/privacy/retention/{kind}");
+        for method in ["GET", "DELETE"] {
+            assert_eq!(w.at(&officer, method, &rule, None, Value::Null).await.0, 404, "{method} {kind}");
+        }
+        let (status, first, view) = w.at(&officer, "PUT", &rule, None, json!({ "maximum_days": 30 })).await;
+        assert_eq!((status, &view["maximum_days"], &view["kind"]), (200, &json!(30), &json!(kind)), "{view}");
+        assert_eq!(w.at(&officer, "GET", &rule, None, Value::Null).await.1, first);
+        let (_, second, _) = w.at(&officer, "PUT", &rule, first.as_deref(), json!({ "maximum_days": 40 })).await;
+        assert_ne!(second, first);
+        assert_eq!(w.at(&officer, "PUT", &rule, first.as_deref(), json!({ "maximum_days": 50 })).await.0, 412);
+        assert_eq!(w.at(&officer, "DELETE", &rule, first.as_deref(), Value::Null).await.0, 412);
+        assert_eq!(w.at(&officer, "GET", &rule, None, Value::Null).await.2["maximum_days"], 40);
+        assert_eq!(w.at(&officer, "DELETE", &rule, second.as_deref(), Value::Null).await.0, 204);
+    }
+    // Both of mail at the same time: neither takes the other back.
+    let rule = |kind: &str| format!("/v1/privacy/retention/{kind}");
+    let (trash, junk) = (rule("mail.trash"), rule("mail.junk"));
+    let (trash, junk) = tokio::join!(
+        w.at(&officer, "PUT", &trash, None, json!({ "maximum_days": 3 })),
+        w.at(&officer, "PUT", &junk, None, json!({ "maximum_days": 4 })),
+    );
+    assert_eq!((trash.0, junk.0), (200, 200));
+    assert_eq!(w.stores.identity().mail_retention(w.tenant).await.unwrap(), (Some(3), Some(4)));
+
+    // Periods: never set, they are at 0.
+    let periods = "/v1/privacy/periods";
+    let (_, unset, view) = w.at(&officer, "GET", periods, None, Value::Null).await;
+    assert_eq!(unset.as_deref(), Some("\"0\""));
+    let (status, set, _) = w.at(&officer, "PUT", periods, unset.as_deref(), view.clone()).await;
+    assert_eq!(status, 200);
+    assert_ne!(set, unset);
+    assert_eq!(w.at(&officer, "PUT", periods, unset.as_deref(), view.clone()).await.0, 412);
+    assert_eq!(w.at(&officer, "PUT", periods, old, view).await.0, 412);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn privacy_names_what_is_wrong_and_tells_nothing_without_the_permission(owner: PgPool) {
+    let w = world(&owner).await;
+    let (officer, alice) = (w.login("officer@firma.de").await, w.login("alice@firma.de").await);
+    let (requests, holds, texts) = ("/v1/privacy/requests", "/v1/privacy/holds", "/v1/privacy/consent-texts");
+    let (retention, periods) = ("/v1/privacy/retention/crm.deals", "/v1/privacy/periods");
+    let decisions = format!("/v1/accounts/{}/consent-decisions", w.alice);
+    let text = json!({ "id": "photos", "texts": { "en": "Photos?" }, "covers": ["photos"] });
+    let (status, _, published) = w.at(&officer, "POST", texts, None, text).await;
+    assert_eq!((status, &published["version"]), (201, &json!(1)), "{published}");
+
+    let nobody = Uuid::now_v7();
+    for (method, path, body, status, pointer) in [
+        ("POST", requests, json!({ "account": w.alice, "kind": "forget" }), 400, "#/kind"),
+        ("POST", requests, json!({ "account": w.eve, "kind": "erase" }), 404, "#/account"),
+        ("POST", requests, json!({ "account": "alice", "kind": "erase" }), 404, "#/account"),
+        ("POST", holds, json!({ "account": nobody, "reason": "a dispute" }), 404, "#/account"),
+        ("POST", holds, json!({ "account": w.alice, "reason": " " }), 400, "#/reason"),
+        ("POST", holds, json!({ "account": w.alice, "reason": "a dispute", "end": "later" }), 400, "#/end"),
+        ("POST", holds, json!({ "account": w.alice, "kind": "mail", "reason": "a dispute" }), 400, "#/kind"),
+        ("POST", holds, json!({ "kind": "mails", "reason": "a dispute" }), 400, "#/kind"),
+        ("POST", holds, json!({ "reason": "a dispute" }), 400, "#/account"),
+        ("PUT", retention, json!({ "minimum_days": 0 }), 400, "#/minimum_days"),
+        ("PUT", retention, json!({ "minimum_days": 9, "maximum_days": 3 }), 400, "#/maximum_days"),
+        ("PUT", retention, json!({}), 400, "#/maximum_days"),
+        ("PUT", periods, json!({ "grace_days": 0, "link_days": 0, "warn_days": 2 }), 400, "#/link_days"),
+        (
+            "PUT",
+            periods,
+            json!({ "grace_days": 0, "link_days": 1, "warn_days": 2, "export_due_days": 0 }),
+            400,
+            "#/export_due_days",
+        ),
+        ("POST", texts, json!({ "id": "a b", "texts": { "en": "?" } }), 400, "#/id"),
+        ("POST", texts, json!({ "id": "a", "texts": {} }), 400, "#/texts"),
+        ("POST", &decisions, json!({ "text": "films", "version": 1, "given": true }), 404, "#/text"),
+        ("POST", &decisions, json!({ "text": "photos", "version": 2, "given": true }), 404, "#/version"),
+        ("POST", &decisions, json!({ "text": "photos", "version": 1, "given": true, "by": "" }), 400, "#/by"),
+    ] {
+        let (got, _, problem) = w.at(&officer, method, path, None, body.clone()).await;
+        assert_eq!((got, &problem["errors"][0]["pointer"]), (status, &json!(pointer)), "{path} {body}: {problem}");
+    }
+    let (_, _, problem) = w.at(&officer, "PUT", "/v1/privacy/retention/mail", None, json!({ "maximum_days": 3 })).await;
+    assert_eq!(problem["errors"][0]["parameter"], "kind", "{problem}");
+    let query = r#"mutation { addPrivacyRequest(request: { account: "x", kind: "forget" }) { id } }"#;
+    let answer = w.graphql(&officer, query).await;
+    assert_eq!(answer["errors"][0]["extensions"]["errors"][0]["pointer"], "#/request/kind", "{answer}");
+
+    // Whatever is listed can be read by itself, and what is not there is not found.
+    assert_eq!(w.at(&officer, "GET", &format!("{texts}/photos/1"), None, Value::Null).await.2, published);
+    let (_, _, kinds) = w.at(&officer, "GET", "/v1/privacy/kinds?limit=500", None, Value::Null).await;
+    let kinds = kinds["items"].as_array().unwrap();
+    let names: std::collections::BTreeSet<&str> = kinds.iter().map(|kind| kind["kind"].as_str().unwrap()).collect();
+    assert_eq!(names.len(), kinds.len(), "a kind has one name");
+    let kind = format!("/v1/privacy/kinds/{}", kinds[0]["kind"].as_str().unwrap());
+    assert_eq!(&w.at(&officer, "GET", &kind, None, Value::Null).await.2, &kinds[0]);
+    let missing = [
+        format!("{texts}/photos/2"),
+        format!("{texts}/films/1"),
+        "/v1/privacy/kinds/none".into(),
+        format!("/v1/privacy/erasures/{nobody}"),
+        format!("{requests}/{nobody}"),
+        format!("{requests}/nothing"),
+        format!("{holds}/{nobody}"),
+        retention.into(),
+    ];
+    for path in &missing {
+        assert_eq!(w.at(&officer, "GET", path, None, Value::Null).await.0, 404, "{path}");
+        // Without the permission it is the same whether it is there or not.
+        assert_eq!(w.at(&alice, "GET", path, None, Value::Null).await.0, 403, "{path}");
+    }
+    for (method, path, body) in [
+        ("POST", requests.to_owned(), json!({ "account": "nobody", "kind": "forget" })),
+        ("POST", format!("{requests}/nothing/withdraw"), json!({})),
+        ("GET", format!("{requests}/nothing/export"), Value::Null),
+        ("POST", holds.to_owned(), json!({ "reason": "", "end": "later" })),
+        ("DELETE", format!("{holds}/nothing"), Value::Null),
+        ("PUT", "/v1/privacy/retention/mail".into(), json!({})),
+        ("DELETE", retention.to_owned(), Value::Null),
+        ("PUT", periods.to_owned(), json!({ "grace_days": 0, "link_days": 0, "warn_days": 2 })),
+        ("POST", texts.to_owned(), json!({ "id": "", "texts": {} })),
+        ("GET", "/v1/accounts/nobody/consent-decisions".into(), Value::Null),
+        ("POST", "/v1/accounts/nobody/consent-decisions".into(), json!({ "text": "", "version": 1, "given": true })),
+    ] {
+        assert_eq!(w.at(&alice, method, &path, Some("\"1\""), body).await.0, 403, "{method} {path}");
+    }
+
+    // Decisions come in pages, oldest first.
+    for given in [true, false, true] {
+        let body = json!({ "text": "photos", "version": 1, "given": given });
+        assert_eq!(w.at(&officer, "POST", &decisions, None, body).await.0, 204);
+    }
+    let (_, _, first) = w.at(&officer, "GET", &format!("{decisions}?limit=2"), None, Value::Null).await;
+    assert_eq!((&first["items"][0]["given"], &first["items"][1]["given"]), (&json!(true), &json!(false)), "{first}");
+    let next = format!("{decisions}?limit=2&cursor={}", first["next"].as_str().unwrap());
+    let (_, _, rest) = w.at(&officer, "GET", &next, None, Value::Null).await;
+    assert_eq!((rest["items"].as_array().unwrap().len(), &rest["next"]), (1, &Value::Null), "{rest}");
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

@@ -54,8 +54,19 @@ impl Identity {
         junk_days: Option<u32>,
         creator: &str,
     ) -> Result<()> {
+        self.change_mail_retention(tenant, Some(trash_days), Some(junk_days), creator).await
+    }
+
+    /// The same for one of the two: `None` leaves it as it is when the change takes effect.
+    pub async fn change_mail_retention(
+        &self,
+        tenant: Uuid,
+        trash_days: Option<Option<u32>>,
+        junk_days: Option<Option<u32>>,
+        creator: &str,
+    ) -> Result<()> {
         for (days, member) in [(trash_days, "trash_days"), (junk_days, "junk_days")] {
-            if days.is_some_and(|days| days == 0 || days > 3650) {
+            if days.flatten().is_some_and(|days| days == 0 || days > 3650) {
                 return Err(IdentityError::Refused("retention is 1 to 3650 days".into()).at(member));
             }
         }
@@ -64,6 +75,8 @@ impl Identity {
             if !state.exists {
                 return Err(IdentityError::NotFound("the tenant"));
             }
+            let (trash, junk) = state.mail_retention;
+            let (trash_days, junk_days) = (trash_days.unwrap_or(trash), junk_days.unwrap_or(junk));
             if state.mail_retention == (trash_days, junk_days) {
                 return Ok(Vec::new());
             }

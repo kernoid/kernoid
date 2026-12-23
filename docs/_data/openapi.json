@@ -2886,6 +2886,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -2899,10 +2919,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ConsentDecisionView"
-                  }
+                  "$ref": "#/components/schemas/List_ConsentDecisionView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -11099,6 +11125,64 @@
       }
     },
     "/v1/limits/blocks/{account}": {
+      "get": {
+        "tags": [
+          "limits"
+        ],
+        "summary": "That an account may not send for now, and why (needs `directory.read`); `404` if it may.",
+        "operationId": "get_v1_limits_blocks_account",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendingBlockView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "limits"
@@ -11110,6 +11194,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -11138,7 +11234,15 @@
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendingBlockView"
+                }
+              }
+            }
+          },
           "400": {
             "content": {
               "application/json": {
@@ -11149,6 +11253,25 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -11179,6 +11302,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "account",
             "in": "path",
             "required": true,
@@ -11190,6 +11325,25 @@
         "responses": {
           "204": {},
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -11248,6 +11402,24 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/json": {
@@ -11270,6 +11442,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -11332,6 +11516,25 @@
                 }
               }
             }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -11346,6 +11549,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -11374,6 +11589,25 @@
         "responses": {
           "204": {},
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -12224,6 +12458,76 @@
         }
       }
     },
+    "/v1/privacy/consent-texts/{id}/{version}": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "One version of a consent text (needs `privacy.manage`). It never changes, so it has no `ETag`.",
+        "operationId": "get_v1_privacy_consent_texts_id_version",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentTextView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/privacy/erasures": {
       "get": {
         "tags": [
@@ -12276,6 +12580,66 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/erasures/{id}": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "The record of one erasure, by the id of its request (needs `privacy.manage`).",
+        "operationId": "get_v1_privacy_erasures_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErasureRecordView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -12480,6 +12844,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -12490,7 +12866,26 @@
         ],
         "responses": {
           "204": {},
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -12521,6 +12916,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -12528,15 +12943,72 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PrivacyKindView"
-                  }
+                  "$ref": "#/components/schemas/List_PrivacyKindView"
                 }
               }
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/kinds/{kind}": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "One kind of data kernoid keeps about people (needs `privacy.manage`).",
+        "operationId": "get_v1_privacy_kinds_kind",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyKindView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -12608,6 +13080,18 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -12631,6 +13115,25 @@
             }
           },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -12911,6 +13414,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -12938,7 +13453,26 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -13014,6 +13548,64 @@
       }
     },
     "/v1/privacy/retention/{kind}": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "How long a kind of data is kept (needs `privacy.manage`); `404` without a rule.",
+        "operationId": "get_v1_privacy_retention_kind",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyRetentionView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "privacy"
@@ -13025,6 +13617,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -13053,8 +13657,35 @@
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyRetentionView"
+                }
+              }
+            }
+          },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -13085,6 +13716,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "kind",
             "in": "path",
             "required": true,
@@ -13096,6 +13739,25 @@
         "responses": {
           "204": {},
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -21646,6 +22308,58 @@
           }
         }
       },
+      "List_ConsentDecisionView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "That an account agreed to a version of a text, or withdrew.",
+              "required": [
+                "text",
+                "version",
+                "given",
+                "at"
+              ],
+              "properties": {
+                "at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Who decided for the account, if it was someone else."
+                },
+                "given": {
+                  "type": "boolean"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
       "List_ConsentTextView": {
         "type": "object",
         "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
@@ -22771,6 +23485,56 @@
                 },
                 "set_by": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_PrivacyKindView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A kind of data kernoid keeps about people.",
+              "required": [
+                "kind",
+                "purpose",
+                "basis",
+                "location",
+                "retention"
+              ],
+              "properties": {
+                "basis": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "As holds name it."
+                },
+                "location": {
+                  "type": "string",
+                  "description": "`server`, `device` or `encrypted` – end to end, unreadable for the server."
+                },
+                "purpose": {
+                  "type": "string"
+                },
+                "retention": {
+                  "type": "string",
+                  "description": "How long it is kept."
                 }
               }
             }

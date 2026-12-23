@@ -30,7 +30,8 @@ reactivates the account.
 - **Privacy over the API** in REST (`/v1/privacy/…`, `/v1/account/privacy/…`), GraphQL and `kernoid privacy`: requests
   to export, erase, restrict and release, holds, retention, periods and consents, with the new permission
   `privacy.manage` (`tenant_admin` has it), for service accounts too; people ask for their own export and erasure. New page
-  [Privacy](https://kernoid.dev/privacy/).
+  [Privacy](https://kernoid.dev/privacy/). Like limits, all of it follows the conventions of the administration API:
+  everything listed can be read by itself, changes take `If-Match`, and problems name the member at fault.
 - **Limits** (KPR 0021), counted correctly over all processes, with the defaults of the new section `[limits]`: an account
   sends to at most 2,000 recipients a day (SMTP `451 4.7.1`, JMAP `rateLimit`); after 50 refused recipients in an hour its
   sending is blocked for an hour, doubling up to a day; a public link takes 500 files an hour; a client address asks 10

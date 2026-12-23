@@ -20,6 +20,7 @@ use kernoid_accounts::{
     Identity, IdentityError,
     account::AccountInfo,
     role::{Admin, Permission},
+    version::Versioned,
 };
 use kernoid_platform::privacy::{
     ErasureRecord, HoldView as Held, Privacy, PrivacyError, RequestView as Request,
@@ -35,7 +36,10 @@ use uuid::Uuid;
 
 use crate::{
     AppState, CurrentInstance, Problem,
-    admin::{AdminSession, List, PageParams, PageQuery, id, no_content, part, tenant::TenantHeader},
+    admin::{
+        AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, id, no_content, part, show,
+        tenant::TenantHeader,
+    },
     errors::{Answer, Code, Failure},
     graphql::DateTime,
     sessions::SessionToken,
@@ -60,6 +64,11 @@ impl From<PrivacyError> for Failure {
 
 fn refused(reason: impl Into<String>) -> Failure {
     IdentityError::Refused(reason.into()).into()
+}
+
+/// A value that is not acceptable, and the member that has it.
+fn invalid(member: &str, reason: impl Into<String>) -> IdentityError {
+    IdentityError::Refused(reason.into()).at(member)
 }
 
 pub(crate) fn of(state: &AppState) -> Answer<&Privacy> {
@@ -241,15 +250,17 @@ pub(crate) struct PrivacyPeriodsView {
 }
 
 /// Refuses periods nobody can mean.
-pub fn check_periods(periods: &Periods) -> Result<(), String> {
-    if periods.due_days.values().any(|days| *days == 0 || *days > MAX_DAYS) {
-        return Err(format!("a due date is 1 to {MAX_DAYS} days away"));
+pub fn check_periods(periods: &Periods) -> Result<(), IdentityError> {
+    if let Some((kind, _)) = periods.due_days.iter().find(|(_, days)| **days == 0 || **days > MAX_DAYS) {
+        return Err(invalid(&format!("{kind}_due_days"), format!("a due date is 1 to {MAX_DAYS} days away")));
     }
-    if periods.grace_days > MAX_DAYS || periods.warn_days > MAX_DAYS {
-        return Err(format!("at most {MAX_DAYS} days"));
+    for (member, days) in [("grace_days", periods.grace_days), ("warn_days", periods.warn_days)] {
+        if days > MAX_DAYS {
+            return Err(invalid(member, format!("at most {MAX_DAYS} days")));
+        }
     }
     if periods.link_days == 0 || periods.link_days > MAX_LINK_DAYS {
-        return Err(format!("an export can be fetched for 1 to {MAX_LINK_DAYS} days"));
+        return Err(invalid("link_days", format!("an export can be fetched for 1 to {MAX_LINK_DAYS} days")));
     }
     Ok(())
 }
@@ -280,7 +291,7 @@ impl PrivacyPeriodsView {
         let due_days: BTreeMap<Kind, u32> = due.into_iter().filter_map(|(kind, days)| Some((kind, days?))).collect();
         let (grace_days, link_days, warn_days) = (self.grace_days, self.link_days, self.warn_days);
         let periods = Periods { due_days, grace_days, link_days, warn_days };
-        check_periods(&periods).map_err(refused)?;
+        check_periods(&periods)?;
         Ok(periods)
     }
 }
@@ -331,6 +342,13 @@ pub(crate) struct ConsentDecisionView {
     /// Who decided for the account, if it was someone else.
     by: Option<String>,
     at: DateTime,
+}
+
+impl ConsentDecisionView {
+    /// Oldest first.
+    pub(crate) fn key(&self) -> String {
+        format!("{:020} {}/{:010}", self.at.0.as_microsecond(), self.text, self.version)
+    }
 }
 
 impl From<consent::Decision> for ConsentDecisionView {
@@ -425,7 +443,19 @@ pub(crate) struct PrivacyKindView {
     retention: String,
 }
 
+impl PrivacyKindView {
+    pub(crate) fn key(&self) -> String {
+        self.kind.clone()
+    }
+}
+
 // --- the operations, for both APIs ----------------------------------------------------------------------------------
+
+/// What the path names, to read and change it by its version; the permission comes before the name.
+fn versioned(admin: &Admin, name: &str, what: &'static str, thing: fn(Uuid) -> Versioned) -> Answer<Versioned> {
+    admin.require(Permission::PrivacyManage)?;
+    Ok(thing(id(name, what)?))
+}
 
 /// The person an administrator names: an account of a person in the tenant administered.
 async fn person(identity: &Identity, admin: &Admin, account: &str) -> Answer<AccountInfo> {
@@ -447,7 +477,7 @@ fn acting(state: &AppState, admin: &Admin, account: Option<Uuid>) -> Answer<Priv
 }
 
 fn parse_kind(kind: &str) -> Answer<Kind> {
-    kind.parse().map_err(refused)
+    kind.parse::<Kind>().map_err(|reason| invalid("kind", reason).into())
 }
 
 pub(crate) async fn requests(state: &AppState, admin: &Admin, open: bool) -> Answer<Vec<PrivacyRequestView>> {
@@ -482,9 +512,9 @@ pub(crate) async fn make_request(
     admin: &Admin,
     new: NewPrivacyRequest,
 ) -> Answer<PrivacyRequestView> {
-    let kind = parse_kind(&new.kind)?;
     admin.require(Permission::PrivacyManage)?;
-    let account = person(&state.identity, admin, &new.account).await?;
+    let kind = parse_kind(&new.kind)?;
+    let account = person(&state.identity, admin, &new.account).await.map_err(|failure| failure.at("account"))?;
     state.identity.require_over(admin, account.id).await?;
     let made = acting(state, admin, Some(account.id))?
         .request(admin.instance(), admin.tenant(), &account.id.to_string(), kind, &admin.creator(), Timestamp::now())
@@ -510,6 +540,7 @@ pub(crate) async fn holds(state: &AppState, admin: &Admin) -> Answer<Vec<Privacy
 }
 
 pub(crate) async fn hold(state: &AppState, admin: &Admin, hold: &str) -> Answer<PrivacyHoldView> {
+    admin.require(Permission::PrivacyManage)?;
     let wanted = id(hold, "the hold")?.to_string();
     let found = holds(state, admin).await?.into_iter().find(|hold| hold.id == wanted);
     found.ok_or_else(|| IdentityError::NotFound("the hold").into())
@@ -518,25 +549,31 @@ pub(crate) async fn hold(state: &AppState, admin: &Admin, hold: &str) -> Answer<
 pub(crate) async fn set_hold(state: &AppState, admin: &Admin, new: NewPrivacyHold) -> Answer<PrivacyHoldView> {
     let privacy = acting(state, admin, None)?;
     let end = match new.end {
-        Some(end) => Some(end.parse::<Timestamp>().map_err(|_| refused("the end is a time in RFC 3339"))?),
+        Some(end) => Some(end.parse::<Timestamp>().map_err(|_| invalid("end", "the end is a time in RFC 3339"))?),
         None => None,
     };
     if end.is_some_and(|end| end <= Timestamp::now()) {
-        return Err(refused("the end of the hold is over"));
+        return Err(invalid("end", "the end of the hold is over").into());
     }
-    if new.reason.chars().count() > 1000 {
-        return Err(refused("the reason is too long"));
+    if new.reason.trim().is_empty() || new.reason.chars().count() > 1000 {
+        return Err(invalid("reason", "a hold needs a reason, of up to 1000 characters").into());
     }
     let covers = match (new.account, new.kind) {
-        (Some(account), None) => Covers::Subject(person(&state.identity, admin, &account).await?.id.to_string()),
+        (Some(account), None) => {
+            let person = person(&state.identity, admin, &account).await.map_err(|failure| failure.at("account"))?;
+            Covers::Subject(person.id.to_string())
+        }
         (None, Some(kind)) => {
             // A hold on a kind nobody knows would hold nothing, and nobody would notice.
             if !privacy.inventory().iter().any(|(_, kinds)| kinds.iter().any(|known| known.kind == kind)) {
-                return Err(refused(format!("nothing kept here is of the kind {kind:?}")));
+                return Err(invalid("kind", format!("nothing kept here is of the kind {kind:?}")).into());
             }
             Covers::Kind(kind)
         }
-        _ => return Err(refused("a hold covers either an account or a kind")),
+        (account, _) => {
+            let member = if account.is_some() { "kind" } else { "account" };
+            return Err(invalid(member, "a hold covers either an account or a kind").into());
+        }
     };
     let made = privacy
         .set_hold(admin.instance(), admin.tenant(), &Hold { covers, reason: new.reason, end }, &admin.creator())
@@ -588,18 +625,20 @@ pub async fn set_retention_rule(
     rule: &Rule,
     by: &str,
 ) -> Result<(), PrivacyError> {
-    let refused = |reason: String| Err(PrivacyError::Refused(reason));
-    if [rule.minimum_days, rule.maximum_days].into_iter().flatten().any(|days| days == 0 || days > MAX_DAYS) {
-        return refused(format!("retention is 1 to {MAX_DAYS} days"));
+    let refused = |member: &str, reason: String| Err(passed(invalid(member, reason)));
+    for (member, days) in [("minimum_days", rule.minimum_days), ("maximum_days", rule.maximum_days)] {
+        if days.is_some_and(|days| days == 0 || days > MAX_DAYS) {
+            return refused(member, format!("retention is 1 to {MAX_DAYS} days"));
+        }
     }
     if [MAIL_TRASH, MAIL_JUNK, FILES_TRASH].contains(&rule.kind.as_str()) {
         if rule.minimum_days.is_some() {
-            return refused("a person may empty their trash at any time: there is no minimum".into());
+            return refused("minimum_days", "a person may empty their trash at any time: there is no minimum".into());
         }
-        let (trash, junk) = identity.mail_retention(tenant).await.map_err(passed)?;
+        // The other of the two stays as it is when this takes effect, whoever sets it at the same time.
         let set = match rule.kind.as_str() {
-            MAIL_TRASH => identity.set_mail_retention(tenant, rule.maximum_days, junk, by).await,
-            MAIL_JUNK => identity.set_mail_retention(tenant, trash, rule.maximum_days, by).await,
+            MAIL_TRASH => identity.change_mail_retention(tenant, Some(rule.maximum_days), None, by).await,
+            MAIL_JUNK => identity.change_mail_retention(tenant, None, Some(rule.maximum_days), by).await,
             _ => identity.set_files_retention(tenant, rule.maximum_days, by).await,
         };
         return set.map_err(passed);
@@ -607,12 +646,17 @@ pub async fn set_retention_rule(
     // kernoid's own stores apply no rule but those: accepting another would promise what nobody does.
     let ours = |kind: &str| rule.kind == kind || rule.kind.starts_with(&format!("{kind}."));
     if privacy.inventory().iter().any(|(_, kinds)| kinds.iter().any(|known| ours(&known.kind))) {
-        return refused(format!("kernoid applies {MAIL_TRASH}, {MAIL_JUNK} and {FILES_TRASH}, not {}", rule.kind));
+        return refused(
+            "kind",
+            format!("kernoid applies {MAIL_TRASH}, {MAIL_JUNK} and {FILES_TRASH}, not {}", rule.kind),
+        );
     }
     let shaped = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c);
     if rule.kind.is_empty() || rule.kind.len() > 100 || !rule.kind.chars().all(shaped) {
-        return refused("a kind is up to 100 lower-case letters, digits, dots, hyphens and underscores".into());
+        return refused("kind", "a kind is up to 100 lower-case letters, digits, dots, hyphens and underscores".into());
     }
+    kernoid_platform::privacy::kernoid_privacy::retention::check(rule)
+        .map_err(|reason| passed(invalid("maximum_days", reason)))?;
     match (rule.minimum_days, rule.maximum_days) {
         (None, None) => privacy.remove_retention(instance, tenant, &rule.kind, by).await,
         _ => privacy.set_retention(instance, tenant, rule, by).await,
@@ -625,7 +669,28 @@ pub(crate) async fn retention(state: &AppState, admin: &Admin) -> Answer<Vec<Pri
     Ok(rules.into_iter().map(Into::into).collect())
 }
 
-pub(crate) async fn set_retention(state: &AppState, admin: &Admin, rule: Rule) -> Answer<()> {
+/// The rule of one kind.
+pub(crate) async fn retention_of(state: &AppState, admin: &Admin, kind: &str) -> Answer<PrivacyRetentionView> {
+    let found = retention(state, admin).await?.into_iter().find(|rule| rule.kind == kind);
+    found.ok_or_else(|| IdentityError::NotFound("the rule").into())
+}
+
+/// Removes the rule of a kind.
+pub(crate) async fn end_retention(state: &AppState, admin: &Admin, kind: &str) -> Answer<()> {
+    retention_of(state, admin, kind).await?;
+    set_rule(state, admin, Rule { kind: kind.to_owned(), minimum_days: None, maximum_days: None }).await
+}
+
+pub(crate) async fn set_retention(state: &AppState, admin: &Admin, rule: Rule) -> Answer<PrivacyRetentionView> {
+    admin.require(Permission::PrivacyManage)?;
+    if rule.minimum_days.is_none() && rule.maximum_days.is_none() {
+        return Err(invalid("maximum_days", "a rule has a minimum or a maximum; without them, remove it").into());
+    }
+    set_rule(state, admin, rule.clone()).await?;
+    Ok(rule.into())
+}
+
+async fn set_rule(state: &AppState, admin: &Admin, rule: Rule) -> Answer<()> {
     let privacy = acting(state, admin, None)?;
     let identity = state.identity.acting(admin, Permission::PrivacyManage);
     let (instance, tenant) = (admin.instance(), admin.tenant());
@@ -653,14 +718,34 @@ pub(crate) async fn consent_texts(state: &AppState, admin: &Admin) -> Answer<Vec
     Ok(texts.into_iter().map(Into::into).collect())
 }
 
+/// One version of a text.
+pub(crate) async fn consent_text(state: &AppState, admin: &Admin, text: &str, version: u32) -> Answer<ConsentTextView> {
+    let found =
+        consent_texts(state, admin).await?.into_iter().find(|known| known.id == text && known.version == version);
+    found.ok_or_else(|| IdentityError::NotFound("the consent text").into())
+}
+
+/// Refuses a decision about a version of a text nobody published.
+async fn published(privacy: &Privacy, instance: Uuid, tenant: Uuid, new: &NewConsentDecision) -> Answer<()> {
+    let texts = privacy.consent_texts(instance, tenant).await?;
+    let mut versions = texts.iter().filter(|text| text.id == new.text).map(|text| text.version).peekable();
+    if versions.peek().is_none() {
+        return Err(IdentityError::NotFound("the consent text").at("text").into());
+    }
+    if !versions.any(|version| version == new.version) {
+        return Err(IdentityError::NotFound("this version of the consent text").at("version").into());
+    }
+    Ok(())
+}
+
 pub(crate) async fn publish_text(state: &AppState, admin: &Admin, new: NewConsentText) -> Answer<ConsentTextView> {
     let privacy = acting(state, admin, None)?;
     let shaped = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
     if new.id.is_empty() || new.id.len() > 100 || !new.id.chars().all(shaped) {
-        return Err(refused("the id is up to 100 letters, digits, dots, hyphens and underscores"));
+        return Err(invalid("id", "the id is up to 100 letters, digits, dots, hyphens and underscores").into());
     }
-    if new.texts.iter().any(|(language, text)| language.is_empty() || text.trim().is_empty()) {
-        return Err(refused("every language needs its text"));
+    if new.texts.is_empty() || new.texts.iter().any(|(language, text)| language.is_empty() || text.trim().is_empty()) {
+        return Err(invalid("texts", "a text in at least one language, and none of them empty").into());
     }
     let version = privacy
         .publish_consent_text(
@@ -686,8 +771,9 @@ pub(crate) async fn decide(state: &AppState, admin: &Admin, account: &str, new: 
     admin.require(Permission::PrivacyManage)?;
     let account = person(&state.identity, admin, account).await?;
     if new.by.as_ref().is_some_and(|by| by.trim().is_empty() || by.chars().count() > 200) {
-        return Err(refused("who decided is a name of up to 200 characters"));
+        return Err(invalid("by", "who decided is a name of up to 200 characters").into());
     }
+    published(of(state)?, admin.instance(), admin.tenant(), &new).await?;
     let privacy = acting(state, admin, Some(account.id))?;
     let (subject, by) = (account.id.to_string(), new.by.as_deref());
     let (instance, tenant, creator) = (admin.instance(), admin.tenant(), admin.creator());
@@ -702,10 +788,25 @@ pub(crate) async fn records(state: &AppState, admin: &Admin) -> Answer<Vec<Erasu
     Ok(records)
 }
 
+/// The record of one erasure, by the id of its request.
+pub(crate) async fn record(state: &AppState, admin: &Admin, request: &str) -> Answer<ErasureRecordView> {
+    admin.require(Permission::PrivacyManage)?;
+    let wanted = id(request, "the record")?.to_string();
+    let found = records(state, admin).await?.into_iter().find(|record| record.request == wanted);
+    found.ok_or_else(|| IdentityError::NotFound("the record").into())
+}
+
+pub(crate) fn kind_of_data(state: &AppState, admin: &Admin, kind: &str) -> Answer<PrivacyKindView> {
+    let found = inventory(state, admin)?.into_iter().find(|known| known.kind == kind);
+    found.ok_or_else(|| IdentityError::NotFound("the kind").into())
+}
+
 pub(crate) fn inventory(state: &AppState, admin: &Admin) -> Answer<Vec<PrivacyKindView>> {
     admin.require(Permission::PrivacyManage)?;
-    let kinds = of(state)?.inventory().into_iter().flat_map(|(_, kinds)| kinds);
+    let mut kinds: Vec<_> = of(state)?.inventory().into_iter().flat_map(|(_, kinds)| kinds).collect();
+    kinds.sort_by(|a, b| a.kind.cmp(&b.kind));
     Ok(kinds
+        .into_iter()
         .map(|kind| PrivacyKindView {
             location: match serde_json::to_value(kind.location) {
                 Ok(serde_json::Value::String(location)) => location,
@@ -747,11 +848,12 @@ pub(crate) async fn own_requests(state: &AppState, instance: Uuid, token: &str) 
 
 /// One's own request to export or to erase – after a fresh login.
 pub(crate) async fn ask(state: &AppState, instance: Uuid, token: &str, kind: &str) -> Answer<PrivacyRequestView> {
+    let account = own(state, instance, token, true).await?;
     let kind = parse_kind(kind)?;
     if !matches!(kind, Kind::Export | Kind::Erase) {
-        return Err(refused("an account asks for an export or an erasure; anything else is for its administrators"));
+        let reason = "an account asks for an export or an erasure; anything else is for its administrators";
+        return Err(invalid("kind", reason).into());
     }
-    let account = own(state, instance, token, true).await?;
     if account.shared || account.drive || account.service {
         return Err(refused("not the account of a person"));
     }
@@ -811,10 +913,11 @@ pub(crate) async fn own_consents(state: &AppState, instance: Uuid, token: &str) 
 }
 
 pub(crate) async fn decide_own(state: &AppState, instance: Uuid, token: &str, new: NewConsentDecision) -> Answer<()> {
-    if new.by.is_some() {
-        return Err(refused("one decides for oneself here"));
-    }
     let account = own(state, instance, token, false).await?;
+    if new.by.is_some() {
+        return Err(invalid("by", "one decides for oneself here").into());
+    }
+    published(of(state)?, instance, account.tenant, &new).await?;
     let (subject, creator) = (account.id.to_string(), format!("account:{}", account.id));
     Ok(of(state)?
         .decide_consent(instance, account.tenant, &subject, &new.text, new.version, new.given, None, &creator)
@@ -849,12 +952,15 @@ pub(crate) fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(list_holds, add_hold))
         .routes(routes!(get_hold, remove_hold))
         .routes(routes!(list_retention))
-        .routes(routes!(put_retention, remove_retention))
+        .routes(routes!(get_retention, put_retention, remove_retention))
         .routes(routes!(get_periods, put_periods))
         .routes(routes!(list_texts, add_text))
+        .routes(routes!(get_text))
         .routes(routes!(list_decisions, add_decision))
         .routes(routes!(list_records))
+        .routes(routes!(get_record))
         .routes(routes!(list_kinds))
+        .routes(routes!(get_kind))
         .routes(routes!(list_own, ask_own))
         .routes(routes!(withdraw_mine))
         .routes(routes!(download_own))
@@ -891,7 +997,10 @@ pub(crate) async fn add_request(
     AdminSession(admin): AdminSession,
     Json(body): Json<NewPrivacyRequest>,
 ) -> Answer<Response> {
-    Ok((StatusCode::CREATED, Json(make_request(&state, &admin, body).await?)).into_response())
+    let made = make_request(&state, &admin, body).await?.id;
+    let thing = versioned(&admin, &made, "the request", Versioned::privacy_request)?;
+    let load = request(&state, &admin, &made);
+    show::<PrivacyRequestView, _, _>(&state, &admin, thing, StatusCode::CREATED, load).await
 }
 
 /// One request (needs `privacy.manage`).
@@ -902,19 +1011,25 @@ pub(crate) async fn get_request(
     AdminSession(admin): AdminSession,
     Path(name): Path<String>,
 ) -> Answer<Response> {
-    Ok(Json(request(&state, &admin, &name).await?).into_response())
+    let thing = versioned(&admin, &name, "the request", Versioned::privacy_request)?;
+    show::<PrivacyRequestView, _, _>(&state, &admin, thing, StatusCode::OK, request(&state, &admin, &name)).await
 }
 
 /// Withdraws a request that has not begun to do anything final (needs `privacy.manage` and every permission the account
 /// holds): an erasure during its grace period.
-#[utoipa::path(post, path = "/v1/privacy/requests/{id}/withdraw", tag = "privacy", params(TenantHeader),
-    responses((status = 200, body = PrivacyRequestView), (status = 400, body = Problem), (status = 404, body = Problem)))]
+#[utoipa::path(post, path = "/v1/privacy/requests/{id}/withdraw", tag = "privacy",
+    params(TenantHeader, IfMatchHeader),
+    responses((status = 200, body = PrivacyRequestView), (status = 400, body = Problem), (status = 403, body = Problem),
+        (status = 404, body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn withdraw(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(name): Path<String>,
 ) -> Answer<Response> {
-    Ok(Json(withdraw_request(&state, &admin, &name).await?).into_response())
+    let thing = versioned(&admin, &name, "the request", Versioned::privacy_request)?;
+    withdraw_request(&known.on(&state, &admin, thing.clone()), &admin, &name).await?;
+    show::<PrivacyRequestView, _, _>(&state, &admin, thing, StatusCode::OK, request(&state, &admin, &name)).await
 }
 
 /// The archive of a finished export, a ZIP file (needs `privacy.manage`, every permission the account holds, and a login
@@ -953,7 +1068,9 @@ pub(crate) async fn add_hold(
     AdminSession(admin): AdminSession,
     Json(body): Json<NewPrivacyHold>,
 ) -> Answer<Response> {
-    Ok((StatusCode::CREATED, Json(set_hold(&state, &admin, body).await?)).into_response())
+    let made = set_hold(&state, &admin, body).await?.id;
+    let thing = versioned(&admin, &made, "the hold", Versioned::privacy_hold)?;
+    show::<PrivacyHoldView, _, _>(&state, &admin, thing, StatusCode::CREATED, hold(&state, &admin, &made)).await
 }
 
 /// One hold in force (needs `privacy.manage`).
@@ -964,18 +1081,22 @@ pub(crate) async fn get_hold(
     AdminSession(admin): AdminSession,
     Path(name): Path<String>,
 ) -> Answer<Response> {
-    Ok(Json(hold(&state, &admin, &name).await?).into_response())
+    let thing = versioned(&admin, &name, "the hold", Versioned::privacy_hold)?;
+    show::<PrivacyHoldView, _, _>(&state, &admin, thing, StatusCode::OK, hold(&state, &admin, &name)).await
 }
 
 /// Lifts a hold (needs `privacy.manage`). Erasures it kept back go on within minutes.
-#[utoipa::path(delete, path = "/v1/privacy/holds/{id}", tag = "privacy", params(TenantHeader),
-    responses((status = 204), (status = 404, body = Problem)))]
+#[utoipa::path(delete, path = "/v1/privacy/holds/{id}", tag = "privacy", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 403, body = Problem), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn remove_hold(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(name): Path<String>,
 ) -> Answer<Response> {
-    Ok(no_content(lift_hold(&state, &admin, &name).await?))
+    let thing = versioned(&admin, &name, "the hold", Versioned::privacy_hold)?;
+    Ok(no_content(lift_hold(&known.on(&state, &admin, thing), &admin, &name).await?))
 }
 
 /// The tenant's rules of how long kinds of data are kept (needs `privacy.manage`).
@@ -989,50 +1110,85 @@ pub(crate) async fn list_retention(
     part(&page, retention(&state, &admin).await, PrivacyRetentionView::key)
 }
 
+/// The version of the rule of a kind. Trash and junk of mail are one setting of the tenant, so one version.
+fn rule_version(admin: &Admin, kind: &str) -> Answer<Versioned> {
+    admin.require(Permission::PrivacyManage)?;
+    Ok(match kind {
+        MAIL_TRASH | MAIL_JUNK => Versioned::mail_retention(admin.tenant()),
+        FILES_TRASH => Versioned::files_retention(admin.tenant()),
+        kind => Versioned::retention_rule(admin.tenant(), kind),
+    })
+}
+
+/// How long a kind of data is kept (needs `privacy.manage`); `404` without a rule.
+#[utoipa::path(get, path = "/v1/privacy/retention/{kind}", tag = "privacy", params(TenantHeader),
+    responses((status = 200, body = PrivacyRetentionView), (status = 403, body = Problem), (status = 404, body = Problem)))]
+pub(crate) async fn get_retention(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(kind): Path<String>,
+) -> Answer<Response> {
+    let (thing, load) = (rule_version(&admin, &kind)?, retention_of(&state, &admin, &kind));
+    show::<PrivacyRetentionView, _, _>(&state, &admin, thing, StatusCode::OK, load).await
+}
+
 /// Sets how long a kind of data is kept (needs `privacy.manage`). kernoid applies `mail.trash`, `mail.junk` and
 /// `files.trash`; other kinds are those of programs, which apply them themselves.
-#[utoipa::path(put, path = "/v1/privacy/retention/{kind}", tag = "privacy", params(TenantHeader),
-    request_body = PrivacyRetentionDays, responses((status = 204), (status = 400, body = Problem)))]
+#[utoipa::path(put, path = "/v1/privacy/retention/{kind}", tag = "privacy", params(TenantHeader, IfMatchHeader),
+    request_body = PrivacyRetentionDays,
+    responses((status = 200, body = PrivacyRetentionView), (status = 400, body = Problem),
+        (status = 403, body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn put_retention(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(kind): Path<String>,
     Json(days): Json<PrivacyRetentionDays>,
 ) -> Answer<Response> {
-    let rule = Rule { kind, minimum_days: days.minimum_days, maximum_days: days.maximum_days };
-    Ok(no_content(set_retention(&state, &admin, rule).await?))
+    let thing = rule_version(&admin, &kind)?;
+    let rule = Rule { kind: kind.clone(), minimum_days: days.minimum_days, maximum_days: days.maximum_days };
+    set_retention(&known.on(&state, &admin, thing.clone()), &admin, rule).await?;
+    let load = retention_of(&state, &admin, &kind);
+    show::<PrivacyRetentionView, _, _>(&state, &admin, thing, StatusCode::OK, load).await
 }
 
 /// Removes the rule of a kind of data (needs `privacy.manage`): it is kept until someone deletes it.
-#[utoipa::path(delete, path = "/v1/privacy/retention/{kind}", tag = "privacy", params(TenantHeader),
-    responses((status = 204), (status = 403, body = Problem)))]
+#[utoipa::path(delete, path = "/v1/privacy/retention/{kind}", tag = "privacy", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 403, body = Problem), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn remove_retention(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(kind): Path<String>,
 ) -> Answer<Response> {
-    let rule = Rule { kind, minimum_days: None, maximum_days: None };
-    Ok(no_content(set_retention(&state, &admin, rule).await?))
+    let state = known.on(&state, &admin, rule_version(&admin, &kind)?);
+    Ok(no_content(end_retention(&state, &admin, &kind).await?))
 }
 
 /// The periods of requests in the tenant (needs `privacy.manage`).
 #[utoipa::path(get, path = "/v1/privacy/periods", tag = "privacy", params(TenantHeader),
     responses((status = 200, body = PrivacyPeriodsView), (status = 403, body = Problem)))]
 pub(crate) async fn get_periods(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
-    Ok(Json(periods(&state, &admin).await?).into_response())
+    let thing = Versioned::privacy_periods(admin.tenant());
+    show::<PrivacyPeriodsView, _, _>(&state, &admin, thing, StatusCode::OK, periods(&state, &admin)).await
 }
 
 /// Sets the periods of requests in the tenant (needs `privacy.manage`). They count for what is asked from now on, and the
 /// grace period for erasures that have not entered theirs.
-#[utoipa::path(put, path = "/v1/privacy/periods", tag = "privacy", params(TenantHeader),
+#[utoipa::path(put, path = "/v1/privacy/periods", tag = "privacy", params(TenantHeader, IfMatchHeader),
     request_body = PrivacyPeriodsView,
-    responses((status = 200, body = PrivacyPeriodsView), (status = 400, body = Problem)))]
+    responses((status = 200, body = PrivacyPeriodsView), (status = 400, body = Problem), (status = 403, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn put_periods(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Json(body): Json<PrivacyPeriodsView>,
 ) -> Answer<Response> {
-    Ok(Json(set_periods(&state, &admin, body).await?).into_response())
+    let thing = Versioned::privacy_periods(admin.tenant());
+    set_periods(&known.on(&state, &admin, thing.clone()), &admin, body).await?;
+    show::<PrivacyPeriodsView, _, _>(&state, &admin, thing, StatusCode::OK, periods(&state, &admin)).await
 }
 
 /// Every version of the tenant's consent texts (needs `privacy.manage`).
@@ -1044,6 +1200,17 @@ pub(crate) async fn list_texts(
     PageQuery(page): PageQuery,
 ) -> Response {
     part(&page, consent_texts(&state, &admin).await, ConsentTextView::key)
+}
+
+/// One version of a consent text (needs `privacy.manage`). It never changes, so it has no `ETag`.
+#[utoipa::path(get, path = "/v1/privacy/consent-texts/{id}/{version}", tag = "privacy", params(TenantHeader),
+    responses((status = 200, body = ConsentTextView), (status = 403, body = Problem), (status = 404, body = Problem)))]
+pub(crate) async fn get_text(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path((id, version)): Path<(String, u32)>,
+) -> Answer<Response> {
+    Ok(Json(consent_text(&state, &admin, &id, version).await?).into_response())
 }
 
 /// Publishes a consent text, or the next version of one (needs `privacy.manage`). A version is never changed.
@@ -1059,14 +1226,17 @@ pub(crate) async fn add_text(
 }
 
 /// What an account agreed to and withdrew, oldest first (needs `privacy.manage`).
-#[utoipa::path(get, path = "/v1/accounts/{id}/consent-decisions", tag = "privacy", params(TenantHeader),
-    responses((status = 200, body = [ConsentDecisionView]), (status = 404, body = Problem)))]
+#[utoipa::path(get, path = "/v1/accounts/{id}/consent-decisions", tag = "privacy",
+    params(TenantHeader, PageParams),
+    responses((status = 200, body = List<ConsentDecisionView>), (status = 403, body = Problem),
+        (status = 404, body = Problem)))]
 pub(crate) async fn list_decisions(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Path(account): Path<String>,
-) -> Answer<Response> {
-    Ok(Json(decisions(&state, &admin, &account).await?).into_response())
+) -> Response {
+    part(&page, decisions(&state, &admin, &account).await, ConsentDecisionView::key)
 }
 
 /// Records that an account agreed to a version of a text, or withdrew – decided by itself elsewhere, or by someone for
@@ -1094,11 +1264,37 @@ pub(crate) async fn list_records(
     part(&page, records(&state, &admin).await, ErasureRecordView::key)
 }
 
+/// The record of one erasure, by the id of its request (needs `privacy.manage`).
+#[utoipa::path(get, path = "/v1/privacy/erasures/{id}", tag = "privacy", params(TenantHeader),
+    responses((status = 200, body = ErasureRecordView), (status = 403, body = Problem), (status = 404, body = Problem)))]
+pub(crate) async fn get_record(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(name): Path<String>,
+) -> Answer<Response> {
+    Ok(Json(record(&state, &admin, &name).await?).into_response())
+}
+
+/// One kind of data kernoid keeps about people (needs `privacy.manage`).
+#[utoipa::path(get, path = "/v1/privacy/kinds/{kind}", tag = "privacy", params(TenantHeader),
+    responses((status = 200, body = PrivacyKindView), (status = 403, body = Problem), (status = 404, body = Problem)))]
+pub(crate) async fn get_kind(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(kind): Path<String>,
+) -> Answer<Response> {
+    Ok(Json(kind_of_data(&state, &admin, &kind)?).into_response())
+}
+
 /// The kinds of data kernoid keeps about people (needs `privacy.manage`).
-#[utoipa::path(get, path = "/v1/privacy/kinds", tag = "privacy", params(TenantHeader),
-    responses((status = 200, body = [PrivacyKindView]), (status = 403, body = Problem)))]
-pub(crate) async fn list_kinds(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
-    Ok(Json(inventory(&state, &admin)?).into_response())
+#[utoipa::path(get, path = "/v1/privacy/kinds", tag = "privacy", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<PrivacyKindView>), (status = 403, body = Problem)))]
+pub(crate) async fn list_kinds(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part(&page, inventory(&state, &admin), PrivacyKindView::key)
 }
 
 /// One's own requests, newest first.

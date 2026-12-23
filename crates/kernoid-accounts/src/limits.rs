@@ -184,7 +184,7 @@ impl Identity {
     /// Stops an account's sending until `until`, or until it is lifted; replaces a block that is there.
     pub async fn block_sending(&self, account: Uuid, until: Option<Timestamp>, creator: &str) -> Result<()> {
         if until.is_some_and(|until| until <= Timestamp::now()) {
-            return Err(IdentityError::Refused("the end of the block is over".into()));
+            return Err(IdentityError::Refused("the end of the block is over".into()).at("until"));
         }
         self.sending_event(account, TenantEvent::SendingBlocked { account, until }, creator).await
     }

@@ -354,6 +354,17 @@ type ConsentDecision {
 """
 A page of a list: the objects, and the `cursor` of the next page – null at the end.
 """
+type ConsentDecisionList {
+	items: [ConsentDecision!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
 type ConsentList {
 	items: [Consent!]!
 	"""
@@ -2115,9 +2126,9 @@ type MutationRoot {
 	"""
 	liftPrivacyHold(id: String!): Boolean!
 	"""
-	Sets how long a kind of data is kept (needs `privacy.manage`); without days there is no rule any more.
+	Sets how long a kind of data is kept (needs `privacy.manage`); without days the rule is removed.
 	"""
-	setPrivacyRetention(kind: String!, minimumDays: Int, maximumDays: Int): Boolean!
+	setPrivacyRetention(kind: String!, minimumDays: Int, maximumDays: Int): PrivacyRetention
 	"""
 	Sets the periods of requests in the tenant (needs `privacy.manage`).
 	"""
@@ -2153,7 +2164,7 @@ type MutationRoot {
 	Stops an account's sending, until `until` (RFC 3339) or until it is lifted (needs `accounts.manage` and every
 	permission the account holds).
 	"""
-	blockSending(account: String!, until: String): Boolean!
+	blockSending(account: String!, until: String): SendingBlock!
 	"""
 	Lets an account send again, whoever or whatever stopped it (needs what stopping it needs).
 	"""
@@ -2526,6 +2537,17 @@ type PrivacyKind {
 	How long it is kept.
 	"""
 	retention: String!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type PrivacyKindList {
+	items: [PrivacyKind!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 """
@@ -3193,6 +3215,10 @@ type QueryRoot {
 	"""
 	privacyRetention(limit: Int, cursor: String): PrivacyRetentionList!
 	"""
+	How long a kind of data is kept (needs `privacy.manage`); an error without a rule.
+	"""
+	privacyRetentionRule(kind: String!): PrivacyRetention!
+	"""
 	The periods of requests in the tenant (needs `privacy.manage`).
 	"""
 	privacyPeriods: PrivacyPeriods!
@@ -3201,9 +3227,13 @@ type QueryRoot {
 	"""
 	consentTexts(limit: Int, cursor: String): ConsentTextList!
 	"""
+	One version of a consent text (needs `privacy.manage`).
+	"""
+	consentText(id: String!, version: Int!): ConsentText!
+	"""
 	What an account agreed to and withdrew, oldest first (needs `privacy.manage`).
 	"""
-	consentDecisions(account: String!): [ConsentDecision!]!
+	consentDecisions(account: String!, limit: Int, cursor: String): ConsentDecisionList!
 	"""
 	The records of finished erasures (needs `privacy.manage`): when what was erased and held back, not whose it was.
 	"""
@@ -3211,7 +3241,15 @@ type QueryRoot {
 	"""
 	The kinds of data kernoid keeps about people (needs `privacy.manage`).
 	"""
-	privacyKinds: [PrivacyKind!]!
+	privacyKinds(limit: Int, cursor: String): PrivacyKindList!
+	"""
+	One kind of data kernoid keeps about people (needs `privacy.manage`).
+	"""
+	privacyKind(kind: String!): PrivacyKind!
+	"""
+	The record of one erasure, by the id of its request (needs `privacy.manage`).
+	"""
+	erasureRecord(id: String!): ErasureRecord!
 	"""
 	One's own requests, newest first.
 	"""
@@ -3232,6 +3270,10 @@ type QueryRoot {
 	The accounts that may not send for now (needs `directory.read`).
 	"""
 	sendingBlocks(limit: Int, cursor: String): SendingBlockList!
+	"""
+	That an account may not send for now, and why (needs `directory.read`).
+	"""
+	sendingBlock(account: String!): SendingBlock!
 	"""
 	The purposes of the instance's tenants that log in with a credential.
 	"""

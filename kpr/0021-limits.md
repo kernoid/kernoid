@@ -153,7 +153,9 @@ The **installation** sets its defaults in the configuration (`[limits]`; `0` for
 - Bounds, blocks set by hand and lifted blocks are events of the tenant – `tenant.limit_set` (with whether the
   installation set it: then only the installation changes it), `tenant.limit_removed`, `tenant.sending_blocked`,
   `tenant.sending_unblocked`. Blocks a limit set are data.
-- `directory.read` sees the bounds, how the tenant and its accounts stand, and the blocks.
+- `directory.read` sees the bounds, how the tenant and its accounts stand, and the blocks. A bound can be read whether it
+  is set or the wider one holds; removing one that is not set, or lifting a block that is not there, answers that it does
+  not exist (KPR 0024, 4).
 
 ## 4. Interface
 

@@ -64,14 +64,18 @@ that near their date are listed as `due_soon`, those past it as `overdue`.
 
 A hold keeps an account, or a kind of data in the whole tenant, from being erased until it ends or is lifted
 (`POST /v1/privacy/holds` with `account` or `kind`, a `reason` and perhaps an `end`; `GET /v1/privacy/kinds` lists the
-kinds). An erasure takes what is not held; the rest stays, out of use, and is erased when the hold ends. The trash is not
+kinds). `DELETE /v1/privacy/holds/<id>` lifts it. An erasure takes what is not held; the rest stays, out of use, and is
+erased when the hold ends. The trash is not
 emptied by its retention meanwhile. A hold does not keep people from deleting single messages or files themselves.
 
 ## Retention
 
 `PUT /v1/privacy/retention/<kind>` with `maximum_days` empties `mail.trash`, `mail.junk` and `files.trash` – the same
 settings as under [Mail]({{ '/mail/' | relative_url }}) and [Files]({{ '/files/' | relative_url }}). Rules of other kinds
-are for programs, which read and apply them themselves.
+are for programs, which read and apply them themselves. `DELETE` removes a rule.
+
+Requests, holds, rules and periods answer with an `ETag`; sent back as `If-Match`, a change is refused if someone else was
+faster ([Administration API]({{ '/api/' | relative_url }})).
 
 ## Consents
 

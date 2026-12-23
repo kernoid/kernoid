@@ -127,6 +127,32 @@ impl World {
         (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
     }
 
+    /// A call with `If-Match`, and the `ETag` it answers with.
+    async fn at(
+        &self,
+        token: &str,
+        method: &str,
+        path: &str,
+        version: Option<&str>,
+        body: Value,
+    ) -> (u16, Option<String>, Value) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", HOST)
+            .header("content-type", "application/json")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"));
+        if let Some(version) = version {
+            request = request.header(header::IF_MATCH, version);
+        }
+        let body = if body.is_null() { Body::empty() } else { Body::from(body.to_string()) };
+        let response = self.app.clone().oneshot(request.body(body).unwrap()).await.unwrap();
+        let status = response.status().as_u16();
+        let version = response.headers().get(header::ETAG).map(|value| value.to_str().unwrap().to_owned());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, version, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
     /// Whether the account may send to that many recipients: `None`, or whether it is blocked.
     async fn refused(&self, account: Uuid, recipients: usize) -> Option<bool> {
         match self.stores.mail().count_sent(account, recipients).await {
@@ -204,7 +230,8 @@ async fn an_administrator_stops_an_accounts_sending(owner: PgPool) {
     assert_eq!(w.call(&alice, "PUT", &of(w.root), json!({})).await.0, 403);
     assert_eq!(w.call(&root, "PUT", &of(w.eve), json!({})).await.0, 404);
     assert_eq!(w.call(&root, "PUT", &of(w.alice), json!({ "until": "2001-01-01T00:00:00Z" })).await.0, 400);
-    assert_eq!(w.call(&root, "PUT", &of(w.alice), json!({})).await.0, 204);
+    let (status, blocked) = w.call(&root, "PUT", &of(w.alice), json!({})).await;
+    assert_eq!((status, &blocked["reason"]), (200, &json!("administrator")), "{blocked}");
     assert_eq!((w.refused(w.alice, 1).await, w.refused(w.root, 1).await), (Some(true), None));
     let (_, list) = w.call(&root, "GET", "/v1/limits/blocks", Value::Null).await;
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
@@ -214,13 +241,99 @@ async fn an_administrator_stops_an_accounts_sending(owner: PgPool) {
     assert_eq!(w.refused(w.alice, 1).await, None);
 
     // GraphQL does the same.
-    let query = format!("mutation {{ blockSending(account: \"{}\") }}", w.alice);
+    let query = format!("mutation {{ blockSending(account: \"{}\") {{ account until }} }}", w.alice);
     let (_, answer) = w.call(&root, "POST", "/graphql", json!({ "query": query })).await;
-    assert_eq!(answer["data"]["blockSending"], true, "{answer}");
+    assert_eq!(answer["data"]["blockSending"], json!({ "account": w.alice, "until": null }), "{answer}");
     let query = "{ sendingBlocks { items { account } } limits { items { meter scope most setBy } } }";
     let (_, answer) = w.call(&root, "POST", "/graphql", json!({ "query": query })).await;
     assert_eq!(answer["data"]["sendingBlocks"]["items"][0]["account"], json!(w.alice), "{answer}");
     assert_eq!(answer["data"]["limits"]["items"][2]["most"], 2000, "{answer}");
+}
+
+/// The conventions of the administration API (KPR 0024, 4), where limits have something of their own to say.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn limits_and_blocks_have_versions_and_name_what_is_wrong(owner: PgPool) {
+    let w = world(&owner, "mail_per_account = 100").await;
+    let (root, alice) = (w.login("root@firma.de").await, w.login("alice@firma.de").await);
+    let accounts = "/v1/limits/mail.sent/accounts";
+    let own = format!("/v1/limits/mail.sent/{}", w.alice);
+    let most = |most: u64| json!({ "most": most });
+
+    // A limit nobody set is at version 0, so the first to set it can say so; the next one cannot.
+    let (status, unset, _) = w.at(&root, "GET", accounts, None, Value::Null).await;
+    assert_eq!((status, unset.as_deref()), (200, Some("\"0\"")));
+    let tenant = w.at(&root, "GET", "/v1/tenant", None, Value::Null).await.1;
+    let (status, first, _) = w.at(&root, "PUT", accounts, unset.as_deref(), most(10)).await;
+    assert_eq!(status, 200);
+    assert_ne!(first, unset);
+    let (status, _, problem) = w.at(&root, "PUT", accounts, unset.as_deref(), most(20)).await;
+    assert_eq!((status, &problem["type"]), (412, &json!("urn:kernoid:problem:changed")), "{problem}");
+    // Another limit, a block and what is counted change neither this one nor the tenant.
+    assert_eq!(w.at(&root, "PUT", &own, Some("\"0\""), most(5)).await.0, 200);
+    assert_eq!(w.refused(w.alice, 2).await, None);
+    let block = format!("/v1/limits/blocks/{}", w.alice);
+    let (status, blocked, _) = w.at(&root, "PUT", &block, None, json!({ "until": "2999-01-01T00:00:00Z" })).await;
+    assert_eq!(status, 200);
+    assert_eq!(w.at(&root, "GET", accounts, None, Value::Null).await.1, first);
+    assert_eq!(w.at(&root, "GET", "/v1/tenant", None, Value::Null).await.1, tenant);
+
+    // A block is read by itself, changed and lifted at the version one knows; gone, it is not found.
+    let (status, version, shown) = w.at(&root, "GET", &block, None, Value::Null).await;
+    assert_eq!((status, &version, &shown["until"]), (200, &blocked, &json!("2999-01-01T00:00:00Z")), "{shown}");
+    let (_, longer, _) = w.at(&root, "PUT", &block, blocked.as_deref(), json!({})).await;
+    assert_ne!(longer, blocked);
+    assert_eq!(w.at(&root, "DELETE", &block, blocked.as_deref(), Value::Null).await.0, 412);
+    assert_eq!(w.refused(w.alice, 1).await, Some(true));
+    assert_eq!(w.at(&root, "DELETE", &block, longer.as_deref(), Value::Null).await.0, 204);
+    for method in ["GET", "DELETE"] {
+        assert_eq!(w.at(&root, method, &block, None, Value::Null).await.0, 404, "{method}");
+    }
+    // The same for a limit: removed, the wider one holds and is shown; there is nothing to remove a second time.
+    assert_eq!(w.at(&root, "DELETE", &own, first.as_deref(), Value::Null).await.0, 412);
+    assert_eq!(w.at(&root, "DELETE", &own, None, Value::Null).await.0, 204);
+    assert_eq!(w.at(&root, "DELETE", &own, None, Value::Null).await.0, 404);
+    assert_eq!(w.at(&root, "GET", &own, None, Value::Null).await.2["most"], 10);
+
+    // Another tenant's account is the same as none, blocked or not.
+    w.stores.identity().block_sending(w.eve, None, WHO).await.unwrap();
+    for account in [w.eve, Uuid::now_v7()] {
+        let path = format!("/v1/limits/blocks/{account}");
+        for (method, body) in [("GET", Value::Null), ("PUT", json!({})), ("DELETE", Value::Null)] {
+            let (status, _, problem) = w.at(&root, method, &path, None, body).await;
+            assert_eq!((status, &problem["detail"]), (404, &json!("the account does not exist")), "{method}");
+        }
+    }
+
+    // What is at fault is named, where it is.
+    for (path, body, fault) in [
+        (accounts, json!({}), json!({ "pointer": "#/most" })),
+        (accounts, json!({ "most": 1, "unlimited": true }), json!({ "pointer": "#/unlimited" })),
+        ("/v1/limits/mail.sent/everyone", most(1), json!({ "parameter": "scope" })),
+        ("/v1/limits/mail.recipients_refused/tenant", most(1), json!({ "parameter": "scope" })),
+        (&block, json!({ "until": "tomorrow" }), json!({ "pointer": "#/until" })),
+        (&block, json!({ "until": "2001-01-01T00:00:00Z" }), json!({ "pointer": "#/until" })),
+    ] {
+        let (status, _, problem) = w.at(&root, "PUT", path, None, body.clone()).await;
+        assert_eq!((status, &problem["type"]), (400, &json!("urn:kernoid:problem:invalid")), "{problem}");
+        for (place, name) in fault.as_object().unwrap() {
+            assert_eq!(&problem["errors"][0][place], name, "{path} {body}: {problem}");
+        }
+    }
+    let query = r#"mutation { setLimit(meter: "mail.sent", scope: "accounts", new: {}) { most } }"#;
+    let (_, answer) = w.call(&root, "POST", "/graphql", json!({ "query": query })).await;
+    assert_eq!(answer["errors"][0]["extensions"]["errors"][0]["pointer"], "#/new/most", "{answer}");
+
+    // Who may not, learns nothing: not whether the meter, the scope, the account or the body is any good.
+    for (method, path, body) in [
+        ("GET", "/v1/limits/mail.read/tenant", Value::Null),
+        ("PUT", "/v1/limits/mail.read/tenant", json!({})),
+        ("DELETE", "/v1/limits/mail.sent/everyone", Value::Null),
+        ("GET", "/v1/limits/blocks/nobody", Value::Null),
+        ("PUT", "/v1/limits/blocks/nobody", json!({ "until": "tomorrow" })),
+        ("DELETE", "/v1/limits/blocks/nobody", Value::Null),
+    ] {
+        assert_eq!(w.at(&alice, method, path, Some("\"1\""), body).await.0, 403, "{method} {path}");
+    }
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

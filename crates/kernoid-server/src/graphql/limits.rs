@@ -6,6 +6,7 @@ use async_graphql::{Context, Object};
 use super::{admin::admin, paged, state};
 use crate::{
     admin::List,
+    errors::Failure,
     limits::{self, LimitView, NewLimit, SendingBlockView},
 };
 
@@ -43,10 +44,21 @@ impl LimitsQuery {
         let page = paged(limit, cursor.as_deref())?;
         Ok(List::part(&page, limits::blocks(state(context)?, &admin).await?, SendingBlockView::key))
     }
+
+    /// That an account may not send for now, and why (needs `directory.read`).
+    async fn sending_block(&self, context: &Context<'_>, account: String) -> async_graphql::Result<SendingBlockView> {
+        let (_, admin) = admin(context).await?;
+        Ok(limits::sending_block(state(context)?, &admin, &account).await?)
+    }
 }
 
 #[derive(Default)]
 pub struct LimitsMutation;
+
+/// The limit itself is an argument of its own; which one it is about, another.
+fn within_new(failure: Failure) -> Failure {
+    if failure.member.as_deref() == Some("scope") { failure } else { failure.within("new") }
+}
 
 #[Object]
 impl LimitsMutation {
@@ -60,7 +72,12 @@ impl LimitsMutation {
         new: Option<NewLimit>,
     ) -> async_graphql::Result<LimitView> {
         let (_, admin) = admin(context).await?;
-        Ok(limits::set(state(context)?, &admin, &meter, &scope, new).await?)
+        let state = state(context)?;
+        let set = match new {
+            Some(new) => limits::set(state, &admin, &meter, &scope, &new).await,
+            None => limits::remove(state, &admin, &meter, &scope).await,
+        };
+        Ok(set.map_err(within_new)?)
     }
 
     /// Stops an account's sending, until `until` (RFC 3339) or until it is lifted (needs `accounts.manage` and every
@@ -70,10 +87,9 @@ impl LimitsMutation {
         context: &Context<'_>,
         account: String,
         until: Option<String>,
-    ) -> async_graphql::Result<bool> {
+    ) -> async_graphql::Result<SendingBlockView> {
         let (_, admin) = admin(context).await?;
-        limits::block(state(context)?, &admin, &account, until.as_deref()).await?;
-        Ok(true)
+        Ok(limits::block(state(context)?, &admin, &account, until.as_deref()).await?)
     }
 
     /// Lets an account send again, whoever or whatever stopped it (needs what stopping it needs).

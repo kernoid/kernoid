@@ -277,8 +277,8 @@ curl https://login.example.org/v1/limits/blocks -H "authorization: Bearer $TOKEN
 
 `PUT /v1/limits/blocks/{account}` stops an account's sending, until a time (`until`) or until it is lifted with `DELETE` – as is
 one a limit set. Both need `accounts.manage` and every permission the account holds. What waits in the queue already still
-goes out. GraphQL has the same (`limits`, `setLimit`, `sendingBlocks`, `blockSending`, `unblockSending`), the operator
-`kernoid limits`.
+goes out. `GET` on the same path says until when an account is blocked and why, and answers `404` if it is not. GraphQL has
+the same (`limits`, `setLimit`, `sendingBlocks`, `blockSending`, `unblockSending`), the operator `kernoid limits`.
 
 Two more limits are the installation's alone: files added through one public link in an hour, and requests without a login
 from one client address. Both answer `429` with `Retry-After`.

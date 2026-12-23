@@ -337,17 +337,14 @@ impl Limits {
     pub async fn blocks(&self, within: &str) -> Result<Vec<Block>, LimitError> {
         let at = self.db.now().await?;
         let rows = self.db.find(tables::blocks().by("within").when(is("within", within)).limit(1000)).await?;
-        let blocks = rows.iter().map(|row| {
-            Ok(Block {
-                meter: row.get("meter")?,
-                scope: row.get("scope")?,
-                until: row.get("until")?,
-                reason: row.get("reason")?,
-                set_at: row.get("set_at")?,
-            })
-        });
-        let holds = |block: &Block| block.until.is_none_or(|until| until > at);
-        blocks.filter(|block: &Result<Block, LimitError>| block.as_ref().map_or(true, holds)).collect()
+        rows.iter().filter_map(|row| block_of(row, at).transpose()).collect()
+    }
+
+    /// The block of `scope` for `meter`, if one holds now.
+    pub async fn block(&self, meter: &str, scope: &str) -> Result<Option<Block>, LimitError> {
+        let at = self.db.now().await?;
+        let row = self.db.get(tables::blocks().at([meter, scope])).await?;
+        row.map_or(Ok(None), |row| block_of(&row, at))
     }
 
     /// Removes what says nothing any more: counters whose window ended, full buckets, forgotten blocks. Run every
@@ -516,6 +513,16 @@ async fn blocked(
 ) -> Result<Option<Refusal>, LimitError> {
     let row = tx.get(tables::blocks().at([meter, scope])).await?;
     row.map_or(Ok(None), |row| refusal_of(&row, meter, scope, at))
+}
+
+/// The block of a row, if it holds at `at`.
+fn block_of(row: &kernoid_db::Row, at: Timestamp) -> Result<Option<Block>, LimitError> {
+    let until: Option<Timestamp> = row.get("until")?;
+    if until.is_some_and(|until| until <= at) {
+        return Ok(None);
+    }
+    let (meter, scope, reason) = (row.get("meter")?, row.get("scope")?, row.get("reason")?);
+    Ok(Some(Block { meter, scope, until, reason, set_at: row.get("set_at")? }))
 }
 
 fn refusal_of(
