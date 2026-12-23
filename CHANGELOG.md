@@ -498,6 +498,9 @@ reactivates the account.
   one more date, and a task ticked off is to do again if it moves to a time to come. The web app, the terminal app and the
   app kit ask before single changes are lost (in the Rust SDK `EventForm::loses`, `TaskForm::loses` and `unticks`; in
   `kernoid_bridge` `Kernoid.eventLoses` and `taskLoses`).
+- A series that ends on a day keeps its last instance when it is moved: a later time of day dropped it, an earlier one or
+  another day could add one. The rule's `until` moves with the start now; where the rule stays on its own days, the last
+  instance stays the last.
 - The web app's form of a task that repeats dropped every single change, ticks too, when a date changed. "All tasks of the
   series" now shows the date the series begins at, as for events.
 - The app kit moved an event made in another time zone by the hours between when anything in it was changed.

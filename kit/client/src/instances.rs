@@ -106,7 +106,14 @@ pub(crate) fn following(before: &Object, after: &Object, now: Timestamp) -> Foll
         return Following::default();
     }
     let along = old.as_ref().is_none_or(|rule| goes_along(rule, from.date(), to.date()));
-    let moved = old.as_ref().filter(|_| along && old == new).map(|rule| with_day(rule, from.date(), to.date()));
+    // A rule somebody just wrote says itself which day it means, and when it ends.
+    let moved = old.as_ref().filter(|_| old == new).map(|rule| {
+        let mut moved = if along { with_day(rule, from.date(), to.date()) } else { rule.clone() };
+        if let Some(until) = new_until(rule, &moved, along, from, to) {
+            moved.insert("until".into(), json!(time::format_local(until)));
+        }
+        moved
+    });
     let moved = moved.filter(|rule| Some(rule) != old.as_ref());
     let new = moved.clone().or(new);
     let rule = moved.map(Value::Object);
@@ -257,6 +264,99 @@ fn with_day(rule: &Object, from: Date, to: Date) -> Object {
         set("byMonth", &|month| *month = if month.is_string() { json!(named.to_string()) } else { json!(named) });
     }
     rule
+}
+
+/// So many days a rule that stays is followed for its last instance.
+const FOLLOWED: i32 = 20_000;
+
+/// When a series ends once its start is at `to`. A rule that goes along keeps as many instances as it had – where not
+/// every month has the day, the last one stays in its month –; of one that stays, the last instance stays the last.
+/// `new` is the rule with its new day.
+fn new_until(old: &Object, new: &Object, along: bool, from: DateTime, to: DateTime) -> Option<DateTime> {
+    let until = time::parse_local(old.get("until")?.as_str()?)?;
+    if from == to {
+        return None;
+    }
+    let any = |names: &[&str]| names.iter().any(|name| !list(old, name).is_empty());
+    let frequency = frequency_of(old)?;
+    if !matches!(frequency, "daily" | "weekly" | "monthly" | "yearly") {
+        return if along { until.checked_add(from.duration_until(to)).ok() } else { None };
+    }
+    let stays = !along || any(&["byWeekNo", "byYearDay"]);
+    let by = if stays { jiff::Span::new() } else { from.date().until(to.date()).ok()? };
+    let shifted = until.checked_add(by).ok()?;
+    if any(&["byHour", "byMinute", "bySecond"]) {
+        return Some(shifted);
+    }
+    // The last day an instance at that time of day may be on.
+    let last_day = |until: DateTime, start: DateTime| {
+        if until.time() < start.time() { until.date().yesterday().ok() } else { Some(until.date()) }
+    };
+    let last = last_day(until, from)?;
+    if !stays && frequency != "daily" && frequency != "weekly" && !any(&["byDay"]) {
+        let month = last_month(old, from, last)? + month_of(to.date()) - month_of(from.date());
+        let shifted = in_month(month_of(until.date()) + month_of(to.date()) - month_of(from.date()), until.day())?;
+        let (shifted, end) = (shifted.to_datetime(until.time()), in_month(month, to.day())?.to_datetime(to.time()));
+        let told = |until: DateTime| last_month(new, to, last_day(until, to)?);
+        // Until its last instance, it stays so.
+        let exact = (until.day(), until.time()) == (from.day(), from.time());
+        return Some(if !exact && told(shifted) == told(end) { shifted } else { end });
+    }
+    if stays && from.date() != to.date() && (last - from.date()).get_days() <= FOLLOWED {
+        // From another day on, a rule for every other week may mean the other weeks.
+        let mut rule = old.clone();
+        rule.remove("until");
+        let newest = |start: DateTime, until: DateTime| {
+            occurrences(Some(&rule), start, Some(until.max(start))).and_then(|all| all.into_iter().max())
+        };
+        if let Some(was) = newest(from, until) {
+            let end = was.date().to_datetime(to.time()).max(to);
+            return Some(if newest(to, until) == newest(to, end) { until } else { end });
+        }
+    }
+    let end = last.checked_add(by).ok()?;
+    Some(if last_day(shifted, to) == Some(end) { shifted } else { end.to_datetime(to.time()) })
+}
+
+/// Months counted through the years.
+fn month_of(day: Date) -> i32 {
+    i32::from(day.year()) * 12 + i32::from(day.month()) - 1
+}
+
+/// The first of a month.
+fn month_begins(month: i32) -> Option<Date> {
+    Date::new(i16::try_from(month.div_euclid(12)).ok()?, i8::try_from(month.rem_euclid(12) + 1).ok()?, 1).ok()
+}
+
+/// A day of a month, or its last one if it has fewer.
+fn in_month(month: i32, day: i8) -> Option<Date> {
+    let first = month_begins(month)?;
+    Date::new(first.year(), first.month(), day.min(first.days_in_month())).ok()
+}
+
+/// The month of the last instance up to a day, of a rule for the start's day every so many months or years.
+fn last_month(rule: &Object, start: DateTime, last: Date) -> Option<i32> {
+    let (begin, day) = (month_of(start.date()), start.day());
+    let interval =
+        rule.get("interval").and_then(Value::as_i64).and_then(|one| i32::try_from(one).ok()).unwrap_or(1).max(1);
+    let yearly = frequency_of(rule) == Some("yearly");
+    let months = list(rule, "byMonth");
+    let gives = |month: i32| {
+        let named = i64::from(month.rem_euclid(12) + 1);
+        let turn = if yearly { month.div_euclid(12) - begin.div_euclid(12) } else { month - begin };
+        let meant = if months.is_empty() {
+            // Every year on "the 6th" is every month.
+            !yearly || !list(rule, "byMonthDay").is_empty() || month.rem_euclid(12) == begin.rem_euclid(12)
+        } else {
+            months.iter().any(|one| number(one) == Some(named))
+        };
+        turn % interval == 0 && meant && month_begins(month).is_some_and(|first| first.days_in_month() >= day)
+    };
+    let mut month = month_of(last) - i32::from(last.day() < day);
+    while month > begin && !gives(month) {
+        month -= 1;
+    }
+    Some(month.max(begin))
 }
 
 /// The instances a rule gives from `start` to `last`; without one the start alone. None of a rule the web app does not
