@@ -9,7 +9,7 @@ use crate::{
     Address, AtMember, Identity, IdentityError, Result,
     account::{Account, AccountEvent},
     role::{Admin, Permission},
-    tenant::{LoginPolicy, TenantEvent},
+    tenant::{LoginPolicy, LoginPolicyUpdate, TenantEvent},
 };
 
 /// What an account may log in with besides its native addresses.
@@ -187,15 +187,26 @@ impl Identity {
 
     /// Sets how a tenant's accounts log in.
     pub async fn set_login_policy(&self, tenant: Uuid, new: LoginPolicy, creator: &str) -> Result<()> {
-        let LoginPolicy { usernames, email_login, password_reset } = new;
+        self.change_login_policy(tenant, new.into(), creator).await
+    }
+
+    /// Changes a part of it, in one command: a change of another part made at the same time stays.
+    pub async fn change_login_policy(&self, tenant: Uuid, change: LoginPolicyUpdate, creator: &str) -> Result<()> {
         let instance = self.tenant_instance(tenant).await?;
         self.tenant_command(instance, tenant, creator, None, |state| {
             if !state.exists {
                 return Err(IdentityError::NotFound("the tenant"));
             }
-            if state.login_policy == new {
+            let old = state.login_policy;
+            let new = LoginPolicy {
+                usernames: change.usernames.unwrap_or(old.usernames),
+                email_login: change.email_login.unwrap_or(old.email_login),
+                password_reset: change.password_reset.unwrap_or(old.password_reset),
+            };
+            if new == old {
                 return Ok(Vec::new());
             }
+            let LoginPolicy { usernames, email_login, password_reset } = new;
             Ok(vec![TenantEvent::LoginPolicySet { usernames, email_login, password_reset }])
         })
         .await
@@ -307,9 +318,10 @@ impl Identity {
         Ok(self.tenant(admin.instance(), admin.tenant()).await?.state.login_policy)
     }
 
-    pub async fn admin_set_login_policy(&self, admin: &Admin, policy: LoginPolicy) -> Result<()> {
+    pub async fn admin_change_login_policy(&self, admin: &Admin, change: LoginPolicyUpdate) -> Result<()> {
         admin.require(Permission::PoliciesManage)?;
-        self.acting(admin, Permission::PoliciesManage).set_login_policy(admin.tenant(), policy, &admin.creator()).await
+        let identity = self.acting(admin, Permission::PoliciesManage);
+        identity.change_login_policy(admin.tenant(), change, &admin.creator()).await
     }
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The providers of a tenant or an instance: their settings, their events and the commands that change them.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Mutex};
 
 use kernoid_accounts::{AtMember, DomainName, IdentityError};
 use kernoid_store::events::{
@@ -49,6 +49,59 @@ pub struct IdpSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saml: Option<SamlSettings>,
 }
+
+/// A change of a provider: what is `None` stays.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IdpUpdate {
+    pub name: Option<String>,
+    pub issuer: Option<String>,
+    pub client_id: Option<String>,
+    pub scopes: Option<Vec<String>>,
+    pub domains: Option<Vec<String>>,
+    pub auto_create: Option<bool>,
+    pub auto_link: Option<bool>,
+    pub sync_profile: Option<bool>,
+    pub register: Option<bool>,
+    pub saml: Option<SamlSettings>,
+    /// Switched on or off.
+    pub active: Option<bool>,
+}
+
+impl IdpUpdate {
+    /// `current` with this change.
+    fn over(&self, current: &IdpSettings) -> IdpSettings {
+        let current = current.clone();
+        IdpSettings {
+            name: self.name.clone().unwrap_or(current.name),
+            issuer: self.issuer.clone().unwrap_or(current.issuer),
+            client_id: self.client_id.clone().unwrap_or(current.client_id),
+            scopes: self.scopes.clone().unwrap_or(current.scopes),
+            domains: self.domains.clone().unwrap_or(current.domains),
+            auto_create: self.auto_create.unwrap_or(current.auto_create),
+            auto_link: self.auto_link.unwrap_or(current.auto_link),
+            sync_profile: self.sync_profile.unwrap_or(current.sync_profile),
+            register: self.register.unwrap_or(current.register),
+            saml: self.saml.clone().or(current.saml),
+        }
+    }
+}
+
+/// The events that make `settings` the provider's, and `active` its state.
+fn changes(state: &IdentityProvider, settings: &IdpSettings, active: Option<bool>) -> Vec<IdpEvent> {
+    let mut events = Vec::new();
+    if state.settings.as_ref() != Some(settings) {
+        events.push(IdpEvent::Changed { settings: settings.clone() });
+    }
+    match (state.active, active) {
+        (true, Some(false)) => events.push(IdpEvent::Deactivated),
+        (false, Some(true)) => events.push(IdpEvent::Reactivated),
+        _ => {}
+    }
+    events
+}
+
+/// How often a change starts again because another one was made meanwhile.
+const CHANGE_ROUNDS: usize = 10;
 
 /// What kernoid needs to know of a SAML 2.0 provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -483,25 +536,39 @@ impl Oidc {
         let owner = owner.into();
         self.idp_of(owner, idp).await?;
         let settings = self.checked_settings(owner, Some(idp), settings).await?;
-        self.idp_command(
-            owner,
-            idp,
-            creator,
-            |state| {
-                let mut events = Vec::new();
-                if state.settings.as_ref() != Some(&settings) {
-                    events.push(IdpEvent::Changed { settings: settings.clone() });
+        self.idp_command(owner, idp, creator, |state| Ok(changes(state, &settings, active)), None).await
+    }
+
+    /// Changes what `change` names, on the settings as they are when it is written: checking the whole asks the database,
+    /// so when someone else changed them since they were read, it is put together and checked again.
+    pub async fn change_identity_provider_in_part(
+        &self,
+        owner: impl Into<IdpOwner>,
+        idp: Uuid,
+        change: &IdpUpdate,
+        creator: &str,
+    ) -> Result<()> {
+        let owner = owner.into();
+        let mut current = self.idp_of(owner, idp).await?.settings;
+        for _ in 0..CHANGE_ROUNDS {
+            let settings = self.checked_settings(owner, Some(idp), &change.over(&current)).await?;
+            let moved = Mutex::new(None);
+            let decide = |state: &IdentityProvider| {
+                let mut moved = moved.lock().expect("no panic while locked");
+                *moved = None;
+                if let Some(now) = state.settings.as_ref().filter(|now| **now != current) {
+                    *moved = Some(now.clone());
+                    return Ok(Vec::new());
                 }
-                match (state.active, active) {
-                    (true, Some(false)) => events.push(IdpEvent::Deactivated),
-                    (false, Some(true)) => events.push(IdpEvent::Reactivated),
-                    _ => {}
-                }
-                Ok(events)
-            },
-            None,
-        )
-        .await
+                Ok(changes(state, &settings, change.active))
+            };
+            self.idp_command(owner, idp, creator, decide, None).await?;
+            match moved.into_inner().expect("no panic while locked") {
+                Some(now) => current = now,
+                None => return Ok(()),
+            }
+        }
+        Err(refused("the identity provider is being changed by others, try again"))
     }
 
     /// Sets or removes the client secret kernoid authenticates with at the provider.

@@ -11,7 +11,7 @@ use axum::{
 use kernoid_accounts::{
     login::LoginNames,
     services::{Assign, Service, ServicePolicy, ServiceState},
-    tenant::LoginPolicy,
+    tenant::{LoginPolicy, LoginPolicyUpdate},
     version::Versioned,
 };
 use serde::{Deserialize, Serialize};
@@ -117,12 +117,8 @@ impl LoginPolicyView {
         admin: &kernoid_accounts::role::Admin,
         (usernames, email_login, password_reset): (bool, bool, Option<bool>),
     ) -> Answer<()> {
-        let password_reset = match password_reset {
-            Some(on) => on,
-            None => state.identity.admin_login_policy(&admin.reading()).await?.password_reset,
-        };
-        let policy = LoginPolicy { usernames, email_login, password_reset };
-        Ok(state.identity.admin_set_login_policy(admin, policy).await?)
+        let change = LoginPolicyUpdate { usernames: Some(usernames), email_login: Some(email_login), password_reset };
+        Ok(state.identity.admin_change_login_policy(admin, change).await?)
     }
 }
 

@@ -234,6 +234,20 @@ pub struct LoginPolicy {
     pub password_reset: bool,
 }
 
+/// What [`Identity::change_login_policy`](crate::Identity::change_login_policy) changes; what is `None` stays.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LoginPolicyUpdate {
+    pub usernames: Option<bool>,
+    pub email_login: Option<bool>,
+    pub password_reset: Option<bool>,
+}
+
+impl From<LoginPolicy> for LoginPolicyUpdate {
+    fn from(LoginPolicy { usernames, email_login, password_reset }: LoginPolicy) -> Self {
+        Self { usernames: Some(usernames), email_login: Some(email_login), password_reset: Some(password_reset) }
+    }
+}
+
 impl Default for LoginPolicy {
     fn default() -> Self {
         Self { usernames: false, email_login: true, password_reset: false }
