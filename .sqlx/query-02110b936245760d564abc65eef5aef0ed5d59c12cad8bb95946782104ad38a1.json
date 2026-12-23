@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sessions SET terminated_at = now() WHERE id = $1 AND terminated_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "02110b936245760d564abc65eef5aef0ed5d59c12cad8bb95946782104ad38a1"
+}

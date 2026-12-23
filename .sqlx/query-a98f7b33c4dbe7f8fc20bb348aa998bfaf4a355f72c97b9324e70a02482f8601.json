@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT role FROM project_authorizations\n                 WHERE project_id = $1 AND tenant_id = $2 AND role <> ALL($3) ORDER BY role LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_authorizations",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a98f7b33c4dbe7f8fc20bb348aa998bfaf4a355f72c97b9324e70a02482f8601"
+}

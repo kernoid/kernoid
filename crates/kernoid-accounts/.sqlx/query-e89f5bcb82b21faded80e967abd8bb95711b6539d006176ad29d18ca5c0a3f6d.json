@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO login_failures AS f (instance_id, key, failures, pending, window_start, booked_at)\n                 VALUES ($1, $2, 0, 1, now(), now())\n                 ON CONFLICT (instance_id, key) DO UPDATE SET\n                     failures = CASE WHEN f.window_start <= now() - make_interval(secs => $4) THEN 0 ELSE f.failures END,\n                     window_start = CASE WHEN f.window_start <= now() - make_interval(secs => $4)\n                                         THEN now() ELSE f.window_start END,\n                     pending = CASE WHEN f.booked_at <= now() - make_interval(secs => $5) THEN 0 ELSE f.pending END + 1,\n                     booked_at = now()\n                 WHERE CASE WHEN f.window_start <= now() - make_interval(secs => $4) THEN 0 ELSE f.failures END\n                     + CASE WHEN f.booked_at <= now() - make_interval(secs => $5) THEN 0 ELSE f.pending END < $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4",
+        "Float8",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e89f5bcb82b21faded80e967abd8bb95711b6539d006176ad29d18ca5c0a3f6d"
+}

@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id\n               FROM accounts a\n               WHERE a.tenant_id = $1 AND a.kind = 'person' AND a.removed_at IS NULL\n                 AND ($2::text IS NULL OR a.username = $2\n                      OR EXISTS (SELECT 1 FROM addresses ad WHERE ad.account_id = a.id AND ad.address = $2))\n                 AND ($3::text IS NULL OR a.external_id = $3)\n               ORDER BY\n                 CASE WHEN $6 = 'username' AND NOT $7 THEN lower(coalesce(a.primary_address, a.username)) END ASC,\n                 CASE WHEN $6 = 'username' AND $7 THEN lower(coalesce(a.primary_address, a.username)) END DESC,\n                 CASE WHEN $6 = 'displayname' AND NOT $7 THEN lower(a.display_name) END ASC,\n                 CASE WHEN $6 = 'displayname' AND $7 THEN lower(a.display_name) END DESC,\n                 CASE WHEN $6 = 'externalid' AND NOT $7 THEN a.external_id END ASC,\n                 CASE WHEN $6 = 'externalid' AND $7 THEN a.external_id END DESC,\n                 CASE WHEN $6 = 'created' AND $7 THEN a.created_at END DESC,\n                 a.created_at, a.id\n               OFFSET $4 LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "87d6bed715559c050ce562fad40553277d0e6956ce9a715065024be99cef300f"
+}
