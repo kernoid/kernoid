@@ -239,10 +239,34 @@ class TasksLocalizationsEn extends TasksLocalizations {
   String get repeatYearly => 'Yearly';
 
   @override
-  String get seriesBeginsAnew => 'If you change the date or the repetition, the series begins anew on the date above.';
+  String get seriesGoesAlong =>
+      'What was changed, ticked off or removed one by one goes along to another date where it can. With another repetition it is lost.';
 
   @override
   String get thisTask => 'This task';
+
+  @override
+  String seriesLoses(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Save the series like this? $count tasks of it were changed, ticked off, removed or added on their own, and that is lost.',
+      one: 'Save the series like this? One task of it was changed, ticked off, removed or added on its own, and that is lost.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String seriesUnticks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tasks ticked off are to do again.',
+      one: 'One task ticked off is to do again.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get wholeSeries => 'All tasks of the series';

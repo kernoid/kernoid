@@ -133,6 +133,18 @@ class CalendarLocalizationsDe extends CalendarLocalizations {
   String get thisEvent => 'Nur dieser Termin';
 
   @override
+  String seriesLoses(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Serie so speichern? $count Termine wurden einzeln geändert, entfernt oder hinzugefügt, und das geht verloren.',
+      one: 'Serie so speichern? Ein Termin wurde einzeln geändert, entfernt oder hinzugefügt, und das geht verloren.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get wholeSeries => 'Die ganze Serie';
 
   @override

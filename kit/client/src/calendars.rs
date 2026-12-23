@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::{
     CALENDARS, Client, Error, MAIL, Result,
+    e2e::Object,
     instances::{following, frequency},
 };
 
@@ -368,11 +369,17 @@ impl EventForm {
     }
 
     /// How many single changes of `series` – instances changed, removed or added one by one – are lost when it is saved
-    /// like this: all if it repeats otherwise, none if it only moves.
+    /// like this: all if it repeats otherwise, those without an instance if it moves off the days its rule names.
     pub fn loses(&self, series: &Event) -> usize {
-        let was = series.recurrence_rule.as_ref().and_then(|rule| rule["frequency"].as_str());
-        let changes = series.recurrence_overrides.as_ref().map_or(0, serde_json::Map::len);
-        if self.repeat.as_deref() == was { 0 } else { changes }
+        let before = json!({
+            "start": series.start, "timeZone": series.time_zone, "recurrenceRule": series.recurrence_rule,
+            "recurrenceOverrides": series.recurrence_overrides,
+        });
+        let before = before.as_object().cloned().unwrap_or_default();
+        let mut after = before.clone();
+        after.extend(self.object("").as_object().cloned().unwrap_or_default());
+        keep_rule(&before, &mut after);
+        following(&before, &after, Timestamp::now()).changes
     }
 
     /// The JSCalendar object (without `calendarIds`); `own` is the organizer's address.
@@ -479,18 +486,24 @@ pub async fn create(client: &Client, calendar: &Calendar, form: &EventForm, own:
         .ok_or_else(|| Error::Protocol("the event has no id".into()))
 }
 
+/// The form says how often an event repeats; while that stays, so does a rule that says more.
+fn keep_rule(before: &Object, after: &mut Object) {
+    if frequency(before) == frequency(after) {
+        after.insert("recurrenceRule".into(), before.get("recurrenceRule").cloned().unwrap_or_default());
+    }
+}
+
 /// Changes an event (all instances of a recurring one), and moves it to `calendar`. More participants need mail
 /// ([`can_invite`]). What single instances of a series have of their own goes along to another time; a series that repeats
-/// otherwise loses it ([`EventForm::loses`]). A rule that says more than how often stays while the frequency does.
+/// otherwise loses it ([`EventForm::loses`]). A rule that says more than how often stays while the frequency does; the one
+/// day it names goes along with the start.
 pub async fn update(client: &Client, calendar: &Calendar, id: &str, form: &EventForm, own: &str) -> Result<()> {
     let mut object = form.object(own);
     object["calendarIds"] = json!({ calendar.id.as_str(): true });
     let before = raw_event(client, &calendar.account, id).await?;
-    if form.repeat.as_deref() == frequency(&before) {
-        object["recurrenceRule"] = before.get("recurrenceRule").cloned().unwrap_or_default();
-    }
-    if let Some(overrides) = object.as_object().and_then(|after| following(&before, after)) {
-        object["recurrenceOverrides"] = overrides;
+    if let Some(after) = object.as_object_mut() {
+        keep_rule(&before, after);
+        following(&before, after, Timestamp::now()).write(after);
     }
     if !can_invite(client, &calendar.account) {
         refuse_uninvited(&object, Some(&Value::Object(before)))?;

@@ -2,8 +2,18 @@
 //! The instances of an event or a task that repeats, computed here – as JMAP shows them (KPR 0004, 8.2 and 13.4): for
 //! what the server cannot read.
 
-use jiff::{Timestamp, tz::TimeZone};
-use kernoid_pim::{expand, jscalendar, time};
+use std::collections::HashSet;
+
+use jiff::{
+    Timestamp,
+    civil::{Date, DateTime},
+    tz::TimeZone,
+};
+use kernoid_pim::{
+    expand, jscalendar,
+    recur::{Rule, parse_weekday, weekday_code},
+    time::{self, Time},
+};
 use serde_json::{Value, json};
 
 use crate::{Error, Result, e2e::Object};
@@ -42,50 +52,253 @@ pub(crate) fn set_override(series: &mut Object, key: &str, patch: Option<&Object
     Ok(())
 }
 
-/// What single instances of a series have of their own once `before` became `after`: the overrides by their new recurrence
-/// ids, null where the series has other instances now, none if they stay as they are. As the web app decides it
-/// (`following` in `web/app/src/calendar/model.ts`): each goes along with its instance to another time; a series that
-/// repeats otherwise, or not at all, has other instances. The server leaves them where they are.
-pub(crate) fn following(before: &Object, after: &Object) -> Option<Value> {
-    let overrides = before.get("recurrenceOverrides")?.as_object().filter(|all| !all.is_empty())?;
+/// What becomes of a series that is saved with another start or rule.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Following {
+    /// The rule, where the day it names goes along with the start.
+    pub rule: Option<Value>,
+    /// What single instances have of their own, by their new recurrence ids; null for nothing any more, none if it stays
+    /// as it is.
+    pub overrides: Option<Value>,
+    /// How many single changes are lost.
+    pub changes: usize,
+    /// How many instances are to do again: ticked off when they had come, and moved to a time that has not.
+    pub ticks: usize,
+}
+
+impl Following {
+    /// Writes it into the series, or into a patch to it.
+    pub(crate) fn write(self, to: &mut Object) {
+        to.extend(self.rule.map(|rule| ("recurrenceRule".to_owned(), rule)));
+        to.extend(self.overrides.map(|overrides| ("recurrenceOverrides".to_owned(), overrides)));
+    }
+}
+
+/// What becomes of a series and of what its single instances have of their own once `before` became `after`. As the web app
+/// decides it (`web/app/src/calendar/following.ts`): the server leaves both where they are.
+///
+/// A rule that names no day but the start's goes along with the start, and each single change with its instance. One that
+/// names several days, or a position among them, stays: its instances keep their days and take the new time of day. What
+/// then belongs to no instance is lost – kept, it would be one more date. A series that repeats otherwise, or not at all,
+/// has other instances.
+pub(crate) fn following(before: &Object, after: &Object, now: Timestamp) -> Following {
+    let none = Object::new();
+    let overrides = before.get("recurrenceOverrides").and_then(Value::as_object).unwrap_or(&none);
+    let lost = || Following {
+        overrides: (!overrides.is_empty()).then_some(Value::Null),
+        changes: overrides.len(),
+        ..Following::default()
+    };
     let text = |object: &Object, name: &str| object.get(name).and_then(Value::as_str).map(str::to_owned);
     // What repeats, repeats from its start; a task may have only a due time.
     let first = |object: &Object| text(object, "start").or_else(|| text(object, "due"));
     if frequency(before) != frequency(after) || first(after).is_none() {
-        return Some(Value::Null);
+        return lost();
     }
-    let (from, to) = (time::parse_local(&first(before)?)?, time::parse_local(&first(after)?)?);
+    let parsed = |object: &Object| time::parse_local(&first(object)?);
+    let (Some(from), Some(to)) = (parsed(before), parsed(after)) else { return Following::default() };
     let zone = |object: &Object| text(object, "timeZone").and_then(|name| TimeZone::get(&name).ok());
     // Another program may move the series to the zone where one is: its instances' own times stay the moments they were.
     let zones = zone(before).zip(zone(after)).filter(|(was, is)| was != is);
-    if from == to && zones.is_none() {
+    let rule = |object: &Object| object.get("recurrenceRule").and_then(Value::as_object).cloned();
+    let (old, new) = (rule(before), rule(after));
+    if from == to && zones.is_none() && old == new {
+        return Following::default();
+    }
+    let along = old.as_ref().is_none_or(|rule| goes_along(rule, from.date(), to.date()));
+    let moved = old.as_ref().filter(|_| along && old == new).map(|rule| with_day(rule, from.date(), to.date()));
+    let moved = moved.filter(|rule| Some(rule) != old.as_ref());
+    let new = moved.clone().or(new);
+    let rule = moved.map(Value::Object);
+    if overrides.is_empty() {
+        return Following { rule, ..Following::default() };
+    }
+
+    let by_month = old
+        .as_ref()
+        .is_some_and(|rule| matches!(frequency_of(rule), Some("monthly" | "yearly")) && list(rule, "byDay").is_empty());
+    let months = |day: Date| i32::from(day.year()) * 12 + i32::from(day.month()) - 1;
+    // Where an instance of the rule goes, and where a date that was added goes.
+    let instance = |at: DateTime| -> Option<DateTime> {
+        let day = if !along {
+            at.date()
+        } else if by_month {
+            let month = months(at.date()) + months(to.date()) - months(from.date());
+            Date::new(i16::try_from(month.div_euclid(12)).ok()?, i8::try_from(month.rem_euclid(12) + 1).ok()?, to.day())
+                .ok()?
+        } else {
+            at.date().checked_add(from.date().until(to.date()).ok()?).ok()?
+        };
+        Some(day.to_datetime(to.time()))
+    };
+    let added = |at: DateTime| -> Option<DateTime> {
+        if along {
+            at.checked_add(from.duration_until(to)).ok()
+        } else {
+            let by = from.time().duration_until(to.time());
+            Some(at.date().to_datetime(at.time().wrapping_add(by)))
+        }
+    };
+    let keys: Vec<DateTime> = overrides.keys().filter_map(|key| time::parse_local(key)).collect();
+    let last = |of: &dyn Fn(DateTime) -> Option<DateTime>| keys.iter().filter_map(|at| of(*at)).max();
+    let is = occurrences(old.as_ref(), from, last(&|at| Some(at)));
+    let will = occurrences(new.as_ref(), to, last(&instance));
+    let (Some(is), Some(will)) = (is, will) else { return Following { rule, ..lost() } };
+
+    let name = if before.contains_key("start") { "start" } else { "due" };
+    let moment = |object: &Object, at: DateTime| time::to_timestamp(&zone(object).unwrap_or_else(TimeZone::system), at);
+    let mut found = Following { rule, ..Following::default() };
+    let mut out = Object::new();
+    // The rule's instances first: a date that was added does not take the place of one.
+    for own in [true, false] {
+        for (key, patch) in overrides {
+            let Some(at) = time::parse_local(key) else {
+                out.insert(key.clone(), patch.clone());
+                continue;
+            };
+            if is.contains(&at) != own {
+                continue;
+            }
+            let there = if own { instance(at).filter(|there| will.contains(there)) } else { added(at) };
+            let Some(there) = there.filter(|there| !out.contains_key(&time::format_local(*there))) else {
+                // A removed one whose instance is gone is as gone as before.
+                found.changes += usize::from(patch.get("excluded") != Some(&Value::Bool(true)));
+                continue;
+            };
+            let new_key = time::format_local(there);
+            let mut patch = patch.clone();
+            let own_time = patch.get(name).is_some_and(|own| own != key);
+            let own_zone = patch.get("timeZone").is_some();
+            for name in ["start", "due"] {
+                let Some(own) = patch.get_mut(name) else { continue };
+                if name == "start" && own == key {
+                    *own = json!(new_key);
+                } else if let (Some((was, is)), false) = (&zones, own_zone)
+                    && let Some(there) = own.as_str().and_then(time::parse_local)
+                {
+                    *own = json!(time::format_local(is.to_datetime(time::to_timestamp(was, there))));
+                }
+            }
+            // Done is what had come, not what comes again.
+            if !own_time
+                && moment(before, at) <= now
+                && moment(after, there) > now
+                && let Some(patch) = patch.as_object_mut()
+            {
+                let all = patch.len();
+                patch.retain(|path, _| !is_progress(path));
+                let ticked = patch.len() < all;
+                found.ticks += usize::from(ticked);
+                if ticked && patch.is_empty() && own {
+                    continue;
+                }
+            }
+            out.insert(new_key, patch);
+        }
+    }
+    if out != *overrides {
+        found.overrides = Some(if out.is_empty() { Value::Null } else { Value::Object(out) });
+    }
+    found
+}
+
+/// Whether a property of an override says how far the instance is – its own, or a participant's.
+fn is_progress(path: &str) -> bool {
+    matches!(path.rsplit('/').next(), Some("progress" | "progressUpdated" | "percentComplete"))
+}
+
+/// What a rule lists, none as nothing.
+fn list<'a>(rule: &'a Object, name: &str) -> &'a [Value] {
+    rule.get(name).and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+/// A number, which some properties say as text (`byMonth`: `"5L"` is a month of another calendar).
+fn number(value: &Value) -> Option<i64> {
+    value.as_i64().or_else(|| value.as_str()?.parse().ok())
+}
+
+/// Whether a rule goes along with the start to another day: it names none but the start's.
+fn goes_along(rule: &Object, from: Date, to: Date) -> bool {
+    let (days, month_days, months) = (list(rule, "byDay"), list(rule, "byMonthDay"), list(rule, "byMonth"));
+    let named = match (days, month_days) {
+        ([], []) => true,
+        ([day], []) => {
+            day.get("nthOfPeriod").is_none_or(Value::is_null)
+                && day.get("day").and_then(Value::as_str).and_then(parse_weekday) == Some(from.weekday())
+        }
+        ([], [day]) => number(day) == Some(from.day().into()),
+        _ => false,
+    };
+    let frequency = frequency_of(rule);
+    let month = match frequency {
+        Some("monthly" | "yearly") if !months.is_empty() && from.month() != to.month() => {
+            frequency == Some("yearly") && months.len() == 1 && number(&months[0]) == Some(from.month().into())
+        }
+        _ => true,
+    };
+    named && month && list(rule, "bySetPosition").is_empty()
+}
+
+/// A rule that goes along, for a start on another day.
+fn with_day(rule: &Object, from: Date, to: Date) -> Object {
+    let yearly = frequency_of(rule) == Some("yearly");
+    let mut rule = rule.clone();
+    let mut set = |name: &str, change: &dyn Fn(&mut Value)| {
+        if let Some([one]) = rule.get_mut(name).and_then(Value::as_array_mut).map(Vec::as_mut_slice) {
+            change(one);
+        }
+    };
+    if from.weekday() != to.weekday() {
+        set("byDay", &|day| day["day"] = json!(weekday_code(to.weekday()).to_lowercase()));
+    }
+    set("byMonthDay", &|day| *day = json!(to.day()));
+    if yearly && from.month() != to.month() {
+        let named = to.month();
+        set("byMonth", &|month| *month = if month.is_string() { json!(named.to_string()) } else { json!(named) });
+    }
+    rule
+}
+
+/// The instances a rule gives from `start` to `last`; without one the start alone. None of a rule the web app does not
+/// follow: both decide the same.
+fn occurrences(rule: Option<&Object>, start: DateTime, last: Option<DateTime>) -> Option<HashSet<DateTime>> {
+    let Some(rule) = rule else { return Some([start].into()) };
+    let known = |(name, value): (&String, &Value)| match name.as_str() {
+        "@type" | "frequency" | "interval" | "count" | "until" | "byDay" | "byMonthDay" | "byMonth" => true,
+        "bySetPosition" | "firstDayOfWeek" => true,
+        "skip" => value == "omit",
+        "rscale" => value.as_str().is_some_and(|scale| scale.eq_ignore_ascii_case("gregorian")),
+        _ => false,
+    };
+    if !matches!(frequency_of(rule), Some("daily" | "weekly" | "monthly" | "yearly"))
+        || !rule.iter().all(|one| one.1.is_null() || known(one))
+    {
         return None;
     }
-    let by = to.duration_since(from);
-    let moved = overrides.iter().map(|(key, patch)| {
-        let Some(at) = time::parse_local(key).and_then(|at| at.checked_add(by).ok()) else {
-            return (key.clone(), patch.clone());
-        };
-        let (at, mut patch) = (time::format_local(at), patch.clone());
-        let own_zone = patch.get("timeZone").is_some();
-        for name in ["start", "due"] {
-            let Some(own) = patch.get_mut(name) else { continue };
-            if name == "start" && own == key {
-                *own = json!(at);
-            } else if let (Some((was, is)), false) = (&zones, own_zone)
-                && let Some(there) = own.as_str().and_then(time::parse_local)
-            {
-                *own = json!(time::format_local(is.to_datetime(time::to_timestamp(was, there))));
-            }
-        }
-        (at, patch)
-    });
-    Some(Value::Object(moved.collect()))
+    // Read as in an event without a time zone, where `until` is a local time too.
+    let mut rule = rule.clone();
+    rule.retain(|_, value| !value.is_null());
+    let event = json!({ "@type": "Event", "uid": "r", "updated": "2026-01-01T00:00:00Z",
+                        "start": time::format_local(start), "recurrenceRule": rule });
+    let calendar = jscalendar::to_icalendar(&[event.as_object()?.clone()], "-//kernoid//EN").ok()?;
+    let event = calendar.components.iter().find(|component| component.name == "VEVENT")?;
+    let rule: Rule = event.properties.iter().find(|property| property.name == "RRULE")?.value.parse().ok()?;
+    let until = match &rule.until {
+        Some(Time::Floating(until)) => Some(*until),
+        Some(_) => return None,
+        None => None,
+    };
+    let last = last.unwrap_or(start);
+    Some(rule.into_occurrences(start, false, until).take_while(|at| *at <= last).collect())
+}
+
+fn frequency_of(rule: &Object) -> Option<&str> {
+    rule.get("frequency")?.as_str()
 }
 
 /// How often a series repeats, as the forms tell it.
 pub(crate) fn frequency(object: &Object) -> Option<&str> {
-    object.get("recurrenceRule")?.get("frequency")?.as_str()
+    frequency_of(object.get("recurrenceRule")?.as_object()?)
 }
 
 /// The series as its instance at `key`: the override applied, the recurrence gone. None if it is left out.
@@ -169,14 +382,23 @@ mod tests {
     /// The web app reads the same file.
     #[test]
     fn single_changes_go_along_as_in_the_web_app() {
+        let at = |value: &Value| value.as_str().unwrap().parse::<Timestamp>().unwrap();
         let known: Value = serde_json::from_str(include_str!("../tests/data/events-and-their-instances.json")).unwrap();
         for case in known["changes"].as_array().unwrap() {
             let before = read(case["entry"].clone());
             let mut after = before.clone();
             after.extend(read(case["change"].clone()));
             after.retain(|_, value| !value.is_null());
-            let found = following(&before, &after).unwrap_or_else(|| before["recurrenceOverrides"].clone());
-            assert_eq!(found, case["overrides"], "{}", case["about"]);
+            let now = case.get("now").map_or(Timestamp::UNIX_EPOCH, at);
+            let found = following(&before, &after, now);
+            let count = |name: &str| case.get(name).and_then(Value::as_u64).unwrap_or_default() as usize;
+            assert_eq!((found.changes, found.ticks), (count("lost"), count("ticks")), "{}", case["about"]);
+            found.write(&mut after);
+            let told = |name: &str| after.get(name).cloned().unwrap_or_default();
+            assert_eq!(told("recurrenceOverrides"), case["overrides"], "{}", case["about"]);
+            if let Some(rule) = case.get("rule") {
+                assert_eq!(told("recurrenceRule"), *rule, "{}", case["about"]);
+            }
         }
     }
 
@@ -196,12 +418,14 @@ mod tests {
             "2026-10-26T06:00:00": { "start": "2026-10-26T10:00:00" }, "2026-11-02T06:00:00": { "excluded": true },
             "2026-11-09T06:00:00": { "start": "2026-11-09T08:00:00", "timeZone": "Asia/Tokyo" },
         });
-        assert_eq!(following(&before, &after), Some(expected));
+        let now = Timestamp::UNIX_EPOCH;
+        let found = following(&before, &after, now);
+        assert_eq!((found.overrides, found.changes), (Some(expected), 0));
         // Without single changes there is nothing to say, and what nobody can read stays.
-        assert_eq!(following(&read(json!({ "start": "2026-10-19T12:00:00" })), &after), None);
+        assert_eq!(following(&read(json!({ "start": "2026-10-19T12:00:00" })), &after, now), Following::default());
         let odd = read(json!({ "start": "2026-10-19T12:00:00", "recurrenceOverrides": { "soon": { "title": "x" } } }));
         let later = read(json!({ "start": "2026-10-20T12:00:00" }));
-        assert_eq!(following(&odd, &later), Some(json!({ "soon": { "title": "x" } })));
+        assert_eq!(following(&odd, &later, now), Following::default());
     }
 
     #[test]

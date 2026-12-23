@@ -240,10 +240,34 @@ class TasksLocalizationsDe extends TasksLocalizations {
   String get repeatYearly => 'Jährlich';
 
   @override
-  String get seriesBeginsAnew => 'Wenn du Datum oder Wiederholung änderst, beginnt die Serie am Datum oben neu.';
+  String get seriesGoesAlong =>
+      'Was einzeln geändert, abgehakt oder entfernt wurde, geht an ein anderes Datum mit, wo es kann. Bei einer anderen Wiederholung geht es verloren.';
 
   @override
   String get thisTask => 'Diese Aufgabe';
+
+  @override
+  String seriesLoses(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Serie so speichern? $count Aufgaben wurden einzeln geändert, abgehakt, entfernt oder hinzugefügt, und das geht verloren.',
+      one: 'Serie so speichern? Eine Aufgabe wurde einzeln geändert, abgehakt, entfernt oder hinzugefügt, und das geht verloren.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String seriesUnticks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count abgehakte Aufgaben sind wieder zu erledigen.',
+      one: 'Eine abgehakte Aufgabe ist wieder zu erledigen.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get wholeSeries => 'Alle Aufgaben der Serie';

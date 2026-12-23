@@ -476,17 +476,29 @@ abstract class TasksLocalizations {
   /// **'Yearly'**
   String get repeatYearly;
 
-  /// No description provided for @seriesBeginsAnew.
+  /// No description provided for @seriesGoesAlong.
   ///
   /// In en, this message translates to:
-  /// **'If you change the date or the repetition, the series begins anew on the date above.'**
-  String get seriesBeginsAnew;
+  /// **'What was changed, ticked off or removed one by one goes along to another date where it can. With another repetition it is lost.'**
+  String get seriesGoesAlong;
 
   /// No description provided for @thisTask.
   ///
   /// In en, this message translates to:
   /// **'This task'**
   String get thisTask;
+
+  /// No description provided for @seriesLoses.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Save the series like this? One task of it was changed, ticked off, removed or added on its own, and that is lost.} other{Save the series like this? {count} tasks of it were changed, ticked off, removed or added on their own, and that is lost.}}'**
+  String seriesLoses(int count);
+
+  /// No description provided for @seriesUnticks.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{One task ticked off is to do again.} other{{count} tasks ticked off are to do again.}}'**
+  String seriesUnticks(int count);
 
   /// No description provided for @wholeSeries.
   ///

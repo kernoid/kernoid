@@ -7,6 +7,7 @@ vi.mock("../src/e2e/sealed.js", () => ({
 }));
 
 import { type Calendar, type CalendarEvent, type EventForm, removeInstance, times, update, updateInstance, withChanges } from "../src/calendar/model.js";
+import { following } from "../src/calendar/following.js";
 import { between, span, timed } from "../src/calendar/series.js";
 import file from "../../../kit/client/tests/data/events-and-their-instances.json?raw";
 import type { Jmap } from "../src/jmap.js";
@@ -15,7 +16,7 @@ interface Known {
   after: string;
   before: string;
   events: { about: string; entry: object; instances: { recurrenceId?: string; title: string; start: string; utcStart?: string; place?: string }[] }[];
-  changes: { about: string; entry: object; change: Record<string, unknown>; overrides: object | null }[];
+  changes: { about: string; entry: object; change: Record<string, unknown>; overrides: object | null; rule?: object; now?: string; lost?: number; ticks?: number }[];
 }
 // kit/client reads the same file: what one program writes, the other shows.
 const known = JSON.parse(file) as Known;
@@ -53,8 +54,14 @@ describe("the instances of an encrypted calendar's event", () => {
 });
 
 describe("what single instances have, once their series is changed", () => {
-  for (const { about, entry, change, overrides } of known.changes)
-    it(about, () => expect(withChanges(event(entry), change).recurrenceOverrides ?? null).toEqual(overrides));
+  for (const { about, entry, change, overrides, rule, now, lost, ticks } of known.changes)
+    it(about, () => {
+      const at = new Date(now ?? 0);
+      const after = withChanges(event(entry), change, at);
+      expect(after.recurrenceOverrides ?? null).toEqual(overrides);
+      if (rule) expect(after.recurrenceRule).toEqual(rule);
+      expect(following(entry, { ...entry, ...change }, at)).toMatchObject({ changes: lost ?? 0, ticks: ticks ?? 0 });
+    });
 });
 
 describe("a series the server keeps", () => {

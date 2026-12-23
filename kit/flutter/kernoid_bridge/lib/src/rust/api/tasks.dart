@@ -9,7 +9,7 @@ import 'kernoid.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `draft`, `form`, `gone`, `is_shared`, `shown`, `subscribe`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// A task as it is shown. Of a task that repeats, the instance that counts now.
 class Task {
@@ -233,4 +233,23 @@ class TaskList {
           encrypted == other.encrypted &&
           shut == other.shut &&
           subscribed == other.subscribed;
+}
+
+/// What single tasks of a series lose when it is saved.
+class TaskLosses {
+  /// How many were changed, ticked off, removed or added one by one for nothing.
+  final int changes;
+
+  /// How many ticked off are to do again: they move to a time to come.
+  final int ticks;
+
+  const TaskLosses({required this.changes, required this.ticks});
+
+  @override
+  int get hashCode => changes.hashCode ^ ticks.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TaskLosses && runtimeType == other.runtimeType && changes == other.changes && ticks == other.ticks;
 }

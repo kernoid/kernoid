@@ -9,7 +9,7 @@ use std::time::Duration;
 use kernoid_bridge::api::kernoid::{
     AddressBook, Calendar, ContactDraft, Event, EventDraft, Kernoid, LabelledValue, Shut,
 };
-use kernoid_bridge::api::tasks::{Task, TaskDraft, TaskList};
+use kernoid_bridge::api::tasks::{Task, TaskDraft, TaskList, TaskLosses};
 use kernoid_client::push::{Heard, listen_with_alerts};
 use kernoid_client::{Client, Options, TASKS, calendars, contacts, e2e::E2e, files};
 use serde_json::json;
@@ -332,4 +332,56 @@ async fn encrypted_calendar(alice: &Kernoid, other: &Kernoid, locked: &Kernoid, 
     assert!(events(locked).await.iter().all(|event| event.title != "Late lunch"));
     alice.delete_event(one.account_id.clone(), one.event_id).await.unwrap();
     assert!(events(alice).await.iter().all(|event| event.title != "Late lunch"));
+}
+
+/// What single instances of a series would lose is told before it is saved, and an event keeps its time zone.
+#[tokio::test]
+async fn a_series_tells_what_it_would_lose() {
+    let Some((server, address, _, password)) = setup() else { return };
+    let alice = Kernoid::login(server.clone(), address.clone(), password.clone()).await.unwrap();
+    let list = alice.create_task_list(format!("Losing {}", std::process::id()), false).await.unwrap();
+    let account = alice.task_lists().await.unwrap().into_iter().find(|one| one.id == list).unwrap().account_id;
+    let mut bins = draft("Bins");
+    (bins.due, bins.repeat) = (Some("2026-12-01T18:00:00".into()), Some("weekly".into()));
+    let id = alice.create_task(account.clone(), list.clone(), None, bins).await.unwrap();
+    let one = titled(&alice.tasks(account.clone(), list.clone()).await.unwrap(), "Bins").id.clone();
+    alice.complete_tasks(account.clone(), vec![one], true).await.unwrap();
+    let draft = alice.task_draft(account.clone(), id.clone()).await.unwrap();
+    let loses = |draft: &TaskDraft| alice.task_loses(account.clone(), id.clone(), draft.clone());
+    assert_eq!(loses(&draft).await.unwrap().changes, 0);
+    let daily = TaskDraft { repeat: Some("daily".into()), ..draft.clone() };
+    assert_eq!(loses(&daily).await.unwrap(), TaskLosses { changes: 1, ticks: 0 });
+    alice.delete_task_list(account, list, true).await.unwrap();
+
+    let sdk = client(&server, &address, &password).await;
+    let calendar = calendars::calendars(&sdk).await.unwrap().into_iter().find(|one| !one.is_encrypted()).unwrap();
+    let form = calendars::EventForm {
+        title: "Call".into(),
+        all_day: false,
+        start: "2027-01-11T09:00:00".parse().unwrap(),
+        end: "2027-01-11T10:00:00".parse().unwrap(),
+        time_zone: Some("America/New_York".into()),
+        location: String::new(),
+        description: String::new(),
+        participants: vec![],
+        repeat: Some("weekly".into()),
+        answers: vec![],
+        was: None,
+    };
+    let id = calendars::create(&sdk, &calendar, &form, &address).await.unwrap();
+    let account = calendar.account.clone();
+    alice.delete_instance(account.clone(), id.clone(), "2027-01-18T09:00:00".into()).await.unwrap();
+    let mut draft = alice.event_draft(account.clone(), id.clone()).await.unwrap();
+    draft.title = "Call home".into();
+    assert_eq!(alice.event_loses(id.clone(), draft.clone()).await.unwrap(), 0);
+    alice.save_event(Some(id.clone()), draft.clone()).await.unwrap();
+    let saved = calendars::event(&sdk, &account, &id).await.unwrap().unwrap();
+    assert_eq!(
+        (saved.start.as_deref(), saved.time_zone.as_deref()),
+        (Some("2027-01-11T09:00:00"), Some("America/New_York"))
+    );
+    assert!(saved.recurrence_overrides.unwrap().contains_key("2027-01-18T09:00:00"));
+    draft.repeat = Some("daily".into());
+    assert_eq!(alice.event_loses(id.clone(), draft).await.unwrap(), 1);
+    calendars::destroy(&sdk, &account, &id).await.unwrap();
 }
