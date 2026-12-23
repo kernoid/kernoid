@@ -7,8 +7,10 @@ pub mod compose;
 pub mod config;
 pub mod forms;
 pub mod login;
+pub mod servers;
 pub mod system;
 pub mod tasks;
+pub mod vault_store;
 
 pub use kernoid_client as jmap;
 

@@ -78,6 +78,15 @@ pub fn password(command: Option<&str>, address: &str) -> Result<String, String> 
     crate::system::read_hidden(&format!("App password for {address}: "))
 }
 
+/// Where the app keeps what it writes for itself: `$XDG_STATE_HOME/kernoid`, or `~/.local/state/kernoid`.
+pub fn state_directory() -> Option<PathBuf> {
+    std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
+        .map(|base| base.join("kernoid"))
+}
+
 /// The recovery code that unlocks the account's key for end-to-end encryption (KPR 0006, 4.2), from
 /// `KERNOID_RECOVERY_CODE` – else the app asks for it when it needs it. Never from an argument.
 pub fn recovery_code() -> Option<String> {

@@ -56,14 +56,6 @@ pub(super) fn write_new_bytes(path: &Path, data: &[u8]) -> Result<(), String> {
     file.write_all(data).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// `~/x` as the home directory's `x`.
-pub fn expand(path: &str) -> PathBuf {
-    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
-        _ => PathBuf::from(path),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::text::size_text;

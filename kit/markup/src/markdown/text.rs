@@ -6,11 +6,11 @@
 use super::html::plain_text;
 use super::tree::{Id, Kind, NONE, ROOT, Tree};
 
-/// The plain text of `tree`; with `preview`, its readable text only – no list markers, checkboxes, quotation prefixes
-/// or link targets (the caller puts it on one line).
 /// Levels of quotation drawn as `> `; deeper ones are read but not prefixed further.
 const MAX_QUOTES: usize = 16;
 
+/// The plain text of `tree`; with `preview`, its readable text only – no list markers, checkboxes, quotation prefixes
+/// or link targets (the caller puts it on one line).
 pub(super) fn render(tree: &Tree, preview: bool) -> String {
     let mut out = String::new();
     // Per open link: where its text starts in `out`.

@@ -109,22 +109,33 @@ pub struct Sender {
 /// - The inner one is missing: the outer one.
 /// - They differ, or the outer one is missing: the outer one, and the inner one is `claimed`.
 /// - The signature counts only for one address: with several, nobody knows here whose key it was.
+/// - Every entry needs an address of its own. A field with one that has none, or with an address twice, shows people
+///   beside the one whose address it is: inside, it differs from any other; outside, nothing about it is verified.
 ///
 /// Addresses are compared without regard to ASCII case, and nothing else is made equal: what is spelled differently
 /// is somebody else. Names are never compared – they say what their writer likes, addresses among it.
 pub fn sender(outer: &[Mailbox], inner: &[Mailbox], opened: &Decrypted) -> Sender {
     let (outside, inside) = (distinct(outer), distinct(inner));
-    let differs = !inside.is_empty() && inside != outside;
+    let differs = !inner.is_empty() && (inside.is_none() || inside != outside);
     Sender {
-        from: if differs || inside.is_empty() { outer.to_vec() } else { inner.to_vec() },
-        verified: opened.signed && opened.verified_by.is_some() && outside.len() == 1,
+        from: if differs || inner.is_empty() { outer.to_vec() } else { inner.to_vec() },
+        verified: opened.signed
+            && opened.verified_by.is_some()
+            && outside.is_some_and(|addresses| addresses.len() == 1),
         claimed: differs.then(|| inner.to_vec()),
     }
 }
 
-/// The addresses of a field, each once.
-fn distinct(list: &[Mailbox]) -> BTreeSet<String> {
-    list.iter().map(|m| m.email.trim().to_ascii_lowercase()).filter(|email| !email.is_empty()).collect()
+/// The addresses of a field; `None` if an entry has none, or one that another entry has.
+fn distinct(list: &[Mailbox]) -> Option<BTreeSet<String>> {
+    let mut addresses = BTreeSet::new();
+    let each_its_own = list.iter().all(|mailbox| {
+        let email = mailbox.email.trim();
+        let is_address = email.rsplit_once('@').is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty())
+            && !email.contains(|c: char| c.is_whitespace() || c.is_control());
+        is_address && addresses.insert(email.to_ascii_lowercase())
+    });
+    each_its_own.then_some(addresses)
 }
 
 /// What an app shows of a message in a list (KPR 0006, 5.2).

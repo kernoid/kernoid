@@ -201,6 +201,35 @@ fn pathological_input_takes_near_linear_time() {
     }
 }
 
+/// Input that names something once and has it written many times: the output must not grow with its square.
+#[test]
+fn the_output_grows_with_the_input() {
+    let n = 32 * 1024;
+    let columns = n / 4;
+    let wide = format!("|{}\n|{}\n{}", "a|".repeat(columns), "-|".repeat(columns), "|x|\n".repeat(columns));
+    let url = format!("{}\n\n[a]: /{}", "[a] ".repeat(n / 4), "u".repeat(n));
+    let title = format!("{}\n\n[a]: /u '{}'", "![a] ".repeat(n / 4), "&".repeat(n));
+    let paragraphs = format!("{}[a]: /{}", "[a]\n\n".repeat(n / 4), "u".repeat(n));
+    for (name, text) in [("table", wide), ("url", url), ("title", title), ("paragraphs", paragraphs)] {
+        let limit = 4_000_000 + 64 * text.len();
+        for options in [Options::default(), Options::gfm()] {
+            let length = to_html(&text, options).len();
+            assert!(length <= limit, "{name}: {} bytes became {length} of HTML", text.len());
+            let length = to_text(&text, options).len();
+            assert!(length <= limit, "{name}: {} bytes became {length} of text", text.len());
+        }
+    }
+}
+
+#[test]
+fn short_rows_and_repeated_references_work_as_ever() {
+    let rows = to_html(&format!("|a|b|c|\n|-|-|-|\n{}", "|x|\n".repeat(2000)), Options::gfm());
+    assert_eq!(rows.matches("<td></td>").count(), 4000);
+    let link = format!("/{}", "u".repeat(100));
+    let links = html(&format!("{}\n\n[a]: {link}", "[a] ".repeat(500)));
+    assert_eq!(links.matches(&format!("<a href=\"{link}\">a</a>")).count(), 500);
+}
+
 #[test]
 fn deep_nesting_does_not_overflow_the_stack() {
     let n = 50_000;

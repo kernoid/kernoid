@@ -30,6 +30,10 @@ kernoid-base = { version = "0.10.0", path = "../kit/base", features = ["cli"] }
 # it on a runtime of its own (`block`); with the system's key store (`keystore`: Keychain, Credential Manager, Secret
 # Service), shared with kernoid's apps.
 kernoid-client = { version = "0.10.0", path = "../kit/client", features = ["keystore", "peer"] }
+# The hash an account's vault store is named by.
+kernoid-crypt = { version = "0.10.0", path = "../kit/crypt", default-features = false, features = ["secret"] }
+# The seal of the vaults' store.
+kernoid-spaces = { version = "0.10.0", path = "../kit/spaces", features = ["vault"] }
 ratatui = "=0.30.2"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.157"

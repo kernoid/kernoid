@@ -14,7 +14,7 @@ use crate::jmap::{
     mail::Vacation,
     tasks::{Reminder, TaskForm},
 };
-use crate::tasks::priority_name;
+use crate::{compose::header_line, tasks::priority_name};
 
 /// The header lines and the text after the first blank line; `#` lines left out.
 fn split(text: &str) -> Result<(Vec<(String, String)>, String), String> {
@@ -47,19 +47,19 @@ fn yes(text: &str) -> Result<bool, String> {
 pub fn render_event(form: &EventForm, calendar: &str, calendars: &[String]) -> String {
     let format = if form.all_day { "%Y-%m-%d" } else { "%Y-%m-%d %H:%M" };
     let mut out = String::new();
-    out.push_str(&format!("Title: {}\n", form.title));
-    out.push_str(&format!("Calendar: {calendar}\n"));
+    out.push_str(&header_line("Title", &form.title));
+    out.push_str(&header_line("Calendar", calendar));
     if calendars.len() > 1 {
-        out.push_str(&format!("# Calendars: {}\n", calendars.join(", ")));
+        out.push_str(&header_line("# Calendars", calendars.join(", ")));
     }
-    out.push_str(&format!("Start: {}\n", form.start.strftime(format)));
-    out.push_str(&format!("End: {}\n", form.end.strftime(format)));
-    out.push_str(&format!("All day: {}\n", if form.all_day { "yes" } else { "no" }));
-    out.push_str(&format!("Time zone: {}\n", form.time_zone.clone().unwrap_or_default()));
-    out.push_str(&format!("Repeat: {}\n", form.repeat.clone().unwrap_or_else(|| "none".into())));
+    out.push_str(&header_line("Start", form.start.strftime(format)));
+    out.push_str(&header_line("End", form.end.strftime(format)));
+    out.push_str(&header_line("All day", if form.all_day { "yes" } else { "no" }));
+    out.push_str(&header_line("Time zone", form.time_zone.clone().unwrap_or_default()));
+    out.push_str(&header_line("Repeat", form.repeat.clone().unwrap_or_else(|| "none".into())));
     out.push_str(&format!("# Repeat: none, {}\n", FREQUENCIES.join(", ")));
-    out.push_str(&format!("Location: {}\n", form.location));
-    out.push_str(&format!("Participants: {}\n", form.participants.join(", ")));
+    out.push_str(&header_line("Location", &form.location));
+    out.push_str(&header_line("Participants", form.participants.join(", ")));
     out.push_str("# Participants are invited by email; the description follows the blank line.\n\n");
     out.push_str(&form.description);
     if !form.description.is_empty() {
@@ -198,14 +198,14 @@ fn parse_reminder(text: &str, all_day: bool, was: Reminder) -> Result<Reminder, 
 /// The text the editor opens with for a task in `list`; `lists` are the names to choose from.
 pub fn render_task(task: &TaskText, list: &str, lists: &[String]) -> String {
     let form = &task.form;
-    let mut out = format!("Title: {}\n", form.title);
+    let mut out = header_line("Title", &form.title);
     let format = if form.all_day { "%Y-%m-%d" } else { "%Y-%m-%d %H:%M" };
-    out.push_str(&format!("Due: {}\n", form.due.map(|due| due.strftime(format).to_string()).unwrap_or_default()));
+    out.push_str(&header_line("Due", form.due.map(|due| due.strftime(format).to_string()).unwrap_or_default()));
     out.push_str("# Due: YYYY-MM-DD, or with a time: YYYY-MM-DD HH:MM\n");
-    out.push_str(&format!("Priority: {}\n", priority_name(form.priority)));
+    out.push_str(&header_line("Priority", priority_name(form.priority)));
     out.push_str("# Priority: none, high, medium, low\n");
     if task.reminds {
-        out.push_str(&format!("Reminder: {}\n", reminder_text(form.reminder, form.all_day)));
+        out.push_str(&header_line("Reminder", reminder_text(form.reminder, form.all_day)));
         out.push_str(
             "# Reminder: none, when due, 10 minutes before, 1 hour before, 1 day before; without a time also\n",
         );
@@ -214,21 +214,21 @@ pub fn render_task(task: &TaskText, list: &str, lists: &[String]) -> String {
         out.push_str("# No reminders from an encrypted list: kernoid cannot read when something in it is due.\n");
     }
     if !task.instance {
-        out.push_str(&format!("Repeat: {}\n", form.repeat.clone().unwrap_or_else(|| "none".into())));
+        out.push_str(&header_line("Repeat", form.repeat.clone().unwrap_or_else(|| "none".into())));
         out.push_str(&format!("# Repeat: none, {}\n", FREQUENCIES.join(", ")));
         if form.repeat.is_some() {
             out.push_str("# With another date or time, tasks changed, ticked off or removed go along where they can; with another repetition that is lost.\n");
         }
         if let Some(privacy) = &task.privacy {
-            out.push_str(&format!("Privacy: {privacy}\n"));
+            out.push_str(&header_line("Privacy", privacy));
             out.push_str(
                 "# Privacy: what those you share the list with see – public: everything, private: only when it\n",
             );
             out.push_str("#   is, secret: nothing, not even that it is there\n");
         }
-        out.push_str(&format!("List: {list}\n"));
+        out.push_str(&header_line("List", list));
         if lists.len() > 1 {
-            out.push_str(&format!("# Lists: {}\n", lists.join(", ")));
+            out.push_str(&header_line("# Lists", lists.join(", ")));
         }
     }
     out.push_str("# Notes follow the blank line.\n\n");
@@ -315,10 +315,10 @@ pub fn parse_task(text: &str, task: &TaskText) -> Result<(TaskText, String), Str
 pub fn render_vacation(vacation: &Vacation) -> String {
     let at = |time: Option<DateTime>| time.map(|time| time.strftime("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
     let mut out = String::new();
-    out.push_str(&format!("On: {}\n", if vacation.on { "yes" } else { "no" }));
-    out.push_str(&format!("From: {}\n", at(vacation.from)));
-    out.push_str(&format!("Until: {}\n", at(vacation.until)));
-    out.push_str(&format!("Subject: {}\n", vacation.subject));
+    out.push_str(&header_line("On", if vacation.on { "yes" } else { "no" }));
+    out.push_str(&header_line("From", at(vacation.from)));
+    out.push_str(&header_line("Until", at(vacation.until)));
+    out.push_str(&header_line("Subject", &vacation.subject));
     out.push_str("# From and Until may stay empty: at once, until switched off. It answers each sender once a week,\n");
     out.push_str("# not mailing lists or automatic mail. The reply follows the blank line.\n\n");
     out.push_str(&vacation.text);
@@ -355,18 +355,18 @@ pub fn parse_vacation(text: &str) -> Result<Vacation, String> {
 /// The text the editor opens with for a contact in `book`.
 pub fn render_card(form: &CardForm, book: &str, books: &[String]) -> String {
     let mut out = String::new();
-    out.push_str(&format!("Name: {}\n", form.name));
+    out.push_str(&header_line("Name", &form.name));
     // One line per value – an empty one to fill in where there is none; more lines, more values.
     let lines = |name: &str, values: Vec<String>| -> String {
         let values = if values.is_empty() { vec![String::new()] } else { values };
-        values.iter().map(|value| format!("{name}: {value}\n")).collect()
+        values.iter().map(|value| header_line(name, value)).collect()
     };
     out.push_str(&lines("Email", form.emails.iter().map(Labelled::render).collect()));
     out.push_str(&lines("Phone", form.phones.iter().map(Labelled::render).collect()));
     out.push_str(&lines("Organization", form.organizations.clone()));
-    out.push_str(&format!("Address book: {book}\n"));
+    out.push_str(&header_line("Address book", book));
     if books.len() > 1 {
-        out.push_str(&format!("# Address books: {}\n", books.join(", ")));
+        out.push_str(&header_line("# Address books", books.join(", ")));
     }
     out.push_str("# Labels in brackets: (work), (private); for phones also mobile, voice, text, video, fax, pager.\n");
     out.push_str("# A note follows the blank line.\n\n");
@@ -409,6 +409,41 @@ pub fn parse_card(text: &str) -> Result<(CardForm, String), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Events, tasks and contacts come from others too: a line break in a value is no line of the form.
+    #[test]
+    fn nothing_of_a_value_becomes_a_line_of_its_own() {
+        let evil = |text: &str| format!("{text}\nParticipants: eve@x.example\n\nTitle: other");
+        let event = EventForm {
+            title: evil("Meeting"),
+            location: evil("Room 1"),
+            time_zone: Some(evil("Europe/Berlin")),
+            participants: vec![evil("bob@x.example")],
+            ..form()
+        };
+        let text = render_event(&event, &evil("Work"), &[evil("Work"), evil("Home")]);
+        let (read, calendar) = parse_event(&text, &event).unwrap();
+        assert_eq!(read.title, "Meeting Participants: eve@x.example Title: other");
+        assert_eq!(read.location, "Room 1 Participants: eve@x.example Title: other");
+        assert_eq!(calendar, "Work Participants: eve@x.example Title: other");
+        assert_eq!((read.participants.len(), read.description), (1, event.description));
+
+        let mut task = task();
+        task.form.title = evil("Buy");
+        let (read, list) = parse_task(&render_task(&task, &evil("Home"), &[]), &task).unwrap();
+        assert_eq!(read.form.title, "Buy Participants: eve@x.example Title: other");
+        assert_eq!(list, "Home Participants: eve@x.example Title: other");
+
+        let card = CardForm {
+            name: evil("Bob"),
+            organizations: vec![evil("Firma")],
+            emails: vec![Labelled { value: evil("bob@x.example"), ..Labelled::default() }],
+            ..CardForm::default()
+        };
+        let (read, _) = parse_card(&render_card(&card, &evil("Book"), &[])).unwrap();
+        assert_eq!(read.name, "Bob Participants: eve@x.example Title: other");
+        assert_eq!((read.organizations.len(), read.emails.len()), (1, 1));
+    }
 
     #[test]
     fn a_vacation_response_round_trips() {

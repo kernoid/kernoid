@@ -39,10 +39,11 @@ pub struct ContactsState {
 
 /// An address book as the editor names it.
 pub fn book_name(book: &AddressBook) -> String {
-    match &book.shared {
+    let name = match &book.shared {
         Some(owner) => format!("{} ({owner})", book.name),
         None => book.name.clone(),
-    }
+    };
+    kernoid_tui::compose::one_line(&name)
 }
 
 impl App {

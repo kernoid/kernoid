@@ -1911,6 +1911,7 @@ dependencies = [
  "kernoid-client",
  "kernoid-codec",
  "kernoid-crypt",
+ "kernoid-spaces",
  "libc",
  "ratatui",
  "serde",

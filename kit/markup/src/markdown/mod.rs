@@ -10,8 +10,10 @@
 //! GitHub's extensions – tables, strikethrough, autolinks without `<…>`, task lists – are options, off by default
 //! ([`Options::gfm`] turns all four on).
 //!
-//! No input takes more than near-linear time, and nesting thousands of levels deep neither overflows the stack
-//! building, rendering or dropping the document.
+//! No input takes more than near-linear time or output: what a document writes once and has shown many times – the
+//! cells its short table rows lack, the addresses and titles of its references – is shown up to the length of the
+//! document, or [`EXPANSION`] if that is more; past it, rows stay short and references stay text. Nesting
+//! thousands of levels deep neither overflows the stack building, rendering or dropping the document.
 //!
 //! ```
 //! use kernoid_markup::markdown::{Options, to_html, to_text};
@@ -31,6 +33,10 @@ mod text;
 mod tree;
 
 use tree::{Kind, NONE, Tree};
+
+/// How many cells short table rows are filled up with, and how many bytes the references of a document add to it, at
+/// least – longer documents may do with as many as they have bytes.
+const EXPANSION: usize = 100_000;
 
 /// What the parser accepts and the renderer lets through. `Default` is CommonMark without extensions, safe to show.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -64,6 +70,7 @@ impl Options {
 /// The document with its inlines.
 fn parse(text: &str, options: &Options) -> Tree {
     let (mut tree, refs) = block::BlockParser::new(options).parse(text);
+    let expansion = std::cell::Cell::new(text.len().max(EXPANSION));
     let leaves: Vec<_> = (0..tree.nodes.len())
         .filter(|&id| matches!(tree[id].kind, Kind::Paragraph | Kind::Heading { .. } | Kind::TableCell(_)))
         .collect();
@@ -76,7 +83,7 @@ fn parse(text: &str, options: &Options) -> Tree {
             let trimmed = content.trim_end_matches([' ', '\t', '\n']).len();
             content.truncate(trimmed);
         }
-        inline::InlineParser::parse(&mut tree, &refs, options, id, &content);
+        inline::InlineParser::parse(&mut tree, &refs, &expansion, options, id, &content);
         if options.autolinks {
             autolink::extend(&mut tree, id);
         }

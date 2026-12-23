@@ -447,18 +447,21 @@ fn civil(year: i64, mmddhhmmss: &[u8], nanos: u32) -> Option<Time> {
 pub struct Oid(Vec<u8>);
 
 impl Oid {
-    /// Reads the content octets of an OBJECT IDENTIFIER: at least two arcs, each in its shortest form.
+    /// Reads the content octets of an OBJECT IDENTIFIER: at least two arcs, each in its shortest form and of at most 128
+    /// bits (a UUID's, the longest in use) – a longer one could not be written in dotted form, and so not compared in it.
     pub fn from_der(value: &[u8]) -> Result<Self, DerError> {
         let invalid = DerError::Invalid("OBJECT IDENTIFIER");
         if value.is_empty() || value.last().is_some_and(|b| b & 0x80 != 0) || value.len() > 128 {
             return Err(invalid);
         }
         let mut start = true;
+        let mut arc: u128 = 0;
         for &b in value {
-            if start && b == 0x80 {
+            if (start && b == 0x80) || arc > u128::MAX >> 7 {
                 return Err(invalid);
             }
             start = b & 0x80 == 0;
+            arc = if start { 0 } else { (arc << 7) | u128::from(b & 0x7f) };
         }
         Ok(Oid(value.to_vec()))
     }
@@ -716,6 +719,14 @@ mod tests {
         assert!(Oid::from_der(&[0x2a, 0x86]).is_err(), "unterminated");
         assert_eq!(Oid::from_der(&[0x2a, 0x86, 0x48]).unwrap().to_string(), "1.2.840");
         assert!(Oid::from_der(&[0x2a, 0x80, 0x01]).is_err(), "padded");
+        // An arc of more than 128 bits: its low bits are those of 2.5.29.19, basic constraints.
+        let mut long = vec![0x55, 0x1d, 0x81];
+        long.extend([0x80; 18]);
+        long.push(0x13);
+        assert!(Oid::from_der(&long).is_err(), "an arc nobody can write down");
+        let uuid = Oid::new("2.25.340282366920938463463374607431768211455");
+        assert_eq!(uuid.to_string(), "2.25.340282366920938463463374607431768211455", "128 bits are read");
+        assert_eq!(Oid::from_der(uuid.as_der()).unwrap(), uuid);
         assert!(Oid::from_der(&[]).is_err());
         assert_eq!(Oid::from_der(&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d]).unwrap().to_string(), "1.2.840.113549");
         assert_eq!(Oid::new("2.999.3").to_string(), "2.999.3");

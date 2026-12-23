@@ -5,7 +5,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use kernoid_tui::{
     block,
-    compose::Message,
+    compose::{Message, expand},
     forms::TaskText,
     jmap::{
         self,
@@ -20,7 +20,7 @@ use kernoid_tui::{
 
 use super::{
     App, Edit, Tab,
-    disk::{expand, free_path, write_new_bytes},
+    disk::{free_path, write_new_bytes},
     files::Destination,
     sharing::{Linking, Sharing, link_expiry},
     tasks::TaskEdit,
