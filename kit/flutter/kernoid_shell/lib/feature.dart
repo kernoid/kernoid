@@ -58,6 +58,7 @@ class KFeatureSession {
 abstract final class KCapability {
   static const mail = 'urn:ietf:params:jmap:mail';
   static const calendars = 'urn:ietf:params:jmap:calendars';
+  static const tasks = 'urn:ietf:params:jmap:tasks';
   static const contacts = 'urn:ietf:params:jmap:contacts';
   static const files = 'urn:ietf:params:jmap:filenode';
 }

@@ -54,6 +54,9 @@ find it over CalDAV; programs that speak JMAP use the capability
   apps and to devices with a push subscription, and, for an alert that says so (`email`), as a message to one's own
   address – that needs the service `notifications`. Calendar programs set off the alarms they know themselves, as before.
 
+kernoid's app for phones and computers shows them from 0.10.0: lists of one's own and shared ones, subtasks, tasks that
+repeat, priorities and reminders – these while the app is open. Tasks of an encrypted list it does not show yet.
+
 {: .note }
 **OPEN:** the web app does not show tasks yet.
 

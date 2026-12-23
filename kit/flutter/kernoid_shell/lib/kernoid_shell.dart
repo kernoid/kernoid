@@ -15,6 +15,7 @@ import 'feature.dart';
 import 'pages/home.dart';
 import 'pages/login.dart';
 
+export 'app/events.dart';
 export 'app/key_store.dart' show KeyStore;
 export 'feature.dart';
 

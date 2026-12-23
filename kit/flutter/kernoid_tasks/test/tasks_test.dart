@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: MIT
+import 'dart:async';
+
+import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWidgetsLocalizations;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kernoid_bridge/kernoid_bridge.dart';
+import 'package:kernoid_l10n/l10n/app_localizations.dart';
+import 'package:kernoid_tasks/model.dart';
+import 'package:kernoid_tasks/reminders.dart';
+import 'package:kernoid_tasks/tasks.dart';
+import 'package:kernoid_ui/ui.dart';
+
+TaskList _list(String id, {String? sharedBy, bool writable = true, bool encrypted = false, bool isDefault = false}) =>
+    TaskList(
+      id: id,
+      accountId: sharedBy == null ? 'A' : 'S',
+      name: 'List $id',
+      isDefault: isDefault,
+      writable: writable,
+      deletable: sharedBy == null,
+      sharedBy: sharedBy,
+      encrypted: encrypted,
+      subscribed: sharedBy == null,
+    );
+
+Task _task(
+  String id, {
+  String? whole,
+  String? parent,
+  String? due,
+  bool allDay = false,
+  bool closed = false,
+  bool private = false,
+  int priority = 0,
+}) => Task(
+  id: id,
+  wholeId: whole ?? id,
+  accountId: 'A',
+  listId: 'home',
+  uid: 'uid-${whole ?? id}',
+  parentUid: parent == null ? null : 'uid-$parent',
+  title: 'Task $id',
+  due: due,
+  allDay: allDay,
+  priority: priority,
+  reminder: false,
+  recurring: whole != null,
+  closed: closed,
+  private: private,
+);
+
+/// A server in memory: what it is asked to do, and whether it refuses.
+class _Fake implements Kernoid {
+  _Fake({List<TaskList>? lists, List<Task>? tasks})
+    : lists = lists ?? [_list('home', isDefault: true), _list('work')],
+      found = tasks ?? [];
+
+  List<TaskList> lists;
+  List<Task> found;
+  bool refuse = false;
+  final log = <String>[];
+  final pushes = StreamController<AccountEvent>.broadcast();
+  TaskDraft? saved;
+
+  Future<T> _do<T>(String what, T result) async {
+    if (refuse) throw const KernoidError(unauthorized: false, message: 'no way');
+    log.add(what);
+    return result;
+  }
+
+  @override
+  Stream<AccountEvent> watch() => pushes.stream;
+  @override
+  Future<List<TaskList>> taskLists() async => lists;
+  @override
+  Future<List<Task>> tasks({required String accountId, required String listId}) async => found;
+  @override
+  Future<Task?> task({required String accountId, required String id}) async =>
+      found.where((task) => task.id == id).firstOrNull;
+  @override
+  Future<int> countTasks({required String accountId, required String listId}) async => 3;
+  @override
+  Future<TaskDraft> taskDraft({required String accountId, required String id}) async => const TaskDraft(
+    title: 'As it was',
+    description: '',
+    due: '2027-01-08T18:00:00',
+    allDay: false,
+    priority: 2,
+    reminderOther: false,
+  );
+  @override
+  Future<String> createTaskList({required String name}) {
+    if (!refuse) lists = [...lists, _list('new')];
+    return _do('new list $name', 'new');
+  }
+
+  @override
+  Future<void> renameTaskList({required String accountId, required String listId, required String name}) =>
+      _do('rename $listId $name', null);
+  @override
+  Future<void> deleteTaskList({required String accountId, required String listId, required bool withTasks}) =>
+      _do('delete list $listId $withTasks', null);
+  @override
+  Future<String> createTask({
+    required String accountId,
+    required String listId,
+    String? parentUid,
+    required TaskDraft draft,
+  }) => _do('create ${draft.title} in $listId below $parentUid', 'n');
+  @override
+  Future<void> changeTask({required String accountId, required String id, required TaskDraft draft}) {
+    saved = draft;
+    return _do('change $id', null);
+  }
+
+  @override
+  Future<void> completeTasks({required String accountId, required List<String> ids, required bool done}) =>
+      _do('complete ${ids.join(' ')} $done', null);
+  @override
+  Future<void> deleteTasks({required String accountId, required List<String> ids}) =>
+      _do('delete ${ids.join(' ')}', null);
+  @override
+  Future<void> moveTasks({
+    required String accountId,
+    required List<String> ids,
+    required String toAccountId,
+    required String toListId,
+  }) => _do('move ${ids.join(' ')} to $toAccountId/$toListId', null);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<void> _show(WidgetTester tester, _Fake account, {Size size = const Size(1000, 700)}) async {
+  tester.view
+    ..physicalSize = size
+    ..devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    KApp(
+      mode: KThemeMode.dark,
+      onGenerateTitle: (_) => 'kernoid',
+      localizationsDelegates: const [AppLocalizations.delegate, GlobalWidgetsLocalizations.delegate],
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: TasksPage(account: account),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Finder _k(String key) => find.byKey(ValueKey(key));
+
+Future<void> _menu(WidgetTester tester, String key, String entry) async {
+  await tester.tap(_k(key));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(entry));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _typeQuick(WidgetTester tester, String text) async {
+  await tester.enterText(find.descendant(of: _k('add-task'), matching: find.byType(EditableText)), text);
+  await tester.testTextInput.receiveAction(TextInputAction.done);
+  await tester.pumpAndSettle();
+}
+
+/// Lets notes at the bottom go, whose timers would outlive the test.
+Future<void> _settle(WidgetTester tester) async {
+  await tester.pump(const Duration(seconds: 31));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('the order', () {
+    test('what is due comes first, subtasks below their task, circles once', () {
+      final shown = arranged([
+        _task('later'),
+        _task('important', priority: 1),
+        _task('child', parent: 'due'),
+        _task('due', due: '2027-01-08T18:00:00'),
+        _task('orphan', parent: 'elsewhere'),
+        _task('a', parent: 'b'),
+        _task('b', parent: 'a'),
+      ]);
+      expect(
+        [for (final (task, depth) in shown) '${task.id}$depth'],
+        ['due0', 'child1', 'important0', 'later0', 'orphan0', 'a0', 'b1'],
+      );
+    });
+
+    test('a day is overdue when it is over, a time when it has passed', () {
+      final now = DateTime(2027, 1, 8, 12);
+      expect(isOverdue(_task('t', due: '2027-01-08T00:00:00', allDay: true), now), isFalse);
+      expect(isOverdue(_task('t', due: '2027-01-07T00:00:00', allDay: true), now), isTrue);
+      expect(isOverdue(_task('t', due: '2027-01-08T11:59:00'), now), isTrue);
+      expect(isOverdue(_task('t', due: '2027-01-08T11:59:00', closed: true), now), isFalse);
+    });
+
+    test('a task takes the open ones below it along, an instance does not', () {
+      final all = [_task('p'), _task('c', parent: 'p'), _task('d', parent: 'c', closed: true), _task('e', parent: 'd')];
+      expect(openBelow(all.first, all).map((task) => task.id), ['c', 'e']);
+      expect(openBelow(_task('p_1', whole: 'p'), all), isEmpty);
+    });
+  });
+
+  testWidgets('a task is added, also below another; what was typed stays when that fails', (tester) async {
+    final account = _Fake(tasks: [_task('t1')]);
+    await _show(tester, account);
+    account.refuse = true;
+    await _typeQuick(tester, 'Milk');
+    expect(find.text('Milk'), findsOneWidget);
+    expect(find.textContaining('no way'), findsOneWidget);
+    account.refuse = false;
+    await _typeQuick(tester, 'Milk');
+    expect(account.log, ['create Milk in home below null']);
+    expect(find.text('Milk'), findsNothing);
+
+    await _menu(tester, 'task-menu-t1', 'Add a subtask');
+    await _typeQuick(tester, 'Oat');
+    expect(account.log.last, 'create Oat in home below uid-t1');
+  });
+
+  testWidgets('ticking off shows at once and is taken back when it fails; done tasks are folded', (tester) async {
+    final account = _Fake(
+      tasks: [
+        _task('p'),
+        _task('c', parent: 'p'),
+        _task('old', closed: true),
+        _task('over', whole: 'over', closed: true),
+      ],
+    );
+    await _show(tester, account);
+    expect(_k('task-old'), findsNothing);
+    account.refuse = true;
+    await tester.tap(_k('tick-p'));
+    await tester.pumpAndSettle();
+    expect(_k('task-p'), findsOneWidget);
+    expect(find.textContaining('no way'), findsOneWidget);
+    account.refuse = false;
+    await tester.tap(_k('tick-p'));
+    await tester.pumpAndSettle();
+    expect(account.log, ['complete p c true']);
+
+    await tester.tap(_k('done-tasks'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('tick-old'));
+    await tester.pumpAndSettle();
+    expect(account.log.last, 'complete old false');
+    expect(tester.widget<KCheckbox>(_k('tick-over')).onChanged, isNull);
+    await _settle(tester);
+  });
+
+  testWidgets('a list is deleted after a question that says how many tasks go with it', (tester) async {
+    final account = _Fake();
+    await _show(tester, account);
+    await _menu(tester, 'task-list-menu', 'Delete task list');
+    expect(find.text('Delete the task list List home and the 3 tasks in it?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(account.log, isEmpty);
+    await _menu(tester, 'task-list-menu', 'Delete task list');
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(account.log, ['delete list home true']);
+  });
+
+  testWidgets("a new list is chosen; its name stays typed after a failure", (tester) async {
+    final account = _Fake()..refuse = true;
+    await _show(tester, account);
+    await _menu(tester, 'task-list-menu', 'New task list');
+    await tester.enterText(find.byType(EditableText).last, 'Garden');
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    expect(find.text('Garden'), findsOneWidget);
+    account.refuse = false;
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    expect(account.log, ['new list Garden']);
+    expect(tester.widget<KSideItem>(_k('task-list-new')).selected, isTrue);
+    await _settle(tester);
+  });
+
+  testWidgets('an encrypted list says why it shows nothing, a list to read offers no changes', (tester) async {
+    final account = _Fake(
+      lists: [
+        _list('home', isDefault: true),
+        _list('sealed', encrypted: true),
+        _list('theirs', sharedBy: 'Bob', writable: false),
+      ],
+      tasks: [_task('t1'), _task('hidden', private: true)],
+    );
+    await _show(tester, account);
+    await tester.tap(_k('task-list-sealed'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('The app does not show its tasks yet'), findsOneWidget);
+    expect(_k('add-task'), findsNothing);
+
+    await tester.tap(_k('task-list-theirs'));
+    await tester.pumpAndSettle();
+    expect(find.text('List theirs (shared by Bob)'), findsOneWidget);
+    expect(_k('add-task'), findsNothing);
+    expect(_k('task-menu-t1'), findsNothing);
+    expect(tester.widget<KCheckbox>(_k('tick-t1')).onChanged, isNull);
+    await tester.tap(_k('task-hidden'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('keeps this task private'), findsOneWidget);
+    await tester.tap(_k('note-close'));
+    await tester.pumpAndSettle();
+
+    // One's own reminder is all one may set.
+    await tester.tap(_k('task-t1'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<KSelect<Urgency>>(_k('task-priority')).onChanged, isNull);
+    expect(tester.widget<KSelect<int?>>(_k('task-reminder')).onChanged, isNotNull);
+  });
+
+  testWidgets('one instance or the whole series is changed and deleted; a failed save keeps the form', (tester) async {
+    final account = _Fake(
+      tasks: [_task('s_1', whole: 's', due: '2027-01-08T18:00:00')],
+    );
+    await _show(tester, account);
+    await tester.tap(_k('task-s_1'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('this-task'));
+    await tester.pumpAndSettle();
+    expect(_k('task-repeat'), findsNothing);
+    await tester.enterText(find.descendant(of: _k('task-title'), matching: find.byType(EditableText)), 'Changed');
+    account.refuse = true;
+    await tester.tap(_k('save-task'));
+    await tester.pumpAndSettle();
+    expect(_k('task-error'), findsOneWidget);
+    expect(find.text('Changed'), findsOneWidget);
+    account.refuse = false;
+    await tester.tap(_k('save-task'));
+    await tester.pumpAndSettle();
+    expect(account.log, ['change s_1']);
+    // The number of another program stays while it says the same.
+    expect((account.saved!.title, account.saved!.priority), ('Changed', 2));
+
+    await _menu(tester, 'task-menu-s_1', 'Delete');
+    await tester.tap(_k('whole-series'));
+    await tester.pumpAndSettle();
+    expect(account.log.last, 'delete s');
+  });
+
+  testWidgets('a task moves with what is below it', (tester) async {
+    final account = _Fake(
+      tasks: [
+        _task('p'),
+        _task('c', parent: 'p', closed: true),
+      ],
+    );
+    await _show(tester, account);
+    await _menu(tester, 'task-menu-p', 'Move to another list');
+    await tester.tap(_k('move-to-work'));
+    await tester.pumpAndSettle();
+    expect(account.log, ['move p c to A/work']);
+  });
+
+  testWidgets('changes made elsewhere show; on a phone the list is chosen above', (tester) async {
+    final account = _Fake();
+    await _show(tester, account, size: const Size(390, 800));
+    account.found = [_task('pushed')];
+    account.pushes.add(const AccountEvent(types: ['Email'], reconnected: false));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Task pushed'), findsNothing);
+    account.pushes.add(const AccountEvent(types: ['Task'], reconnected: false));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Task pushed'), findsOneWidget);
+    await _menu(tester, 'choose-task-list', 'List work');
+    expect(find.text('List work'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a reminder shows with the title and the time', (tester) async {
+    final account = _Fake(tasks: [_task('t1', due: '2020-01-08T18:00:00')]);
+    await _show(tester, account);
+    final reminders = TaskReminders(tester.element(find.byType(TasksPage)), account);
+    account.pushes.add(
+      const AccountEvent(
+        types: [],
+        reconnected: false,
+        taskAlert: TaskAlert(accountId: 'A', id: 't1'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Reminder: Task t1 – '), findsOneWidget);
+    reminders.dispose();
+    await _settle(tester);
+  });
+}

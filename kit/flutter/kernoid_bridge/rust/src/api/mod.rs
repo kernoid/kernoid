@@ -5,4 +5,5 @@ pub mod credentials;
 pub mod kernoid;
 pub mod key_store;
 pub mod program;
+pub mod tasks;
 pub mod windows_files;

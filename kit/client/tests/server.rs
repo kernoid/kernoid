@@ -578,3 +578,79 @@ async fn tasks_of_the_account() {
     let left = tasks::tasks(&client, list).await.unwrap();
     assert!(!left.iter().any(|task| [&move_house, &pack, &water].contains(&&task.id)));
 }
+
+#[tokio::test]
+async fn a_task_list_with_what_a_person_writes() {
+    let Some(client) = client().await else { return };
+    let zone = || jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+    let id = tasks::create_list(&client, "Garden", Some("#3ddc97")).await.unwrap();
+    let list = |id: &str| {
+        let (client, id) = (client.clone(), id.to_owned());
+        async move { tasks::lists(&client).await.unwrap().into_iter().find(|list| list.id == id) }
+    };
+    tasks::update_list(&client, &list(&id).await.unwrap(), serde_json::json!({ "name": "Home" })).await.unwrap();
+    let home = list(&id).await.unwrap();
+    assert_eq!((home.name.as_str(), home.is_encrypted()), ("Home", false));
+
+    // Watered every day since the fourth; ticked off until the sixth.
+    let mut form = tasks::TaskForm::new("Water the plants", zone());
+    form.due = Some("2027-01-04T18:00".parse().unwrap());
+    form.repeat = Some("daily".into());
+    form.reminder = tasks::Reminder::Before(jiff::SignedDuration::from_mins(15));
+    form.priority = 5;
+    let water = tasks::create(&client, &home, form.properties()).await.unwrap();
+    let get = |id: &str| {
+        let (client, account, id) = (client.clone(), home.account.clone(), id.to_owned());
+        async move { tasks::task(&client, &account, &id).await.unwrap() }
+    };
+    assert_eq!(tasks::TaskForm::of(&get(&water).await.unwrap(), zone()), form);
+    let now: jiff::ZonedDateTime = "2027-01-07T12:00[Europe/Berlin]".parse().unwrap();
+    let current = || async {
+        let mut found = tasks::current(&client, &home, &now).await.unwrap();
+        found.retain(|task| !task.is_closed());
+        assert_eq!(found.len(), 1, "{found:?}");
+        found.remove(0)
+    };
+    let today = current().await;
+    assert_eq!((today.due.as_deref(), today.whole_id()), (Some("2027-01-07T18:00:00"), water.as_str()));
+    tasks::complete(&client, &home.account, &today.id, true).await.unwrap();
+    assert_eq!(current().await.due.as_deref(), Some("2027-01-08T18:00:00"));
+    let done = tasks::current(&client, &home, &now).await.unwrap().into_iter().find(tasks::Task::is_closed);
+    assert_eq!(done.unwrap().id, today.id);
+    tasks::complete(&client, &home.account, &today.id, false).await.unwrap();
+    assert_eq!(current().await.id, today.id);
+
+    // One instance alone is due later and says more; the others stay.
+    let mut one = tasks::TaskForm::of(&today, zone());
+    one.due = Some("2027-01-07T20:00".parse().unwrap());
+    one.description = "Also the roses".into();
+    tasks::update(&client, &home.account, &today.id, one.patch(&today)).await.unwrap();
+    let today = current().await;
+    assert_eq!(
+        (today.due.as_deref(), today.description.as_deref()),
+        (Some("2027-01-07T20:00:00"), Some("Also the roses"))
+    );
+    assert_eq!(get(&water).await.unwrap().description, None);
+
+    // As a whole: no longer repeated, on a day, without a reminder – and then without any date.
+    let whole = get(&water).await.unwrap();
+    let mut form = tasks::TaskForm::of(&whole, zone());
+    (form.repeat, form.all_day, form.reminder, form.priority) = (None, true, tasks::Reminder::None, 0);
+    tasks::update(&client, &home.account, &water, form.patch(&whole)).await.unwrap();
+    let whole = get(&water).await.unwrap();
+    assert!(whole.show_without_time && whole.time_zone.is_none() && !whole.is_recurring());
+    assert!(whole.start.is_none() && whole.recurrence_overrides.is_none());
+    let mut form = tasks::TaskForm::of(&whole, zone());
+    form.due = None;
+    tasks::update(&client, &home.account, &water, form.patch(&whole)).await.unwrap();
+    assert_eq!(get(&water).await.unwrap().due, None);
+
+    let main = tasks::lists(&client).await.unwrap().into_iter().find(|list| list.is_default).unwrap();
+    tasks::move_to(&client, &home.account, std::slice::from_ref(&water), &main).await.unwrap();
+    assert!(get(&water).await.unwrap().task_list_ids.contains_key(&main.id));
+    tasks::move_to(&client, &home.account, std::slice::from_ref(&water), &home).await.unwrap();
+    let refused = tasks::destroy_list(&client, &home, false).await;
+    assert!(matches!(refused, Err(kernoid_client::Error::Set { ref kind, .. }) if kind == "taskListHasTask"));
+    tasks::destroy_list(&client, &home, true).await.unwrap();
+    assert!(list(&id).await.is_none() && get(&water).await.is_none());
+}

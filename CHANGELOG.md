@@ -35,8 +35,14 @@ reactivates the account.
 - **`kernoid_sdk`, the Flutter SDK, for apps by anyone** (`kit/flutter/kernoid_sdk`, MIT, to be on pub.dev from this
   release), with the parts and names of the TypeScript one: `AppLogin` – login in the system's browser on Android, iOS,
   Linux, macOS, Windows and the web, kept in the system's key store –, `JmapClient` with `sync` and `listen`, and a
-  kernoid in memory for an app's tests. Dart alone, nothing native to build. It comes with the same to-do app. The app
-  kit's packages do not change.
+  kernoid in memory for an app's tests. Dart alone, nothing native to build. It comes with the same to-do app.
+- **Tasks in the app kit:** the Flutter package `kernoid_tasks` (`TasksFeature`) – task lists, shared ones too, tasks added in
+  one line, ticked off with what is below them, subtasks, due dates, priorities, repetitions, moving to another list, and
+  reminders while the app is open. Encrypted lists are named, their tasks not shown yet. Below it `Kernoid.taskLists`,
+  `tasks` … in `kernoid_bridge`, `AccountEvents` in `kernoid_shell` (one connection for what the server tells, to all
+  pages; `Kernoid.watch` also tells of a connection that is back and of reminders), and in `kernoid_client::tasks` the
+  form of a task (`TaskForm`), `current` – of a series the instance to do and the one done last –, `move_to` and the
+  management of lists; `push::listen_with_alerts` hears `TaskAlert`.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
 - **`kernoid bootstrap`** (KPR 0024, 7): the first instance, tenant and administrator of an empty installation – and, if
   asked, a service account with `instance_admin` – in one step and one transaction; run again it changes nothing. The

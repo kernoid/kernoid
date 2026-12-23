@@ -25,6 +25,7 @@ design, end-to-end encryption and Rust core; its packages come from git, at a re
 | `kernoid_shell` | the frame of an app: login (OpenID Connect, app passwords, kept login), the home with its side bar built from features, the account page, appearance, the tray, what the server offers |
 | `kernoid_mail` | mail: folders, list, reading (HTML, end to end), writing |
 | `kernoid_calendar` | calendars and events |
+| `kernoid_tasks` | task lists, tasks with subtasks and repetitions, reminders while the app is open |
 | `kernoid_contacts` | address books and contacts |
 | `kernoid_files` | file stores, drives, sharing, links, versions, vaults, the viewer, folders kept in step, the Dart side of the file-manager integrations |
 | `kernoid_credentials` | digital credentials held on the device |
@@ -44,7 +45,9 @@ abstract class KFeature {
   Widget build(BuildContext context, KAccount account);
 }
 
-void main() => runKernoidApp(features: [MailFeature(), CalendarFeature(), ContactsFeature(), FilesFeature()]);
+void main() => runKernoidApp(
+  features: [MailFeature(), CalendarFeature(), TasksFeature(), ContactsFeature(), FilesFeature()],
+);
 ```
 
 A feature works on the server's data, on the device alone (`onDevice`), or both. `runKernoidApp(…, brand: KBrand(…))`

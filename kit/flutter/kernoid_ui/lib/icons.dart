@@ -20,6 +20,9 @@ abstract final class KIcons {
   /// `badge-check`
   static const IconData badgeCheck = IconData(0xe241, fontFamily: 'Lucide', fontPackage: 'kernoid_ui');
 
+  /// `bell`
+  static const IconData bell = IconData(0xe059, fontFamily: 'Lucide', fontPackage: 'kernoid_ui');
+
   /// `book-user`
   static const IconData bookUser = IconData(0xe54d, fontFamily: 'Lucide', fontPackage: 'kernoid_ui');
 
@@ -164,6 +167,9 @@ abstract final class KIcons {
   /// `list-checks`
   static const IconData listChecks = IconData(0xe1d0, fontFamily: 'Lucide', fontPackage: 'kernoid_ui');
 
+  /// `list-todo`
+  static const IconData listTodo = IconData(0xe4c3, fontFamily: 'Lucide', fontPackage: 'kernoid_ui');
+
   /// `lock`
   static const IconData lock = IconData(0xe10b, fontFamily: 'Lucide', fontPackage: 'kernoid_ui');
 
@@ -214,6 +220,9 @@ abstract final class KIcons {
 
   /// `refresh-cw`
   static const IconData refreshCw = IconData(0xe145, fontFamily: 'Lucide', fontPackage: 'kernoid_ui');
+
+  /// `repeat`
+  static const IconData repeat = IconData(0xe146, fontFamily: 'Lucide', fontPackage: 'kernoid_ui');
 
   /// `reply`
   static const IconData reply = IconData(0xe22a, fontFamily: 'Lucide', fontPackage: 'kernoid_ui');
