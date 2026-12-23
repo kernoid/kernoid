@@ -297,6 +297,15 @@ async fn a_deletion_in_a_share_goes_into_the_owners_trash_or_stays() {
     there.sort();
     assert_eq!(there, ["Geteilt", "Nur lesen", "noch.txt"]);
 
+    // Nor by a folder that begins now and reads the store whole.
+    let c = work.join("c");
+    let report = Folder::open(&c, &store, &work.join("c.db")).unwrap().sync(&bob).await.unwrap();
+    assert!(report.failed.is_empty(), "{report:?}");
+    let mut top: Vec<_> = std::fs::read_dir(&c).unwrap().map(|e| e.unwrap().file_name()).collect();
+    top.retain(|name| !name.to_string_lossy().starts_with('.'));
+    top.sort();
+    assert_eq!(top, ["Geteilt", "Nur lesen"]);
+
     // For Alice nothing is lost: what went lies in her trash, the folder with what it held.
     let after = nodes_of(&alice, &store).await;
     let parent = |id: &str| after.iter().find(|node| node.id == id).unwrap().parent_id.clone();

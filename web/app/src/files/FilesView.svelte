@@ -176,7 +176,8 @@
 
   const inTrash = $derived.by(() => {
     const id = bin.value?.id;
-    return id !== undefined && (trail.value ?? []).some((node) => node.id === id);
+    // Of somebody else's store only a trash that shows, with what one deleted, has its role.
+    return (trail.value ?? []).some((node) => node.role === "trash" || node.id === id);
   });
 
   async function run(work: () => Promise<void>): Promise<void> {
