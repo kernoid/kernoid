@@ -198,6 +198,9 @@ pub enum OnExists {
     Refuse,
     /// The node holding the name is destroyed.
     Replace,
+    /// The node holding the name goes into the store's trash – and is destroyed where it lies in there already (WebDAV's
+    /// `Overwrite: T`, KPR 0005, 9).
+    Trash,
     /// The new name gets a number: `report (2).pdf`.
     Rename,
 }
@@ -696,8 +699,89 @@ pub(crate) async fn remove_nodes(
     record_all(tx, locked.account, modseq, ids, Change::Destroyed).await
 }
 
-/// The name a node gets under `parent` when another may hold it already, following `options`; nodes replaced are
-/// destroyed and returned.
+/// Records where a node that leaves `parent` lay, for a hold that covers it there (KPR 0020, 5.3); the directories it lay
+/// in, all the way up, if anything is held.
+async fn leaves(tx: &mut PgConnection, held: &Held, tenant: Uuid, id: Uuid, parent: Uuid) -> Result<Vec<Uuid>> {
+    if held.objects().is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut above = vec![parent];
+    above.extend(ancestors(tx, parent).await?);
+    held.left(tx, tenant, id, &above).await?;
+    Ok(above)
+}
+
+/// Records all below a node that was moved as changed, if it is shared with others now than where its rights came from
+/// `before`: for them it came or went, node by node.
+async fn shared_anew(tx: &mut PgConnection, account: Uuid, modseq: i64, id: Uuid, before: &[Uuid]) -> Result<()> {
+    let now = rights_ancestors(tx, id).await?;
+    if shared_otherwise(tx, account, before, &now).await? {
+        let below = subtree(tx, id).await?;
+        record_all(tx, account, modseq, &below, Change::Updated).await?;
+    }
+    Ok(())
+}
+
+/// The name a node gets in the trash. Whoever cannot see all of the trash learns nothing from it: it has the time whether
+/// or not there is another of that name.
+fn name_in_trash(access: &FileAccess, name: String) -> String {
+    if access.owned || access.store.contains(Rights::READ) {
+        name
+    } else {
+        numbered(&name, Timestamp::now().strftime("%Y-%m-%d %H.%M.%S%.3f"))
+    }
+}
+
+/// Moves a node into the store's trash as part of another change: what was replaced (KPR 0005, 9).
+async fn put_away(
+    tx: &mut Transaction<'static, Postgres>,
+    locked: &mut Locked,
+    access: &FileAccess,
+    modseq: i64,
+    id: Uuid,
+    trash: Uuid,
+) -> Result<()> {
+    let node = acting_on(tx, access, id, Rights::DELETE).await?;
+    if node.role.is_some() {
+        return Err(FilesError::Forbidden("a directory with a role stays".into()));
+    }
+    locked.guard_node(tx, access, id, true).await?;
+    locked.guard_members(tx, access, node.parent).await?;
+    let below = subtree(tx, id).await?;
+    if holds_vault(tx, &below).await? {
+        return Err(FilesError::HoldsVault);
+    }
+    let above = rights_ancestors(tx, id).await?;
+    let wanted = name_in_trash(access, node.name);
+    let mut name = wanted.clone();
+    let mut number = 2;
+    while sibling(tx, locked.account, Some(trash), &name, Some(id), false).await?.is_some() {
+        if number == 10_000 {
+            return Err(FilesError::AlreadyExists(id));
+        }
+        name = numbered(&wanted, number);
+        number += 1;
+    }
+    sqlx::query!(
+        "UPDATE file_nodes SET parent_id = $3, trashed_from = parent_id, name = $4, changed = now()
+         WHERE id = $1 AND account_id = $2",
+        id,
+        locked.account,
+        trash,
+        name,
+    )
+    .execute(&mut **tx)
+    .await?;
+    if let Some(parent) = node.parent {
+        let held = locked.held(tx).await?;
+        leaves(tx, &held, locked.tenant, id, parent).await?;
+    }
+    shared_anew(tx, locked.account, modseq, id, &above).await?;
+    record(tx, locked.account, modseq, id, Change::Updated).await
+}
+
+/// The name a node gets under `parent` when another may hold it already, following `options`; nodes destroyed
+/// for it are returned.
 #[allow(clippy::too_many_arguments, reason = "one step of a change, with all it needs")]
 pub(crate) async fn place(
     tx: &mut Transaction<'static, Postgres>,
@@ -720,7 +804,7 @@ pub(crate) async fn place(
             }
             Err(FilesError::AlreadyExists(existing))
         }
-        OnExists::Replace => {
+        OnExists::Replace | OnExists::Trash => {
             if rights_of(tx, access, existing).await?.is_empty() {
                 return Err(FilesError::Forbidden("the name is taken".into()));
             }
@@ -728,6 +812,13 @@ pub(crate) async fn place(
                 && ancestors(tx, own).await?.contains(&existing)
             {
                 return Err(FilesError::Forbidden("a node does not replace what it lies in".into()));
+            }
+            if options.on_exists == OnExists::Trash {
+                let trash = trash_of(tx, locked.account).await?;
+                if !ancestors(tx, existing).await?.contains(&trash) {
+                    put_away(tx, locked, access, modseq, existing, trash).await?;
+                    return Ok((name, Vec::new()));
+                }
             }
             let destroyed = destroy_in(tx, locked, access, modseq, existing, options.remove_children).await?;
             Ok((name, destroyed))
@@ -1004,14 +1095,8 @@ impl Files {
         let above = if moved { rights_ancestors(&mut tx, id).await? } else { Vec::new() };
         let modseq = locked.next_modseq(&mut tx).await?;
         let (name, destroyed) = if to_trash {
-            // Whoever cannot see all of the trash learns nothing from the name: it gets the time whether or not there is
-            // another of that name. A name in a vault is a random id.
             let sees_all = access.owned || access.store.contains(Rights::READ);
-            let name = if sees_all || node.encrypted_name.is_some() {
-                name
-            } else {
-                numbered(&name, Timestamp::now().strftime("%Y-%m-%d %H.%M.%S%.3f"))
-            };
+            let name = if node.encrypted_name.is_some() { name } else { name_in_trash(access, name) };
             let options = if sees_all && !update.trash {
                 *options
             } else {
@@ -1059,16 +1144,10 @@ impl Files {
         .await?;
         if new_content.is_some() || moved {
             let held = locked.held(&mut tx).await?;
-            // Where it lay, all the way up.
-            let mut above = Vec::new();
-            if let Some(parent) = node.parent
-                && moved
-                && !held.objects().is_empty()
-            {
-                above.push(parent);
-                above.extend(ancestors(&mut tx, parent).await?);
-                held.left(&mut tx, locked.tenant, id, &above).await?;
-            }
+            let above = match node.parent {
+                Some(parent) if moved => leaves(&mut tx, &held, locked.tenant, id, parent).await?,
+                _ => Vec::new(),
+            };
             // All versions of a held file stay (KPR 0020, 5.3).
             if new_content.is_some() && !held.one_of(&above) && !kept(&mut tx, &held, id, &[id]).await? {
                 content::prune_versions(&mut tx, &mut locked, id, self.limits.versions_kept).await?;
@@ -1086,11 +1165,8 @@ impl Files {
             .execute(&mut *tx)
             .await?;
         }
-        let now_above = if moved { rights_ancestors(&mut tx, id).await? } else { Vec::new() };
-        if moved && shared_otherwise(&mut tx, account, &above, &now_above).await? {
-            // All below it is shared with others now: for them it came or went, node by node.
-            let below = subtree(&mut tx, id).await?;
-            record_all(&mut tx, account, modseq, &below, Change::Updated).await?;
+        if moved {
+            shared_anew(&mut tx, account, modseq, id, &above).await?;
         }
         record(&mut tx, account, modseq, id, Change::Updated).await?;
         let node = load_one(&mut tx, account, id).await?;

@@ -114,8 +114,9 @@ kernoid's apps copies one into a new vault beside it and keeps the old one until
     trash is emptied.
   - What a file manager's hidden files (`.DS_Store`, `._…`), lock files (`~$…`) and the old copies of programs that save by
     deleting and renaming leave behind lands there too.
-  - A file or folder that another **replaces** by being moved or copied onto it over WebDAV does not go to the trash: it is
-    gone, with its versions. Saving new content into a file keeps the old as a version.
+  - A file or folder that another **replaces** by being moved or copied onto it over WebDAV goes to the trash too, with its
+    versions. Programs that save by writing a new file and moving it over the old one leave the old one there each time.
+    Saving new content into a file keeps the old as a version.
 
   A tenant may have it emptied after a number of days – the administration's settings,
   `kernoid tenant files-retention`, `PUT /v1/tenant/files-retention`, GraphQL `setFilesRetention`; the days count from

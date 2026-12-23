@@ -675,18 +675,12 @@ async fn a_hold_keeps_files_over_webdav(pool: PgPool) {
     }
     let node = sqlx::query_scalar!("SELECT id FROM file_nodes WHERE name = 'held.txt'").fetch_one(&pool).await.unwrap();
     hold(&pool, bob, "object", &node.to_string()).await;
-    // Another file moved over it would delete it.
+    // Another file moved over it puts it into the trash, where it may go – and not from there.
     let over = format!("http://{HOST}{own}/held.txt");
     let moved = dav("MOVE", &format!("{own}/free.txt"), "bob@firma.de", &[("destination", &over)], "");
-    assert_eq!(text(&app, moved).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(text(&app, dav("GET", &format!("{own}/held.txt"), "bob@firma.de", &[], "")).await.2, "held");
-    assert_eq!(
-        text(&app, dav("DELETE", &format!("{own}/free.txt"), "bob@firma.de", &[], "")).await.0,
-        StatusCode::NO_CONTENT
-    );
-    // It may go into the trash, and not from there.
+    assert_eq!(text(&app, moved).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(text(&app, dav("GET", &format!("{own}/Trash/held.txt"), "bob@firma.de", &[], "")).await.2, "held");
     let gone = async |path: &str| text(&app, dav("DELETE", &format!("{own}/{path}"), "bob@firma.de", &[], "")).await;
-    assert_eq!(gone("held.txt").await.0, StatusCode::NO_CONTENT);
     let (status, _, body) = gone("Trash/held.txt").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(body.contains("a hold is in force") && !body.contains("dispute"), "{body}");
@@ -771,10 +765,11 @@ async fn a_copy_that_fails_leaves_what_it_would_replace(pool: PgPool) {
     assert_eq!(bobs_to(&app, "COPY", "big", "old").await, StatusCode::INSUFFICIENT_STORAGE);
     assert_eq!(bobs(&app, "GET", "old/precious", &[], "").await.1, "abc");
     assert_eq!(bobs(&app, "GET", "old/1", &[], "").await.0, StatusCode::NOT_FOUND);
-    // What is replaced makes room.
-    sqlx::query!("UPDATE accounts SET files_quota = 20 WHERE id = $1", bob).execute(&pool).await.unwrap();
+    // What is replaced makes no room: it is in the trash.
+    sqlx::query!("UPDATE accounts SET files_quota = 23 WHERE id = $1", bob).execute(&pool).await.unwrap();
     assert_eq!(bobs_to(&app, "COPY", "big", "old").await, StatusCode::NO_CONTENT);
     assert_eq!(bobs(&app, "GET", "old/2", &[], "").await.1, "12345");
+    assert_eq!(bobs(&app, "GET", "Trash/old/precious", &[], "").await.1, "abc");
     // Into another store.
     sqlx::query!("UPDATE accounts SET files_quota = 9 WHERE id = $1", team).execute(&pool).await.unwrap();
     let to = format!("http://{HOST}/webdav/Team/big");
@@ -1081,31 +1076,53 @@ async fn deleting_over_webdav_leaves_it_in_ones_own_trash(pool: PgPool) {
     assert_eq!(names, ["Trash", "empty", "f"]);
 }
 
-/// What is replaced goes for good, not into the trash: a file with its versions, a directory with all it holds. New
-/// content alone keeps the old as a version.
+/// What is replaced goes into the trash whole: a file with its versions, a directory with all it holds; for good only
+/// where it lies in the trash already (KPR 0005, 9).
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn what_is_replaced_over_webdav_is_not_in_the_trash(pool: PgPool) {
-    let (app, ..) = setup(&pool).await;
+async fn what_is_replaced_over_webdav_is_in_the_trash(pool: PgPool) {
+    let (app, alice, bob) = setup(&pool).await;
     let left =
         async || sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_contents"#).fetch_one(&pool).await.unwrap();
-    let put = async |path: &str| bobs(&app, "PUT", path, &[], path).await.0;
-    for path in ["target", "new"] {
-        assert_eq!(put(path).await, StatusCode::CREATED);
-    }
-    assert_eq!(put("target").await, StatusCode::NO_CONTENT);
-    assert_eq!(left().await, 3);
+    let put = async |path: &str, body: &str| bobs(&app, "PUT", path, &[], body).await.0;
+    let get = async |path: &str| bobs(&app, "GET", path, &[], "").await.1;
+    assert_eq!(put("target", "first").await, StatusCode::CREATED);
+    assert_eq!(put("target", "second").await, StatusCode::NO_CONTENT);
+    assert_eq!(put("new", "new").await, StatusCode::CREATED);
     assert_eq!(bobs_to(&app, "COPY", "new", "target").await, StatusCode::NO_CONTENT);
-    assert_eq!(left().await, 2);
+    assert_eq!((get("target").await, get("Trash/target").await), ("new".into(), "second".into()));
+    assert_eq!(left().await, 4, "the earlier version went along");
     assert_eq!(bobs_to(&app, "MOVE", "new", "target").await, StatusCode::NO_CONTENT);
-    assert_eq!(left().await, 1);
+    assert_eq!((get("target").await, get("Trash/target%20(2)").await), ("new".into(), "new".into()));
     for directory in ["a", "b"] {
         assert_eq!(bobs(&app, "MKCOL", directory, &[], "").await.0, StatusCode::CREATED);
-        assert_eq!(put(&format!("{directory}/{directory}")).await, StatusCode::CREATED);
+        assert_eq!(put(&format!("{directory}/{directory}"), directory).await, StatusCode::CREATED);
     }
+    // The two are not merged.
     assert_eq!(bobs_to(&app, "MOVE", "a", "b").await, StatusCode::NO_CONTENT);
-    assert_eq!(left().await, 2);
     assert_eq!(bobs(&app, "GET", "b/b", &[], "").await.0, StatusCode::NOT_FOUND);
-    assert_eq!(bobs(&app, "GET", "b/a", &[], "").await.1, "a/a");
+    assert_eq!((get("b/a").await, get("Trash/b/b").await), ("a".into(), "b".into()));
+    // It can be taken back.
+    assert_eq!(bobs_to(&app, "MOVE", "Trash/b", "back").await, StatusCode::CREATED);
+    assert_eq!(get("back/b").await, "b");
+    // In the trash it goes for good.
+    let before = left().await;
+    assert_eq!(bobs_to(&app, "MOVE", "target", "Trash/target").await, StatusCode::NO_CONTENT);
+    assert_eq!((get("Trash/target").await, left().await), ("new".into(), before - 2));
+    // From another store, into the trash of the one it lay in.
+    let team = drive(&app, "Team", &[alice, bob]).await;
+    for (path, body) in [("/webdav/Team/plan", "theirs"), ("/webdav/bob@firma.de/plan", "mine")] {
+        assert_eq!(text(&app, dav("PUT", path, "bob@firma.de", &[], body)).await.0, StatusCode::CREATED);
+    }
+    let to = format!("http://{HOST}/webdav/Team/plan");
+    assert_eq!(bobs(&app, "MOVE", "plan", &[("destination", &to)], "").await.0, StatusCode::NO_CONTENT);
+    let kept = text(&app, dav("GET", "/webdav/Team/Trash/plan", "bob@firma.de", &[], "")).await.2;
+    assert_eq!(kept, "theirs");
+    let trashed = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM file_nodes n JOIN file_nodes t ON t.id = n.parent_id AND t.role = 'trash'
+           WHERE n.account_id = $1"#,
+        team
+    );
+    assert_eq!(trashed.fetch_one(&pool).await.unwrap(), 1);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

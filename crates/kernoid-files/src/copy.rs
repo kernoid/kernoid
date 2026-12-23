@@ -172,7 +172,7 @@ impl Files {
         let height = rows.iter().map(|row| row.level).max().unwrap_or(0);
         node::check_parent(&mut tx, to, parent, height).await?;
         let replaced = match options.on_exists {
-            OnExists::Replace => {
+            OnExists::Replace | OnExists::Trash => {
                 node::sibling(&mut tx, to.owner, parent, &name, None, options.case_insensitive).await?
             }
             _ => None,

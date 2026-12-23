@@ -581,7 +581,7 @@ async fn dispatch(
             let mut places = vec![Place { store, view: &view }];
             places.extend(other_view.as_ref().map(|view| Place { store: other, view }));
             let files = files.guarded(conditions(&files, &headers, raw_headers, below, &places).await?);
-            let options = SetOptions { on_exists: OnExists::Replace, remove_children: true, ..SetOptions::default() };
+            let options = SetOptions { on_exists: OnExists::Trash, remove_children: true, ..SetOptions::default() };
             let parent_id = parent.map(|parent| parent.id);
             if method.as_str() == "MOVE" && !across {
                 let update = NodeUpdate { parent: Some(parent_id), name: Some(name.clone()), ..NodeUpdate::default() };
