@@ -292,3 +292,108 @@ async fn bulk_sorting_versions_and_passwords(pool: PgPool) {
     let (status, _) = scim(&s, "PATCH", &format!("/Users/{}", s.alice), t, Some(password)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+fn patch(operations: Value) -> Option<Value> {
+    Some(json!({ "schemas": [PATCH], "Operations": operations }))
+}
+
+/// Users are the people of the tenant: not its mailboxes, drives and programs, nor who was erased.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn only_people_are_users(pool: PgPool) {
+    let s = setup(&pool).await;
+    let t = s.token.as_str();
+    let info = Address::parse("info@firma.de").unwrap();
+    let info = s.identity.add_shared_mailbox(s.tenant, &info, "Info", "test").await.unwrap();
+    let drive = s.identity.add_drive(s.tenant, "Team", "test").await.unwrap();
+    let robot = s.identity.add_service(s.tenant, "Robot", "test").await.unwrap();
+    let (_, list) = scim(&s, "GET", "/Users", t, None).await;
+    assert_eq!((list["totalResults"].as_u64(), list["Resources"].as_array().unwrap().len()), (Some(1), 1), "{list}");
+    let (_, list) = scim(&s, "GET", "/Users?filter=userName%20eq%20%22info%40firma.de%22", t, None).await;
+    assert_eq!(list["totalResults"], 0);
+    // A page beyond the last still knows how many there are.
+    let (_, list) = scim(&s, "GET", "/Users?startIndex=50", t, None).await;
+    assert_eq!((list["totalResults"].as_u64(), list["Resources"].as_array().unwrap().len()), (Some(1), 0), "{list}");
+    for id in [info, drive, robot] {
+        let path = format!("/Users/{id}");
+        assert_eq!(scim(&s, "GET", &path, t, None).await.0, StatusCode::NOT_FOUND);
+        let off = patch(json!([{ "op": "replace", "path": "active", "value": false }]));
+        assert_eq!(scim(&s, "PATCH", &path, t, off).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(scim(&s, "DELETE", &path, t, None).await.0, StatusCode::NOT_FOUND);
+        assert!(s.identity.account(id).await.unwrap().active);
+    }
+}
+
+/// A user or a group that is refused leaves nothing behind, so the directory can try again.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_refused_creation_leaves_nothing(pool: PgPool) {
+    let s = setup(&pool).await;
+    let t = s.token.as_str();
+    let dora = |name: &str, password: &str| {
+        Some(json!({ "userName": name, "displayName": "Dora", "externalId": "dora", "active": false,
+                     "password": password, "emails": [{ "value": "d@firma.de" }] }))
+    };
+    let count = async || sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM events"#).fetch_one(&pool).await.unwrap();
+    let before = count().await;
+    assert_eq!(scim(&s, "POST", "/Users", t, dora("dora@firma.de", "short")).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        scim(&s, "POST", "/Users", t, dora("alice@firma.de", "a long scim password")).await.0,
+        StatusCode::CONFLICT
+    );
+    let group = json!({ "displayName": "Sales", "members": [{ "value": Uuid::now_v7() }] });
+    assert!(scim(&s, "POST", "/Groups", t, Some(group)).await.0.is_client_error());
+    assert_eq!(count().await, before);
+    let (status, dora) = scim(&s, "POST", "/Users", t, dora("dora@firma.de", "a long scim password")).await;
+    assert_eq!(status, StatusCode::CREATED, "{dora}");
+    assert_eq!((dora["active"].as_bool(), dora["externalId"].as_str()), (Some(false), Some("dora")));
+}
+
+/// The directory changes neither how an administrator is reached or logs in, nor who joins a group that opens their
+/// mail.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_directory_does_not_reach_an_administrators_logins_or_mail(pool: PgPool) {
+    let s = setup(&pool).await;
+    let t = s.token.as_str();
+    let alice = format!("/Users/{}", s.alice);
+    for operation in [
+        json!({ "op": "replace", "path": "userName", "value": "new@firma.de" }),
+        json!({ "op": "add", "path": "emails", "value": [{ "value": "second@firma.de" }] }),
+        json!({ "op": "replace", "path": "password", "value": "a long scim password" }),
+        json!({ "op": "replace", "path": "active", "value": false }),
+    ] {
+        let (status, answer) = scim(&s, "PATCH", &alice, t, patch(json!([operation]))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{operation}: {answer}");
+    }
+    let rename = patch(json!([{ "op": "replace", "path": "displayName", "value": "Alice A." }]));
+    assert_eq!(scim(&s, "PATCH", &alice, t, rename).await.0, StatusCode::OK);
+
+    let (_, carol) = scim(&s, "POST", "/Users", t, Some(json!({ "userName": "carol@firma.de" }))).await;
+    let team = s.identity.add_group(s.tenant, "Team", "test").await.unwrap();
+    s.identity.set_mail_access(s.alice, Principal::Group(team), None, "lr", false, "test").await.unwrap();
+    let join = patch(json!([{ "op": "add", "path": "members", "value": [{ "value": carol["id"] }] }]));
+    assert_eq!(scim(&s, "PATCH", &format!("/Groups/{team}"), t, join).await.0, StatusCode::FORBIDDEN);
+}
+
+/// Later addresses arrive too, and people who log in with a username have one as `userName`.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn addresses_and_usernames_follow_the_directory(pool: PgPool) {
+    let s = setup(&pool).await;
+    let t = s.token.as_str();
+    let (_, carol) = scim(&s, "POST", "/Users", t, Some(json!({ "userName": "carol@firma.de" }))).await;
+    let carol = format!("/Users/{}", carol["id"].as_str().unwrap());
+    let more = patch(json!([{ "op": "add", "path": "emails", "value": [{ "value": "c.lee@firma.de" }] }]));
+    let (status, changed) = scim(&s, "PATCH", &carol, t, more).await;
+    assert_eq!((status, changed["emails"].as_array().unwrap().len()), (StatusCode::OK, 2), "{changed}");
+    // An address someone may have given on is only taken away by an administrator.
+    let replaced = json!({ "userName": "carol@firma.de", "emails": [{ "value": "carol@firma.de", "primary": true }] });
+    let (status, changed) = scim(&s, "PUT", &carol, t, Some(replaced)).await;
+    assert_eq!((status, changed["emails"].as_array().unwrap().len()), (StatusCode::OK, 2), "{changed}");
+
+    let policy = kernoid_accounts::tenant::LoginPolicy { usernames: true, ..Default::default() };
+    s.identity.set_login_policy(s.tenant, policy, "test").await.unwrap();
+    let eve =
+        json!({ "userName": "eve", "displayName": "Eve", "emails": [{ "value": "eve@firma.de", "primary": true }] });
+    let (status, eve) = scim(&s, "POST", "/Users", t, Some(eve)).await;
+    assert_eq!(status, StatusCode::CREATED, "{eve}");
+    let (_, found) = scim(&s, "GET", "/Users?filter=userName%20eq%20%22eve%22", t, None).await;
+    assert_eq!((found["totalResults"].as_u64(), &found["Resources"][0]["id"]), (Some(1), &eve["id"]), "{found}");
+}
