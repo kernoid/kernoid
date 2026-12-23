@@ -1939,6 +1939,7 @@
      "name": "notify",
      "enables": [
       "kernoid-crypt/secret",
+      "tokio/time",
       "jiff/tzdb-bundle-always",
       "uuid/v4"
      ],
@@ -1967,7 +1968,7 @@
      "enables": [
       "kernoid-db?/sqlite"
      ],
-     "note": "The parts that are on kernoid-db (`access`, `jobs`, `limits`, `webhooks`) in SQLite, too: a server on one machine."
+     "note": "The parts that are on kernoid-db (`access`, `jobs`, `limits`, `notify`, `webhooks`) in SQLite, too: a server on one machine."
     },
     {
      "name": "webhooks",

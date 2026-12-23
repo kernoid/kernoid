@@ -115,8 +115,8 @@ What an account uses: `mail` (a mailbox, KPR 0002) and `files` (a file store, KP
 ## 7. Removing accounts
 
 Administration and SCIM deactivate accounts. Removing a person's data is a request for erasure (KPR 0020, 4.3): it
-erases what the account's events, logins and credentials hold and keeps the id. **OPEN:** mail, calendars, contacts,
-files and spaces are not erased with it yet.
+erases what the account's events, logins and credentials hold and what every service keeps for it – mail, calendars,
+tasks, contacts, files and spaces (KPR 0020, 3.1) – and keeps the id.
 
 *8 (the directory over LDAP) and 9 (service accounts) are now KPR 0023, 4 and 5.*
 

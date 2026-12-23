@@ -229,8 +229,8 @@ Connect), 7.7 (external identity providers) and 7.8 (SCIM) are KPR 0023, 1 to 3.
 - Credentials – password hashes, session and refresh tokens, client secrets, codes, private keys, TOTP secrets,
   passkey keys and counters – are never in events; they live in their own tables, as hashes or sealed.
 - Escalation is refused: changing what someone holds needs every permission they hold; the last active administrator
-  cannot be removed. The check and the change MUST be one transaction (**OPEN:** the check runs before it; two
-  simultaneous changes could slip past, and the operator's CLI is the way back).
+  cannot be removed. The check and the change MUST be one transaction, so that of two simultaneous changes neither slips
+  past the other.
 - Pictures are served with `nosniff` and a sandboxing Content-Security-Policy; SVG pictures are refused.
 
 ## References

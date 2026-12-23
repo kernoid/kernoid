@@ -95,7 +95,8 @@ by mail and cannot be switched off.
    their end.
 4. **Push:** a `StateChange` of type `Notification` (section 10) to every push subscription of the account that has no
    types or lists `Notification`. It carries no content and says only that the inbox changed; the app reads the notice
-   over its own connection.
+   over its own connection. It is sent with a `Topic` (RFC 8030, 5.4) – one per subscription and urgency, which tells the
+   push service nothing –, so that a device that was away gets the newest alone, and a repeated one once.
 5. **Mail:** through the server's mail queue where it keeps mail, otherwise through the configured notification relay;
    without a configured sender address (`mail.notification_from`) there is no mail channel. Mail is written as text
    and HTML. It carries `List-Unsubscribe` and `List-Unsubscribe-Post` (RFC 8058), which switch off that kind's mail
@@ -103,18 +104,35 @@ by mail and cannot be switched off.
    texts. A tenant MAY switch off texts in mail; mail then names only the program and the group text and links to the
    inbox.
 6. **The worker** runs a job of the queue (KPR 0018) whenever a recipient has something due; it is added in the
-   transaction that stores the notice. The job takes the recipient's due deliveries with `FOR UPDATE SKIP LOCKED`, one
-   per transaction, and a collection together, so that several processes send each once. A program without a queue asks
-   for what is due on a timer. A failed delivery is retried five times, waiting 2,
-   4, 8 … minutes; then it is marked `undelivered` in the inbox.
+   transaction that stores the notice. A program without a queue asks for what is due on a timer; one with a queue
+   does so every minute, for what no job is left for. Both deliver the same way (section 2.1).
+   A delivery is tried five times, waiting 2, 4, 8 … minutes in between; then it is marked `undelivered` in the inbox.
 7. **Limits per recipient**, counted from the stored notices and deliveries:
    - at most 20 mails an hour outside security kinds; the rest move into the next collection;
    - at most 500 notices per program and recipient a day; beyond that, a program's notices are refused with a problem
      the program sees.
 
+### 2.1 At least once
+
+Mail and push are sent **at least once**. Nothing is locked while the way out takes its time:
+
+1. A short transaction takes a due delivery – or all collected mail of the recipient that is due, so that a collection
+   runs once – for a **lease** of 5 minutes: the end of the lease becomes its `due`.
+2. It is sent, for at most 2 minutes, outside any transaction. What takes longer counts as failed.
+3. A second transaction records what became of it, only if the delivery still has the `due` of step 1.
+
+- Several processes send each delivery once, as long as none of them dies.
+- A process that dies between sending and step 3, or whose mail server accepts a mail after the 2 minutes, leaves a delivery
+  that **is sent again**. After a crash that is when the lease ends. What was taken and never recorded counts as a try.
+- A mail MUST have the same `Message-ID` each time it is sent: a hash of the ids of its notices and of when each got its
+  present content, at the domain of the sender's address. Receivers can fold the repeat; not all of them do.
+- A notice that is replaced while it is sent loses its delivery and gets a new one: the newer content is sent, with another
+  `Message-ID`. Of a recipient who is erased meanwhile nothing is recorded.
+
 ## 3. Rust interface
 
-`Notify` declares kinds, sends notices in the caller's transaction, and reads and changes the inbox and the preferences.
+`Notify` declares kinds, sends notices in the caller's transaction – or, where there is no cause to go with, in one of
+its own –, and reads and changes the inbox and the preferences. It works in PostgreSQL and in SQLite (KPR 0025).
 `decide` is a pure function.
 
 Who recipients are, and how mail and push are sent, the embedding program supplies through the traits `Recipients`,
@@ -178,12 +196,15 @@ Tables, in kernoid's database or in the program's schema when embedded:
 | `notify_recipients` | the inbox's modseq per recipient |
 | `notify_notices` | the fields of section 1; content sealed at rest, or the sealed bytes as they came |
 | `notify_destroyed` | destroyed notices, for `/changes` |
-| `notify_deliveries` | notice, channel, state, when |
+| `notify_deliveries` | notice, recipient, channel, state, tries, when it is due or its lease ends |
 | `notify_preferences` | scope, program, kind, setting |
 | `notify_unsubscribe` | one-click tokens by their SHA-256 |
 
-Notices leave after `expires`, or 90 days after they were archived (a setting per tenant). Every change `NOTIFY`s the
-channel the JMAP push stream listens on (KPR 0002, 11.1).
+Notices leave after `expires`, or 90 days after they were archived (a setting per tenant). Every change wakes
+who waits for changes of `notify_recipients` (KPR 0025, 3), and with them the JMAP push stream (KPR 0002, 11.1).
+
+The inbox is read by a position, as JMAP and the HTTP API ask for it; the store goes there from key to key, newest first
+and by id among those of one moment.
 
 The service `notifications` is on by default; switched off, there are no routes, no JMAP capability and no worker.
 

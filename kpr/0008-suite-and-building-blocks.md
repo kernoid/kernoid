@@ -285,10 +285,10 @@ WebAuthn RP ID stays the same. The steps are in `docs/building-on-kernoid.md`.
 | 0018 | jobs, schedules, runners | `kernoid-jobs` | `kernoid-platform`, feature `jobs`; the program `kernoid-runner` |
 | 0019 | notifications | a module of `kernoid-client`, `kernoid_shell` | `kernoid-platform`, feature `notify` |
 | 0020 | privacy and retention | `kernoid-privacy` | `kernoid-platform`, feature `privacy` |
-| 0021 | quotas and limits | – (pure functions in the server part) | `kernoid-platform`, feature `limits` (**OPEN**) |
+| 0021 | quotas and limits | – (pure functions in the server part) | `kernoid-platform`, feature `limits` |
 
-kernoid uses the blocks itself: its notices use notifications, its worker jobs, its identity erasure. No part of
-kernoid uses search, access or evidence packages; limits are not built yet (**OPEN**).
+kernoid uses the blocks itself: its notices use notifications, its worker jobs, its stores erasure, its sending, links and
+requests limits. No part of kernoid uses search, access or evidence packages.
 
 ## 15. Conventions for server parts
 

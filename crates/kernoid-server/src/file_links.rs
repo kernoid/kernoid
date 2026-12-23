@@ -521,12 +521,7 @@ pub async fn notice_arrivals(
             content: kernoid_platform::notify::NewContent::Texts { texts, link: None },
             expires: None,
         };
-        let result = async {
-            let mut connection = notify.pool().acquire().await?;
-            notify.send(&mut connection, notice).await
-        }
-        .await;
-        match result {
+        match notify.send_now(notice).await {
             Ok(_) => sent += 1,
             Err(error) => tracing::warn!(%error, link = %arrivals.link, "a notice of files added through a link"),
         }

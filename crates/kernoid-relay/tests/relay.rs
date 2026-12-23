@@ -69,10 +69,15 @@ fn alone(db: Db) -> Setup {
 
 /// The same, with large originals in PostgreSQL instead of object storage when `database` (`[blob] kind = "database"`).
 async fn setup_with(pool: &PgPool, database: bool) -> Setup {
+    setup_as(pool, pool.clone(), database).await
+}
+
+/// The same, with accounts the owner of the database made and all else done through `pool`.
+async fn setup_as(owner: &PgPool, pool: PgPool, database: bool) -> Setup {
     let (instance, tenant, account) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-    sqlx::query!("INSERT INTO instances (id, name) VALUES ($1, 'Test')", instance).execute(pool).await.unwrap();
+    sqlx::query!("INSERT INTO instances (id, name) VALUES ($1, 'Test')", instance).execute(owner).await.unwrap();
     sqlx::query!("INSERT INTO tenants (id, instance_id, name) VALUES ($1, $2, 'Firma')", tenant, instance)
-        .execute(pool)
+        .execute(owner)
         .await
         .unwrap();
     sqlx::query!(
@@ -80,7 +85,7 @@ async fn setup_with(pool: &PgPool, database: bool) -> Setup {
         account,
         tenant
     )
-    .execute(pool)
+    .execute(owner)
     .await
     .unwrap();
     let founder = Founder { tenant, account };
@@ -387,6 +392,42 @@ impl kernoid_privacy::holder::ArchiveWriter for Entries {
     fn end(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+/// Founding, asking to join, being taken in and being erased, with no more than `kernoid_grant_runtime` gives (what
+/// streams need: `the_runtime_role_is_enough` in `streams.rs`).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+#[allow(clippy::disallowed_methods, reason = "a role of the test and its grants")]
+async fn the_runtime_role_joins_and_erases(pool: PgPool) {
+    const ROLE: &str = "kernoid_relay_test_joining";
+    let run = async |sql: String| sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.map(drop);
+    run(format!("DROP ROLE IF EXISTS {ROLE}")).await.ok();
+    run(format!("CREATE ROLE {ROLE}")).await.unwrap();
+    run(format!("SELECT kernoid_grant_runtime('{ROLE}')")).await.unwrap();
+    let as_role = sqlx::postgres::PgPoolOptions::new()
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query(sqlx::AssertSqlSafe(format!("SET ROLE {ROLE}"))).execute(conn).await.map(drop)
+            })
+        })
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    an_open_relay_lets_anyone_found_and_devices_ask_to_join(setup_as(&pool, as_role.clone(), true).await).await;
+    run("DELETE FROM relay_spaces".into()).await.unwrap();
+
+    let relay = setup_as(&pool, as_role.clone(), true).await;
+    let laptop = HybridKeys::generate(D);
+    relay.found(&laptop, None).await;
+    assert_eq!(relay.keep(&laptop, 200 * 1024).await.0, StatusCode::CREATED);
+    let holder = kernoid_relay::holder::RelayHolder::new(relay.relay.clone());
+    let subject = Subject { owner: relay.founder.tenant.to_string(), id: relay.founder.account.to_string() };
+    holder.erase(&subject, &Scope::default()).await.unwrap();
+    assert!(relay.relay.spaces(relay.founder.tenant).await.unwrap().is_empty());
+
+    as_role.close().await;
+    run(format!("DROP OWNED BY {ROLE}")).await.unwrap();
+    run(format!("DROP ROLE {ROLE}")).await.unwrap();
 }
 
 #[sqlx::test(migrations = false)]

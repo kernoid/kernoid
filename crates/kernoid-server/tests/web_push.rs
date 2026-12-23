@@ -141,7 +141,7 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
         }
     }
     let callers = Callers::new(identity.clone(), kernoid_config::Services::default());
-    tokio::spawn(pusher.run(events.clone(), jmap.clone(), callers, stop.clone()));
+    tokio::spawn(pusher.clone().run(events.clone(), jmap.clone(), callers, stop.clone()));
     let state = AppState::new(pool.clone(), blobs, identity.clone(), oidc).with_jmap(jmap, events);
     let app = router(state, Router::new(), &Http::default());
     let authorization = format!("Basic {}", STANDARD.encode(format!("alice@firma.de:{app_password}")));
@@ -276,6 +276,21 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
     groupware.create_calendar(alice, NewCalendar { name: "Gone".into(), ..Default::default() }).await.unwrap();
     assert!(quiet(&mut received).await);
     identity.set_account_active(alice, true, "test").await.unwrap();
+    // Of the pushes that the inbox changed only the newest counts (KPR 0019, 2). The first device wants mail alone.
+    let mut topics = Vec::new();
+    for state in ["s1", "s2"] {
+        use kernoid_platform::notify::{Pusher, Urgency};
+        Pusher::push(&pusher, &account, state, Urgency::Normal).await.unwrap();
+        let pushed = loop {
+            let pushed = next(&mut received).await;
+            if pushed.headers.contains_key("topic") {
+                break pushed;
+            }
+        };
+        assert_eq!(serde_json::from_slice::<Value>(&pushed.body).unwrap()["changed"][&account]["Notification"], state);
+        topics.push(pushed.headers["topic"].clone());
+    }
+    assert_eq!(topics[0], topics[1]);
     api(json!([["PushSubscription/set", { "destroy": [everything] }, "0"]])).await;
 
     // A subscription the push service forgot is removed at the next push.
@@ -403,6 +418,7 @@ async fn a_device_of_a_login_for_tasks_is_woken_for_tasks_alone(pool: PgPool) {
     let pushed = next(&mut received).await;
     assert_eq!(pushed.headers["urgency"], "high");
     assert_eq!(serde_json::from_slice::<Value>(&pushed.body).unwrap(), alert);
+    assert!(pushed.headers.get("topic").is_none(), "each alert counts");
     let set =
         api(json!([["PushSubscription/set", { "update": { &id: { "types": ["TaskAlert", "Task"] } } }, "0"]])).await;
     assert!(set[0][1]["updated"].get(&id).is_some(), "{set}");

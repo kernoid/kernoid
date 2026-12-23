@@ -446,8 +446,7 @@ pub(crate) async fn program_send(
     if !may {
         return Err(Refusal::Forbidden);
     }
-    let mut connection = notify.pool().acquire().await.map_err(NotifyError::from)?;
-    Ok(notify.send(&mut connection, notice).await?)
+    Ok(notify.send_now(notice).await?)
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]

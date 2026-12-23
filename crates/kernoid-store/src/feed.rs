@@ -26,6 +26,9 @@ const MAX_MESSAGE: usize = 7900;
 /// What processes until 0.9 announce changes on: heard too, so that nothing is missed while they are replaced.
 const UNTIL_0_9: &str = "kernoid_mail";
 
+/// The channel of notices (KPR 0019) before `_` and the schema, as `kernoid-db` names it: whose inbox changed.
+pub const NOTICES: &str = "kernoid_notices";
+
 /// Notifications not taken yet before the slowest listener misses some (it then reads the state anew).
 const BUFFER: usize = 4096;
 
@@ -101,7 +104,8 @@ impl Feed {
 
     async fn hear(&self, pool: &PgPool) -> sqlx::Result<std::convert::Infallible> {
         let mut listener = PgListener::connect_with(pool).await?;
-        listener.listen_all([CHANNEL, MESSAGES, UNTIL_0_9]).await?;
+        let schema = sqlx::query_scalar!("SELECT current_schema()::text").fetch_one(pool).await?.unwrap_or_default();
+        listener.listen_all([CHANNEL, MESSAGES, UNTIL_0_9, &format!("{NOTICES}_{schema}")]).await?;
         loop {
             let notification: PgNotification = listener.recv().await?;
             if notification.channel() == MESSAGES {

@@ -40,6 +40,7 @@ struct Setup {
 }
 
 async fn setup(pool: &PgPool) -> Setup {
+    kernoid_platform::notify::migrate(&pool.clone().into()).await.unwrap();
     let events = EventStore::new(pool.clone());
     let main = MainKeys::new(Key::random().unwrap(), Vec::new());
     let identity = Identity::with_secrets(events.clone(), main.clone());
