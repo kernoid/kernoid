@@ -5,6 +5,7 @@
 
 use kernoid_mail::StoreChange;
 use serde::Serialize;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
@@ -227,6 +228,19 @@ impl Groupware {
     /// Everything that takes events, tasks or journals, by sort order and name.
     pub async fn calendars(&self, account: Uuid) -> Result<Vec<CalendarInfo>> {
         let mut read = self.read(account).await?;
+        let tenant = read.tenant();
+        let calendars = self.calendars_on(read.connection(), tenant, account).await?;
+        read.finish().await?;
+        Ok(calendars)
+    }
+
+    /// The same, read on a connection the caller has.
+    pub(crate) async fn calendars_on(
+        &self,
+        connection: &mut PgConnection,
+        tenant: Uuid,
+        account: Uuid,
+    ) -> Result<Vec<CalendarInfo>> {
         let rows = sqlx::query!(
             r#"SELECT c.id, c.resource_name, c.dead_properties, c.name, c.description, c.color, c.sort_order, c.timezone, c.components, c.is_default,
                       c.is_default_tasks, c.is_subscribed, c.is_visible, c.task_alerts, c.collection_key,
@@ -236,10 +250,8 @@ impl Groupware {
                FROM calendars c WHERE c.account_id = $1 ORDER BY c.sort_order, c.name, c.id"#,
             account,
         )
-        .fetch_all(read.connection())
+        .fetch_all(connection)
         .await?;
-        let tenant = read.tenant();
-        read.finish().await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             let task_alerts = match &row.task_alerts {

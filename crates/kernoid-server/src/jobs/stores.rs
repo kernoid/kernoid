@@ -273,9 +273,9 @@ mod data {
                 let before = kept_since(days);
                 let prune = |limit| kernoid_groupware::prune_changes(&db, before, limit);
                 round.drain("pruning the calendar and contacts journal", None, prune).await;
-                let remove = |limit| kernoid_groupware::prune_notifications(&db, limit);
+                let remove = |limit| groupware.prune_notifications(limit);
                 round.drain("removing old calendar notifications", None, remove).await;
-                let remove = |limit| kernoid_groupware::prune_task_notifications(&db, limit);
+                let remove = |limit| groupware.prune_task_notifications(limit);
                 round.drain("removing old task notifications", None, remove).await;
                 let remove = |limit| kernoid_groupware::prune_personal(&db, limit);
                 round.drain("removing what people kept about tasks no longer shared with them", None, remove).await;

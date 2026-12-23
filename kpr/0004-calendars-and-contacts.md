@@ -59,6 +59,8 @@ PostgreSQL holds in the clear only what finding needs:
   whether the account organizes it;
 - **contacts:** the `UID`, the kind (`individual`, `group`, …) and the email addresses (lower case).
 
+A resource keeps its `UID` and its kind: an event does not become a task, nor the other way round.
+
 Everything else – text matches, exact times of recurring instances – is decided after opening the candidates the index
 finds. Recurrences are expanded in the calendar's time zone for floating times. An override with `RANGE=THISANDFUTURE`
 changes its instance and all later ones without an override of their own: they are moved by as much as it is – on the clock,
@@ -113,7 +115,7 @@ An event's **ETag** is the `modseq` of its last change.
 
 When scheduling changes an event (section 7), a **notification** records it for the account – which event, what
 changed, by whom – as JMAP's `CalendarEventNotification`. The account destroys notifications; they are removed after
-30 days.
+30 days, which `CalendarEventNotification/changes` tells like any other destruction.
 
 ## 7. Scheduling
 
@@ -519,7 +521,7 @@ When someone else creates, changes or destroys a task in a list a person subscri
 it, kept 30 days like those of section 6. It never contains personal properties; a change of only those makes none.
 For `private` and `secret` tasks only the owner gets one.
 
-A person has at most 1000 per account; the oldest go first. A notification whose task or patch would be larger than
+A person has at most 1000 per account; the oldest go first; `TaskNotification/changes` tells of all that go. A notification whose task or patch would be larger than
 128 KiB says who changed which task, and leaves out how.
 
 ## 17. Encrypted task lists

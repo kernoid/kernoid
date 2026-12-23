@@ -41,11 +41,11 @@ pub use contact::ContactInfo;
 pub use event::{EventChange, EventInfo, Written};
 pub use itip::{ScheduleRefusal, Scheduled};
 pub use kernoid_mail::Changes;
-pub use notification::{NotificationInfo, prune_notifications};
+pub use notification::NotificationInfo;
 pub use personal::prune_personal;
 pub use principal::PrincipalInfo;
 pub use privacy::Viewer;
-pub use tasks::{ListPersonal, TaskNotification, TaskQuery, prune_task_notifications};
+pub use tasks::{ListPersonal, TaskNotification, TaskQuery};
 pub use transfer::Imported;
 
 use kernoid_mail::{Mail, MailError, StoreChange, StoreRead};

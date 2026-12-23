@@ -184,7 +184,7 @@ impl Groupware {
         for row in rows {
             let from = since[&row.id].max(now - MISSED);
             let people = subscribers.iter().filter(|subscriber| subscriber.list == row.list);
-            let next = match self.look(&row, people, &mut seen, from, now, &mut out.alerts).await {
+            let next = match self.look(&mut out.tx, &row, people, &mut seen, from, now, &mut out.alerts).await {
                 Ok(next) => next,
                 // It must not hold up the others.
                 Err(error) => {
@@ -218,9 +218,12 @@ impl Groupware {
         Ok(out)
     }
 
-    /// Adds what is due of a task from `since` until `now`, for everybody who has the list; when to look again.
+    /// Adds what is due of a task from `since` until `now`, for everybody who has the list; when to look again. Reads on
+    /// the caller's connection: one more from the pool, while it holds a transaction, may never come.
+    #[allow(clippy::too_many_arguments)]
     async fn look(
         &self,
+        connection: &mut PgConnection,
         row: &Row,
         people: impl Iterator<Item = &Subscriber>,
         seen: &mut HashMap<(Uuid, Uuid), Vec<CalendarInfo>>,
@@ -243,15 +246,15 @@ impl Groupware {
                 if privacy::shown(&text) != Shown::Whole {
                     continue;
                 }
-                let own = self.personal(viewer, row.tenant, &[row.id]).await?;
+                let own = self.personal(&mut *connection, viewer, row.tenant, &[row.id]).await?;
                 ical::parse(&Self::with_personal(&text, own.get(&row.id))?)
             };
             let calendar = calendar.map_err(|_| GroupwareError::Unreadable)?;
             let lists = match seen.entry((*person, row.account)) {
                 std::collections::hash_map::Entry::Occupied(known) => known.into_mut(),
                 std::collections::hash_map::Entry::Vacant(new) => {
-                    let lists = self.calendars(row.account).await?;
-                    new.insert(self.as_seen(viewer, lists).await?)
+                    let lists = self.calendars_on(connection, row.tenant, row.account).await?;
+                    new.insert(self.as_seen(&mut *connection, viewer, lists).await?)
                 }
             };
             let Some(list) = lists.iter().find(|list| list.id == row.list) else { continue };

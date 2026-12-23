@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use kernoid_mail::StoreChange;
 use kernoid_pim::{Component, Property, expand, ical, jscalendar, time};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
 
 use crate::{Groupware, GroupwareError, Result, Viewer};
@@ -197,7 +197,13 @@ fn path(tenant: Uuid, user: Uuid, task: Uuid) -> String {
 
 impl Groupware {
     /// What the viewer, a guest, keeps about these tasks.
-    pub(crate) async fn personal(&self, viewer: Viewer, tenant: Uuid, tasks: &[Uuid]) -> Result<HashMap<Uuid, Stored>> {
+    pub(crate) async fn personal(
+        &self,
+        connection: impl PgExecutor<'_>,
+        viewer: Viewer,
+        tenant: Uuid,
+        tasks: &[Uuid],
+    ) -> Result<HashMap<Uuid, Stored>> {
         if viewer.is_owner() || tasks.is_empty() {
             return Ok(HashMap::new());
         }
@@ -206,7 +212,7 @@ impl Groupware {
             viewer.user(),
             tasks,
         )
-        .fetch_all(self.pool())
+        .fetch_all(connection)
         .await?;
         let mut out = HashMap::with_capacity(rows.len());
         for row in rows {

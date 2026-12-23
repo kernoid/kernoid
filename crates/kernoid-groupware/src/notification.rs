@@ -128,16 +128,37 @@ impl Groupware {
         change.commit().await?;
         Ok(())
     }
-}
 
-/// Removes notifications older than 30 days (KPR 0004, 6); returns how many went. For the worker.
-pub async fn prune_notifications(pool: &kernoid_store::PgPool, limit: i64) -> Result<u64> {
-    let gone = sqlx::query!(
-        "DELETE FROM calendar_notifications WHERE id IN (
-             SELECT id FROM calendar_notifications WHERE created_at < now() - interval '30 days' LIMIT $1)",
-        limit
-    )
-    .execute(pool)
-    .await?;
-    Ok(gone.rows_affected())
+    /// Removes notifications older than 30 days (KPR 0004, 6), told to clients as destroyed; returns how many went.
+    /// For the worker.
+    pub async fn prune_notifications(&self, limit: i64) -> Result<u64> {
+        let old = sqlx::query!(
+            r#"SELECT account_id, array_agg(id) AS "ids!" FROM (
+                   SELECT account_id, id FROM calendar_notifications WHERE created_at < now() - interval '30 days'
+                   LIMIT $1) AS old
+               GROUP BY account_id"#,
+            limit
+        )
+        .fetch_all(self.pool())
+        .await?;
+        let mut removed = 0;
+        for old in old {
+            let mut change = self.change(old.account_id).await?;
+            let gone =
+                sqlx::query_scalar!("DELETE FROM calendar_notifications WHERE id = ANY($1) RETURNING id", &old.ids)
+                    .fetch_all(change.connection())
+                    .await?;
+            if gone.is_empty() {
+                continue;
+            }
+            let modseq = change.next_modseq().await?;
+            for id in &gone {
+                let entry = Entry::new(ObjectType::Notification, *id, Change::Destroyed);
+                changes::record(change.connection(), old.account_id, modseq, entry).await?;
+            }
+            change.commit().await?;
+            removed += gone.len() as u64;
+        }
+        Ok(removed)
+    }
 }

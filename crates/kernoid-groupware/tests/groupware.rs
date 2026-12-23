@@ -376,6 +376,14 @@ async fn calendars_and_address_books_go_out_and_in(pool: PgPool) {
     assert!(exported.contains("UID:urn:uuid:"));
 }
 
+#[allow(clippy::disallowed_methods)] // a test's fixture
+async fn age_notifications(pool: &PgPool) {
+    sqlx::query("UPDATE calendar_notifications SET created_at = now() - interval '31 days'")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn invitations_travel_and_answers_come_back(pool: PgPool) {
     let setup = setup(pool.clone()).await;
@@ -403,6 +411,13 @@ async fn invitations_travel_and_answers_come_back(pool: PgPool) {
     assert_eq!(bobs.len(), 1, "the invitation is in Bob's default calendar");
     let notes = groupware.notifications(bob).await.unwrap();
     assert_eq!(notes[0].changed_by, "alice@firma.example");
+    // Grown old it goes, and who follows the changes is told.
+    let state = groupware.state(bob).await.unwrap();
+    assert_eq!(groupware.prune_notifications(10).await.unwrap(), 0);
+    age_notifications(&pool).await;
+    assert_eq!(groupware.prune_notifications(10).await.unwrap(), notes.len() as u64);
+    let told = groupware.changes(Viewer::owner(bob), ObjectType::Notification, &[], state, None).await.unwrap();
+    assert!(told.destroyed.contains(&notes[0].id));
     let queued = setup.groupware.mail().queue(10).await.unwrap();
     assert_eq!(queued.iter().map(|q| q.address.as_str()).collect::<Vec<_>>(), ["carol@remote.example"]);
     let inbox = setup.groupware.mail().mailboxes(bob).await.unwrap();

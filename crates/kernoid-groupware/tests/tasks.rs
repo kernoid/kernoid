@@ -2,18 +2,22 @@
 //! Task lists and tasks (KPR 0004, 11, 12, 14, 16 and 20) against PostgreSQL; set `DATABASE_URL` as for the other
 //! crates' tests.
 
-use std::{collections::HashMap, sync::Arc, sync::Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use jiff::{SignedDuration, Timestamp};
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_groupware::{
     CalendarUpdate, Expect, Groupware, GroupwareError, ListPersonal, NewCalendar, ObjectType, Side, TaskQuery, Viewer,
-    prune_personal, prune_task_notifications,
+    prune_personal,
 };
 use kernoid_mail::{Limits, Mail};
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
-use sqlx::PgPool;
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 
 const WHO: &str = "operator";
@@ -279,6 +283,21 @@ async fn a_shared_list_looks_as_each_person_wants(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_event_does_not_become_a_task(pool: PgPool) {
+    let setup = setup(pool).await;
+    let (alice, groupware) = (setup.account("alice").await, &setup.groupware);
+    let viewer = Viewer::owner(alice);
+    let new = NewCalendar { name: "Both".into(), ..NewCalendar::default() };
+    let both = groupware.create_calendar(alice, new).await.unwrap();
+    let id = groupware.put_event(viewer, both, "e.ics", &event("e"), Expect::New).await.unwrap().event.id;
+    let put = groupware.put_event(viewer, both, "e.ics", &task("e", ""), Expect::Any).await;
+    assert!(matches!(put, Err(GroupwareError::Invalid(_))), "{put:?}");
+    let replaced = groupware.replace_event(viewer, id, &task("e", "")).await;
+    assert!(matches!(replaced, Err(GroupwareError::Invalid(_))), "{replaced:?}");
+    assert!(groupware.event_data(viewer, &[id]).await.unwrap()[0].1.contains("BEGIN:VEVENT"));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn subscribers_are_told_what_others_did(pool: PgPool) {
     let setup = setup(pool.clone()).await;
     let (alice, bob, carol) = (setup.account("alice").await, setup.account("bob").await, setup.account("carol").await);
@@ -330,9 +349,18 @@ async fn subscribers_are_told_what_others_did(pool: PgPool) {
     assert!(matches!(refused, Err(GroupwareError::NotFound(_))));
     groupware.destroy_task_notification(bob, gone[0].id).await.unwrap();
     assert_eq!(notes(bob).await.len(), state_private);
+    // Those that grew old are destroyed for whose they were, and for nobody else.
+    let old: Vec<Uuid> = notes(bob).await.iter().map(|note| note.id).collect();
+    let state = groupware.state(alice).await.unwrap();
     setup.sql("UPDATE task_notifications SET created_at = now() - interval '31 days'".into()).await;
-    assert!(prune_task_notifications(&pool, 100).await.unwrap() > 0);
+    assert!(groupware.prune_task_notifications(100).await.unwrap() > 0);
     assert!(notes(bob).await.is_empty() && notes(owner).await.is_empty());
+    let within = [list, hers];
+    let told = groupware.changes(bob, ObjectType::TaskNotification, &within, state, None).await.unwrap();
+    assert_eq!(HashSet::<Uuid>::from_iter(told.destroyed), HashSet::from_iter(old));
+    let told = groupware.changes(carol, ObjectType::TaskNotification, &within, state, None).await.unwrap();
+    assert!(told.destroyed.is_empty());
+    assert_eq!(groupware.prune_task_notifications(100).await.unwrap(), 0);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -424,6 +452,26 @@ fn stamp(at: Timestamp) -> String {
 
 fn minutes(minutes: i64) -> SignedDuration {
     SignedDuration::from_mins(minutes)
+}
+
+/// The worker holds a transaction while it looks for alerts: it must get on without another connection.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn alerts_are_found_on_one_connection(pool: PgPool) {
+    let options = PgPoolOptions::new().max_connections(2).acquire_timeout(Duration::from_secs(5));
+    let small = options.connect_with((*pool.connect_options()).clone()).await.unwrap();
+    let setup = setup(small.clone()).await;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let groupware = &setup.groupware;
+    let list = groupware.default_task_list(alice).await.unwrap().id;
+    setup.share(alice, list, bob, "write").await;
+    let guest = Viewer::of(bob, alice);
+    let subscribe = ListPersonal { is_subscribed: Some(true), ..ListPersonal::default() };
+    groupware.update_list_personal(guest, list, subscribe).await.unwrap();
+    let start = Timestamp::now() + minutes(60);
+    let text = task("t", &format!("DTSTART:{}\r\n{ALARM}", stamp(start)));
+    groupware.create_task(guest, list, &text).await.unwrap();
+    let _taken = small.acquire().await.unwrap();
+    assert_eq!(due(groupware, start - minutes(15)).await, vec![(bob, "t".to_owned(), None)]);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
