@@ -76,7 +76,8 @@ is lifted: `POST /v1/privacy/holds` with `account`, `kind` or `object`, a `reaso
 `GET /v1/privacy/kinds` lists the kinds, with where each lies: `server`, or `end_to_end` for what the server cannot read.
 An `object` is an email, a thread, a mailbox, a file, a folder, a vault, a calendar, a task list, an address book, an
 entry of one, or a space, by the id JMAP shows for it; a hold on one of those that contain others covers what is in it.
-`DELETE /v1/privacy/holds/<id>` lifts a hold.
+The list of holds shows such an object by its id and its kind (`object_kind`, none for holds set before 0.10), not by its
+name or whose it is. `DELETE /v1/privacy/holds/<id>` lifts a hold.
 
 - **An erasure** takes what is not held; the rest stays, out of use, and is erased when the hold ends. The trash is not
   emptied by its retention meanwhile.

@@ -2532,6 +2532,11 @@ type PrivacyHold {
 	book, an entry of one, or a space. When its account is erased, what is of the same kind is kept with it.
 	"""
 	object: String
+	"""
+	The kind of data the object is of, as the inventory names it; nothing else of the object is told. None for holds
+	set before 0.10.
+	"""
+	objectKind: String
 	reason: String!
 	"""
 	None: until it is lifted.

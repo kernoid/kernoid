@@ -1228,6 +1228,7 @@ const de: Record<string, string> = {
   "Hold an account": "Konto sperren",
   "{kind} of everyone": "{kind} aller Konten",
   "a single object: {id}": "ein einzelnes Objekt: {id}",
+  "a single object ({kind}): {id}": "ein einzelnes Objekt ({kind}): {id}",
   "Hold a single object": "Ein einzelnes Objekt sperren",
   "A single object, with what is in it": "Ein einzelnes Objekt samt Inhalt",
   "Id or link": "Kennung oder Link",

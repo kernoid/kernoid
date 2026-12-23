@@ -222,7 +222,9 @@ fn versions() -> Vec<Vec<Step>> {
             index: Index::new("by_done").up("instance_id").up("owner").up("done_at"),
         },
     ];
-    vec![first.into_iter().map(Step::Create).collect(), second]
+    // Holds set before have none.
+    let third = vec![Step::AddField { to: "privacy_holds", field: Field::text("object_kind").optional() }];
+    vec![first.into_iter().map(Step::Create).collect(), second, third]
 }
 
 /// Holds the policy of `tenant` still until the transaction ends: no hold is set, and whether its people may ask for

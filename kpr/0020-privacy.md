@@ -282,7 +282,8 @@ folder, a vault (its node or its space); a calendar, a task list, an address boo
 of an encrypted collection; a space of the relay. The API sets a hold on one only if it is there in the tenant (404 otherwise); a
 program's own objects are held through `kernoid_platform::privacy`. A hold on a container covers what is in it
 while the hold is in force – also what is moved out of it meanwhile, into the trash for instance –, and one on a thread its emails; one
-on a mailbox does not cover the mailboxes below it. Setting and lifting holds requires `privacy.manage` and is an event of the tenant.
+on a mailbox does not cover the mailboxes below it. With the hold the kind the object is of is kept and shown; its name
+and whose it is are not: who sets holds is not to read what people have. Setting and lifting holds requires `privacy.manage` and is an event of the tenant.
 
 ### 5.3 Effects
 
@@ -311,7 +312,8 @@ on a mailbox does not cover the mailboxes below it. Setting and lifting holds re
 - Not covered are what stores make and remove themselves: notices of changes to calendars, alerts, Sieve scripts, the
   queue of mail to be sent. Mail that is held is not encrypted afterwards (KPR 0006), as that replaces it.
 - A look for holds is part of the query that opens or locks the store, so it costs no round trip where there is none. A
-  hold set in the same moment as a deletion MAY miss it.
+  hold set in the same moment as a deletion MAY miss it: setting one takes no store, so a deletion that looked before does
+  not wait for it. To close this, setting a hold would have to wait for every store of the tenant.
 - A request on held data restricts it: the holders' `restrict` hides it from the subject's views, search and
   processing. Only an administrator's export for the reason of the hold reads it.
 - When the hold ends, scheduled erasures run.

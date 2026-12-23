@@ -5946,6 +5946,11 @@ export interface components {
                  *     book, an entry of one, or a space. When its account is erased, what is of the same kind is kept with it.
                  */
                 object?: string | null;
+                /**
+                 * @description The kind of data the object is of, as the inventory names it; nothing else of the object is told. None for holds
+                 *     set before 0.10.
+                 */
+                object_kind?: string | null;
                 reason: string;
                 set_at: components["schemas"]["DateTime"];
                 set_by: string;
@@ -6816,6 +6821,11 @@ export interface components {
              *     book, an entry of one, or a space. When its account is erased, what is of the same kind is kept with it.
              */
             object?: string | null;
+            /**
+             * @description The kind of data the object is of, as the inventory names it; nothing else of the object is told. None for holds
+             *     set before 0.10.
+             */
+            object_kind?: string | null;
             reason: string;
             set_at: components["schemas"]["DateTime"];
             set_by: string;
