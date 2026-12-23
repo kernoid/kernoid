@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A relay of end-to-end encrypted spaces by itself (docs/relay.md): one container, one file of SQLite in a volume – no
+# accounts, no PostgreSQL. relay.yaml is the relay of an installation of kernoid, whose accounts found the spaces.
+#   docker compose -f relay-alone.yaml up -d
+#   docker compose -f relay-alone.yaml exec relay kernoid-relay keys add "Ada's team"
+# prints a founding key: who holds it founds spaces. Reached here at http://127.0.0.1:8480 only: put a reverse proxy with
+# HTTPS in front, and name its address in KERNOID_RELAY__HTTP__TRUSTED_PROXIES.
+name: kernoid-relay-alone
+
+services:
+  relay:
+    image: ${KERNOID_RELAY_IMAGE:-ghcr.io/kernoid/kernoid-relay:0.10.0}
+    pull_policy: missing
+    environment:
+      # The programs whose spaces the relay keeps, by the scheme of their signed requests – each program's own.
+      KERNOID_RELAY__DOMAINS: '["kernoid", "example"]'
+      # Who founds spaces: "key", "anyone" or "nobody".
+      KERNOID_RELAY__FOUNDING: key
+    volumes:
+      - data:/data
+    ports:
+      - "127.0.0.1:8480:8480"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  data:

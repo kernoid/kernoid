@@ -49,6 +49,43 @@ async fn sqlite_answers_as_memory_does() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_is_whole_while_others_write() {
+    let folder = Folder::new("backup");
+    let notes = Collection::new("notes").field(Field::int("id")).field(Field::int("twin")).key(&["id"]);
+    let part = Part::declare("notes", vec![vec![Step::Create(notes)]]).unwrap();
+    let sqlite = SqliteDb::open(folder.0.join("db")).await.unwrap();
+    let db: Db = sqlite.clone().into();
+    db.migrate(&part).await.unwrap();
+    let writing = tokio::spawn({
+        let (db, notes) = (db.clone(), part.of("notes").clone());
+        async move {
+            for id in 0..200_i64 {
+                // Two at a time: a copy has both or neither.
+                let mut tx = db.begin(kernoid_db::Isolation::Locked).await.unwrap();
+                for id in [id, -id - 1] {
+                    tx.insert(&notes, Object::new().set("id", id).set("twin", -id - 1)).await.unwrap();
+                }
+                tx.commit().await.unwrap();
+            }
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let copy = folder.0.join("copy.db");
+    sqlite.backup(&copy).await.unwrap();
+    writing.await.unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let copied: Db = SqliteDb::open(&copy).await.unwrap().into();
+    copied.ready(&part).await.unwrap();
+    assert_eq!(copied.count(part.of("notes").all(), 1000).await.unwrap() % 2, 0);
+    assert_eq!(db.count(part.of("notes").all(), 1000).await.unwrap(), 400);
+    assert!(sqlite.backup(&copy).await.is_err(), "a file that is there stays as it is");
+}
+
 /// One build holds sqlx's SQLite and rusqlite's, linked to the same library, and each reads what the other wrote.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_and_a_server_share_a_file() {

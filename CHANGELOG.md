@@ -26,6 +26,13 @@ reactivates the account.
   they go with it (`with_mail`), also when `mail` is granted or revoked; with a rule of their own the two are apart. Without
   mail there are no invitations: JMAP refuses a change that would send one with `noSupportedScheduleMethods`. Emails for
   reminders and notices reach people without a mailbox here at the address they confirmed.
+- **A relay by itself, ready to run** (KPR 0012, 14; KPR 0025, 2): the program `kernoid-relay` keeps the end-to-end
+  encrypted spaces of the programs one names in one file of SQLite – or in PostgreSQL –, without accounts and object
+  storage. Holders of a founding key found spaces, or anyone, or nobody; with limits of storage and requests, backups
+  while it runs, and TLS. `cargo install kernoid-relay --locked --no-default-features --features program`, the image
+  `ghcr.io/kernoid/kernoid-relay`, a Nix package and NixOS module, or `kernoid relay-alone` with the same commands. New page
+  [A relay by itself](https://kernoid.dev/relay/). For programs with a relay of their own: `Relay::with_space_quota`,
+  `with_max_spaces` and `remove_expired_requests`, `Founders::refusal`, and `SqliteDb::backup` in `kernoid-db`.
 - **Deleting accounts and tenants for good** (KPR 0024, 4; migration 0150): `DELETE /v1/accounts/{id}`,
   `/v1/service-accounts/{id}` and `/v1/instance/tenants/{id}`, GraphQL `removeAccount`, `removeServiceAccount`,
   `removeTenant`, `kernoid account remove` and `kernoid tenant remove`. Only what is deactivated can be deleted, and not
@@ -248,6 +255,10 @@ reactivates the account.
 
 ### Changed
 
+- `kernoid-relay`: what only a relay inside kernoid needs – `Relay::new`, `holder`, `remove_destroyed_vaults` – is in the
+  feature `installation`, on by default.
+- Certificates from files (`mail.tls`, and `http.tls` beside ACME) are refused, with a message, when the key is another's; a changed pair
+  that does not fit yet keeps the one in use.
 - The TypeScript SDK moved from `web/sdk` to `kit/ts` and from AGPL to MIT. `OidcClient` fetches discovery and keys
   anew after a failure instead of remembering it. `progressOf`: a participant who said nothing about their progress has
   not done the task.

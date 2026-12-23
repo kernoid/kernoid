@@ -57,13 +57,30 @@ around it: one file, one machine.
 
 - It serves the whole protocol of KPR 0012, with the same rules, for as many programs' schemes as it is given, and keeps every
   original in its file. The program says who may found a space, and MAY give one quota for all tenants alike.
-- It has no accounts, so none is deactivated; no vaults of a file store (KPR 0006); no quotas by tenant; no API or command to
-  administer it – the program calls `spaces`, `used` and `remove_space` –; and no object storage. Content is sealed end to
+- What a space takes – its roster and streams too – counts. A limit MAY be set for one space, for a tenant's together and for
+  their number, and is kept in the transaction that writes. What changes members and keys is taken up to 16 MiB beyond it.
+- It has no accounts, so none is deactivated; no vaults of a file store (KPR 0006); no quotas by tenant; no API to administer
+  it – the program calls `spaces`, `used` and `remove_space` –; and no object storage. Content is sealed end to
   end, but not again under a tenant's key: who holds the file sees what a relay sees (KPR 0012).
 - One process writes at a time, so a write to one space waits for one to another.
 
-The same works in PostgreSQL. **OPEN:** the program `kernoid` itself needs PostgreSQL also with `relay` as its only service, since its
-tenants, accounts and jobs are there: there is no ready-made program for a relay on SQLite.
+The same works in PostgreSQL.
+
+**The ready-made program** is `kernoid-relay`; `kernoid relay-alone` runs the same commands. It reads a configuration of its own, not an
+installation's, and needs no PostgreSQL. Its spaces belong to one tenant.
+
+- The schemes it keeps are configured (default `["kernoid"]`).
+- Who may found a space is one of three settings: holders of a **founding key** (the default), anyone, or nobody – then the
+  spaces that are there go on. A founding key is a random secret of 256 bits with an identity, shown once; the relay keeps its hash
+  and compares in constant time. A revoked key founds nothing more.
+- It MUST NOT log tokens or keys, MUST make its file readable by its user alone, and MUST refuse what exceeds its limits with a
+  reason.
+- Its commands MAY run beside it on the same file, and make a consistent backup while it runs. **OPEN:** a relay restored from a
+  backup gives positions a second time (KPR 0012, 5): devices that had read further miss what is written until the relay is past
+  them, and what was written after the backup is not sent again.
+
+The program `kernoid` as an installation needs PostgreSQL also with `relay` as its only service, since its tenants, accounts and jobs
+are there.
 
 ## 3. The database interface
 
