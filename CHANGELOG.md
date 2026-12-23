@@ -44,11 +44,22 @@ reactivates the account.
   Linux, macOS, Windows and the web, kept in the system's key store –, `JmapClient` with `sync` and `listen`, and a
   kernoid in memory for an app's tests. Dart alone, nothing native to build. It comes with the same to-do app. The app
   kit's packages do not change.
-- **Tasks in the web app** (KPR 0004): lists, one's own and shared ones, with everything the tasks of kernoid have but
-  encryption; reminders on the page, through the browser and by email.
+- **Tasks in the web app** (KPR 0004): lists, one's own and shared ones, with everything the tasks of kernoid have,
+  end-to-end encrypted lists among it; reminders on the page, through the browser and by email.
 - **Notifications in the web app** (KPR 0019, 5): the inbox behind a bell, and on the account page how one hears of each
   kind. The service worker shows notices and reminders too; subscriptions made earlier are extended at the next visit.
 - The web app shows private events in shared calendars as busy instead of as events without a subject.
+- **One's own data in the web app** (KPR 0020), on the account page: a copy of it as an archive, erasing the account where
+  the tenant allows it, one's requests with their state, and consents.
+- **Privacy in the web app's administration** (KPR 0020): requests with their periods, records of erasures, holds,
+  retention, consent texts, and whether people may ask for their own erasure. Deactivated accounts, service accounts and
+  tenants can be deleted for good there, and team folders – each after typing its name.
+- **Webhooks in the web app's administration** (KPR 0024, 3), of the tenant and of the instance: adding, changing and
+  pausing them, new secrets, a test, and the log of deliveries with sending again.
+- One's own events and tasks can be made private in the web app's dialogs: whom one shares the calendar or list with sees
+  only when they are, or nothing (KPR 0004, 9.1).
+- The web app asks before it deletes something in a dialog of its own instead of the browser's: with what follows from a
+  yes, a button that says what it does, and the keyboard on Cancel.
 - **Tasks in the app kit:** the Flutter package `kernoid_tasks` (`TasksFeature`) – task lists, shared ones too, tasks added in
   one line, ticked off with what is below them, subtasks, due dates, priorities, repetitions, moving to another list, and
   reminders while the app is open. Below it `Kernoid.taskLists`,
@@ -195,6 +206,9 @@ reactivates the account.
 - **A relay without kernoid** (KPR 0025, 2): `kernoid_relay::Relay::alone` serves the relay's protocol from a program of its own, in
   PostgreSQL or, with the feature `sqlite`, from one file of SQLite; `kernoid_relay::migrate` makes its tables. The program `kernoid`
   itself needs PostgreSQL as before.
+- **The system's key store on its own:** `kernoid-crypt` with `default-features = false` and the feature `keystore` keeps a
+  program's secrets in the Keychain, the Credential Manager or the Secret Service, without OpenPGP and the SDK around it. In
+  `kernoid-client` the feature `keystore` and `kernoid_client::keystore` stay as they are.
 
 ### Changed
 

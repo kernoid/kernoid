@@ -17,7 +17,7 @@ pub mod e2e;
 pub mod files;
 mod instances;
 #[cfg(feature = "keystore")]
-pub mod keystore;
+pub use kernoid_crypt::keystore;
 pub mod mail;
 pub mod notifications;
 pub mod oidc;

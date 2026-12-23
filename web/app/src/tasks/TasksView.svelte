@@ -5,8 +5,11 @@
   import { CalendarDays, ListTodo, Lock, Pencil, Plus, Repeat, Share2, Trash2, UsersRound } from "../ui/icons.js";
   import Icon from "../ui/Icon.svelte";
   import { changed, message, resource, touch, useJmap } from "../app.svelte.js";
+  import { current as keyInUse, e2e, refresh as refreshE2e } from "../e2e/e2e.svelte.js";
+  import Unlock from "../e2e/Unlock.svelte";
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { toast } from "../ui/toasts.svelte.js";
   import ListDialog from "./ListDialog.svelte";
   import ShareList from "./ShareList.svelte";
@@ -32,11 +35,13 @@
     overdue,
     parentOf,
     removeList,
+    repeats,
     setProgress,
     taskLists,
     tree,
     withheld,
   } from "./model.js";
+  import { isLocked } from "./sealed.js";
 
   const TODAY = "today";
   const PAGE = 50;
@@ -49,11 +54,13 @@
   });
   const day = $derived(now.toDateString());
 
+  // Encrypted lists need the account's key unlocked on this page.
+  void refreshE2e(jmap).catch(() => undefined);
   const lists = resource(() => changed("TaskList") + 1, () => taskLists(jmap));
   // Another day has other instances of what repeats.
   const open = resource(
-    () => (lists.value ? { all: lists.value, version: changed("Task"), day } : undefined),
-    ({ all }) => openTasks(jmap, all.filter((list) => !encrypted(list))),
+    () => (lists.value ? { all: lists.value, version: changed("Task"), day, key: e2e.unlocked } : undefined),
+    ({ all }) => openTasks(jmap, all),
   );
 
   let chosen = $state(remembered());
@@ -82,7 +89,9 @@
   const target = $derived(
     current ?? all.find((list) => list.isDefault && !list.shared) ?? all.find((list) => list.myRights.mayWrite && !encrypted(list)),
   );
-  const mayAdd = $derived(Boolean(target?.myRights.mayWrite) && target !== undefined && !encrypted(target));
+  /** Encrypted, and not to be read on this page – or not known yet. */
+  const shut = (list: List): boolean => encrypted(list) && (!open.value || isLocked(list));
+  const mayAdd = $derived(Boolean(target?.myRights.mayWrite) && target !== undefined && !shut(target));
 
   const entries = $derived(open.value ?? []);
   const today = $derived(
@@ -95,7 +104,7 @@
   let doneShown = $state(false);
   let limit = $state(PAGE);
   const done = resource(
-    () => (doneShown && current && !encrypted(current) ? { list: current, limit, version: changed("Task") } : undefined),
+    () => (doneShown && current && !shut(current) ? { list: current, limit, version: encrypted(current) ? open.value : changed("Task") } : undefined),
     ({ list, limit: most }) => doneTasks(jmap, list, most),
   );
 
@@ -189,13 +198,13 @@
     await run(async () => {
       const tasks = await countTasks(jmap, list);
       const name = list.name;
-      const sure =
+      const question =
         tasks === 0
           ? t("Delete the task list {name}?", { name })
           : tasks === 1
             ? t("Delete the task list {name} and the one task in it?", { name })
             : t("Delete the task list {name} and the {count} tasks in it?", { name, count: tasks });
-      if (!window.confirm(sure)) return;
+      if (!(await sure(question, t("Delete")))) return;
       await removeList(jmap, list);
       choose("");
       touch("TaskList");
@@ -228,7 +237,7 @@
     <input
       type="checkbox"
       checked={isDone || ticked.includes(entry.id)}
-      disabled={!mayWrite(entry, list) || ticked.includes(entry.id)}
+      disabled={!mayWrite(entry, list) || ticked.includes(entry.id) || (repeats(entry) && !entry.baseTaskId)}
       aria-label={isDone ? t("Reopen {name}", { name }) : t("Complete {name}", { name })}
       onchange={(event) => {
         // What is shown follows what kernoid says, not the click.
@@ -293,7 +302,7 @@
       <span class="grow"></span>
       {#if current}
         {@const list = current}
-        {#if list.myRights.mayShare}
+        {#if list.myRights.mayShare && !encrypted(list)}
           <button type="button" class="icon quiet" aria-label={t("Share")} data-tip={t("Share")} onclick={() => (sharing = list)}><Icon icon={Share2} size={18} /></button>
         {/if}
         <button type="button" class="icon quiet" aria-label={t("Edit task list")} data-tip={t("Edit task list")} onclick={() => (editing = { list })}><Icon icon={Pencil} size={18} /></button>
@@ -303,8 +312,15 @@
       {/if}
     </div>
     <Failure error={error ?? lists.error ?? open.error} />
-    {#if current && encrypted(current)}
-      <p class="muted pad">{t("This list is end-to-end encrypted. The web app does not show its tasks yet.")}</p>
+    {#if current && encrypted(current) && open.value && isLocked(current)}
+      <div class="pad">
+        {#if e2e.unlocked}
+          <p class="muted">{t("This list is end-to-end encrypted, and you were not given its key yet.")}</p>
+        {:else}
+          <p class="muted">{t("This list is end-to-end encrypted. Its tasks show once your key is unlocked on this page.")}</p>
+          {#if e2e.available && keyInUse()}<Unlock onunlock={() => touch("Task")} />{/if}
+        {/if}
+      </div>
     {:else}
       {#if mayAdd}
         <form class="add" onsubmit={(event) => void add(event)}>
@@ -388,7 +404,8 @@
   .glyph {
     display: inline-flex;
   }
-  .glyph :global(svg) {
+  /* The list's own colour, also where the list is the one shown. */
+  .boxes button .glyph :global(svg) {
     color: inherit;
   }
   .add {

@@ -21,8 +21,9 @@ and which periods and holds that means, is yours to decide; kernoid gives the fu
 | `release` | ends a restriction |
 
 **People** ask for their own export or erasure (`POST /v1/account/privacy/requests`, `requestMyPrivacy`), with a login not
-older than 15 minutes. **Administrators** with `privacy.manage` ask for an account of their tenant – as long as they hold
-every permission that account holds –, see all requests and withdraw them:
+older than 15 minutes – in the web app under Account → Your data, where the archive is fetched, too. **Administrators** with `privacy.manage` ask for an account of their tenant – as long as they hold
+every permission that account holds –, see all requests and withdraw them
+– in the web app under Administration → Privacy, which has everything below as well –, or over the API:
 
 ```sh
 curl -X POST https://login.example.org/v1/privacy/requests -H "Authorization: Bearer $TOKEN" \
@@ -85,5 +86,5 @@ faster ([Administration API]({{ '/api/' | relative_url }})).
 ## Consents
 
 A tenant publishes the texts its programs ask people to agree to (`POST /v1/privacy/consent-texts`); a changed text is a
-new version. People agree or withdraw themselves (`/v1/account/privacy/consents`), or someone with `privacy.manage`
+new version. People agree or withdraw themselves (`/v1/account/privacy/consents`; in the web app under Account → Your data), or someone with `privacy.manage`
 records it, with the name of who decided for them. Every decision is kept with its time.

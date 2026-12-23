@@ -4,6 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { type Schema, admin, every, need } from "./api.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
   import Check from "./ui/Check.svelte";
@@ -70,8 +71,8 @@ if header :contains "list-id" "newsletter" {
           type="button"
           class="quiet danger"
           disabled={action.busy}
-          onclick={() =>
-            window.confirm(t("Delete this?")) &&
+          onclick={async () =>
+            (await sure(t("Delete this?"), t("Delete"))) &&
             run(
               () => need(admin.DELETE("/v1/accounts/{id}/mail/sieve/{name}", { params: { path: { id: account, name: script.name } } })),
               t("Deleted."),

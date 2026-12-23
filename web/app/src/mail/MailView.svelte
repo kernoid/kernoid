@@ -28,6 +28,7 @@
   import { kindOf } from "../files/kind.js";
   import { formatSize } from "../files/model.js";
   import { locale, t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import Avatar from "../ui/Avatar.svelte";
   import FileIcon from "../ui/FileIcon.svelte";
   import type { Closed, ComposeStart } from "./Compose.svelte";
@@ -38,6 +39,7 @@
     type BodyPart,
     type Email,
     type EmailSummary,
+    type Mailbox,
     bodyHtml,
     bodyText,
     destroy,
@@ -160,11 +162,23 @@
   /** The emails acted on: those chosen, else the one open. */
   const acting = $derived(chosen.length > 0 ? chosen : open ? [open] : []);
 
+  async function empty(box: Mailbox): Promise<void> {
+    const account = store;
+    const question = t("Delete the {count} emails in {name} for good?", { count: box.totalEmails, name: boxName(box) });
+    if (!(await sure(question, t("Empty")))) return;
+    act(async () => {
+      await emptyMailbox(jmap, account, box.id);
+      open = undefined;
+    });
+  }
+
   function remove(ids: string[]): void {
     act(async () => {
+      // As it is now: the question leaves time for the page to change.
+      const account = store;
       if (!trash || inTrash) {
-        if (inTrash && !window.confirm(t("Delete {count} emails for good?", { count: ids.length }))) return;
-        for (const id of ids) await destroy(jmap, store, id);
+        if (inTrash && !(await sure(t("Delete {count} emails for good?", { count: ids.length }), t("Delete for good")))) return;
+        for (const id of ids) await destroy(jmap, account, id);
       } else {
         await moveMany(jmap, store, ids, trash.id);
       }
@@ -350,12 +364,7 @@
           <button
             type="button"
             class="danger small-button"
-            onclick={() =>
-              window.confirm(t("Delete the {count} emails in {name} for good?", { count: here.totalEmails, name: boxName(here) })) &&
-              act(async () => {
-                await emptyMailbox(jmap, store, here.id);
-                open = undefined;
-              })}
+            onclick={() => void empty(here)}
           >
             {t("Empty")}
           </button>

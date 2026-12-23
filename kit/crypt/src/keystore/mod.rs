@@ -216,7 +216,7 @@ mod tests {
         if std::env::var_os("KERNOID_TEST_KEY_STORE").is_none() {
             return;
         }
-        let (service, account) = ("kernoid-client test", "test@kernoid.invalid");
+        let (service, account) = ("kernoid-crypt test", "test@kernoid.invalid");
         set(service, account, b"one").unwrap();
         assert_eq!(get(service, account).unwrap().as_deref(), Some(b"one".as_slice()));
         set(service, account, b"two").unwrap();

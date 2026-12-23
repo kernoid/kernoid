@@ -67,7 +67,7 @@ threads, files with versions, sharing and links, calendars with scheduling, cont
 `contacts`); HTML mail as text at the screen's width (`Email::text`, through kernoid-markup's `html`); the account's everyday settings over kernoid's own API (`account`); end-to-end encrypted mail and vaults on `kernoid_crypt::openpgp` (`e2e`, `e2e/vault.rs`), vaults on spaces through the foundation's streams (`e2e/spaces.rs`, `Vaults`: their store on the device, members by a recovery code sealed to the account's key, moving an OpenPGP vault onto a space); finding the server through `_jmap._tcp` (`srv`, DNS
 messages by hickory-proto, over tokio's sockets); iCalendar and vCard files through kernoid-pim (`transfer`); logging in with OpenID Connect as kernoid's apps do –
 PKCE, the built-in client of the apps, the scope `urn:kernoid:data`, refresh (`oidc`; `Client::connect_with_token`,
-`set_access_token`). With the feature `keystore`, the system's key store (`keystore`: Keychain, Credential Manager, Secret Service; Android's Keystore is Java in kernoid_native) – the terminal app and the bridge of the apps keep their logins there. Tests run
+`set_access_token`). With the feature `keystore`, the system's key store (`kernoid_crypt::keystore`, re-exported: Keychain, Credential Manager, Secret Service; Android's Keystore is Java in kernoid_native) – the terminal app and the bridge of the apps keep their logins there. Tests run
 against a recording HTTP server (`tests/`).
 
 **The kit** (`kit/`, KPR 0008, 1) is a **Cargo workspace of its own** with one `Cargo.lock` – the SDK,

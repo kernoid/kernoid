@@ -31,6 +31,7 @@
   import { changed, resource, touch, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { ask } from "../ui/ask.svelte.js";
   import CopyDialog from "./CopyDialog.svelte";
   import LinkDialog from "./LinkDialog.svelte";
@@ -215,8 +216,9 @@
     void run(async () => void (await spaces.create(jmap, account, directory, name.trim())));
   }
 
-  function moveOnto(node: FileNode): void {
-    if (!window.confirm(t("Copy this vault into a new one beside it, kept end to end with post-quantum keys? The old vault stays until you remove it."))) return;
+  async function moveOnto(node: FileNode): Promise<void> {
+    const question = t("Copy this vault into a new one beside it, kept end to end with post-quantum keys? The old vault stays until you remove it.");
+    if (!(await sure(question, t("Copy into a new vault"), { danger: false }))) return;
     void run(async () => {
       await spaces.moveVault(jmap, account, node);
       note = t("Copied into a new vault. Check it, then remove the old one.");
@@ -239,10 +241,10 @@
     else void run(() => rename(jmap, account, node, name.trim()));
   }
 
-  function remove(node: FileNode): void {
+  async function remove(node: FileNode): Promise<void> {
     const target = bin.value;
     if (inTrash || !target || node.role) {
-      if (window.confirm(t("Delete this for good?"))) void run(() => destroy(jmap, account, node));
+      if (await sure(t("Delete this for good?"), t("Delete for good"))) void run(() => destroy(jmap, account, node));
     } else {
       void run(() => move(jmap, account, node, target.id));
     }
@@ -309,47 +311,48 @@
           <button type="button" class="quiet" onclick={() => open(account, node.id)}>{label(node)}</button>
         {/each}
       </nav>
-      <span class="grow"></span>
-      <form
-        role="search"
-        onsubmit={(event) => {
-          event.preventDefault();
-          query = typed;
-        }}
-      >
-        <Icon icon={Search} size={16} />
-        <input
-          type="search"
-          placeholder={t("Search names and contents")}
-          aria-label={t("Search")}
-          bind:value={typed}
-          oninput={() => typed === "" && (query = "")}
-        />
-      </form>
-      <button
-        type="button"
-        class="icon quiet"
-        aria-label={t("Connect a file manager")}
-        data-tip={t("Connect a file manager")}
-        onclick={() => (connecting = true)}
-      >
-        <Icon icon={Cable} size={18} />
-      </button>
-      {#if !inTrash && here.mayAddChildren}
-        <button type="button" disabled={busy} onclick={() => void newDirectory()}><Icon icon={FolderPlus} size={17} />{t("New folder")}</button>
-        {#if !vaultHere && e2e.available && spaces.available(jmap) && e2e.settings?.policy.vaults !== "forbidden"}
-          <button
-            type="button"
-            disabled={busy || !e2e.unlocked}
-            data-tip={e2e.unlocked ? t("Only those it is shared with can read what is in it") : t("Unlock your key on the account page first")}
-            onclick={() => void newVault()}><Icon icon={FolderLock} size={17} />{t("New vault")}</button
-          >
+      <div class="tools">
+        <form
+          role="search"
+          onsubmit={(event) => {
+            event.preventDefault();
+            query = typed;
+          }}
+        >
+          <Icon icon={Search} size={16} />
+          <input
+            type="search"
+            placeholder={t("Search names and contents")}
+            aria-label={t("Search")}
+            bind:value={typed}
+            oninput={() => typed === "" && (query = "")}
+          />
+        </form>
+        <button
+          type="button"
+          class="icon quiet"
+          aria-label={t("Connect a file manager")}
+          data-tip={t("Connect a file manager")}
+          onclick={() => (connecting = true)}
+        >
+          <Icon icon={Cable} size={18} />
+        </button>
+        {#if !inTrash && here.mayAddChildren}
+          <button type="button" disabled={busy} onclick={() => void newDirectory()}><Icon icon={FolderPlus} size={17} />{t("New folder")}</button>
+          {#if !vaultHere && e2e.available && spaces.available(jmap) && e2e.settings?.policy.vaults !== "forbidden"}
+            <button
+              type="button"
+              disabled={busy || !e2e.unlocked}
+              data-tip={e2e.unlocked ? t("Only those it is shared with can read what is in it") : t("Unlock your key on the account page first")}
+              onclick={() => void newVault()}><Icon icon={FolderLock} size={17} />{t("New vault")}</button
+            >
+          {/if}
+          <label class="button primary" class:disabled={busy}>
+            <Icon icon={Upload} size={17} />{t("Upload")}
+            <input type="file" multiple hidden disabled={busy} onchange={(event) => upload(event.currentTarget.files)} />
+          </label>
         {/if}
-        <label class="button primary" class:disabled={busy}>
-          <Icon icon={Upload} size={17} />{t("Upload")}
-          <input type="file" multiple hidden disabled={busy} onchange={(event) => upload(event.currentTarget.files)} />
-        </label>
-      {/if}
+      </div>
     </div>
     <Failure error={error ?? list.error ?? trail.error} />
     {#if note}<p class="pad small">{note}</p>{/if}

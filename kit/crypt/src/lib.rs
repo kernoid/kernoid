@@ -27,6 +27,10 @@
 //! Further procedures, each behind its feature: Web Push's message encryption (`ece`), password hashing with Argon2id
 //! (`password`), HOTP and TOTP (`otp`), secrets – random tokens, their lookup hashes, comparing in constant time, keyed
 //! hashes, codes (`secret`) –, PKCE (`pkce`) and the signatures of webhooks (`webhook`).
+//!
+//! With the feature `keystore`: where a program keeps such secrets on a computer – the system's key store ([`keystore`]).
+
+#![cfg_attr(not(feature = "keystore"), forbid(unsafe_code))]
 
 #[cfg(feature = "cose")]
 pub mod cose;
@@ -36,6 +40,8 @@ pub mod ece;
 pub mod fuzz;
 #[cfg(feature = "jose")]
 pub mod jose;
+#[cfg(feature = "keystore")]
+pub mod keystore;
 #[cfg(feature = "openpgp")]
 pub mod openpgp;
 #[cfg(feature = "otp")]

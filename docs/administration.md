@@ -169,8 +169,9 @@ other secrets: those never enter them.
 A webhook tells a service outside that something happened in the administration – an account was added, a role granted,
 a domain verified –, by signed requests with ids and nothing else. A tenant's webhooks hear of the tenant, the instance's
 (`"scope": "instance"`, permission `instance.manage`) of all its tenants. They are set over `/v1/webhooks`, GraphQL
-(`webhooks`, `addWebhook`, …) and with [`kernoid webhooks`]({{ '/cli/' | relative_url }}#webhooks); the web app has no page for
-them yet (`OPEN`). What a receiver has to do is in
+(`webhooks`, `addWebhook`, …) and with [`kernoid webhooks`]({{ '/cli/' | relative_url }}#webhooks), and in the web app
+under Administration → Webhooks, the instance's below *Instance*, with the log of deliveries, a test and sending again. What a
+receiver has to do is in
 [Connect your app]({{ '/connect-your-app/' | relative_url }}#hear-of-administrative-events-webhooks), the types of events in
 [KPR 0024](https://github.com/kernoid/kernoid/blob/main/kpr/0024-administration-configuration-modules.md), 10.6.
 
@@ -194,6 +195,8 @@ People can ask for their own erasure, too, unless the tenant leaves that to its 
 
 Service accounts are deleted the same way (`DELETE /v1/service-accounts/{id}`), and so are shared mailboxes, under
 `/v1/accounts/{id}`. In GraphQL: `removeAccount`, `removeServiceAccount`; on the command line `kernoid account remove <ACCOUNT>`.
+In the web app's administration the page of a deactivated account, and the list of tenants, have *Delete for good*, which
+asks for the name first.
 
 **A tenant** is deleted by the instance's administrators (`tenants.manage`): deactivate it, then
 `DELETE /v1/instance/tenants/{id}`, GraphQL `removeTenant`, `kernoid tenant remove <TENANT>`. Everything it owns goes with it: accounts and
