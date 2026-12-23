@@ -29,7 +29,8 @@ services:
       # Reached over plain HTTP here; put kernoid behind TLS (or set [http.tls]) and remove this for real use.
       KERNOID__HTTP__PUBLIC_SCHEME: http
       # Reached on port 8080 of this machine: issuer and links name it. Behind a proxy on 443, remove it and name the
-      # proxy's address (as kernoid sees it) in KERNOID__HTTP__TRUSTED_PROXIES, or all clients count as one.
+      # proxy's address (as kernoid sees it) in KERNOID__HTTP__TRUSTED_PROXIES, or all clients count as one. The proxy
+      # sets X-Forwarded-* (or, with KERNOID__HTTP__FORWARDED_HEADERS=forwarded, Forwarded) and removes the other.
       KERNOID__HTTP__PUBLIC_PORT: "8080"
       # Receiving mail: the name the tenants' MX records point to. Inside the container kernoid listens on 2525 (it
       # runs without root); publish it as port 25 of the host for real use.

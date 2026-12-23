@@ -9,7 +9,7 @@ use std::{
 
 use ipnet::IpNet;
 use kernoid_config::{
-    LogFormat, Secret, Tls, bail,
+    ForwardedHeaders, LogFormat, Secret, Tls, bail,
     error::{self, Context},
 };
 use serde::Deserialize;
@@ -51,8 +51,10 @@ pub struct Http {
     pub listen: SocketAddr,
     /// Without it, plain HTTP: for a reverse proxy in front.
     pub tls: Option<Tls>,
-    /// The proxies whose `Forwarded` and `X-Forwarded-For` headers are believed.
+    /// The proxies whose forwarded headers are believed.
     pub trusted_proxies: Vec<IpNet>,
+    /// Which headers they set, `x-forwarded` or `forwarded`; the others are not read.
+    pub forwarded_headers: ForwardedHeaders,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -106,7 +108,12 @@ impl Default for Config {
 
 impl Default for Http {
     fn default() -> Self {
-        Self { listen: (Ipv4Addr::LOCALHOST, 8480).into(), tls: None, trusted_proxies: Vec::new() }
+        Self {
+            listen: (Ipv4Addr::LOCALHOST, 8480).into(),
+            tls: None,
+            trusted_proxies: Vec::new(),
+            forwarded_headers: ForwardedHeaders::default(),
+        }
     }
 }
 
@@ -181,6 +188,11 @@ mod tests {
         config.check().unwrap();
         assert_eq!((config.domains, config.founding), (vec!["kernoid".to_owned()], Founding::Key));
         assert!(config.http.listen.ip().is_loopback());
+        let set = read("[http]\nforwarded_headers = \"forwarded\"", &[]).unwrap();
+        assert_eq!(
+            (config.http.forwarded_headers, set.http.forwarded_headers),
+            (ForwardedHeaders::XForwarded, ForwardedHeaders::Forwarded)
+        );
     }
 
     #[test]

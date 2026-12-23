@@ -8,7 +8,10 @@
 }
 
 {$KERNOID_HOST} {
-	reverse_proxy kernoid:8080
+	reverse_proxy kernoid:8080 {
+		# Caddy sets X-Forwarded-*, which kernoid reads; this one would be the client's.
+		header_up -Forwarded
+	}
 }
 
 # Only for the certificate: mail clients talk to kernoid directly.

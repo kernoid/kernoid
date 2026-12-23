@@ -80,8 +80,11 @@ pub(super) async fn serve(config: Config) -> error::Result<()> {
 }
 
 fn app(relay: Relay, config: &Config) -> Router {
-    let listener =
-        forwarded::Listener { trusted_proxies: config.http.trusted_proxies.clone(), tls: config.http.tls.is_some() };
+    let listener = forwarded::Listener {
+        trusted_proxies: config.http.trusted_proxies.clone(),
+        headers: config.http.forwarded_headers,
+        tls: config.http.tls.is_some(),
+    };
     router(relay.clone())
         .layer(middleware::from_fn_with_state(Gate::new(&config.limits), limits::layer))
         .route("/healthz", get(|| async { "ok" }))

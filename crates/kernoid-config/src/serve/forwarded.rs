@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Who is asking: the client's address, the host it asked for and whether it came over HTTPS.
 //!
-//! Behind a reverse proxy, these come from `Forwarded` (RFC 7239) or `X-Forwarded-For/-Host/-Proto` – but only if
-//! the connection comes from a configured trusted proxy. Anyone else could send such headers to pick the host
-//! kernoid serves (and thereby the tenant) or the address it logs; ZITADEL had several vulnerabilities of that kind.
+//! Behind a reverse proxy, these come from `X-Forwarded-For/-Host/-Proto` or – if the configuration says that the proxy
+//! sets it – `Forwarded` (RFC 7239), and only if the connection comes from a configured trusted proxy. Anyone else could
+//! send such headers to pick the host kernoid serves (and thereby the tenant) or the address it logs; ZITADEL had several
+//! vulnerabilities of that kind. The other family is never read: a proxy passes on what it does not know, so that its
+//! content is the client's.
 
-use std::net::{IpAddr, SocketAddr};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use axum::{
     extract::{ConnectInfo, Request, State},
@@ -14,6 +19,8 @@ use axum::{
     response::Response,
 };
 use ipnet::IpNet;
+
+pub use crate::ForwardedHeaders;
 
 /// Added to every request as an extension.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,14 +35,35 @@ pub struct Client {
 #[derive(Debug, Clone)]
 pub struct Listener {
     pub trusted_proxies: Vec<IpNet>,
+    /// What those proxies set; nothing else is read.
+    pub headers: ForwardedHeaders,
     pub tls: bool,
 }
 
 pub async fn layer(State(listener): State<Listener>, mut request: Request, next: Next) -> Response {
     let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip());
     let client = resolve(peer, request.headers(), &listener);
+    tell_of_other_headers(peer, request.headers(), &listener);
     request.extensions_mut().insert(client);
     next.run(request).await
+}
+
+/// Says once that a trusted proxy sends only the headers kernoid is not told to read: all its clients then have its
+/// address.
+fn tell_of_other_headers(peer: Option<IpAddr>, headers: &HeaderMap, listener: &Listener) {
+    static TOLD: AtomicBool = AtomicBool::new(false);
+    let Some(proxy) = peer.filter(|peer| trusted(*peer, &listener.trusted_proxies)) else { return };
+    let (own, other) = match listener.headers {
+        ForwardedHeaders::XForwarded => ("x-forwarded-for", "forwarded"),
+        ForwardedHeaders::Forwarded => ("forwarded", "x-forwarded-for"),
+    };
+    if !headers.contains_key(own) && headers.contains_key(other) && !TOLD.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            %proxy,
+            "a trusted proxy sent {other} without {own}, which is what http.forwarded_headers says it sets: its clients \
+             count as one"
+        );
+    }
 }
 
 fn trusted(address: IpAddr, proxies: &[IpNet]) -> bool {
@@ -49,20 +77,22 @@ pub fn resolve(peer: Option<IpAddr>, headers: &HeaderMap, listener: &Listener) -
     let Some(peer) = peer.filter(|peer| trusted(*peer, &listener.trusted_proxies)) else {
         return direct;
     };
-    let hops = forwarded_hops(headers);
-    if hops.is_empty() {
-        return Client { address: peer, ..direct };
+    let hops = match listener.headers {
+        ForwardedHeaders::XForwarded => x_forwarded_hops(headers),
+        ForwardedHeaders::Forwarded => forwarded_hops(headers),
+    };
+    // The chain is client, proxy 1, …; read from the end, skip our own proxies, the first other one is the client. What
+    // is before a hop that cannot be read (`unknown`, `_hidden`) nobody we trust vouches for: the last known one stays.
+    let mut address = peer;
+    for hop in hops.iter().rev() {
+        let Some(known) = hop.address else { break };
+        address = known;
+        if !trusted(known, &listener.trusted_proxies) {
+            break;
+        }
     }
-    // The chain is client, proxy 1, …; read from the end, skip our own proxies, the first other one is the client.
-    let address = hops
-        .iter()
-        .rev()
-        .filter_map(|hop| hop.address)
-        .find(|address| !trusted(*address, &listener.trusted_proxies))
-        .or_else(|| hops.first().and_then(|hop| hop.address))
-        .unwrap_or(peer);
     // Host and scheme as the proxy next to us saw them.
-    let last = hops.last().expect("not empty");
+    let Some(last) = hops.last() else { return Client { address, ..direct } };
     Client {
         address,
         host: last.host.clone().map(|host| strip_port(&host)).or(direct.host),
@@ -77,38 +107,42 @@ struct Hop {
     https: Option<bool>,
 }
 
-/// The hops of `Forwarded` if present, else of `X-Forwarded-*` (host and scheme belong to the last hop).
+/// The values of a header. A client may have put bytes that are no text before what the proxy added: only they are lost.
+fn values(headers: &HeaderMap, name: &str) -> Vec<String> {
+    headers.get_all(name).iter().map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()).collect()
+}
+
+/// The hops of `Forwarded`.
 fn forwarded_hops(headers: &HeaderMap) -> Vec<Hop> {
-    let values = |name: &str| -> Vec<String> {
-        headers.get_all(name).iter().filter_map(|value| value.to_str().ok()).map(str::to_owned).collect()
-    };
-    let forwarded = values("forwarded");
-    if !forwarded.is_empty() {
-        return forwarded
-            .iter()
-            .flat_map(|value| value.split(','))
-            .map(|element| {
-                let mut hop = Hop::default();
-                for pair in element.split(';') {
-                    let Some((key, value)) = pair.trim().split_once('=') else { continue };
-                    let value = value.trim().trim_matches('"');
-                    match key.trim().to_ascii_lowercase().as_str() {
-                        "for" => hop.address = parse_address(value),
-                        "host" => hop.host = Some(value.to_owned()),
-                        "proto" => hop.https = Some(value.eq_ignore_ascii_case("https")),
-                        _ => {}
-                    }
+    values(headers, "forwarded")
+        .iter()
+        .flat_map(|value| value.split(','))
+        .map(|element| {
+            let mut hop = Hop::default();
+            for pair in element.split(';') {
+                let Some((key, value)) = pair.trim().split_once('=') else { continue };
+                let value = value.trim().trim_matches('"');
+                match key.trim().to_ascii_lowercase().as_str() {
+                    "for" => hop.address = parse_address(value),
+                    "host" => hop.host = Some(value.to_owned()),
+                    "proto" => hop.https = Some(value.eq_ignore_ascii_case("https")),
+                    _ => {}
                 }
-                hop
-            })
-            .collect();
-    }
-    let mut hops: Vec<Hop> = values("x-forwarded-for")
+            }
+            hop
+        })
+        .collect()
+}
+
+/// The hops of `X-Forwarded-*`; host and scheme belong to the last one.
+fn x_forwarded_hops(headers: &HeaderMap) -> Vec<Hop> {
+    let mut hops: Vec<Hop> = values(headers, "x-forwarded-for")
         .iter()
         .flat_map(|value| value.split(','))
         .map(|address| Hop { address: parse_address(address.trim()), ..Hop::default() })
         .collect();
-    let last_value = |name: &str| values(name).last().and_then(|v| v.rsplit(',').next().map(|v| v.trim().to_owned()));
+    let last_value =
+        |name: &str| values(headers, name).last().and_then(|v| v.rsplit(',').next().map(|v| v.trim().to_owned()));
     let host = last_value("x-forwarded-host");
     let https = last_value("x-forwarded-proto").map(|proto| proto.eq_ignore_ascii_case("https"));
     if hops.is_empty() && (host.is_some() || https.is_some()) {
@@ -156,7 +190,15 @@ mod tests {
     }
 
     fn listener(trusted: &[&str]) -> Listener {
-        Listener { trusted_proxies: trusted.iter().map(|net| net.parse().unwrap()).collect(), tls: false }
+        Listener {
+            trusted_proxies: trusted.iter().map(|net| net.parse().unwrap()).collect(),
+            headers: ForwardedHeaders::default(),
+            tls: false,
+        }
+    }
+
+    fn rfc_7239(trusted: &[&str]) -> Listener {
+        Listener { headers: ForwardedHeaders::Forwarded, ..listener(trusted) }
     }
 
     fn ip(value: &str) -> IpAddr {
@@ -199,13 +241,49 @@ mod tests {
     }
 
     #[test]
-    fn forwarded_header_wins_over_x_forwarded() {
+    fn forwarded_is_read_where_the_proxy_sets_it() {
         let both = headers(&[
-            ("forwarded", "for=\"[2001:db8::7]:4711\";proto=https;host=mail.example.org"),
-            ("x-forwarded-host", "other.example"),
+            ("forwarded", "for=192.0.2.66, for=\"[2001:db8::7]:4711\";proto=https;host=mail.example.org"),
+            ("x-forwarded-for", "192.0.2.66"),
+            ("x-forwarded-host", "victim.example"),
+            ("x-forwarded-proto", "http"),
         ]);
-        let client = resolve(Some(ip("::1")), &both, &listener(&["::1/128"]));
+        let client = resolve(Some(ip("::1")), &both, &rfc_7239(&["::1/128"]));
         assert_eq!(client, Client { address: ip("2001:db8::7"), host: Some("mail.example.org".into()), https: true });
+        // Without it, what the client says in the other family counts for nothing.
+        let other = headers(&[("host", "mail.example.org"), ("x-forwarded-for", "192.0.2.66")]);
+        let client = resolve(Some(ip("::1")), &other, &rfc_7239(&["::1/128"]));
+        assert_eq!(client, Client { address: ip("::1"), host: Some("mail.example.org".into()), https: false });
+    }
+
+    /// The proxy sets `X-Forwarded-*` and passes on what else the client sent.
+    #[test]
+    fn a_trusted_proxy_passes_on_a_forged_header_of_the_other_family() {
+        let forged = headers(&[
+            ("host", "kernoid:8080"),
+            ("forwarded", "for=192.0.2.66;host=victim.example;proto=https"),
+            ("x-forwarded-for", "203.0.113.9"),
+            ("x-forwarded-host", "mail.example.org"),
+            ("x-forwarded-proto", "http"),
+        ]);
+        let client = resolve(Some(ip("10.0.0.1")), &forged, &listener(&["10.0.0.0/8"]));
+        assert_eq!(client, Client { address: ip("203.0.113.9"), host: Some("mail.example.org".into()), https: false });
+    }
+
+    #[test]
+    fn nothing_before_a_hop_that_cannot_be_read_counts() {
+        for hidden in ["unknown", "_hidden", "", "\u{e9}"] {
+            let chain = headers(&[("x-forwarded-for", &format!("192.0.2.66, {hidden}, 10.0.0.2"))]);
+            let client = resolve(Some(ip("10.0.0.1")), &chain, &listener(&["10.0.0.0/8"]));
+            assert_eq!(client.address, ip("10.0.0.2"), "{hidden:?}: the last proxy that is known");
+            let chain = headers(&[("forwarded", &format!("for=192.0.2.66, for={hidden}"))]);
+            let client = resolve(Some(ip("10.0.0.1")), &chain, &rfc_7239(&["10.0.0.0/8"]));
+            assert_eq!(client.address, ip("10.0.0.1"), "{hidden:?}: the proxy itself");
+        }
+        // Bytes that are no text do not take the proxy's own word with them.
+        let mut chain = HeaderMap::new();
+        chain.append("x-forwarded-for", HeaderValue::from_bytes(b"\xff\xfe, 203.0.113.9").unwrap());
+        assert_eq!(resolve(Some(ip("10.0.0.1")), &chain, &listener(&["10.0.0.0/8"])).address, ip("203.0.113.9"));
     }
 
     #[test]

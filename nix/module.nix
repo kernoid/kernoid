@@ -173,7 +173,7 @@ in
               "127.0.0.1/32"
               "::1/128"
             ];
-            description = "Networks (CIDR) whose Forwarded / X-Forwarded-* headers are believed: the reverse proxy on this host.";
+            description = "Networks (CIDR) whose forwarded headers are believed: the reverse proxy on this host. It sets X-Forwarded-* – or Forwarded, with `http.forwarded_headers = \"forwarded\"`.";
           };
           # Declared, not freeform: values the module sets depend on other options, and the freeform type would
           # have to evaluate those conditions just to know which keys a table has.

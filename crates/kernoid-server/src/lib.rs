@@ -2,7 +2,7 @@
 //! The HTTP server of the `api` role: health checks, the REST API (described by `/openapi.json`) and the GraphQL
 //! API (`/graphql`), and the routes of the modules that are on. Every response carries an `x-request-id`; errors are
 //! problem details. kernoid serves HTTPS itself (`[http.tls]`) or plain HTTP behind a reverse proxy that it trusts
-//! for `Forwarded` headers only if configured (`trusted_proxies`).
+//! for forwarded headers only if configured (`trusted_proxies`).
 
 pub mod acme;
 pub mod admin;
@@ -698,7 +698,11 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
         .layer(RequestBodyLimitLayer::new(imports::IMPORT_LIMIT))
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, TRANSFER_TIMEOUT));
     let openapi = Arc::new(openapi);
-    let listener = forwarded::Listener { trusted_proxies: http.trusted_proxies.clone(), tls: http.tls.is_some() };
+    let listener = forwarded::Listener {
+        trusted_proxies: http.trusted_proxies.clone(),
+        headers: http.forwarded_headers,
+        tls: http.tls.is_some(),
+    };
     // What a web app calls from the browser – discovery, keys, tokens, userinfo – may be called from any origin: no
     // cookies are involved, the requests carry their own credentials. Authorize and end_session are navigations.
     let cors = CorsLayer::new()

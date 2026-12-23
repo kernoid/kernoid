@@ -98,7 +98,8 @@ kubectl -n kernoid get secret kernoid-bootstrap -o jsonpath='{.data.password-lin
 ```
 
 Behind an ingress, kernoid must believe the controller's forwarded headers – its addresses in
-`KERNOID__HTTP__TRUSTED_PROXIES` – and the controller must let uploads of any size through (with ingress-nginx
+`KERNOID__HTTP__TRUSTED_PROXIES`, as narrow as the cluster allows: every pod in that network can say who asks and for which
+host (a NetworkPolicy that lets only the controller reach the `api` pods closes that) – and the controller must let uploads of any size through (with ingress-nginx
 `nginx.ingress.kubernetes.io/proxy-body-size: "0"`).
 
 **Upgrading** is changing `image`: the operator migrates the schema with the new image first – the running
@@ -128,9 +129,13 @@ Each release pushes the chart as `oci://ghcr.io/kernoid/charts/kernoid-operator`
 - **kernoid terminates TLS itself** with `http.tls.certificate` and `http.tls.key` (PEM; TLS 1.2 and 1.3, HTTP/2) –
   or with **certificates from an ACME CA** such as Let's Encrypt (`[http.acme]`, below).
 - **Behind a reverse proxy** – Caddy, nginx, Traefik or any other that terminates TLS – kernoid serves plain HTTP.
-  List the proxy in `http.trusted_proxies`: only then are its `Forwarded` and `X-Forwarded-*` headers believed. A
-  request's instance is chosen by its host, so a client must never be able to set it. Without it, all clients have the
+  List the proxy in `http.trusted_proxies`: only then are its forwarded headers believed. Without it, all clients have the
   proxy's address, and the limit of requests without a login (`limits.anonymous_*`) bounds them together.
+- **Which headers the proxy sets** is `http.forwarded_headers`: `x-forwarded` – `X-Forwarded-For`, `X-Forwarded-Host` and
+  `X-Forwarded-Proto`, the default – or `forwarded` (RFC 7239). kernoid reads only those. A request's instance is chosen by
+  its host and its limits by its address, so a client must never be able to set either: the proxy has to **set** all of
+  that family (`X-Forwarded-For` may be appended to), and should remove the other, which it otherwise passes on as the
+  client sent it – `header_up -Forwarded` in Caddy's `reverse_proxy`, `proxy_set_header Forwarded "";` in nginx.
 
 **Mail behind a reverse proxy.** SMTP, submission, IMAP and POP3 do not pass through an HTTP proxy: kernoid
 terminates TLS for them itself. When the proxy holds the certificates, point `mail.tls.certificate` and `mail.tls.key`

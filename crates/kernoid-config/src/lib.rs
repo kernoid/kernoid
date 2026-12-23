@@ -420,10 +420,13 @@ pub struct Http {
     pub tls: Option<Tls>,
     /// Serve HTTPS directly with certificates from an ACME CA (Let's Encrypt …) for every instance domain.
     pub acme: Option<Acme>,
-    /// Reverse proxies (addresses or networks, e.g. `10.0.0.0/8`) whose `Forwarded` / `X-Forwarded-*` headers are
-    /// believed. From anyone else they are ignored – a client must not choose the host or address kernoid sees.
+    /// Reverse proxies (addresses or networks, e.g. `10.0.0.0/8`) whose forwarded headers are believed. From anyone else
+    /// they are ignored – a client must not choose the host or address kernoid sees.
     #[serde(default)]
     pub trusted_proxies: Vec<ipnet::IpNet>,
+    /// Which headers those proxies set. The others are not read: a proxy passes them on as the client sent them.
+    #[serde(default)]
+    pub forwarded_headers: ForwardedHeaders,
     /// Serve Prometheus metrics at `/metrics` on this address – an internal one, it is not protected.
     pub metrics_listen: Option<SocketAddr>,
     /// How instances are reached from outside: `https`, or `http` only for trying kernoid out without TLS. Issuer
@@ -438,6 +441,27 @@ pub struct Http {
     pub login_ui: Option<std::path::PathBuf>,
     /// The same for the web app (`web/app`) at `/app`.
     pub web_app: Option<std::path::PathBuf>,
+}
+
+/// The headers in which a reverse proxy names the client, the host it asked for and the scheme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ForwardedHeaders {
+    /// `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto`, as Caddy, nginx, Traefik and HAProxy set them.
+    XForwarded,
+    /// `Forwarded` (RFC 7239).
+    Forwarded,
+}
+
+impl ForwardedHeaders {
+    /// What is read unless the configuration says otherwise.
+    pub const DEFAULT: Self = Self::XForwarded;
+}
+
+impl Default for ForwardedHeaders {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -468,6 +492,7 @@ impl Default for Http {
             tls: None,
             acme: None,
             trusted_proxies: Vec::new(),
+            forwarded_headers: ForwardedHeaders::default(),
             metrics_listen: None,
             public_scheme: PublicScheme::Https,
             public_port: None,

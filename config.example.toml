@@ -7,8 +7,10 @@ roles = ["all"]
 
 [http]
 listen = "0.0.0.0:8080"
-# Reverse proxies whose Forwarded / X-Forwarded-* headers are believed (addresses or networks). Empty: none.
+# Reverse proxies whose forwarded headers are believed (addresses or networks). Empty: none.
 trusted_proxies = []
+# Which headers they set: "x-forwarded" (X-Forwarded-For, -Host, -Proto) or "forwarded" (RFC 7239). Only these are read.
+forwarded_headers = "x-forwarded"
 # How instances are reached from outside; issuer and links are built from it and the primary domain. "http" only for
 # trying kernoid out without TLS.
 public_scheme = "https"
