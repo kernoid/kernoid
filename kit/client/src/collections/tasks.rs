@@ -24,6 +24,9 @@ pub async fn lists(collections: &Collections) -> Result<Vec<TaskList>> {
             name: collection.properties.name,
             color: collection.properties.color,
             is_default: false,
+            // Nobody sets off reminders in a space; its contents are open to every device of it.
+            is_subscribed: false,
+            collection_key: None,
             my_rights: TaskListRights { may_read_items: true, may_write: collection.writable, ..Default::default() },
             account,
             shared: None,
