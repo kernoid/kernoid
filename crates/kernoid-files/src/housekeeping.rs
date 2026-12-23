@@ -12,6 +12,9 @@ use crate::{FileAccess, Files, FilesError, Result};
 /// Contents larger than this are not indexed: their text would not fit PostgreSQL's limit of a `tsvector`.
 pub const MAX_INDEXED: u64 = 1024 * 1024;
 
+/// How often a content that cannot be read for indexing is tried again.
+const INDEX_ATTEMPTS: i16 = 9;
+
 /// Whether a content of this media type is text to index.
 pub fn textual(media_type: &str) -> bool {
     let media_type = media_type.to_ascii_lowercase();
@@ -72,8 +75,13 @@ impl Files {
         for node in due {
             match self.destroy(&FileAccess::own(node.account_id), node.id, true).await {
                 Ok(_) => destroyed += 1,
-                // Gone meanwhile; or too large to destroy at once – it stays until someone removes it in parts.
+                // Gone meanwhile, or held since.
                 Err(FilesError::NotFound(_) | FilesError::Held) => {}
+                // Too large to go at once: from the bottom, a part each time.
+                Err(FilesError::TooMany(_)) => match self.remove_leaves(node.account_id, Some(node.id)).await {
+                    Ok(removed) => destroyed += removed,
+                    Err(error) => tracing::warn!(%error, node = %node.id, "emptying a trash in parts"),
+                },
                 Err(error) => tracing::warn!(%error, node = %node.id, "emptying a trash"),
             }
         }
@@ -115,7 +123,7 @@ impl Files {
             .fetch_optional(&self.pool)
             .await?;
             let Some(drive) = due else { break };
-            let removed = self.remove_leaves(drive).await?;
+            let removed = self.remove_leaves(drive, None).await?;
             if removed == 0 {
                 break;
             }
@@ -124,16 +132,21 @@ impl Files {
         Ok(destroyed)
     }
 
-    /// Destroys, in one transaction, nodes of `account`'s store that hold nothing – from the bottom, round after round,
-    /// everything goes; returns how many went.
-    pub(crate) async fn remove_leaves(&self, account: Uuid) -> Result<u64> {
+    /// Destroys, in one transaction, nodes of `account`'s store – or of `below` and what lies in it – that hold nothing:
+    /// from the bottom, round after round, everything goes; returns how many went.
+    pub(crate) async fn remove_leaves(&self, account: Uuid, below: Option<Uuid>) -> Result<u64> {
         let mut tx = self.pool.begin().await?;
         let mut locked = self.lock_any(&mut tx, account).await?;
         let leaves = sqlx::query_scalar!(
-            "SELECT n.id FROM file_nodes n
-             WHERE n.account_id = $1 AND NOT EXISTS (SELECT 1 FROM file_nodes c WHERE c.parent_id = n.id)
-             LIMIT 500",
+            r#"WITH RECURSIVE tree AS (
+                   SELECT id FROM file_nodes WHERE account_id = $1 AND (id = $2 OR ($2::uuid IS NULL AND parent_id IS NULL))
+                   UNION ALL
+                   SELECT n.id FROM file_nodes n JOIN tree ON n.parent_id = tree.id)
+               SELECT t.id AS "id!" FROM tree t
+               WHERE NOT EXISTS (SELECT 1 FROM file_nodes c WHERE c.parent_id = t.id)
+               LIMIT 500"#,
             account,
+            below,
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -147,12 +160,14 @@ impl Files {
     }
 
     /// Indexes up to `limit` contents not looked at yet; returns how many it looked at. Contents that are not text,
-    /// too large or in a vault (encrypted, KPR 0006, 6) get an empty index.
+    /// too large or in a vault (encrypted, KPR 0006, 6) get an empty index. One that cannot be read is tried again later,
+    /// up to [`INDEX_ATTEMPTS`] times over a day and a half.
     pub async fn index_pending(&self, limit: i64) -> Result<u64> {
         let pending = sqlx::query!(
             r#"SELECT c.id, c.media_type, c.size, n.vault_id IS NOT NULL AS "sealed!"
                FROM file_contents c JOIN file_nodes n ON n.id = c.node_id
-               WHERE c.body_search IS NULL ORDER BY c.id LIMIT $1"#,
+               WHERE c.body_search IS NULL AND (c.index_after IS NULL OR c.index_after < now())
+               ORDER BY c.id LIMIT $1"#,
             limit,
         )
         .fetch_all(&self.pool)
@@ -161,12 +176,30 @@ impl Files {
         for content in pending {
             let mut text = String::new();
             if !content.sealed && textual(&content.media_type) && (content.size as u64) <= MAX_INDEXED {
-                match self.existing(content.id).await {
-                    Ok(stored) => match self.read_all(&stored, MAX_INDEXED).await {
-                        Ok(bytes) => text = String::from_utf8_lossy(&bytes).replace('\0', " "),
-                        Err(error) => tracing::warn!(%error, content = %content.id, "indexing a file"),
-                    },
-                    Err(error) => tracing::warn!(%error, content = %content.id, "indexing a file"),
+                let read = match self.existing(content.id).await {
+                    Ok(stored) => self.read_all(&stored, MAX_INDEXED).await,
+                    Err(error) => Err(error),
+                };
+                match read {
+                    Ok(bytes) => text = String::from_utf8_lossy(&bytes).replace('\0', " "),
+                    // Malware is not looked into; a later scan may find the file clean, its text stays unindexed.
+                    Err(FilesError::Refused(_) | FilesError::NotFound(_)) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, content = %content.id, "indexing a file");
+                        let again = sqlx::query!(
+                            "UPDATE file_contents SET index_attempts = index_attempts + 1,
+                                    index_after = now() + make_interval(mins => (1 << index_attempts) * 5)
+                             WHERE id = $1 AND index_attempts < $2",
+                            content.id,
+                            INDEX_ATTEMPTS,
+                        )
+                        .execute(&self.pool)
+                        .await?;
+                        if again.rows_affected() > 0 {
+                            done += 1;
+                            continue;
+                        }
+                    }
                 }
             }
             let indexed = sqlx::query!(

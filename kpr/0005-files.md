@@ -272,8 +272,8 @@ reading, for adding files to a directory, or both.
   no update: a changed link is a new one. The capability names where links open (`urlTemplate`,
   `https://<instance>/app/link.html#{token}`).
 - **Rights:** `mayRead` (default true) – see, list and download; `mayAdd` (default false) – add files, to a directory
-  only. At least one MUST be true. A link never allows more than its maker may: adding needs `mayAddChildren` on the
-  directory. A link that adds without reading is a **drop box**: people add files without seeing what is there, not
+  only. At least one MUST be true. A link never allows more than its maker may: reading needs `mayRead` on
+  the node, adding `mayAddChildren` on the directory. A link that adds without reading is a **drop box**: people add files without seeing what is there, not
   even what they added.
 - **Events:** making and removing a link are `account.file_link_added` (link id, node, expiry, whether it has a
   password, `read`, `add`; an event without the last two is read-only) and `account.file_link_removed` on the owning

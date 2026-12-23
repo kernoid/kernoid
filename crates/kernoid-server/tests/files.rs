@@ -1041,3 +1041,21 @@ async fn deleting_in_a_share_over_webdav_leaves_it_in_the_trash(pool: PgPool) {
     assert_eq!(text(&app, dav("DELETE", &path, "bob@firma.de", &[], "")).await.0, StatusCode::NO_CONTENT);
     assert_eq!(kept().await, 0);
 }
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn ranges_that_are_none_get_the_whole(pool: PgPool) {
+    let (app, ..) = setup(&pool).await;
+    for (name, content) in [("full", "0123456789"), ("empty", "")] {
+        assert_eq!(bobs(&app, "PUT", name, &[], content).await.0, StatusCode::CREATED);
+    }
+    for (name, range, status, body) in [
+        ("full", "bytes=2-4", StatusCode::PARTIAL_CONTENT, "234"),
+        ("full", "bytes=4-2", StatusCode::OK, "0123456789"),
+        ("full", "bytes=10-", StatusCode::RANGE_NOT_SATISFIABLE, ""),
+        ("empty", "bytes=0-", StatusCode::OK, ""),
+        ("empty", "bytes=0-5", StatusCode::OK, ""),
+    ] {
+        let answer = bobs(&app, "GET", name, &[("range", range)], "").await;
+        assert_eq!(answer, (status, body.to_owned()), "{name} {range}");
+    }
+}

@@ -989,3 +989,24 @@ async fn a_hold_keeps_files(pool: PgPool) {
     let destroy = json!({ "destroy": [directory], "onDestroyRemoveChildren": true });
     assert_eq!(setup.one(&alice, "FileNode/set", destroy).await.1["notDestroyed"][&directory], Value::Null);
 }
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_link_gives_nothing_its_maker_does_not_have(pool: PgPool) {
+    let setup = setup(pool).await;
+    let (alice, bob) = (setup.caller("alice", true).await, setup.caller("bob", true).await);
+    let create = json!({ "d": { "@type": "Directory", "parentId": null, "name": "Inbox", "shareWith": {
+        bob.account.to_string(): { "mayShare": true, "mayAddChildren": true },
+    } } });
+    let (_, set) = setup.one(&alice, "FileNode/set", json!({ "create": create })).await;
+    let node = set["created"]["d"]["id"].clone();
+    let mut answers = Vec::new();
+    for link in [json!({ "nodeId": node }), json!({ "nodeId": node, "mayRead": false, "mayAdd": true })] {
+        let request = json!({ "using": [USING[0], USING[1], "https://kernoid.dev/jmap/file-links"], "methodCalls": [
+            ["FileLink/set", { "accountId": alice.account.to_string(), "create": { "l": link } }, "0"],
+        ] });
+        let answer = setup.jmap.api(&bob, request.to_string().as_bytes()).await.unwrap();
+        answers.push(answer["methodResponses"][0][1].clone());
+    }
+    assert_eq!(answers[0]["notCreated"]["l"]["type"], "forbidden", "{}", answers[0]);
+    assert!(answers[1]["created"]["l"]["token"].is_string(), "{}", answers[1]);
+}

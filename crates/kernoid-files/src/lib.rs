@@ -74,6 +74,9 @@ pub enum FilesError {
     /// The state is older than the journal kept (JMAP `cannotCalculateChanges`).
     #[error("the changes since this state are no longer known")]
     CannotCalculateChanges,
+    /// More nodes than go at once.
+    #[error("at most {0} nodes go at once; destroy it in parts")]
+    TooMany(usize),
     /// Somebody else changed the store before the call that expects a state of it did (JMAP `stateMismatch`).
     #[error(transparent)]
     Missed(#[from] kernoid_store::expected::Missed),

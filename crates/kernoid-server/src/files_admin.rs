@@ -147,8 +147,8 @@ pub(crate) async fn set_access(
     grantee: Principal,
     rights: &str,
 ) -> Result<()> {
-    state.identity.admin_set_file_access(admin, owner, node, grantee, rights).await?;
-    files(state)?.touch(owner, node).await?;
+    let tell = files(state)?.touching(owner, node);
+    state.identity.admin_set_file_access(admin, owner, node, grantee, rights, tell).await?;
     Ok(())
 }
 
@@ -159,8 +159,8 @@ pub(crate) async fn remove_access(
     node: Option<Uuid>,
     grantee: Principal,
 ) -> Result<()> {
-    state.identity.admin_remove_file_access(admin, owner, node, grantee).await?;
-    files(state)?.touch(owner, node).await?;
+    let tell = files(state)?.touching(owner, node);
+    state.identity.admin_remove_file_access(admin, owner, node, grantee, tell).await?;
     Ok(())
 }
 
@@ -219,7 +219,9 @@ impl From<FilesAdminError> for Failure {
                 }
                 error => FilesAdminError::Files(error).into(),
             },
-            FilesAdminError::Files(error @ FilesError::Held) => Self::new(Code::BadRequest, error.to_string()),
+            FilesAdminError::Files(error @ (FilesError::Held | FilesError::TooMany(_))) => {
+                Self::new(Code::BadRequest, error.to_string())
+            }
             FilesAdminError::Files(error) => Self::internal("file store", &error),
         }
     }

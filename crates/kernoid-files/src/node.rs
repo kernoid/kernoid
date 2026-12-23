@@ -647,7 +647,7 @@ pub(crate) async fn destroy_in(
         return Err(FilesError::HasChildren);
     }
     if ids.len() > MAX_DESTROY {
-        return Err(FilesError::Forbidden(format!("at most {MAX_DESTROY} nodes go at once; destroy it in parts")));
+        return Err(FilesError::TooMany(MAX_DESTROY));
     }
     // Only who can see all of it removes a subtree (draft, section 5).
     if ids.len() > 1 && !rights_of(tx, access, id).await?.contains(Rights::READ) {

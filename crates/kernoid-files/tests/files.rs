@@ -12,7 +12,11 @@ use kernoid_files::{
     Rights, Role, SetOptions,
 };
 use kernoid_store::events::EventStore;
-use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
+use kernoid_store::{
+    BlobStore, MainKeys, TenantKeys,
+    crypto::Key,
+    scan::{Scanner, Verdict},
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -702,4 +706,170 @@ async fn an_original_that_changed_since_its_copy_stays(pool: PgPool) {
     let copied = files.copy(copying("two")).await.unwrap();
     assert_eq!(files.destroy_copied(&me, &copied.original).await.unwrap().len(), 2);
     assert!(files.get(alice, &[top.id, late.id]).await.unwrap().is_empty());
+}
+
+/// Finds malware in what says so; cannot be asked while it is `down`.
+#[derive(Debug, Default)]
+struct Words {
+    down: std::sync::atomic::AtomicBool,
+}
+
+impl Scanner for Words {
+    fn module(&self) -> &'static str {
+        "clamav"
+    }
+    fn max_size(&self) -> u64 {
+        1 << 30
+    }
+    fn refuse_unchecked(&self) -> bool {
+        false
+    }
+    fn scan(
+        &self,
+        mut content: futures_util::stream::BoxStream<'static, Bytes>,
+    ) -> futures_util::future::BoxFuture<'static, Result<Verdict, String>> {
+        let down = self.down.load(std::sync::atomic::Ordering::Relaxed);
+        Box::pin(async move {
+            let mut all = Vec::new();
+            while let Some(chunk) = content.next().await {
+                all.extend_from_slice(&chunk);
+            }
+            match (down, all.starts_with(b"malware")) {
+                (true, _) => Err("down".into()),
+                (_, true) => Ok(Verdict::Infected("Test".into())),
+                _ => Ok(Verdict::Clean),
+            }
+        })
+    }
+}
+
+/// Takes the parts of a file out of object storage.
+async fn lose(setup: &Setup, content: Uuid) {
+    let stored = setup.files.existing(content).await.unwrap();
+    setup.files.blobs().delete(stored.tenant, &format!("{}/0", stored.prefix)).await.unwrap();
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_content_that_cannot_be_read_holds_up_no_scan(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let me = own(alice);
+    let mut contents = Vec::new();
+    for text in ["lost", "clean", "malware"] {
+        let content = setup.content(alice, text.as_bytes()).await;
+        let node = setup.files.create(&me, NewNode::file(None, text, content, None), &options()).await.unwrap().node;
+        contents.push(node.content.unwrap());
+    }
+    lose(&setup, contents[0]).await;
+    sqlx::query!(
+        "INSERT INTO tenant_modules (tenant_id, module) SELECT tenant_id, 'clamav' FROM accounts WHERE id = $1",
+        alice
+    )
+    .execute(&setup.pool)
+    .await
+    .unwrap();
+    let words = Arc::new(Words::default());
+    let blobs = setup.files.blobs().clone().with_scanner(words.clone());
+    let files = Files::new(setup.pool.clone(), blobs, Limits::default());
+
+    // Not asked: everything waits, and nothing is noted about the contents.
+    words.down.store(true, std::sync::atomic::Ordering::Relaxed);
+    // The first cannot be read, whoever scans; the scanner fails at the second.
+    let round = files.scan_stored(10).await.unwrap();
+    assert_eq!((round.claimed, round.unreadable, round.unscanned), (3, 1, 2));
+    words.down.store(false, std::sync::atomic::Ordering::Relaxed);
+    let round = files.scan_stored(10).await.unwrap();
+    assert_eq!((round.claimed, round.clean, round.infected, round.unscanned), (2, 1, 1, 0));
+    assert_eq!(files.scan_stored(10).await.unwrap().claimed, 0);
+
+    // After an hour it is tried again.
+    let error = sqlx::query_scalar!("SELECT scan_error FROM file_contents WHERE id = $1", contents[0]);
+    assert!(error.fetch_one(&setup.pool).await.unwrap().is_some());
+    sqlx::query!("UPDATE file_contents SET scanned_at = now() - interval '61 minutes' WHERE id = $1", contents[0])
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    assert_eq!(files.scan_stored(10).await.unwrap().unreadable, 1);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_scan_stops_where_nothing_can_be_read(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    for n in 0..8 {
+        let content = setup.content(alice, b"x").await;
+        let node = NewNode::file(None, format!("{n}"), content, None);
+        let node = setup.files.create(&own(alice), node, &options()).await.unwrap().node;
+        lose(&setup, node.content.unwrap()).await;
+    }
+    sqlx::query!(
+        "INSERT INTO tenant_modules (tenant_id, module) SELECT tenant_id, 'clamav' FROM accounts WHERE id = $1",
+        alice
+    )
+    .execute(&setup.pool)
+    .await
+    .unwrap();
+    let blobs = setup.files.blobs().clone().with_scanner(Arc::new(Words::default()));
+    let files = Files::new(setup.pool.clone(), blobs, Limits::default());
+    let round = files.scan_stored(10).await.unwrap();
+    assert_eq!((round.claimed, round.unreadable, round.unscanned), (8, 5, 3));
+    // The next goes on behind them.
+    assert_eq!(files.scan_stored(10).await.unwrap().unreadable, 3);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_text_that_cannot_be_read_is_indexed_later(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let (files, me) = (&setup.files, own(alice));
+    let content = setup.content(alice, b"minutes of the meeting").await;
+    let part = format!("{}/0", content.prefix);
+    let tenant = content.tenant;
+    let node =
+        files.create(&me, NewNode::file(None, "a.txt", content, Some("text/plain".into())), &options()).await.unwrap();
+    let kept = files.blobs().get(tenant, &part).await.unwrap();
+    files.blobs().delete(tenant, &part).await.unwrap();
+    assert_eq!(files.index_pending(10).await.unwrap(), 1);
+    // Not again at once, and not given up.
+    assert_eq!(files.index_pending(10).await.unwrap(), 0);
+    files.blobs().put(tenant, &part, kept).await.unwrap();
+    sqlx::query!("UPDATE file_contents SET index_after = now() - interval '1 second'")
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    assert_eq!(files.index_pending(10).await.unwrap(), 1);
+    assert!(files.body_matches(alice, "meeting").await.unwrap().contains(&node.node.id));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_trash_lets_go_of_very_large_directories(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let (files, me) = (&setup.files, own(alice));
+    let big = files.create(&me, NewNode::directory(None, "Big"), &options()).await.unwrap().node;
+    sqlx::query!(
+        "INSERT INTO file_nodes (id, account_id, parent_id, name, node_type, created, modified, accessed)
+         SELECT gen_random_uuid(), $1, $2, 'd' || n, 'directory', now(), now(), now() FROM generate_series(1, $3) n",
+        alice,
+        big.id,
+        kernoid_files::MAX_DESTROY as i32 + 1,
+    )
+    .execute(&setup.pool)
+    .await
+    .unwrap();
+    assert!(matches!(files.destroy(&me, big.id, true).await, Err(FilesError::TooMany(_))));
+    files.trash(&me, big.id).await.unwrap();
+    sqlx::query!("UPDATE file_nodes SET changed = now() - interval '1 year' WHERE id = $1", big.id)
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    sqlx::query!("UPDATE tenants SET files_trash_retention_days = 30").execute(&setup.pool).await.unwrap();
+    let mut rounds = 0;
+    while files.apply_trash_retention(10).await.unwrap() > 0 {
+        rounds += 1;
+    }
+    assert!(rounds > 1);
+    let left =
+        sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_nodes WHERE id = $1 OR parent_id = $1"#, big.id);
+    assert_eq!(left.fetch_one(&setup.pool).await.unwrap(), 0);
 }

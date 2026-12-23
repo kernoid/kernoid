@@ -5,9 +5,11 @@
 
 use std::collections::{HashMap, HashSet};
 
+use kernoid_store::events::InlineFuture;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Files, NodeInfo, Result, Role, changes};
+use crate::{Files, NodeInfo, Result, Role, changes, directories::inline};
 
 /// Rights on a node, as the letters stored in `file_access`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -284,8 +286,30 @@ impl Files {
     /// store – so that `FileNode/changes` tells each user what they now see (draft, section 5).
     pub async fn touch(&self, owner: Uuid, node: Option<Uuid>) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        let mut locked = self.lock_store(&mut tx, owner).await?;
-        let modseq = locked.next_modseq(&mut tx).await?;
+        self.touch_in(&mut tx, owner, node).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The same as what an inline projection runs in the transaction of the grant it records.
+    pub fn touching(
+        &self,
+        owner: Uuid,
+        node: Option<Uuid>,
+    ) -> impl for<'c> Fn(&'c mut PgConnection) -> InlineFuture<'c> + Clone + Send + Sync + 'static {
+        let files = self.clone();
+        inline(move |connection| {
+            let files = files.clone();
+            Box::pin(async move {
+                let touched = files.touch_in(connection, owner, node).await;
+                touched.map_err(|error| kernoid_store::events::Error::Refused(Box::new(error)))
+            })
+        })
+    }
+
+    async fn touch_in(&self, tx: &mut PgConnection, owner: Uuid, node: Option<Uuid>) -> Result<()> {
+        let mut locked = self.lock_store(&mut *tx, owner).await?;
+        let modseq = locked.next_modseq(&mut *tx).await?;
         let ids = sqlx::query_scalar!(
             r#"WITH RECURSIVE tree AS (
                    SELECT id FROM file_nodes WHERE account_id = $1 AND (id = $2 OR ($2::uuid IS NULL AND parent_id IS NULL))
@@ -297,8 +321,7 @@ impl Files {
         )
         .fetch_all(&mut *tx)
         .await?;
-        changes::record_all(&mut tx, owner, modseq, &ids, changes::Change::Updated).await?;
-        tx.commit().await?;
+        changes::record_all(tx, owner, modseq, &ids, changes::Change::Updated).await?;
         Ok(())
     }
 }

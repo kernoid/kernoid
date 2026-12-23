@@ -4,11 +4,13 @@
 //! of the same tenant, with which rights. The content is data of the service's crate; a grant is an event of the owner
 //! here, one grant for each grantee and place – a new one replaces the one before.
 
+use kernoid_store::events::{InlineFuture, inline};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
     Address, Identity, IdentityError, Result,
-    account::{Account, AccountEvent},
+    account::{Account, AccountEvent, project},
     role::{Admin, Permission, Principal},
 };
 
@@ -97,12 +99,31 @@ impl Identity {
         creator: &str,
         decide: impl Fn(&Account) -> Result<Option<AccountEvent>>,
     ) -> Result<()> {
+        self.grant_command_with(owner, creator, decide, |_| Box::pin(async { Ok(()) })).await
+    }
+
+    /// The same; `tell` has the store the grant is on record it, in the same transaction.
+    async fn grant_command_with(
+        &self,
+        owner: Uuid,
+        creator: &str,
+        decide: impl Fn(&Account) -> Result<Option<AccountEvent>>,
+        tell: impl for<'c> Fn(&'c mut PgConnection) -> InlineFuture<'c> + Clone + Send + Sync + 'static,
+    ) -> Result<()> {
         let (instance, tenant) = self.account_owner(owner).await?;
-        self.account_command(instance, tenant, owner, creator, None, |state| {
+        let decide = |state: &Account| {
             crate::account::existing(state)?;
             Ok(decide(state)?.into_iter().collect())
-        })
-        .await
+        };
+        let store = inline(move |connection, events| {
+            let tell = tell.clone();
+            Box::pin(async move {
+                project(connection, events).await?;
+                tell(connection).await
+            }) as InlineFuture<'_>
+        });
+        self.events.execute_with(instance, tenant, &owner.to_string(), creator, decide, store).await?;
+        Ok(())
     }
 
     /// A grantee is someone else than the owner: an account or a group of its tenant.
@@ -290,8 +311,8 @@ impl Identity {
         self.grants(owner, Kind::Files, node).await
     }
 
-    /// Grants `grantee` `rights` on one of `owner`'s directories, or on the whole store. Unchecked: the callers decide who
-    /// may.
+    /// Grants `grantee` `rights` on one of `owner`'s directories, or on the whole store, without a word to the file store:
+    /// use [`Self::set_file_access_telling`] where somebody may be looking.
     pub async fn set_file_access(
         &self,
         owner: Uuid,
@@ -299,6 +320,20 @@ impl Identity {
         grantee: Principal,
         rights: &str,
         creator: &str,
+    ) -> Result<()> {
+        self.set_file_access_telling(owner, node, grantee, rights, creator, |_| Box::pin(async { Ok(()) })).await
+    }
+
+    /// Grants `grantee` `rights` on one of `owner`'s directories, or on the whole store; `tell` records it in the file
+    /// store's journal in the same transaction. Unchecked: the callers decide who may.
+    pub async fn set_file_access_telling(
+        &self,
+        owner: Uuid,
+        node: Option<Uuid>,
+        grantee: Principal,
+        rights: &str,
+        creator: &str,
+        tell: impl for<'c> Fn(&'c mut PgConnection) -> InlineFuture<'c> + Clone + Send + Sync + 'static,
     ) -> Result<()> {
         let rights = normalize_rights(FILE_RIGHTS, rights)?;
         self.check_grantee(owner, grantee).await?;
@@ -316,13 +351,14 @@ impl Identity {
                 return Err(IdentityError::Refused("files are shared with their directory".into()).at("node"));
             }
         }
-        self.grant_command(owner, creator, |state| {
+        let decide = |state: &Account| {
             let unchanged = state.file_access.get(&(grantee, node)) == Some(&rights);
             Ok((!unchanged).then(|| AccountEvent::FileAccessSet { grantee, node, rights: rights.clone() }))
-        })
-        .await
+        };
+        self.grant_command_with(owner, creator, decide, tell).await
     }
 
+    /// Without a word to the file store, as [`Self::set_file_access`].
     pub async fn remove_file_access(
         &self,
         owner: Uuid,
@@ -330,13 +366,25 @@ impl Identity {
         grantee: Principal,
         creator: &str,
     ) -> Result<()> {
-        self.grant_command(owner, creator, |state| {
+        self.remove_file_access_telling(owner, node, grantee, creator, |_| Box::pin(async { Ok(()) })).await
+    }
+
+    /// Ends a grant; `tell` as in [`Self::set_file_access_telling`].
+    pub async fn remove_file_access_telling(
+        &self,
+        owner: Uuid,
+        node: Option<Uuid>,
+        grantee: Principal,
+        creator: &str,
+        tell: impl for<'c> Fn(&'c mut PgConnection) -> InlineFuture<'c> + Clone + Send + Sync + 'static,
+    ) -> Result<()> {
+        let decide = |state: &Account| {
             if !state.file_access.contains_key(&(grantee, node)) {
                 return Err(IdentityError::NotFound("the grant").at("grantee_id"));
             }
             Ok(Some(AccountEvent::FileAccessRemoved { grantee, node }))
-        })
-        .await
+        };
+        self.grant_command_with(owner, creator, decide, tell).await
     }
 
     // Calendars and address books
@@ -508,8 +556,10 @@ impl Identity {
         node: Option<Uuid>,
         grantee: Principal,
         rights: &str,
+        tell: impl for<'c> Fn(&'c mut PgConnection) -> InlineFuture<'c> + Clone + Send + Sync + 'static,
     ) -> Result<()> {
-        self.granting(admin, owner).await?.set_file_access(owner, node, grantee, rights, &admin.creator()).await
+        let identity = self.granting(admin, owner).await?;
+        identity.set_file_access_telling(owner, node, grantee, rights, &admin.creator(), tell).await
     }
 
     pub async fn admin_remove_file_access(
@@ -518,8 +568,10 @@ impl Identity {
         owner: Uuid,
         node: Option<Uuid>,
         grantee: Principal,
+        tell: impl for<'c> Fn(&'c mut PgConnection) -> InlineFuture<'c> + Clone + Send + Sync + 'static,
     ) -> Result<()> {
-        self.granting(admin, owner).await?.remove_file_access(owner, node, grantee, &admin.creator()).await
+        let identity = self.granting(admin, owner).await?;
+        identity.remove_file_access_telling(owner, node, grantee, &admin.creator(), tell).await
     }
 
     pub async fn admin_collection_access(&self, admin: &Admin, owner: Uuid) -> Result<Vec<Grant>> {

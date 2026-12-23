@@ -48,7 +48,7 @@ impl FilesHolder {
         if !self.has_store(account).await? {
             return Ok(());
         }
-        while self.files.remove_leaves(account).await? > 0 {}
+        while self.files.remove_leaves(account, None).await? > 0 {}
         let mut tx = self.files.pool().begin().await?;
         sqlx::query!("DELETE FROM file_locks WHERE account_id = $1", account).execute(&mut *tx).await?;
         sqlx::query!("DELETE FROM file_changes WHERE account_id = $1", account).execute(&mut *tx).await?;

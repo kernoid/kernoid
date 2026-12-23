@@ -101,6 +101,9 @@ impl Context<'_> {
             Some(_) => Err(SetError::invalid(format!("{name} is a boolean"))),
         };
         let rights = LinkRights { read: flag("mayRead", true)?, add: flag("mayAdd", false)? };
+        if rights.read && !view.rights(node).contains(Rights::READ) {
+            return Err(SetError::forbidden("a link that reads needs mayRead"));
+        }
         if rights.add && !view.rights(node).contains(Rights::ADD) {
             return Err(SetError::forbidden("a link that adds needs mayAddChildren"));
         }
