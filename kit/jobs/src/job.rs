@@ -88,6 +88,10 @@ pub struct NewJob {
     /// For runners (KPR 0018, 4.2): the capabilities a runner needs to take it. `None`: a job for the program's own
     /// workers, which never take a job for runners.
     pub requires: Option<Vec<String>>,
+    /// For runners (KPR 0018, 4.2): only one that logs in as one of these accounts takes it. `None`: whoever runs the
+    /// program's jobs.
+    #[serde(default)]
+    pub accounts: Option<Vec<String>>,
 }
 
 impl NewJob {
@@ -100,6 +104,7 @@ impl NewJob {
             max_attempts: DEFAULT_MAX_ATTEMPTS,
             key: None,
             requires: None,
+            accounts: None,
         }
     }
 
@@ -136,6 +141,14 @@ impl NewJob {
         self
     }
 
+    /// For a runner that logs in as one of these accounts – as the program knows them from its login, whatever the runner
+    /// says of itself. The job is one for runners, with or without [`requires`](Self::requires).
+    pub fn accounts(mut self, accounts: impl IntoIterator<Item = impl Into<String>>) -> NewJob {
+        self.accounts = Some(accounts.into_iter().map(Into::into).collect());
+        self.requires.get_or_insert_default();
+        self
+    }
+
     /// Checks what a store cannot: the kind, the size of the payload, the priority.
     pub fn check(&self) -> Result<(), crate::JobError> {
         if self.kind.is_empty() || self.kind.len() > 200 {
@@ -154,6 +167,15 @@ impl NewJob {
             && (key.is_empty() || key.len() > 500)
         {
             return Err(crate::JobError::Invalid("a job's key has 1 to 500 bytes".into()));
+        }
+        if let Some(accounts) = &self.accounts {
+            if self.requires.is_none() {
+                return Err(crate::JobError::Invalid("only a job for runners is bound to accounts".into()));
+            }
+            // An empty set is a mistake of the caller's, not a job for everyone.
+            if accounts.is_empty() || accounts.iter().any(String::is_empty) {
+                return Err(crate::JobError::Invalid("a job bound to accounts names them".into()));
+            }
         }
         Ok(())
     }

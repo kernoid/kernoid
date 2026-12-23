@@ -40,3 +40,65 @@ pub async fn file() -> kernoid_db::sqlite::SqliteDb {
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("part-{}.db", uuid::Uuid::now_v7()));
     kernoid_db::sqlite::SqliteDb::open(path).await.unwrap()
 }
+
+/// Called before every operation outside of transactions, with how many there were.
+pub type Before = std::sync::Arc<dyn Fn(usize) -> kernoid_db::BoxFuture<'static, ()> + Send + Sync>;
+
+/// A database that lets a test in between.
+pub struct Observed(pub kernoid_db::postgres::PostgresDb, pub Before, pub std::sync::atomic::AtomicUsize);
+
+impl std::fmt::Debug for Observed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Observed")
+    }
+}
+
+impl kernoid_db::Adapter for Observed {
+    fn name(&self) -> &'static str {
+        self.0.name()
+    }
+    fn capabilities(&self) -> kernoid_db::Capabilities {
+        self.0.capabilities()
+    }
+    fn run<'a>(
+        &'a self,
+        op: &'a kernoid_db::op::Op,
+    ) -> kernoid_db::BoxFuture<'a, kernoid_db::Result<kernoid_db::Reply>> {
+        let count = self.2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move {
+            (self.1)(count).await;
+            self.0.run(op).await
+        })
+    }
+    fn begin(
+        &self,
+        isolation: kernoid_db::Isolation,
+    ) -> kernoid_db::BoxFuture<'_, kernoid_db::Result<Box<dyn kernoid_db::Transaction>>> {
+        self.0.begin(isolation)
+    }
+    fn now(&self) -> kernoid_db::BoxFuture<'_, kernoid_db::Result<jiff::Timestamp>> {
+        self.0.now()
+    }
+    fn listen(
+        &self,
+        channel: &'static str,
+    ) -> kernoid_db::BoxFuture<'_, kernoid_db::Result<Box<dyn kernoid_db::Listen>>> {
+        self.0.listen(channel)
+    }
+    fn pause(&self, for_: std::time::Duration) -> kernoid_db::BoxFuture<'_, ()> {
+        self.0.pause(for_)
+    }
+    fn apply<'a>(
+        &'a self,
+        collections: &'a kernoid_db::Collections,
+        step: &'a kernoid_db::Step,
+    ) -> kernoid_db::BoxFuture<'a, kernoid_db::Result<bool>> {
+        self.0.apply(collections, step)
+    }
+    fn differences<'a>(
+        &'a self,
+        collection: &'a kernoid_db::Collection,
+    ) -> kernoid_db::BoxFuture<'a, kernoid_db::Result<Option<Vec<String>>>> {
+        self.0.differences(collection)
+    }
+}

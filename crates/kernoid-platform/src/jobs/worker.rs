@@ -159,6 +159,9 @@ pub struct Worker {
     options: WorkerOptions,
 }
 
+/// How often a worker looks again for jobs that are due and may not run yet: of an exclusive key that runs elsewhere. It
+/// is told when one of the key ends; this is for the cases in which it is not.
+const BLOCKED: Duration = Duration::from_secs(1);
 /// How often a worker takes back lost leases, removes old jobs and records metrics.
 const HOUSEKEEPING_EVERY: Duration = Duration::from_secs(30);
 
@@ -200,10 +203,15 @@ impl Worker {
                         }
                         next_run = next;
                     }
-                    Err(error) => tracing::warn!(%error, "making the runs of schedules failed; trying again"),
+                    Err(error) => {
+                        tracing::warn!(%error, "making the runs of schedules failed; trying again");
+                        next_run = None;
+                    }
                 }
             }
-            // Claim while there is room.
+            // Claim while there is room. What is due by now and not claimed below has to wait for something else.
+            let tried = queue.now().await.ok();
+            let mut may_run: Vec<String>;
             loop {
                 let free: Vec<String> = kinds
                     .iter()
@@ -213,6 +221,7 @@ impl Worker {
                     })
                     .cloned()
                     .collect();
+                may_run = free.clone();
                 if tasks.len() >= options.concurrency || free.is_empty() {
                     break;
                 }
@@ -231,16 +240,23 @@ impl Worker {
             }
             // Sleep until something may be due.
             let mut wait = options.poll;
-            let now = queue.now().await.ok();
-            let due = queue.next_due(&kinds).await.ok().flatten();
-            for at in [due, next_run].into_iter().flatten() {
-                if let Some(now) = now {
-                    let until = at.duration_since(now).unsigned_abs();
-                    wait = wait.min(if at <= now { Duration::ZERO } else { until });
+            match tried {
+                Some(tried) => {
+                    // With no room for a job – of its kind, or at all – the end of one wakes.
+                    if tasks.len() < options.concurrency && !may_run.is_empty() {
+                        let blocked = queue.next_due(&may_run).await.ok().flatten().is_some_and(|at| at <= tried);
+                        if blocked {
+                            wait = wait.min(BLOCKED);
+                        }
+                        let next = queue.next_due_after(&may_run, tried).await.ok().flatten();
+                        wait = next.map_or(wait, |at| wait.min(at.duration_since(tried).unsigned_abs()));
+                    }
+                    if let Some(run) = next_run {
+                        wait = wait.min(run.duration_since(tried).try_into().unwrap_or(Duration::ZERO));
+                    }
                 }
-            }
-            if tasks.len() >= options.concurrency {
-                wait = options.poll;
+                // The database does not answer.
+                None => wait = wait.min(BLOCKED),
             }
             wait = wait.min(housekeeping_at.saturating_duration_since(Instant::now())).max(Duration::from_millis(10));
             tokio::select! {

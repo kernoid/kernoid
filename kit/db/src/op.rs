@@ -93,6 +93,8 @@ pub enum Cond {
     OneOf(&'static str, Vec<Value>),
     /// Every text of a field of [`Kind::Texts`] is among these.
     Within(&'static str, Vec<String>),
+    /// This is among the texts of a field of [`Kind::Texts`].
+    Holds(&'static str, String),
     Any(Vec<Cond>),
     All(Vec<Cond>),
 }
@@ -135,6 +137,10 @@ pub fn one_of<V: Into<Value>>(field: &'static str, values: impl IntoIterator<Ite
 
 pub fn within(field: &'static str, texts: &[String]) -> Cond {
     Cond::Within(field, texts.to_vec())
+}
+
+pub fn holds(field: &'static str, text: impl Into<String>) -> Cond {
+    Cond::Holds(field, text.into())
 }
 
 pub fn any(conds: impl IntoIterator<Item = Cond>) -> Cond {
@@ -186,6 +192,12 @@ impl Cond {
                 }
                 Value::Texts(texts.clone()).check(name)
             }
+            Cond::Holds(name, text) => {
+                if collection.declared(name)?.kind != Kind::Texts {
+                    return Err(Error::Invalid(format!("`{name}` is not a list of texts")));
+                }
+                Value::Text(text.clone()).check(name)
+            }
             Cond::Any(conds) | Cond::All(conds) => conds.iter().try_for_each(|cond| cond.check(collection)),
         }
     }
@@ -198,7 +210,7 @@ impl Cond {
             | Cond::AtMost(_, operand)
             | Cond::Above(_, operand)
             | Cond::AtLeast(_, operand) => operand.resolve(at),
-            Cond::OneOf(..) | Cond::Within(..) => {}
+            Cond::OneOf(..) | Cond::Within(..) | Cond::Holds(..) => {}
             Cond::Any(conds) | Cond::All(conds) => conds.iter_mut().for_each(|cond| cond.resolve(at)),
         }
     }
@@ -212,6 +224,7 @@ impl Cond {
             Cond::IsNot(field, operand) => *field == name && *operand == Operand::Value(Value::Empty),
             Cond::Is(field, operand) => *field == name && *operand != Operand::Value(Value::Empty),
             Cond::OneOf(field, _) | Cond::Within(field, _) => *field == name,
+            Cond::Holds(field, _) => *field == name,
             Cond::Any(conds) => !conds.is_empty() && conds.iter().all(|cond| cond.excludes_empty(name)),
             Cond::All(conds) => conds.iter().any(|cond| cond.excludes_empty(name)),
         }

@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use crate::model::{Collection, Field, Index, Only, Part, Step};
 use crate::op::{
-    Changes, Cond, Find, Object, Op, ago, all, any, at_least, at_most, below, empty, from_now, is, is_not, now, one_of,
-    present, within,
+    Changes, Cond, Find, Object, Op, ago, all, any, at_least, at_most, below, empty, from_now, holds, is, is_not, now,
+    one_of, present, within,
 };
 use crate::{Capabilities, Db, Error, Isolation, Reply, Row, Value};
 
@@ -209,6 +209,8 @@ async fn conditions(db: &Db, part: &Part) {
     let some = ["0".to_owned(), "1".to_owned(), "z".to_owned()];
     assert_eq!(found(within("tags", &some)).await, [0, 2], "a field without a list is within nothing");
     assert_eq!(found(within("tags", &[])).await, [0]);
+    assert_eq!(found(holds("tags", "1")).await, [2], "neither an empty list nor none holds anything");
+    assert_eq!(found(holds("tags", "z")).await, [] as [i64; 0]);
     assert_eq!(found(any([is("rank", 1), all([is("flag", true), below("rank", 5)])])).await, [1, 4]);
     assert_eq!(found(any([])).await, [] as [i64; 0]);
     assert_eq!(found(all([])).await.len(), 6);
@@ -632,14 +634,15 @@ fn random_cond(dice: &mut Dice, deep: bool) -> Cond {
     if value.is_empty() {
         return if dice.roll(2) == 0 { empty(field) } else { present(field) };
     }
-    match dice.roll(if deep { 9 } else { 7 }) {
+    match dice.roll(if deep { 10 } else { 8 }) {
         0 | 1 => is(field, value),
         2 => is_not(field, value),
         3 => Cond::Below(field, value.into()),
         4 => Cond::AtLeast(field, value.into()),
         5 => one_of(field, [value, random_value(dice, field)].into_iter().filter(|value| !value.is_empty())),
         6 => within("tags", &[dice.pick(&TEXTS).to_owned(), "a".into()]),
-        7 => any([random_cond(dice, false), random_cond(dice, false)]),
+        7 => holds("tags", dice.pick(&TEXTS)),
+        8 => any([random_cond(dice, false), random_cond(dice, false)]),
         _ => all([random_cond(dice, false), random_cond(dice, false)]),
     }
 }

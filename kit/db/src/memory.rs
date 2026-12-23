@@ -92,6 +92,10 @@ fn holds(of: &Collection, object: &Object, cond: &Cond) -> bool {
             Value::Texts(own) => own.iter().all(|text| texts.contains(text)),
             _ => false,
         },
+        Cond::Holds(name, text) => match field(name) {
+            Value::Texts(own) => own.contains(text),
+            _ => false,
+        },
         Cond::Any(conds) => conds.iter().any(|cond| holds(of, object, cond)),
         Cond::All(conds) => conds.iter().all(|cond| holds(of, object, cond)),
     }

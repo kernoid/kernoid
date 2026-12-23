@@ -73,6 +73,8 @@ kernoid-store = { version = "0.10.0", path = "../kernoid-store", optional = true
 http-body-util = "0.1.5"
 kernoid-crypt = { version = "0.10.0", path = "../../kit/crypt", default-features = false, features = ["spaces"] }
 kernoid-db = { path = "../../kit/db", features = ["postgres"] }
+# The device's store, held to the same tests as the server's queue (`tests/queues.rs`).
+kernoid-jobs = { path = "../../kit/jobs", features = ["sqlite"] }
 kernoid-store = { path = "../kernoid-store" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
@@ -83,6 +85,10 @@ required-features = ["access"]
 
 [[test]]
 name = "jobs"
+required-features = ["jobs"]
+
+[[test]]
+name = "queues"
 required-features = ["jobs"]
 
 [[test]]

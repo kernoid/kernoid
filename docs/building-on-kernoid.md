@@ -302,6 +302,28 @@ kernoid-runner --url https://ci.example.org/queue --issuer https://id.example.or
   --client-id <service account> --project <project> --secret-file runner.secret --kind process,container
 ```
 
+A job is for whoever has its capabilities – which a runner says of itself. One that only a certain party's machines may
+run is bound to their accounts, which the program knows from the login; and what must not lie in the queue, like a secret,
+is added at the moment the job is handed out:
+
+```rust
+queue.add(&mut tx, NewJob::new("container", payload).requires(["linux-arm64"]).accounts([account_of_the_customer])).await?;
+
+struct Secrets { /* … */ }
+impl Handover for Secrets {
+    fn hand_over<'a>(&'a self, job: &'a Claimed, to: &'a Recipient) -> BoxFuture<'a, Handed> {
+        Box::pin(async move {
+            match self.for_job(job, &to.account).await {
+                Ok(Some(payload)) => Handed::With(payload), // in this answer only: never stored, never logged
+                Ok(None) => Handed::Refuse { reason: "the secret it names was removed".into() }, // failed, until retried
+                Err(_) => Handed::Later { reason: "the secrets are not reachable".into(), after: None },
+            }
+        })
+    }
+}
+let routes = runner::router_with_handover(queue, runners, results, Arc::new(Secrets { /* … */ }), RunnerOptions::default());
+```
+
 ### Notifications
 
 [KPR 0019](https://github.com/kernoid/kernoid/blob/main/kpr/0019-notifications.md): kernoid keeps one inbox per person

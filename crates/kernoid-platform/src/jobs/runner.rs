@@ -13,33 +13,40 @@
 //! | `POST /jobs/{job}/finish` | `done`, `retry` with a reason, or `failed` with an error |
 //!
 //! Only the runner holding a job's lease writes its logs, results and end; requests without a valid token are refused
-//! before anything is written.
+//! before anything is written. The requests of a job say which attempt they are of (`?attempt=2`): what comes late, of
+//! one that ended, is refused with 409 like what comes from a runner that lost the job. A runner of 0.10 does not say
+//! it, and is taken to mean the running one.
+//!
+//! A program may complete a job at the moment it is handed out, or refuse to ([`Handover`],
+//! [`router_with_handover`]) – with a secret that is in no table, say.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{post, put};
 use axum::{Json, Router};
 use jiff::Timestamp;
 use kernoid_crypt::secret;
-use kernoid_db::op::{above, is, now, within};
-use kernoid_db::{Changes, Isolation, Object};
+use kernoid_db::op::{above, all, any, at_least, empty, holds, is, now, within};
+use kernoid_db::{Changes, Isolation, Object, Row, Tx};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::jobs::tables::{self, jobs, results, runners};
 use crate::jobs::worker::BoxFuture;
-use crate::jobs::{Claimed, End, Queue, QueueError};
+use crate::jobs::{BOUND, Claimed, End, Queue, QueueError, count};
 
 /// A line of a job's log, at most this many bytes.
 pub const MAX_LINE: usize = 16 * 1024;
-/// A job's log, at most this many bytes in all; later lines are dropped.
+/// The log of a job's attempt, at most this many bytes in all; later lines are dropped.
 pub const MAX_LOG: i64 = 64 * 1024 * 1024;
+/// The log of a job's attempt, at most this many lines, however short; later ones are dropped.
+pub const MAX_LINES: u64 = 4 * 1024 * 1024;
 /// The longest a claim waits.
 pub const LONG_POLL: Duration = Duration::from_secs(50);
 
@@ -51,6 +58,54 @@ pub trait Runners: Send + Sync + 'static {
 /// Where results go: the program's object storage.
 pub trait Results: Send + Sync + 'static {
     fn put<'a>(&'a self, job: Uuid, name: &'a str, bytes: Bytes) -> BoxFuture<'a, Result<(), String>>;
+}
+
+/// Whom a job is handed to, as the program's login said ([`Runners`]) – never as the runner says of itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recipient {
+    pub runner: Uuid,
+    /// The account the runner logged in as.
+    pub account: String,
+}
+
+/// What a program answers when a job is about to be handed out.
+#[derive(Clone, PartialEq)]
+pub enum Handed {
+    /// The job as it was added.
+    Unchanged,
+    /// The job with this payload in place of the one it was added with. It goes to the runner in this one answer: the
+    /// queue neither stores nor logs it, and the next attempt asks again.
+    With(serde_json::Value),
+    /// Not to be run. The job ends `failed` with the reason, whatever attempts are left – until an operator retries it,
+    /// which asks again.
+    Refuse { reason: String },
+    /// Not now: what is needed is not there. An attempt like any other that is tried again – after `after`, or after the
+    /// backoff –, and the last one fails the job with the reason.
+    Later { reason: String, after: Option<Duration> },
+}
+
+/// Without the payload.
+impl std::fmt::Debug for Handed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Handed::Unchanged => f.write_str("Unchanged"),
+            Handed::With(_) => f.write_str("With(***)"),
+            Handed::Refuse { reason } => f.debug_struct("Refuse").field("reason", reason).finish(),
+            Handed::Later { reason, after } => {
+                f.debug_struct("Later").field("reason", reason).field("after", after).finish()
+            }
+        }
+    }
+}
+
+/// Asked between claiming a job for a runner and the answer that hands it over (KPR 0018, 4.4): the program may complete the
+/// payload – with secrets that are read, or made, for this attempt and this runner –, or refuse the job.
+///
+/// The job is claimed already, so nobody else gets it meanwhile; the answer is waited for two thirds of the lease. Longer
+/// than that is [`Handed::Later`]. Reasons are kept with the job and read by operators: they hold no secret. A runner that
+/// breaks the connection off never gets what was answered; the job is tried again when its lease ends.
+pub trait Handover: Send + Sync + 'static {
+    fn hand_over<'a>(&'a self, job: &'a Claimed, to: &'a Recipient) -> BoxFuture<'a, Handed>;
 }
 
 /// Runners by tokens the operator gave them: the SHA-256 of each token and the account it stands for. For programs
@@ -211,7 +266,12 @@ pub enum Finish {
 /// A log line as the operator reads it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LogView {
+    /// The line's place in the log of all attempts: it grows, and [`Queue::logs`] goes on after it.
     pub seq: i64,
+    /// The attempt that wrote it, counted from 1 – and on, when an operator retried the job.
+    pub attempt: u32,
+    /// The line's number in its attempt.
+    pub line: u32,
     pub at: Timestamp,
     pub stream: String,
     pub text: String,
@@ -221,6 +281,9 @@ pub struct LogView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ResultView {
     pub name: String,
+    /// The attempt that sent it, counted like [`LogView::attempt`]: an earlier one than the job's last, and the last did
+    /// not send it again.
+    pub attempt: u32,
     pub sha256: String,
     pub size: i64,
 }
@@ -229,10 +292,53 @@ fn worker_name(runner: Uuid) -> String {
     format!("runner:{runner}")
 }
 
+/// A line's place among those of all attempts: the attempt's number above its own.
+fn place(attempt: u32, line: u32) -> i64 {
+    // Up to 2^31 attempts fit.
+    i64::from(attempt.saturating_sub(1).min(i32::MAX as u32)) << 32 | i64::from(line)
+}
+
+/// How many attempts a job has had, over every operator's retry.
+fn attempts_ever(job: &Row) -> Result<u32, kernoid_db::Error> {
+    // A program of 0.10 counts only the one.
+    Ok(count(job, "attempts_ever")?.max(count(job, "attempts")?).max(1))
+}
+
+/// Who writes to a job, and in which attempt: it is checked with the write.
+#[derive(Debug, Clone)]
+struct Holding {
+    worker: String,
+    attempt: u32,
+}
+
+impl Holding {
+    fn is_of(&self, job: &Row) -> Result<bool, kernoid_db::Error> {
+        Ok(job.get::<String>("state")? == "running"
+            && job.get::<Option<String>>("worker")?.as_deref() == Some(&self.worker)
+            && count(job, "attempts")? == self.attempt)
+    }
+}
+
+/// Locks a job – one writer at a time, so that bounds hold – and gives the number of its running attempt; `None` when it
+/// is not held as said, or gone.
+async fn writing(tx: &mut Tx<'_>, job: Uuid, by: Option<&Holding>) -> Result<Option<u32>, QueueError> {
+    let one = jobs().at([job]).read(&["state", "worker", "attempts", "attempts_ever"]);
+    let Some(row) = tx.lock(one).await? else { return Ok(None) };
+    if let Some(by) = by
+        && !by.is_of(&row)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(attempts_ever(&row)?))
+}
+
 impl Queue {
     pub async fn register_runner(&self, account: &str, registration: &Registration) -> Result<Uuid, QueueError> {
         if registration.name.is_empty() || registration.name.len() > 200 || registration.kinds.is_empty() {
             return Err(QueueError::Invalid("a runner has a name of 1 to 200 bytes and executes some kind".into()));
+        }
+        if registration.capabilities.iter().any(|capability| capability == BOUND) {
+            return Err(QueueError::Invalid(format!("{BOUND} is not a capability to register")));
         }
         let id = Uuid::now_v7();
         let runner = Object::new()
@@ -249,7 +355,8 @@ impl Queue {
     }
 
     /// Takes a job for runner `runner` of `account`: one for runners, whose `requires` its capabilities hold, of a kind
-    /// it executes. `NotFound` when the runner is not the account's.
+    /// it executes, and bound to no other account ([`NewJob::accounts`](kernoid_jobs::NewJob::accounts)). `NotFound` when
+    /// the runner is not the account's.
     pub async fn claim_for_runner(
         &self,
         runner: Uuid,
@@ -259,30 +366,50 @@ impl Queue {
         let known = runners().at([runner]).when(is("account", account)).read(&["capabilities", "kinds"]);
         let known = self.db().change(known, Changes::new().set("last_seen", now())).await?;
         let known = known.ok_or(QueueError::NotFound)?;
-        let (capabilities, kinds): (Vec<String>, Vec<String>) = (known.get("capabilities")?, known.get("kinds")?);
-        self.take(within("requires", &capabilities), &kinds, &worker_name(runner), lease).await
+        let (mut capabilities, kinds): (Vec<String>, Vec<String>) = (known.get("capabilities")?, known.get("kinds")?);
+        capabilities.retain(|capability| capability != BOUND);
+        let everyones = all([within("requires", &capabilities), empty("accounts")]);
+        capabilities.push(BOUND.to_owned());
+        let its_own = all([within("requires", &capabilities), holds("accounts", account)]);
+        self.take(any([everyones, its_own]), &kinds, &worker_name(runner), lease).await
     }
 
     /// The worker name under which a runner of `account` holds the running `job`, if one does.
     pub async fn runner_holding(&self, job: Uuid, account: &str) -> Result<Option<String>, QueueError> {
-        let running = jobs().at([job]).when(is("state", "running")).read(&["worker"]);
+        Ok(self.holding(job, account).await?.map(|holding| holding.worker))
+    }
+
+    async fn holding(&self, job: Uuid, account: &str) -> Result<Option<Holding>, QueueError> {
+        let running = jobs().at([job]).when(is("state", "running")).read(&["worker", "attempts"]);
         let Some(row) = self.db().get(running).await? else { return Ok(None) };
         let Some(worker) = row.get::<Option<String>>("worker")? else { return Ok(None) };
         let runner = worker.strip_prefix("runner:").and_then(|id| Uuid::try_parse(id).ok());
         let Some(runner) = runner.filter(|runner| worker_name(*runner) == worker) else { return Ok(None) };
         let own = self.db().get(runners().at([runner]).when(is("account", account)).read(&["id"])).await?;
-        Ok(own.map(|_| worker))
+        let attempt = count(&row, "attempts")?;
+        Ok(own.map(|_| Holding { worker, attempt }))
     }
 
-    /// Appends lines to a job's log; a line of a sequence number written already is not written again, lines beyond
-    /// `MAX_LOG` are dropped. Returns the lines written.
+    /// Appends lines to the log of a job's attempt; a line of a sequence number written already is not written again,
+    /// lines beyond [`MAX_LOG`] and [`MAX_LINES`] are dropped. Returns the lines written.
     pub async fn append_logs(&self, job: Uuid, lines: &[LogLine]) -> Result<u64, QueueError> {
+        Ok(self.append_logs_by(job, None, lines).await?.unwrap_or_default())
+    }
+
+    /// `None`: the job is not held as said.
+    async fn append_logs_by(
+        &self,
+        job: Uuid,
+        by: Option<&Holding>,
+        lines: &[LogLine],
+    ) -> Result<Option<u64>, QueueError> {
         kernoid_db::transaction!(self.db(), Isolation::Locked, |tx| {
-            // One writer at a time per job, so that the bound holds.
-            tx.lock(jobs().at([job]).read(&["id"])).await?;
-            let mut used = tx.size(tables::logs().all().when(is("job", job)), "text").await?;
+            let Some(attempt) = writing(tx, job, by).await? else { return Ok(None) };
+            let own = tables::logs().all().when(is("job", job)).when(at_least("seq", place(attempt, 0)));
+            let mut used = tx.size(own, "text").await?;
             let mut written = 0;
             for line in lines {
+                let Some(number) = u32::try_from(line.seq).ok().filter(|_| line.seq <= MAX_LINES) else { continue };
                 // What a program prints may hold anything, a text in a database no NUL.
                 let text = line.text.replace('\0', "\u{fffd}");
                 let text = cut(&text, MAX_LINE);
@@ -291,7 +418,7 @@ impl Queue {
                 }
                 let new = Object::new()
                     .set("job", job)
-                    .set("seq", i64::try_from(line.seq).unwrap_or(i64::MAX))
+                    .set("seq", place(attempt, number))
                     .set("at", now())
                     .set("stream", line.stream.as_str())
                     .set("text", text);
@@ -300,24 +427,55 @@ impl Queue {
                     written += 1;
                 }
             }
-            Ok(written)
+            Ok(Some(written))
         })
     }
 
+    /// The lines of a job's log – those of all attempts, one after the other – after the place `after` (0: from the
+    /// start).
     pub async fn logs(&self, job: Uuid, after: i64, limit: i64) -> Result<Vec<LogView>, QueueError> {
         let lines =
             tables::logs().all().when(is("job", job)).when(above("seq", after)).limit(limit.clamp(1, 10_000) as u32);
         let lines = self.db().find(lines).await?;
         let lines = lines.iter().map(|row| {
-            Ok(LogView { seq: row.get("seq")?, at: row.get("at")?, stream: row.get("stream")?, text: row.get("text")? })
+            let seq: i64 = row.get("seq")?;
+            Ok(LogView {
+                seq,
+                attempt: (seq >> 32) as u32 + 1,
+                line: (seq & 0xffff_ffff) as u32,
+                at: row.get("at")?,
+                stream: row.get("stream")?,
+                text: row.get("text")?,
+            })
         });
         lines.collect()
     }
 
+    /// Notes a result in the manifest; one of the same name takes the place of the one before, as its bytes do.
     pub async fn add_result(&self, job: Uuid, name: &str, sha256: &[u8; 32], size: i64) -> Result<(), QueueError> {
-        let result = Object::new().set("job", job).set("name", name).set("sha256", sha256.as_slice()).set("size", size);
-        self.db().insert(results(), result.set("created_at", now())).await?;
-        Ok(())
+        self.add_result_by(job, None, name, sha256, size).await.map(drop)
+    }
+
+    /// False: the job is not held as said.
+    async fn add_result_by(
+        &self,
+        job: Uuid,
+        by: Option<&Holding>,
+        name: &str,
+        sha256: &[u8; 32],
+        size: i64,
+    ) -> Result<bool, QueueError> {
+        kernoid_db::transaction!(self.db(), Isolation::Locked, |tx| {
+            let Some(attempt) = writing(tx, job, by).await? else { return Ok(false) };
+            let result = Object::new().set("job", job).set("name", name).set("sha256", sha256.as_slice());
+            let result = result.set("size", size).set("attempt", attempt).set("created_at", now());
+            if !tx.insert(results(), result).await? {
+                let newer = Changes::new().set("sha256", sha256.as_slice()).set("size", size).set("attempt", attempt);
+                let one = results().at([kernoid_db::Value::from(job), name.into()]);
+                tx.change(one, newer.set("created_at", now())).await?;
+            }
+            Ok(true)
+        })
     }
 
     pub async fn results(&self, job: Uuid) -> Result<Vec<ResultView>, QueueError> {
@@ -325,7 +483,12 @@ impl Queue {
         let found = found.iter().map(|row| {
             let sha256: Vec<u8> = row.get("sha256")?;
             let sha256 = sha256.iter().map(|byte| format!("{byte:02x}")).collect();
-            Ok(ResultView { name: row.get("name")?, sha256, size: row.get("size")? })
+            Ok(ResultView {
+                name: row.get("name")?,
+                attempt: count(row, "attempt")?.max(1),
+                sha256,
+                size: row.get("size")?,
+            })
         });
         found.collect()
     }
@@ -398,6 +561,7 @@ struct Shared {
     queue: Queue,
     runners: Arc<dyn Runners>,
     results: Arc<dyn Results>,
+    handover: Option<Arc<dyn Handover>>,
     options: RunnerOptions,
 }
 
@@ -405,8 +569,23 @@ type Api = State<Arc<Shared>>;
 
 /// The runners' routes, to mount below a path of the program's (`Router::nest("/queue", …)`).
 pub fn router(queue: Queue, runners: Arc<dyn Runners>, results: Arc<dyn Results>, options: RunnerOptions) -> Router {
-    let max_result = options.max_result;
-    let shared = Arc::new(Shared { queue, runners, results, options });
+    routes(Shared { queue, runners, results, handover: None, options })
+}
+
+/// The same, and `handover` is asked before a job is handed to a runner.
+pub fn router_with_handover(
+    queue: Queue,
+    runners: Arc<dyn Runners>,
+    results: Arc<dyn Results>,
+    handover: Arc<dyn Handover>,
+    options: RunnerOptions,
+) -> Router {
+    routes(Shared { queue, runners, results, handover: Some(handover), options })
+}
+
+fn routes(shared: Shared) -> Router {
+    let max_result = shared.options.max_result;
+    let shared = Arc::new(shared);
     Router::new()
         .route("/runners/register", post(register))
         .route("/runners/{id}/claim", post(claim))
@@ -457,10 +636,20 @@ async fn account(shared: &Shared, headers: &HeaderMap) -> Result<String, Refused
     shared.runners.account(headers).await.ok_or(Refused::Unauthorized)
 }
 
-/// The worker name of the runner holding `job`, if it is one of the request's account.
-async fn holder(shared: &Shared, headers: &HeaderMap, job: Uuid) -> Result<String, Refused> {
+/// The attempt a request of a job is of.
+#[derive(Debug, Deserialize)]
+struct OfAttempt {
+    attempt: Option<u32>,
+}
+
+/// How the runner holds `job`, if it is one of the request's account, and in the attempt the request is of.
+async fn holder(shared: &Shared, headers: &HeaderMap, job: Uuid, of: &OfAttempt) -> Result<Holding, Refused> {
     let account = account(shared, headers).await?;
-    shared.queue.runner_holding(job, &account).await?.ok_or(Refused::NotHolder)
+    let holding = shared.queue.holding(job, &account).await?.ok_or(Refused::NotHolder)?;
+    if of.attempt.is_some_and(|attempt| attempt != holding.attempt) {
+        return Err(Refused::NotHolder);
+    }
+    Ok(holding)
 }
 
 async fn register(
@@ -473,20 +662,19 @@ async fn register(
 }
 
 async fn claim(State(shared): Api, headers: HeaderMap, Path(runner): Path<Uuid>) -> Result<Response, Refused> {
-    let account = account(&shared, &headers).await?;
+    let to = Recipient { runner, account: account(&shared, &headers).await? };
     let deadline = tokio::time::Instant::now() + shared.options.long_poll;
     let mut listener = shared.queue.listen().await.ok();
     loop {
-        if let Some(job) = shared.queue.claim_for_runner(runner, &account, shared.options.lease).await? {
-            let job = RunnerJob {
-                id: job.id,
-                kind: job.kind,
-                payload: job.payload,
-                attempt: job.attempt,
-                max_attempts: job.max_attempts,
-                lease_seconds: shared.options.lease.as_secs(),
-            };
-            return Ok(Json(job).into_response());
+        if let Some(job) = shared.queue.claim_for_runner(runner, &to.account, shared.options.lease).await? {
+            if let Some(job) = hand_over(&shared, job, &to).await? {
+                // A payload may hold secrets.
+                return Ok(([(header::CACHE_CONTROL, "no-store")], Json(job)).into_response());
+            }
+            // Not handed out: the next one, if there is time.
+            if tokio::time::Instant::now() < deadline {
+                continue;
+            }
         }
         let now = tokio::time::Instant::now();
         if now >= deadline {
@@ -505,9 +693,68 @@ async fn claim(State(shared): Api, headers: HeaderMap, Path(runner): Path<Uuid>)
     }
 }
 
-async fn heartbeat(State(shared): Api, headers: HeaderMap, Path(job): Path<Uuid>) -> Result<Json<Heartbeat>, Refused> {
-    let worker = holder(&shared, &headers, job).await?;
-    match shared.queue.renew(job, &worker, shared.options.lease).await? {
+/// Asks the program about a job claimed for a runner; `None` when it does not go to it.
+async fn hand_over(shared: &Shared, job: Claimed, to: &Recipient) -> Result<Option<RunnerJob>, Refused> {
+    let lease = shared.options.lease;
+    let worker = worker_name(to.runner);
+    let mut payload = job.payload.clone();
+    if let Some(handover) = &shared.handover {
+        let handed = match tokio::time::timeout(lease * 2 / 3, handover.hand_over(&job, to)).await {
+            Ok(handed) => handed,
+            Err(_) => Handed::Later { reason: "the program took too long to hand the job over".into(), after: None },
+        };
+        let end = match handed {
+            Handed::Unchanged => None,
+            Handed::With(completed) => {
+                payload = completed;
+                None
+            }
+            Handed::Refuse { reason } => Some(End::Failed { error: reason }),
+            Handed::Later { reason, after } => Some(retry(&shared.queue, &job, reason, after)),
+        };
+        if let Some(end) = end {
+            tracing::info!(job = %job.id, account = to.account, ?end, "a job is not handed over");
+            shared.queue.end(job.id, &worker, Some(job.attempt), &end).await?;
+            return Ok(None);
+        }
+        // The runner's lease begins now.
+        match shared.queue.renew(job.id, &worker, lease).await? {
+            Some(false) => {}
+            Some(true) => {
+                let end = End::Failed { error: "cancelled".into() };
+                shared.queue.end(job.id, &worker, Some(job.attempt), &end).await?;
+                return Ok(None);
+            }
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(RunnerJob {
+        id: job.id,
+        kind: job.kind,
+        payload,
+        attempt: job.attempt,
+        max_attempts: job.max_attempts,
+        lease_seconds: lease.as_secs(),
+    }))
+}
+
+/// The longest a retry is put off.
+const LONGEST_WAIT: Duration = Duration::from_secs(366 * 24 * 3600);
+
+/// The end of an attempt that is to be tried again: `after` or after the backoff; failed when it was the last.
+fn retry(queue: &Queue, job: &Claimed, reason: String, after: Option<Duration>) -> End {
+    let outcome = kernoid_jobs::Outcome::Retry { error: reason, after: after.map(|after| after.min(LONGEST_WAIT)) };
+    crate::jobs::worker::end_of(queue, job, outcome)
+}
+
+async fn heartbeat(
+    State(shared): Api,
+    headers: HeaderMap,
+    Path(job): Path<Uuid>,
+    Query(of): Query<OfAttempt>,
+) -> Result<Json<Heartbeat>, Refused> {
+    let holding = holder(&shared, &headers, job, &of).await?;
+    match shared.queue.renew(job, &holding.worker, shared.options.lease).await? {
         Some(cancel) => Ok(Json(Heartbeat { cancel })),
         None => Err(Refused::NotHolder),
     }
@@ -517,20 +764,24 @@ async fn logs(
     State(shared): Api,
     headers: HeaderMap,
     Path(job): Path<Uuid>,
+    Query(of): Query<OfAttempt>,
     Json(logs): Json<Logs>,
 ) -> Result<StatusCode, Refused> {
-    holder(&shared, &headers, job).await?;
-    shared.queue.append_logs(job, &logs.lines).await?;
-    Ok(StatusCode::NO_CONTENT)
+    let holding = holder(&shared, &headers, job, &of).await?;
+    match shared.queue.append_logs_by(job, Some(&holding), &logs.lines).await? {
+        Some(_) => Ok(StatusCode::NO_CONTENT),
+        None => Err(Refused::NotHolder),
+    }
 }
 
 async fn result(
     State(shared): Api,
     headers: HeaderMap,
     Path((job, name)): Path<(Uuid, String)>,
+    Query(of): Query<OfAttempt>,
     bytes: Bytes,
 ) -> Result<StatusCode, Refused> {
-    holder(&shared, &headers, job).await?;
+    let holding = holder(&shared, &headers, job, &of).await?;
     let valid = !name.is_empty()
         && name.len() <= 200
         && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
@@ -544,7 +795,9 @@ async fn result(
         tracing::warn!(%error, %job, "storing a runner's result");
         Refused::Internal
     })?;
-    shared.queue.add_result(job, &name, &hash, size).await?;
+    if !shared.queue.add_result_by(job, Some(&holding), &name, &hash, size).await? {
+        return Err(Refused::NotHolder);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -552,23 +805,32 @@ async fn finish(
     State(shared): Api,
     headers: HeaderMap,
     Path(job): Path<Uuid>,
+    Query(of): Query<OfAttempt>,
     Json(finish): Json<Finish>,
 ) -> Result<StatusCode, Refused> {
-    let worker = holder(&shared, &headers, job).await?;
-    let view = shared.queue.job(job).await?.ok_or(Refused::NotFound)?;
+    let Holding { worker, attempt } = holder(&shared, &headers, job, &of).await?;
     let end = match finish {
         Finish::Done => End::Done,
         Finish::Failed { error } => End::Failed { error },
-        Finish::Retry { reason, .. } if view.attempts >= view.max_attempts => End::Failed { error: reason },
         Finish::Retry { reason, after_seconds } => {
-            let seed = [job.as_bytes().as_slice(), &view.attempts.to_be_bytes()].concat();
-            let after = after_seconds
-                .map(Duration::from_secs)
-                .unwrap_or_else(|| shared.queue.backoff().delay(view.attempts, kernoid_jobs::backoff::spread(&seed)));
-            End::Retry { after, error: reason }
+            let view = shared.queue.job(job).await?.ok_or(Refused::NotFound)?;
+            let claimed = Claimed {
+                id: job,
+                kind: view.kind,
+                payload: serde_json::Value::Null,
+                attempt,
+                max_attempts: view.max_attempts,
+                schedule: None,
+                scheduled_for: None,
+            };
+            retry(&shared.queue, &claimed, reason, after_seconds.map(Duration::from_secs))
         }
     };
-    if shared.queue.finish(job, &worker, &end).await? { Ok(StatusCode::NO_CONTENT) } else { Err(Refused::NotHolder) }
+    if shared.queue.end(job, &worker, Some(attempt), &end).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Refused::NotHolder)
+    }
 }
 
 /// Results kept in memory – for tests.
