@@ -21,7 +21,14 @@ class _Fake implements Kernoid {
   String get username => 'alice@example.org';
   @override
   List<FileStore> fileStores() => const [
-    FileStore(accountId: 'A', name: 'alice', isPersonal: true, isDrive: false, mayCreateTopLevel: true),
+    FileStore(
+      accountId: 'A',
+      name: 'alice',
+      isPersonal: true,
+      isDrive: false,
+      mayCreateTopLevel: true,
+      trashesUnseen: true,
+    ),
   ];
   @override
   Future<SyncReport> syncFolder({

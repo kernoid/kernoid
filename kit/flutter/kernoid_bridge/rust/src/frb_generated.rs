@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1231071561;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 886496790;
 
 // Section: executor
 
@@ -5614,6 +5614,54 @@ fn wire__crate__api__kernoid__Kernoid_tasks_impl(
         },
     )
 }
+fn wire__crate__api__kernoid__Kernoid_trash_file_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Kernoid_trash_file",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that =
+                <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Kernoid>>>::sse_decode(
+                    &mut deserializer,
+                );
+            let api_account_id = <String>::sse_decode(&mut deserializer);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::kernoid::KernoidError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false),
+                        ]);
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_that_guard = Some(api_that.lockable_decode_async_ref().await),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok =
+                            crate::api::kernoid::Kernoid::trash_file(&*api_that_guard, api_account_id, api_id).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__kernoid__Kernoid_unlock_key_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -7503,12 +7551,14 @@ impl SseDecode for crate::api::kernoid::FileStore {
         let mut var_isPersonal = <bool>::sse_decode(deserializer);
         let mut var_isDrive = <bool>::sse_decode(deserializer);
         let mut var_mayCreateTopLevel = <bool>::sse_decode(deserializer);
+        let mut var_trashesUnseen = <bool>::sse_decode(deserializer);
         return crate::api::kernoid::FileStore {
             account_id: var_accountId,
             name: var_name,
             is_personal: var_isPersonal,
             is_drive: var_isDrive,
             may_create_top_level: var_mayCreateTopLevel,
+            trashes_unseen: var_trashesUnseen,
         };
     }
 }
@@ -8740,32 +8790,33 @@ fn pde_ffi_dispatcher_primary_impl(
         113 => wire__crate__api__kernoid__Kernoid_task_lists_impl(port, ptr, rust_vec_len, data_len),
         114 => wire__crate__api__kernoid__Kernoid_task_loses_impl(port, ptr, rust_vec_len, data_len),
         115 => wire__crate__api__kernoid__Kernoid_tasks_impl(port, ptr, rust_vec_len, data_len),
-        116 => wire__crate__api__kernoid__Kernoid_unlock_key_impl(port, ptr, rust_vec_len, data_len),
-        117 => wire__crate__api__kernoid__Kernoid_unread_notices_impl(port, ptr, rust_vec_len, data_len),
-        118 => wire__crate__api__kernoid__Kernoid_upload_files_impl(port, ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__kernoid__Kernoid_vacation_impl(port, ptr, rust_vec_len, data_len),
-        121 => wire__crate__api__kernoid__Kernoid_vault_entries_impl(port, ptr, rust_vec_len, data_len),
-        122 => wire__crate__api__kernoid__Kernoid_vault_level_impl(port, ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__kernoid__Kernoid_vault_make_directory_impl(port, ptr, rust_vec_len, data_len),
-        124 => wire__crate__api__kernoid__Kernoid_vault_move_impl(port, ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__kernoid__Kernoid_vault_name_impl(port, ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__kernoid__Kernoid_vault_remove_impl(port, ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__kernoid__Kernoid_vault_rename_impl(port, ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__kernoid__Kernoid_vault_save_impl(port, ptr, rust_vec_len, data_len),
-        129 => wire__crate__api__kernoid__Kernoid_vault_set_trashed_impl(port, ptr, rust_vec_len, data_len),
-        130 => wire__crate__api__kernoid__Kernoid_vault_upload_impl(port, ptr, rust_vec_len, data_len),
-        131 => wire__crate__api__kernoid__Kernoid_watch_impl(port, ptr, rust_vec_len, data_len),
-        132 => wire__crate__api__kernoid__Kernoid_watch_changes_impl(port, ptr, rust_vec_len, data_len),
-        133 => wire__crate__api__kernoid__Kernoid_watch_login_impl(port, ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__kernoid__init_app_impl(port, ptr, rust_vec_len, data_len),
-        136 => wire__crate__api__key_store__key_store_delete_impl(port, ptr, rust_vec_len, data_len),
-        137 => wire__crate__api__key_store__key_store_read_impl(port, ptr, rust_vec_len, data_len),
-        138 => wire__crate__api__key_store__key_store_write_impl(port, ptr, rust_vec_len, data_len),
-        139 => wire__crate__api__program__program_call_impl(port, ptr, rust_vec_len, data_len),
-        140 => wire__crate__api__program__program_watch_impl(port, ptr, rust_vec_len, data_len),
-        141 => wire__crate__api__kernoid__sync_report_default_impl(port, ptr, rust_vec_len, data_len),
-        144 => wire__crate__api__windows_files__windows_files_start_impl(port, ptr, rust_vec_len, data_len),
-        146 => wire__crate__api__windows_files__windows_files_stop_impl(port, ptr, rust_vec_len, data_len),
+        116 => wire__crate__api__kernoid__Kernoid_trash_file_impl(port, ptr, rust_vec_len, data_len),
+        117 => wire__crate__api__kernoid__Kernoid_unlock_key_impl(port, ptr, rust_vec_len, data_len),
+        118 => wire__crate__api__kernoid__Kernoid_unread_notices_impl(port, ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__kernoid__Kernoid_upload_files_impl(port, ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__kernoid__Kernoid_vacation_impl(port, ptr, rust_vec_len, data_len),
+        122 => wire__crate__api__kernoid__Kernoid_vault_entries_impl(port, ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__kernoid__Kernoid_vault_level_impl(port, ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__kernoid__Kernoid_vault_make_directory_impl(port, ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__kernoid__Kernoid_vault_move_impl(port, ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__kernoid__Kernoid_vault_name_impl(port, ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__kernoid__Kernoid_vault_remove_impl(port, ptr, rust_vec_len, data_len),
+        128 => wire__crate__api__kernoid__Kernoid_vault_rename_impl(port, ptr, rust_vec_len, data_len),
+        129 => wire__crate__api__kernoid__Kernoid_vault_save_impl(port, ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__kernoid__Kernoid_vault_set_trashed_impl(port, ptr, rust_vec_len, data_len),
+        131 => wire__crate__api__kernoid__Kernoid_vault_upload_impl(port, ptr, rust_vec_len, data_len),
+        132 => wire__crate__api__kernoid__Kernoid_watch_impl(port, ptr, rust_vec_len, data_len),
+        133 => wire__crate__api__kernoid__Kernoid_watch_changes_impl(port, ptr, rust_vec_len, data_len),
+        134 => wire__crate__api__kernoid__Kernoid_watch_login_impl(port, ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__kernoid__init_app_impl(port, ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__key_store__key_store_delete_impl(port, ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__key_store__key_store_read_impl(port, ptr, rust_vec_len, data_len),
+        139 => wire__crate__api__key_store__key_store_write_impl(port, ptr, rust_vec_len, data_len),
+        140 => wire__crate__api__program__program_call_impl(port, ptr, rust_vec_len, data_len),
+        141 => wire__crate__api__program__program_watch_impl(port, ptr, rust_vec_len, data_len),
+        142 => wire__crate__api__kernoid__sync_report_default_impl(port, ptr, rust_vec_len, data_len),
+        145 => wire__crate__api__windows_files__windows_files_start_impl(port, ptr, rust_vec_len, data_len),
+        147 => wire__crate__api__windows_files__windows_files_stop_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -8793,11 +8844,11 @@ fn pde_ffi_dispatcher_sync_impl(
         104 => wire__crate__api__kernoid__Kernoid_settings_available_impl(ptr, rust_vec_len, data_len),
         107 => wire__crate__api__kernoid__Kernoid_share_vaults_with_shell_impl(ptr, rust_vec_len, data_len),
         109 => wire__crate__api__kernoid__Kernoid_space_vaults_impl(ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__kernoid__Kernoid_username_impl(ptr, rust_vec_len, data_len),
-        134 => wire__crate__api__kernoid__OidcLogin_url_impl(ptr, rust_vec_len, data_len),
-        142 => wire__crate__api__windows_files__windows_files_available_impl(ptr, rust_vec_len, data_len),
-        143 => wire__crate__api__windows_files__windows_files_configured_impl(ptr, rust_vec_len, data_len),
-        145 => wire__crate__api__windows_files__windows_files_status_impl(ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__kernoid__Kernoid_username_impl(ptr, rust_vec_len, data_len),
+        135 => wire__crate__api__kernoid__OidcLogin_url_impl(ptr, rust_vec_len, data_len),
+        143 => wire__crate__api__windows_files__windows_files_available_impl(ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__windows_files__windows_files_configured_impl(ptr, rust_vec_len, data_len),
+        146 => wire__crate__api__windows_files__windows_files_status_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -9288,6 +9339,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::kernoid::FileStore {
             self.is_personal.into_into_dart().into_dart(),
             self.is_drive.into_into_dart().into_dart(),
             self.may_create_top_level.into_into_dart().into_dart(),
+            self.trashes_unseen.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -10306,6 +10358,7 @@ impl SseEncode for crate::api::kernoid::FileStore {
         <bool>::sse_encode(self.is_personal, serializer);
         <bool>::sse_encode(self.is_drive, serializer);
         <bool>::sse_encode(self.may_create_top_level, serializer);
+        <bool>::sse_encode(self.trashes_unseen, serializer);
     }
 }
 

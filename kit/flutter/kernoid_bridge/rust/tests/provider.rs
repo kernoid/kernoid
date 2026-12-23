@@ -83,6 +83,77 @@ fn the_core_answers_what_a_file_manager_asks() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Deleted in the file manager in what somebody shared: into the owner's trash, or – without the right, or on a server
+/// that cannot do that – not at all, and it says so.
+#[test]
+fn a_deletion_in_a_share_is_never_for_good() {
+    let (Ok(server), Ok(owner), Ok(other), Ok(password)) = (
+        std::env::var("KERNOID_TEST_SERVER"),
+        std::env::var("KERNOID_TEST_ADDRESS"),
+        std::env::var("KERNOID_TEST_VAULT_ADDRESS"),
+        std::env::var("KERNOID_TEST_PASSWORD"),
+    ) else {
+        return;
+    };
+    use kernoid_client::{Client, FILENODE, Options, files};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let url = kernoid_client::session_url(Some(&server), &owner).unwrap();
+    let alice = runtime.block_on(Client::connect(&url, &owner, &password, &Options::default())).unwrap();
+    let store = alice.primary(FILENODE).unwrap();
+    let make = |parent: Option<&str>, name: &str| {
+        runtime.block_on(async {
+            files::create_directory(&alice, &store, parent, name).await.unwrap();
+            let nodes = files::children(&alice, &store, parent).await.unwrap();
+            nodes.into_iter().find(|node| node.name == name).unwrap().id
+        })
+    };
+    let (full, read) = (make(None, "Shell full"), make(None, "Shell read"));
+    let (goes, stays) = (make(Some(&full), "Goes"), make(Some(&read), "Stays"));
+    let who = runtime.block_on(files::find_principals(&alice, &other)).unwrap().remove(0).id;
+    for (id, level) in [(&full, files::Level::Full), (&read, files::Level::Read)] {
+        runtime.block_on(files::share(&alice, &store, id, &[(who.clone(), level)])).unwrap();
+    }
+
+    let session = ask(json!({ "op": "open", "server": server, "address": other, "password": password }))["session"]
+        .as_u64()
+        .unwrap();
+    let delete = |id: &str| -> Value {
+        let request = json!({ "op": "delete", "session": session, "store": store, "id": id });
+        serde_json::from_str(&call(&request.to_string())).unwrap()
+    };
+    let anchor = ask(json!({ "op": "changes", "session": session, "store": store }))["anchor"].clone();
+    assert!(delete(&stays)["error"]["message"].as_str().unwrap().starts_with("not deleted"));
+    let answer = delete(&goes);
+    let parent = |id: &str| {
+        let nodes = runtime.block_on(files::snapshot(&alice, &store)).unwrap().nodes;
+        nodes.into_iter().find(|node| node.id == id).unwrap().parent_id
+    };
+    if files::trashes_unseen(&alice, &store) {
+        assert!(answer.get("error").is_none(), "{answer}");
+        assert!(delete(&goes).get("error").is_none(), "asked again");
+        let trash = runtime.block_on(files::trash(&alice, &store)).unwrap().unwrap().id;
+        assert_eq!(parent(&goes).as_ref(), Some(&trash));
+        // What the shells are told: it lies in a directory with the role trash, which they do not show.
+        let changed = ask(json!({ "op": "changes", "session": session, "store": store, "since": anchor }));
+        let items = changed["items"].as_array().unwrap();
+        let deleted = changed["deleted"].as_array().unwrap().contains(&json!(goes));
+        let item = items.iter().find(|item| item["id"] == json!(goes));
+        assert!(deleted || item.is_some_and(|item| item["parent"] == json!(trash)), "{changed}");
+        let bin = items.iter().find(|item| item["id"] == json!(trash));
+        assert!(deleted || bin.is_some_and(|bin| bin["role"] == "trash"), "{changed}");
+    } else {
+        assert!(answer["error"]["message"].as_str().unwrap().starts_with("not deleted"), "{answer}");
+        assert_eq!(parent(&goes), Some(full.clone()));
+    }
+    assert_eq!(parent(&stays), Some(read.clone()));
+    ask(json!({ "op": "close", "session": session }));
+    runtime.block_on(async {
+        for id in [&goes, &full, &read] {
+            let _ = files::destroy(&alice, &store, id).await;
+        }
+    });
+}
+
 /// Vaults on spaces in the file manager (KPR 0006, 10): the app makes a vault and hands the shell its code; the
 /// shell, a device of its own, lists, fetches, makes, renames and deletes in it, and the app sees what it did.
 #[test]

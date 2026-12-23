@@ -80,6 +80,17 @@
   "newName": "New name",
   "deleteFileForGood": "Delete for good",
   "openElsewhere": "Open in another app",
+  "inTrashOf": "{name} is in the trash of {store}.",
+  "@inTrashOf": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "store": {
+        "type": "String"
+      }
+    }
+  },
   "programSaved": "This file can run programs or change settings and is not opened from here. Saved: {path}",
   "@programSaved": {
     "placeholders": {
