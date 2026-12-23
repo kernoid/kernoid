@@ -8,14 +8,17 @@ import 'package:kernoid_ui/ui.dart';
 import 'l10n/contacts_text.dart';
 
 /// Making or changing a contact: name, organisation, addresses and numbers – each with its labels (work, private, and
-/// for a number what it is) –, a note. Pops `true` once saved.
+/// for a number what it is) –, a note, and for a new one the address book. Pops `true` once saved.
 class ContactFormPage extends StatefulWidget {
-  const ContactFormPage({super.key, required this.account, this.contact});
+  const ContactFormPage({super.key, required this.account, this.contact, this.books = const []});
 
   final Kernoid account;
 
   /// The contact changed; none for a new one.
   final Contact? contact;
+
+  /// Where a new contact can go; without any the server's default.
+  final List<AddressBook> books;
 
   @override
   State<ContactFormPage> createState() => _ContactFormPageState();
@@ -28,6 +31,7 @@ class _ContactFormPageState extends State<ContactFormPage> {
   late final _emails = [for (final v in widget.contact?.emails ?? const <LabelledValue>[]) _Row.of(v)];
   late final _phones = [for (final v in widget.contact?.phones ?? const <LabelledValue>[]) _Row.of(v)];
   late final _note = TextEditingController(text: widget.contact?.notes.join('\n') ?? '');
+  late AddressBook? _book = widget.books.where((book) => book.isDefault).firstOrNull ?? widget.books.firstOrNull;
   bool _busy = false;
   String? _error;
 
@@ -57,8 +61,9 @@ class _ContactFormPageState extends State<ContactFormPage> {
     });
     try {
       await widget.account.saveContact(
-        accountId: widget.contact?.accountId,
+        accountId: widget.contact?.accountId ?? _book?.accountId,
         contactId: widget.contact?.id,
+        bookId: widget.contact == null ? _book?.id : null,
         draft: ContactDraft(
           name: _name.text,
           organization: _organization.text,
@@ -98,6 +103,22 @@ class _ContactFormPageState extends State<ContactFormPage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (widget.contact == null && widget.books.length > 1) ...[
+              KSelect<AddressBook?>(
+                key: const ValueKey('contact-book'),
+                value: _book,
+                label: l.contactsText.addressBook,
+                options: [
+                  for (final book in widget.books)
+                    (
+                      book,
+                      book.sharedBy == null ? book.name : '${book.name} (${l.contactsText.sharedBy(book.sharedBy!)})',
+                    ),
+                ],
+                onChanged: (book) => setState(() => _book = book),
+              ),
+              const SizedBox(height: 8),
+            ],
             KTextFormField(
               key: const ValueKey('contact-name'),
               controller: _name,

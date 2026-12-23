@@ -60,5 +60,7 @@
   "@notGivenCalendars": {"placeholders": {"names": {"type": "String"}}},
   "noInvitations": "No invitations from an encrypted calendar yet",
   "deleteEncryptedConfirm": "Delete this event?",
+  "deleteWhichEncrypted": "Delete only this event or the whole series?",
+  "instanceEditsOneEncrypted": "Only this event of the series changes.",
   "deleteRecurringEncryptedConfirm": "Delete this event with all its repetitions?"
 }

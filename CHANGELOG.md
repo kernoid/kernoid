@@ -97,9 +97,11 @@ reactivates the account.
 - The Rust SDK opens a draft for changing (`mail::draft`).
 - **Encrypted task lists and calendars in the app kit** (KPR 0006, 7): read and written with the account's key unlocked;
   without it the page says why, and unlocks. Encrypted lists are made, renamed and deleted there; encrypted calendars
-  are made in the web app, and a series in one changes only as a whole. What the web app stores, the app reads, and the
+  are made in the web app or the terminal app. What the web app stores, the app reads, and the
   other way round. `Kernoid.createTaskList` takes `encrypted`; `TaskList` and `Calendar` have `encrypted` and `shut`; in
   the Rust SDK `tasks::sealed`, `calendars::sealed` and `E2e::sealed_entries`, `add_sealed` ….
+- **Encrypted address books in the app kit**, read, searched and written like encrypted calendars. A new contact goes to
+  the address book one chooses: `Kernoid.addressBooks`, and `saveContact` takes `bookId`.
 - The mail, calendar, contacts and files pages of the app kit show new mail and changes made elsewhere by themselves, as
   the tasks page does (`ChangeListener` in `kernoid_shell`).
 - **Notifications in the app kit:** `kernoid_shell` has the inbox of notices behind a bell with the number of unread

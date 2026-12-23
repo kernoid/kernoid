@@ -10,13 +10,16 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'tasks.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account`, `addresses`, `children`, `count`, `directory`, `draft`, `event_form`, `event`, `file_node`, `here`, `hex`, `html_of`, `identity`, `kept`, `key`, `link_mode_name`, `mail_account`, `options`, `own_addresses`, `principal`, `read_codes`, `recipients`, `renew`, `run`, `sdk_client`, `shell_vaults`, `signed_in`, `space_vault`, `status`, `stays`, `stop_renewing`, `unique_path`, `vault_entry`, `vault_node`, `vaults`, `walk`, `write`
+// These functions are ignored because they are not marked as `pub`: `account`, `addresses`, `children`, `count`, `default_book`, `directory`, `draft`, `event_form`, `event`, `file_node`, `here`, `hex`, `html_of`, `identity`, `kept`, `key`, `link_mode_name`, `mail_account`, `options`, `own_addresses`, `principal`, `read_codes`, `recipients`, `renew`, `run`, `sdk_client`, `shell_vaults`, `signed_in`, `space_vault`, `status`, `stays`, `stop_renewing`, `unique_path`, `vault_entry`, `vault_node`, `vaults`, `walk`, `write`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Kept`, `Login`, `ShellVaults`, `Step`, `Target`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Kernoid>>
 abstract class Kernoid implements RustOpaqueInterface {
   Future<AccountLanguage> accountLanguage();
+
+  /// The address books of every account with contacts – the one new contacts go to is marked.
+  Future<List<AddressBook>> addressBooks();
 
   /// Answers an invitation: `accepted`, `tentative` or `declined`; the organizer hears of it by email.
   Future<void> answerEvent({
@@ -47,7 +50,8 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// only this one.
   Future<void> completeTasks({required String accountId, required List<String> ids, required bool done});
 
-  /// The contacts of every address book, `search` searching them; by name.
+  /// The contacts of every address book, `search` searching them; by name. Of encrypted address books those that can
+  /// be read here.
   Future<List<Contact>> contacts({required String search});
 
   /// Moves or copies a node into a directory (`None`: the top) – of the same store or another; a name taken there
@@ -354,9 +358,10 @@ abstract class Kernoid implements RustOpaqueInterface {
   static Future<Kernoid> resume({required String kept}) =>
       RustLib.instance.api.crateApiKernoidKernoidResume(kept: kept);
 
-  /// Makes a contact in the account's default address book, or – with `account_id` and `contact_id` – changes one.
-  /// Addresses and numbers that stay keep their labels (work, home, mobile …).
-  Future<void> saveContact({String? accountId, String? contactId, required ContactDraft draft});
+  /// Makes a contact – in the address book `book_id` of `account_id`, or without these in the account's default one –,
+  /// or with `account_id` and `contact_id` changes one, which stays where it is. Addresses and numbers that stay keep
+  /// their labels (work, home, mobile …).
+  Future<void> saveContact({String? accountId, String? contactId, String? bookId, required ContactDraft draft});
 
   /// Makes an event, or – with `event_id` – changes one; the people invited hear of it by email. The time zone is the
   /// device's. Nobody is invited from an encrypted calendar, and an event does not move from or to one.
@@ -633,6 +638,64 @@ class Address {
       other is Address && runtimeType == other.runtimeType && name == other.name && email == other.email;
 }
 
+/// An address book.
+class AddressBook {
+  final String id;
+  final String accountId;
+  final String name;
+
+  /// The one new contacts go to unless another is named.
+  final bool isDefault;
+
+  /// Contacts can be made and changed in it.
+  final bool writable;
+
+  /// The owner's name, for an address book shared with the account.
+  final String? sharedBy;
+
+  /// End-to-end encrypted: its contacts stay in it.
+  final bool encrypted;
+
+  /// Why its contacts cannot be read here, for an encrypted one; none if they can.
+  final Shut? shut;
+
+  const AddressBook({
+    required this.id,
+    required this.accountId,
+    required this.name,
+    required this.isDefault,
+    required this.writable,
+    this.sharedBy,
+    required this.encrypted,
+    this.shut,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      accountId.hashCode ^
+      name.hashCode ^
+      isDefault.hashCode ^
+      writable.hashCode ^
+      sharedBy.hashCode ^
+      encrypted.hashCode ^
+      shut.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AddressBook &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          accountId == other.accountId &&
+          name == other.name &&
+          isDefault == other.isDefault &&
+          writable == other.writable &&
+          sharedBy == other.sharedBy &&
+          encrypted == other.encrypted &&
+          shut == other.shut;
+}
+
 /// A file attached to an email: on the server (`blob_id`), or inside a decrypted message (`part_index`).
 class Attachment {
   final String? blobId;
@@ -673,7 +736,7 @@ class Calendar {
   /// The owner's name, for a calendar shared with the account.
   final String? sharedBy;
 
-  /// End-to-end encrypted: nobody is invited from it, a series changes only as a whole, and its events stay in it.
+  /// End-to-end encrypted: nobody is invited from it, and its events stay in it.
   final bool encrypted;
 
   /// Why its events cannot be read here, for an encrypted calendar; none if they can.

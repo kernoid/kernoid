@@ -40,6 +40,24 @@ class ContactsLocalizationsEn extends ContactsLocalizations {
   String get editContact => 'Change contact';
 
   @override
+  String get addressBook => 'Address book';
+
+  @override
+  String sharedBy(String name) {
+    return 'shared by $name';
+  }
+
+  @override
+  String lockedBooks(String names) {
+    return '$names: end-to-end encrypted. Its contacts show once your key is unlocked.';
+  }
+
+  @override
+  String notGivenBooks(String names) {
+    return '$names: end-to-end encrypted, and you were not given the key yet.';
+  }
+
+  @override
   String get deleteContactConfirm => 'Delete this contact?';
 
   @override

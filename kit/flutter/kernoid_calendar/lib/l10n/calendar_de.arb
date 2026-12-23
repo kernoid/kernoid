@@ -51,5 +51,7 @@
   "notGivenCalendars": "{names}: Ende-zu-Ende-verschlüsselt, und du hast den Schlüssel noch nicht bekommen.",
   "noInvitations": "Aus einem verschlüsselten Kalender gehen noch keine Einladungen hinaus",
   "deleteEncryptedConfirm": "Diesen Termin löschen?",
+  "deleteWhichEncrypted": "Nur diesen Termin oder die ganze Serie löschen?",
+  "instanceEditsOneEncrypted": "Nur dieser Termin der Serie ändert sich.",
   "deleteRecurringEncryptedConfirm": "Diesen Termin mit allen Wiederholungen löschen?"
 }
