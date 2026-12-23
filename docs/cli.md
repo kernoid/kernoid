@@ -8,7 +8,7 @@ permalink: /cli/
 
 `kernoid` is the server and the operator's tool at once – one binary, the same in the container image. Every command
 reads the [configuration]({{ '/configuration/' | relative_url }}) (`--config <file>` or `KERNOID_CONFIG`, overridden by
-`KERNOID__…` environment variables), except `openapi` and `graphql-schema`. `kernoid <command> --help` describes
+`KERNOID__…` environment variables), except `openapi`, `graphql-schema` and `relay-alone`. `kernoid <command> --help` describes
 each one.
 
 Operators work below the API: the CLI checks no roles. Changes it makes are events like any other, with the operator
@@ -23,6 +23,7 @@ as their creator. Secrets – passwords, keys – are read from standard input, 
 | `kernoid check-config` | reads the configuration and prints it, secrets hidden |
 | `kernoid openapi` | prints the OpenAPI description of the REST API |
 | `kernoid graphql-schema` | prints the GraphQL schema |
+| `kernoid relay-alone …` | a relay by itself, in a file of SQLite: the commands of `kernoid-relay`, with a configuration of its own ([A relay by itself]({{ '/relay/' | relative_url }})); must be the first argument |
 
 ## Jobs
 
