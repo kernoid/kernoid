@@ -44,7 +44,7 @@ export interface BodyPart {
   name: string | null;
   size: number;
   /** A part decrypted here: its content as a `blob:` URL, never sent anywhere. */
-  url?: string;
+  content?: Blob;
 }
 
 export interface Email extends EmailSummary {
@@ -217,8 +217,7 @@ async function decrypted(jmap: Jmap, accountId: string, found: Email): Promise<E
   }
   const attachments = parsed.attachments.map((part) => {
     const content = module.messagePart(inner, part.index);
-    const url = URL.createObjectURL(new Blob([content.slice().buffer], { type: part.type }));
-    return { partId: null, blobId: null, type: part.type, name: part.name, size: part.size, url } satisfies BodyPart;
+    return { partId: null, blobId: null, type: part.type, name: part.name, size: part.size, content: new Blob([content.slice().buffer], { type: part.type }) } satisfies BodyPart;
   });
   return {
     ...found,

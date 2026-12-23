@@ -29,6 +29,7 @@
   import { formatSize } from "../files/model.js";
   import { NotDestroyed } from "../errors.js";
   import { counted, locale, t } from "../i18n.js";
+  import { saveFile } from "../ui/save.js";
   import { sure } from "../ui/sure.svelte.js";
   import Avatar from "../ui/Avatar.svelte";
   import FileIcon from "../ui/FileIcon.svelte";
@@ -296,15 +297,12 @@
   }
 
   function attachmentUrl(part: BodyPart): string {
-    return part.url ?? jmap.downloadPath(store, part.blobId ?? "", part.name ?? "attachment", part.type);
+    return jmap.downloadPath(store, part.blobId ?? "", part.name ?? "attachment", part.type);
   }
 
   /** A part decrypted here is saved, never opened: a `blob:` page would run as the app. */
   function saveDecrypted(part: BodyPart): void {
-    const link = document.createElement("a");
-    link.href = part.url ?? "";
-    link.download = part.name ?? "attachment";
-    link.click();
+    if (part.content) saveFile(part.name ?? "attachment", part.content);
   }
 
   const blank: ComposeStart = { to: "", cc: "", subject: "", body: "" };
@@ -564,7 +562,7 @@
           <ul class="attachments">
             {#each current.attachments as part, index (index)}
               {@const name = part.name ?? part.type}
-              {@const viewable = !part.url && kindOf(name, part.type) !== "other"}
+              {@const viewable = !part.content && kindOf(name, part.type) !== "other"}
               <li class="attachment">
                 <button
                   type="button"
@@ -572,7 +570,7 @@
                   data-tip={viewable ? t("Show") : t("Download")}
                   onclick={() => {
                     if (viewable) viewing = part;
-                    else if (part.url) saveDecrypted(part);
+                    else if (part.content) saveDecrypted(part);
                     else window.location.assign(attachmentUrl(part));
                   }}
                 >

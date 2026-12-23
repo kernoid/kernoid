@@ -82,6 +82,7 @@
   }
 
   function open(account: string, directory: string | null): void {
+    spaceVault = undefined;
     window.location.hash = `#/files/${encodeURIComponent(account)}${directory ? `/${encodeURIComponent(directory)}` : ""}`;
   }
 
@@ -125,6 +126,12 @@
   let connecting = $state(false);
   /** A vault on a space opened (KPR 0006, 10): shown by SpaceVault instead of the list. */
   let spaceVault = $state<FileNode>();
+  let vaultView = $state<SpaceVault>();
+  // Another store or directory: the vault is left.
+  $effect(() => {
+    void [account, directory];
+    spaceVault = undefined;
+  });
   /** The names of vaults on spaces this page has opened, by their directory's id – the store knows only ids. */
   let spaceNames = $state<Record<string, string>>({});
   let note = $state<string>();
@@ -288,11 +295,14 @@
     ondrop={(event) => {
       event.preventDefault();
       dragging = false;
-      upload(event.dataTransfer?.files);
+      // An open vault takes them itself: what lies around it is not encrypted.
+      if (spaceVault) vaultView?.upload(event.dataTransfer?.files);
+      else upload(event.dataTransfer?.files);
     }}
   >
     {#if spaceVault}
       <SpaceVault
+        bind:this={vaultView}
         {account}
         vault={spaceVault}
         onclose={() => {
