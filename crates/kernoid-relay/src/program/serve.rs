@@ -72,6 +72,7 @@ pub(super) async fn serve(config: Config) -> error::Result<()> {
         total: config.limits.connections as usize,
         per_address: config.limits.connections_per_address as usize,
         proxies: config.http.trusted_proxies.clone(),
+        ..listener::Connections::default()
     };
     listener::serve_within(listener, tls, app(relay, &config), connections, shutdown, GRACE).await?;
     let _ = cleaning.await;

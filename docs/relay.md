@@ -125,7 +125,8 @@ bytes = 53687091200   # 50 GiB
 `0` is no limit. What exceeds a limit of storage is refused with `413` and a reason, which the program on the device
 gets to see; nothing that is stored goes away. Changes of members and of keys are still taken up to 16 MiB beyond it, so
 that somebody can be removed from a full space. Too many requests are answered with `429`; devices keep what they
-wanted to send, and send it later. A connection on which nothing is asked for 30 seconds is closed. The system must let
+wanted to send, and send it later. A connection is closed when nothing is asked on
+it for 30 seconds – over HTTP/2, when it asks nothing in the first 30 seconds, or stops answering. The system must let
 the program open more files than `limits.connections`; many allow 1024, and macOS 256 (`ulimit -n`).
 
 **Memory.** The relay reads a request whole before it can check who signed it. What all of them may take together is fixed:
