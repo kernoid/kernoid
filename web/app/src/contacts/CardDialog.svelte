@@ -30,6 +30,7 @@
   // Another photo, or none; without a choice it stays as it is.
   let chosen = $state.raw<CardForm["photo"]>();
   let sending = $state(false);
+  let busy = $state(false);
   // svelte-ignore state_referenced_locally
   const photo = $derived(chosen === undefined ? card && photoOf(card) : chosen);
   const target = $derived(books.find((entry) => `${entry.accountId}/${entry.id}` === book));
@@ -52,7 +53,9 @@
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (!target) return;
+    if (!target || busy) return;
+    busy = true;
+    error = undefined;
     const form: CardForm = { book: target, name, email, phone, organization, note, ...(chosen === undefined || sealed ? {} : { photo: chosen }) };
     try {
       if (card) await update(jmap, card, form, books);
@@ -60,6 +63,8 @@
       onclose(true);
     } catch (failure) {
       error = failure;
+    } finally {
+      busy = false;
     }
   }
 
@@ -135,7 +140,7 @@
     <Failure {error} />
     <div class="actions end">
       <button type="button" class="quiet" onclick={() => onclose(false)}>{t("Cancel")}</button>
-      <button type="submit" class="primary" disabled={sending}>{t("Save")}</button>
+      <button type="submit" class="primary" disabled={sending || busy}>{t("Save")}</button>
     </div>
   </form>
 </div>
