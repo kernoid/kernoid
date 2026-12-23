@@ -30,7 +30,14 @@ use crate::{
 #[serde(tag = "type", content = "data")]
 pub enum AccountEvent {
     #[serde(rename = "account.added")]
-    Added { address: Address, display_name: String, services: Vec<Service> },
+    /// `services` with `mail` has calendars too, unless `alone` says that it is `mail` without them (KPR 0003, 4).
+    Added {
+        address: Address,
+        display_name: String,
+        services: Vec<Service>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        alone: bool,
+    },
     #[serde(rename = "account.renamed")]
     Renamed { display_name: String },
     /// The language of the emails kernoid writes to the account (`language`); `None` for the tenant's.
@@ -160,13 +167,25 @@ pub enum AccountEvent {
     /// The contact address, of any domain; a verified one is a login and unique in the instance.
     #[serde(rename = "account.email_set")]
     EmailSet { email: Option<String>, verified: bool },
-    /// A service waits for an administrator (KPR 0003, 4).
+    /// A service waits for an administrator (KPR 0003, 4). `mail` stands for its calendars too, unless `alone`.
     #[serde(rename = "account.service_requested")]
-    ServiceRequested { service: Service },
+    ServiceRequested {
+        service: Service,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        alone: bool,
+    },
     #[serde(rename = "account.service_granted")]
-    ServiceGranted { service: Service },
+    ServiceGranted {
+        service: Service,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        alone: bool,
+    },
     #[serde(rename = "account.service_revoked")]
-    ServiceRevoked { service: Service },
+    ServiceRevoked {
+        service: Service,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        alone: bool,
+    },
     /// An OpenPGP key made by the account's client (KPR 0006, 4); the public key and the protected copies of its
     /// secret key are in `openpgp_keys` and `openpgp_key_copies`. Any earlier key in use is retired in the same command.
     #[serde(rename = "account.openpgp_key_added")]
@@ -330,13 +349,13 @@ impl Aggregate for Account {
 
     fn apply(&mut self, event: AccountEvent) {
         match event {
-            AccountEvent::Added { address, display_name, services } => {
+            AccountEvent::Added { address, display_name, services, alone } => {
                 *self = Self {
                     exists: true,
                     display_name,
                     primary: Some(address),
                     active: true,
-                    services: services.into_iter().map(|service| (service, ServiceState::On)).collect(),
+                    services: Service::all_meant(services, alone).map(|service| (service, ServiceState::On)).collect(),
                     ..Self::default()
                 };
             }
@@ -351,14 +370,14 @@ impl Aggregate for Account {
             }
             AccountEvent::UsernameSet { username } => self.username = username,
             AccountEvent::EmailSet { email, verified } => self.email = email.map(|email| (email, verified)),
-            AccountEvent::ServiceRequested { service } => {
-                self.services.insert(service, ServiceState::Requested);
+            AccountEvent::ServiceRequested { service, alone } => {
+                self.services.extend(service.meant(alone).iter().map(|service| (*service, ServiceState::Requested)));
             }
-            AccountEvent::ServiceGranted { service } => {
-                self.services.insert(service, ServiceState::On);
+            AccountEvent::ServiceGranted { service, alone } => {
+                self.services.extend(service.meant(alone).iter().map(|service| (*service, ServiceState::On)));
             }
-            AccountEvent::ServiceRevoked { service } => {
-                self.services.remove(&service);
+            AccountEvent::ServiceRevoked { service, alone } => {
+                self.services.retain(|has, _| !service.meant(alone).contains(has));
             }
             AccountEvent::OpenPgpKeyAdded { fingerprint, .. } => {
                 self.openpgp_keys.insert(fingerprint, false);
@@ -478,7 +497,7 @@ impl Aggregate for Account {
                     primary: Some(address),
                     active: true,
                     shared: true,
-                    services: BTreeMap::from([(Service::Mail, ServiceState::On)]),
+                    services: Service::Mail.meant(false).iter().map(|service| (*service, ServiceState::On)).collect(),
                     ..Self::default()
                 };
             }
@@ -540,7 +559,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
             message: format!("account id: {error}"),
         })?;
         match AccountEvent::decode(&event.event_type, event.revision, event.payload.clone())? {
-            AccountEvent::Added { address, display_name, services } => {
+            AccountEvent::Added { address, display_name, services, alone } => {
                 sqlx::query!(
                     "INSERT INTO accounts (id, tenant_id, display_name, primary_address) VALUES ($1, $2, $3, $4)",
                     id,
@@ -551,7 +570,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 .execute(&mut *connection)
                 .await?;
                 insert_address(connection, tenant, id, &address, true).await?;
-                for service in services {
+                for service in Service::all_meant(services, alone) {
                     set_service(connection, id, service, Some(ServiceState::On)).await?;
                 }
             }
@@ -605,13 +624,21 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                     .await?;
                 }
             }
-            AccountEvent::ServiceRequested { service } => {
-                set_service(connection, id, service, Some(ServiceState::Requested)).await?;
+            AccountEvent::ServiceRequested { service, alone } => {
+                for service in service.meant(alone) {
+                    set_service(connection, id, *service, Some(ServiceState::Requested)).await?;
+                }
             }
-            AccountEvent::ServiceGranted { service } => {
-                set_service(connection, id, service, Some(ServiceState::On)).await?;
+            AccountEvent::ServiceGranted { service, alone } => {
+                for service in service.meant(alone) {
+                    set_service(connection, id, *service, Some(ServiceState::On)).await?;
+                }
             }
-            AccountEvent::ServiceRevoked { service } => set_service(connection, id, service, None).await?,
+            AccountEvent::ServiceRevoked { service, alone } => {
+                for service in service.meant(alone) {
+                    set_service(connection, id, *service, None).await?;
+                }
+            }
             // Keys and copies are written by the command, which holds their bytes.
             AccountEvent::OpenPgpKeyAdded { .. } | AccountEvent::OpenPgpKeyCopySet { .. } => {}
             AccountEvent::OpenPgpKeyRetired { fingerprint } => {
@@ -773,7 +800,9 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 .execute(&mut *connection)
                 .await?;
                 insert_address(connection, tenant, id, &address, true).await?;
-                set_service(connection, id, Service::Mail, Some(ServiceState::On)).await?;
+                for service in Service::Mail.meant(false) {
+                    set_service(connection, id, *service, Some(ServiceState::On)).await?;
+                }
             }
             AccountEvent::MailAccessSet { grantee, mailbox, rights, send_as } => {
                 let (account, group) = match grantee {
@@ -965,6 +994,9 @@ async fn set_service(
     service: Service,
     state: Option<ServiceState>,
 ) -> std::result::Result<(), Error> {
+    // Each service is written for itself. A process of 0.9 does not say so, and writes `mail` for both: the trigger of
+    // migration 0152 adds the calendars then.
+    sqlx::query!("SELECT set_config('kernoid.services', 'apart', true)").fetch_one(&mut *connection).await?;
     match state {
         Some(state) => {
             sqlx::query!(
@@ -1368,7 +1400,7 @@ impl Identity {
         }
         on_verified_domain(&tenant_state, address).at("address")?;
         // The services the tenant's rules give a native account (KPR 0003, 4).
-        let (on, requested) = crate::services::initial(&tenant_state.service_policies, true);
+        let start = crate::services::initial(&tenant_state.service_policies, true);
         let hash = match password.map(str::to_owned) {
             Some(password) => Some(blocking(move || password::hash(&password)).await.at("password")?),
             None => None,
@@ -1382,9 +1414,10 @@ impl Identity {
             let mut events = vec![AccountEvent::Added {
                 address: address.clone(),
                 display_name: display_name.clone(),
-                services: on.clone(),
+                services: start.on.clone(),
+                alone: start.alone,
             }];
-            events.extend(requested.iter().map(|service| AccountEvent::ServiceRequested { service: *service }));
+            events.extend(start.requests());
             if sets_password {
                 events.push(AccountEvent::PasswordChanged);
             }
@@ -1755,7 +1788,11 @@ mod tests {
     fn accounts_from_before_services_have_mail() {
         let stored = serde_json::json!({ "address": "alice@firma.de", "display_name": "Alice" });
         let event = AccountEvent::decode("account.added", 1, stored).unwrap();
-        let AccountEvent::Added { services, .. } = event else { panic!("{event:?}") };
-        assert_eq!(services, [Service::Mail]);
+        let AccountEvent::Added { services, alone, .. } = &event else { panic!("{event:?}") };
+        assert_eq!((services.as_slice(), *alone), ([Service::Mail].as_slice(), false));
+        let mut account = Account::default();
+        account.apply(event);
+        let on = |service| (service, ServiceState::On);
+        assert_eq!(account.services, BTreeMap::from([on(Service::Mail), on(Service::Calendars)]));
     }
 }

@@ -122,14 +122,15 @@ impl Identity {
             tenant::project(unit.connection(), &stored).await?;
 
             // A new tenant has no rules of its own yet: the services every native account starts with.
-            let (on, requested) = services::initial(&Default::default(), true);
+            let start = services::initial(&Default::default(), true);
             let link = PasswordLink::new(wanted.link)?;
             let mut events = vec![AccountEvent::Added {
                 address: wanted.administrator.clone(),
                 display_name: administrator_name,
-                services: on,
+                services: start.on.clone(),
+                alone: start.alone,
             }];
-            events.extend(requested.into_iter().map(|service| AccountEvent::ServiceRequested { service }));
+            events.extend(start.requests());
             events.push(link.event());
             add_account(&mut unit, (instance, tenant), administrator, creator, &events).await?;
             password_link::store(unit.connection(), administrator, false, &link.token.hash(), link.expires_at).await?;

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT NOT EXISTS (SELECT 1 FROM mailboxes WHERE account_id = $1)\n                  AND EXISTS (SELECT 1 FROM account_services s\n                              WHERE s.account_id = $1 AND s.service = 'mail' AND s.state = 'on') AS \"missing!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "missing!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a6b452867c58540e860003963f6e7921969afe2533c66b8863cda65cb0fa3a6d"
+}

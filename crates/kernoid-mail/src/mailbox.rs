@@ -140,6 +140,18 @@ pub(crate) async fn create_defaults(tx: &mut Transaction<'static, Postgres>, loc
     Ok(())
 }
 
+/// Whether the account has mail but no mailboxes: a new store, or one kept for calendars or files until now.
+pub(crate) async fn missing(tx: &mut Transaction<'static, Postgres>, account: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT NOT EXISTS (SELECT 1 FROM mailboxes WHERE account_id = $1)
+                  AND EXISTS (SELECT 1 FROM account_services s
+                              WHERE s.account_id = $1 AND s.service = 'mail' AND s.state = 'on') AS "missing!""#,
+        account,
+    )
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
 /// Checks that `mailbox` belongs to the account.
 pub(crate) async fn owned(tx: &mut Transaction<'static, Postgres>, account: Uuid, mailbox: Uuid) -> Result<()> {
     sqlx::query_scalar!("SELECT 1 AS \"one!\" FROM mailboxes WHERE id = $1 AND account_id = $2", mailbox, account)

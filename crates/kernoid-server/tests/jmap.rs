@@ -594,3 +594,129 @@ async fn collections_say_what_they_take(pool: PgPool) {
     let (_, _, body) = send(&app, post("/graphql", &token, query)).await;
     assert!(body.contains(r#"{"name":"Tasks","components":["VTODO"],"isDefaultTasks":true}"#), "{body}");
 }
+
+/// The way of an app whose people come with any address (docs, `connect-your-app`): the tenant gives calendars to
+/// everybody, somebody registers with a foreign address, logs in to the app with OpenID Connect for the tasks alone,
+/// makes a list and a task – and sees both over CalDAV with an app password.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn whoever_registers_with_a_foreign_address_has_tasks(pool: PgPool) {
+    use kernoid_accounts::{
+        registration::NewRegistration,
+        services::{Assign, Service, ServicePolicy},
+    };
+    use sha2::Digest;
+    const EMAIL: &str = "erika@elsewhere.example";
+    const CALLBACK: &str = "https://app.firma.de/callback";
+    let (app, _) = app(&pool).await;
+    let identity = Identity::new(EventStore::new(pool.clone()));
+    let info = identity.account_by_address(&Address::parse("alice@firma.de").unwrap()).await.unwrap().unwrap();
+    let (tenant, instance) = (info.tenant, identity.tenant_instance(info.tenant).await.unwrap());
+    let rule = ServicePolicy { assign: Assign::All, approval: false };
+    identity.set_service_policy(tenant, Service::Calendars, rule, "test").await.unwrap();
+    identity.set_registration(tenant, true, &[], "test").await.unwrap();
+    identity.set_registration_tenant(instance, Some(tenant), "test").await.unwrap();
+    let project = identity.add_project(tenant, "Lists", "test").await.unwrap();
+    let main = kernoid_store::MainKeys::new(Key::random().unwrap(), Vec::new());
+    let oidc = kernoid_passport::Oidc::new(EventStore::new(pool.clone()), main, "https");
+    let kind = kernoid_passport::application::Kind::Public;
+    let (client, _) =
+        oidc.add_application(tenant, project, "Lists", kind, &[CALLBACK.into()], &[], "test").await.unwrap();
+
+    let request = |method: &str, uri: &str, authorization: &str, content: &str, body: String| {
+        let request = Request::builder().method(method).uri(uri).header("host", HOST).header("content-type", content);
+        request.header(header::AUTHORIZATION, authorization).body(Body::from(body)).unwrap()
+    };
+    let parsed = |body: &str| -> Value { serde_json::from_str(body).unwrap_or_else(|_| panic!("{body}")) };
+    let form = "application/x-www-form-urlencoded";
+    let query = |url: &str| -> std::collections::HashMap<String, String> {
+        url::Url::parse(url).unwrap().query_pairs().into_owned().collect()
+    };
+
+    // Registering; the code comes by mail.
+    let new = NewRegistration {
+        email: EMAIL,
+        password: PASSWORD,
+        display_name: "Erika",
+        native_address: None,
+        username: None,
+    };
+    let started = identity.start_registration(instance, new, None).await.unwrap();
+    let confirm = format!("/v1/registrations/{}/confirm", started.id);
+    let code = json!({ "code": started.code }).to_string();
+    let (status, _, body) = send(&app, request("POST", &confirm, "", "application/json", code)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let erika = parsed(&body)["account"].as_str().unwrap().to_owned();
+
+    // The app's login.
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let challenge = kernoid_codec::base64::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(verifier.as_bytes()));
+    let client = client.to_string();
+    let params = kernoid_codec::percent::form::encode([
+        ("response_type", "code"),
+        ("client_id", client.as_str()),
+        ("redirect_uri", CALLBACK),
+        ("scope", "openid urn:kernoid:data:tasks"),
+        ("state", "s"),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+    ]);
+    let (_, headers, body) = send(&app, get(&format!("/oauth/v2/authorize?{params}"), None)).await;
+    assert!(headers.contains_key(header::LOCATION), "{body}");
+    let asked = query(headers[header::LOCATION].to_str().unwrap())["authRequest"].clone();
+    let login = json!({ "address": EMAIL, "password": PASSWORD }).to_string();
+    let (status, _, body) = send(&app, request("POST", "/v1/sessions", "", "application/json", login)).await;
+    assert!(status.is_success(), "{body}");
+    let session = format!("Bearer {}", parsed(&body)["token"].as_str().unwrap());
+    let finish = format!("/v1/auth-requests/{asked}");
+    let (status, _, body) = send(&app, request("POST", &finish, &session, "application/json", "{}".into())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let code = query(parsed(&body)["callback_url"].as_str().unwrap_or_else(|| panic!("{body}")))["code"].clone();
+    let exchange = kernoid_codec::percent::form::encode([
+        ("grant_type", "authorization_code"),
+        ("client_id", client.as_str()),
+        ("code", code.as_str()),
+        ("redirect_uri", CALLBACK),
+        ("code_verifier", verifier),
+    ]);
+    let token = Request::post("/oauth/v2/token").header("host", HOST).header("content-type", form);
+    let (status, _, body) = send(&app, token.body(Body::from(exchange)).unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let token = format!("Bearer {}", parsed(&body)["access_token"].as_str().unwrap());
+
+    // A list and a task.
+    let (status, _, body) = send(&app, get("/jmap/session", Some(&token))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(parsed(&body)["primaryAccounts"][kernoid_jmap::TASKS], erika, "{body}");
+    let calls = json!({ "using": ["urn:ietf:params:jmap:core", kernoid_jmap::TASKS], "methodCalls": [
+        ["TaskList/set", { "accountId": erika, "create": { "l": { "name": "Groceries" } } }, "0"],
+        ["Task/set", { "accountId": erika, "create": { "t": { "title": "Milk", "taskListIds": { "#l": true } } } }, "1"],
+    ] });
+    let (_, _, body) = send(&app, request("POST", "/jmap/api", &token, "application/json", calls.to_string())).await;
+    let answers = parsed(&body);
+    let list = answers["methodResponses"][0][1]["created"]["l"]["id"].as_str().unwrap_or_else(|| panic!("{body}"));
+    assert!(answers["methodResponses"][1][1]["created"]["t"]["id"].is_string(), "{body}");
+
+    // The same in a program for tasks, over CalDAV. There is no mail, and no mailbox was made.
+    let account = uuid::Uuid::parse_str(&erika).unwrap();
+    let (_, secret) = identity.add_app_password(account, "Tasks", "test").await.unwrap();
+    let auth = basic(EMAIL, &secret);
+    let report = r#"<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><C:calendar-data/></D:prop>
+        <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VTODO"/></C:comp-filter></C:filter></C:calendar-query>"#;
+    let home = format!("/dav/calendars/{erika}/");
+    let names = r#"<propfind xmlns="DAV:"><prop><displayname/></prop></propfind>"#;
+    let mut look = request("PROPFIND", &home, &auth, "application/xml", names.into());
+    look.headers_mut().insert("depth", "1".parse().unwrap());
+    let (_, _, body) = send(&app, look).await;
+    assert!(body.contains("Groceries"), "{body}");
+    let path =
+        body.split("<D:href>").filter_map(|rest| rest.split("</D:href>").next()).find(|href| href.contains(list));
+    let path = path.unwrap_or_else(|| panic!("{list}: {body}")).to_owned();
+    let mut look = request("REPORT", &path, &auth, "application/xml", report.into());
+    look.headers_mut().insert("depth", "1".parse().unwrap());
+    let (status, _, body) = send(&app, look).await;
+    assert!(status == StatusCode::MULTI_STATUS && body.contains("SUMMARY:Milk"), "{status} {body}");
+    let (_, _, body) = send(&app, get("/jmap/session", Some(&auth))).await;
+    assert!(body.contains(kernoid_jmap::CALENDARS) && !body.contains("urn:ietf:params:jmap:mail"), "{body}");
+    let mailboxes = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM mailboxes WHERE account_id = $1"#, account);
+    assert_eq!(mailboxes.fetch_one(&pool).await.unwrap(), 0);
+}

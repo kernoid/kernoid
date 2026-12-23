@@ -48,11 +48,12 @@ kernoid_base::commands! {
             #[arg(long)]
             verified: bool,
         },
-        /// The account's services (`mail`, `files`) and their states.
+        /// The account's services (`mail`, `calendars`, `files`) and their states.
         Services {
             account: Uuid,
         },
-        /// Grant a service – also one the account requested.
+        /// Grant a service – also one the account requested. `mail` brings `calendars`, unless the tenant has a rule of its
+        /// own for them.
         GrantService {
             account: Uuid,
             service: String,

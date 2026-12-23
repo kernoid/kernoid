@@ -251,7 +251,8 @@ impl LoginsMutation {
         Ok(identity.admin_account(&admin.reading(), id).await.map_err(error)?.into())
     }
 
-    /// Grants a service – `mail` or `files` (needs `accounts.manage`).
+    /// Grants a service – `mail`, `calendars` or `files` (needs `accounts.manage`). `mail` brings `calendars` while the
+    /// tenant has no rule of its own for them.
     async fn grant_service(
         &self,
         context: &Context<'_>,
@@ -267,7 +268,8 @@ impl LoginsMutation {
         Ok(true)
     }
 
-    /// Takes a service away (needs `accounts.manage`).
+    /// Takes a service away (needs `accounts.manage`) – `mail` with its `calendars` while the tenant has no rule of its
+    /// own for them.
     async fn revoke_service(
         &self,
         context: &Context<'_>,
@@ -342,7 +344,8 @@ impl LoginsMutation {
         Ok(true)
     }
 
-    /// Sets who gets a service when an account is created, and whether it needs approval (needs `policies.manage`).
+    /// Sets who gets a service when an account is created – `none`, `native`, `all`, for `calendars` also `with_mail`,
+    /// its default –, and whether it needs approval (needs `policies.manage`).
     async fn set_service_policy(
         &self,
         context: &Context<'_>,

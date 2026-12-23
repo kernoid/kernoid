@@ -33,10 +33,10 @@ other parser of these formats is used.
 
 Calendars and contacts are data, like mail (KPR 0002). Sharing (section 9) is events.
 
-- Every account of a person and every shared mailbox has calendars and contacts where the service `calendars` is on
-  (KPR 0008, 4); they do not need the service `mail` (KPR 0003, 4). Invitations travel by mail: an account without
-  `mail` neither sends nor receives them, and every other rule of this document holds for it. **OPEN:** accounts
-  without `mail` do not have calendars yet.
+- Accounts of people and shared mailboxes with the service `calendars` (KPR 0003, 4) have calendars, tasks and contacts,
+  where the installation and the tenant have it (KPR 0008, 4); they do not need the service `mail`. Invitations travel by
+  mail: an account without `mail` neither sends nor receives them (section 7), and every other rule of this document holds
+  for it.
 - They live in the account's mail store (`mail_accounts`, KPR 0002): changes take its row first, take its next
   `modseq` and count towards its quota – one quota for mail, calendars and contacts. The first use creates a calendar
   "Calendar" and an address book "Contacts", each the account's default.
@@ -135,6 +135,12 @@ Invitations follow iTIP (RFC 5546) carried by mail, iMIP (RFC 6047). The server 
   - a `CANCEL` marks the event or instance cancelled.
 
   Each such change writes a notification. The email stays in the mailbox either way.
+- **Without `mail`** an account has no address to be invited at. Others who name one of its addresses do not reach its
+  calendars. CalDAV shows it no scheduling – neither the compliance classes, the inbox and the outbox nor
+  `calendar-user-address-set` – and keeps what a client writes, participants included, without a message. JMAP refuses a
+  change with `sendSchedulingMessages` that would need one – it names other participants than before, or the account by
+  one of its own addresses – with the SetError `noSupportedScheduleMethods`, and keeps nothing of it; without
+  `sendSchedulingMessages`, and for events of one's own, it changes what it is asked to.
 - **Schedule-Tag** (RFC 6638, 3.2) changes whenever scheduling changes an event, so that a client's change based on an
   older version is refused (`If-Schedule-Tag-Match`). Like `If-Match`, it is checked in the transaction of the change: of
   two writes that name the same version, one is refused with 412, and only the other sends messages.
@@ -595,7 +601,8 @@ itself says: to find what depends on A, ask for `depends-on` A and read the type
   is allowed, never of what is not, so that a data type added later stays closed to it.
 - Expansion, object size and request size are bounded as in section 3. `maxExpandedQueryDuration` is checked before
   anything is expanded.
-- Emails for alerts go only to the account's own address, so that a shared task cannot send mail to others. A grantee's
+- Emails for alerts go only to the account's own address – its mailbox, or without `mail` the contact address it
+  confirmed –, so that a shared task cannot send mail to others. A grantee's
   alerts are their own: who writes to a shared task cannot set off an alert for somebody else, except by moving its time.
 
 - `kernoid:external` is written by programs and shown to everyone who may read the task: clients MUST treat its texts as

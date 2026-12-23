@@ -5,6 +5,7 @@
   import { loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
   import { admin, every, need } from "./api.svelte.js";
+  import { serviceLabel } from "./services.js";
   import { Action, bytes, parseBytes, toList } from "./ui.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
   import Check from "./ui/Check.svelte";
@@ -155,7 +156,7 @@
 
 <section>
   <h2>{t("Services")}</h2>
-  <p class="muted">{t("Who gets mail or files when an account is created, and whether an administrator approves it first.")}</p>
+  <p class="muted">{t("Who gets mail, calendars or files when an account is created, and whether an administrator approves it first.")}</p>
   {#each services.value ?? [] as policy (policy.service)}
     <Form
       class="row"
@@ -171,7 +172,7 @@
           t("Saved."),
         )}
     >
-      <strong class="label">{policy.service === "files" ? t("Files") : t("Mail")}</strong>
+      <strong class="label">{serviceLabel(policy.service ?? "")}</strong>
       <Select
         label=""
         name="assign"
@@ -180,6 +181,7 @@
           ["none", t("nobody")],
           ["native", t("accounts with an address of the tenant")],
           ["all", t("every account")],
+          ...(policy.service === "calendars" ? ([["with_mail", t("together with mail")]] as [string, string][]) : []),
         ]}
       />
       <Check label={t("after approval")} name="approval" checked={policy.approval} />

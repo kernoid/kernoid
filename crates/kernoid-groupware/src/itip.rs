@@ -2,6 +2,8 @@
 //! Scheduling on the store (KPR 0004, 7): the messages an organizer's or attendee's change sends, and what a received
 //! iTIP message does to the recipient's calendars – the decisions are `scheduling`'s, the storage is here.
 
+use std::collections::BTreeSet;
+
 use kernoid_pim::{Component, Property, ical};
 use uuid::Uuid;
 
@@ -83,14 +85,15 @@ impl Groupware {
         old: Option<(EventInfo, String)>,
     ) -> Result<std::result::Result<Scheduled, ScheduleRefusal>> {
         let account = viewer.account();
-        let addresses = self.principal(account).await?.addresses;
+        let principal = self.principal(account).await?;
+        let addresses = principal.calendar_addresses();
         let expect = old.as_ref().map_or(Expect::New, |(event, _)| Expect::Version(event.modseq));
         let Some(mut ical) = parse(text) else {
             return Err(GroupwareError::Invalid("not an iCalendar object".into()));
         };
         let messages = match old.and_then(|(_, old)| parse(&old)) {
-            Some(old) => scheduling::update(&mut ical, &old, &addresses),
-            None => scheduling::create(&mut ical, &addresses),
+            Some(old) => scheduling::update(&mut ical, &old, addresses),
+            None => scheduling::create(&mut ical, addresses),
         };
         let messages = match messages {
             Ok(messages) => messages,
@@ -116,7 +119,7 @@ impl Groupware {
     /// the account organizes it, a decline to the organizer when it attends.
     pub async fn destroy_event_scheduled(&self, viewer: Viewer, id: Uuid, expect: Expect) -> Result<usize> {
         let account = viewer.account();
-        let addresses = self.principal(account).await?.addresses;
+        let principal = self.principal(account).await?;
         let mut attempts = Attempts::default();
         let old = loop {
             let found = self.event_data(viewer, &[id]).await?.pop();
@@ -130,15 +133,52 @@ impl Groupware {
             }
         };
         let Some(old) = parse(&old) else { return Ok(0) };
-        match scheduling::cancel(&old, &addresses) {
+        match scheduling::cancel(&old, principal.calendar_addresses()) {
             Ok(message) => self.send_itip(account, vec![message]).await,
             Err(_) => Ok(0),
         }
     }
 
+    /// Refuses a change that asks for messages the account cannot send, having no mail (KPR 0004, 7): one that names other
+    /// participants than `old` did, or – `new` or `old` – the account itself by one of its addresses. Any other change
+    /// asks for no message.
+    pub async fn refuse_unsent(&self, account: Uuid, old: Option<&str>, new: Option<&str>) -> Result<()> {
+        let principal = self.principal(account).await?;
+        if principal.mail {
+            return Ok(());
+        }
+        let named = |text: Option<&str>| -> BTreeSet<String> {
+            let Some(object) = text.and_then(parse) else { return BTreeSet::new() };
+            object
+                .schedulable()
+                .flat_map(|component| component.properties("ATTENDEE").chain(component.properties("ORGANIZER")))
+                .filter_map(|property| property.address().map(|address| address.to_lowercase()))
+                .collect()
+        };
+        let (old, new) = (named(old), new.map(|new| named(Some(new))));
+        let itself = |named: &BTreeSet<String>| principal.addresses.iter().any(|address| named.contains(address));
+        let others = new.as_ref().is_some_and(|new| *new != old);
+        if others || itself(&old) || new.as_ref().is_some_and(itself) { Err(GroupwareError::NoMail) } else { Ok(()) }
+    }
+
+    /// Whether the account has the service `calendars`.
+    async fn has_calendars(&self, account: Uuid) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM account_services
+                              WHERE account_id = $1 AND service = 'calendars' AND state = 'on') AS "has!""#,
+            account,
+        )
+        .fetch_one(self.pool())
+        .await?)
+    }
+
     /// Applies an iTIP message the account received by mail from `sender` – whose address the caller verified – to
     /// its calendars (KPR 0004, 7); returns the messages to send in turn (such as an answer to a refresh).
+    /// An account without calendars only has the email.
     pub async fn receive_itip(&self, account: Uuid, sender: &str, text: &str) -> Result<usize> {
+        if !self.has_calendars(account).await? {
+            return Ok(0);
+        }
         let mut attempts = Attempts::default();
         let mut conflict = false;
         loop {

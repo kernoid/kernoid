@@ -40,8 +40,8 @@ the browser can (conditional mediation); setting up an authenticator app shows a
 ## Accounts and logins
 
 An account is its id – never an address ([KPR 0003](https://github.com/kernoid/kernoid/blob/main/kpr/0003-accounts-logins-services.md)).
-What it uses are **services**: `mail` (a mailbox) and `files`. An account with an address on a verified domain of its
-tenant is *native* and can have mail; an account without one exists for logins – and files, if granted – only, e.g.
+What it uses are **services**: `mail` (a mailbox), `calendars` (calendars, tasks and contacts) and `files`. An account with an address on a verified domain of its
+tenant is *native* and can have mail; an account without one has logins and, if granted, calendars and files, e.g.
 someone who signs in with their Google account.
 
 - **Logins:** the address (primary or alias), a **username** where the tenant uses them, the **verified contact
@@ -49,7 +49,8 @@ someone who signs in with their Google account.
   and verified contact addresses are unique in the instance.
 - **Services** are on, requested or off. A tenant decides who gets them when an account is created – `none`,
   `native` or `all` – and whether that waits for an administrator (`PUT /v1/tenant/service-policies/{service}`).
-  By default native accounts get mail at once and nobody gets files. Administrators grant and revoke services by hand
+  By default native accounts get mail and with it calendars at once, and nobody gets files
+  ([who has what]({{ '/administration/' | relative_url }}#who-has-mail-calendars-and-files)). Administrators grant and revoke services by hand
   (`PUT`/`DELETE /v1/accounts/{id}/services/{service}`). Without `mail`, an account receives no mail and mail programs
   cannot log in.
 - **Registering** (`PUT /v1/tenant/registration`): a tenant opens registration and names the domains on which new

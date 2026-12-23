@@ -103,7 +103,7 @@ All are on by default; `relay` follows `files` unless it is set. A service that 
 - keeps its **tables**: the schema of every service is migrated whatever is on (one history of migrations, section 10).
   Switching a service on later needs no migration.
 
-What KPR 0003 says per account (an account's services, the tenant's rules) still holds; a service that is off for the
+What KPR 0003 says per account (an account's services `mail`, `calendars` and `files`, the tenant's rules) still holds; a service that is off for the
 installation is off for every tenant.
 
 **Per tenant**, an instance administrator MAY switch off a service the installation runs: event

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! CalDAV and CardDAV over HTTP (KPR 0004, 8.1): everything below `/dav/`, and `/.well-known/caldav` and
-//! `/.well-known/carddav` pointing there (RFC 6764). A caller logs in like a mail program (`jmap::MailCaller`); the
+//! `/.well-known/carddav` pointing there (RFC 6764). A caller logs in like a mail program (`jmap::DavCaller`); the
 //! protocol itself is `kernoid-dav`'s.
 
 use axum::{
@@ -11,14 +11,14 @@ use axum::{
 };
 use kernoid_dav::DavRequest;
 
-use crate::{AppState, Problem, jmap::MailCaller};
+use crate::{AppState, Problem, jmap::DavCaller};
 
 /// Largest request body: an object of at most 1 MiB, in XML or not.
 pub(crate) const DAV_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
 pub(crate) async fn handle(
     State(state): State<AppState>,
-    caller: MailCaller,
+    caller: DavCaller,
     method: Method,
     uri: Uri,
     headers: HeaderMap,

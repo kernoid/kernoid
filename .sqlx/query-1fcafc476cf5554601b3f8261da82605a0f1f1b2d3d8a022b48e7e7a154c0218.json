@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT service || ' ' || state AS \"s!\" FROM account_services ORDER BY account_id = $1 DESC, service",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "s!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1fcafc476cf5554601b3f8261da82605a0f1f1b2d3d8a022b48e7e7a154c0218"
+}

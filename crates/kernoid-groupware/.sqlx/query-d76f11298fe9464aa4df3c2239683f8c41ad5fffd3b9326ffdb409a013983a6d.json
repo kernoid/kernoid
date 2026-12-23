@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT a.id FROM addresses d JOIN accounts a ON a.id = d.account_id\n             WHERE lower(d.address) = $1 AND a.tenant_id = $2 AND a.active\n               AND EXISTS (SELECT 1 FROM account_services s WHERE s.account_id = a.id AND s.service = 'mail' AND s.state = 'on')",
+  "query": "SELECT a.id FROM addresses d JOIN accounts a ON a.id = d.account_id\n             WHERE lower(d.address) = $1 AND a.tenant_id = $2 AND a.active\n               AND EXISTS (SELECT 1 FROM account_services s WHERE s.account_id = a.id AND s.service = 'calendars' AND s.state = 'on')",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "ec0eedae1a1bebad917e464c6223defbb3fadad36383a0fe2f362bd253b05a54"
+  "hash": "d76f11298fe9464aa4df3c2239683f8c41ad5fffd3b9326ffdb409a013983a6d"
 }

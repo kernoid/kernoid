@@ -228,15 +228,15 @@ impl Identity {
         {
             return Err(IdentityError::Exists("an account with this address").at("email"));
         }
-        let (on, requested) = crate::services::initial(&tenant_state.service_policies, false);
+        let start = crate::services::initial(&tenant_state.service_policies, false);
         let id = Uuid::now_v7();
         self.account_command(instance, tenant, id, creator, None, |state: &Account| {
             if state.exists {
                 return Err(IdentityError::Exists("the account"));
             }
             let mut events =
-                vec![AccountEvent::ExternalAdded { display_name: display_name.clone(), services: on.clone() }];
-            events.extend(requested.iter().map(|service| AccountEvent::ServiceRequested { service: *service }));
+                vec![AccountEvent::ExternalAdded { display_name: display_name.clone(), services: start.on.clone() }];
+            events.extend(start.requests());
             if let Some((email, verified)) = &email {
                 events.push(AccountEvent::EmailSet { email: Some(email.clone()), verified: *verified });
             }

@@ -93,8 +93,8 @@ kernoid_base::commands! {
             #[arg(long = "domain")]
             domains: Vec<String>,
         },
-        /// Who gets a service (`mail`, `files`) when an account is created – `none`, `native` or `all` – and whether it
-        /// waits for approval.
+        /// Who gets a service (`mail`, `calendars`, `files`) when an account is created – `none`, `native` or `all`, for
+        /// `calendars` also `with_mail` (the default) – and whether it needs approval.
         ServicePolicy {
             tenant: Uuid,
             service: String,

@@ -80,6 +80,9 @@ pub struct Dav {
 /// What the server offers (`DAV` header of `OPTIONS`).
 const COMPLIANCE: &str = "1, 3, access-control, calendar-access, calendar-schedule, calendar-auto-schedule, \
                           addressbook, extended-mkcol, calendarserver-principal-property-search";
+/// The same for an account without mail, which has no scheduling (KPR 0004, 7).
+const COMPLIANCE_WITHOUT_MAIL: &str = "1, 3, access-control, calendar-access, addressbook, extended-mkcol, \
+                                       calendarserver-principal-property-search";
 
 fn xml(status: StatusCode, body: impl std::fmt::Display) -> DavResponse {
     let mut response = http::Response::new(body.to_string().into_bytes());
@@ -181,7 +184,7 @@ impl Dav {
         let headers = RequestHeaders::from_map(&request.headers);
         let body = &request.body;
         match request.method.as_str() {
-            "OPTIONS" => Ok(self.options()),
+            "OPTIONS" => Ok(self.options(&user)),
             "PROPFIND" => {
                 let node = self.resolve(&user, &target).await?;
                 let propfind = PropFind::parse(body)?;
@@ -236,10 +239,10 @@ impl Dav {
         }
     }
 
-    fn options(&self) -> DavResponse {
+    fn options(&self, user: &PrincipalInfo) -> DavResponse {
         let mut response = status(StatusCode::OK);
         let headers = response.headers_mut();
-        headers.insert("dav", HeaderValue::from_static(COMPLIANCE));
+        headers.insert("dav", HeaderValue::from_static(if user.mail { COMPLIANCE } else { COMPLIANCE_WITHOUT_MAIL }));
         headers.insert(
             header::ALLOW,
             HeaderValue::from_static(
@@ -254,11 +257,9 @@ impl Dav {
         Ok(match node {
             Node::Root => vec![Node::Principals, Node::CalendarHome, Node::AddressbookHome],
             Node::Principals => vec![Node::Principal(user.clone())],
-            Node::CalendarHome => {
-                self.home_collections(user.id, true).await?.into_iter().map(Node::Collection).collect()
-            }
+            Node::CalendarHome => self.home_collections(user, true).await?.into_iter().map(Node::Collection).collect(),
             Node::AddressbookHome => {
-                self.home_collections(user.id, false).await?.into_iter().map(Node::Collection).collect()
+                self.home_collections(user, false).await?.into_iter().map(Node::Collection).collect()
             }
             Node::Collection(collection @ Collection::Calendar { info, .. }) => self
                 .groupware

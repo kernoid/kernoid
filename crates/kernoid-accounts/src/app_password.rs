@@ -191,7 +191,7 @@ impl Identity {
         self.remove_app_password(account, id, &format!("account:{account}")).await
     }
 
-    /// A login of a mail program (submission, IMAP, POP3, CalDAV, CardDAV): a native address of an account with the
+    /// A login of a mail program (submission, IMAP, POP3): a native address of an account with the
     /// service `mail` (KPR 0003, 4) and an app password – or the account's own password, if it needs no second
     /// factor. Failed attempts count like failed logins; every failure is the same `InvalidCredentials`.
     pub async fn mail_login(&self, login: &str, secret: &str, client: Option<IpAddr>) -> Result<AccountInfo> {

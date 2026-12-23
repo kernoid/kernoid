@@ -140,7 +140,7 @@ impl SharedCollection {
 
 impl Groupware {
     /// What `user` may do with `owner`'s calendars and address books: everything if they are its own; otherwise the
-    /// highest level of the grants to it and its groups, per collection, while the owner is active and has mail.
+    /// highest level of the grants to it and its groups, per collection, while the owner is active and has calendars.
     pub async fn access(&self, user: Uuid, owner: Uuid) -> Result<CollectionAccess> {
         if user == owner {
             return Ok(CollectionAccess::own(user));
@@ -149,7 +149,7 @@ impl Groupware {
             "SELECT c.collection_id, c.level
              FROM collection_access c JOIN accounts a ON a.id = c.owner_id
              WHERE c.owner_id = $2 AND a.active
-               AND EXISTS (SELECT 1 FROM account_services s WHERE s.account_id = a.id AND s.service = 'mail' AND s.state = 'on')
+               AND EXISTS (SELECT 1 FROM account_services s WHERE s.account_id = a.id AND s.service = 'calendars' AND s.state = 'on')
                AND (c.grantee_account = $1
                     OR c.grantee_group IN (SELECT group_id FROM group_members WHERE account_id = $1))",
             user,
@@ -173,7 +173,7 @@ impl Groupware {
                       coalesce((SELECT components FROM calendars k WHERE k.id = c.collection_id), '{}') AS "components!"
                FROM collection_access c JOIN accounts a ON a.id = c.owner_id
                WHERE a.active AND a.id <> $1
-                 AND EXISTS (SELECT 1 FROM account_services s WHERE s.account_id = a.id AND s.service = 'mail' AND s.state = 'on')
+                 AND EXISTS (SELECT 1 FROM account_services s WHERE s.account_id = a.id AND s.service = 'calendars' AND s.state = 'on')
                  AND (c.grantee_account = $1
                       OR c.grantee_group IN (SELECT group_id FROM group_members WHERE account_id = $1))
                  AND (EXISTS (SELECT 1 FROM calendars k WHERE k.id = c.collection_id AND k.account_id = c.owner_id)
