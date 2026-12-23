@@ -1090,6 +1090,8 @@ class _EmailViewState extends State<EmailView> {
         }
         final k = context.k;
         final sender = e.from.firstOrNull;
+        final roomy = MediaQuery.sizeOf(context).width >= wideLayout;
+        final date = Text(longDate(context, e.receivedAt), style: KText.small(k).copyWith(fontSize: 12));
         return KSelectable(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(28, 22, 28, 28),
@@ -1110,10 +1112,12 @@ class _EmailViewState extends State<EmailView> {
                         const SizedBox(height: 4),
                         _Line(l.mailText.to, people(e.to)),
                         if (e.cc.isNotEmpty) _Line(l.mailText.cc, people(e.cc)),
+                        // Beside the names a phone has no room for it.
+                        if (!roomy) ...[const SizedBox(height: 4), date],
                       ],
                     ),
                   ),
-                  Text(longDate(context, e.receivedAt), style: KText.small(k).copyWith(fontSize: 12)),
+                  if (roomy) date,
                 ],
               ),
               if (e.encrypted) ...[const SizedBox(height: 12), SealBadge(email: e)],
