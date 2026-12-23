@@ -33,15 +33,23 @@ pub mod trust;
 pub mod vc;
 
 /// Whether a URL may carry credentials, requests or keys: HTTPS, or plain HTTP to this machine (`localhost`,
-/// `*.localhost`, `127.0.0.1`, `[::1]`) for development and tests (KPR 0022, Security considerations).
+/// `*.localhost`, `127.0.0.1`, `[::1]`) for development and tests (KPR 0022, Security considerations). Never one that
+/// hides where it leads: with a userinfo before the host, a backslash, white space or control characters.
 pub fn secure_url(url: &str) -> bool {
-    if url.starts_with("https://") {
-        return url.len() > "https://".len();
-    }
-    let Some(rest) = url.strip_prefix("http://") else { return false };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.contains('@') {
+    if url.chars().any(|c| c == '\\' || c.is_whitespace() || c.is_control()) {
         return false;
+    }
+    let (secure, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
+        (Some(rest), _) => (true, rest),
+        (_, Some(rest)) => (false, rest),
+        _ => return false,
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    if secure {
+        return true;
     }
     let host = if authority.starts_with('[') {
         authority.split(']').next().map(|h| format!("{h}]")).unwrap_or_default()
@@ -104,6 +112,15 @@ mod tests {
             "http://localhost.example/",
             "http://u@localhost/",
             "http://127.0.0.2/",
+            "http://127.0.0.1:80@evil.example/",
+            "http://[::1]@evil.example/",
+            "http://localhost\\@evil.example/",
+            "https://bank.example@evil.example/",
+            "https://bank.example:443@evil.example/",
+            "https:///evil.example/",
+            "https://a.example\\.evil.example/",
+            "https://a.example/x\ny",
+            "https://a.example /",
         ] {
             assert!(!super::secure_url(bad), "{bad}");
         }

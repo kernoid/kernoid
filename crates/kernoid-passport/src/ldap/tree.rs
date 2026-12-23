@@ -61,48 +61,94 @@ pub fn escape(value: &str) -> String {
     out
 }
 
-/// A DN as it is compared: attribute types in lower case, no spaces around `,` and `=`, values in lower case – the
-/// directory's values compare without case.
-pub fn normalize(dn: &str) -> String {
-    let mut out = String::with_capacity(dn.len());
-    let mut escaped = false;
-    for c in dn.trim().chars() {
-        if escaped {
-            out.extend(c.to_lowercase());
-            escaped = false;
-            continue;
-        }
+/// One attribute of an RDN: its type in lower case, its value unescaped.
+type Named = (String, String);
+
+/// The RDNs of a DN (RFC 4514, 3), the entry's own first. Spaces around `,`, `+` and `=` do not count; what is no DN
+/// comes out as one no entry has.
+fn rdns(dn: &str) -> Vec<Vec<Named>> {
+    let mut rdns = Vec::new();
+    let mut rdn: Vec<Named> = Vec::new();
+    let mut name = String::new();
+    let mut named = false;
+    // The value as bytes – a hex pair is one byte of UTF-8 – and how much of it no trimming may take away.
+    let mut text: Vec<u8> = Vec::new();
+    let mut kept = 0;
+    let mut chars = dn.trim_start().chars().peekable();
+    if chars.peek().is_none() {
+        return rdns;
+    }
+    loop {
+        let c = chars.next();
         match c {
-            '\\' => {
-                out.push('\\');
-                escaped = true;
-            }
-            ' ' if out.ends_with(',') || out.ends_with('=') => {}
-            ',' | '=' => {
-                while out.ends_with(' ') && !out.ends_with("\\ ") {
-                    out.pop();
+            Some('\\') => {
+                let mut ahead = chars.clone();
+                let pair = ahead.next().and_then(|c| c.to_digit(16)).zip(ahead.next().and_then(|c| c.to_digit(16)));
+                match pair {
+                    Some((high, low)) => {
+                        text.push((high * 16 + low) as u8);
+                        chars = ahead;
+                    }
+                    None => text.extend(chars.next().into_iter().collect::<String>().bytes()),
                 }
-                out.push(c);
+                kept = text.len();
             }
-            _ => out.extend(c.to_lowercase()),
+            Some(' ') if text.is_empty() => {}
+            Some('=') if !named => {
+                name = String::from_utf8_lossy(&text).trim_end().to_lowercase();
+                named = true;
+                text.clear();
+                kept = 0;
+            }
+            None | Some(',' | '+') => {
+                while text.len() > kept && text.ends_with(b" ") {
+                    text.pop();
+                }
+                rdn.push((std::mem::take(&mut name), String::from_utf8_lossy(&text).into_owned()));
+                named = false;
+                text.clear();
+                kept = 0;
+                if c != Some('+') {
+                    rdn.sort();
+                    rdns.push(std::mem::take(&mut rdn));
+                }
+                if c.is_none() {
+                    return rdns;
+                }
+            }
+            Some(c) => text.extend(c.encode_utf8(&mut [0; 4]).bytes()),
         }
     }
-    out
+}
+
+/// A DN as it is compared: by what its RDNs name, however they are escaped, values in lower case – the directory's
+/// values compare without case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dn(Vec<Vec<Named>>);
+
+impl Dn {
+    /// The DN of the root DSE.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether it lies below `base`, at any depth.
+    pub fn below(&self, base: &Dn) -> bool {
+        self.0.len() > base.0.len() && self.0.ends_with(&base.0)
+    }
+}
+
+pub fn normalize(dn: &str) -> Dn {
+    let lower = |rdn: Vec<Named>| rdn.into_iter().map(|(name, value)| (name, value.to_lowercase())).collect();
+    Dn(rdns(dn).into_iter().map(lower).collect())
 }
 
 /// The value of a DN's first RDN if it is `uid=…`, unescaped – how a bind names an account – or `None`.
 pub fn bind_login(dn: &str) -> Option<String> {
-    let rest = dn.trim().strip_prefix("uid=").or_else(|| dn.trim().strip_prefix("UID="))?;
-    let mut login = String::new();
-    let mut chars = rest.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => login.extend(chars.next()),
-            ',' => break,
-            _ => login.push(c),
-        }
+    match rdns(dn).into_iter().next()?.as_slice() {
+        [(name, login)] if name == "uid" => Some(login.trim().to_owned()),
+        _ => None,
     }
-    Some(login.trim().to_owned())
 }
 
 pub fn base_dn(tenant: Uuid) -> String {
@@ -179,15 +225,13 @@ pub fn root_dse(naming_context: Option<String>) -> Entry {
         .with("vendorVersion", vec![env!("CARGO_PKG_VERSION").into()])
 }
 
-/// Whether `entry` (normalized DN) lies in the scope of `base` (normalized DN).
-pub fn in_scope(entry: &str, base: &str, scope: &Scope) -> bool {
-    let below = |dn: &str| base.is_empty() || dn.ends_with(&format!(",{base}"));
-    let parent = |dn: &str| dn.split_once(',').map(|(_, parent)| parent.to_owned()).unwrap_or_default();
+/// Whether `entry` lies in the scope of `base`.
+pub fn in_scope(entry: &Dn, base: &Dn, scope: &Scope) -> bool {
     match scope {
         Scope::Base => entry == base,
-        Scope::OneLevel => entry != base && parent(entry) == base,
-        Scope::Subtree => entry == base || (!entry.is_empty() && below(entry)),
-        Scope::Children => entry != base && !entry.is_empty() && below(entry),
+        Scope::OneLevel => entry.0.len() == base.0.len() + 1 && entry.below(base),
+        Scope::Subtree => entry == base || entry.below(base),
+        Scope::Children => entry.below(base),
     }
 }
 
@@ -205,8 +249,9 @@ pub fn matches(entry: &Entry, filter: &Filter) -> bool {
         Filter::Not(filter) => !matches(entry, filter),
         Filter::Equality(name, value) | Filter::Approx(name, value) => {
             let value = value.to_lowercase();
-            if name.eq_ignore_ascii_case("member") || name.eq_ignore_ascii_case("memberof") {
-                values(name).iter().any(|own| normalize(own) == normalize(&value))
+            if ["member", "memberof", "entrydn"].iter().any(|dn| name.eq_ignore_ascii_case(dn)) {
+                let value = normalize(&value);
+                values(name).iter().any(|own| normalize(own) == value)
             } else {
                 values(name).contains(&value)
             }
@@ -371,10 +416,33 @@ mod tests {
         assert!(result(person, &["mail".into()], true).attributes[0].values.is_empty());
     }
 
+    /// RFC 4514, 2.4 and 3: a comma in a value may be written `\\,` or `\\2C`, and is no end of the RDN.
+    #[test]
+    fn dns_with_commas_and_hex_pairs_are_compared_as_what_they_name() {
+        let (tenant, directory, _, _) = directory();
+        let group = normalize(&entries(tenant, &directory)[4].dn);
+        let groups = normalize(&format!("ou=groups,o={tenant}"));
+        assert!(in_scope(&group, &groups, &Scope::OneLevel));
+        assert!(!in_scope(&group, &normalize(&format!("all,ou=groups,o={tenant}")), &Scope::Subtree));
+        assert_eq!(normalize(&format!("cn=staff\\2C all , ou=groups,o={tenant}")), group);
+        assert_eq!(normalize("cn=Vertrieb \\c3\\96st,o=x"), normalize("CN=vertrieb Öst, O=X"));
+        assert_ne!(normalize("cn=a\\,o=x"), normalize("cn=a,o=x"));
+        assert_eq!(bind_login("Uid = a\\2cb,ou=people").as_deref(), Some("a,b"));
+    }
+
     #[test]
     fn dns_are_escaped_and_read() {
         assert_eq!(escape(" a,b+c "), "\\ a\\,b\\+c\\ ");
-        assert_eq!(normalize("UID=Alice@Firma.example, OU=People ,O=x"), "uid=alice@firma.example,ou=people,o=x");
+        assert_eq!(
+            normalize("UID=Alice@Firma.example, OU=People ,O=x"),
+            normalize("uid=alice@firma.example,ou=people,o=x")
+        );
+        assert!(normalize(" ").is_empty() && !normalize("o=x").is_empty());
+        assert_eq!(normalize("cn=a+sn=b,o=x"), normalize("SN=B + cn=A,o=x"));
+        assert_ne!(normalize("cn=a\\ ,o=x"), normalize("cn=a,o=x"), "an escaped space belongs to the value");
+        for broken in ["\\", "cn=\\c3", "=,=", ",,", "cn=\\ff\\fe,o=x", "+"] {
+            assert!(!normalize(broken).below(&normalize("o=y")) && bind_login(broken).is_none(), "{broken}");
+        }
         assert_eq!(bind_login("uid=alice@firma.example,ou=people,o=x").as_deref(), Some("alice@firma.example"));
         assert_eq!(bind_login("uid=a\\,b,ou=people").as_deref(), Some("a,b"));
         assert_eq!(bind_login("alice@firma.example"), None);

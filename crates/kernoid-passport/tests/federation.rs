@@ -19,7 +19,10 @@ use kernoid_accounts::{
     session::ClientMeta,
 };
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
-use kernoid_passport::{Oidc, OidcError, federation::IdpSettings};
+use kernoid_passport::{
+    Oidc, OidcError,
+    federation::{Browser, IdpSettings},
+};
 use kernoid_store::events::EventStore;
 use kernoid_store::{MainKeys, crypto::Key};
 use serde_json::{Value, json};
@@ -140,9 +143,24 @@ fn settings(issuer: &str, auto_create: bool, auto_link: bool) -> IdpSettings {
     }
 }
 
+/// The browser of these tests, as its cookie has it.
+fn browser() -> Browser {
+    Browser { secret: Some("b".repeat(43)), own_page: true }
+}
+
+/// Opens the address a login starts with in `browser`; returns where kernoid sends it: to the provider.
+async fn open(s: &Setup, url: &str, browser: &Browser) -> Result<String, String> {
+    let login = url.strip_prefix("https://login.firma.de/idp/start?login=").expect("an address of kernoid's");
+    let start = s.oidc.idp_start(&s.instance, login, browser.secret.as_deref()).await?;
+    assert_eq!(Some(start.secret), browser.secret);
+    Ok(start.url)
+}
+
 /// Starts a login, lets the fake provider answer with `claims`, and returns the login UI's fragment.
 async fn login(s: &Setup, idp: Uuid, claims: Value) -> HashMap<String, String> {
-    let url = s.oidc.start_idp_login(&s.instance, idp, None, Some("bob@firma.de")).await.unwrap();
+    let url = open(s, &s.oidc.start_idp_login(&s.instance, idp, None, Some("bob@firma.de")).await.unwrap(), &browser())
+        .await
+        .unwrap();
     let url = url::Url::parse(&url).unwrap();
     let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
     assert_eq!(query["redirect_uri"], "https://login.firma.de/idp/callback");
@@ -154,7 +172,10 @@ async fn login(s: &Setup, idp: Uuid, claims: Value) -> HashMap<String, String> {
         provider.nonce = query["nonce"].clone();
         provider.claims = claims;
     }
-    let back = s.oidc.idp_callback(&s.instance, Some(&query["state"]), Some("the-code"), None).await;
+    let back = s
+        .oidc
+        .idp_callback(&s.instance, Some(&query["state"]), Some("the-code"), None, browser().secret.as_deref())
+        .await;
     let (page, fragment) = back.split_once('#').unwrap();
     assert_eq!(page, "https://login.firma.de/login/idp");
     kernoid_codec::percent::form::parse(fragment).collect()
@@ -174,21 +195,28 @@ async fn a_first_login_creates_the_account_and_later_ones_find_it(pool: PgPool) 
     let claims = json!({ "sub": "ext-bob", "email": "bob@firma.de", "email_verified": true, "name": "Bob", "amr": ["pwd", "mfa"] });
     let answer = login(&s, idp, claims.clone()).await;
     let handoff = answer.get("login").expect("a one-time code").clone();
-    let result = s.oidc.exchange_idp_login(s.instance.id, &handoff, None, &ClientMeta::default()).await.unwrap();
+    let result =
+        s.oidc.exchange_idp_login(s.instance.id, &handoff, &browser(), None, &ClientMeta::default()).await.unwrap();
     assert_eq!(result.session.account.address, "bob@firma.de");
     assert_eq!(result.session.account.display_name, "Bob");
     let session = s.identity.session(s.instance.id, &result.session.token).await.unwrap();
     assert_eq!(session.checks, ["idp", "idp_mfa"]);
     assert!(kernoid_accounts::session::is_multi_factor(&session.checks));
     // The one-time code works once.
-    assert!(s.oidc.exchange_idp_login(s.instance.id, &handoff, None, &ClientMeta::default()).await.is_err());
+    assert!(
+        s.oidc.exchange_idp_login(s.instance.id, &handoff, &browser(), None, &ClientMeta::default()).await.is_err()
+    );
 
     // The next login finds the linked account, even with another address at the provider.
     let mut changed = claims;
     changed["email"] = json!("robert@firma.de");
     changed["amr"] = json!(["pwd"]);
     let answer = login(&s, idp, changed).await;
-    let again = s.oidc.exchange_idp_login(s.instance.id, &answer["login"], None, &ClientMeta::default()).await.unwrap();
+    let again = s
+        .oidc
+        .exchange_idp_login(s.instance.id, &answer["login"], &browser(), None, &ClientMeta::default())
+        .await
+        .unwrap();
     assert_eq!(again.session.account.id, result.session.account.id);
     let checks = s.identity.session(s.instance.id, &again.session.token).await.unwrap().checks;
     assert_eq!(checks, ["idp"]);
@@ -217,12 +245,15 @@ async fn without_creating_or_linking_unknown_people_are_refused(pool: PgPool) {
     assert!(answer.contains_key("error"));
     // A verified one is.
     let answer = login(&s, idp, json!({ "sub": "ext-alice", "email": "alice@firma.de", "email_verified": true })).await;
-    let result =
-        s.oidc.exchange_idp_login(s.instance.id, &answer["login"], None, &ClientMeta::default()).await.unwrap();
+    let result = s
+        .oidc
+        .exchange_idp_login(s.instance.id, &answer["login"], &browser(), None, &ClientMeta::default())
+        .await
+        .unwrap();
     assert_eq!(result.session.account.id, alice);
 
     // An ID token for another nonce is refused.
-    let url = s.oidc.start_idp_login(&s.instance, idp, None, None).await.unwrap();
+    let url = open(&s, &s.oidc.start_idp_login(&s.instance, idp, None, None).await.unwrap(), &browser()).await.unwrap();
     let query: HashMap<String, String> = url::Url::parse(&url).unwrap().query_pairs().into_owned().collect();
     {
         let mut provider = s.shared.0.lock().unwrap();
@@ -230,13 +261,22 @@ async fn without_creating_or_linking_unknown_people_are_refused(pool: PgPool) {
         provider.nonce = "another".into();
         provider.claims = json!({ "sub": "ext-alice" });
     }
-    let back = s.oidc.idp_callback(&s.instance, Some(&query["state"]), Some("c"), None).await;
+    let back =
+        s.oidc.idp_callback(&s.instance, Some(&query["state"]), Some("c"), None, browser().secret.as_deref()).await;
     assert!(back.contains("error="), "{back}");
     // An unknown state, and a provider that said no.
-    assert!(s.oidc.idp_callback(&s.instance, Some("forged"), Some("c"), None).await.contains("expired"));
-    let url = s.oidc.start_idp_login(&s.instance, idp, None, None).await.unwrap();
+    assert!(
+        s.oidc
+            .idp_callback(&s.instance, Some("forged"), Some("c"), None, browser().secret.as_deref())
+            .await
+            .contains("expired")
+    );
+    let url = open(&s, &s.oidc.start_idp_login(&s.instance, idp, None, None).await.unwrap(), &browser()).await.unwrap();
     let query: HashMap<String, String> = url::Url::parse(&url).unwrap().query_pairs().into_owned().collect();
-    let back = s.oidc.idp_callback(&s.instance, Some(&query["state"]), None, Some("access_denied")).await;
+    let back = s
+        .oidc
+        .idp_callback(&s.instance, Some(&query["state"]), None, Some("access_denied"), browser().secret.as_deref())
+        .await;
     assert!(back.contains("cancelled"), "{back}");
 }
 
@@ -326,11 +366,19 @@ async fn profiles_follow_the_provider_when_asked(pool: PgPool) {
         .unwrap();
     let claims = json!({ "sub": "ext-bob", "email": "bob@firma.de", "email_verified": true, "name": "Bob" });
     let answer = login(&s, idp, claims.clone()).await;
-    let first = s.oidc.exchange_idp_login(s.instance.id, &answer["login"], None, &ClientMeta::default()).await.unwrap();
+    let first = s
+        .oidc
+        .exchange_idp_login(s.instance.id, &answer["login"], &browser(), None, &ClientMeta::default())
+        .await
+        .unwrap();
     let mut renamed = claims;
     renamed["name"] = json!("Robert Builder");
     let answer = login(&s, idp, renamed).await;
-    let again = s.oidc.exchange_idp_login(s.instance.id, &answer["login"], None, &ClientMeta::default()).await.unwrap();
+    let again = s
+        .oidc
+        .exchange_idp_login(s.instance.id, &answer["login"], &browser(), None, &ClientMeta::default())
+        .await
+        .unwrap();
     assert_eq!(again.session.account.id, first.session.account.id);
     assert_eq!(s.identity.account(first.session.account.id).await.unwrap().display_name, "Robert Builder");
 }
@@ -360,11 +408,19 @@ async fn a_provider_of_the_instance_serves_every_tenant(pool: PgPool) {
     // An account is created in the tenant of the address's domain.
     let claims = json!({ "sub": "ext-carol", "email": "carol@other.de", "email_verified": true, "name": "Carol" });
     let answer = login(&s, idp, claims).await;
-    let carol = s.oidc.exchange_idp_login(s.instance.id, &answer["login"], None, &ClientMeta::default()).await.unwrap();
+    let carol = s
+        .oidc
+        .exchange_idp_login(s.instance.id, &answer["login"], &browser(), None, &ClientMeta::default())
+        .await
+        .unwrap();
     assert_eq!(carol.session.account.tenant, other);
     let claims = json!({ "sub": "ext-bob", "email": "bob@firma.de", "email_verified": true, "name": "Bob" });
     let answer = login(&s, idp, claims).await;
-    let bob = s.oidc.exchange_idp_login(s.instance.id, &answer["login"], None, &ClientMeta::default()).await.unwrap();
+    let bob = s
+        .oidc
+        .exchange_idp_login(s.instance.id, &answer["login"], &browser(), None, &ClientMeta::default())
+        .await
+        .unwrap();
     assert_eq!(bob.session.account.tenant, s.tenant);
     // Changed by the instance only.
     assert!(s.oidc.set_identity_provider_active(s.tenant, idp, false, "test").await.is_err());
@@ -373,7 +429,7 @@ async fn a_provider_of_the_instance_serves_every_tenant(pool: PgPool) {
 
 /// Lets the fake provider answer a login started at `url` with `claims`; returns the login UI's fragment.
 async fn answer(s: &Setup, url: &str, claims: Value) -> HashMap<String, String> {
-    let url = url::Url::parse(url).unwrap();
+    let url = url::Url::parse(&open(s, url, &browser()).await.unwrap()).unwrap();
     let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
     {
         let mut provider = s.shared.0.lock().unwrap();
@@ -381,7 +437,10 @@ async fn answer(s: &Setup, url: &str, claims: Value) -> HashMap<String, String> 
         provider.nonce = query["nonce"].clone();
         provider.claims = claims;
     }
-    let back = s.oidc.idp_callback(&s.instance, Some(&query["state"]), Some("the-code"), None).await;
+    let back = s
+        .oidc
+        .idp_callback(&s.instance, Some(&query["state"]), Some("the-code"), None, browser().secret.as_deref())
+        .await;
     let (_, fragment) = back.split_once('#').unwrap();
     kernoid_codec::percent::form::parse(fragment).collect()
 }
@@ -409,7 +468,11 @@ async fn sign_in_with_a_provider_registers_proposes_linking_and_links(pool: PgPo
     assert!(refused.contains_key("error"), "{refused:?}");
     s.identity.set_registration(s.tenant, true, &[], "test").await.unwrap();
     let new = answer(&s, &start().await.unwrap(), claims).await;
-    let erika = s.oidc.exchange_idp_login(s.instance.id, &new["login"], None, &ClientMeta::default()).await.unwrap();
+    let erika = s
+        .oidc
+        .exchange_idp_login(s.instance.id, &new["login"], &browser(), None, &ClientMeta::default())
+        .await
+        .unwrap();
     let account = s.identity.account(erika.session.account.id).await.unwrap();
     assert!(!account.native && account.address == "erika@gmail.com");
     assert!(s.identity.services(account.id).await.unwrap().is_empty(), "a login, no mailbox");
@@ -418,14 +481,16 @@ async fn sign_in_with_a_provider_registers_proposes_linking_and_links(pool: PgPo
     let claims = json!({ "sub": "g-max", "email": "max.mustermann@firma.de", "email_verified": true, "name": "Max" });
     let proposal = answer(&s, &start().await.unwrap(), claims.clone()).await;
     let handoff = proposal.get("link").expect("a proposal").clone();
-    assert!(s.oidc.exchange_idp_login(s.instance.id, &handoff, None, &ClientMeta::default()).await.is_err());
-    let shown = s.oidc.link_proposal(s.instance.id, &handoff).await.unwrap();
+    assert!(
+        s.oidc.exchange_idp_login(s.instance.id, &handoff, &browser(), None, &ClientMeta::default()).await.is_err()
+    );
+    let shown = s.oidc.link_proposal(s.instance.id, &handoff, &browser()).await.unwrap();
     assert_eq!(
         (shown.email.as_str(), shown.provider.as_str(), shown.may_register),
         ("max.mustermann@firma.de", "Google", true)
     );
     // Only Max, logged in, links it.
-    assert!(s.oidc.confirm_link(s.instance.id, &handoff, &erika.session.token).await.is_err());
+    assert!(s.oidc.confirm_link(s.instance.id, &handoff, &browser(), &erika.session.token).await.is_err());
     let logged_in = s
         .identity
         .create_session(
@@ -437,18 +502,24 @@ async fn sign_in_with_a_provider_registers_proposes_linking_and_links(pool: PgPo
         )
         .await
         .unwrap();
-    s.oidc.confirm_link(s.instance.id, &handoff, &logged_in.token).await.unwrap();
-    assert!(s.oidc.confirm_link(s.instance.id, &handoff, &logged_in.token).await.is_err(), "once only");
+    s.oidc.confirm_link(s.instance.id, &handoff, &browser(), &logged_in.token).await.unwrap();
+    assert!(s.oidc.confirm_link(s.instance.id, &handoff, &browser(), &logged_in.token).await.is_err(), "once only");
     let again = answer(&s, &start().await.unwrap(), claims).await;
-    let session =
-        s.oidc.exchange_idp_login(s.instance.id, &again["login"], None, &ClientMeta::default()).await.unwrap();
+    let session = s
+        .oidc
+        .exchange_idp_login(s.instance.id, &again["login"], &browser(), None, &ClientMeta::default())
+        .await
+        .unwrap();
     assert_eq!(session.session.account.id, max);
 
     // Or a separate account instead – without the address, which stays Max's.
     let other = json!({ "sub": "g-max-private", "email": "max.mustermann@firma.de", "email_verified": true, "name": "Max privat" });
     let proposal = answer(&s, &start().await.unwrap(), other).await;
-    let separate =
-        s.oidc.register_instead(s.instance.id, &proposal["link"], None, &ClientMeta::default()).await.unwrap();
+    let separate = s
+        .oidc
+        .register_instead(s.instance.id, &proposal["link"], &browser(), None, &ClientMeta::default())
+        .await
+        .unwrap();
     assert_ne!(separate.session.account.id, max);
     assert_eq!(s.identity.account(separate.session.account.id).await.unwrap().display_name, "Max privat");
 
@@ -456,9 +527,16 @@ async fn sign_in_with_a_provider_registers_proposes_linking_and_links(pool: PgPo
     let url = s.oidc.start_idp_link(&s.instance, &erika.session.token, idp).await.unwrap();
     let linked =
         answer(&s, &url, json!({ "sub": "g-erika-work", "email": "erika@work.example", "email_verified": true })).await;
-    let session =
-        s.oidc.exchange_idp_login(s.instance.id, &linked["login"], None, &ClientMeta::default()).await.unwrap();
-    assert_eq!(session.session.account.id, erika.session.account.id);
+    // Not by the provider's answer alone: she confirms it, and there is nothing else to choose.
+    let handoff = linked.get("link").expect("a proposal").clone();
+    let shown = s.oidc.link_proposal(s.instance.id, &handoff, &browser()).await.unwrap();
+    assert_eq!((shown.email.as_str(), shown.may_register, shown.own), ("erika@gmail.com", false, true));
+    let instead = s.oidc.register_instead(s.instance.id, &handoff, &browser(), None, &ClientMeta::default()).await;
+    assert!(instead.is_err());
+    let of_max = s.oidc.confirm_link(s.instance.id, &handoff, &browser(), &logged_in.token).await;
+    assert!(of_max.is_err());
+    assert_eq!(s.oidc.own_links(s.instance.id, &erika.session.token).await.unwrap().len(), 1);
+    s.oidc.confirm_link(s.instance.id, &handoff, &browser(), &erika.session.token).await.unwrap();
     // A login linked to someone else is not moved.
     let url = s.oidc.start_idp_link(&s.instance, &erika.session.token, idp).await.unwrap();
     let taken = answer(&s, &url, json!({ "sub": "g-max", "email": "x@gmail.com", "email_verified": true })).await;
@@ -476,4 +554,86 @@ async fn sign_in_with_a_provider_registers_proposes_linking_and_links(pool: PgPo
     let (last, _) = s.oidc.own_links(s.instance.id, token).await.unwrap().remove(0);
     let refused = s.identity.unlink_own(s.instance.id, token, idp, &last.subject).await;
     assert!(matches!(refused, Err(kernoid_accounts::IdentityError::Refused(_))), "{refused:?}");
+}
+
+/// A login at a provider, or a link, is finished by the browser that started it – or not at all.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_provider_login_belongs_to_one_browser(pool: PgPool) {
+    let s = setup(&pool).await;
+    let issuer = s.shared.0.lock().unwrap().issuer.clone();
+    let idp =
+        s.oidc.add_identity_provider(s.tenant, &settings(&issuer, true, true), Some("s3cret"), "test").await.unwrap();
+    let other = Browser { secret: Some("o".repeat(43)), own_page: true };
+    let start = async || s.oidc.start_idp_login(&s.instance, idp, None, None).await.unwrap();
+    let state =
+        |url: &str| -> HashMap<String, String> { url::Url::parse(url).unwrap().query_pairs().into_owned().collect() };
+
+    // The address opens for one browser: twice there, but in no other. A cookie kernoid did not make is replaced.
+    let url = start().await;
+    let first = open(&s, &url, &browser()).await.unwrap();
+    assert_eq!(open(&s, &url, &browser()).await.unwrap(), first);
+    assert!(open(&s, &url, &other).await.unwrap_err().contains("error="));
+    let login = url.split_once("login=").unwrap().1.to_owned();
+    assert!(s.oidc.idp_start(&s.instance, &login, None).await.is_err());
+    let fresh = start().await;
+    let made = s.oidc.idp_start(&s.instance, fresh.split_once("login=").unwrap().1, Some("a; b")).await.unwrap();
+    assert_eq!(made.secret.len(), 43);
+    for wrong in ["", "x", "00000000-0000-0000-0000-000000000000.x", &format!("{login}x")] {
+        assert!(s.oidc.idp_start(&s.instance, wrong, browser().secret.as_deref()).await.is_err(), "{wrong}");
+    }
+
+    // The provider's answer opened in another browser, in one without the cookie, or for a login never opened.
+    let query = state(&first);
+    for browser in [other.secret.as_deref(), None] {
+        let back = s.oidc.idp_callback(&s.instance, Some(&query["state"]), Some("the-code"), None, browser).await;
+        assert!(back.contains("not+started+in+this+browser") || back.contains("not%20started"), "{back}");
+    }
+
+    // What came of it is exchanged in the same browser too: a page of the instance must show the cookie.
+    let claims = json!({ "sub": "ext-bob", "email": "bob@firma.de", "email_verified": true, "name": "Bob" });
+    let done = answer(&s, &url, claims).await;
+    let bare = Browser { secret: None, own_page: true };
+    for browser in [&other, &bare] {
+        let refused =
+            s.oidc.exchange_idp_login(s.instance.id, &done["login"], browser, None, &ClientMeta::default()).await;
+        assert!(refused.is_err(), "{browser:?}");
+    }
+    // A login UI on another site gets no cookie of kernoid's, nor does its server.
+    let elsewhere = Browser::default();
+    s.oidc.exchange_idp_login(s.instance.id, &done["login"], &elsewhere, None, &ClientMeta::default()).await.unwrap();
+}
+
+/// What a tenant's own provider says about addresses confirms those of the tenant's domains alone: a verified contact
+/// address is unique in the whole instance, and applications take it for the person's.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_tenants_provider_vouches_for_the_tenants_domains(pool: PgPool) {
+    let s = setup(&pool).await;
+    let issuer = s.shared.0.lock().unwrap().issuer.clone();
+    let open = |name: &str| IdpSettings {
+        name: name.into(),
+        domains: vec![],
+        register: true,
+        ..settings(&issuer, false, false)
+    };
+    s.identity.set_registration(s.tenant, true, &[], "test").await.unwrap();
+    let idp = s.oidc.add_identity_provider(s.tenant, &open("Own"), Some("s3cret"), "test").await.unwrap();
+    let owner = kernoid_passport::federation::IdpOwner::Instance(s.instance.id);
+    let wide = s.oidc.add_identity_provider(owner, &open("Everyone's"), Some("s3cret"), "test").await.unwrap();
+    s.identity.set_registration_tenant(s.instance.id, Some(s.tenant), "test").await.unwrap();
+
+    let register = async |idp: Uuid, sub: &str, email: &str, verified: bool| {
+        let claims = json!({ "sub": sub, "email": email, "email_verified": verified });
+        let answer = login(&s, idp, claims).await;
+        let login = answer.get("login").unwrap_or_else(|| panic!("{answer:?}"));
+        let made = s.oidc.exchange_idp_login(s.instance.id, login, &browser(), None, &ClientMeta::default()).await;
+        let names = s.identity.login_names(made.unwrap().session.account.id).await.unwrap();
+        (names.email, names.email_verified)
+    };
+    let mail = |address: &str| Some(address.to_owned());
+    assert_eq!(register(idp, "1", "erika@gmail.com", true).await, (mail("erika@gmail.com"), false));
+    // It is still whoever's it is: the instance's provider confirms it.
+    assert_eq!(s.identity.contact_holder(s.instance.id, "erika@gmail.com").await.unwrap(), None);
+    assert_eq!(register(wide, "2", "erika@gmail.com", true).await, (mail("erika@gmail.com"), true));
+    assert_eq!(register(idp, "3", "bob@firma.de", true).await, (mail("bob@firma.de"), true));
+    assert_eq!(register(idp, "4", "carol@firma.de", false).await, (None, false));
 }

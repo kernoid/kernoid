@@ -175,9 +175,9 @@ pub fn verify(text: &str, keys: IssuerKeys<'_>, policy: &Policy<'_>) -> Result<V
     }
     let number =
         |name| claims.get(name).map(|v| v.as_i64().ok_or(VcError::Claim("a time is not a number"))).transpose();
-    if number("exp")?.is_some_and(|exp| exp + policy.leeway <= policy.now)
-        || number("nbf")?.is_some_and(|nbf| nbf - policy.leeway > policy.now)
-        || number("iat")?.is_some_and(|iat| iat - policy.leeway > policy.now)
+    if number("exp")?.is_some_and(|exp| exp.saturating_add(policy.leeway) <= policy.now)
+        || number("nbf")?.is_some_and(|nbf| nbf.saturating_sub(policy.leeway) > policy.now)
+        || number("iat")?.is_some_and(|iat| iat.saturating_sub(policy.leeway) > policy.now)
     {
         return Err(VcError::Time);
     }

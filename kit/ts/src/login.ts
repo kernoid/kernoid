@@ -180,6 +180,8 @@ export interface LinkProposal {
   email: string;
   provider: string;
   may_register: boolean;
+  /** Started with `startIdpLink`: confirm it with the session of the account it was started for. */
+  own: boolean;
 }
 
 interface Challenge {
@@ -244,7 +246,8 @@ export class LoginClient {
     return this.http.request("GET", `/v1/login-options?address=${encodeURIComponent(address)}`);
   }
 
-  /** Starts a login at an identity provider; returns where to send the browser. */
+  /** Starts a login at an identity provider; returns where to send the browser – the same one: kernoid takes the answer
+   * only from the browser that opened this address. */
   async startIdpLogin(identityProvider: string, options: { authRequest?: string; loginHint?: string } = {}): Promise<string> {
     const body: Record<string, string> = { identity_provider: identityProvider };
     if (options.authRequest) body.auth_request = options.authRequest;

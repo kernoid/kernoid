@@ -19,13 +19,15 @@ RFC 8174) when, and only when, they appear in all capitals.
 ## 1. OpenID Connect
 
 - **Applications** are OpenID Connect clients of one tenant: *confidential* (a secret, shown once, stored as SHA-256)
-  or *public* (no secret). Redirect URIs are matched exactly, except that a loopback redirect over `http` matches on
-  any port (RFC 8252, 7.3). Accepted are `https`, `http` only for loopback, and private-use schemes with a dot
-  (RFC 8252).
+  or *public* (no secret). Redirect URIs are matched exactly, except that a loopback redirect over `http` – to
+  `127.0.0.1` or `[::1]`, written so – matches on any port (RFC 8252, 7.3): host, path and query must be the
+  registered ones. Accepted are `https`, `http` only for loopback, and private-use schemes with a dot (RFC 8252). A
+  redirect URI MUST NOT contain a userinfo, a fragment, a backslash, white space or control characters.
 - **kernoid's own apps** sign in with a **built-in public client per instance**: of no tenant, usable by every account
   of the instance, made with the instance, changed by nobody, and therefore no aggregate. The discovery document names
   it (`kernoid_apps_client_id`); its redirect URIs are `dev.kernoid.kernoid:/oauth` and `http://127.0.0.1/oauth`,
-  `http://[::1]/oauth` on any port. `offline_access` needs no consent screen for it.
+  `http://[::1]/oauth` on any port. It alone needs no consent, for `offline_access` or for a person's data: what
+  marks it is that it was made with the instance, not its name or anything else an application can be given.
 - The scope **`urn:kernoid:data`** lets the access token reach the account's data – JMAP, CalDAV, CardDAV, WebDAV – in
   place of a session or an app password, with the same rights in each of these protocols. It also changes the
   account's everyday settings – name, picture, language, mail settings (`PATCH /v1/account`, `/v1/account/avatar`,
@@ -33,7 +35,7 @@ RFC 8174) when, and only when, they appear in all capitals.
   passwords, linked services, applications or sessions, which need a session logged in with the password. App
   passwords reach none of the settings. The scope `mail` is the one for IMAP and SMTP, **`urn:kernoid:data:tasks`** the
   one for an account's tasks over JMAP and nothing else (KPR 0004, 13.6); elsewhere such a token gets `403` with
-  `insufficient_scope`.
+  `insufficient_scope`. Every application but kernoid's own gets these three scopes only with the person's consent.
 - **PKCE with S256 is required for every client**; there is no implicit flow and no `plain`.
 - **Authorize:** `/oauth/v2/authorize` checks client and redirect URI first – errors about them are shown, never
   redirected to – then parks an auth request (10 minutes) and sends the browser to the login UI
@@ -42,7 +44,8 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **Token:** `/oauth/v2/token` (client authentication by Basic header or form) checks code, client, redirect URI and
   PKCE verifier, and issues an **ID token** (RS256 JWT: `iss`, `sub` = account id, `aud`, `azp`, `exp`, `iat`,
   `auth_time`, `nonce`, `sid`, `amr`) and an **access token** (1 hour, stored as SHA-256). A code presented a second
-  time revokes the tokens issued for it. Ending the session ends its access tokens.
+  time revokes the tokens issued for it. Ending the session ends its access tokens, and deactivating the application
+  stops them: they open neither userinfo nor the person's data.
 - **Userinfo** (`/oidc/v1/userinfo`): claims follow the scopes (`profile`: `name`, `preferred_username`; `email`:
   `email`, `email_verified`).
 - **Device authorization grant** (RFC 8628): `/oauth/v2/device_authorization` parks an auth request of its own kind
@@ -51,7 +54,7 @@ RFC 8174) when, and only when, they appear in all capitals.
   wrong codes throttled per account), then answers the auth request as any other – log in, second factor – always with
   consent. Finishing records the session instead of a code. The device polls the token endpoint with its device code
   (`authorization_pending`, `slow_down` adding five seconds, `access_denied` once declined, `expired_token`) and gets
-  tokens as from a code, once; a device code that comes back revokes them.
+  tokens as from a code, once and before the device code expires; a device code that comes back revokes them.
 - An application serves accounts of its own tenant and of tenants its project is granted to (KPR 0001, 7.5);
   `urn:kernoid:tenant:id:<id>` restricts a login further.
 - The **issuer** is `<public_scheme>://<primary domain>` of the instance, never taken from a request.
@@ -61,7 +64,8 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **Signing keys** are one aggregate per instance; the first login creates and activates one.
 - **Refresh tokens** (`krt1.…`) come with every code exchange and live as long as the session they came from. Each
   refresh hands out the next one and uses up the old (rotation); a used refresh token that comes back was copied, and
-  every token of that login is revoked (RFC 9700, 4.14.2). A refresh may ask for fewer scopes, not more. Clients revoke
+  every token of that login is revoked (RFC 9700, 4.14.2). A refresh may ask for fewer scopes, not more; that is
+  for its access token, and the next refresh token still stands for all that was granted (RFC 6749, 6). Clients revoke
   tokens at `/oauth/v2/revoke` (RFC 7009): a refresh token with its whole login, an access token alone.
 - **`prompt` and `max_age`** reach the login UI with the auth request (`GET /v1/auth-requests/{id}`). The server
   enforces: `prompt=login` needs a session newer than the request, `max_age` one at most that old – otherwise finishing
@@ -76,7 +80,10 @@ RFC 8174) when, and only when, they appear in all capitals.
   whether it requires consent; its front- and back-channel logout URIs. A back-channel URI must pass the outbound check
   (KPR 0024, 9) when it is set and when it is called.
 - **Consent** (`account.consent_granted`, `account.consent_revoked`, read model `consents`): needed when the
-  application requires it, when it asks for `offline_access`, or with `prompt=consent`. Finishing answers with the
+  application requires it, when it asks for `offline_access`, `mail`, `urn:kernoid:data` or `urn:kernoid:data:tasks`,
+  or with `prompt=consent`. For those four scopes kernoid decides, not the application's settings, and only its own
+  apps are exempt: no token – from a code, a device code or a refresh token – is issued with them unless the consent
+  recorded names them, otherwise the answer is `invalid_grant`; with `prompt=none`, `consent_required`. Finishing answers with the
   problem type `urn:kernoid:problem:consent-required` until the login UI finishes with the person's consent. A consent
   covers the scopes agreed to; a request for more asks again. Withdrawing it – by the account, or an administrator who
   holds every permission the account holds – deletes the application's tokens for the account.
@@ -112,7 +119,10 @@ RFC 8174) when, and only when, they appear in all capitals.
   existing one; both only for an email address the provider marks verified (`email_verified`) on a verified domain of
   the tenant. Administered with `identity_providers.manage`. A provider with `register` is offered to everyone on the
   login page and creates external accounts where registration is open; an account with the provider's verified address
-  is proposed for linking, never linked unasked (KPR 0003).
+  is proposed for linking, never linked unasked (KPR 0003). The new account's contact address counts as verified only
+  if the provider marks it so and it is on a verified domain of the tenant; any other is kept unverified, until an
+  administrator marks it verified. A provider for the whole instance, which the instance's operator trusts,
+  vouches for any address.
 - **Links** (`account.link_added`, `account.link_removed`): the provider's `sub` logs in as the linked account. One
   external identity is linked to one account; a provider with linked accounts cannot be removed.
 - **Flow:** the login UI asks where a name logs in (`GET /v1/login-options` – by domain, saying nothing about whether
@@ -121,6 +131,14 @@ RFC 8174) when, and only when, they appear in all capitals.
   provider's keys (RS256/384/512, PS256, ES256/384; issuer, audience, `azp`, expiry, nonce) and sends the browser to
   `/login/idp` with a one-time code in the fragment, which the UI exchanges for a session
   (`POST /v1/idp-logins/session`). No session token ever appears in a URL.
+- **One browser:** a login belongs to the browser that started it. What starting it answers is an address of kernoid's,
+  `/idp/start?login=<login id>.<code>`, which leaves a cookie (`__Host-kernoid-login`; HttpOnly, `SameSite=None` for
+  SAML's posted answers, ten minutes) and goes on to the provider; it opens for one browser only. The provider's answer
+  is taken only with that cookie, and so are the one-time codes that come of it on a page of the instance's domains. A
+  login UI on another site gets no cookie: the codes are its to keep to the browser it sent.
+- **A link** started on the account page is written once the account's own session confirms it
+  (`POST /v1/idp-logins/link`), as with a proposal (KPR 0003, 3) – not by the provider's answer: whoever logged in there
+  need not be who started it.
 - **Factors:** the session's checks are `idp`, and `idp_mfa` when the provider's `amr` contains `mfa`; a tenant that
   requires a second factor accepts such logins.
 - **Outbound requests** to providers follow KPR 0024, 9.
@@ -142,11 +160,15 @@ RFC 8174) when, and only when, they appear in all capitals.
   PrefixList); digests SHA-256/384/512; signatures RSA-SHA256/384/512 or ECDSA-SHA256/384; no `ds:Object`; only the
   configured certificates, never a key from the message.
 - **Parsing:** DTDs, entities other than the predefined ones, processing instructions and duplicate IDs are refused;
-  size and depth are bounded; comments are dropped. The message is parsed once, and values are read from the very
+  size, depth, namespace declarations, the length of a namespace URI and the length of the canonical form are bounded;
+  comments are dropped. The message is parsed once, and values are read from the very
   element that was verified.
 - **Checks:** the one Assertion is taken only if a valid signature covers it or the Response around it (every
-  signature present must verify); issuer, `InResponseTo`, destination, recipient, time windows and audience are
-  checked. The NameID is the subject; an `AuthnContextClassRef` for more than one factor counts as `idp_mfa`. An
+  signature present must verify); issuer, `InResponseTo` (of the Response and of the subject confirmation),
+  destination, recipient and time windows are checked, `SessionNotOnOrAfter` included. Every condition must hold (SAML
+  Core 2.5.1): kernoid is an audience of each `AudienceRestriction`, of which there is at least one; a condition other
+  than that, `OneTimeUse` and `ProxyRestriction` refuses the assertion. The NameID is the subject; with
+  a transient one – another at each login – nobody is registered; an `AuthnContextClassRef` for more than one factor counts as `idp_mfa`. An
   address the tenant's own SAML provider asserts on a verified domain of the tenant counts as verified.
 - **kernoid's SAML key** (`saml_sp_keys`): RSA 2048, made at first use, sealed with the main key, with a self-signed
   certificate (ten years) that the metadata publishes for signing and encryption. With `sign_requests`, AuthnRequests
@@ -215,13 +237,17 @@ changed only through kernoid's API, SCIM and the web app.
   - A group is a `groupOfNames` at `cn=<name>,ou=groups,o=<tenant>` with `cn`, `mail`, `member` and `entryUUID`.
 - **Binding:** simple binds only, over TLS only (`confidentialityRequired` otherwise), with the account's DN or login
   name and an app password – or its password if it needs no second factor. Failures count like failed logins.
-  Anonymous binds see the root DSE and nothing else; a bind with a name and no password is refused (RFC 4513,
+  A bind stands as long as what it was made with: the account is looked at with every search, the login – the app
+  password may have been removed – every five minutes; if it no longer holds, the search is answered
+  `insufficientAccessRights` and the connection closed. Anonymous binds see the root DSE and nothing else; a bind with a name and no password is refused (RFC 4513,
   5.1.2).
 - **Searching:** a bound account reads its own tenant's tree; other tenants' trees do not exist for it. Scopes base,
   one level, subtree and children; filters with and, or, not, equality, presence, substrings and ordering (values
   compare without case); the attributes asked for, `*`, `+` and `1.1`; at most `ldap.max_entries` entries
   (`sizeLimitExceeded` beyond). Simple paged results (RFC 2696) are answered with every entry on the first page.
+  DNs are compared by what they name, whichever way they are escaped (RFC 4514).
 - **Extended operations:** StartTLS and Who am I? (RFC 4532).
+- **Controls:** a critical control kernoid does not know is answered `unavailableCriticalExtension` (RFC 4511, 4.1.11).
 
 ## 5. Service accounts
 

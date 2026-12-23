@@ -180,11 +180,11 @@ pub fn verify(doc: &Document, element: NodeId, keys: &[PublicKey]) -> Result<Out
     let expected = base64(doc, *digest_value, "DigestValue")?;
     let signature_value = base64(doc, value, "SignatureValue")?;
 
-    let digest = digest::digest(digest_algorithm, &canonicalize(doc, element, Some(signature), &reference_prefixes));
+    let digest = digest::digest(digest_algorithm, &canonicalize(doc, element, Some(signature), &reference_prefixes)?);
     if constant_time::verify_slices_are_equal(digest.as_ref(), &expected).is_err() {
         return refuse("the digest does not match – the element was changed");
     }
-    let octets = canonicalize(doc, signed_info, None, &info_prefixes);
+    let octets = canonicalize(doc, signed_info, None, &info_prefixes)?;
     if keys.iter().any(|key| key.verify(algorithm, &octets, &signature_value)) {
         Ok(Outcome::Valid)
     } else {
@@ -234,7 +234,7 @@ pub fn sign(xml: &str, id: &str, key: &SigningKey, style: &Style) -> Result<Stri
         return Err(SamlError("the element is signed already".into()));
     }
     let digest_algorithm = digest_algorithm(style.digest).ok_or_else(|| SamlError("unknown digest".into()))?;
-    let digest = digest::digest(digest_algorithm, &canonicalize(&doc, element, None, &style.inclusive_prefixes));
+    let digest = digest::digest(digest_algorithm, &canonicalize(&doc, element, None, &style.inclusive_prefixes)?);
 
     let p = if style.prefix.is_empty() { String::new() } else { format!("{}:", style.prefix) };
     let declaration = if style.prefix.is_empty() {
@@ -274,7 +274,7 @@ pub fn sign(xml: &str, id: &str, key: &SigningKey, style: &Style) -> Result<Stri
     // as in its place in the document.
     let alone = Document::parse(&format!("<{p}Signature{declaration}>{signed_info}</{p}Signature>"))?;
     let info = alone.child_elements(alone.root()).next().ok_or_else(|| SamlError("no SignedInfo".into()))?;
-    let value = key.sign(&canonicalize(&alone, info, None, &[]))?;
+    let value = key.sign(&canonicalize(&alone, info, None, &[])?)?;
     let signature = format!(
         "<{p}Signature{declaration}>{signed_info}<{p}SignatureValue>{}</{p}SignatureValue>{}</{p}Signature>",
         STANDARD.encode(value),

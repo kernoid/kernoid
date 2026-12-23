@@ -160,6 +160,13 @@ pub(crate) fn command_error(error: CommandError<OidcError>) -> OidcError {
     }
 }
 
+/// Does work that takes a while and needs no `await` – checking the signature of a large document – where it does not
+/// keep other requests waiting.
+#[cfg(any(feature = "saml", feature = "eudi"))]
+pub(crate) async fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(work).await.map_err(internal)
+}
+
 /// The hash a code or token is stored and found by: SHA-256 (`kernoid_crypt::secret`).
 pub(crate) use kernoid_crypt::secret::lookup_hash;
 

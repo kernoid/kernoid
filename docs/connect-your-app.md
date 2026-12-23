@@ -47,8 +47,8 @@ curl -H "authorization: Bearer $SESSION" -H 'content-type: application/json' \
   `127.0.0.1` and `[::1]` any port matches, for desktop apps; `localhost` needs the port registered. An app on a phone or
   a Mac takes a scheme of its own with a dot in it, its application id: `org.example.todo:/login`. The Flutter SDK's
   page lists [which system needs which]({{ '/flutter/' | relative_url }}#logging-in).
-- **Not your own app?** Have the administrator switch on `consent_required`: people then see what it asks for before
-  they agree ([Application options]({{ '/login/' | relative_url }}#application-options)).
+- **Not your own app?** Have the administrator switch on `consent_required`: people then agree before
+  the first login even if it only wants to know who they are ([Application options]({{ '/login/' | relative_url }}#application-options)).
 
 The answer's `id` is the app's **client id**. It is no secret.
 
@@ -57,7 +57,9 @@ There is no registry across installations.
 
 ## Scopes
 
-Ask for as little as the app needs. The person, and whoever runs their kernoid, see what it asks for.
+Ask for as little as the app needs. The person, and whoever runs their kernoid, see what it asks for: for
+`urn:kernoid:data`, `urn:kernoid:data:tasks`, `mail` and `offline_access` the person agrees at the first login, always –
+and again if the app asks for more. If they withdraw it, renewing the tokens fails with `invalid_grant`: log in again.
 
 | Scope | Gives |
 |---|---|

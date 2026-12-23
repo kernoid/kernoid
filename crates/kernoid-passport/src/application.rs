@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Applications: the OpenID Connect clients of a tenant. A confidential application (a server) has a secret, shown
 //! once and stored as SHA-256; a public one (in the browser, on a phone) has none and relies on PKCE alone. Redirect
-//! URIs are matched exactly – no patterns, no prefixes.
+//! URIs are matched exactly – no patterns, no prefixes; only the port of a loopback address is free (RFC 8252, 7.3).
 
 use kernoid_store::events::{
     Error, Event, InlineFuture,
@@ -104,7 +104,8 @@ pub struct AppOptions {
     /// May ask for `offline_access`: refresh tokens that outlive the session (with the person's consent).
     #[serde(default)]
     pub offline_access: bool,
-    /// Asks the person before the first login (for applications of others).
+    /// Asks the person before the first login (for applications of others) – also for scopes that need no consent;
+    /// `offline_access` and those that reach the person's data always do.
     #[serde(default)]
     pub consent_required: bool,
     /// OpenID Connect Back-Channel Logout 1.0: kernoid posts a logout token here when a session ends.
@@ -266,11 +267,20 @@ async fn projection(connection: &mut PgConnection, events: &[Event]) -> std::res
     Ok(())
 }
 
-/// A redirect URI kernoid accepts: absolute, without fragment; `https`, or `http` only for `localhost` and loopback
-/// addresses (native apps, development); or a private scheme with a dot (`org.example.app:/callback`, RFC 8252).
+/// Whether a URI hides nothing about where it leads: no userinfo (`https://app.example@evil.example/`), and nothing a
+/// browser reads as something else – backslashes, white space and control characters.
+pub(crate) fn plain(written: &str, parsed: &url::Url) -> bool {
+    parsed.username().is_empty()
+        && parsed.password().is_none()
+        && !written.chars().any(|c| c == '\\' || c.is_whitespace() || c.is_control())
+}
+
+/// A redirect URI kernoid accepts: absolute, without userinfo or fragment; `https`, or `http` only for `localhost` and
+/// loopback addresses (native apps, development); or a private scheme with a dot (`org.example.app:/callback`, RFC
+/// 8252).
 pub fn valid_redirect_uri(value: &str) -> bool {
     let Ok(uri) = url::Url::parse(value) else { return false };
-    if uri.fragment().is_some() {
+    if uri.fragment().is_some() || !plain(value, &uri) {
         return false;
     }
     match uri.scheme() {
@@ -763,6 +773,14 @@ mod tests {
             "javascript:alert(1)",
             "data:text/html,x",
             "myapp:/callback",
+            "https://app.example.org@evil.example/callback",
+            "https://user:secret@app.example.org/callback",
+            "http://127.0.0.1:80@evil.example/cb",
+            "http://user@127.0.0.1/cb",
+            "http://[::1]@localhost/cb",
+            "org.example.app://user@host/callback",
+            "https://app.example.org\\@evil.example/callback",
+            "https://app.example.org/call\nback",
         ] {
             assert!(!valid_redirect_uri(bad), "{bad}");
         }

@@ -12,105 +12,177 @@
 //!   then local name.
 //! - Text escapes `&`, `<`, `>` and carriage return; attribute values `&`, `<`, `"`, tab, line feed and carriage
 //!   return. Comments are not part of the tree ([`super::dom`] drops them), nor are processing instructions (refused).
+//!
+//! The namespaces in scope and those written are carried down the tree and taken back on the way up, so that the work
+//! grows with the document, not with what its ancestors declare; and the form is bounded ([`MAX_GROWTH`]), because an
+//! element may have to declare again what stands once in the source.
 
-use std::collections::BTreeMap;
+use std::collections::{HashMap, HashSet};
 
-use super::dom::{Document, Node, NodeId};
+use super::{
+    XmlError,
+    dom::{Document, Element, Node, NodeId},
+};
 
-/// The canonical form of the element `apex` and everything below it, leaving out `exclude` and its subtree.
-pub fn canonicalize(doc: &Document, apex: NodeId, exclude: Option<NodeId>, inclusive: &[String]) -> Vec<u8> {
-    let mut out = String::new();
-    let rendered = BTreeMap::new();
-    write_element(doc, apex, exclude, inclusive, &rendered, &mut out);
-    out.into_bytes()
-}
+/// The canonical form may be this many times as long as the document it is made from, and [`ALLOWANCE`] more: well
+/// beyond what a real message needs, and far below what one made to grow would reach.
+const MAX_GROWTH: usize = 16;
+const ALLOWANCE: usize = 1024 * 1024;
 
-fn write_element(
+/// The canonical form of the element `apex` and everything below it, leaving out `exclude` and its subtree. Fails if
+/// it would be far longer than the document.
+pub fn canonicalize(
     doc: &Document,
-    id: NodeId,
+    apex: NodeId,
     exclude: Option<NodeId>,
     inclusive: &[String],
-    rendered: &BTreeMap<String, String>,
-    out: &mut String,
-) {
-    let Some(element) = doc.element(id) else { return };
-    let scope = doc.in_scope(id);
+) -> Result<Vec<u8>, XmlError> {
+    let mut writer = Writer::new(doc, exclude, inclusive);
+    writer.apex(apex)?;
+    Ok(writer.out.into_bytes())
+}
 
-    // The prefixes this element needs declared: those it uses visibly, and those of the PrefixList in scope.
-    let mut wanted: Vec<String> = vec![element.prefix.clone()];
-    for attribute in &element.attributes {
-        if !attribute.prefix.is_empty() {
-            wanted.push(attribute.prefix.clone());
+/// Prefix (`""` the default namespace) → its URIs, innermost last; an empty URI undeclares the default namespace.
+type Bindings<'d> = HashMap<&'d str, Vec<&'d str>>;
+
+struct Writer<'d> {
+    doc: &'d Document,
+    exclude: Option<NodeId>,
+    /// The PrefixList, `""` for `#default`.
+    inclusive: HashSet<&'d str>,
+    /// What the source declares at the element being written.
+    scope: Bindings<'d>,
+    /// What the form declares at the element being written.
+    rendered: Bindings<'d>,
+    out: String,
+    limit: usize,
+    /// Declarations read and prefixes looked up so far – what the tests hold to the length of the document.
+    work: usize,
+}
+
+fn innermost<'d>(bindings: &Bindings<'d>, prefix: &str) -> Option<&'d str> {
+    bindings.get(prefix).and_then(|uris| uris.last()).copied().filter(|uri| !uri.is_empty())
+}
+
+impl<'d> Writer<'d> {
+    fn new(doc: &'d Document, exclude: Option<NodeId>, inclusive: &'d [String]) -> Self {
+        Self {
+            doc,
+            exclude,
+            inclusive: inclusive.iter().map(|p| if p == "#default" { "" } else { p.as_str() }).collect(),
+            scope: HashMap::new(),
+            rendered: HashMap::new(),
+            out: String::new(),
+            limit: doc.source_len().saturating_mul(MAX_GROWTH).saturating_add(ALLOWANCE),
+            work: 0,
         }
     }
-    for prefix in inclusive {
-        let prefix = if prefix == "#default" { String::new() } else { prefix.clone() };
-        if prefix.is_empty() || scope.contains_key(&prefix) {
-            wanted.push(prefix);
-        }
-    }
-    wanted.sort();
-    wanted.dedup();
 
-    let mut mine = rendered.clone();
-    let mut declarations: Vec<(String, String)> = Vec::new();
-    for prefix in wanted {
-        if prefix == "xml" {
-            continue;
+    fn apex(&mut self, apex: NodeId) -> Result<(), XmlError> {
+        let mut ancestors = Vec::new();
+        let mut current = self.doc.parent(apex);
+        while let Some(id) = current {
+            ancestors.push(id);
+            current = self.doc.parent(id);
         }
-        if prefix.is_empty() {
-            let value = scope.get("").map(String::as_str).unwrap_or("");
-            let before = rendered.get("").map(String::as_str).unwrap_or("");
-            if value != before {
-                declarations.push((String::new(), value.to_owned()));
-                mine.insert(String::new(), value.to_owned());
+        for id in ancestors.into_iter().rev() {
+            if let Some(element) = self.doc.element(id) {
+                self.enter(element);
             }
-            continue;
         }
-        let Some(value) = scope.get(&prefix) else { continue };
-        if rendered.get(&prefix) != Some(value) {
-            declarations.push((prefix.clone(), value.clone()));
-            mine.insert(prefix, value.clone());
-        }
+        self.element(apex, true)
     }
 
-    let name = element.qualified();
-    out.push('<');
-    out.push_str(&name);
-    // `wanted` was sorted, so the declarations are too, the default namespace first.
-    for (prefix, uri) in &declarations {
-        if prefix.is_empty() {
-            out.push_str(" xmlns=\"");
+    /// Takes the element's declarations into scope.
+    fn enter(&mut self, element: &'d Element) {
+        for (prefix, uri) in &element.declarations {
+            self.scope.entry(prefix).or_default().push(uri);
+        }
+        self.work += element.declarations.len();
+    }
+
+    fn element(&mut self, id: NodeId, apex: bool) -> Result<(), XmlError> {
+        let doc = self.doc;
+        let Some(element) = doc.element(id) else { return Ok(()) };
+        self.enter(element);
+
+        // The prefixes this element needs declared: those it uses visibly, and those of the PrefixList in scope. Below
+        // the apex, a listed one can only be missing where it is declared anew: everywhere else its parent wrote it.
+        let mut wanted: Vec<&'d str> = vec![&element.prefix];
+        wanted.extend(element.attributes.iter().map(|a| a.prefix.as_str()).filter(|prefix| !prefix.is_empty()));
+        if apex {
+            wanted.extend(self.inclusive.iter());
         } else {
-            out.push_str(" xmlns:");
-            out.push_str(prefix);
-            out.push_str("=\"");
+            let declared = element.declarations.iter().map(|(prefix, _)| prefix.as_str());
+            wanted.extend(declared.filter(|prefix| self.inclusive.contains(prefix)));
         }
-        escape_attribute(uri, out);
-        out.push('"');
-    }
-    let mut attributes: Vec<_> = element.attributes.iter().collect();
-    attributes.sort_by(|a, b| (a.namespace.as_str(), a.local.as_str()).cmp(&(b.namespace.as_str(), b.local.as_str())));
-    for attribute in attributes {
-        out.push(' ');
-        out.push_str(&attribute.qualified());
-        out.push_str("=\"");
-        escape_attribute(&attribute.value, out);
-        out.push('"');
-    }
-    out.push('>');
-    for child in doc.children(id) {
-        if Some(*child) == exclude {
-            continue;
+        wanted.sort_unstable();
+        wanted.dedup();
+        self.work += wanted.len();
+
+        let name = element.qualified();
+        self.out.push('<');
+        self.out.push_str(&name);
+        // `wanted` is sorted, so the declarations are too, the default namespace first.
+        let mut written: Vec<&'d str> = Vec::new();
+        for prefix in wanted {
+            let uri = innermost(&self.scope, prefix);
+            if prefix == "xml" || uri == innermost(&self.rendered, prefix) {
+                continue;
+            }
+            // Only the default namespace can be undeclared; another prefix without a URI is listed, but not in scope.
+            let uri = match uri {
+                Some(uri) => uri,
+                None if prefix.is_empty() => "",
+                None => continue,
+            };
+            if prefix.is_empty() {
+                self.out.push_str(" xmlns=\"");
+            } else {
+                self.out.push_str(" xmlns:");
+                self.out.push_str(prefix);
+                self.out.push_str("=\"");
+            }
+            escape_attribute(uri, &mut self.out);
+            self.out.push('"');
+            self.rendered.entry(prefix).or_default().push(uri);
+            written.push(prefix);
         }
-        match doc.node(*child) {
-            Node::Text(text) => escape_text(text, out),
-            Node::Element(_) => write_element(doc, *child, exclude, inclusive, &mine, out),
+        let mut attributes: Vec<_> = element.attributes.iter().collect();
+        attributes
+            .sort_by(|a, b| (a.namespace.as_str(), a.local.as_str()).cmp(&(b.namespace.as_str(), b.local.as_str())));
+        for attribute in attributes {
+            self.out.push(' ');
+            self.out.push_str(&attribute.qualified());
+            self.out.push_str("=\"");
+            escape_attribute(&attribute.value, &mut self.out);
+            self.out.push('"');
         }
+        self.out.push('>');
+        if self.out.len() > self.limit {
+            return Err(XmlError("the message's canonical form is too large".into()));
+        }
+        for child in doc.children(id) {
+            if Some(*child) == self.exclude {
+                continue;
+            }
+            match doc.node(*child) {
+                Node::Text(text) => escape_text(text, &mut self.out),
+                Node::Element(_) => self.element(*child, false)?,
+            }
+        }
+        self.out.push_str("</");
+        self.out.push_str(&name);
+        self.out.push('>');
+
+        for prefix in written {
+            self.rendered.get_mut(prefix).and_then(Vec::pop);
+        }
+        for (prefix, _) in &element.declarations {
+            self.scope.get_mut(prefix.as_str()).and_then(Vec::pop);
+        }
+        Ok(())
     }
-    out.push_str("</");
-    out.push_str(&name);
-    out.push('>');
 }
 
 fn escape_text(text: &str, out: &mut String) {
@@ -150,14 +222,14 @@ mod tests {
 
     fn c14n(xml: &str) -> String {
         let doc = Document::parse(xml).unwrap();
-        String::from_utf8(canonicalize(&doc, doc.root(), None, &[])).unwrap()
+        String::from_utf8(canonicalize(&doc, doc.root(), None, &[]).unwrap()).unwrap()
     }
 
     fn c14n_of(xml: &str, id: &str, inclusive: &[&str]) -> String {
         let doc = Document::parse(xml).unwrap();
         let apex = doc.by_id(id).unwrap();
         let inclusive: Vec<String> = inclusive.iter().map(|p| (*p).to_owned()).collect();
-        String::from_utf8(canonicalize(&doc, apex, None, &inclusive)).unwrap()
+        String::from_utf8(canonicalize(&doc, apex, None, &inclusive).unwrap()).unwrap()
     }
 
     /// Canonical XML 1.0, 3.2: white space in content is kept.
@@ -281,7 +353,7 @@ mod tests {
         let doc = Document::parse(xml).unwrap();
         let s = doc.child_elements(doc.root()).nth(1).unwrap();
         assert_eq!(
-            String::from_utf8(canonicalize(&doc, doc.root(), Some(s), &[])).unwrap(),
+            String::from_utf8(canonicalize(&doc, doc.root(), Some(s), &[]).unwrap()).unwrap(),
             "<a ID=\"a\"><x></x>  <y></y></a>"
         );
     }
@@ -289,5 +361,229 @@ mod tests {
     #[test]
     fn the_prefix_list_is_split_on_white_space() {
         assert_eq!(prefix_list(" xs  #default\nsaml "), ["xs", "#default", "saml"]);
+    }
+
+    /// The form as the Recommendation words it, looking at all ancestors anew at every element: slow, and what the one
+    /// above must agree with.
+    mod by_the_letter {
+        use std::collections::BTreeMap;
+
+        use super::super::{
+            super::dom::{Document, Node, NodeId},
+            escape_attribute, escape_text,
+        };
+
+        pub fn canonicalize(doc: &Document, apex: NodeId, exclude: Option<NodeId>, inclusive: &[String]) -> Vec<u8> {
+            let mut out = String::new();
+            let rendered = BTreeMap::new();
+            write_element(doc, apex, exclude, inclusive, &rendered, &mut out);
+            out.into_bytes()
+        }
+
+        fn write_element(
+            doc: &Document,
+            id: NodeId,
+            exclude: Option<NodeId>,
+            inclusive: &[String],
+            rendered: &BTreeMap<String, String>,
+            out: &mut String,
+        ) {
+            let Some(element) = doc.element(id) else { return };
+            let scope = doc.in_scope(id);
+
+            // The prefixes this element needs declared: those it uses visibly, and those of the PrefixList in scope.
+            let mut wanted: Vec<String> = vec![element.prefix.clone()];
+            for attribute in &element.attributes {
+                if !attribute.prefix.is_empty() {
+                    wanted.push(attribute.prefix.clone());
+                }
+            }
+            for prefix in inclusive {
+                let prefix = if prefix == "#default" { String::new() } else { prefix.clone() };
+                if prefix.is_empty() || scope.contains_key(&prefix) {
+                    wanted.push(prefix);
+                }
+            }
+            wanted.sort();
+            wanted.dedup();
+
+            let mut mine = rendered.clone();
+            let mut declarations: Vec<(String, String)> = Vec::new();
+            for prefix in wanted {
+                if prefix == "xml" {
+                    continue;
+                }
+                if prefix.is_empty() {
+                    let value = scope.get("").map(String::as_str).unwrap_or("");
+                    let before = rendered.get("").map(String::as_str).unwrap_or("");
+                    if value != before {
+                        declarations.push((String::new(), value.to_owned()));
+                        mine.insert(String::new(), value.to_owned());
+                    }
+                    continue;
+                }
+                let Some(value) = scope.get(&prefix) else { continue };
+                if rendered.get(&prefix) != Some(value) {
+                    declarations.push((prefix.clone(), value.clone()));
+                    mine.insert(prefix, value.clone());
+                }
+            }
+
+            let name = element.qualified();
+            out.push('<');
+            out.push_str(&name);
+            // `wanted` was sorted, so the declarations are too, the default namespace first.
+            for (prefix, uri) in &declarations {
+                if prefix.is_empty() {
+                    out.push_str(" xmlns=\"");
+                } else {
+                    out.push_str(" xmlns:");
+                    out.push_str(prefix);
+                    out.push_str("=\"");
+                }
+                escape_attribute(uri, out);
+                out.push('"');
+            }
+            let mut attributes: Vec<_> = element.attributes.iter().collect();
+            attributes.sort_by(|a, b| {
+                (a.namespace.as_str(), a.local.as_str()).cmp(&(b.namespace.as_str(), b.local.as_str()))
+            });
+            for attribute in attributes {
+                out.push(' ');
+                out.push_str(&attribute.qualified());
+                out.push_str("=\"");
+                escape_attribute(&attribute.value, out);
+                out.push('"');
+            }
+            out.push('>');
+            for child in doc.children(id) {
+                if Some(*child) == exclude {
+                    continue;
+                }
+                match doc.node(*child) {
+                    Node::Text(text) => escape_text(text, out),
+                    Node::Element(_) => write_element(doc, *child, exclude, inclusive, &mine, out),
+                }
+            }
+            out.push_str("</");
+            out.push_str(&name);
+            out.push('>');
+        }
+    }
+
+    /// Documents of nested elements with prefixes declared, shadowed, undeclared and used at random.
+    fn generated(seed: u64) -> String {
+        struct Random(u64);
+        impl Random {
+            fn below(&mut self, n: u64) -> u64 {
+                self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (self.0 >> 33) % n
+            }
+        }
+        const PREFIXES: [&str; 5] = ["a", "b", "xs", "zz", "A"];
+        fn element(random: &mut Random, scope: &[&str], depth: u32, count: &mut u32, out: &mut String) {
+            let mut scope = scope.to_vec();
+            let mut declarations = String::new();
+            for prefix in PREFIXES {
+                if random.below(4) == 0 {
+                    declarations.push_str(&format!(" xmlns:{prefix}=\"urn:{}&amp;&#9;\"", random.below(3)));
+                    if !scope.contains(&prefix) {
+                        scope.push(prefix);
+                    }
+                }
+            }
+            match random.below(6) {
+                0 => declarations.push_str(" xmlns=\"\""),
+                n @ (1 | 2) => declarations.push_str(&format!(" xmlns=\"urn:{n}\"")),
+                _ => {}
+            }
+            let pick = |random: &mut Random| match random.below(scope.len() as u64 + 1) as usize {
+                0 => String::new(),
+                n => format!("{}:", scope[n - 1]),
+            };
+            let name = format!("{}e{}", pick(random), random.below(3));
+            *count += 1;
+            // Distinct local names: no two attributes are the same by namespace and name.
+            let mut attributes = format!(" ID=\"i{count}\"");
+            for n in 0..random.below(4) {
+                attributes.push_str(&format!(" {}t{}=\"v&lt;&#10;'{n}\"", pick(random), 3 - n));
+            }
+            if random.below(5) == 0 {
+                attributes.push_str(" xml:lang=\"de\"");
+            }
+            let tag = if random.below(2) == 0 {
+                format!("{name}{declarations}{attributes}")
+            } else {
+                format!("{name}{attributes}{declarations}")
+            };
+            out.push_str(&format!("<{tag}>"));
+            for _ in 0..if depth == 0 { 0 } else { random.below(4) } {
+                if random.below(3) == 0 {
+                    out.push_str("t&gt;\r<!-- c -->&#13;");
+                }
+                element(random, &scope, depth - 1, count, out);
+            }
+            out.push_str(&format!("</{name}>"));
+        }
+        let mut out = String::new();
+        element(&mut Random(seed), &[], 7, &mut 0, &mut out);
+        out
+    }
+
+    #[test]
+    fn generated_documents_canonicalize_as_by_the_letter() {
+        let lists: [&[&str]; 5] =
+            [&[], &["xs"], &["#default"], &["zz", "a", "nope", "a"], &["#default", "b", "xml", "A"]];
+        let mut elements = 0;
+        for seed in 0..400 {
+            let xml = generated(seed);
+            let doc = Document::parse(&xml).unwrap_or_else(|e| panic!("{e}: {xml}"));
+            let mut ids: Vec<&str> = doc.ids().collect();
+            ids.sort_unstable();
+            for (n, id) in ids.iter().enumerate().take(12) {
+                let apex = doc.by_id(id).unwrap();
+                let exclude = doc.child_elements(apex).nth(n % 2);
+                for list in lists {
+                    let list: Vec<String> = list.iter().map(|p| (*p).to_owned()).collect();
+                    for exclude in [None, exclude] {
+                        let form = canonicalize(&doc, apex, exclude, &list).unwrap();
+                        assert!(
+                            form == by_the_letter::canonicalize(&doc, apex, exclude, &list),
+                            "{list:?} {id}: {xml}"
+                        );
+                    }
+                }
+                elements += 1;
+            }
+        }
+        assert!(elements > 1000, "{elements}");
+    }
+
+    /// Many elements deep below many declarations, and a long PrefixList: work in proportion to the document.
+    #[test]
+    fn the_work_grows_with_the_document_alone() {
+        let mut xml = String::new();
+        for level in 0..60 {
+            let declarations: String = (0..63).map(|n| format!(" xmlns:p{level}_{n}=\"u:\"")).collect();
+            xml.push_str(&format!("<a{declarations}>"));
+        }
+        xml.push_str(&"<b/>".repeat(40_000));
+        xml.push_str(&"</a>".repeat(60));
+        let doc = Document::parse(&xml).unwrap();
+        let list: Vec<String> = (0..20_000).map(|n| format!("p{}_{}", n % 60, n / 60)).collect();
+        for list in [&[][..], &list] {
+            let mut writer = Writer::new(&doc, None, list);
+            writer.apex(doc.root()).unwrap();
+            assert!(writer.work < xml.len() + list.len(), "{} for {} bytes", writer.work, xml.len());
+        }
+    }
+
+    /// A URI declared once above the apex, which every element below has to declare again.
+    #[test]
+    fn a_form_that_grows_far_beyond_the_document_is_refused() {
+        let xml = format!("<r xmlns:p=\"urn:{}\"><a>{}</a></r>", "x".repeat(1000), "<p:b/>".repeat(30_000));
+        let doc = Document::parse(&xml).unwrap();
+        let error = canonicalize(&doc, doc.root(), None, &[]).unwrap_err();
+        assert!(error.0.contains("too large"), "{error}");
     }
 }

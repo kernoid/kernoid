@@ -60,7 +60,7 @@ A phone number is not a login name: whoever takes over the number would take ove
 - One external identity is linked to one account; an account may have links to several providers and a password at
   the same time.
 - **Linking is proved by logging in to both.** A logged-in user links another provider from the account page (the
-  provider's login with the intent *link*).
+  provider's login with the intent *link*; back from there, the account's recent session confirms it).
 - After a provider login that finds no linked account, kernoid checks whether the provider's verified email address is
   a native address or verified contact address of an account of the instance. If so, it **proposes linking** – the
   user logs in to that account (password, passkey) and the link is made – or, if the tenant allows registration,
@@ -104,7 +104,8 @@ What an account uses: `mail` (a mailbox, KPR 0002), `calendars` (calendars, task
   native accounts may take an address on). An instance names the tenant where people without a native address
   register (`instance.registration_tenant_set`).
 - **With a provider:** a login with a provider the tenant offers for registration creates an external account with the
-  provider's verified address as contact address – unless it is taken; then linking is proposed (section 3).
+  provider's verified address as contact address – unless it is taken; then linking is proposed (section 3). From a
+  tenant's own provider, an address outside the tenant's verified domains stays unverified (KPR 0023, 2).
 - **With an address and a password:** kernoid sends a code to the address. Nothing is written as an event until the
   code is entered; the pending registration is a row in `registrations`, removed after a day. Codes go out through the
   queue from the installation's `mail.notification_from`; without it, registration works only with providers.

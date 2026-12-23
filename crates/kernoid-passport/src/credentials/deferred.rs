@@ -22,11 +22,11 @@ use kernoid_credentials::{
 };
 use kernoid_crypt::{jose::PublicKey, secret};
 use serde_json::Value;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{
-    config::TypeInfo,
-    issuer::{Issued, WalletError, WalletResult},
+    issuer::{Issuance, Issued, WalletError, WalletResult},
     not_found, now, refused,
 };
 use crate::{Oidc, OidcError, Result, internal};
@@ -57,45 +57,40 @@ pub struct DeferredInfo {
     pub expires_at: Timestamp,
 }
 
-impl Oidc {
-    /// Keeps a credential request of a type that needs approval; gives the wallet its transaction (8.3).
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn defer_credentials(
-        &self,
-        instance: &InstanceInfo,
-        tenant: Uuid,
-        account: Uuid,
-        t: &TypeInfo,
-        format: &str,
-        keys: &[PublicKey],
-        token: &str,
-        thumbprint: &[u8],
-    ) -> WalletResult<Issued> {
-        let transaction = secret::token_of(32).map_err(OidcError::from)?;
-        let holder_keys = Value::Array(keys.iter().map(PublicKey::to_jwk).collect());
-        let expires = Timestamp::from_second(now() + DEFERRED_LIFETIME).map_err(internal)?;
-        sqlx::query!(
-            "INSERT INTO credential_deferred (id, instance_id, tenant_id, account_id, type_id, format, holder_keys,
-                 transaction_hash, token_hash, dpop_thumbprint, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-            Uuid::now_v7(),
-            instance.id,
-            tenant,
-            account,
-            t.id,
-            format,
-            holder_keys,
-            hash(&transaction),
-            hash(token),
-            thumbprint,
-            expires.to_sqlx(),
-        )
-        .execute(self.pool())
-        .await
-        .map_err(internal)?;
-        Ok(Issued::Deferred(openid4vci::deferred_response(&transaction, INTERVAL)))
-    }
+/// Keeps a credential request of a type that needs approval; gives the wallet its transaction (8.3).
+pub(crate) async fn defer_credentials(
+    connection: &mut PgConnection,
+    issuance: &Issuance<'_>,
+    keys: &[PublicKey],
+    token: &str,
+    thumbprint: &[u8],
+) -> WalletResult<Issued> {
+    let transaction = secret::token_of(32).map_err(OidcError::from)?;
+    let holder_keys = Value::Array(keys.iter().map(PublicKey::to_jwk).collect());
+    let expires = Timestamp::from_second(now() + DEFERRED_LIFETIME).map_err(internal)?;
+    sqlx::query!(
+        "INSERT INTO credential_deferred (id, instance_id, tenant_id, account_id, type_id, format, holder_keys,
+             transaction_hash, token_hash, dpop_thumbprint, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        Uuid::now_v7(),
+        issuance.instance.id,
+        issuance.tenant,
+        issuance.account,
+        issuance.t.id,
+        issuance.format,
+        holder_keys,
+        hash(&transaction),
+        hash(token),
+        thumbprint,
+        expires.to_sqlx(),
+    )
+    .execute(connection)
+    .await
+    .map_err(internal)?;
+    Ok(Issued::Deferred(openid4vci::deferred_response(&transaction, INTERVAL)))
+}
 
+impl Oidc {
     /// The deferred credential endpoint (OpenID4VCI 1.0, 9): the credentials of an approved request, issued now.
     pub async fn deferred_credentials(
         &self,
@@ -135,10 +130,6 @@ impl Oidc {
             }
             _ => {}
         }
-        // Answered once: whatever comes of it, the transaction ends here.
-        if !self.forget_deferred(row.id).await? {
-            return Err(VciError::InvalidTransactionId.into());
-        }
         let keys = row
             .holder_keys
             .as_array()
@@ -147,23 +138,40 @@ impl Oidc {
             .map(PublicKey::from_jwk)
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(internal)?;
-        let Ok(t) = self.credential_type(tenant, row.type_id).await else {
+        let t = self.credential_type(tenant, row.type_id).await.ok();
+        // The type is gone, or the account was deactivated meanwhile: nothing is issued, and the transaction ends.
+        let issuance = match &t {
+            Some(t) => match self.prepare_issuance(instance, tenant, row.account_id, t, &row.format).await {
+                Ok(issuance) => Some(issuance),
+                Err(OidcError::Internal(error)) => return Err(OidcError::Internal(error).into()),
+                Err(_) => None,
+            },
+            None => None,
+        };
+        let Some(issuance) = issuance else {
+            self.forget_deferred(row.id).await?;
             return Err(VciError::Denied.into());
         };
-        match self.issue_to_keys(instance, tenant, row.account_id, &t, &row.format, &keys).await {
-            Ok(credentials) => Ok(Issued::Now(openid4vci::credential_response(&credentials, None))),
-            // The account was deactivated meanwhile: nothing is issued.
-            Err(e) if e.status < 500 => Err(VciError::Denied.into()),
-            Err(e) => Err(e),
-        }
-    }
-
-    async fn forget_deferred(&self, id: Uuid) -> Result<bool> {
-        let gone = sqlx::query!("DELETE FROM credential_deferred WHERE id = $1", id)
-            .execute(self.pool())
+        // Answered once, with the credentials: if issuing fails, the wallet may ask again.
+        let mut transaction = self.pool().begin().await.map_err(internal)?;
+        let ended = sqlx::query!("DELETE FROM credential_deferred WHERE id = $1", row.id)
+            .execute(&mut *transaction)
             .await
             .map_err(internal)?;
-        Ok(gone.rows_affected() > 0)
+        if ended.rows_affected() == 0 {
+            return Err(VciError::InvalidTransactionId.into());
+        }
+        let credentials = self.issue_to_keys(&mut transaction, &issuance, &keys).await?;
+        transaction.commit().await.map_err(internal)?;
+        Ok(Issued::Now(openid4vci::credential_response(&credentials, None)))
+    }
+
+    async fn forget_deferred(&self, id: Uuid) -> Result<()> {
+        sqlx::query!("DELETE FROM credential_deferred WHERE id = $1", id)
+            .execute(self.pool())
+            .await
+            .map_err(internal)
+            .map(drop)
     }
 
     /// A tenant's waiting and decided requests, newest first.

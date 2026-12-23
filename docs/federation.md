@@ -58,8 +58,12 @@ logins find it by that link alone – even if their address at the provider chan
   address alone. Where registration is open they may create a separate account instead.
 - A provider with `register` ("Sign in with …") creates an external account – without a mailbox – for a person it
   does not know, in its tenant or the instance's registration tenant, if that tenant allows registration.
+  A provider for the whole instance vouches for the person's address; a tenant's own provider only for addresses on the
+  tenant's verified domains – others are kept as unverified contact addresses (`email_verified` is `false` for
+  applications, no login by that address and no messages to it) until an administrator marks them verified.
 - Otherwise the login is refused – an administrator links the account, or switches one of the options on.
-- Logged-in people link further providers from their account page (`POST /v1/account/idp-links`).
+- Logged-in people link further providers from their account page (`POST /v1/account/idp-links`); back from the
+  provider, the account's own session confirms the link (`POST /v1/idp-logins/link`).
 
 A login at a provider counts as one factor; if the provider says it used more than one (`amr` contains `mfa`, or a
 multi-factor SAML authentication context), it counts as two – and satisfies a tenant that requires a second factor.
@@ -68,12 +72,17 @@ multi-factor SAML authentication context), it counts as two – and satisfies a 
 
 - **OpenID Connect:** authorization code with PKCE, `state` and `nonce`; the ID token is verified against the
   provider's published keys (RS256/384/512, PS256, ES256/384) – issuer, audience, expiry, nonce.
+- **One browser:** a login is finished in the browser that started it, or not at all: kernoid sends it to the provider
+  by way of `/idp/start`, which leaves a cookie for ten minutes, and takes the provider's answer only with it. "This
+  login was not started in this browser, or it has expired": start again, with cookies allowed for kernoid.
 - **SAML:** XML signatures are verified by kernoid's own code in a strict profile – one enveloped signature per
   signed element (the Response or the Assertion), referencing exactly that element; Exclusive XML Canonicalization;
   SHA-256 or more; RSA (2048 bits or more) or ECDSA; only the configured certificates count, never a key in the
   message. Duplicate IDs, DTDs, entities and processing instructions are refused, and kernoid reads the very element
   whose signature it verified (against XML signature wrapping). Every signature present must verify, and one must
-  cover the Assertion. kernoid checks issuer, `InResponseTo`, destination, recipient, time windows and audience. An
+  cover the Assertion. kernoid checks issuer, `InResponseTo`, destination, recipient, time windows and every
+  condition (audience; one kernoid does not know refuses the login). The provider should send a **persistent** NameID,
+  or one that stays the same such as the email address: with a transient one, `register` creates no accounts. An
   encrypted Assertion (RSA-OAEP with AES-GCM; AES-CBC only when the provider signs the whole Response – AD FS:
   `SamlResponseSignature` `MessageAndAssertion`) is decrypted with kernoid's key of the instance (made at first use,
   sealed with the main key), then checked the same way.

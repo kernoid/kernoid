@@ -38,7 +38,7 @@ use super::{
     authorization::{WalletAttestation, WalletHeaders},
     command_error,
     config::TypeInfo,
-    keys::KeyPurpose,
+    keys::{ActiveKey, KeyPurpose},
     not_found, now, refused,
 };
 use crate::{Oidc, OidcError, Result, internal};
@@ -105,6 +105,17 @@ impl From<OidcError> for WalletError {
         tracing::warn!(%error, "a wallet's request failed");
         Self::new(500, "server_error", "the request could not be served")
     }
+}
+
+/// What a credential is made of ([`Oidc::prepare_issuance`]).
+pub(crate) struct Issuance<'a> {
+    pub(crate) instance: &'a InstanceInfo,
+    pub(crate) tenant: Uuid,
+    pub(crate) account: Uuid,
+    pub(crate) t: &'a TypeInfo,
+    pub(crate) format: &'a str,
+    claims: Map<String, Value>,
+    signing: ActiveKey,
 }
 
 pub(crate) type WalletResult<T> = std::result::Result<T, WalletError>;
@@ -729,40 +740,58 @@ impl Oidc {
             }
             keys.push((nonce, key));
         }
-        // The token is spent: one credential request per offer – issued now, or once an administrator approved it.
-        sqlx::query!("DELETE FROM credential_access_tokens WHERE token_hash = $1", hash(token))
-            .execute(self.pool())
+        let keys: Vec<PublicKey> = keys.into_iter().map(|(_, key)| key).collect();
+        // The account must be one that may get it now; what needs approval is looked up again when it is issued.
+        let issuance = self.prepare_issuance(instance, tenant, grant.account_id, &t, &format).await?;
+        // The token is spent with what it is spent for: one credential request per offer – issued now, or once an
+        // administrator approved it. Of several requests with it one gets here first; if issuing fails, none did.
+        let mut transaction = self.pool().begin().await.map_err(internal)?;
+        let spent = sqlx::query!("DELETE FROM credential_access_tokens WHERE token_hash = $1", hash(token))
+            .execute(&mut *transaction)
             .await
             .map_err(internal)?;
-        let keys: Vec<PublicKey> = keys.into_iter().map(|(_, key)| key).collect();
-        if t.settings.approval {
-            // The account must be one that may get it now; what it holds is checked again when it is issued.
-            self.credential_claims(tenant, grant.account_id, &t).await?;
-            return self
-                .defer_credentials(instance, tenant, grant.account_id, &t, &format, &keys, token, &thumbprint)
-                .await;
+        if spent.rows_affected() == 0 {
+            return Err(WalletError::token());
         }
-        let credentials = self.issue_to_keys(instance, tenant, grant.account_id, &t, &format, &keys).await?;
-        Ok(Issued::Now(openid4vci::credential_response(&credentials, None)))
+        let issued = if t.settings.approval {
+            super::deferred::defer_credentials(&mut transaction, &issuance, &keys, token, &thumbprint).await?
+        } else {
+            let credentials = self.issue_to_keys(&mut transaction, &issuance, &keys).await?;
+            Issued::Now(openid4vci::credential_response(&credentials, None))
+        };
+        transaction.commit().await.map_err(internal)?;
+        Ok(issued)
     }
 
-    /// Signs one credential of type `t` in `format` per holder key, recording each with its status.
-    pub(crate) async fn issue_to_keys(
+    /// What issuing a credential of type `t` in `format` to an account takes: read before the transaction it is issued
+    /// in, which then needs no second connection.
+    pub(crate) async fn prepare_issuance<'a>(
         &self,
-        instance: &InstanceInfo,
+        instance: &'a InstanceInfo,
         tenant: Uuid,
         account: Uuid,
-        t: &TypeInfo,
-        format: &str,
-        keys: &[PublicKey],
-    ) -> WalletResult<Vec<String>> {
-        let issuer = self.credential_issuer(instance, tenant);
+        t: &'a TypeInfo,
+        format: &'a str,
+    ) -> Result<Issuance<'a>> {
         let claims = self.credential_claims(tenant, account, t).await?;
         let signing = self.active_credential_key(instance, KeyPurpose::Issuing).await?;
+        Ok(Issuance { instance, tenant, account, t, format, claims, signing })
+    }
+
+    /// Signs one credential per holder key, recording each with its status.
+    pub(crate) async fn issue_to_keys(
+        &self,
+        connection: &mut PgConnection,
+        issuance: &Issuance<'_>,
+        keys: &[PublicKey],
+    ) -> WalletResult<Vec<String>> {
+        let Issuance { instance, tenant, account, t, format, claims, signing } = issuance;
+        let (tenant, account, format) = (*tenant, *account, *format);
+        let issuer = self.credential_issuer(instance, tenant);
         let lifetime = i64::from(t.settings.lifetime_secs);
         let mut credentials = Vec::new();
         for key in keys {
-            let (record, reference) = self.allocate_status(instance).await?;
+            let (record, reference) = self.allocate_status(&mut *connection, instance).await?;
             let iat = now();
             let credential = if format == mdoc::FORMAT {
                 let elements = claims
@@ -820,7 +849,7 @@ impl Oidc {
                 reference.index as i32,
                 expires.to_sqlx(),
             )
-            .execute(self.pool())
+            .execute(&mut *connection)
             .await
             .map_err(internal)?;
             credentials.push(credential);
@@ -866,15 +895,19 @@ impl Oidc {
     }
 
     /// A random free entry of a status list of the instance – a new list when the open one is three quarters full.
-    async fn allocate_status(&self, instance: &InstanceInfo) -> Result<(Uuid, Reference)> {
-        let mut transaction = self.pool().begin().await.map_err(internal)?;
+    /// The list stays locked until the caller's transaction ends, with the credential recorded: no two get one entry.
+    async fn allocate_status(
+        &self,
+        connection: &mut PgConnection,
+        instance: &InstanceInfo,
+    ) -> Result<(Uuid, Reference)> {
         let open = sqlx::query!(
             "SELECT id, size FROM credential_status_lists WHERE instance_id = $1 AND used < $2
              ORDER BY updated_at DESC LIMIT 1 FOR UPDATE",
             instance.id,
             STATUS_LIST_FILL as i32,
         )
-        .fetch_optional(&mut *transaction)
+        .fetch_optional(&mut *connection)
         .await
         .map_err(internal)?;
         let (list, size) = match open {
@@ -888,7 +921,7 @@ impl Oidc {
                     STATUS_LIST_SIZE as i32,
                     vec![0u8; STATUS_LIST_SIZE / 4],
                 )
-                .execute(&mut *transaction)
+                .execute(&mut *connection)
                 .await
                 .map_err(internal)?;
                 (id, STATUS_LIST_SIZE)
@@ -896,7 +929,7 @@ impl Oidc {
         };
         let taken: std::collections::BTreeSet<i32> =
             sqlx::query_scalar!("SELECT status_index FROM issued_credentials WHERE status_list = $1", list)
-                .fetch_all(&mut *transaction)
+                .fetch_all(&mut *connection)
                 .await
                 .map_err(internal)?
                 .into_iter()
@@ -908,10 +941,9 @@ impl Oidc {
             }
         };
         sqlx::query!("UPDATE credential_status_lists SET used = used + 1 WHERE id = $1", list)
-            .execute(&mut *transaction)
+            .execute(&mut *connection)
             .await
             .map_err(internal)?;
-        transaction.commit().await.map_err(internal)?;
         Ok((list, Reference { index: index as usize, uri: self.status_uri(instance, list) }))
     }
 
@@ -997,15 +1029,16 @@ impl Oidc {
             return Err(refused("a status is valid, revoked or suspended"));
         }
         let instance = self.identity.tenant_instance(tenant).await?;
-        let current = self
-            .issued_credentials(tenant, None)
-            .await?
-            .into_iter()
-            .find(|c| c.id == id)
-            .ok_or_else(|| not_found("the credential"))?
-            .status;
-        if current == status::INVALID && value != status::INVALID {
-            return Err(refused("a revoked credential stays revoked"));
+        let known = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM issued_credentials WHERE id = $1 AND tenant_id = $2) AS "known!""#,
+            id,
+            tenant,
+        )
+        .fetch_one(self.pool())
+        .await
+        .map_err(internal)?;
+        if !known {
+            return Err(not_found("the credential"));
         }
         self.events
             .execute_with(
@@ -1014,8 +1047,12 @@ impl Oidc {
                 &id.to_string(),
                 creator,
                 |state: &IssuedCredential| {
-                    if state.status == value && current == value {
+                    // Decided on the state the event is added to: a revocation that came first is seen.
+                    if state.status == value {
                         return Ok(Vec::new());
+                    }
+                    if state.status == status::INVALID {
+                        return Err(refused("a revoked credential stays revoked"));
                     }
                     Ok(vec![IssuedEvent::StatusSet { status: value }])
                 },

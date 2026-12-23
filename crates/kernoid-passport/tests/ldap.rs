@@ -24,6 +24,8 @@ struct Setup {
     identity: Identity,
     tenant: Uuid,
     other: Uuid,
+    /// How long a bind stands before its login is checked again.
+    recheck: Duration,
     server_tls: Arc<rustls::ServerConfig>,
     client_tls: Arc<rustls::ClientConfig>,
 }
@@ -41,14 +43,17 @@ async fn setup(pool: PgPool) -> Setup {
         tenants.push(tenant);
     }
     let (server_tls, client_tls) = tls_pair();
-    Setup { identity, tenant: tenants[0], other: tenants[1], server_tls, client_tls }
+    Setup { identity, tenant: tenants[0], other: tenants[1], recheck: Duration::from_secs(60), server_tls, client_tls }
 }
 
 type Client = Framed<Box<dyn Io>, Codec>;
 
 impl Setup {
     fn server(&self, implicit_tls: bool, max_entries: usize) -> Server {
-        let settings = Settings { timeout: Duration::from_secs(5), max_entries };
+        self.server_with(implicit_tls, Settings { timeout: Duration::from_secs(5), max_entries, recheck: self.recheck })
+    }
+
+    fn server_with(&self, implicit_tls: bool, settings: Settings) -> Server {
         Server::new(settings, self.identity.clone(), self.server_tls.clone(), implicit_tls)
     }
 
@@ -263,6 +268,61 @@ async fn ldaps_binds_with_an_address_and_limits_searches(pool: PgPool) {
             .await;
     assert_eq!(found(&all, "x").len(), 2);
     assert_eq!(code(all.last().unwrap()), ResultCode::SizeLimitExceeded);
+}
+
+/// A bound connection ends with what it was opened with: the account.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_bound_connection_ends_with_its_account(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.account(setup.tenant, "alice@firma.example", "Alice").await;
+    let base = format!("o={}", setup.tenant);
+    let mut client = setup.connect(true, 100).await;
+    let all = || search(&base, Scope::Subtree, Filter::Present("objectClass".into()), &[]);
+    assert_eq!(
+        code(&call(&mut client, 1, bind("alice@firma.example", PASSWORD), vec![]).await[0]),
+        ResultCode::Success
+    );
+    assert_eq!(code(call(&mut client, 2, all(), vec![]).await.last().unwrap()), ResultCode::Success);
+    setup.identity.set_account_active(alice, false, WHO).await.unwrap();
+    let after = call(&mut client, 3, all(), vec![]).await;
+    assert_eq!((after.len(), code(&after[0])), (1, ResultCode::InsufficientAccessRights));
+    assert!(!matches!(client.next().await, Some(Ok(_))), "the connection is closed");
+}
+
+/// … and the app password it was bound with.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_bound_connection_ends_with_its_app_password(pool: PgPool) {
+    let mut setup = setup(pool).await;
+    setup.recheck = Duration::ZERO;
+    let alice = setup.account(setup.tenant, "alice@firma.example", "Alice").await;
+    let (id, app_password) = setup.identity.add_app_password(alice, "Wiki", WHO).await.unwrap();
+    let base = format!("o={}", setup.tenant);
+    let mut client = setup.connect(true, 100).await;
+    let all = || search(&base, Scope::Subtree, Filter::Present("objectClass".into()), &[]);
+    let login = bind("alice@firma.example", &app_password);
+    assert_eq!(code(&call(&mut client, 1, login, vec![]).await[0]), ResultCode::Success);
+    assert_eq!(code(call(&mut client, 2, all(), vec![]).await.last().unwrap()), ResultCode::Success);
+    setup.identity.remove_app_password(alice, id, WHO).await.unwrap();
+    assert_eq!(code(&call(&mut client, 3, all(), vec![]).await[0]), ResultCode::InsufficientAccessRights);
+    assert!(!matches!(client.next().await, Some(Ok(_))), "the connection is closed");
+}
+
+/// RFC 4511, 4.1.11: a control that is critical and unknown makes the operation fail; one that is not is ignored.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn unknown_critical_controls_are_refused(pool: PgPool) {
+    let setup = setup(pool).await;
+    setup.account(setup.tenant, "alice@firma.example", "Alice").await;
+    let base = format!("o={}", setup.tenant);
+    let control = |critical| vec![Control::Other { oid: "1.2.3.4".into(), critical, value: None }];
+    let mut client = setup.connect(true, 100).await;
+    let refused = ResultCode::Code(12);
+    let login = || bind("alice@firma.example", PASSWORD);
+    assert_eq!(code(&call(&mut client, 1, login(), control(true)).await[0]), refused);
+    assert_eq!(code(&call(&mut client, 2, login(), control(false)).await[0]), ResultCode::Success);
+    let all = || search(&base, Scope::Subtree, Filter::Present("objectClass".into()), &[]);
+    let answer = call(&mut client, 3, all(), control(true)).await;
+    assert_eq!((answer.len(), code(&answer[0])), (1, refused));
+    assert!(call(&mut client, 4, all(), control(false)).await.len() > 1);
 }
 
 /// A CA, a certificate for the server signed by it, and the TLS configurations of both sides.

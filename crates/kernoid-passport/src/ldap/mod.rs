@@ -5,15 +5,19 @@
 //! An account binds over TLS – LDAPS, or after `StartTLS` – with its address or its DN and an app password, or its
 //! password if it needs no second factor; failures count like failed logins. A bound account reads its tenant's
 //! tree (`tree`); without a bind, only the root DSE. What would change the directory is refused: the directory is
-//! kept with kernoid's API, SCIM or the web app.
+//! kept with kernoid's API, SCIM or the web app. A session ends when the login it was bound with does.
 
 pub mod proto;
 pub mod tree;
 
-use std::{net::IpAddr, sync::Arc, time::Duration};
+use std::{
+    net::IpAddr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use futures_util::{SinkExt, StreamExt};
-use kernoid_accounts::{Identity, IdentityError};
+use kernoid_accounts::{Identity, IdentityError, account::AccountInfo};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpListener,
@@ -22,6 +26,7 @@ use tokio::{
 use tokio_rustls::TlsAcceptor;
 use tokio_util::{codec::Framed, sync::CancellationToken};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::ldap::proto::{
     BindAuth, BindResponse, Codec, Control, ExtendedResponse, LdapResult, Message, Op, ResultCode, Scope, SearchRequest,
@@ -38,11 +43,16 @@ pub struct Settings {
     pub timeout: Duration,
     /// The most entries one search returns.
     pub max_entries: usize,
+    /// How long a bind stands before the login it was made with is checked again.
+    pub recheck: Duration,
 }
+
+/// [`Settings::recheck`] of the server.
+const RECHECK: Duration = Duration::from_secs(5 * 60);
 
 impl Settings {
     pub fn from_config(ldap: &kernoid_config::Ldap) -> Self {
-        Self { timeout: Duration::from_secs(ldap.timeout_seconds), max_entries: ldap.max_entries }
+        Self { timeout: Duration::from_secs(ldap.timeout_seconds), max_entries: ldap.max_entries, recheck: RECHECK }
     }
 }
 
@@ -119,11 +129,18 @@ impl Server {
     }
 }
 
-/// Who is bound.
-#[derive(Debug, Clone)]
+/// RFC 4511, 4.1.9.
+const UNAVAILABLE_CRITICAL_EXTENSION: ResultCode = ResultCode::Code(12);
+
+/// Who is bound, and with what: a login that was taken away since ends the session.
 struct Bound {
+    account: Uuid,
     tenant: Uuid,
     dn: String,
+    login: String,
+    password: Zeroizing<String>,
+    /// When the login was last found good.
+    checked: Instant,
 }
 
 struct Session {
@@ -139,6 +156,21 @@ fn done(code: ResultCode, message: &str) -> LdapResult {
 
 fn success() -> LdapResult {
     done(ResultCode::Success, "")
+}
+
+/// The answer to a request that carries `result`; `None` for what is not answered.
+fn answer(request: &Op, result: LdapResult) -> Option<Op> {
+    Some(match request {
+        Op::BindRequest(_) => Op::BindResponse(BindResponse { result, sasl_credentials: None }),
+        Op::SearchRequest(_) => Op::SearchResultDone(result),
+        Op::ModifyRequest(_) => Op::ModifyResponse(result),
+        Op::AddRequest(_) => Op::AddResponse(result),
+        Op::DelRequest(_) => Op::DelResponse(result),
+        Op::ModifyDnRequest(_) => Op::ModifyDnResponse(result),
+        Op::CompareRequest(_) => Op::CompareResponse(result),
+        Op::ExtendedRequest(_) => extended(result, None),
+        _ => return None,
+    })
 }
 
 /// What a session does after a message.
@@ -193,7 +225,20 @@ impl Session {
 
     /// The responses to a message, the controls of the last, and what comes next.
     async fn handle(&mut self, message: Message) -> (Vec<Op>, Vec<Control>, Next) {
+        // RFC 4511, 4.1.11: a critical control the server does not know makes the operation fail.
+        let critical = |control: &Control| matches!(control, Control::Other { critical: true, .. });
+        if message.controls.iter().any(critical)
+            && let Some(refused) = answer(&message.op, done(UNAVAILABLE_CRITICAL_EXTENSION, "unknown critical control"))
+        {
+            if matches!(message.op, Op::BindRequest(_)) {
+                self.bound = None;
+            }
+            return (vec![refused], Vec::new(), Next::Continue);
+        }
         if let Op::SearchRequest(request) = &message.op {
+            if let Err((result, next)) = self.still_bound().await {
+                return (vec![Op::SearchResultDone(result)], Vec::new(), next);
+            }
             let (responses, controls) = self.search(request, &message.controls).await;
             return (responses, controls, Next::Continue);
         }
@@ -226,16 +271,11 @@ impl Session {
             Op::AbandonRequest(_) => (Vec::new(), Next::Continue),
             op => {
                 let refused = done(ResultCode::UnwillingToPerform, "the directory is read only");
-                let response = match op {
-                    Op::ModifyRequest(_) => Op::ModifyResponse(refused),
-                    Op::AddRequest(_) => Op::AddResponse(refused),
-                    Op::DelRequest(_) => Op::DelResponse(refused),
-                    Op::ModifyDnRequest(_) => Op::ModifyDnResponse(refused),
-                    Op::CompareRequest(_) => Op::CompareResponse(refused),
+                match answer(&op, refused) {
+                    Some(response) => (vec![response], Next::Continue),
                     // A response from a client: not something a client sends.
-                    _ => return (Vec::new(), Next::Close),
-                };
-                (vec![response], Next::Continue)
+                    None => (Vec::new(), Next::Close),
+                }
             }
         }
     }
@@ -257,20 +297,63 @@ impl Session {
             return done(ResultCode::ConfidentialityRequired, "bind over TLS: LDAPS or StartTLS");
         }
         let login = tree::bind_login(dn).unwrap_or_else(|| dn.trim().to_owned());
-        match self.inner.identity.program_login(&login, &password, Some(self.remote), &[], None).await {
+        match self.login(&login, &password).await {
             Ok(account) => {
-                self.bound =
-                    Some(Bound { tenant: account.tenant, dn: tree::person_dn(account.tenant, &account.address) });
+                self.bound = Some(Bound {
+                    account: account.id,
+                    tenant: account.tenant,
+                    dn: tree::person_dn(account.tenant, &account.address),
+                    login,
+                    password: Zeroizing::new(password),
+                    checked: Instant::now(),
+                });
                 success()
             }
+            Err(refused) => refused,
+        }
+    }
+
+    async fn login(&self, login: &str, password: &str) -> Result<AccountInfo, LdapResult> {
+        match self.inner.identity.program_login(login, password, Some(self.remote), &[], None).await {
+            Ok(account) => Ok(account),
             Err(IdentityError::InvalidCredentials | IdentityError::AccountDeactivated) => {
-                done(ResultCode::InvalidCredentials, "invalid credentials")
+                Err(done(ResultCode::InvalidCredentials, "invalid credentials"))
             }
-            Err(IdentityError::TooManyAttempts { .. }) => done(ResultCode::Busy, "too many attempts; try again later"),
+            Err(IdentityError::TooManyAttempts { .. }) => {
+                Err(done(ResultCode::Busy, "too many attempts; try again later"))
+            }
             Err(error) => {
                 tracing::warn!(%error, "an LDAP bind");
-                done(ResultCode::Other, "try again later")
+                Err(done(ResultCode::Other, "try again later"))
             }
+        }
+    }
+
+    /// Whether what the session was bound with still holds: the account at every search, its login – the app password
+    /// may have been removed, the password changed – every [`Settings::recheck`]. If not, the session ends.
+    async fn still_bound(&mut self) -> Result<(), (LdapResult, Next)> {
+        let Some(bound) = &self.bound else { return Ok(()) };
+        let holds = match self.inner.identity.account(bound.account).await {
+            Ok(account) if !account.active => Err(done(ResultCode::InvalidCredentials, "")),
+            Ok(_) if bound.checked.elapsed() < self.inner.settings.recheck => return Ok(()),
+            Ok(_) => self.login(&bound.login, &bound.password).await,
+            Err(error) => {
+                tracing::warn!(%error, "an LDAP search");
+                Err(done(ResultCode::Other, "try again later"))
+            }
+        };
+        match holds {
+            Ok(_) => {
+                if let Some(bound) = &mut self.bound {
+                    bound.checked = Instant::now();
+                }
+                Ok(())
+            }
+            Err(result) if result.code == ResultCode::InvalidCredentials => {
+                self.bound = None;
+                Err((done(ResultCode::InsufficientAccessRights, "the login has ended; bind again"), Next::Close))
+            }
+            Err(result) => Err((result, Next::Continue)),
         }
     }
 
@@ -307,8 +390,7 @@ impl Session {
         let tenant_base = tree::normalize(&tree::base_dn(bound.tenant));
         let exists = entries.iter().any(|entry| tree::normalize(&entry.dn) == base);
         if !exists {
-            let matched =
-                if base.ends_with(&format!(",{tenant_base}")) { tree::base_dn(bound.tenant) } else { String::new() };
+            let matched = if base.below(&tenant_base) { tree::base_dn(bound.tenant) } else { String::new() };
             let mut result = done(ResultCode::NoSuchObject, "no such entry");
             result.matched_dn = matched;
             return finish(result, Vec::new());

@@ -32,6 +32,13 @@ pub const SCOPES: &[&str] = &[
 /// Refresh tokens that outlive the session (OpenID Connect Core, 11) – for applications that may ask for it, with the
 /// person's consent.
 pub const OFFLINE_SCOPE: &str = "offline_access";
+/// Scopes whose access tokens reach what a person has – their mail and their data: no application but kernoid's own
+/// gets one without the person's consent, whatever its options say (KPR 0023, 1).
+pub const PERSONAL_SCOPES: &[&str] = &[
+    kernoid_accounts::app_password::MAIL_SCOPE,
+    kernoid_accounts::app_password::DATA_SCOPE,
+    kernoid_accounts::app_password::TASKS_SCOPE,
+];
 /// Asks for the account's roles in the application's project, also when the project does not assert them anyway.
 pub const ROLES_SCOPE: &str = "urn:kernoid:project:roles";
 /// The claim with the project roles: `{"<role key>": {"<tenant id>": "<tenant name>"}}`, shaped like ZITADEL's
@@ -151,7 +158,10 @@ pub(crate) struct Grant {
     pub(crate) offline: bool,
     /// The auth request: every token of one login belongs to it.
     pub(crate) family: String,
+    /// The access token's scopes.
     pub(crate) scopes: Vec<String>,
+    /// All that was granted: the refresh token's. More than `scopes` if the application asked for less this time.
+    pub(crate) granted: Vec<String>,
     pub(crate) nonce: Option<String>,
     pub(crate) auth_time: Timestamp,
     pub(crate) checks: Vec<String>,
@@ -201,23 +211,147 @@ pub(crate) fn store(error: sqlx::Error) -> OidcError {
     internal(error)
 }
 
-/// Whether a redirect URI is one registered: the same – or, for loopback addresses over HTTP, the same but for the
-/// port, which a native app picks when it listens (RFC 8252, 7.3).
-pub(crate) fn redirect_allowed(registered: &str, given: &str) -> bool {
-    if registered == given {
-        return true;
+/// Stores an access token ([`Oidc::access_token`]) and a new refresh token for `grant`; returns the latter. It lives as
+/// long as the session; an offline one [`lifetime::OFFLINE_REFRESH`] from now, and the tokens of an offline grant are
+/// not bound to the session. The access token is stored by its hash whatever its form, so that revocation, introspection
+/// and userinfo work alike.
+pub(crate) async fn issue(
+    connection: &mut sqlx::PgConnection,
+    instance: &InstanceInfo,
+    client: &ApplicationInfo,
+    grant: &Grant,
+    access_token: &str,
+) -> Result<String> {
+    let bound = grant.session.filter(|_| !grant.offline);
+    sqlx::query!(
+        "INSERT INTO access_tokens
+                 (token_hash, instance_id, application_id, account_id, session_id, auth_request_id, scopes, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8))",
+        &lookup_hash(access_token)[..],
+        instance.id,
+        client.id,
+        grant.account,
+        bound,
+        grant.family,
+        &grant.scopes,
+        lifetime::ACCESS_TOKEN.as_secs() as f64,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(store)?;
+    let refresh_token = random_secret("krt1.")?;
+    let expires = if grant.offline { Timestamp::now() + lifetime::OFFLINE_REFRESH } else { grant.session_expires };
+    sqlx::query!(
+        "INSERT INTO refresh_tokens
+                 (token_hash, family, instance_id, application_id, account_id, session_id, scopes, expires_at, offline,
+                  auth_time, checks)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        &lookup_hash(&refresh_token)[..],
+        grant.family,
+        instance.id,
+        client.id,
+        grant.account,
+        grant.session,
+        &grant.granted,
+        expires.to_sqlx(),
+        grant.offline,
+        grant.auth_time.to_sqlx(),
+        &grant.checks,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(store)?;
+    Ok(refresh_token)
+}
+
+/// Refuses tokens for a session that ended, or whose account or tenant was deactivated.
+pub(crate) async fn session_lives(connection: &mut sqlx::PgConnection, session: Uuid) -> Result<()> {
+    let lives = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM sessions s JOIN accounts a ON a.id = s.account_id JOIN tenants t ON t.id = s.tenant_id
+               WHERE s.id = $1 AND s.terminated_at IS NULL AND s.expires_at > now() AND a.active AND t.active
+           ) AS "lives!""#,
+        session,
+    )
+    .fetch_one(connection)
+    .await
+    .map_err(store)?;
+    if lives { Ok(()) } else { Err(OidcError::InvalidGrant("the session has ended".into())) }
+}
+
+/// Which of `scopes` an application gets only with the person's consent: staying connected and reaching their data.
+/// None for kernoid's own apps, which the person installed to use this account – the client made with the instance,
+/// of no tenant, not one that calls itself so.
+fn scopes_needing_consent<'s>(application: &ApplicationInfo, scopes: &'s [String]) -> Vec<&'s str> {
+    if application.builtin {
+        return Vec::new();
     }
-    let loopback = |uri: &str| -> Option<(String, String)> {
-        let rest = uri.strip_prefix("http://")?;
-        let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
-        let host = if let Some(v6) = authority.strip_prefix('[') {
-            format!("[{}]", v6.split_once(']')?.0)
-        } else {
-            authority.split_once(':').map_or(authority, |(host, _)| host).to_owned()
-        };
-        (host == "127.0.0.1" || host == "[::1]").then(|| (host, path.to_owned()))
+    let needs = |scope: &&str| *scope == OFFLINE_SCOPE || PERSONAL_SCOPES.contains(scope);
+    scopes.iter().map(String::as_str).filter(needs).collect()
+}
+
+/// Refuses tokens with scopes that need consent and are not in the one recorded: asked at the login, it is checked
+/// again wherever tokens are issued, as it may have been withdrawn since, or never been asked for.
+pub(crate) async fn require_consent(
+    connection: &mut sqlx::PgConnection,
+    application: &ApplicationInfo,
+    account: Uuid,
+    scopes: &[String],
+) -> Result<()> {
+    let needed = scopes_needing_consent(application, scopes);
+    if needed.is_empty() {
+        return Ok(());
+    }
+    let given = sqlx::query_scalar!(
+        "SELECT scopes FROM consents WHERE account_id = $1 AND application_id = $2",
+        account,
+        application.id,
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(store)?
+    .unwrap_or_default();
+    if needed.iter().all(|scope| given.iter().any(|agreed| agreed == scope)) {
+        return Ok(());
+    }
+    Err(OidcError::InvalidGrant("the person has not agreed to what the application asks for; log in again".into()))
+}
+
+/// Whether a redirect URI is one registered: the same – or, for the loopback addresses 127.0.0.1 and [::1] over HTTP,
+/// the same but for the port, which a native app picks when it listens (RFC 8252, 7.3).
+pub(crate) fn redirect_allowed(registered: &str, given: &str) -> bool {
+    registered == given || matches!((loopback(registered), loopback(given)), (Some(a), Some(b)) if a == b)
+}
+
+/// The host of a loopback redirect URI and what follows its authority (`/` for nothing), leaving out the port. Read as
+/// a browser reads it – parsed, without userinfo or fragment – and compared as written: whatever a parser would
+/// rewrite (another spelling of the address, backslashes, white space) is none.
+fn loopback(uri: &str) -> Option<(&'static str, &str)> {
+    let parsed = url::Url::parse(uri).ok()?;
+    if parsed.scheme() != "http" || !crate::application::plain(uri, &parsed) || parsed.fragment().is_some() {
+        return None;
+    }
+    let host = match parsed.host()? {
+        url::Host::Ipv4(std::net::Ipv4Addr::LOCALHOST) => "127.0.0.1",
+        url::Host::Ipv6(std::net::Ipv6Addr::LOCALHOST) => "[::1]",
+        _ => return None,
     };
-    matches!((loopback(registered), loopback(given)), (Some(a), Some(b)) if a == b)
+    let rest = uri.strip_prefix("http://")?.strip_prefix(host)?;
+    let rest = match rest.strip_prefix(':') {
+        Some(port) => {
+            let rest = port.trim_start_matches(|c: char| c.is_ascii_digit());
+            if rest.len() == port.len() {
+                return None;
+            }
+            rest
+        }
+        None => rest,
+    };
+    match rest.chars().next() {
+        None => Some((host, "/")),
+        Some('/' | '?') => Some((host, rest)),
+        Some(_) => None,
+    }
 }
 
 /// The discovery document of an instance (OpenID Connect Discovery 1.0), with the client id of kernoid's own apps.
@@ -429,10 +563,11 @@ impl Oidc {
         // A device's login is confirmed every time: the person may have been given a user code by someone else
         // (RFC 8628, 5.4).
         let asks_consent = request.device || request.prompt.iter().any(|value| value == "consent");
-        // kernoid's own apps need no consent to stay logged in: the person installed them to use this account.
+        // With prompt=none nobody was asked, so nobody can have agreed just now.
+        let consent = consent && !request.prompt.iter().any(|value| value == "none");
         if asks_consent
             || application.options.consent_required
-            || (!application.builtin && request.scopes.iter().any(|scope| scope == OFFLINE_SCOPE))
+            || !scopes_needing_consent(&application, &request.scopes).is_empty()
         {
             let given = self.identity.consent(session.account.id, application.id).await?.unwrap_or_default();
             let covered = request.scopes.iter().all(|scope| given.contains(scope));
@@ -509,7 +644,6 @@ impl Oidc {
         Ok(!info.role_check || !self.identity.account_project_roles(project, account).await?.is_empty())
     }
 
-    /// The project roles for tokens and userinfo – if the project asserts them or the scope asks for them.
     /// The tenant an account belongs to.
     async fn account_tenant(&self, account: Uuid) -> Result<Uuid> {
         sqlx::query_scalar!("SELECT tenant_id FROM accounts WHERE id = $1", account)
@@ -518,6 +652,7 @@ impl Oidc {
             .map_err(store)
     }
 
+    /// The project roles for tokens and userinfo – if the project asserts them or the scope asks for them.
     async fn role_claim(&self, application: Uuid, account: Uuid, scopes: &[String]) -> Result<Option<Value>> {
         let application = self.application(application).await?;
         let Some(project) = application.project else { return Ok(None) };
@@ -603,68 +738,75 @@ impl Oidc {
             return Err(OidcError::InvalidRequest("a code_verifier of 43 to 128 characters is required".into()));
         }
 
-        let mut tx = self.pool().begin().await.map_err(store)?;
+        // Everything that asks the database is done before the transaction: one that waited for a second connection
+        // while holding its own would, with enough of them at once, wait for itself. What may change until the code is
+        // locked is looked at again below.
         let found = sqlx::query!(
             r#"SELECT c.used_at, c.expires_at > now() AS "fresh!", c.session_id, c.account_id,
                       r.id AS auth_request, r.instance_id, r.application_id, r.redirect_uri, r.scopes, r.nonce,
-                      r.code_challenge
+                      r.code_challenge, s.created_at, s.checks, s.expires_at
                FROM authorization_codes c JOIN auth_requests r ON r.id = c.auth_request_id
-               WHERE c.code_hash = $1
-               FOR UPDATE OF c"#,
+               JOIN sessions s ON s.id = c.session_id
+               WHERE c.code_hash = $1"#,
+            &lookup_hash(code)[..],
+        )
+        .fetch_optional(self.pool())
+        .await
+        .map_err(store)?
+        .ok_or_else(|| OidcError::InvalidGrant("the code is not valid".into()))?;
+        let valid = found.fresh
+            && found.instance_id == instance.id
+            && found.application_id == client.id
+            && request.redirect_uri.as_deref() == Some(found.redirect_uri.as_str())
+            && pkce::verify(verifier, &found.code_challenge);
+        if !valid && found.used_at.is_none() {
+            return Err(OidcError::InvalidGrant("the code is not valid".into()));
+        }
+        let grant = Grant {
+            account: found.account_id,
+            session: Some(found.session_id),
+            offline: found.scopes.iter().any(|scope| scope == OFFLINE_SCOPE),
+            family: found.auth_request,
+            granted: found.scopes.clone(),
+            scopes: found.scopes,
+            nonce: found.nonce,
+            auth_time: found.created_at.to_jiff(),
+            checks: found.checks,
+            session_expires: found.expires_at.to_jiff(),
+        };
+        let access_token = self.access_token(instance, &client, &grant).await?;
+
+        let mut tx = self.pool().begin().await.map_err(store)?;
+        let used = sqlx::query_scalar!(
+            r#"SELECT used_at IS NOT NULL AS "used!" FROM authorization_codes WHERE code_hash = $1 FOR UPDATE"#,
             &lookup_hash(code)[..],
         )
         .fetch_optional(&mut *tx)
         .await
         .map_err(store)?
         .ok_or_else(|| OidcError::InvalidGrant("the code is not valid".into()))?;
-        if found.used_at.is_some() {
+        if used {
             // A code used twice may have been stolen: what was issued for it is withdrawn (RFC 6749, 4.1.2).
-            revoke_family(&mut tx, &found.auth_request).await?;
+            revoke_family(&mut tx, &grant.family).await?;
             tx.commit().await.map_err(store)?;
             tracing::warn!(application = %client.id, "authorization code presented a second time; tokens revoked");
-            return Err(OidcError::InvalidGrant("the code is not valid".into()));
-        }
-        let valid = found.fresh
-            && found.instance_id == instance.id
-            && found.application_id == client.id
-            && request.redirect_uri.as_deref() == Some(found.redirect_uri.as_str())
-            && pkce::verify(verifier, &found.code_challenge);
-        if !valid {
             return Err(OidcError::InvalidGrant("the code is not valid".into()));
         }
         sqlx::query!("UPDATE authorization_codes SET used_at = now() WHERE code_hash = $1", &lookup_hash(code)[..])
             .execute(&mut *tx)
             .await
             .map_err(store)?;
-        let session = sqlx::query!(
-            "SELECT s.created_at, s.checks, s.expires_at FROM sessions s
-             JOIN accounts a ON a.id = s.account_id JOIN tenants t ON t.id = s.tenant_id
-             WHERE s.id = $1 AND s.terminated_at IS NULL AND s.expires_at > now() AND a.active AND t.active",
-            found.session_id,
-        )
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(store)?
-        .ok_or_else(|| OidcError::InvalidGrant("the session has ended".into()))?;
-        let grant = Grant {
-            account: found.account_id,
-            session: Some(found.session_id),
-            offline: found.scopes.iter().any(|scope| scope == OFFLINE_SCOPE),
-            family: found.auth_request,
-            scopes: found.scopes,
-            nonce: found.nonce,
-            auth_time: session.created_at.to_jiff(),
-            checks: session.checks,
-            session_expires: session.expires_at.to_jiff(),
-        };
-        let (access_token, refresh_token) = self.issue(&mut tx, instance, &client, &grant).await?;
+        session_lives(&mut tx, found.session_id).await?;
+        require_consent(&mut tx, &client, grant.account, &grant.scopes).await?;
+        let refresh_token = issue(&mut tx, instance, &client, &grant, &access_token).await?;
         tx.commit().await.map_err(store)?;
         self.respond(instance, client.id, &grant, access_token, refresh_token).await
     }
 
     /// Exchanges a refresh token for new tokens and the next refresh token. A refresh token is used once: one that
     /// comes back after it was used has been copied, and every token of its login is revoked (RFC 9700, 4.14.2).
-    /// An offline one (`offline_access`) does not need its session, but the consent it was given on.
+    /// An offline one (`offline_access`) does not need its session, but the consent it was given on; so do the scopes
+    /// that reach a person's data ([`PERSONAL_SCOPES`]), also in a token from before consent was asked for them.
     async fn refresh(&self, instance: &InstanceInfo, request: &TokenRequest) -> Result<TokenResponse> {
         let client_id = request.client_id.as_deref().ok_or(OidcError::InvalidClient)?;
         let client = self.authenticate_client(instance.id, client_id, request.client_secret.as_deref()).await?;
@@ -672,7 +814,7 @@ impl Oidc {
             .refresh_token
             .as_deref()
             .ok_or_else(|| OidcError::InvalidRequest("refresh_token is missing".into()))?;
-        let mut tx = self.pool().begin().await.map_err(store)?;
+        // As for a code: what asks the database comes before the transaction, what may change is looked at again in it.
         let found = sqlx::query!(
             r#"SELECT r.used_at, r.expires_at > now() AS "fresh!", r.family, r.instance_id, r.application_id,
                       r.account_id, r.session_id, r.scopes, r.offline, r.auth_time, r.checks,
@@ -684,11 +826,10 @@ impl Oidc {
                LEFT JOIN sessions s ON s.id = r.session_id
                JOIN accounts a ON a.id = r.account_id
                JOIN tenants t ON t.id = a.tenant_id
-               WHERE r.token_hash = $1
-               FOR UPDATE OF r"#,
+               WHERE r.token_hash = $1"#,
             &lookup_hash(token)[..],
         )
-        .fetch_optional(&mut *tx)
+        .fetch_optional(self.pool())
         .await
         .map_err(store)?
         .ok_or_else(|| OidcError::InvalidGrant("the refresh token is not valid".into()))?;
@@ -696,21 +837,14 @@ impl Oidc {
             return Err(OidcError::InvalidGrant("the refresh token is not valid".into()));
         }
         if found.used_at.is_some() {
-            revoke_family(&mut tx, &found.family).await?;
-            tx.commit().await.map_err(store)?;
-            tracing::warn!(application = %client.id, "refresh token presented a second time; tokens revoked");
-            return Err(OidcError::InvalidGrant("the refresh token is not valid".into()));
+            return self.refresh_token_again(&client, &found.family).await;
         }
         if !found.fresh || !found.alive {
             return Err(OidcError::InvalidGrant("the refresh token has expired or its session ended".into()));
         }
         // Offline access ends when the application may no longer ask for it, or the consent is withdrawn.
-        // kernoid's own apps stay logged in without a consent given (see finish).
-        if found.offline && !client.builtin {
-            let given = self.identity.consent(found.account_id, client.id).await?.unwrap_or_default();
-            if !client.options.offline_access || !given.iter().any(|scope| scope == OFFLINE_SCOPE) {
-                return Err(OidcError::InvalidGrant("offline access is no longer granted".into()));
-            }
+        if found.offline && !client.builtin && !client.options.offline_access {
+            return Err(OidcError::InvalidGrant("offline access is no longer granted".into()));
         }
         // A requirement switched on after the login applies to refreshing, too.
         if !kernoid_accounts::session::is_multi_factor(&found.checks)
@@ -723,7 +857,7 @@ impl Oidc {
             return Err(OidcError::InvalidGrant("the account has no role in the application's project".into()));
         }
         let scopes = match request.scope.as_deref() {
-            None => found.scopes,
+            None => found.scopes.clone(),
             Some(asked) => {
                 let asked = scopes(asked);
                 if asked.iter().any(|scope| !found.scopes.contains(scope)) {
@@ -732,81 +866,66 @@ impl Oidc {
                 asked
             }
         };
-        sqlx::query!("UPDATE refresh_tokens SET used_at = now() WHERE token_hash = $1", &lookup_hash(token)[..])
-            .execute(&mut *tx)
-            .await
-            .map_err(store)?;
         let grant = Grant {
             account: found.account_id,
             session: found.session_id,
             offline: found.offline,
             family: found.family,
             scopes,
+            granted: found.scopes,
             nonce: None,
             auth_time: found.auth_time.to_jiff(),
             checks: found.checks,
             session_expires: found.session_expires.map_or_else(Timestamp::now, |t| t.to_jiff()),
         };
-        let (access_token, refresh_token) = self.issue(&mut tx, instance, &client, &grant).await?;
+        let access_token = self.access_token(instance, &client, &grant).await?;
+
+        let mut tx = self.pool().begin().await.map_err(store)?;
+        let first = sqlx::query!(
+            "UPDATE refresh_tokens SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL",
+            &lookup_hash(token)[..],
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(store)?;
+        if first.rows_affected() != 1 {
+            // Used, or revoked, by another request in the meantime.
+            tx.rollback().await.map_err(store)?;
+            return self.refresh_token_again(&client, &grant.family).await;
+        }
+        if let Some(session) = grant.session.filter(|_| !grant.offline) {
+            session_lives(&mut tx, session).await?;
+        }
+        if grant.offline {
+            require_consent(&mut tx, &client, grant.account, &[OFFLINE_SCOPE.to_owned()]).await?;
+        }
+        require_consent(&mut tx, &client, grant.account, &grant.scopes).await?;
+        let refresh_token = issue(&mut tx, instance, &client, &grant, &access_token).await?;
         tx.commit().await.map_err(store)?;
         self.respond(instance, client.id, &grant, access_token, refresh_token).await
     }
 
-    /// Stores a new access token and refresh token for `grant`. The refresh token lives as long as the session; an
-    /// offline one [`lifetime::OFFLINE_REFRESH`] from now, and the tokens of an offline grant are not bound to the
-    /// session. The access token is opaque or, if the application wants it, a JWT (RFC 9068) – stored by its hash
-    /// either way, so that revocation, introspection and userinfo work alike.
-    pub(crate) async fn issue(
+    /// A refresh token that was used before: it has been copied, and nothing of its login stays valid.
+    async fn refresh_token_again(&self, client: &ApplicationInfo, family: &str) -> Result<TokenResponse> {
+        let mut tx = self.pool().begin().await.map_err(store)?;
+        revoke_family(&mut tx, family).await?;
+        tx.commit().await.map_err(store)?;
+        tracing::warn!(application = %client.id, "refresh token presented a second time; tokens revoked");
+        Err(OidcError::InvalidGrant("the refresh token is not valid".into()))
+    }
+
+    /// A new access token for `grant`, to be stored by [`issue`]: opaque or, if the application wants it, a JWT
+    /// (RFC 9068). Asks the database; not for use within a transaction.
+    pub(crate) async fn access_token(
         &self,
-        connection: &mut sqlx::PgConnection,
         instance: &InstanceInfo,
         client: &ApplicationInfo,
         grant: &Grant,
-    ) -> Result<(String, String)> {
-        let bound = grant.session.filter(|_| !grant.offline);
-        let access_token = match client.options.access_token_format {
-            TokenFormat::Opaque => random_secret("kat1.")?,
-            TokenFormat::Jwt => self.jwt_access_token(instance, client, grant).await?,
-        };
-        sqlx::query!(
-            "INSERT INTO access_tokens
-                 (token_hash, instance_id, application_id, account_id, session_id, auth_request_id, scopes, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8))",
-            &lookup_hash(&access_token)[..],
-            instance.id,
-            client.id,
-            grant.account,
-            bound,
-            grant.family,
-            &grant.scopes,
-            lifetime::ACCESS_TOKEN.as_secs() as f64,
-        )
-        .execute(&mut *connection)
-        .await
-        .map_err(store)?;
-        let refresh_token = random_secret("krt1.")?;
-        let expires = if grant.offline { Timestamp::now() + lifetime::OFFLINE_REFRESH } else { grant.session_expires };
-        sqlx::query!(
-            "INSERT INTO refresh_tokens
-                 (token_hash, family, instance_id, application_id, account_id, session_id, scopes, expires_at, offline,
-                  auth_time, checks)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-            &lookup_hash(&refresh_token)[..],
-            grant.family,
-            instance.id,
-            client.id,
-            grant.account,
-            grant.session,
-            &grant.scopes,
-            expires.to_sqlx(),
-            grant.offline,
-            grant.auth_time.to_sqlx(),
-            &grant.checks,
-        )
-        .execute(&mut *connection)
-        .await
-        .map_err(store)?;
-        Ok((access_token, refresh_token))
+    ) -> Result<String> {
+        match client.options.access_token_format {
+            TokenFormat::Opaque => random_secret("kat1."),
+            TokenFormat::Jwt => self.jwt_access_token(instance, client, grant).await,
+        }
     }
 
     /// An access token as a JWT (RFC 9068): for resource servers that check tokens without asking kernoid. Its
@@ -1123,10 +1242,12 @@ impl Oidc {
                       CASE WHEN a.email IS NOT NULL THEN a.email_verified ELSE a.primary_address IS NOT NULL END AS "email_verified!",
                       k.scopes, k.application_id, a.tenant_id
                FROM access_tokens k
+               JOIN applications p ON p.id = k.application_id
                JOIN accounts a ON a.id = k.account_id
                JOIN tenants t ON t.id = a.tenant_id
                LEFT JOIN sessions s ON s.id = k.session_id
                WHERE k.token_hash = $1 AND k.instance_id = $2 AND k.expires_at > now() AND a.active AND t.active
+                 AND p.active
                  AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))"#,
             &lookup_hash(access_token)[..],
             instance.id,
@@ -1282,6 +1403,76 @@ mod tests {
     fn scope_lists() {
         assert_eq!(scopes(" openid  email openid profile "), ["openid", "email", "profile"]);
         assert_eq!(scopes(&"x ".repeat(100)).len(), 1);
+    }
+
+    #[test]
+    fn a_loopback_redirect_may_differ_only_in_its_port() {
+        let v4 = "http://127.0.0.1/oauth";
+        let v6 = "http://[::1]/oauth";
+        for (registered, given) in [
+            (v4, "http://127.0.0.1/oauth"),
+            (v4, "http://127.0.0.1:53817/oauth"),
+            (v4, "http://127.0.0.1:80/oauth"),
+            (v6, "http://[::1]:53817/oauth"),
+            ("http://127.0.0.1:4711/cb?x=1", "http://127.0.0.1:53817/cb?x=1"),
+            ("http://127.0.0.1", "http://127.0.0.1:53817/"),
+            ("http://127.0.0.1/", "http://127.0.0.1:53817"),
+            ("https://app.example/cb", "https://app.example/cb"),
+        ] {
+            assert!(redirect_allowed(registered, given), "{registered} {given}");
+        }
+        for (registered, given) in [
+            // Userinfo that looks like the host.
+            (v4, "http://127.0.0.1:80@evil.example/oauth"),
+            (v4, "http://127.0.0.1@evil.example/oauth"),
+            (v4, "http://127.0.0.1:@evil.example/oauth"),
+            (v4, "http://127.0.0.1:80@127.0.0.1/oauth"),
+            (v4, "http://user@127.0.0.1/oauth"),
+            (v4, "http://user:secret@127.0.0.1:80/oauth"),
+            (v6, "http://[::1]@evil.example/oauth"),
+            (v6, "http://[::1]:80@evil.example/oauth"),
+            // What a browser reads as a slash, or not at all.
+            (v4, "http://127.0.0.1\\@evil.example/oauth"),
+            (v4, "http://evil.example\\@127.0.0.1/oauth"),
+            (v4, "http://127.0.0.1:80\\oauth"),
+            (v4, "http:\\\\127.0.0.1/oauth"),
+            (v4, "http://127.0.0.1:80\t@evil.example/oauth"),
+            (v4, "http://127.0.0.1:53817/oa\nuth"),
+            (v4, " http://127.0.0.1:53817/oauth"),
+            // Fragments.
+            (v4, "http://127.0.0.1:53817/oauth#"),
+            (v4, "http://127.0.0.1:53817/oauth#x"),
+            (v4, "http://127.0.0.1#@evil.example/oauth"),
+            (v4, "http://127.0.0.1?@evil.example/oauth"),
+            // Other spellings and names of loopback.
+            (v4, "http://127.1:53817/oauth"),
+            (v4, "http://2130706433/oauth"),
+            (v4, "http://0x7f.0.0.1/oauth"),
+            (v4, "http://127.0.0.1.:53817/oauth"),
+            (v4, "http://127.0.0.2/oauth"),
+            (v4, "http://localhost:53817/oauth"),
+            (v4, "http://[::ffff:127.0.0.1]/oauth"),
+            (v4, v6),
+            (v6, v4),
+            (v6, "http://[0:0:0:0:0:0:0:1]/oauth"),
+            // Another host, scheme, path or query.
+            (v4, "http://127.0.0.1.evil.example/oauth"),
+            (v4, "http://127.0.0.1:80.evil.example/oauth"),
+            (v6, "http://[::1].evil.example/oauth"),
+            (v4, "https://127.0.0.1:53817/oauth"),
+            (v4, "HTTP://127.0.0.1:53817/oauth"),
+            (v4, "http://127.0.0.1:53817/oauth/"),
+            (v4, "http://127.0.0.1:53817/x/../oauth"),
+            (v4, "http://127.0.0.1:53817/oauth?x=1"),
+            (v4, "http://127.0.0.1:99999/oauth"),
+            (v4, "http://127.0.0.1:/oauth"),
+            // Only loopback addresses have the exception.
+            ("https://app.example/cb", "https://app.example:8443/cb"),
+            ("http://localhost/cb", "http://localhost:8080/cb"),
+            ("http://127.0.0.2/cb", "http://127.0.0.2:8080/cb"),
+        ] {
+            assert!(!redirect_allowed(registered, given), "{registered} {given}");
+        }
     }
 
     #[test]

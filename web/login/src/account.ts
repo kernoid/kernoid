@@ -11,7 +11,8 @@ import { client, currentSession } from "./session.js";
 
 /**
  * Where to go once logged in: a path of this origin from `?next=` (e.g. `/app/`, the web app), kept for the page's
- * session so that it survives the steps of logging in. Anything else – another origin, `//host` – is ignored.
+ * session so that it survives the steps of logging in. Anything else is ignored: another origin, however it is
+ * written – `//host`, `/\host`, or a tab in between, which browsers leave out.
  */
 const NEXT = "kernoid.next";
 
@@ -22,7 +23,7 @@ export function rememberNext(): void {
       sessionStorage.setItem(NEXT, next);
     }
   } catch {
-    // Private mode: the account page is where one lands.
+    // Private mode, or no address: the account page is where one lands.
   }
 }
 

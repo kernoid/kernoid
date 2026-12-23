@@ -44,6 +44,7 @@ const PROTOCOL: &str = "urn:oasis:names:tc:SAML:2.0:protocol";
 const ASSERTION: &str = "urn:oasis:names:tc:SAML:2.0:assertion";
 const SUCCESS: &str = "urn:oasis:names:tc:SAML:2.0:status:Success";
 const BEARER: &str = "urn:oasis:names:tc:SAML:2.0:cm:bearer";
+const TRANSIENT: &str = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
 /// Largest SAML Response accepted, decoded.
 const MAX_RESPONSE: usize = 256 * 1024;
 /// Seconds of clock difference accepted.
@@ -658,13 +659,24 @@ fn read_assertion(doc: &Document, assertion: NodeId, expected: &Expected<'_>) ->
     if time(doc.attribute(conditions, "NotOnOrAfter"))?.is_none_or(|end| end + leeway <= expected.now) {
         return fail("the assertion has expired");
     }
-    let audiences: Vec<String> = children(doc, conditions, ASSERTION, "AudienceRestriction")
-        .flat_map(|restriction| {
-            children(doc, restriction, ASSERTION, "Audience").map(|audience| text(doc, audience)).collect::<Vec<_>>()
-        })
-        .collect();
-    if !audiences.iter().any(|audience| audience == expected.sp_entity_id) {
-        return fail("the assertion is meant for another service");
+    // Core 2.5.1: all conditions hold – of each restriction one audience is kernoid – and one kernoid does not know
+    // makes the assertion unusable. `OneTimeUse` holds, as a request is answered once; `ProxyRestriction` is about
+    // assertions made from this one, which kernoid does not make.
+    let mut restricted = false;
+    for condition in doc.child_elements(conditions) {
+        if element_named(doc, condition, ASSERTION, "AudienceRestriction") {
+            restricted = true;
+            if !children(doc, condition, ASSERTION, "Audience").any(|own| text(doc, own) == expected.sp_entity_id) {
+                return fail("the assertion is meant for another service");
+            }
+        } else if !element_named(doc, condition, ASSERTION, "OneTimeUse")
+            && !element_named(doc, condition, ASSERTION, "ProxyRestriction")
+        {
+            return fail("the assertion has a condition kernoid does not know");
+        }
+    }
+    if !restricted {
+        return fail("the assertion does not say which service it is meant for");
     }
 
     let subject = only_child(doc, assertion, ASSERTION, "Subject")?;
@@ -675,11 +687,18 @@ fn read_assertion(doc: &Document, assertion: NodeId, expected: &Expected<'_>) ->
         };
         doc.attribute(confirmation, "Method") == Some(BEARER)
             && doc.attribute(data, "Recipient") == Some(expected.acs_url)
-            && doc.attribute(data, "InResponseTo").is_none_or(|request| request == expected.request_id)
+            && doc.attribute(data, "InResponseTo") == Some(expected.request_id)
+            && time(doc.attribute(data, "NotBefore"))
+                .is_ok_and(|t| t.is_none_or(|start| start - leeway <= expected.now))
             && time(doc.attribute(data, "NotOnOrAfter")).ok().flatten().is_some_and(|end| end + leeway > expected.now)
     });
     if !confirmed {
         return fail("the assertion's subject is not confirmed for this service");
+    }
+    for statement in children(doc, assertion, ASSERTION, "AuthnStatement") {
+        if time(doc.attribute(statement, "SessionNotOnOrAfter"))?.is_some_and(|end| end + leeway <= expected.now) {
+            return fail("the session at the provider has ended");
+        }
     }
     let subject_value = text(doc, name_id);
     if subject_value.is_empty() || subject_value.len() > 255 {
@@ -734,6 +753,11 @@ pub const NAME_ATTRIBUTES: [&str; 4] = [
 impl SamlLogin {
     fn first(&self, names: &[&str]) -> Option<&str> {
         names.iter().find_map(|name| self.attributes.get(*name).and_then(|values| values.first())).map(String::as_str)
+    }
+
+    /// Whether the provider says the NameID was made for this login alone: the next one would be somebody else.
+    pub fn transient(&self) -> bool {
+        self.name_id_format.as_deref() == Some(TRANSIENT)
     }
 
     /// The email address: the configured attribute, a common one, or an email-format NameID.

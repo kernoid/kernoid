@@ -177,6 +177,12 @@ impl TrustedList {
     }
 }
 
+/// [`read_any`] for a list fetched from `location`, off the async runtime: a list has megabytes.
+async fn read_aside(location: &str, text: String, signers: Vec<Vec<u8>>) -> std::result::Result<TrustedList, String> {
+    let read = crate::aside(move || read_any(&text, &signers)).await.map_err(|e| format!("{location}: {e}"))?;
+    read.map_err(|e| format!("{location}: {e}"))
+}
+
 /// Verifies a list with `signers` (DER) and reads it.
 pub fn read(xml: &str, signers: &[Vec<u8>]) -> Result<TrustedList> {
     let doc = Document::parse_with(xml, Bounds::TRUSTED_LIST)?;
@@ -361,15 +367,15 @@ fn verify(doc: &Document, root: NodeId, signers: &[Vec<u8>]) -> Result<()> {
     }
 
     let (prefixes, algorithm, expected) = reference(doc, list_reference, true)?;
-    if !digest_matches(algorithm, &canonicalize(doc, root, Some(signature), &prefixes), &expected) {
+    if !digest_matches(algorithm, &canonicalize(doc, root, Some(signature), &prefixes)?, &expected) {
         return refuse("the digest does not match – the list was changed");
     }
     let (prefixes, algorithm, expected) = reference(doc, properties_reference, false)?;
-    if !digest_matches(algorithm, &canonicalize(doc, properties, None, &prefixes), &expected) {
+    if !digest_matches(algorithm, &canonicalize(doc, properties, None, &prefixes)?, &expected) {
         return refuse("the digest of the signed properties does not match");
     }
 
-    let octets = canonicalize(doc, signed_info, None, &info_prefixes);
+    let octets = canonicalize(doc, signed_info, None, &info_prefixes)?;
     let signature_value = base64(doc, value, "SignatureValue")?;
     let named = signing_certificates(doc, properties)?;
     for signer in signers {
@@ -703,8 +709,7 @@ impl crate::Oidc {
     async fn read_source(&self, source: &super::config::TrustedListSource) -> std::result::Result<Read, String> {
         let signers = source.signer_ders().map_err(|e| e.to_string())?;
         let now = Timestamp::now();
-        let first =
-            read_any(&self.fetch_list(&source.url).await?, &signers).map_err(|e| format!("{}: {e}", source.url))?;
+        let first = read_aside(&source.url, self.fetch_list(&source.url).await?, signers).await?;
         if !first.current(now) {
             return Err(format!("{}: the list is not current (NextUpdate passed)", source.url));
         }
@@ -725,7 +730,7 @@ impl crate::Oidc {
         let (mut anchors, mut lists, mut problems) = (Vec::new(), 1, Vec::new());
         for pointer in first.readable_pointers(&source.territories) {
             let list = match self.fetch_list(&pointer.location).await {
-                Ok(text) => read_any(&text, &pointer.certificates).map_err(|e| format!("{}: {e}", pointer.location)),
+                Ok(text) => read_aside(&pointer.location, text, pointer.certificates.clone()).await,
                 Err(e) => Err(e),
             };
             match list {
@@ -851,7 +856,7 @@ pub fn sign_for_tests_with(
 ) -> std::result::Result<String, XmlError> {
     let b64 = |b: &[u8]| STANDARD.encode(b);
     let doc = Document::parse_with(xml, Bounds::TRUSTED_LIST)?;
-    let list_digest = digest::digest(&digest::SHA256, &canonicalize(&doc, doc.root(), None, &[]));
+    let list_digest = digest::digest(&digest::SHA256, &canonicalize(&doc, doc.root(), None, &[])?);
     let cert_digest = digest::digest(&digest::SHA256, named);
     let properties = format!(
         concat!(
@@ -907,11 +912,11 @@ pub fn sign_for_tests_with(
     // The signed properties' digest, canonicalized in place.
     let draft = Document::parse_with(&assemble(&signed_info(""), ""), Bounds::TRUSTED_LIST)?;
     let sp = find(&draft, draft.root(), XADES, "SignedProperties").expect("written above");
-    let properties_digest = b64(digest::digest(&digest::SHA256, &canonicalize(&draft, sp, None, &[])).as_ref());
+    let properties_digest = b64(digest::digest(&digest::SHA256, &canonicalize(&draft, sp, None, &[])?).as_ref());
     let info = signed_info(&properties_digest);
     let draft = Document::parse_with(&assemble(&info, ""), Bounds::TRUSTED_LIST)?;
     let info_node = find(&draft, draft.root(), DSIG, "SignedInfo").expect("written above");
-    let value = sign(&canonicalize(&draft, info_node, None, &[]))?;
+    let value = sign(&canonicalize(&draft, info_node, None, &[])?)?;
     Ok(assemble(&info, &b64(&value)))
 }
 

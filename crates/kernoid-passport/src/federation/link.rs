@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::{
     IdpInfo, IdpSummary,
-    login::{IdpLoginResult, Resolved},
+    login::{Browser, IdpLoginResult, Resolved},
     refused,
 };
 use crate::{Oidc, OidcError, Result, internal, lookup_hash};
@@ -23,6 +23,8 @@ struct ProposalRow {
     display_name: Option<String>,
     checks: Vec<String>,
     auth_request: Option<String>,
+    /// Started from the account's own page.
+    own: bool,
 }
 
 /// A proposal to link a provider login to an existing account, as the login UI shows it.
@@ -33,15 +35,19 @@ pub struct LinkProposal {
     pub provider: String,
     /// A separate account may be created instead.
     pub may_register: bool,
+    /// The person started it on the account's own page (`email` is what that account logs in with): confirmed with that
+    /// session, there is nothing to choose.
+    pub own: bool,
 }
 
 impl Oidc {
-    /// The account of an external identity: the linked one; for a login from an account's page, that account, linked
-    /// now; or – if the provider allows it and `email` is on a verified domain it serves (the tenant's, or any
-    /// tenant's of the instance for an instance-wide provider) – an existing one linked now, or a new one in that
-    /// tenant. Otherwise an account with the provider's verified address is proposed for linking, and a provider
-    /// open for registration creates an external account (KPR 0003, 3 and 5). With `sync_profile`, the display name
-    /// follows the provider's at every login.
+    /// The account of an external identity: the linked one. For a login from an account's page, a proposal to link
+    /// that account – whoever sent the browser to the provider is not necessarily who logged in there. Else, if the
+    /// provider allows it and `email` is on a verified domain it serves (the tenant's, or any tenant's of the instance
+    /// for an instance-wide provider), an existing one linked now, or a new one in that tenant. Otherwise an account
+    /// with the provider's verified address is proposed for linking, and a provider open for registration creates an
+    /// external account (KPR 0003, 3 and 5). With `sync_profile`, the display name follows the provider's at every
+    /// login.
     pub(super) async fn resolve_account(
         &self,
         info: &IdpInfo,
@@ -64,10 +70,13 @@ impl Oidc {
                     Err(refused("This login is linked to another account already."))
                 }
                 Some(_) => Ok(Resolved::Account(target, checks)),
-                None => {
-                    self.identity.link_account(target, info.id, subject, &format!("account:{target}")).await?;
-                    Ok(Resolved::Account(target, checks))
-                }
+                None => Ok(Resolved::Proposal {
+                    existing: target,
+                    subject: subject.to_owned(),
+                    email: self.identity.account(target).await?.address,
+                    name: name.map(str::to_owned),
+                    checks,
+                }),
             };
         }
         if let Some(account) = linked {
@@ -90,6 +99,7 @@ impl Oidc {
             }),
             None => None,
         };
+        let on_own_domain = target.is_some();
         if let (Some(address), Some(target)) = (&address, target) {
             if info.settings.auto_link
                 && let Some(account) = self.identity.account_by_address(address).await?
@@ -126,7 +136,11 @@ impl Oidc {
         }
         if let Some(tenant) = self.registration_tenant(info).await? {
             let name = name.or(address.as_ref().map(Address::as_str)).unwrap_or("New account");
-            let email = address.as_ref().map(|address| (address.as_str(), true));
+            // A tenant decides what its own provider says: that confirms addresses on the tenant's verified domains, as
+            // for linking and creating, and no others – they would be taken for the whole instance. The instance's
+            // operator trusts the providers of the instance.
+            let vouched = info.tenant.is_none() || on_own_domain;
+            let email = address.as_ref().map(|address| (address.as_str(), vouched));
             let account = self.identity.add_external_account(tenant, name, email, &creator).await?;
             self.identity.link_account(account, info.id, subject, &creator).await?;
             return Ok(Resolved::Account(account, checks));
@@ -150,19 +164,20 @@ impl Oidc {
     }
 
     /// The proposal behind a one-time code from `/idp#link=…` – without using the code up.
-    pub async fn link_proposal(&self, instance: Uuid, handoff: &str) -> Result<LinkProposal> {
-        let (row, info) = self.proposal(instance, handoff).await?;
+    pub async fn link_proposal(&self, instance: Uuid, handoff: &str, browser: &Browser) -> Result<LinkProposal> {
+        let (row, info) = self.proposal(instance, handoff, browser).await?;
         Ok(LinkProposal {
             email: row.email,
             provider: info.settings.name.clone(),
-            may_register: self.registration_tenant(&info).await?.is_some(),
+            may_register: !row.own && self.registration_tenant(&info).await?.is_some(),
+            own: row.own,
         })
     }
 
     /// Links the provider login of a proposal to the account the person proved to be theirs by logging in to it
     /// (the session of `token`, which must be that account's and recent – the login that proved it).
-    pub async fn confirm_link(&self, instance: Uuid, handoff: &str, token: &str) -> Result<()> {
-        let (row, info) = self.proposal(instance, handoff).await?;
+    pub async fn confirm_link(&self, instance: Uuid, handoff: &str, browser: &Browser, token: &str) -> Result<()> {
+        let (row, info) = self.proposal(instance, handoff, browser).await?;
         let session = self.identity.recent_session(instance, token).await?;
         if session.account.id != row.existing {
             return Err(refused("Log in to the account with this address to link it."));
@@ -178,10 +193,14 @@ impl Oidc {
         &self,
         instance: Uuid,
         handoff: &str,
+        browser: &Browser,
         lifetime: Option<Duration>,
         client: &ClientMeta,
     ) -> Result<IdpLoginResult> {
-        let (row, info) = self.proposal(instance, handoff).await?;
+        let (row, info) = self.proposal(instance, handoff, browser).await?;
+        if row.own {
+            return Err(refused("This login was started to link it to an account."));
+        }
         let tenant =
             self.registration_tenant(&info).await?.ok_or_else(|| refused("Registering is not possible here."))?;
         self.use_proposal(row.id).await?;
@@ -194,19 +213,21 @@ impl Oidc {
         Ok(IdpLoginResult { session, auth_request: row.auth_request })
     }
 
-    async fn proposal(&self, instance: Uuid, handoff: &str) -> Result<(ProposalRow, IdpInfo)> {
+    async fn proposal(&self, instance: Uuid, handoff: &str, browser: &Browser) -> Result<(ProposalRow, IdpInfo)> {
         let invalid = || OidcError::Identity(IdentityError::InvalidSession);
         let (id, code) = handoff.split_once('.').ok_or_else(invalid)?;
         let id = Uuid::parse_str(id).map_err(|_| invalid())?;
         let row = sqlx::query!(
             r#"SELECT idp_id, proposal_account AS "existing!", subject AS "subject!", email AS "email!", display_name,
-                      checks, auth_request_id
+                      checks, auth_request_id, link_account IS NOT NULL AS "own!"
                FROM idp_logins
                WHERE id = $1 AND instance_id = $2 AND handoff_hash = $3 AND used_at IS NULL AND expires_at > now()
-                 AND proposal_account IS NOT NULL"#,
+                 AND proposal_account IS NOT NULL AND (browser_hash = $4 OR ($4::bytea IS NULL AND NOT $5))"#,
             id,
             instance,
             &lookup_hash(code)[..],
+            browser.hash(),
+            browser.own_page,
         )
         .fetch_optional(self.pool())
         .await
@@ -222,6 +243,7 @@ impl Oidc {
                 display_name: row.display_name,
                 checks: row.checks.unwrap_or_default(),
                 auth_request: row.auth_request_id,
+                own: row.own,
             },
             info,
         ))

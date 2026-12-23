@@ -30,7 +30,11 @@ kernoid brings its own login UI, served at `https://<instance domain>/login`:
 - **A login UI of one's own:** an instance can send logins elsewhere – `PUT /v1/instance/login-ui` with an HTTPS URL
   (needs `instance.manage`). Authorization requests then go to `<that URL>?authRequest=<id>`, logins at an identity
   provider come back to `<that URL>/idp`, and that origin – no other – may call the `/v1` API from the browser (CORS,
-  without cookies). Build it on the [SDK]({{ '/sdk/' | relative_url }}).
+  without cookies). Build it on the [SDK]({{ '/sdk/' | relative_url }}). A login at a provider belongs to the browser
+  that opened the address `POST /v1/idp-logins` answers with; on one of the instance's own domains the page must send
+  its cookies with the calls that follow (`/v1/idp-logins/…`), too. A login UI on another site gets none: it takes the
+  `login` or `link` of the fragment only in a browser it sent to a provider itself – keep a mark in its
+  `sessionStorage` –, or somebody could be logged in to an account that is not theirs.
 
 It is a small PWA in TypeScript (`web/login`, AGPL) on the [SDK]({{ '/sdk/' | relative_url }}). Its pages carry a
 strict Content-Security-Policy and may not be framed. It speaks English and German – the browser's first language of
@@ -232,13 +236,16 @@ program's jobs log in with them ([Building on kernoid]({{ '/building-on-kernoid/
 |---|---|
 | `access_token_format` | `opaque` (default) or `jwt` (RFC 9068) |
 | `offline_access` | the application may ask for the scope `offline_access`; otherwise the scope is ignored |
-| `consent_required` | the person agrees before the first login – for applications of others |
+| `consent_required` | the person agrees before the first login, whatever the application asks for – for applications of others |
 | `backchannel_logout_uri` | receives a logout token when a session it logged in to ends; HTTPS to a public address |
 | `frontchannel_logout_uri` | loaded in a frame when the person logs out through kernoid's end-session endpoint |
 
 ### Consent and offline access
 
-An application asks for **consent** if it requires it, if it asks for `offline_access`, or with `prompt=consent`.
+An application asks for **consent** if it requires it, if it asks for `offline_access` or for a scope that reaches the
+person's data – `mail`, `urn:kernoid:data`, `urn:kernoid:data:tasks` –, or with `prompt=consent`. For those scopes no
+setting of the application turns it off; only kernoid's own apps are exempt. With `prompt=none` the application gets
+`consent_required`, and tokens are renewed only as long as the consent is there (`invalid_grant` otherwise).
 Finishing the login then answers `403` with the problem type `urn:kernoid:problem:consent-required`; the login UI
 shows what the application asks for and finishes again with `{"consent": true}`. The consent is stored for the
 account (an event, `account.consent_granted`) and covers the scopes agreed to – asking for more asks again.
@@ -271,9 +278,9 @@ offline grants – withdraw those on the account page, too.
 | `email` | `email`, `email_verified` – the contact address if the account has one, else its primary address (verified) |
 | `offline_access` | none; refresh tokens that outlive the session, for applications allowed to ask, with consent |
 | `urn:kernoid:project:roles` | `urn:kernoid:project:roles` – also without the scope if the project asserts roles |
-| `mail` | none; the access token logs a mail program in over IMAP and SMTP (`OAUTHBEARER`, `XOAUTH2`) – for an account with mail |
-| `urn:kernoid:data` | none; the access token reaches the account's data over JMAP, CalDAV, CardDAV and WebDAV (`Authorization: Bearer`) and changes its name, picture, language and mail settings – never its password, factors, passkeys, app passwords or sessions – what kernoid's apps ask for |
-| `urn:kernoid:data:tasks` | none; the access token reaches the account's tasks over JMAP and nothing else |
+| `mail` | none; with consent, the access token logs a mail program in over IMAP and SMTP (`OAUTHBEARER`, `XOAUTH2`) – for an account with mail |
+| `urn:kernoid:data` | none; with consent, the access token reaches the account's data over JMAP, CalDAV, CardDAV and WebDAV (`Authorization: Bearer`) and changes its name, picture, language and mail settings – never its password, factors, passkeys, app passwords or sessions – what kernoid's apps ask for |
+| `urn:kernoid:data:tasks` | none; with consent, the access token reaches the account's tasks over JMAP and nothing else |
 | `urn:kernoid:tenant:id:<tenant id>` | none; restricts the login to accounts of that tenant |
 
 `amr` follows RFC 8176: `pwd`, `otp` (TOTP or a recovery code), `pop` (passkey), and `mfa` for more than one factor.
@@ -294,9 +301,9 @@ instance, without anyone registering it. The discovery document (`/.well-known/o
 `kernoid_apps_client_id`. The apps open the login page in the system's browser – a passkey, a password, a second
 factor, as the tenant has it – with PKCE, are sent back to `dev.kernoid.kernoid:/oauth` (Apple's systems, Android) or
 `http://127.0.0.1:<port>/oauth` (desktops, any port), and ask for `openid profile email offline_access
-urn:kernoid:data`. Staying logged in asks for no consent; ending the session ends the app's login. The terminal app
+urn:kernoid:data`. Neither that nor staying logged in asks for consent; ending the session ends the app's login. The terminal app
 logs in with the same client as a device (`kernoid-tui --device`, above). Other apps register
-an application of their own and may ask for `urn:kernoid:data` as well.
+an application of their own and may ask for `urn:kernoid:data` as well, with consent.
 
 ### Who may log in
 
