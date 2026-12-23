@@ -116,9 +116,8 @@ fn write(event: &mut Object, form: &EventForm) {
     event.retain(|_, value| !value.is_null());
 }
 
-/// Changes one instance of a series: its override in `recurrenceOverrides`, as in other calendars. **The web app** does
-/// not read those of encrypted calendars yet: it shows the series' own time and title there, and what it saves of the
-/// series has none.
+/// Changes one instance of a series: its override in `recurrenceOverrides`, as in other calendars. The web app reads
+/// and writes the same.
 pub async fn update_instance(
     client: &Client,
     e2e: &mut E2e,
@@ -139,7 +138,7 @@ pub async fn update_instance(
     e2e.change_sealed(client, of(calendar), series.event_id(), change).await
 }
 
-/// Leaves one instance of a series out; of the web app holds what [`update_instance`] says.
+/// Leaves one instance of a series out: `excluded` in its override.
 pub async fn destroy_instance(
     client: &Client,
     e2e: &mut E2e,

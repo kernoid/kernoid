@@ -51,7 +51,7 @@
     <Avatar {name} {address} src={avatar} size={32} />
   </button>
   {#if open}
-    <div class="menu" role="menu">
+    <div class="menu" role="menu" aria-label={t("Account menu")}>
       <div class="menu-who">
         <Avatar {name} {address} src={avatar} size={44} />
         <span>

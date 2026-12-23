@@ -39,7 +39,8 @@ describe("an event that goes to another calendar", () => {
     expect(names(event({ participants: { p: {} } }))).toEqual(["own", "work"]);
     expect(names(event({ privacy: "private" }))).toEqual(["own", "work", "vault"]);
     expect(names(event({ recurrenceRule: { frequency: "daily" } }))).toContain("vault");
-    expect(names(event({ recurrenceRule: { frequency: "daily", interval: 2 } }))).not.toContain("vault");
+    expect(names(event({ recurrenceRule: { frequency: "daily", interval: 2, count: 3 }, recurrenceOverrides: { "2026-11-04T12:00:00": { excluded: true } } }))).toContain("vault");
+    expect(names(event({ recurrenceRule: { frequency: "weekly", byDay: [{ day: "mo" }] } }))).not.toContain("vault");
     expect(names(event(), vault)).toEqual(["own", "work", "team", "vault"]);
   });
 

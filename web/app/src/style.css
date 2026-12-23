@@ -11,7 +11,7 @@
   --line-strong: #2f3943;
   --text: #e6fbfb;
   --muted: #8b9ea4;
-  --faint: #5f7076;
+  --faint: #80939a;
   --mint: #3ddc97;
   /* On a ground of the other theme, as a toast has it. */
   --mint-inverse: #0f7f52;
@@ -58,7 +58,7 @@
     --line-strong: #c9d3d9;
     --text: #0b2340;
     --muted: #4f6472;
-    --faint: #8496a1;
+    --faint: #586b78;
     --mint: #0f7f52;
     --mint-inverse: #3ddc97;
     --accent: #0f7f52;
@@ -83,7 +83,7 @@
   --line-strong: #c9d3d9;
   --text: #0b2340;
   --muted: #4f6472;
-  --faint: #8496a1;
+  --faint: #586b78;
   --mint: #0f7f52;
   --mint-inverse: #3ddc97;
   --accent: #0f7f52;
@@ -158,6 +158,8 @@ input[type="checkbox"], input[type="radio"] { min-height: 0; accent-color: var(-
 
 /* The frame: a bar on top, the section below. One column no wider than the window: what is wider scrolls inside it,
    the page never sideways. */
+/* For screen readers only. */
+.unseen { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .shell { display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); height: 100%; }
 .bar {
   display: flex;
@@ -209,8 +211,8 @@ input[type="checkbox"], input[type="radio"] { min-height: 0; accent-color: var(-
   overflow: hidden;
   font: 650 calc(var(--size) * 0.38) / 1 var(--sans);
   letter-spacing: 0.02em;
-  color: hsl(var(--hue) 70% 92%);
-  background: hsl(var(--hue) 42% 36%);
+  color: hsl(var(--hue) 70% 95%);
+  background: hsl(var(--hue) 42% 28%);
   user-select: none;
 }
 :root[data-theme="light"] .avatar { color: hsl(var(--hue) 55% 26%); background: hsl(var(--hue) 70% 88%); }
@@ -300,6 +302,7 @@ input[type="checkbox"], input[type="radio"] { min-height: 0; accent-color: var(-
 .boxes button.active svg { color: var(--accent); }
 .boxes button .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .count { color: var(--accent); font-weight: 650; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.active > .count { color: var(--text); }
 .search { padding: var(--space); border-bottom: 1px solid var(--line); position: relative; }
 .search input { width: 100%; padding-left: 34px; background: var(--raised); border-color: transparent; }
 .search input:focus { background: var(--surface); }
@@ -392,6 +395,8 @@ a.button.primary { background: var(--accent); color: var(--accent-text); border-
 .timegrid .column { position: relative; border-left: 1px solid var(--line); background: repeating-linear-gradient(to bottom, transparent 0 43px, var(--line) 43px 44px); }
 .timegrid .column .event { position: absolute; overflow: hidden; text-align: left; align-items: flex-start; }
 .month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: auto repeat(6, minmax(90px, 1fr)); border: 1px solid var(--line); border-radius: var(--radius); overflow: auto; min-height: 0; }
+/* A row for screen readers; the days lie in the month's grid. */
+.week { display: contents; }
 .weekday { padding: 4px 6px; font-size: 0.8rem; color: var(--muted); border-bottom: 1px solid var(--line); min-height: 0; }
 .day { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 4px; display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow: hidden; }
 .day.other { background: var(--panel); color: var(--muted); }
@@ -550,7 +555,7 @@ a.button { display: inline-block; text-decoration: none; color: inherit; padding
   .nodes td.end { width: auto; min-width: 0; text-align: left; padding-top: 0; }
   .nodes td.end:empty { display: none; }
   .nodes td.end button, .nodes td.end .button { padding-left: 0; margin-right: 12px; }
-  .files .toolbar form[role="search"] { flex: 1 1 100%; order: 2; }
+  .files .toolbar form[role="search"] { flex: 1 1 100%; }
   .files .toolbar input[type="search"] { width: 100%; }
   /* The administration's pages in one row that scrolls, above the page. */
   .admin-shell { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
@@ -594,8 +599,6 @@ a.button.primary { background: var(--accent); color: var(--accent-text); border-
 .file-icon.audio { color: hsl(280 60% 70%); }
 .file-icon.video { color: hsl(330 65% 66%); }
 .nodes tr:hover td { background: var(--hover); }
-.nodes td.end { opacity: 0.55; transition: opacity 120ms; }
-.nodes tr:hover td.end, .nodes td.end:focus-within { opacity: 1; }
 /* The search and the buttons stay together: in a row below the path if both do not fit in one. */
 .files .toolbar { flex-wrap: wrap; }
 .files .toolbar .trail { min-width: 0; }

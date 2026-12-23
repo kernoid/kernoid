@@ -197,9 +197,65 @@ the collection's key, which is shared like a vault's key.
   each account that has none, each member of a group too; an account without an OpenPGP key gets it when it is shared
   again. Whoever it is not shared with any more loses access, and the app removes their copy of the key. The
   collection's key stays the same, so a copy someone kept still opens entries they would get by other ways. **OPEN:** a
-  new key once someone is taken out – the server would have to replace the public key and all entries in one change.
+  new key once someone is taken out (7.1).
 - CalDAV and CardDAV do not show such collections. The server cannot know when an event takes place: instances,
   free/busy and queries by time are computed by the apps, and no invitations are sent from such a calendar.
+
+### 7.1 A new key once someone is taken out (proposal)
+
+Proposed, not built; to be reviewed before it is. It uses the OpenPGP of section 4 and nothing else.
+
+**Generations.** A collection's keys are numbered, the one it was made with is 0. Every entry and every wrapped key
+names its generation; the newest is the current one. The server MUST take entries under the current generation only,
+and refuse others (`keyChanged`).
+
+**Who makes it.** The app of someone who administers the collection, right after it took someone out. An app of theirs
+that finds a holder of a wrapped key without access – somebody left a group – offers it. The server cannot: it never
+has a key.
+
+1. **Access is revoked** and the wrapped keys of those taken out are deleted, as today.
+2. **The new key begins.** In one change the app sends the new public key, its secret wrapped for each who has access
+   and a key of their own, and the generation it takes to be the current one. The server refuses it (`stateMismatch`)
+   if that is no longer so – two apps cannot both make one – and wrapped keys for anybody without access. From here on
+   everybody writes under the new key; an app that is refused fetches it, seals its change anew and sends it again.
+3. **Old entries are sealed anew**, in batches of at most `maxObjectsInSet`, each batch one transaction. An entry
+   sealed anew is marked as such (`reseal`), and the server takes it only in place of an entry of an older generation.
+   Whoever changed the entry meanwhile did it under the new key, so their change stands and the app passes over it.
+   `ifInState` is not used here: it is of the whole account, and any other change would fail the batch. Ordinary
+   changes keep using it, and MUST wait and try again while a batch is running.
+4. **The end.** With the last entry of a generation, sealed anew or deleted, the server removes that generation's
+   wrapped keys in the same transaction.
+
+**After a break-off** the server still says which entries are of an older generation. Any app that may write and holds
+both keys goes on from there; nothing has to be remembered on a device. Members keep the older wrapped keys until step
+4 and read everything meanwhile. If someone else is taken out before the end, the next generation begins at once, and
+all older entries go to it.
+
+**What the server offers:**
+
+| Where | What |
+|---|---|
+| `Calendar`, `TaskList`, `AddressBook` | `kernoid:collectionKey` is the current public key; `kernoid:keyGeneration` |
+| `CollectionKey/get` | the caller's wrapped keys by generation; how many entries each older generation still has |
+| `CollectionKey/set` | `next`: `after` (the generation it follows), `publicKey`, `members` |
+| `SealedItem/get` | `generation`; only entries of older generations, if asked |
+| `SealedItem/set` | `generation` on `create` and `update`; `reseal` on `update`, for which the quota is counted but does not refuse |
+
+An app that does not know generations cannot write once there is a second one, and reads what is under the newest key.
+
+**What it protects** is the future: whoever was taken out can read nothing written from step 2 on, wherever they get
+it from, and, once step 4 is reached, nothing in a copy of the database made later. It does **not** protect what they
+read or kept, backups made before, or the times and sizes the server sees.
+
+**To be reviewed:**
+
+- *Whose key it is.* A wrapped key is not signed today (section 6 likewise): a server that lies could hand members a
+  key of its own making, and with keys that change nobody would wonder. A new key's wrapped copies SHOULD carry a
+  statement signed with the maker's account key – collection, generation, fingerprints of the new key and the one
+  before, those it is for –, which apps check before they write under it. Whether the maker may administer the
+  collection, and which account key is theirs, they still know from the server.
+- *Who wrote an entry.* Entries are signed. Sealed anew they SHOULD keep the author's signature: the signed message is
+  taken out and encrypted with a new session key, never the old session key wrapped again, which who left may know.
 
 ## 8. The tenant's policy
 

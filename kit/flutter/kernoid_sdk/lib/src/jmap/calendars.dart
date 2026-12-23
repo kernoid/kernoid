@@ -64,7 +64,8 @@ extension type CalendarEvent(Json json) implements CalendarObject {
   static const type = DataType<CalendarEvent>('CalendarEvent', calendarsCapability, queried: true);
 
   /// A new event in the calendar [calendarId]. [start] is local, `localDateTime(when)`, in [timeZone]; [duration] is
-  /// written `PT1H30M`. To invite the [participants], pass `sendSchedulingMessages: true` to `/set`.
+  /// written `PT1H30M`. To invite the [participants], pass `sendSchedulingMessages: true` to `/set` – if the account
+  /// has mail to invite with, [JmapSession.canInvite].
   CalendarEvent.draft({
     required Id calendarId,
     required String start,

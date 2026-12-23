@@ -526,6 +526,44 @@ async fn invitations_past_the_limit_stay_unsent(pool: PgPool) {
     assert_eq!(setup.groupware.mail().queue(10).await.unwrap().len(), 1);
 }
 
+/// An installation with calendars but without mail (KPR 0008, 4): the service `mail` its accounts were given does
+/// nothing – no mailboxes, nothing queued, the refusals of an account without it – until the installation runs mail.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_installation_without_mail_has_calendars_alone(pool: PgPool) {
+    let setup = setup(pool.clone()).await;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), MainKeys::new(Key::random().unwrap(), Vec::new())));
+    let mail = Mail::new(pool, BlobStore::in_memory(keys.clone()), Limits::default());
+    let served = Groupware::new(mail.clone(), keys.clone());
+    let groupware = Groupware::new(mail.without_mail(), keys);
+    let calendar = groupware.default_calendar(alice).await.unwrap().id;
+    groupware.default_calendar(bob).await.unwrap();
+    assert!(groupware.mail().mailboxes(alice).await.unwrap().is_empty());
+    let me = groupware.principal(alice).await.unwrap();
+    assert!(!me.mail && me.calendar_addresses().is_empty());
+    let meeting = |uid: &str| {
+        event(uid, "20261110T100000Z", "", "Planning")
+            .replace("END:VEVENT", "ATTENDEE:mailto:bob@firma.example\r\nEND:VEVENT")
+    };
+    let refused = groupware.refuse_unsent(alice, None, Some(&meeting("a"))).await;
+    assert!(matches!(refused, Err(GroupwareError::NoMail)), "{refused:?}");
+    let own = Viewer::owner(alice);
+    let kept = groupware.put_event_scheduled(own, calendar, "a.ics", &meeting("a"), Expect::New).await.unwrap();
+    assert_eq!(kept.unwrap().sent, 0);
+    assert!(groupware.mail().queue(10).await.unwrap().is_empty());
+    assert!(groupware.events_by_uid(Viewer::owner(bob), "a").await.unwrap().is_empty());
+
+    // Mail switched on later: mailboxes with the first use, invitations from then on, the calendars as they were.
+    assert!(!served.mail().mailboxes(alice).await.unwrap().is_empty());
+    assert_eq!(served.events_by_uid(own, "a").await.unwrap().len(), 1);
+    served.refuse_unsent(alice, None, Some(&meeting("c"))).await.unwrap();
+    let sent = served.put_event_scheduled(own, calendar, "c.ics", &meeting("c"), Expect::New).await.unwrap();
+    assert_eq!(sent.unwrap().sent, 1);
+    // And off again: what is there stays, nothing is added.
+    assert!(!groupware.mail().mailboxes(alice).await.unwrap().is_empty());
+    assert!(!groupware.principal(alice).await.unwrap().mail);
+}
+
 /// An account with calendars alone (KPR 0004, 2): calendars and address books, no mailboxes, no invitations either way;
 /// mail that comes later brings its mailboxes.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

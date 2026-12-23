@@ -113,6 +113,7 @@ pub struct Mail {
     blobs: BlobStore,
     limits: Limits,
     sending: Option<sending::Sending>,
+    served: bool,
     expected: Option<Expected>,
 }
 
@@ -130,7 +131,20 @@ struct Locked {
 
 impl Mail {
     pub fn new(pool: PgPool, blobs: BlobStore, limits: Limits) -> Self {
-        Self { pool, blobs, limits, sending: None, expected: None }
+        Self { pool, blobs, limits, sending: None, served: true, expected: None }
+    }
+
+    /// The stores of an installation that does not run mail but calendars (KPR 0008, 4): no account counts as having
+    /// mail, whatever services it was given – no mailboxes are made and no invitations sent. Run with mail again, the
+    /// mailboxes come with the first use.
+    pub fn without_mail(mut self) -> Self {
+        self.served = false;
+        self
+    }
+
+    /// Whether the installation runs mail.
+    pub fn served(&self) -> bool {
+        self.served
     }
 
     /// The same store for one call that expects a state of an account: until the call's first change of it, every change
@@ -204,7 +218,7 @@ impl Mail {
         }
         // Looked at with the row in hand, so that they are made once. An account that keeps calendars or files alone has
         // no mailboxes until it gets mail (KPR 0003, 4).
-        if mailbox::missing(tx, account).await? {
+        if self.served && mailbox::missing(tx, account).await? {
             mailbox::create_defaults(tx, &mut locked).await?;
         }
         Ok(locked)
@@ -220,7 +234,7 @@ impl Mail {
         )
         .fetch_optional(&mut **tx)
         .await?;
-        let ready = row.is_some() && !mailbox::missing(tx, account).await?;
+        let ready = row.is_some() && !(self.served && mailbox::missing(tx, account).await?);
         match row.filter(|_| ready) {
             Some(row) => Ok(Locked {
                 account,
