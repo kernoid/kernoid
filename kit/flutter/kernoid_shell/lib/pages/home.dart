@@ -240,7 +240,13 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
             ),
-            Expanded(child: page),
+            // The status bar of a tablet lies on a strip of its own: not every page of columns has a bar to grow by it.
+            Expanded(
+              child: ColoredBox(
+                color: k.panel,
+                child: SafeArea(left: false, bottom: false, child: page),
+              ),
+            ),
           ],
         ),
       );

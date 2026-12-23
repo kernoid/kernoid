@@ -97,3 +97,8 @@ curl -H "$H" localhost:8080/.well-known/openid-configuration
 ```
 
 [Login and OpenID Connect]({{ '/login/' | relative_url }}) describes the flow, scopes and claims.
+
+## Only a relay
+
+For the end-to-end encrypted spaces of a program, without accounts, mail or files, there is a smaller way than all of
+the above: one program with one file – [A relay by itself]({{ '/relay/' | relative_url }}).

@@ -24,7 +24,7 @@ use kernoid_tui::{
 };
 
 use super::{
-    App, Edit, Tab,
+    App, Edit, Tab, also_shut,
     dialogs::{Destroy, Popup, Prompt},
     select, step,
     text::today,
@@ -105,8 +105,7 @@ impl App {
             if list.is_encrypted() {
                 match self.attempt(|app| block(sealed::current(&app.client, &mut app.e2e, &list, &now))) {
                     Some(Ok(tasks)) => found.extend(tasks),
-                    // Locked says more: it is what one can change.
-                    Some(Err(why)) => shut = shut.filter(|shut| *shut == Shut::Locked).or(Some(why)),
+                    Some(Err(why)) => shut = also_shut(shut, why),
                     None => {}
                 }
             } else if let Some(tasks) = self.attempt(|app| block(tasks::current(&app.client, &list, &now))) {
@@ -626,14 +625,7 @@ impl App {
                 self.prompt(Prompt::NewTaskList { encrypted: false }, "New task list", String::new())
             }
             (TasksFocus::Lists, KeyCode::Char('N')) => {
-                self.load_keys();
-                if !self.e2e.collections_allowed() {
-                    self.fail("encrypted lists are not to be had here");
-                } else if !self.e2e.has_key() {
-                    self.fail("your account has no key for end-to-end encryption (made in the web app)");
-                } else if !self.e2e.is_unlocked() {
-                    self.ask_unlock(false);
-                } else {
+                if self.may_encrypt("lists") {
                     let label = "New end-to-end encrypted task list (its name is not encrypted)";
                     self.prompt(Prompt::NewTaskList { encrypted: true }, label, String::new());
                 }

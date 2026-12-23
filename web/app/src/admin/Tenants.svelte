@@ -36,6 +36,7 @@
         t("Its team folders and shared mailboxes with everything in them"),
         t("Its groups, projects, applications, webhooks, settings and keys"),
         t("Its domains, which can be used for another tenant at once"),
+        t("If a backup from before is restored, kernoid deletes the tenant again"),
       ],
       typed: gone.name,
     });

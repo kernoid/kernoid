@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 
-import { address, answer, create, type EventForm, localInput, me, update, withheld } from "../src/calendar/model.js";
+import { address, answer, type CalendarEvent, create, type EventForm, localInput, me, update, withheld } from "../src/calendar/model.js";
 import { LEVELS, formatSize, level, sortNodes } from "../src/files/model.js";
 import { type Jmap, JmapError, MAIL } from "../src/jmap.js";
 import { formatAddresses, parseAddresses } from "../src/mail/model.js";
@@ -60,10 +60,10 @@ describe("events with participants", () => {
   it("name nobody new without mail, and say why", async () => {
     const { sent, jmap: client } = jmap({});
     await expect(create(client, form(["bob@firma.example"]), "me@x.example")).rejects.toThrow(nobody);
-    await expect(update(client, "e", form(["bob@firma.example", "eve@x.example"]), "me@x.example")).rejects.toThrow(nobody);
+    await expect(update(client, { id: "e" } as CalendarEvent, form(["bob@firma.example", "eve@x.example"]), "me@x.example")).rejects.toThrow(nobody);
     expect(sent).toEqual([]);
     await create(client, form([]), "me@x.example");
-    await update(client, "e", form(["bob@firma.example"]), "me@x.example");
+    await update(client, { id: "e" } as CalendarEvent, form(["bob@firma.example"]), "me@x.example");
     await answer(client, "a", "e", "p", "accepted");
     expect(sent.map((one) => one.extra)).toEqual(Array(3).fill({ sendSchedulingMessages: false }));
   });

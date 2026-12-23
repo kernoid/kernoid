@@ -13,13 +13,14 @@ use kernoid_tui::{
     block,
     jmap::{
         self, MAIL,
-        calendars::{self, Calendar, Event, EventForm},
+        calendars::{self, Calendar, Event, EventForm, sealed},
+        e2e::Shut,
         mail, transfer,
     },
 };
 
 use super::{
-    App, Edit,
+    App, Edit, also_shut,
     dialogs::{Destroy, Popup, Prompt},
     disk::{file_name, write_new},
     select, step,
@@ -33,6 +34,8 @@ pub struct CalendarState {
     pub from: Option<civil::Date>,
     pub events: Vec<Event>,
     pub list: ListState,
+    /// Why an encrypted calendar could not be read.
+    pub shut: Option<Shut>,
     pub loaded: bool,
 }
 
@@ -69,6 +72,9 @@ impl App {
         if let Some(list) = self.attempt(|app| block(calendars::calendars(&app.client))) {
             self.calendar.calendars = list;
         }
+        if self.calendar.calendars.iter().any(Calendar::is_encrypted) {
+            self.load_keys();
+        }
         if self.calendar.from.is_none() {
             self.calendar.from = Some(today());
         }
@@ -85,7 +91,20 @@ impl App {
         let (after, before) = self.calendar_window();
         let calendars = self.calendar.calendars.clone();
         let selected = self.selected_event().map(|e| e.id.clone());
-        if let Some(events) = self.attempt(|app| block(calendars::instances(&app.client, &calendars, after, before))) {
+        if let Some(mut events) =
+            self.attempt(|app| block(calendars::instances(&app.client, &calendars, after, before)))
+        {
+            let mut shut = None;
+            let shown = |calendar: &&Calendar| calendar.is_encrypted() && calendar.is_visible.unwrap_or(true);
+            for calendar in calendars.iter().filter(shown) {
+                match self.attempt(|app| block(sealed::instances(&app.client, &mut app.e2e, calendar, after, before))) {
+                    Some(Ok(found)) => events.extend(found),
+                    Some(Err(why)) => shut = also_shut(shut, why),
+                    None => {}
+                }
+            }
+            events.sort_by_key(Event::starts);
+            self.calendar.shut = shut;
             self.calendar.events = events;
             let index = selected.and_then(|id| self.calendar.events.iter().position(|e| e.id == id)).unwrap_or(0);
             select(&mut self.calendar.list, self.calendar.events.len(), index);
@@ -110,16 +129,11 @@ impl App {
         if let Some(location) = event.location() {
             text.push_str(&format!("Where: {location}\n"));
         }
-        let calendar = self
-            .calendar
-            .calendars
-            .iter()
-            .find(|c| c.account == event.account && event.calendar_ids.contains_key(&c.id));
+        let calendar = self.calendar_of(&event).cloned();
+        let encrypted = calendar.as_ref().is_some_and(Calendar::is_encrypted);
         if let Some(calendar) = calendar {
-            match &calendar.shared {
-                Some(owner) => text.push_str(&format!("Calendar: {} ({owner})\n", calendar.name)),
-                None => text.push_str(&format!("Calendar: {}\n", calendar.name)),
-            }
+            let lock = if encrypted { " 🔒 end-to-end encrypted" } else { "" };
+            text.push_str(&format!("Calendar: {}{lock}\n", calendar_name(&calendar)));
         }
         if event.recurrence_rule.is_some() {
             text.push_str("Repeats\n");
@@ -143,7 +157,7 @@ impl App {
         }
         let own = self.own_addresses();
         let mut keys = Vec::new();
-        if let Some((_, me)) = event.me(&own).filter(|_| !event.organized_by(&own)) {
+        if let Some((_, me)) = event.me(&own).filter(|_| !encrypted && !event.organized_by(&own)) {
             let status = me.participation_status.clone().unwrap_or_else(|| "needs-action".into());
             text.push_str(&format!("\nYou are invited ({status})."));
             keys.push("a accept  m maybe  x decline");
@@ -153,6 +167,31 @@ impl App {
         keys.push("D delete");
         text.push_str(&format!("\n{}\n", keys.join("  ")));
         self.popup = Some(Popup::Info { title: event.title.clone().unwrap_or_else(|| "(no title)".into()), text });
+    }
+
+    pub fn calendar_of(&self, event: &Event) -> Option<&Calendar> {
+        let holds = |c: &&Calendar| c.account == event.account && event.calendar_ids.contains_key(&c.id);
+        self.calendar.calendars.iter().find(holds)
+    }
+
+    /// The calendar an event is in, if it is an encrypted one.
+    fn sealed_calendar(&self, event: &Event) -> Option<Box<Calendar>> {
+        self.calendar_of(event).filter(|calendar| calendar.is_encrypted()).cloned().map(Box::new)
+    }
+
+    /// `N`: an encrypted calendar – the others are made in the web app.
+    fn ask_calendar(&mut self) {
+        if self.may_encrypt("calendars") {
+            let label = "New end-to-end encrypted calendar (its name is not encrypted)";
+            self.prompt(Prompt::NewCalendar, label, String::new());
+        }
+    }
+
+    pub(super) fn add_calendar(&mut self, name: &str) {
+        if self.attempt(|app| block(sealed::create_calendar(&app.client, &mut app.e2e, name))).is_some() {
+            self.load_calendar();
+            self.info(format!("{name} made – name it in the line Calendar of an event"));
+        }
     }
 
     /// The user's addresses: those they may send as, and the login.
@@ -175,23 +214,33 @@ impl App {
         self.calendar.calendars.iter().filter(|c| c.writable()).collect()
     }
 
-    /// The calendar a name in the editor means (as `calendar_name` writes them); empty: the one it was.
-    pub(super) fn calendar_named(&self, name: &str, current: usize) -> Result<usize, String> {
+    /// The calendar a name in the editor means (as `calendar_name` writes them); empty: the one it was. An
+    /// event that `exists` stays in its encrypted calendar, or out of one.
+    pub(super) fn calendar_named(&self, name: &str, current: usize, exists: bool) -> Result<usize, String> {
         if name.trim().is_empty() {
             return Ok(current);
         }
-        self.calendar
-            .calendars
-            .iter()
-            .position(|c| {
-                c.writable()
-                    && (calendar_name(c).eq_ignore_ascii_case(name.trim()) || c.name.eq_ignore_ascii_case(name.trim()))
-            })
-            .ok_or_else(|| format!("no calendar {name} that you may write"))
+        let all = &self.calendar.calendars;
+        let named = |c: &Calendar| {
+            c.writable()
+                && (calendar_name(c).eq_ignore_ascii_case(name.trim()) || c.name.eq_ignore_ascii_case(name.trim()))
+        };
+        // The one it is in, if that is its name: another may be called the same.
+        let index = Some(current)
+            .filter(|index| all.get(*index).is_some_and(named))
+            .or_else(|| all.iter().position(named))
+            .ok_or_else(|| format!("no calendar {name} that you may write"))?;
+        let encrypted = |index: usize| all.get(index).is_some_and(Calendar::is_encrypted);
+        if exists && index != current && (encrypted(index) || encrypted(current)) {
+            return Err("an event moves neither into an encrypted calendar nor out of one".into());
+        }
+        Ok(index)
     }
 
     fn new_event(&mut self) {
-        let Some(index) = self.calendar.calendars.iter().position(Calendar::writable) else {
+        let all = &self.calendar.calendars;
+        let open = all.iter().position(|calendar| calendar.writable() && !calendar.is_encrypted());
+        let Some(index) = open.or_else(|| all.iter().position(Calendar::writable)) else {
             self.fail("no calendar you may write");
             return;
         };
@@ -219,8 +268,11 @@ impl App {
     /// The event an instance is of, as stored, with the index of its calendar.
     fn stored_event(&mut self) -> Option<(Event, usize)> {
         let instance = self.selected_event()?.clone();
-        let stored =
-            self.attempt(|app| block(calendars::event(&app.client, &instance.account, instance.event_id())))??;
+        let sealed = self.sealed_calendar(&instance);
+        let stored = self.attempt(|app| match &sealed {
+            Some(calendar) => block(sealed::event(&app.client, &mut app.e2e, calendar, instance.event_id())),
+            None => block(calendars::event(&app.client, &instance.account, instance.event_id())),
+        })??;
         let index = self
             .calendar
             .calendars
@@ -236,14 +288,19 @@ impl App {
             self.fail("this calendar may not be written");
             return;
         }
-        if !event.organized_by(&own) {
-            self.fail("only the organizer changes it – answer with a, t or x");
+        let encrypted = self.calendar.calendars[index].is_encrypted();
+        if !encrypted && !event.organized_by(&own) {
+            self.fail("only the organizer changes it – answer with a, m or x");
             return;
         }
-        let Some(form) = EventForm::of(&event, &own) else {
+        let Some(mut form) = EventForm::of(&event, &own) else {
             self.fail("this event cannot be edited here");
             return;
         };
+        if encrypted {
+            // Nobody is invited from there; who is in the entry stays in it.
+            form.participants.clear();
+        }
         let id = Some((event.account.clone(), event.id.clone()));
         self.edit = Some(Edit::Event { form, calendar: index, id, instance: None });
     }
@@ -257,7 +314,8 @@ impl App {
             return;
         };
         let Some((series, index)) = self.stored_event() else { return };
-        if !self.calendar.calendars[index].writable() || !series.organized_by(&own) {
+        let encrypted = self.calendar.calendars[index].is_encrypted();
+        if !self.calendar.calendars[index].writable() || !(encrypted || series.organized_by(&own)) {
             self.fail("only the organizer changes it, in a calendar that may be written");
             return;
         }
@@ -265,6 +323,9 @@ impl App {
             self.fail("this event cannot be edited here");
             return;
         };
+        if encrypted {
+            form.participants.clear();
+        }
         // An instance does not repeat; the series does.
         form.repeat = None;
         let id = Some((series.account.clone(), series.id.clone()));
@@ -280,7 +341,13 @@ impl App {
     ) {
         let own = self.own_addresses().into_iter().next().unwrap_or_default();
         let Some(calendar) = self.calendar.calendars.get(index).cloned() else { return };
+        if calendar.is_encrypted() && !form.participants.is_empty() {
+            let error = "nobody can be invited from an encrypted calendar: kernoid could not read whom".into();
+            self.popup = Some(Popup::Unsaved { edit: Edit::Event { form, calendar: index, id, instance }, error });
+            return;
+        }
         let result = match (&id, &instance) {
+            _ if calendar.is_encrypted() => self.save_sealed_event(&calendar, &form, &id, &instance),
             (Some((account, event)), Some(recurrence_id)) => block(calendars::event(&self.client, account, event))
                 .and_then(|series| series.ok_or_else(|| jmap::Error::Protocol("the series is gone".into())))
                 .and_then(|series| block(calendars::update_instance(&self.client, &series, recurrence_id, &form, &own)))
@@ -304,6 +371,29 @@ impl App {
                     error: error.to_string(),
                 })
             }
+        }
+    }
+
+    /// The same in an encrypted calendar.
+    fn save_sealed_event(
+        &mut self,
+        calendar: &Calendar,
+        form: &EventForm,
+        id: &Option<(String, String)>,
+        instance: &Option<String>,
+    ) -> jmap::Result<&'static str> {
+        let (client, e2e) = (&self.client, &mut self.e2e);
+        match (id, instance) {
+            (Some((_, event)), Some(recurrence_id)) => {
+                let series = block(sealed::event(client, e2e, calendar, event))?
+                    .ok_or_else(|| jmap::Error::Protocol("the series is gone".into()))?;
+                block(sealed::update_instance(client, e2e, calendar, &series, recurrence_id, form))
+                    .map(|()| "this event of the series changed")
+            }
+            (Some((_, event)), None) => {
+                block(sealed::update(client, e2e, calendar, event, form)).map(|()| "event changed")
+            }
+            (None, _) => block(sealed::create(client, e2e, calendar, form)).map(|_| "event made, end-to-end encrypted"),
         }
     }
 
@@ -337,7 +427,8 @@ impl App {
         } else {
             format!("Delete {title} for good? (y/n)")
         };
-        let text = if instance.organized_by(&own) {
+        let sealed = self.sealed_calendar(&instance);
+        let text = if sealed.is_some() || instance.organized_by(&own) {
             text
         } else {
             format!("{text}\nYou are invited: the organizer is not told; decline with x for that.")
@@ -348,6 +439,7 @@ impl App {
                 id: instance.event_id().to_owned(),
                 title,
                 instance: one,
+                sealed,
             },
             text,
         });
@@ -356,6 +448,10 @@ impl App {
     fn answer_event(&mut self, status: &str) {
         let own = self.own_addresses();
         let Some(instance) = self.selected_event().cloned() else { return };
+        if self.sealed_calendar(&instance).is_some() {
+            self.fail("an encrypted calendar sends no answers");
+            return;
+        }
         let Some((key, _)) = instance.me(&own) else {
             self.fail("you are not invited to this event");
             return;
@@ -374,8 +470,12 @@ impl App {
         }
     }
 
-    pub(super) fn export_event(&mut self, account: &str, id: &str, path: PathBuf) {
-        let Some(event) = self.attempt(|app| block(calendars::raw_event(&app.client, account, id))) else { return };
+    pub(super) fn export_event(&mut self, account: &str, id: &str, sealed: Option<&Calendar>, path: PathBuf) {
+        let event = self.attempt(|app| match sealed {
+            Some(calendar) => block(sealed::raw_event(&app.client, &mut app.e2e, calendar, id)),
+            None => block(calendars::raw_event(&app.client, account, id)),
+        });
+        let Some(event) = event else { return };
         match transfer::ics_from_events(&[event]).and_then(|text| write_new(&path, &text)) {
             Ok(()) => self.info(format!("saved as {}", path.display())),
             Err(error) => self.fail(error),
@@ -383,8 +483,8 @@ impl App {
     }
 
     pub(super) fn import_events(&mut self, path: PathBuf) {
-        let Some(calendar) = self.calendar.calendars.iter().find(|c| c.writable()).cloned() else {
-            self.fail("no calendar you may write");
+        let Some(calendar) = self.calendar.calendars.iter().find(|c| c.writable() && !c.is_encrypted()).cloned() else {
+            self.fail("no calendar you may write that is not encrypted");
             return;
         };
         let events = match std::fs::read_to_string(&path)
@@ -411,6 +511,8 @@ impl App {
                 self.load_events();
             }
             KeyCode::Enter => self.event_info(),
+            KeyCode::Char('K') => self.toggle_lock(),
+            KeyCode::Char('N') => self.ask_calendar(),
             KeyCode::Char('n') => self.new_event(),
             KeyCode::Char('e') => self.edit_event(),
             KeyCode::Char('E') => self.edit_instance(),
@@ -421,7 +523,9 @@ impl App {
             KeyCode::Char('X') => {
                 let Some(event) = self.selected_event().cloned() else { return };
                 let name = file_name(event.title.as_deref().unwrap_or("event"), "ics");
-                let prompt = Prompt::ExportEvent { account: event.account.clone(), id: event.event_id().to_owned() };
+                let sealed = self.sealed_calendar(&event);
+                let (account, id) = (event.account.clone(), event.event_id().to_owned());
+                let prompt = Prompt::ExportEvent { account, id, sealed };
                 self.prompt(prompt, "Save the event as", format!("~/{name}"));
             }
             KeyCode::Char('I') => self.prompt(Prompt::ImportEvents, "Import the events of", "~/".into()),

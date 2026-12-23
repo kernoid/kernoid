@@ -85,6 +85,8 @@
     ["contacts", "Contacts", Contact],
     ["files", "Files", FolderOpen],
   ];
+  /** The account's page and the administration have a heading of their own. */
+  const heading = $derived(links.find(([name]) => name === current)?.[1]);
   const themes: [Theme, string, typeof Sun][] = [
     ["light", "Light", Sun],
     ["dark", "Dark", Moon],
@@ -139,6 +141,9 @@
   </header>
   {#if jmap}
     <MailNotifications mail={available.includes("mail")} />
+  {/if}
+  {#if heading}
+    <h1 class="unseen">{t(heading)}</h1>
   {/if}
   <svelte:boundary>
     {#key current}

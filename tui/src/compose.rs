@@ -17,8 +17,17 @@ pub struct Message {
     pub files: Vec<PathBuf>,
     /// Attachments held in memory: those of an encrypted message, decrypted here.
     pub inline: Vec<InlineFile>,
+    /// Written from an end-to-end encrypted email: its text and subject are in here, decrypted.
+    pub from_sealed: bool,
     /// The draft this was opened from, which goes once this is stored or sent.
     pub replaces: Option<String>,
+}
+
+impl Message {
+    /// Whether something in it was end-to-end encrypted before.
+    pub fn was_sealed(&self) -> bool {
+        self.from_sealed || !self.inline.is_empty()
+    }
 }
 
 /// The `From:` line of an identity.

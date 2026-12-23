@@ -9,7 +9,8 @@ permalink: /nixos/
 The repository is a Nix flake. Besides Docker Compose and the Kubernetes operator ([Operations]({{ '/operations/' |
 relative_url }})), it gives
 
-- the packages `kernoid` (the binary with the login UI and the web app built in), `kernoid-web` and `kernoid-wasm`,
+- the packages `kernoid` (the binary with the login UI and the web app built in), `kernoid-relay` ([a relay by itself]({{
+  '/relay/' | relative_url }}), with the module `nixosModules.kernoid-relay`), `kernoid-web` and `kernoid-wasm`,
   built with the Rust of `rust-toolchain.toml`: `nix build github:kernoid/kernoid`;
 - the NixOS module `nixosModules.kernoid` (`services.kernoid`);
 - an example for [devenv](https://devenv.sh) in `deploy/devenv/`: kernoid on one's own machine with `devenv up`, and

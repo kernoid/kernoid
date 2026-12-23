@@ -10,7 +10,6 @@ mod app_passwords;
 #[cfg(feature = "data")]
 mod autoconfig;
 mod avatars;
-pub mod certificate_files;
 mod consents;
 mod cookie;
 mod cors;
@@ -27,7 +26,6 @@ mod federation;
 pub mod file_links;
 #[cfg(feature = "data")]
 mod files_admin;
-mod forwarded;
 mod graphql;
 #[cfg(feature = "data")]
 mod groupware_admin;
@@ -41,7 +39,6 @@ mod jmap_watch;
 mod jmap_ws;
 pub mod jobs;
 pub mod limits;
-mod listener;
 mod login_ui;
 #[cfg(feature = "data")]
 mod mail_admin;
@@ -78,6 +75,7 @@ pub use forwarded::Client;
 pub use instance::CurrentInstance;
 #[cfg(feature = "data")]
 pub use jmap::Callers;
+pub use kernoid_config::serve::certificates as certificate_files;
 pub use module_sessions::ModuleSessions;
 pub use problem::Problem;
 
@@ -90,7 +88,10 @@ use axum::{
     routing::{get, post},
 };
 use kernoid_accounts::{DnsResolver, Identity};
-use kernoid_config::{Http, Services};
+use kernoid_config::{
+    Http, Services,
+    serve::{forwarded, https, listener},
+};
 use kernoid_store::{BlobStore, PgPool};
 use serde::Serialize;
 use tower_http::{
@@ -866,7 +867,8 @@ pub async fn serve_with(
 ) -> Result<(), ServeError> {
     let tls = match (certificates, &http.tls) {
         (Some(certificates), _) => {
-            let config = http_tls(|builder| Ok(builder.with_cert_resolver(certificates)))?;
+            let config = https(|builder| Ok(builder.with_cert_resolver(certificates)))
+                .map_err(|e| ServeError::Tls(e.to_string()))?;
             Some((config, "https listening (ACME certificates)"))
         }
         (None, Some(tls)) => Some((tls_config(&tls.certificate, &tls.key)?, "https listening")),
@@ -885,22 +887,6 @@ pub async fn serve_with(
     };
     listener::serve(listener, acceptor, router, shutdown, SHUTDOWN_GRACE).await?;
     Ok(())
-}
-
-/// HTTPS's TLS configuration: TLS 1.2 and 1.3 with rustls' defaults on AWS-LC (post-quantum key exchange first), the
-/// crypto provider chosen here, not process-wide; ALPN `h2` and `http/1.1`.
-fn http_tls(
-    certificates: impl FnOnce(
-        rustls::ConfigBuilder<rustls::ServerConfig, rustls::server::WantsServerCert>,
-    ) -> Result<rustls::ServerConfig, rustls::Error>,
-) -> Result<Arc<rustls::ServerConfig>, ServeError> {
-    let builder = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| ServeError::Tls(e.to_string()))?
-        .with_no_client_auth();
-    let mut config = certificates(builder).map_err(|e| ServeError::Tls(e.to_string()))?;
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    Ok(Arc::new(config))
 }
 
 /// The TLS configuration of a listener, as [`mail_tls`] makes it.
@@ -944,7 +930,7 @@ fn tls_config(certificate: &std::path::Path, key: &std::path::Path) -> Result<Ar
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| tls_error(&e))?;
     let key = PrivateKeyDer::from_pem_file(key).map_err(|e| tls_error(&e))?;
-    http_tls(|builder| builder.with_single_cert(chain, key))
+    https(|builder| builder.with_single_cert(chain, key)).map_err(|e| tls_error(&e))
 }
 
 /// Liveness: the process runs. Says nothing about its dependencies, so an orchestrator does not restart every

@@ -15,6 +15,8 @@ mod mouse;
 mod notices;
 mod sharing;
 mod tasks;
+#[cfg(test)]
+mod tests;
 mod text;
 mod transfers;
 mod vaults;
@@ -34,7 +36,7 @@ use kernoid_tui::{
         self, Client, MAIL, TASKS,
         calendars::EventForm,
         contacts::CardForm,
-        e2e::{E2e, Vaults},
+        e2e::{E2e, Shut, Vaults},
         mail::Vacation,
         push::{Push, TaskAlert},
     },
@@ -167,6 +169,12 @@ impl std::fmt::Debug for App {
 
 fn select(state: &mut ListState, len: usize, index: usize) {
     state.select(if len == 0 { None } else { Some(index.min(len - 1)) });
+}
+
+/// Why several encrypted collections could not be read, one more being shut: locked says more, as it is what one can
+/// change.
+fn also_shut(shut: Option<Shut>, why: Shut) -> Option<Shut> {
+    shut.filter(|shut| *shut == Shut::Locked).or(Some(why))
 }
 
 /// Moves a selection by `delta`, staying in the list.
@@ -323,7 +331,7 @@ impl App {
             Edit::Event { form, calendar, id, instance } => {
                 let parsed = text.and_then(|text| forms::parse_event(&text, &form));
                 match parsed.and_then(|(new, name)| {
-                    let index = self.calendar_named(&name, calendar)?;
+                    let index = self.calendar_named(&name, calendar, id.is_some())?;
                     Ok((new, index))
                 }) {
                     Ok((new, index)) => self.save_event(new, index, id, instance),
@@ -334,7 +342,7 @@ impl App {
             }
             Edit::Card { form, book, id } => {
                 let parsed = text.and_then(|text| forms::parse_card(&text));
-                match parsed.and_then(|(new, name)| Ok((new, self.book_named(&name, book)?))) {
+                match parsed.and_then(|(new, name)| Ok((new, self.book_named(&name, book, id.is_some())?))) {
                     Ok((new, index)) => self.save_card(new, index, id),
                     Err(error) => self.popup = Some(Popup::Unsaved { edit: Edit::Card { form, book, id }, error }),
                 }

@@ -19,8 +19,8 @@ selects text in most terminals (to copy a link's address).
 |---|---|
 | Mail | the mailboxes of the account and of shared mailboxes it may use; conversations (threads) – or single emails, `t` switches – with full-text search; reading a whole conversation (HTML emails as plain text – nothing is loaded or run), attachments saved to disk, writing, replying, replying to all and forwarding (with the attachments) in your editor, attaching files, keeping drafts, flagging, marking read or unread, moving, deleting (to the trash; in the trash for good); the vacation response, written in your editor like a message; end-to-end encrypted mail read and sent ([below](#end-to-end-encrypted-mail)); new mail appears by itself |
 | Files | the account's own files, the tenant's drives and what others share; folders, search by name and content (the hits with where they are), downloads and uploads of any size with progress (a file of the same name gets the upload as new content, the old one stays as a version), a file's versions – saving an earlier one, or restoring it –, details, sharing folders with people and groups (read, edit, or edit and share – as in the web app), links for people without an account (to view – and, for a folder, to add files, or only to add them: a drop box –, with an expiry and a password; the address shown once), new folders, renaming, copying and moving – within a store, or to another (own files, drives, what others share) –, deleting (to the trash); vaults on spaces ([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md), 10) opened with your key unlocked – their folders, files saved decrypted, uploads, new folders, renaming, deleting into the vault's trash; the vault is kept in `$XDG_STATE_HOME/kernoid` (or `~/.local/state/kernoid`), sealed with a key in the system's key store (the Keychain on macOS, the Credential Manager on Windows, elsewhere the Secret Service over D-Bus – GNOME Keyring, KeePassXC and others; the key under the service `kernoid-tui vaults` and the account's address). Making a vault and sharing one is for the web app and the apps |
-| Calendar | the account's calendars and those shared with it, two weeks at a time; repeating events as their instances, all-day events, place, participants with their answers, description; making, changing and deleting events – participants are invited by email; one event of a series on its own, or the whole series –, answering invitations (accept, maybe, decline); events the organizer called off are shown cancelled; an event saved as an `.ics` file, the events of one imported |
-| Contacts | the cards of the account's address books with search; name, organisations, addresses and phone numbers – as many as a card has, with labels such as `(work)` or `(mobile)` –, notes; making, changing and deleting contacts; writing an email to a contact; the contacts listed saved as a `.vcf` file, the contacts of one imported |
+| Calendar | the account's calendars and those shared with it, two weeks at a time; repeating events as their instances, all-day events, place, participants with their answers, description; making, changing and deleting events – participants are invited by email; one event of a series on its own, or the whole series –, answering invitations (accept, maybe, decline); events the organizer called off are shown cancelled; an event saved as an `.ics` file, the events of one imported; end-to-end encrypted calendars |
+| Contacts | the cards of the account's address books with search; name, organisations, addresses and phone numbers – as many as a card has, with labels such as `(work)` or `(mobile)` –, notes; making, changing and deleting contacts; writing an email to a contact; the contacts listed saved as a `.vcf` file, the contacts of one imported; end-to-end encrypted address books |
 | Tasks | what is overdue and due today over all lists, and each list, one's own and shared ones, end-to-end encrypted lists among them; adding a task in one line, or in your editor with notes, due date, priority, reminder, repetition and privacy; ticking off and reopening, subtasks, moving to another list, one task of a series on its own or the whole series; making, renaming and deleting lists; reminders while the app is open – where the server offers tasks |
 
 Notices of kernoid and its programs ([Notifications]({{ '/notifications/' | relative_url }})) come while the app is
@@ -76,7 +76,7 @@ kernoid-tui --address alice@firma.example --server https://login.firma.example
   kernoid-tui -a alice@firma.example --password-command 'pass show kernoid/alice'
   ```
 
-- **Recovery code:** end-to-end encrypted mail needs the account's key, unlocked with its recovery code – from the
+- **Recovery code:** end-to-end encrypted mail, calendars, contacts and tasks need the account's key, unlocked with its recovery code – from the
   environment variable `KERNOID_RECOVERY_CODE`, or asked for in the app, never as an argument
   ([below](#end-to-end-encrypted-mail)).
 - **HTTPS only:** plain HTTP is allowed to this machine (`localhost`, `*.localhost`, loopback addresses) – for trying
@@ -124,8 +124,8 @@ downloads = "/Users/alice/Downloads/kernoid"   # default: the download directory
 | Reading | `Space`/`PgDn` scroll · `n`/`p` next/previous · `A` attachments (`Enter` saves) · `Esc` back |
 | Files | `Enter` open a folder, or a file's versions · `←`/`Backspace` up · `d` download · `u` upload · `v` versions (`Enter` save, `r` restore) · `i` details · `S` share a folder · `n` new folder · `R` rename · `D` delete |
 | Sharing | `a` add a person or group (by name or address) · `Enter` next level · `x` remove · `s` save · `Esc` cancel |
-| Calendar | `[`/`]` or `←`/`→` a week back or on · `t` today · `Enter` details · `n` new · `e` edit (a series: all of it) · `E` edit this one of a series · `D` delete (a series: `o` this one, `y` all) · `a` accept · `m` maybe · `x` decline · `X` save as `.ics` · `I` import an `.ics` file |
-| Contacts | `/` search · `n` new · `e` or `Enter` edit · `D` delete · `c` write to the contact · `X` save the contacts listed as `.vcf` · `I` import a `.vcf` file |
+| Calendar | `[`/`]` or `←`/`→` a week back or on · `t` today · `Enter` details · `n` new · `e` edit (a series: all of it) · `E` edit this one of a series · `D` delete (a series: `o` this one, `y` all) · `a` accept · `m` maybe · `x` decline · `N` new calendar, end-to-end encrypted · `K` unlock the key for encrypted calendars · `X` save as `.ics` · `I` import an `.ics` file |
+| Contacts | `/` search · `n` new · `e` or `Enter` edit · `D` delete · `c` write to the contact · `N` new address book, end-to-end encrypted · `K` unlock the key for encrypted ones · `X` save the contacts listed as `.vcf` · `I` import a `.vcf` file |
 | Tasks | `Space` or `x` done, or open again · `Enter` details · `a` add in one line · `s` add a subtask · `n` new, in the editor · `e` edit (a series: all of it) · `E` edit this one of a series · `m` move to another list · `D` delete (a series: `o` this one, `y` all) · `z` show or fold the completed · `←` to the lists · `K` unlock the key for encrypted lists |
 | Task lists | `Enter` or `→` to the tasks · `n` new · `N` new, end-to-end encrypted · `R` rename · `D` delete, with its tasks |
 
@@ -180,8 +180,11 @@ made in the web app), the app reads and sends encrypted mail as the web app does
   editor closes says which, and why not. A message with `Bcc` goes unencrypted: an OpenPGP message names every
   recipient's key, so the others would see them. Drafts kept while the key is unlocked (from your own account, without `Bcc`) are encrypted to you.
 - **Forwarding and drafts:** the attachments of an encrypted email go along when it is forwarded, and stay with a
-  draft that is changed – from memory, decrypted here. If the new message cannot be encrypted, they go out unencrypted
-  like its text; the question after the editor closes says so.
+  draft that is changed – from memory, decrypted here.
+- **What was encrypted stays so:** a reply, a forward or a changed draft of an encrypted email has its text, and perhaps
+  its attachments. If the new message, or the draft, cannot be encrypted, the question after the editor says so, and
+  sending or keeping it asks once more, naming what would be readable and why: only `u` goes on, `Enter` and every other
+  key go back.
 
 `OPEN`: search over the text of encrypted mail, a device's own copy of the key (`device:<id>`, KPR 0006, 4.2).
 
@@ -244,7 +247,14 @@ The tasks of an [encrypted list]({{ '/calendars/' | relative_url }}) are read an
 (`K`), stored as the web app stores them. kernoid cannot read them, so it reminds of nothing in them; the name of the
 list is not encrypted.
 
-`OPEN`: the encrypted calendars and address books (the web app shows them), tasks written to a file or read from one,
+**Encrypted calendars and address books** ([what they are]({{ '/calendars/#encrypted-calendars-task-lists-and-address-books' | relative_url }}))
+work the same: `K` unlocks them, `N` makes one, `🔒` marks what is in them, and `Calendar:` or `Address book:` in the
+editor chooses one for a new event or contact. Nobody can be invited from an encrypted calendar; an event or contact
+does not move into an encrypted collection or out of one; files are imported into the first one that is not encrypted,
+and what is saved to a file is not encrypted there. One event of a series can be changed or deleted here and shows so in
+the web app and the app for phones and computers.
+
+`OPEN`: tasks written to a file or read from one,
 sharing a list from here.
 
 ## Protocols

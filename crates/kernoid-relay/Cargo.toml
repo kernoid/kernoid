@@ -18,29 +18,69 @@ jiff = { version = "1.0.1", features = ["serde"] }
 kernoid-base = { version = "0.9.0", path = "../../kit/base" }
 kernoid-crypt = { version = "0.9.0", path = "../../kit/crypt", default-features = false, features = ["spaces"] }
 kernoid-db = { version = "0.9.0", path = "../../kit/db", features = ["postgres"] }
-kernoid-privacy = { version = "0.9.0", path = "../../kit/privacy" }
-kernoid-store = { version = "0.9.0", path = "../kernoid-store" }
+kernoid-privacy = { version = "0.9.0", path = "../../kit/privacy", optional = true }
+kernoid-store = { version = "0.9.0", path = "../kernoid-store", optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
-sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "uuid", "sqlx-toml"] }
+sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "uuid", "sqlx-toml"], optional = true }
 tracing = "0.1.44"
 uuid = { version = "1.28.0", features = ["v7", "serde"] }
 # The feature `node`: a server as one more node of spaces of streams (`node`) – kernoid-spaces' engine without its
 # SQLite store for devices; a server's node is behind kernoid-db, like the relay.
 kernoid-spaces = { version = "0.9.0", path = "../../kit/spaces", default-features = false, features = ["native"], optional = true }
 tokio = { version = "1.54.1", features = ["rt"], optional = true }
+# The feature `program`.
+http-body-util = { version = "0.1.5", optional = true }
+ipnet = { version = "2.12.2", features = ["serde"], optional = true }
+kernoid-config = { version = "0.9.0", path = "../kernoid-config", features = ["log", "serve"], optional = true }
+thiserror = { version = "2.0.21", optional = true }
+tokio-rustls = { version = "0.26.6", default-features = false, optional = true }
+tokio-util = { version = "0.7.20", optional = true }
 
 [features]
+default = ["installation"]
+# The relay inside an installation of kernoid (`Relay::new`, `holder`): its accounts, quotas, vaults and object storage.
+installation = ["dep:kernoid-privacy", "dep:kernoid-store", "dep:sqlx"]
+# A relay by itself as a program (`program`), on one file of SQLite or PostgreSQL: the binary `kernoid-relay`, whose
+# commands `kernoid relay-alone` has, too. It needs nothing of an installation:
+#   cargo install kernoid-relay --locked --no-default-features --features program
+program = [
+    "sqlite",
+    "kernoid-base/cli",
+    "kernoid-crypt/secret",
+    "dep:http-body-util",
+    "dep:ipnet",
+    "dep:kernoid-config",
+    "dep:sqlx",
+    "sqlx/tls-rustls-aws-lc-rs",
+    "dep:thiserror",
+    "dep:tokio",
+    "tokio/macros",
+    "tokio/net",
+    "tokio/rt-multi-thread",
+    "tokio/sync",
+    "tokio/time",
+    "dep:tokio-rustls",
+    "dep:tokio-util",
+]
 # The server as one more node of spaces of streams (`node`, KPR 0012, 15): their state in the
 # server's database, PostgreSQL or – with `sqlite` – SQLite.
 node = ["kernoid-base/log", "kernoid-crypt/seal", "dep:kernoid-spaces", "dep:tokio"]
 # The relay alone (`Relay::alone`) and the node in SQLite, for a server on one machine.
 sqlite = ["kernoid-db/sqlite"]
 
+[[bin]]
+name = "kernoid-relay"
+path = "src/main.rs"
+required-features = ["program"]
+
 [dev-dependencies]
 http-body-util = "0.1.5"
 kernoid-config = { path = "../kernoid-config" }
 kernoid-base = { path = "../../kit/base", features = ["log"] }
+kernoid-spaces = { path = "../../kit/spaces" }
+kernoid-store = { path = "../kernoid-store" }
+sqlx = { version = "0.9.0", default-features = false, features = ["migrate", "runtime-tokio", "postgres", "macros"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net"] }
 tower = { version = "0.5.3", features = ["util"] }
 
@@ -48,3 +88,16 @@ tower = { version = "0.5.3", features = ["util"] }
 [[test]]
 name = "node"
 required-features = ["node"]
+
+[[test]]
+name = "relay"
+required-features = ["installation"]
+
+[[test]]
+name = "streams"
+required-features = ["installation"]
+
+# The program itself, run as one runs it.
+[[test]]
+name = "program"
+required-features = ["program"]

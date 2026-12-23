@@ -6698,6 +6698,11 @@ export interface components {
         OwnPrivacyView: {
             /** @description Whether it may ask for its own erasure. If not, the administrators of its tenant are the ones to ask. */
             can_request_erasure: boolean;
+            /**
+             * Format: int32
+             * @description For how many days its administrators can withdraw an erasure; 0: it begins at once and cannot be undone.
+             */
+            grace_days: number;
         };
         PasskeyRpId: {
             /** @description One of the instance's domains or a parent domain of one. */

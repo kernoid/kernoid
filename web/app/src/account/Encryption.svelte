@@ -16,6 +16,7 @@
   import { addPasskey, current, e2e, exportSecret, importRecovered, lock, refresh, removeCopy, setMail, setup } from "../e2e/e2e.svelte.js";
 
   const jmap = useJmap();
+  const hasMail = Boolean(jmap.session.primaryAccounts[MAIL]);
   const settingsLoad = loaded(() => refresh(jmap));
   let kind = $state<"pqc" | "compatible">("pqc");
   let code = $state<string | undefined>();
@@ -37,8 +38,9 @@
 
   /** The key names every address the account sends from. */
   async function makeKey(): Promise<void> {
-    const own = jmap.account(MAIL);
-    const addresses = (await identities(jmap, own)).map((identity) => identity.email);
+    // Without mail – calendars or files alone – it is named after the login.
+    const own = jmap.session.primaryAccounts[MAIL];
+    const addresses = own ? (await identities(jmap, own)).map((identity) => identity.email) : [];
     if (addresses.length === 0) addresses.push(jmap.session.username);
     code = await setup(jmap, kind, [...new Set(addresses)]);
   }
@@ -52,7 +54,9 @@
   <section>
     <h2>{t("End-to-end encryption")}</h2>
     <p class="muted">
-      {t("With it, mail is stored so that only you can read it – not the operator, not kernoid. Programs without OpenPGP can then no longer read that mail, and without your key it is lost.")}
+      {hasMail
+        ? t("With it, mail is stored so that only you can read it – not the operator, not kernoid. Programs without OpenPGP can then no longer read that mail, and without your key it is lost.")
+        : t("With it, you can make calendars, task lists and address books that only you and those you share them with can read – not the operator, not kernoid. Without your key they are lost.")}
     </p>
     {#if policy?.recovery}
       <p class="notice">{t("Your organisation can recover your key: end to end then means you and your organisation.")}</p>
@@ -131,7 +135,7 @@
         <textarea readonly rows={6} class="secret">{exported}</textarea>
         <p class="muted small">{t("Anyone with this text can read your mail. Keep it only where only you can.")}</p>
       {/if}
-      {#if policy && policy.mail !== "forbidden"}
+      {#if hasMail && policy && policy.mail !== "forbidden"}
         <label class="inline">
           <input
             type="checkbox"

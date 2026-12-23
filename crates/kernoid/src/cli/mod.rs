@@ -93,6 +93,9 @@ kernoid_base::commands! {
         Files(files::FilesCommand),
         /// The relay: a tenant's end-to-end encrypted spaces (KPR 0012).
         Relay(relay::RelayCommand),
+        /// A relay by itself, as the program `kernoid-relay`: in a file of SQLite, without this configuration, without
+        /// PostgreSQL. Its options: `kernoid relay-alone --help`.
+        RelayAlone(kernoid_relay::program::Command),
         /// Requests to export, erase or restrict what is kept about an account, holds, retention and consents (KPR 0020).
         Privacy(privacy::PrivacyCommand),
         /// How much a tenant and its accounts may send, and accounts whose sending is stopped (KPR 0021).
@@ -182,7 +185,9 @@ pub(crate) async fn run(config: &Arc<Config>, command: Command) -> error::Result
         Command::Jobs(command) => jobs::run(config, command).await,
         Command::Webhooks(command) => webhooks::run(config, command).await,
         Command::Acme(keys::AcmeCommand::Status) => keys::acme_status(config).await,
-        Command::Openapi | Command::GraphqlSchema => unreachable!("handled before the configuration"),
+        Command::Openapi | Command::GraphqlSchema | Command::RelayAlone(_) => {
+            unreachable!("handled before the configuration")
+        }
     }
 }
 

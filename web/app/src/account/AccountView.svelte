@@ -6,7 +6,7 @@
   import { Check, Copy, ImageUp, Trash2 } from "../ui/icons.js";
   import Icon from "../ui/Icon.svelte";
 
-  import { emptyText, loaded } from "../app.svelte.js";
+  import { emptyText, loaded, useJmap } from "../app.svelte.js";
   import { avatarOfAccount, removeAvatar, setAvatar, squareImage } from "../avatars.svelte.js";
   import Avatar from "../ui/Avatar.svelte";
   import Failure from "../Failure.svelte";
@@ -20,8 +20,10 @@
   import Vacation from "./Vacation.svelte";
   import Preferences from "../notifications/Preferences.svelte";
   import Privacy from "../privacy/Privacy.svelte";
-  import { services } from "../services.svelte.js";
+  import { hasJmap, services } from "../services.svelte.js";
+  import { MAIL } from "../jmap.js";
 
+  const hasMail = hasJmap() && Boolean(useJmap().session.primaryAccounts[MAIL]);
   const session = loaded(() => client.session());
   const emailLanguage = loaded(() => client.emailLanguage());
   const factors = loaded(() => client.secondFactors());
@@ -187,7 +189,7 @@
       <Vacation />
     {/if}
 
-    {#if services().mail || services().files}
+    {#if hasJmap()}
       <Encryption />
     {/if}
 
@@ -204,7 +206,11 @@
                 void setNotifications(box.checked).then((on) => (box.checked = on));
               }}
             />
-            <span>{t("Show new emails, reminders and notices on this device – also while the app is closed, as long as the browser runs")}</span>
+            <span>
+              {hasMail
+                ? t("Show new emails, reminders and notices on this device – also while the app is closed, as long as the browser runs")
+                : t("Show reminders and notices on this device – also while the app is closed, as long as the browser runs")}
+            </span>
           </label>
           {#if notificationsWanted() && Notification.permission === "denied"}
             <p class="muted small">{t("The browser does not allow notifications for this page.")}</p>
