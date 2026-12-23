@@ -78,7 +78,7 @@ reactivates the account.
 - The web app asks before it deletes something in a dialog of its own instead of the browser's: with what follows from a
   yes, a button that says what it does, and the keyboard on Cancel.
 - **Tasks in the app kit:** the Flutter package `kernoid_tasks` (`TasksFeature`) – task lists, shared ones too, tasks added in
-  one line, ticked off with what is below them, subtasks, due dates, priorities, repetitions, moving to another list, and
+  one line, ticked off with what is below them – which a note offers to undo –, subtasks, due dates, priorities, repetitions, moving to another list, and
   reminders while the app is open. Below it `Kernoid.taskLists`,
   `tasks` … in `kernoid_bridge`, `AccountEvents` in `kernoid_shell` (one connection for what the server tells, to all
   pages; `Kernoid.watch` also tells of a connection that is back and of reminders), and in `kernoid_client::tasks` the
@@ -102,7 +102,9 @@ reactivates the account.
   `KFeature.pageFor` with its page for what a notice is about (tasks and files do), otherwise the notice's link opens in
   the browser. By kind one chooses on the account page how else one hears of them, with a login through the browser.
   Sealed notices are left out. Below it `Kernoid.notices`, `noticeKinds` … in `kernoid_bridge` and
-  `kernoid_client::notifications::kinds`.
+  `kernoid_client::notifications::kinds`; `noticeKinds` takes the language of the kinds' titles.
+- Notes in the app kit can offer to do something (`KToastAction`).
+- `kernoid_pim::jscalendar::instance_at`, `instance_id` and `instance_parts`: an instance of a series as JMAP shows it.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
 - **`kernoid bootstrap`** (KPR 0024, 7): the first instance, tenant and administrator of an empty installation – and, if
   asked, a service account with `instance_admin` – in one step and one transaction; run again it changes nothing. The

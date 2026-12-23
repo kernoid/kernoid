@@ -223,11 +223,23 @@ class KScaffold extends StatelessWidget {
 /// Short notes at the bottom of the window – “Saved”, “Sent” –, one at a time, gone after a few seconds: what
 /// Material's snack bars were. [KApp] holds the host; [KToast.show] finds it from any page or dialog.
 abstract final class KToast {
-  static void show(BuildContext context, String text, {Duration duration = const Duration(seconds: 4)}) =>
-      of(context).show(text, duration: duration);
+  static void show(
+    BuildContext context,
+    String text, {
+    Duration duration = const Duration(seconds: 4),
+    KToastAction? action,
+  }) => of(context).show(text, duration: duration, action: action);
 
   /// The host of `context`, taken before an `await` so that a note can follow after the page is gone.
   static KMessenger of(BuildContext context) => KMessenger._(context.findAncestorStateOfType<_KToastHostState>());
+}
+
+/// What a note offers to do – “Undo”. The note is gone once it is chosen.
+class KToastAction {
+  const KToastAction({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback onPressed;
 }
 
 /// Shows short notes; see [KToast.of].
@@ -236,9 +248,9 @@ class KMessenger {
 
   final _KToastHostState? _host;
 
-  void show(String text, {Duration duration = const Duration(seconds: 4)}) {
+  void show(String text, {Duration duration = const Duration(seconds: 4), KToastAction? action}) {
     final host = _host;
-    if (host != null && host.mounted) host._show(text, duration);
+    if (host != null && host.mounted) host._show(text, duration, action);
   }
 }
 
@@ -253,18 +265,23 @@ class KToastHost extends StatefulWidget {
 
 class _KToastHostState extends State<KToastHost> {
   String? _text;
+  KToastAction? _action;
   int _serial = 0;
   Timer? _timer;
 
-  void _show(String text, Duration duration) {
+  void _show(String text, Duration duration, KToastAction? action) {
     _timer?.cancel();
     setState(() {
       _text = text;
+      _action = action;
       _serial++;
     });
-    _timer = Timer(duration, () {
-      if (mounted) setState(() => _text = null);
-    });
+    _timer = Timer(duration, _hide);
+  }
+
+  void _hide() {
+    _timer?.cancel();
+    if (mounted) setState(() => _text = null);
   }
 
   @override
@@ -273,10 +290,38 @@ class _KToastHostState extends State<KToastHost> {
     super.dispose();
   }
 
+  Widget _button(KTokens k, KToastAction action) => Semantics(
+    button: true,
+    child: MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        key: const ValueKey('toast-action'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          _hide();
+          action.onPressed();
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Text(
+            action.label,
+            style: KText.label(k).copyWith(
+              color: k.bg,
+              fontWeight: FontWeight.w600,
+              fontSize: 14,
+              decoration: TextDecoration.underline,
+              decorationColor: k.bg,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final k = context.k;
-    final text = _text;
+    final (text, action) = (_text, _action);
     return Stack(
       textDirection: TextDirection.ltr,
       children: [
@@ -286,6 +331,7 @@ class _KToastHostState extends State<KToastHost> {
           right: 16,
           bottom: 16 + MediaQuery.paddingOf(context).bottom + MediaQuery.viewInsetsOf(context).bottom,
           child: IgnorePointer(
+            ignoring: text == null || action == null,
             child: Center(
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 180),
@@ -294,19 +340,30 @@ class _KToastHostState extends State<KToastHost> {
                     : Container(
                         key: ValueKey(_serial),
                         constraints: const BoxConstraints(maxWidth: 420),
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        // The action's own padding makes it large enough for a finger.
+                        padding: action == null
+                            ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
+                            : const EdgeInsets.only(left: 16),
                         decoration: BoxDecoration(
                           color: k.text,
                           borderRadius: BorderRadius.circular(KSize.radiusSmall),
                           boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 4))],
                         ),
-                        child: Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            text,
-                            key: const ValueKey('toast'),
-                            style: KText.body(k).copyWith(color: k.bg, fontWeight: FontWeight.w500, fontSize: 14),
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  text,
+                                  key: const ValueKey('toast'),
+                                  style: KText.body(k).copyWith(color: k.bg, fontWeight: FontWeight.w500, fontSize: 14),
+                                ),
+                              ),
+                            ),
+                            if (action != null) _button(k, action),
+                          ],
                         ),
                       ),
               ),

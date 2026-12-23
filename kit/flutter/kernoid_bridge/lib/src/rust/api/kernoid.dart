@@ -269,9 +269,9 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<String> moveVault({required String accountId, required String vaultId});
 
-  /// The kinds of notices and what the account chose for each. Only with a login of OpenID Connect
+  /// The kinds of notices, titled in `language` (`de`, `de-AT`), and what the account chose for each. Only with a login of OpenID Connect
   /// ([`Kernoid::settings_available`]).
-  Future<List<NoticeKind>> noticeKinds();
+  Future<List<NoticeKind>> noticeKinds({required String language});
 
   /// The newest notices, up to `limit`.
   Future<NoticePage> notices({required int limit});

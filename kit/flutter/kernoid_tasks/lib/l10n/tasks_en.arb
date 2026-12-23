@@ -30,6 +30,14 @@
   "@complete": {"placeholders": {"name": {"type": "String"}}},
   "reopen": "Reopen {name}",
   "@reopen": {"placeholders": {"name": {"type": "String"}}},
+  "doneNote": "{count, plural, =0{“{name}” is done.} =1{“{name}” and the one below it are done.} other{“{name}” and {count} below it are done.}}",
+  "@doneNote": {
+    "placeholders": {
+      "count": {"type": "int"},
+      "name": {"type": "String"}
+    }
+  },
+  "undo": "Undo",
   "taskMenu": "What to do with {name}",
   "@taskMenu": {"placeholders": {"name": {"type": "String"}}},
   "moveTask": "Move to another list",

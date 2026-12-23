@@ -30,7 +30,7 @@
 use crate::api::credentials::*;
 use crate::api::kernoid::*;
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
-use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
 use flutter_rust_bridge::{Handler, IntoIntoDart};
 
 // Section: boilerplate
@@ -3317,6 +3317,7 @@ fn wire__crate__api__kernoid__Kernoid_notice_kinds_impl(
                 <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Kernoid>>>::sse_decode(
                     &mut deserializer,
                 );
+            let api_language = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::kernoid::KernoidError>(
@@ -3332,7 +3333,8 @@ fn wire__crate__api__kernoid__Kernoid_notice_kinds_impl(
                             }
                         }
                         let api_that_guard = api_that_guard.unwrap();
-                        let output_ok = crate::api::kernoid::Kernoid::notice_kinds(&*api_that_guard).await?;
+                        let output_ok =
+                            crate::api::kernoid::Kernoid::notice_kinds(&*api_that_guard, api_language).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -7896,6 +7898,7 @@ impl SseDecode for crate::api::notifications::NoticeKind {
         let mut var_program = <String>::sse_decode(deserializer);
         let mut var_programName = <String>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_title = <Option<String>>::sse_decode(deserializer);
         let mut var_own = <bool>::sse_decode(deserializer);
         let mut var_choice = <crate::api::notifications::NoticeChoice>::sse_decode(deserializer);
         let mut var_security = <bool>::sse_decode(deserializer);
@@ -7903,6 +7906,7 @@ impl SseDecode for crate::api::notifications::NoticeKind {
             program: var_program,
             program_name: var_programName,
             name: var_name,
+            title: var_title,
             own: var_own,
             choice: var_choice,
             security: var_security,
@@ -9198,6 +9202,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::notifications::NoticeKind {
             self.program.into_into_dart().into_dart(),
             self.program_name.into_into_dart().into_dart(),
             self.name.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
             self.own.into_into_dart().into_dart(),
             self.choice.into_into_dart().into_dart(),
             self.security.into_into_dart().into_dart(),
@@ -10384,6 +10389,7 @@ impl SseEncode for crate::api::notifications::NoticeKind {
         <String>::sse_encode(self.program, serializer);
         <String>::sse_encode(self.program_name, serializer);
         <String>::sse_encode(self.name, serializer);
+        <Option<String>>::sse_encode(self.title, serializer);
         <bool>::sse_encode(self.own, serializer);
         <crate::api::notifications::NoticeChoice>::sse_encode(self.choice, serializer);
         <bool>::sse_encode(self.security, serializer);
@@ -10739,7 +10745,7 @@ mod io {
     use crate::api::credentials::*;
     use crate::api::kernoid::*;
     use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
-    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate
@@ -10809,7 +10815,7 @@ mod web {
     use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
     use flutter_rust_bridge::for_generated::wasm_bindgen;
     use flutter_rust_bridge::for_generated::wasm_bindgen::prelude::*;
-    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate

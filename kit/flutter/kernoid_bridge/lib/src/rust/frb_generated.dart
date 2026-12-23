@@ -430,7 +430,7 @@ abstract class RustLibApi extends BaseApi {
     required String vaultId,
   });
 
-  Future<List<NoticeKind>> crateApiKernoidKernoidNoticeKinds({required Kernoid that});
+  Future<List<NoticeKind>> crateApiKernoidKernoidNoticeKinds({required Kernoid that, required String language});
 
   Future<NoticePage> crateApiKernoidKernoidNotices({required Kernoid that, required int limit});
 
@@ -2557,24 +2557,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "Kernoid_move_vault", argNames: ["that", "accountId", "vaultId"]);
 
   @override
-  Future<List<NoticeKind>> crateApiKernoidKernoidNoticeKinds({required Kernoid that}) {
+  Future<List<NoticeKind>> crateApiKernoidKernoidNoticeKinds({required Kernoid that, required String language}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoid(that, serializer);
+          sse_encode_String(language, serializer);
           pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 68, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_list_notice_kind, decodeErrorData: sse_decode_kernoid_error),
         constMeta: kCrateApiKernoidKernoidNoticeKindsConstMeta,
-        argValues: [that],
+        argValues: [that, language],
         apiImpl: this,
       ),
     );
   }
 
   TaskConstMeta get kCrateApiKernoidKernoidNoticeKindsConstMeta =>
-      const TaskConstMeta(debugName: "Kernoid_notice_kinds", argNames: ["that"]);
+      const TaskConstMeta(debugName: "Kernoid_notice_kinds", argNames: ["that", "language"]);
 
   @override
   Future<NoticePage> crateApiKernoidKernoidNotices({required Kernoid that, required int limit}) {
@@ -5350,14 +5351,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   NoticeKind dco_decode_notice_kind(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6) throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7) throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return NoticeKind(
       program: dco_decode_String(arr[0]),
       programName: dco_decode_String(arr[1]),
       name: dco_decode_String(arr[2]),
-      own: dco_decode_bool(arr[3]),
-      choice: dco_decode_notice_choice(arr[4]),
-      security: dco_decode_bool(arr[5]),
+      title: dco_decode_opt_String(arr[3]),
+      own: dco_decode_bool(arr[4]),
+      choice: dco_decode_notice_choice(arr[5]),
+      security: dco_decode_bool(arr[6]),
     );
   }
 
@@ -6871,6 +6873,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_program = sse_decode_String(deserializer);
     var var_programName = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
+    var var_title = sse_decode_opt_String(deserializer);
     var var_own = sse_decode_bool(deserializer);
     var var_choice = sse_decode_notice_choice(deserializer);
     var var_security = sse_decode_bool(deserializer);
@@ -6878,6 +6881,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       program: var_program,
       programName: var_programName,
       name: var_name,
+      title: var_title,
       own: var_own,
       choice: var_choice,
       security: var_security,
@@ -8207,6 +8211,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.program, serializer);
     sse_encode_String(self.programName, serializer);
     sse_encode_String(self.name, serializer);
+    sse_encode_opt_String(self.title, serializer);
     sse_encode_bool(self.own, serializer);
     sse_encode_notice_choice(self.choice, serializer);
     sse_encode_bool(self.security, serializer);
@@ -8933,9 +8938,10 @@ class KernoidImpl extends RustOpaque implements Kernoid {
   Future<String> moveVault({required String accountId, required String vaultId}) =>
       RustLib.instance.api.crateApiKernoidKernoidMoveVault(that: this, accountId: accountId, vaultId: vaultId);
 
-  /// The kinds of notices and what the account chose for each. Only with a login of OpenID Connect
+  /// The kinds of notices, titled in `language` (`de`, `de-AT`), and what the account chose for each. Only with a login of OpenID Connect
   /// ([`Kernoid::settings_available`]).
-  Future<List<NoticeKind>> noticeKinds() => RustLib.instance.api.crateApiKernoidKernoidNoticeKinds(that: this);
+  Future<List<NoticeKind>> noticeKinds({required String language}) =>
+      RustLib.instance.api.crateApiKernoidKernoidNoticeKinds(that: this, language: language);
 
   /// The newest notices, up to `limit`.
   Future<NoticePage> notices({required int limit}) =>

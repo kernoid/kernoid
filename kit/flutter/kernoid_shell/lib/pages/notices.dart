@@ -217,7 +217,8 @@ class _NoticeSettingsState extends KSettingsState<NoticeSettings> {
   List<NoticeKind> _kinds = const [];
 
   @override
-  Future<void> load() async => _kinds = await widget.account.noticeKinds();
+  Future<void> load() async =>
+      _kinds = await widget.account.noticeKinds(language: Localizations.localeOf(context).toLanguageTag());
 
   Future<void> _choose(NoticeKind kind, NoticeChoice? choice) => save(() async {
     try {
@@ -227,7 +228,9 @@ class _NoticeSettingsState extends KSettingsState<NoticeSettings> {
     }
   });
 
+  /// What the kind is called, as the server says – one older than 0.10 does not.
   static String _name(AppLocalizations l, NoticeKind kind) => switch ((kind.program, kind.name)) {
+    _ when kind.title != null => kind.title!,
     ('kernoid', 'task.alert') => l.noticeTaskAlert,
     ('kernoid', 'account.password_set') => l.noticePasswordSet,
     ('kernoid', 'link.arrivals') => l.noticeLinkArrivals,

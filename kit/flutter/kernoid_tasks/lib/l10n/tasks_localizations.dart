@@ -206,6 +206,18 @@ abstract class TasksLocalizations {
   /// **'Reopen {name}'**
   String reopen(String name);
 
+  /// No description provided for @doneNote.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{“{name}” is done.} =1{“{name}” and the one below it are done.} other{“{name}” and {count} below it are done.}}'**
+  String doneNote(int count, String name);
+
+  /// No description provided for @undo.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get undo;
+
   /// No description provided for @taskMenu.
   ///
   /// In en, this message translates to:
