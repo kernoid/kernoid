@@ -75,7 +75,7 @@ fn not_installed(what: &'static str) -> Router {
 }
 
 /// The files built into the binary; paths that are not files – /login/account, /app/… – get the page itself, which
-/// finds its way from the URL.
+/// finds its way from the URL. An asset that is not there is not found: another version's page asks for it.
 fn embedded(files: Build, what: &'static str, policy: &'static str) -> Router {
     if files.get("index.html").is_none() {
         tracing::warn!("this build of kernoid has no {what}; it answers 404");
@@ -90,6 +90,7 @@ fn embedded(files: Build, what: &'static str, policy: &'static str) -> Router {
         };
         let (path, data) = match files.get(&path) {
             Some(data) => (path.as_ref(), data),
+            None if is_asset(uri.path()) => return StatusCode::NOT_FOUND.into_response(),
             None => match files.get("index.html") {
                 Some(data) => ("index.html", data),
                 None => return StatusCode::NOT_FOUND.into_response(),
@@ -135,16 +136,24 @@ fn files(directory: &Path, what: &'static str, setting: &'static str, policy: &'
         tracing::warn!(path = %directory.display(), "no {what} there ({setting}); it answers 404");
         return not_installed(what);
     }
+    let assets = ServeDir::new(directory.join("assets")).append_index_html_on_directories(false);
     let files = ServeDir::new(directory).append_index_html_on_directories(true).fallback(ServeFile::new(index));
     Router::new()
+        .nest_service("/assets", assets)
         .fallback_service(files)
         .layer(middleware::from_fn(move |request, next| headers(policy, request, next)))
 }
 
+/// The built files whose names carry a hash.
+fn is_asset(path: &str) -> bool {
+    path.starts_with("/assets/")
+}
+
 async fn headers(policy: &'static str, request: Request, next: Next) -> Response {
     // Built files carry a hash in their name and never change; everything else is checked every time.
-    let immutable = request.uri().path().starts_with("/assets/");
+    let asset = is_asset(request.uri().path());
     let mut response = next.run(request).await;
+    let immutable = asset && (response.status().is_success() || response.status() == StatusCode::NOT_MODIFIED);
     let set = |response: &mut Response, name: HeaderName, value: &'static str| {
         response.headers_mut().insert(name, HeaderValue::from_static(value));
     };
@@ -185,6 +194,28 @@ mod tests {
         assert_eq!(asset.headers()[header::CONTENT_TYPE], "text/javascript");
         assert_eq!(asset.headers()[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
         assert_eq!(asset.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    }
+
+    /// During an update a browser may ask for the asset of another version: it must not keep a page in its place.
+    #[tokio::test]
+    async fn a_missing_asset_is_not_found_and_not_kept() {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/login-ui");
+        let built = embedded(Build(builds::FIXTURE), "the login UI", CONTENT_SECURITY_POLICY);
+        let served = files(&directory, "the login UI", "http.login_ui", CONTENT_SECURITY_POLICY);
+        for app in [built, served] {
+            let get =
+                async |path: &str| app.clone().oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();
+            for path in ["/assets/app-9999.js", "/assets/", "/assets/deeper/x.css"] {
+                let response = get(path).await;
+                assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+                assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache", "{path}");
+                assert_eq!(response.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+            }
+            let found = get("/assets/app-1234.js").await;
+            assert_eq!(found.status(), StatusCode::OK);
+            assert_eq!(found.headers()[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
+            assert_eq!(get("/account").await.status(), StatusCode::OK);
+        }
     }
 
     #[test]
