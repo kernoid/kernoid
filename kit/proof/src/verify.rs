@@ -410,8 +410,38 @@ fn short(hash: &Sha256Hash) -> String {
     format!("{}…", &text[..19.min(text.len())])
 }
 
+/// Whether a character changes how the text around it is shown instead of being shown itself: line breaks and other
+/// controls, what turns the direction of writing, what has no width.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// Text a package or a certificate brings, on one line: nobody has checked it, and it is not to look like a line of the
+/// report. Hidden characters are written as their numbers.
+pub fn one_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if is_hidden(c) { out.extend(c.escape_unicode()) } else { out.push(c) }
+    }
+    out
+}
+
+/// The same in quotation marks, so that it is seen where it begins and ends.
+pub fn quoted(text: &str) -> String {
+    format!("\"{}\"", one_line(&text.replace('\\', "\\\\").replace('"', "\\\"")))
+}
+
+/// A name as programs give them (`note`, `kernoid.checkpoint`) as it is, anything else quoted.
+pub fn name(text: &str) -> String {
+    let is_name = !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-:/@".contains(&b));
+    if is_name { text.to_owned() } else { quoted(text) }
+}
+
 impl Report {
-    /// The report in plain words, one line a fact or failure.
+    /// The report in plain words, one line a fact or failure. What the package says itself – names, claims – is quoted,
+    /// and stays on its line.
     pub fn render(&self, lang: Lang) -> String {
         let de = lang == Lang::De;
         let mut out = String::new();
@@ -419,6 +449,7 @@ impl Report {
         for fact in &self.facts {
             let line = match fact {
                 Fact::Signed { event, kind, key, trusted } => {
+                    let kind = name(kind);
                     let trust = match (de, trusted) {
                         (true, true) => "vertraut",
                         (true, false) => "nicht vertraut",
@@ -453,6 +484,7 @@ impl Report {
                     }
                 }
                 Fact::Stamped { target, latest, tsa, anchor, revocation, .. } => {
+                    let (tsa, anchor) = (one_line(&tsa.to_string()), one_line(&anchor.to_string()));
                     let revocation = match (de, revocation) {
                         (true, Revocation::NotRevoked(_)) => "nicht widerrufen".to_owned(),
                         (true, Revocation::Unknown) => "Widerruf nicht geprüft".to_owned(),
@@ -490,7 +522,7 @@ impl Report {
                     (false, None) => format!("so event {} existed no later than {latest}", short(event)),
                 },
                 Fact::Attachment { hash, name } => {
-                    let name = name.as_deref().map(|n| format!(" ({n})")).unwrap_or_default();
+                    let name = name.as_deref().map(|n| format!(" ({})", quoted(n))).unwrap_or_default();
                     if de {
                         format!("Anhang {}{name} ist unverändert", short(hash))
                     } else {
@@ -498,6 +530,7 @@ impl Report {
                     }
                 }
                 Fact::Claim { kind, about, text } => {
+                    let (kind, text) = (name(kind), quoted(text));
                     if de {
                         format!("Aussage {kind} über {}: {text}", short(about))
                     } else {
@@ -512,6 +545,7 @@ impl Report {
         for failure in &self.failures {
             let line = match failure {
                 Failure::Domain { package, trusted } => {
+                    let package = name(package);
                     if de {
                         format!("das Paket ist für die Domäne {package}, geprüft wird {trusted}")
                     } else {
@@ -533,6 +567,7 @@ impl Report {
                     }
                 }
                 Failure::Signature { event, reason } => {
+                    let reason = one_line(&reason.to_string());
                     if de {
                         format!("Ereignis {}: Signatur ungültig ({reason})", short(event))
                     } else {
@@ -558,6 +593,7 @@ impl Report {
                     }
                 }
                 Failure::Timestamp { target, reason } => {
+                    let reason = one_line(&reason.to_string());
                     if de {
                         format!("Zeitstempel von {} abgelehnt: {reason}", short(target))
                     } else {
@@ -572,6 +608,7 @@ impl Report {
                     }
                 }
                 Failure::Certificate(reason) => {
+                    let reason = one_line(&reason.to_string());
                     if de {
                         format!("Zertifikat nicht lesbar: {reason}")
                     } else {
