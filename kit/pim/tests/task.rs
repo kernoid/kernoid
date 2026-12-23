@@ -341,3 +341,27 @@ fn what_a_task_may_not_say() {
     let empty = json!({ "alerts": { "a": { "trigger": { "@type": "OffsetTrigger", "offset": "-PT1H" } } }, "start": "2026-11-05T09:00:00" });
     task::check(&object(empty)).unwrap();
 }
+
+#[test]
+fn an_instance_of_a_series() {
+    let series = object(json!({
+        "@type": "Task", "uid": "t", "title": "Water", "start": "2026-11-02T18:00:00", "due": "2026-11-02T19:00:00",
+        "recurrenceRule": { "@type": "RecurrenceRule", "frequency": "weekly" },
+        "recurrenceOverrides": { "2026-11-09T18:00:00": { "title": "Twice" },
+                                 "2026-11-16T18:00:00": { "title": "Lost", "no/such/place": 1 } },
+    }));
+    let at = |key: &str| Value::Object(jscalendar::instance_at(&series, "s", key));
+    let told = json!({
+        "@type": "Task", "uid": "t", "title": "Twice", "start": "2026-11-09T18:00:00", "due": "2026-11-09T19:00:00",
+        "id": "s_20261109T180000", "baseTaskId": "s", "recurrenceId": "2026-11-09T18:00:00",
+    });
+    assert_eq!(at("2026-11-09T18:00:00"), told);
+    // An override that does not fit.
+    assert_eq!(at("2026-11-16T18:00:00")["title"], "Water");
+    let event = object(json!({ "@type": "Event", "start": "2026-11-02T18:00:00" }));
+    let one = jscalendar::instance_at(&event, "e", "2026-11-09T18:00:00");
+    assert_eq!((&one["start"], &one["baseEventId"]), (&json!("2026-11-09T18:00:00"), &json!("e")));
+
+    assert_eq!(jscalendar::instance_parts("s_20261109T180000"), Some(("s", "2026-11-09T18:00:00".to_owned())));
+    assert_eq!((jscalendar::instance_parts("s"), jscalendar::instance_parts("s_x")), (None, None));
+}

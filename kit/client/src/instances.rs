@@ -3,7 +3,7 @@
 //! what the server cannot read.
 
 use jiff::{Timestamp, tz::TimeZone};
-use kernoid_pim::{expand, jmap, jscalendar, task, time};
+use kernoid_pim::{expand, jscalendar, time};
 use serde_json::{Value, json};
 
 use crate::e2e::Object;
@@ -11,19 +11,9 @@ use crate::e2e::Object;
 /// How many instances of one object are told at most.
 const MOST: usize = 3000;
 
-/// The id of an instance: its series' and the time the series gives it.
-fn instance_id(id: &str, key: &str) -> String {
-    let time: String = key.chars().filter(char::is_ascii_alphanumeric).collect();
-    format!("{id}_{time}")
-}
-
 /// An id taken apart: the object, and – for an instance – its key in `recurrenceOverrides`.
 pub(crate) fn parts(id: &str) -> (&str, Option<String>) {
-    let instance = id.split_once('_').and_then(|(base, at)| {
-        let at = jiff::civil::DateTime::strptime("%Y%m%dT%H%M%S", at).ok()?;
-        Some((base, Some(time::format_local(at))))
-    });
-    instance.unwrap_or((id, None))
+    jscalendar::instance_parts(id).map_or((id, None), |(series, key)| (series, Some(key)))
 }
 
 /// An entry as an object of its collection: with the id the server gave it, without what it says is not there.
@@ -36,32 +26,17 @@ pub(crate) fn object(id: &str, mut value: Object) -> Object {
 
 /// The series as its instance at `key`: the override applied, the recurrence gone. None if it is left out.
 pub(crate) fn instance(series: &Object, key: &str) -> Option<Object> {
-    let mut object = series.clone();
-    let patch = jscalendar::override_at(&object, key);
-    if patch.as_ref().is_some_and(|patch| patch.get("excluded") == Some(&Value::Bool(true))) {
+    let patch = jscalendar::override_at(series, key);
+    if patch.is_some_and(|patch| patch.get("excluded") == Some(&Value::Bool(true))) {
         return None;
     }
-    object.retain(|name, _| !name.starts_with("recurrence") && name != "excludedRecurrenceRules");
-    let task = object.get("@type").and_then(Value::as_str) == Some("Task");
-    if task {
-        // What the series says of itself does not count for its instances.
-        object.remove("progress");
-        task::move_to(&mut object, key);
-    } else {
-        object.insert("start".into(), json!(key));
-    }
-    // An override that does not fit its series: the series' instance stays.
-    if let Some(patch) = patch {
-        let mut patched = object.clone();
-        if jmap::patch(&mut patched, &patch).is_ok() {
-            object = patched;
-        }
-    }
     let id = series.get("id").and_then(Value::as_str).unwrap_or_default();
-    object.insert("id".into(), json!(instance_id(id, key)));
-    object.insert("recurrenceId".into(), json!(key));
-    object.insert(if task { "baseTaskId" } else { "baseEventId" }.into(), json!(id));
-    Some(object)
+    let mut series = series.clone();
+    if series.get("@type").and_then(Value::as_str) == Some("Task") {
+        // What the series says of itself does not count for its instances.
+        series.remove("progress");
+    }
+    Some(jscalendar::instance_at(&series, id, key))
 }
 
 /// An event or a task between two moments – what repeats by its instances –, by start; times without a zone are read in

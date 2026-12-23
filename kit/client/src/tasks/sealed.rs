@@ -8,7 +8,7 @@ use jiff::{Span, Timestamp, ZonedDateTime};
 use kernoid_pim::{jmap, task as pim};
 use serde_json::{Map, Value, json};
 
-use super::{Task, TaskList, YEAR, time_error};
+use super::{Task, TaskList, YEAR, that_count, time_error};
 use crate::{
     Client, Error, Result, TASKS,
     e2e::{Collection, E2e, Object, SealedEntry, Shut, random_uuid},
@@ -87,15 +87,11 @@ fn shown(list: &TaskList, entry: SealedEntry, now: &ZonedDateTime) -> Result<Vec
         })
         .collect();
     found.sort_by_key(|(at, _)| *at);
-    let came = found.iter().rfind(|(at, _)| *at < tomorrow).filter(|(_, task)| !task.is_closed());
-    let open = came.or_else(|| found.iter().find(|(at, task)| *at >= tomorrow && !task.is_closed()));
     let done = whole.last_closed().and_then(|id| instances::parts(&id).1);
     let done = done.and_then(|key| instances::instance(&object, &key)).map(|one| read(list, one)).transpose()?;
-    let mut told: Vec<Task> = open.map(|(_, task)| task.clone()).into_iter().chain(done).collect();
-    if told.is_empty() {
-        told.push(Task { progress: Some("completed".into()), ..whole });
-    }
-    Ok(told)
+    let came = found.iter().rfind(|(at, _)| *at < tomorrow).map(|(_, task)| task.clone());
+    let next = found.into_iter().find(|(at, task)| *at >= tomorrow && !task.is_closed()).map(|(_, task)| task);
+    Ok(that_count(&whole, came, next, done))
 }
 
 /// One task of an encrypted list, or one instance of a recurring one; none if it is gone.
@@ -246,6 +242,9 @@ mod tests {
         assert_eq!(told(series(json!({}))), [one("05", false)]);
         let done = json!({ "recurrenceOverrides": { "2026-11-05T00:00:00": { "progress": "completed" } } });
         assert_eq!(told(series(done)), [one("06", false), one("05", true)]);
+        // A later one done ahead: today's was skipped, and is not asked for again.
+        let ahead = json!({ "recurrenceOverrides": { "2026-11-07T00:00:00": { "progress": "completed" } } });
+        assert_eq!(told(series(ahead)), [one("06", false), one("07", true)]);
         let until = json!({ "@type": "RecurrenceRule", "frequency": "daily", "until": "2026-11-03T00:00:00" });
         assert_eq!(told(series(json!({ "recurrenceRule": until }))), [one("03", false)]);
         let over = json!({
