@@ -35,7 +35,7 @@ DateTime _gridStart(DateTime month, int firstWeekday) {
   final first = DateTime(month.year, month.month);
   // DateTime.weekday is 1 (Monday) to 7 (Sunday); MaterialLocalizations counts from 0 (Sunday).
   final back = (first.weekday % 7 - firstWeekday) % 7;
-  return first.subtract(Duration(days: back));
+  return KDates.addDays(first, -back);
 }
 
 /// Six weeks: every month fits.
@@ -80,7 +80,7 @@ class _CalendarPageState extends State<CalendarPage> {
     }
     final month = _month;
     final from = month == null ? _from : _gridStart(month, _firstWeekday);
-    final to = from.add(Duration(days: month == null ? _span : _gridDays));
+    final to = KDates.addDays(from, month == null ? _span : _gridDays);
     try {
       final calendars = await widget.account.calendars();
       final events = await widget.account.events(
@@ -121,7 +121,7 @@ class _CalendarPageState extends State<CalendarPage> {
     final today = _day(DateTime.now());
     final month = _month;
     if (month == null) {
-      _from = step == 0 ? today : _from.add(Duration(days: step * _span));
+      _from = step == 0 ? today : KDates.addDays(_from, step * _span);
     } else {
       _month = step == 0 ? DateTime(today.year, today.month) : DateTime(month.year, month.month + step);
       _chosen = step == 0 ? today : _month!;
@@ -133,7 +133,7 @@ class _CalendarPageState extends State<CalendarPage> {
     final today = _day(DateTime.now());
     setState(() {
       if (_month == null) {
-        final around = today.isBefore(_from) || !today.isBefore(_from.add(const Duration(days: _span))) ? _from : today;
+        final around = today.isBefore(_from) || !today.isBefore(KDates.addDays(_from, _span)) ? _from : today;
         _month = DateTime(around.year, around.month);
         _chosen = around;
       } else {
@@ -153,7 +153,7 @@ class _CalendarPageState extends State<CalendarPage> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final locale = Localizations.localeOf(context).toLanguageTag();
-    final last = _from.add(const Duration(days: _span - 1));
+    final last = KDates.addDays(_from, _span - 1);
     final month = _month;
     return KScaffold(
       topBar: KTopBar(
@@ -196,7 +196,7 @@ class _CalendarPageState extends State<CalendarPage> {
     final today = _day(DateTime.now());
     final day = _month != null
         ? _chosen
-        : today.isBefore(_from) || !today.isBefore(_from.add(const Duration(days: _span)))
+        : today.isBefore(_from) || !today.isBefore(KDates.addDays(_from, _span))
         ? _from
         : today;
     final saved = await Navigator.of(context).push<bool>(
@@ -219,7 +219,7 @@ class _CalendarPageState extends State<CalendarPage> {
     final month = _month;
     if (month != null) return _grid(l, locale, month, events);
     if (events.isEmpty) return EmptyView(l.calendarText.noEvents, icon: KIcons.calendarCheck);
-    final days = _byDay(events, _from, _from.add(const Duration(days: _span)));
+    final days = _byDay(events, _from, KDates.addDays(_from, _span));
     final today = _day(DateTime.now());
     final entries = days.entries.toList()..sort((a, b) => a.key.compareTo(b.key));
     return KRefresh(
@@ -254,12 +254,10 @@ class _CalendarPageState extends State<CalendarPage> {
       final end = _when(e, e.end) ?? start;
       var day = _day(start).isBefore(from) ? from : _day(start);
       // An all-day event ends the day before its end; one at a time ends on the day it ends (not at midnight after).
-      final lastDay = e.allDay
-          ? _day(end).subtract(const Duration(days: 1))
-          : _day(end.subtract(const Duration(seconds: 1)));
+      final lastDay = e.allDay ? KDates.addDays(_day(end), -1) : _day(end.subtract(const Duration(seconds: 1)));
       do {
         if (day.isBefore(to)) days.putIfAbsent(day, () => []).add(e);
-        day = day.add(const Duration(days: 1));
+        day = KDates.addDays(day, 1);
       } while (!day.isAfter(lastDay));
     }
     return days;
@@ -268,7 +266,7 @@ class _CalendarPageState extends State<CalendarPage> {
   /// The month as six weeks of days, each with its events as far as they fit; the chosen day's events below.
   Widget _grid(AppLocalizations l, String locale, DateTime month, List<Event> events) {
     final start = _gridStart(month, _firstWeekday);
-    final days = _byDay(events, start, start.add(const Duration(days: _gridDays)));
+    final days = _byDay(events, start, KDates.addDays(start, _gridDays));
     final today = _day(DateTime.now());
     final weekdays = DateFormat.E(locale);
     final chosen = days[_chosen] ?? const <Event>[];
@@ -285,7 +283,7 @@ class _CalendarPageState extends State<CalendarPage> {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Text(
-                        weekdays.format(start.add(Duration(days: i))),
+                        weekdays.format(KDates.addDays(start, i)),
                         textAlign: TextAlign.center,
                         style: KText.small(context.k).copyWith(fontSize: 12),
                       ),
@@ -383,7 +381,7 @@ EventDraft instanceDraft(Event e) {
     allDay: e.allDay,
     start: localTime(start),
     // An all-day event's draft ends on its last day, not the day after.
-    end: localTime(e.allDay ? end.subtract(const Duration(days: 1)) : end),
+    end: localTime(e.allDay ? KDates.addDays(end, -1) : end),
     location: e.location ?? '',
     description: e.description ?? '',
     participants: const [],

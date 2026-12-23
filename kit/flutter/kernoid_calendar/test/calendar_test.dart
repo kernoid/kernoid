@@ -59,6 +59,9 @@ class _Fake implements Kernoid {
   EventDraft? saved;
   final instances = <String>[];
 
+  /// Where the spans of events asked for begin and end.
+  final asked = <String>[];
+
   /// How many single changes the series would lose.
   int loses = 0;
 
@@ -71,7 +74,11 @@ class _Fake implements Kernoid {
   }
 
   @override
-  Future<List<Event>> events({required String from, required String to}) async => found;
+  Future<List<Event>> events({required String from, required String to}) async {
+    asked.addAll([from, to]);
+    return found;
+  }
+
   @override
   Future<E2eStatus> unlockKey({required String code}) async {
     list = [for (final calendar in list) _calendar(calendar.id, encrypted: calendar.encrypted)];
@@ -160,6 +167,25 @@ Future<void> _push(WidgetTester tester, _Fake account, List<String> types) async
 Finder _k(String key) => find.byKey(ValueKey(key));
 
 void main() {
+  // Says something only where the clock changes during the year.
+  testWidgets('days begin at midnight on both sides of a change of the clock', (tester) async {
+    final account = _Fake();
+    await _show(tester, account);
+    for (final view in ['agenda', 'month']) {
+      for (var step = 0; step < 13; step++) {
+        await tester.tap(find.byIcon(KIcons.chevronRight).first);
+        await tester.pumpAndSettle();
+      }
+      for (final at in account.asked) {
+        final local = DateTime.parse(at).toLocal();
+        expect((local.hour, local.minute), (0, 0), reason: '$view: $at');
+      }
+      await tester.tap(_k('calendar-view'));
+      await tester.pumpAndSettle();
+    }
+    expect(account.asked.length, greaterThan(50));
+  });
+
   testWidgets('changes made elsewhere show, and what is shown stays when asking again fails', (tester) async {
     final account = _Fake();
     await _show(tester, account);
