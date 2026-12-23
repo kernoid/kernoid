@@ -26,7 +26,8 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **kernoid's own apps** sign in with a **built-in public client per instance**: of no tenant, usable by every account
   of the instance, made with the instance, changed by nobody, and therefore no aggregate. The discovery document names
   it (`kernoid_apps_client_id`); its redirect URIs are `dev.kernoid.kernoid:/oauth` and `http://127.0.0.1/oauth`,
-  `http://[::1]/oauth` on any port. `offline_access` needs no consent screen for it.
+  `http://[::1]/oauth` on any port. It alone needs no consent, for `offline_access` or for a person's data: what
+  marks it is that it was made with the instance, not its name or anything else an application can be given.
 - The scope **`urn:kernoid:data`** lets the access token reach the account's data – JMAP, CalDAV, CardDAV, WebDAV – in
   place of a session or an app password, with the same rights in each of these protocols. It also changes the
   account's everyday settings – name, picture, language, mail settings (`PATCH /v1/account`, `/v1/account/avatar`,
@@ -34,7 +35,7 @@ RFC 8174) when, and only when, they appear in all capitals.
   passwords, linked services, applications or sessions, which need a session logged in with the password. App
   passwords reach none of the settings. The scope `mail` is the one for IMAP and SMTP, **`urn:kernoid:data:tasks`** the
   one for an account's tasks over JMAP and nothing else (KPR 0004, 13.6); elsewhere such a token gets `403` with
-  `insufficient_scope`.
+  `insufficient_scope`. Every application but kernoid's own gets these three scopes only with the person's consent.
 - **PKCE with S256 is required for every client**; there is no implicit flow and no `plain`.
 - **Authorize:** `/oauth/v2/authorize` checks client and redirect URI first – errors about them are shown, never
   redirected to – then parks an auth request (10 minutes) and sends the browser to the login UI
@@ -77,7 +78,10 @@ RFC 8174) when, and only when, they appear in all capitals.
   whether it requires consent; its front- and back-channel logout URIs. A back-channel URI must pass the outbound check
   (KPR 0024, 9) when it is set and when it is called.
 - **Consent** (`account.consent_granted`, `account.consent_revoked`, read model `consents`): needed when the
-  application requires it, when it asks for `offline_access`, or with `prompt=consent`. Finishing answers with the
+  application requires it, when it asks for `offline_access`, `mail`, `urn:kernoid:data` or `urn:kernoid:data:tasks`,
+  or with `prompt=consent`. For those four scopes kernoid decides, not the application's settings, and only its own
+  apps are exempt: no token – from a code, a device code or a refresh token – is issued with them unless the consent
+  recorded names them, otherwise the answer is `invalid_grant`; with `prompt=none`, `consent_required`. Finishing answers with the
   problem type `urn:kernoid:problem:consent-required` until the login UI finishes with the person's consent. A consent
   covers the scopes agreed to; a request for more asks again. Withdrawing it – by the account, or an administrator who
   holds every permission the account holds – deletes the application's tokens for the account.

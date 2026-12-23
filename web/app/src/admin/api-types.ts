@@ -6666,7 +6666,10 @@ export interface components {
             access_token_format?: string;
             /** @description Receives a logout token when a session it logged in to ends (Back-Channel Logout 1.0); HTTPS, public. */
             backchannel_logout_uri?: string | null;
-            /** @description Asks the person to agree before the first login. */
+            /**
+             * @description Asks the person to agree before the first login, whatever the application asks for. For `offline_access`, `mail`,
+             *     `urn:kernoid:data` and `urn:kernoid:data:tasks` they are asked in any case.
+             */
             consent_required?: boolean;
             /** @description Loaded in a frame when the person logs out through kernoid (Front-Channel Logout 1.0); HTTPS. */
             frontchannel_logout_uri?: string | null;

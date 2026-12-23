@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::{
     Oidc, OidcError, Result, TokenRequest, TokenResponse,
-    flow::{Grant, OFFLINE_SCOPE, revoke_family, scopes, store},
+    flow::{Grant, OFFLINE_SCOPE, require_consent, revoke_family, scopes, store},
     internal, lifetime, lookup_hash, random_secret,
 };
 
@@ -226,6 +226,7 @@ impl Oidc {
             checks: session.checks,
             session_expires: session.expires_at.to_jiff(),
         };
+        require_consent(&mut tx, &client, grant.account, &grant.scopes).await?;
         let (access_token, refresh_token) = self.issue(&mut tx, instance, &client, &grant).await?;
         tx.commit().await.map_err(store)?;
         self.respond(instance, client.id, &grant, access_token, refresh_token).await

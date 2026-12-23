@@ -32,6 +32,13 @@ pub const SCOPES: &[&str] = &[
 /// Refresh tokens that outlive the session (OpenID Connect Core, 11) – for applications that may ask for it, with the
 /// person's consent.
 pub const OFFLINE_SCOPE: &str = "offline_access";
+/// Scopes whose access tokens reach what a person has – their mail and their data: no application but kernoid's own
+/// gets one without the person's consent, whatever its options say (KPR 0023, 1).
+pub const PERSONAL_SCOPES: &[&str] = &[
+    kernoid_accounts::app_password::MAIL_SCOPE,
+    kernoid_accounts::app_password::DATA_SCOPE,
+    kernoid_accounts::app_password::TASKS_SCOPE,
+];
 /// Asks for the account's roles in the application's project, also when the project does not assert them anyway.
 pub const ROLES_SCOPE: &str = "urn:kernoid:project:roles";
 /// The claim with the project roles: `{"<role key>": {"<tenant id>": "<tenant name>"}}`, shaped like ZITADEL's
@@ -199,6 +206,44 @@ fn with_query(uri: &str, pairs: &[(&str, &str)]) -> Result<String> {
 
 pub(crate) fn store(error: sqlx::Error) -> OidcError {
     internal(error)
+}
+
+/// Which of `scopes` an application gets only with the person's consent: staying connected and reaching their data.
+/// None for kernoid's own apps, which the person installed to use this account – the client made with the instance,
+/// of no tenant, not one that calls itself so.
+fn scopes_needing_consent<'s>(application: &ApplicationInfo, scopes: &'s [String]) -> Vec<&'s str> {
+    if application.builtin {
+        return Vec::new();
+    }
+    let needs = |scope: &&str| *scope == OFFLINE_SCOPE || PERSONAL_SCOPES.contains(scope);
+    scopes.iter().map(String::as_str).filter(needs).collect()
+}
+
+/// Refuses tokens with scopes that need consent and are not in the one recorded: asked at the login, it is checked
+/// again wherever tokens are issued, as it may have been withdrawn since, or never been asked for.
+pub(crate) async fn require_consent(
+    connection: &mut sqlx::PgConnection,
+    application: &ApplicationInfo,
+    account: Uuid,
+    scopes: &[String],
+) -> Result<()> {
+    let needed = scopes_needing_consent(application, scopes);
+    if needed.is_empty() {
+        return Ok(());
+    }
+    let given = sqlx::query_scalar!(
+        "SELECT scopes FROM consents WHERE account_id = $1 AND application_id = $2",
+        account,
+        application.id,
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(store)?
+    .unwrap_or_default();
+    if needed.iter().all(|scope| given.iter().any(|agreed| agreed == scope)) {
+        return Ok(());
+    }
+    Err(OidcError::InvalidGrant("the person has not agreed to what the application asks for; log in again".into()))
 }
 
 /// Whether a redirect URI is one registered: the same – or, for the loopback addresses 127.0.0.1 and [::1] over HTTP,
@@ -447,10 +492,11 @@ impl Oidc {
         // A device's login is confirmed every time: the person may have been given a user code by someone else
         // (RFC 8628, 5.4).
         let asks_consent = request.device || request.prompt.iter().any(|value| value == "consent");
-        // kernoid's own apps need no consent to stay logged in: the person installed them to use this account.
+        // With prompt=none nobody was asked, so nobody can have agreed just now.
+        let consent = consent && !request.prompt.iter().any(|value| value == "none");
         if asks_consent
             || application.options.consent_required
-            || (!application.builtin && request.scopes.iter().any(|scope| scope == OFFLINE_SCOPE))
+            || !scopes_needing_consent(&application, &request.scopes).is_empty()
         {
             let given = self.identity.consent(session.account.id, application.id).await?.unwrap_or_default();
             let covered = request.scopes.iter().all(|scope| given.contains(scope));
@@ -675,6 +721,7 @@ impl Oidc {
             checks: session.checks,
             session_expires: session.expires_at.to_jiff(),
         };
+        require_consent(&mut tx, &client, grant.account, &grant.scopes).await?;
         let (access_token, refresh_token) = self.issue(&mut tx, instance, &client, &grant).await?;
         tx.commit().await.map_err(store)?;
         self.respond(instance, client.id, &grant, access_token, refresh_token).await
@@ -682,7 +729,8 @@ impl Oidc {
 
     /// Exchanges a refresh token for new tokens and the next refresh token. A refresh token is used once: one that
     /// comes back after it was used has been copied, and every token of its login is revoked (RFC 9700, 4.14.2).
-    /// An offline one (`offline_access`) does not need its session, but the consent it was given on.
+    /// An offline one (`offline_access`) does not need its session, but the consent it was given on; so do the scopes
+    /// that reach a person's data ([`PERSONAL_SCOPES`]), also in a token from before consent was asked for them.
     async fn refresh(&self, instance: &InstanceInfo, request: &TokenRequest) -> Result<TokenResponse> {
         let client_id = request.client_id.as_deref().ok_or(OidcError::InvalidClient)?;
         let client = self.authenticate_client(instance.id, client_id, request.client_secret.as_deref()).await?;
@@ -723,12 +771,11 @@ impl Oidc {
             return Err(OidcError::InvalidGrant("the refresh token has expired or its session ended".into()));
         }
         // Offline access ends when the application may no longer ask for it, or the consent is withdrawn.
-        // kernoid's own apps stay logged in without a consent given (see finish).
-        if found.offline && !client.builtin {
-            let given = self.identity.consent(found.account_id, client.id).await?.unwrap_or_default();
-            if !client.options.offline_access || !given.iter().any(|scope| scope == OFFLINE_SCOPE) {
-                return Err(OidcError::InvalidGrant("offline access is no longer granted".into()));
-            }
+        if found.offline && !client.builtin && !client.options.offline_access {
+            return Err(OidcError::InvalidGrant("offline access is no longer granted".into()));
+        }
+        if found.offline {
+            require_consent(&mut tx, &client, found.account_id, &[OFFLINE_SCOPE.to_owned()]).await?;
         }
         // A requirement switched on after the login applies to refreshing, too.
         if !kernoid_accounts::session::is_multi_factor(&found.checks)
@@ -750,6 +797,7 @@ impl Oidc {
                 asked
             }
         };
+        require_consent(&mut tx, &client, found.account_id, &scopes).await?;
         sqlx::query!("UPDATE refresh_tokens SET used_at = now() WHERE token_hash = $1", &lookup_hash(token)[..])
             .execute(&mut *tx)
             .await

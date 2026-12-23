@@ -26134,7 +26134,7 @@
           },
           "consent_required": {
             "type": "boolean",
-            "description": "Asks the person to agree before the first login."
+            "description": "Asks the person to agree before the first login, whatever the application asks for. For `offline_access`, `mail`,\n`urn:kernoid:data` and `urn:kernoid:data:tasks` they are asked in any case."
           },
           "frontchannel_logout_uri": {
             "type": [

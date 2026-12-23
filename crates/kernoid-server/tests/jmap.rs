@@ -691,6 +691,10 @@ async fn whoever_registers_with_a_foreign_address_has_tasks(pool: PgPool) {
     let session = format!("Bearer {}", parsed(&body)["token"].as_str().unwrap());
     let finish = format!("/v1/auth-requests/{asked}");
     let (status, _, body) = send(&app, request("POST", &finish, &session, "application/json", "{}".into())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(parsed(&body)["type"], "urn:kernoid:problem:consent-required");
+    let agreed = json!({ "consent": true }).to_string();
+    let (status, _, body) = send(&app, request("POST", &finish, &session, "application/json", agreed)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let code = query(parsed(&body)["callback_url"].as_str().unwrap_or_else(|| panic!("{body}")))["code"].clone();
     let exchange = kernoid_codec::percent::form::encode([

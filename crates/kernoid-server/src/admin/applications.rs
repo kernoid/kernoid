@@ -67,7 +67,8 @@ pub(crate) struct OptionsView {
     #[serde(default)]
     #[graphql(default)]
     offline_access: bool,
-    /// Asks the person to agree before the first login.
+    /// Asks the person to agree before the first login, whatever the application asks for. For `offline_access`, `mail`,
+    /// `urn:kernoid:data` and `urn:kernoid:data:tasks` they are asked in any case.
     #[serde(default)]
     #[graphql(default)]
     consent_required: bool,

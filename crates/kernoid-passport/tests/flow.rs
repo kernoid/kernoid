@@ -985,6 +985,114 @@ async fn offline_access_needs_consent_and_outlives_the_session(pool: PgPool) {
     assert!(matches!(setup.oidc.revoke_consent(alice, setup.app, "test").await, Err(OidcError::Identity(_))));
 }
 
+/// The scopes that reach a person's data: never without their consent, whatever the application's settings say.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn data_scopes_need_consent_in_every_flow(pool: PgPool) {
+    let setup = setup(&pool, Key::random().unwrap()).await;
+    let alice = setup.identity.session(setup.instance.id, &setup.session).await.unwrap().account.id;
+    assert!(!setup.oidc.application(setup.app).await.unwrap().options.consent_required);
+    let invalid_grant = |result: Result<_, OidcError>| matches!(result, Err(OidcError::InvalidGrant(_)));
+
+    // A consent without them does not count for them.
+    finish_with(&setup, "openid email", Some("consent"), true).await.unwrap();
+    for scope in ["mail", "urn:kernoid:data", "urn:kernoid:data:tasks"] {
+        let asked = format!("openid {scope}");
+        for prompt in [None, Some("none"), Some("login consent")] {
+            let refused = finish_with(&setup, &asked, prompt, false).await;
+            let relogin = prompt == Some("login consent");
+            assert!(
+                matches!(refused, Err(OidcError::ConsentRequired))
+                    || relogin && matches!(refused, Err(OidcError::LoginRequired)),
+                "{scope} {prompt:?}: {refused:?}"
+            );
+        }
+        // Nobody is asked with prompt=none, so nobody can have agreed.
+        let silent = finish_with(&setup, &asked, Some("none"), true).await;
+        assert!(matches!(silent, Err(OidcError::ConsentRequired)), "{scope}: {silent:?}");
+    }
+    assert_eq!(setup.identity.consent(alice, setup.app).await.unwrap().unwrap(), ["openid", "email"]);
+
+    // Agreed to one of them: that one, silently too, and no other.
+    let code = query(&finish_with(&setup, "openid mail", None, true).await.unwrap())["code"].clone();
+    finish_with(&setup, "openid mail", Some("none"), false).await.unwrap();
+    let more = finish_with(&setup, "openid mail urn:kernoid:data", None, false).await;
+    assert!(matches!(more, Err(OidcError::ConsentRequired)), "{more:?}");
+    let tokens = setup.oidc.token(&setup.instance, &token_request(&setup, &code)).await.unwrap();
+    let refresh = refresh_request(&setup, tokens.refresh_token.as_ref().unwrap());
+    let tokens = setup.oidc.token(&setup.instance, &refresh).await.unwrap();
+    assert_eq!(tokens.scope, "openid mail");
+
+    // A refresh token from before consent was asked for, or with more than was agreed to, renews only the rest.
+    let forget = |scopes: &'static [&'static str]| {
+        let scopes: Vec<String> = scopes.iter().map(|scope| (*scope).to_owned()).collect();
+        let (pool, app) = (pool.clone(), setup.app);
+        async move {
+            sqlx::query!(
+                "UPDATE consents SET scopes = $3 WHERE account_id = $1 AND application_id = $2",
+                alice,
+                app,
+                &scopes
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    let refresh = refresh_request(&setup, tokens.refresh_token.as_ref().unwrap());
+    forget(&["openid", "email"]).await;
+    assert!(invalid_grant(setup.oidc.token(&setup.instance, &refresh).await));
+    sqlx::query!("DELETE FROM consents").execute(&pool).await.unwrap();
+    assert!(invalid_grant(setup.oidc.token(&setup.instance, &refresh).await));
+    let rest = TokenRequest { scope: Some("openid".into()), ..refresh };
+    let rest = setup.oidc.token(&setup.instance, &rest).await.unwrap();
+    assert_eq!(rest.scope, "openid");
+    assert!(setup.identity.token_login(&rest.access_token, None).await.is_err());
+
+    // A code whose consent is gone before it is exchanged.
+    let code = query(&finish_with(&setup, "openid urn:kernoid:data", None, true).await.unwrap())["code"].clone();
+    forget(&["openid"]).await;
+    assert!(invalid_grant(setup.oidc.token(&setup.instance, &token_request(&setup, &code)).await));
+
+    // A device: asked every time, and the consent counts when it takes its tokens.
+    for kept in [true, false] {
+        setup.identity.revoke_consent(alice, setup.app, "test").await.unwrap();
+        let (app, secret) = (setup.app.to_string(), Some(setup.secret.as_str()));
+        let scope = Some("openid urn:kernoid:data");
+        let device = setup.oidc.device_authorization(&setup.instance, Some(&app), secret, scope).await.unwrap();
+        let id = setup.oidc.device_request(&setup.instance, &setup.session, &device.user_code).await.unwrap();
+        let refused = setup.oidc.finish(&setup.instance, &id, &setup.session, false).await;
+        assert!(matches!(refused, Err(OidcError::ConsentRequired)), "{refused:?}");
+        setup.oidc.finish(&setup.instance, &id, &setup.session, true).await.unwrap();
+        if !kept {
+            forget(&["openid"]).await;
+        }
+        let answer = setup.oidc.token(&setup.instance, &device_token_request(&setup, &device.device_code)).await;
+        if kept {
+            assert_eq!(setup.identity.data_token_login(&answer.unwrap().access_token).await.unwrap().id, alice);
+        } else {
+            assert!(invalid_grant(answer));
+        }
+    }
+}
+
+/// What makes an application kernoid's own is not its name, nor anything else a tenant can set.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_application_named_like_kernoids_own_asks_for_consent(pool: PgPool) {
+    let setup = setup(&pool, Key::random().unwrap()).await;
+    let client = setup.oidc.apps_client(setup.instance.id).await.unwrap().unwrap();
+    let own = setup.oidc.application(client).await.unwrap();
+    let redirects: Vec<String> = own.redirect_uris.iter().cloned().chain([CALLBACK.to_owned()]).collect();
+    let update = ApplicationUpdate {
+        name: Some(own.name.clone()),
+        redirect_uris: Some(redirects),
+        options: Some(own.options.clone()),
+        ..Default::default()
+    };
+    setup.oidc.update_application(setup.app, &update, "test").await.unwrap();
+    let refused = finish_with(&setup, "openid urn:kernoid:data", None, false).await;
+    assert!(matches!(refused, Err(OidcError::ConsentRequired)), "{refused:?}");
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn an_application_may_require_consent(pool: PgPool) {
     let setup = setup(&pool, Key::random().unwrap()).await;
@@ -1262,8 +1370,8 @@ async fn access_tokens_with_the_mail_scope_log_mail_programs_in(pool: PgPool) {
     let alice = setup.identity.session(setup.instance.id, &setup.session).await.unwrap().account.id;
     let without =
         setup.oidc.token(&setup.instance, &token_request(&setup, &code(&setup, "openid").await)).await.unwrap();
-    let with =
-        setup.oidc.token(&setup.instance, &token_request(&setup, &code(&setup, "openid mail").await)).await.unwrap();
+    let agreed = query(&finish_with(&setup, "openid mail", None, true).await.unwrap())["code"].clone();
+    let with = setup.oidc.token(&setup.instance, &token_request(&setup, &agreed)).await.unwrap();
 
     // Without the service mail, no mail login; then with the scope only, and for the token's own account only.
     setup.identity.revoke_service(alice, Service::Mail, "test").await.unwrap();

@@ -104,7 +104,8 @@ pub struct AppOptions {
     /// May ask for `offline_access`: refresh tokens that outlive the session (with the person's consent).
     #[serde(default)]
     pub offline_access: bool,
-    /// Asks the person before the first login (for applications of others).
+    /// Asks the person before the first login (for applications of others) – also for scopes that need no consent;
+    /// `offline_access` and those that reach the person's data always do.
     #[serde(default)]
     pub consent_required: bool,
     /// OpenID Connect Back-Channel Logout 1.0: kernoid posts a logout token here when a session ends.
