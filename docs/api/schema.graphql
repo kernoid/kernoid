@@ -2450,6 +2450,10 @@ type OwnPrivacy {
 	Whether it may ask for its own erasure. If not, the administrators of its tenant are the ones to ask.
 	"""
 	canRequestErasure: Boolean!
+	"""
+	For how many days its administrators can withdraw an erasure; 0: it begins at once and cannot be undone.
+	"""
+	graceDays: Int!
 }
 
 type Passkey {

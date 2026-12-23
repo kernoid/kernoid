@@ -327,7 +327,10 @@ async fn a_tenant_switches_off_that_people_ask_for_their_erasure(owner: PgPool) 
     // Allowed, unless somebody says otherwise.
     let (status, unset, view) = w.at(&officer, "GET", setting, None, Value::Null).await;
     assert_eq!((status, unset.as_deref(), view), (200, Some("\"0\""), json!({ "erasure": true })));
-    assert_eq!(w.call(&alice, "GET", own, Value::Null).await, (200, json!({ "can_request_erasure": true })));
+    assert_eq!(
+        w.call(&alice, "GET", own, Value::Null).await,
+        (200, json!({ "can_request_erasure": true, "grace_days": 14 }))
+    );
     let (status, before) = w.call(&alice, "POST", requests, erase()).await;
     assert_eq!(status, 201, "{before}");
 
@@ -347,7 +350,10 @@ async fn a_tenant_switches_off_that_people_ask_for_their_erasure(owner: PgPool) 
 
     // What was asked for before is still there, and can be withdrawn; asking again is refused, saying whom to ask –
     // and not only after another login.
-    assert_eq!(w.call(&alice, "GET", own, Value::Null).await.1, json!({ "can_request_erasure": false }));
+    assert_eq!(
+        w.call(&alice, "GET", own, Value::Null).await.1,
+        json!({ "can_request_erasure": false, "grace_days": 14 })
+    );
     let withdraw = format!("{requests}/{}/withdraw", before["id"].as_str().unwrap());
     assert_eq!(w.call(&alice, "POST", &withdraw, json!({})).await.1["state"], "withdrawn");
     sqlx::query!("UPDATE sessions SET created_at = created_at - interval '1 hour' WHERE account_id = $1", w.alice)
@@ -372,7 +378,7 @@ async fn a_tenant_switches_off_that_people_ask_for_their_erasure(owner: PgPool) 
     w.work(0).await;
     let archive = format!("{requests}/{}/export", export["id"].as_str().unwrap());
     assert_eq!(w.raw(&alice, "GET", &archive, Value::Null).await.0, 200);
-    assert_eq!(w.call(&eve, "GET", own, Value::Null).await.1, json!({ "can_request_erasure": true }));
+    assert_eq!(w.call(&eve, "GET", own, Value::Null).await.1, json!({ "can_request_erasure": true, "grace_days": 14 }));
     assert_eq!(w.call(&eve, "POST", requests, erase()).await.0, 201);
 
     // An administrator erases as before; and on again, people ask again.

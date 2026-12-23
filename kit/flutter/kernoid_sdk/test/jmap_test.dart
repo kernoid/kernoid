@@ -397,4 +397,19 @@ void main() {
     expect(of(['in-process', 'completed']), Progress.inProcess);
     expect(of(['', 'completed']), Progress.needsAction);
   });
+
+  test('invitations need an account with mail', () {
+    const own = {'name': 'a', 'isPersonal': true, 'accountCapabilities': <String, Object?>{}};
+    final session = JmapSession({
+      'accounts': {
+        'none': own,
+        'mail': {
+          ...own,
+          'accountCapabilities': {mailCapability: <String, Object?>{}},
+        },
+        'shared': {...own, 'isPersonal': false},
+      },
+    });
+    expect(['none', 'mail', 'shared'].map(session.canInvite), [false, true, true]);
+  });
 }

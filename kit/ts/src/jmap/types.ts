@@ -247,6 +247,7 @@ export type SetErrorType =
   | "tooManyKeywords"
   | "tooManyMailboxes"
   | "calendarHasEvent"
+  | "noSupportedScheduleMethods"
   | "addressBookHasContents"
   | "taskListHasTask"
   | "nodeHasChildren"

@@ -5939,8 +5939,10 @@ export interface components {
                 account?: string | null;
                 end?: components["schemas"]["DateTime"] | null;
                 id: string;
-                /** @description … or the kind of data, in the whole tenant. */
+                /** @description … or the kind of data, in the whole tenant … */
                 kind?: string | null;
+                /** @description … or one object, by its id. Programs set these; what is of the same kind and account is kept with it. */
+                object?: string | null;
                 reason: string;
                 set_at: components["schemas"]["DateTime"];
                 set_by: string;
@@ -5954,7 +5956,7 @@ export interface components {
                 basis: string;
                 /** @description As holds name it. */
                 kind: string;
-                /** @description `server`, `device` or `encrypted` – end to end, unreadable for the server. */
+                /** @description `server`, `device` or `end_to_end` – on the server, but encrypted end to end and unreadable for it. */
                 location: string;
                 purpose: string;
                 /** @description How long it is kept. */
@@ -6696,6 +6698,11 @@ export interface components {
         OwnPrivacyView: {
             /** @description Whether it may ask for its own erasure. If not, the administrators of its tenant are the ones to ask. */
             can_request_erasure: boolean;
+            /**
+             * Format: int32
+             * @description For how many days its administrators can withdraw an erasure; 0: it begins at once and cannot be undone.
+             */
+            grace_days: number;
         };
         PasskeyRpId: {
             /** @description One of the instance's domains or a parent domain of one. */
@@ -6792,8 +6799,10 @@ export interface components {
             account?: string | null;
             end?: components["schemas"]["DateTime"] | null;
             id: string;
-            /** @description … or the kind of data, in the whole tenant. */
+            /** @description … or the kind of data, in the whole tenant … */
             kind?: string | null;
+            /** @description … or one object, by its id. Programs set these; what is of the same kind and account is kept with it. */
+            object?: string | null;
             reason: string;
             set_at: components["schemas"]["DateTime"];
             set_by: string;
@@ -6803,7 +6812,7 @@ export interface components {
             basis: string;
             /** @description As holds name it. */
             kind: string;
-            /** @description `server`, `device` or `encrypted` – end to end, unreadable for the server. */
+            /** @description `server`, `device` or `end_to_end` – on the server, but encrypted end to end and unreadable for it. */
             location: string;
             purpose: string;
             /** @description How long it is kept. */

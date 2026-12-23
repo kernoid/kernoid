@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 
-import { address, localInput, me, withheld } from "../src/calendar/model.js";
+import { address, answer, type CalendarEvent, create, type EventForm, localInput, me, update, withheld } from "../src/calendar/model.js";
 import { LEVELS, formatSize, level, sortNodes } from "../src/files/model.js";
+import { type Jmap, JmapError, MAIL } from "../src/jmap.js";
 import { formatAddresses, parseAddresses } from "../src/mail/model.js";
 
 describe("addresses", () => {
@@ -29,6 +30,48 @@ describe("calendar helpers", () => {
     expect(me(event, ["bob@firma.example"])?.[0]).toBe("p1");
     expect(address({ calendarAddress: "mailto:carol@example.org" })).toBe("carol@example.org");
     expect(localInput(new Date(2026, 10, 2, 9, 5))).toBe("2026-11-02T09:05");
+  });
+});
+
+describe("events with participants", () => {
+  const form = (participants: string[]) =>
+    ({ calendar: { id: "c", accountId: "a" }, title: "Plans", allDay: false, start: "2026-11-02T09:00", end: "2026-11-02T10:00",
+      location: "", meeting: "", description: "", participants, repeat: "", seen: {} }) as unknown as EventForm;
+  const jmap = (capabilities: object, isPersonal = true, refuse = false) => {
+    const sent: { change: unknown; extra: unknown }[] = [];
+    const fake = {
+      session: { accounts: { a: { name: "a", isPersonal, isReadOnly: false, accountCapabilities: capabilities } } },
+      call: () => Promise.resolve({ list: [{ participants: { p: { calendarAddress: "mailto:bob@firma.example" }, q: { calendarAddress: "mailto:me@x.example" } } }] }),
+      set: (_using: string[], _type: string, _account: string, change: unknown, extra: unknown) => {
+        sent.push({ change, extra });
+        return refuse ? Promise.reject(new JmapError("noSupportedScheduleMethods")) : Promise.resolve({});
+      },
+    };
+    return { sent, jmap: fake as unknown as Jmap };
+  };
+  const nobody = /Nobody can be invited/;
+
+  it("are sent out from an account with mail", async () => {
+    const { sent, jmap: client } = jmap({ [MAIL]: {} });
+    await create(client, form(["bob@firma.example"]), "me@x.example");
+    expect(sent[0]?.extra).toEqual({ sendSchedulingMessages: true });
+  });
+
+  it("name nobody new without mail, and say why", async () => {
+    const { sent, jmap: client } = jmap({});
+    await expect(create(client, form(["bob@firma.example"]), "me@x.example")).rejects.toThrow(nobody);
+    await expect(update(client, { id: "e" } as CalendarEvent, form(["bob@firma.example", "eve@x.example"]), "me@x.example")).rejects.toThrow(nobody);
+    expect(sent).toEqual([]);
+    await create(client, form([]), "me@x.example");
+    await update(client, { id: "e" } as CalendarEvent, form(["bob@firma.example"]), "me@x.example");
+    await answer(client, "a", "e", "p", "accepted");
+    expect(sent.map((one) => one.extra)).toEqual(Array(3).fill({ sendSchedulingMessages: false }));
+  });
+
+  it("are the server's to refuse in a shared calendar", async () => {
+    const { sent, jmap: client } = jmap({}, false, true);
+    await expect(create(client, form(["bob@firma.example"]), "me@x.example")).rejects.toThrow(nobody);
+    expect(sent[0]?.extra).toEqual({ sendSchedulingMessages: true });
   });
 });
 

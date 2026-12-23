@@ -252,8 +252,7 @@ work the same: `K` unlocks them, `N` makes one, `🔒` marks what is in them, an
 editor chooses one for a new event or contact. Nobody can be invited from an encrypted calendar; an event or contact
 does not move into an encrypted collection or out of one; files are imported into the first one that is not encrypted,
 and what is saved to a file is not encrypted there. One event of a series can be changed or deleted here and shows so in
-the app for phones and computers – **the web app** does not read that yet: it shows the series as it was, and saving
-the event there undoes it.
+the web app and the app for phones and computers.
 
 `OPEN`: tasks written to a file or read from one,
 sharing a list from here.

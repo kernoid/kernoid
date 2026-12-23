@@ -321,6 +321,8 @@ pub(crate) struct PrivacyOwnRequestsView {
 pub(crate) struct OwnPrivacyView {
     /// Whether it may ask for its own erasure. If not, the administrators of its tenant are the ones to ask.
     can_request_erasure: bool,
+    /// For how many days its administrators can withdraw an erasure; 0: it begins at once and cannot be undone.
+    grace_days: u32,
 }
 
 /// One version of a text accounts agree to.
@@ -894,7 +896,10 @@ pub(crate) async fn own_requests(state: &AppState, instance: Uuid, token: &str) 
 /// What the account may ask for itself.
 pub(crate) async fn own_privacy(state: &AppState, instance: Uuid, token: &str) -> Answer<OwnPrivacyView> {
     let account = own(state, instance, token, false).await?;
-    Ok(OwnPrivacyView { can_request_erasure: of(state)?.own_erasure(instance, account.tenant).await? })
+    let privacy = of(state)?;
+    let can_request_erasure = privacy.own_erasure(instance, account.tenant).await?;
+    let grace_days = privacy.periods(instance, account.tenant).await?.grace_days;
+    Ok(OwnPrivacyView { can_request_erasure, grace_days })
 }
 
 /// One's own request to export or to erase – after a fresh login, which nobody is asked for in vain.

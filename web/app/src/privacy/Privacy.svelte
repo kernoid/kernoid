@@ -61,8 +61,11 @@
   async function erase(): Promise<void> {
     // Before the question, not after it.
     if (!(await recentLogin(HERE))) return;
+    const days = may.value?.grace_days ?? 0;
     const yes = await sure(
-      t("Erase your account and everything in it? You are logged out within minutes and cannot log in again. For the time your organisation has set, its administrators can still withdraw this; after that it cannot be undone."),
+      days > 0
+        ? t("Erase your account and everything in it? You are logged out within minutes and cannot log in again. Until {date} your administrators can still withdraw this; after that it cannot be undone.", { date: new Date(Date.now() + days * 86_400_000).toLocaleDateString(locale) })
+        : t("Erase your account and everything in it? It begins at once: you are logged out, and within minutes everything is gone for good. Nobody can withdraw this, your administrators neither."),
       t("Ask for erasure"),
       {
         details: [

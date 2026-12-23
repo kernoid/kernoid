@@ -20,6 +20,13 @@ describe("what the server refused", () => {
     expect(message(problemOf(503, "<html>"))).toBe("The server cannot reach its data right now. Try again later.");
   });
 
+  it("is not a matter of permissions where a hold is in force", () => {
+    expect(message(new JmapError("forbidden", "a hold is in force: this cannot be deleted for good"))).toBe(
+      "Your organisation has to keep this for now: a hold is in force. It cannot be deleted for good.",
+    );
+    expect(message(new JmapError("forbidden", "another reason"))).toBe("You are not allowed to do this. (another reason)");
+  });
+
   it("is told in the server's words if nothing is known of it", () => {
     expect(message(problem("brand-new", 418, "a teapot"))).toBe("a teapot");
     expect(message(problemOf(502, "Bad Gateway"))).toBe("502");

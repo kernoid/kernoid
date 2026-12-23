@@ -117,6 +117,9 @@ const REFUSALS: Record<string, Meaning> = {
   downloadFailed: ["The file could not be downloaded.", "more"],
 };
 
+/** How kernoid's words begin where a hold refuses a deletion (KPR 0020, 5.2): not a matter of permissions. */
+const HELD = "a hold is in force";
+
 /** A failure for the person: what it means in their language, and what the server said, in English, if that is more. */
 export function explain(failure: unknown): { text: string; detail?: string } {
   if (failure instanceof JmapError) return said(REFUSALS[failure.type], failure.description, failure.message);
@@ -126,6 +129,9 @@ export function explain(failure: unknown): { text: string; detail?: string } {
 }
 
 function said(meaning: Meaning | undefined, detail: string | undefined, otherwise: string): { text: string; detail?: string } {
+  if (meaning === NOT_ALLOWED && detail?.startsWith(HELD)) {
+    return { text: t("Your organisation has to keep this for now: a hold is in force. It cannot be deleted for good.") };
+  }
   if (!meaning) return { text: otherwise };
   return meaning[1] && detail ? { text: t(meaning[0]), detail } : { text: t(meaning[0]) };
 }

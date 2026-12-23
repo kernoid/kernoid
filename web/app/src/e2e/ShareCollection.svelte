@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- With whom a calendar or task list is shared, and what they may do in it (KPR 0004, 9 and 14); an encrypted one hands
-     over its key too (KPR 0006, 7). -->
+<!-- With whom a calendar, task list or address book is shared, and what they may do in it (KPR 0004, 9 and 14); an
+     encrypted one hands over its key too (KPR 0006, 7). -->
 <script lang="ts" generics="L extends Level">
   import Dialog from "../admin/ui/Dialog.svelte";
   import { useJmap } from "../app.svelte.js";

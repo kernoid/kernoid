@@ -118,6 +118,33 @@ mod tests {
         object
     }
 
+    /// The web app reads the same file (`web/app/test/series.test.ts`).
+    #[test]
+    fn the_web_app_finds_the_same() {
+        let known: Value = serde_json::from_str(include_str!("../tests/data/events-and-their-instances.json")).unwrap();
+        let at = |value: &Value| value.as_str().unwrap().parse::<Timestamp>().unwrap();
+        for zone in ["Europe/Berlin", "UTC", "America/Los_Angeles", "Pacific/Auckland"] {
+            let zone = TimeZone::get(zone).unwrap();
+            for event in known["events"].as_array().unwrap() {
+                let entry = object("e", read(event["entry"].clone()));
+                let found = between(&entry, at(&known["after"]), at(&known["before"]), &zone).unwrap();
+                let expected = event["instances"].as_array().unwrap();
+                assert_eq!(found.len(), expected.len(), "{}", event["about"]);
+                for (one, expected) in found.iter().zip(expected) {
+                    for key in ["recurrenceId", "title", "start", "utcStart"] {
+                        if let Some(value) = expected.get(key) {
+                            assert_eq!(one.get(key), Some(value), "{}: {key}", event["about"]);
+                        }
+                    }
+                    if let Some(place) = expected.get("place") {
+                        let locations = one["locations"].as_object().unwrap();
+                        assert_eq!(&locations.values().next().unwrap()["name"], place);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn what_repeats_is_told_by_its_instances() {
         let series = object(
