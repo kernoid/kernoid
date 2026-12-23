@@ -538,9 +538,11 @@ which checks nothing again (`ci.yml` does not run on tags and cannot publish: it
    Kubernetes examples, the Helm chart, `kernoid-operator crd`), `kernoid openapi`, and the changelog's section with
    the day of the release – in one commit, pushed to main.
 2. Once main's run of that commit passed (its image `sha-<commit>` is on ghcr.io), tag it `vX.Y.Z` and push the tag.
-3. `release.yml`: `release` gives that image the version's tags, `chart` pushes the chart, `upgrade` upgrades the
-   release before to the new image. Then `approve` waits, once for everything that follows: the environment `release` is the
-   only one with reviewers – it must exist with them before a tag, GitHub makes a missing one without. `crates` publishes the kit's crates (`kit/scripts/publish-order.sh`), the server's
+3. `release.yml`: `candidate` finds the images of that commit and checks the versions, `upgrade` upgrades the release
+   before to that image, by its digest. Then `approve` waits, once for everything that follows – before it nothing
+   carries the version in public: the environment `release` is the only one with reviewers – it must exist with them
+   before a tag, GitHub makes a missing one without. `images` gives those same images the version's tags, `chart` pushes
+   the chart. `crates` publishes the kit's crates (`kit/scripts/publish-order.sh`), the server's
    (`scripts/publish-order.sh`; it builds the WebAssembly and `web/` first and copies the builds into kernoid-web,
    `scripts/web-crate.sh`, published with `--allow-dirty`), then `kernoid-tui` and `kernoid-operator`; a version
    already on crates.io is skipped. A crate new to crates.io the maintainer publishes by hand the first time (or
@@ -565,7 +567,7 @@ crates of the other workspaces (the server on `kernoid-crypt`, `kernoid-pim`, `k
 in (`--config 'patch.crates-io.kernoid-pim.path="kit/pim"'`, the same for -mime, -crypt, -codec, -http and -markup) and `scripts/web-crate.sh`
 first, `--allow-dirty` for kernoid-web.
 
-`release` waits up to 90 minutes for main's run when the commit and the tag were pushed together, and refuses a tag
+`candidate` waits up to 90 minutes for main's run when the commit and the tag were pushed together, and refuses a tag
 on a commit that is not on main.
 
 ## The falkOSS starter pack
