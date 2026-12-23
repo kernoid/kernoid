@@ -4,6 +4,7 @@
 import { base64, e2e, lookup, OPENPGP, unlockedRing } from "../e2e/e2e.svelte.js";
 import { isHeld } from "../errors.js";
 import { type Jmap, JmapError, MAIL, SUBMISSION } from "../jmap.js";
+import { pointer } from "../patch.js";
 
 export interface Mailbox {
   id: string;
@@ -265,13 +266,23 @@ export async function setKeyword(jmap: Jmap, accountId: string, id: string, keyw
   await jmap.set([MAIL], "Email", accountId, { update: { [id]: { [`keywords/${keyword}`]: on ? true : null } } });
 }
 
-export async function move(jmap: Jmap, accountId: string, id: string, to: string): Promise<void> {
-  await jmap.set([MAIL], "Email", accountId, { update: { [id]: { mailboxIds: { [to]: true } } } });
-}
-
-/** Destroys emails for good, all it can. */
-export async function destroy(jmap: Jmap, accountId: string, ids: string[]): Promise<void> {
-  await jmap.destroy([MAIL], "Email", accountId, ids);
+/** Deletes emails of a mailbox for good, all it can. One that is in another mailbox, too, only leaves this one. */
+export async function destroy(jmap: Jmap, accountId: string, ids: string[], mailbox: string): Promise<void> {
+  const last: string[] = [];
+  for (let start = 0; start < ids.length; start += 200) {
+    const { list } = await jmap.call<{ list: Pick<EmailSummary, "id" | "mailboxIds">[] }>([MAIL], "Email/get", {
+      accountId,
+      ids: ids.slice(start, start + 200),
+      properties: ["mailboxIds"],
+    });
+    const elsewhere = list.filter((entry) => Object.keys(entry.mailboxIds).some((id) => id !== mailbox)).map((entry) => entry.id);
+    last.push(...ids.slice(start, start + 200).filter((id) => !elsewhere.includes(id)));
+    if (elsewhere.length > 0) {
+      const update = Object.fromEntries(elsewhere.map((id) => [id, { [pointer("mailboxIds", mailbox)]: null }]));
+      await jmap.set([MAIL], "Email", accountId, { update });
+    }
+  }
+  if (last.length > 0) await jmap.destroy([MAIL], "Email", accountId, last);
 }
 
 export async function upload(jmap: Jmap, accountId: string, file: File): Promise<Attachment> {
@@ -527,12 +538,12 @@ async function sendSealed(jmap: Jmap, draft: Draft, recipients: string[], drafts
 export async function unsend(jmap: Jmap, sent: Sent): Promise<void> {
   await jmap.set([MAIL, SUBMISSION], "EmailSubmission", sent.accountId, { update: { [sent.submissionId]: { undoStatus: "canceled" } } });
   try {
-    await destroy(jmap, sent.accountId, [sent.emailId]);
+    await jmap.destroy([MAIL], "Email", sent.accountId, [sent.emailId]);
   } catch (failure) {
     // Kept by a hold: it was not sent all the same, so it goes to the Trash instead.
     if (!isHeld(failure)) throw failure;
     const trash = (await mailboxes(jmap, sent.accountId)).find((box) => box.role === "trash");
-    if (trash) await moveMany(jmap, sent.accountId, [sent.emailId], trash.id);
+    if (trash) await jmap.set([MAIL], "Email", sent.accountId, { update: { [sent.emailId]: { mailboxIds: { [trash.id]: true } } } });
   }
 }
 
@@ -549,12 +560,12 @@ export async function updateMailbox(jmap: Jmap, accountId: string, id: string, c
 /** Destroys a mailbox; its emails go to the Trash first (they would be lost otherwise). */
 export async function destroyMailbox(jmap: Jmap, accountId: string, box: Mailbox, trash: Mailbox | undefined): Promise<void> {
   const ids = trash && box.totalEmails > 0 ? await idsIn(jmap, accountId, box.id) : [];
-  if (trash) await moveMany(jmap, accountId, ids, trash.id);
+  if (trash) await moveMany(jmap, accountId, ids, box.id, trash.id);
   try {
     await jmap.destroy([MAIL], "Mailbox", accountId, [box.id], { onDestroyRemoveEmails: !trash });
   } catch (failure) {
     // The folder stays – kept by a hold, say –, and so do its emails in it.
-    await moveMany(jmap, accountId, ids, box.id);
+    await moveMany(jmap, accountId, ids, trash?.id ?? box.id, box.id);
     throw failure;
   }
 }
@@ -569,17 +580,18 @@ async function idsIn(jmap: Jmap, accountId: string, mailbox: string): Promise<st
   }
 }
 
-/** Moves emails to another mailbox – out of every other. */
-export async function moveMany(jmap: Jmap, accountId: string, ids: string[], to: string): Promise<void> {
+/** Moves emails from one mailbox to another; other mailboxes they are in keep them. */
+export async function moveMany(jmap: Jmap, accountId: string, ids: string[], from: string, to: string): Promise<void> {
+  if (from === to) return;
   for (let start = 0; start < ids.length; start += 200) {
-    const update = Object.fromEntries(ids.slice(start, start + 200).map((id) => [id, { mailboxIds: { [to]: true } }]));
+    const update = Object.fromEntries(ids.slice(start, start + 200).map((id) => [id, { [pointer("mailboxIds", from)]: null, [pointer("mailboxIds", to)]: true }]));
     await jmap.set([MAIL], "Email", accountId, { update });
   }
 }
 
-/** Destroys every email in a mailbox (emptying the Trash), but what a hold keeps. */
+/** Empties a mailbox: what is in it goes for good, but what a hold keeps and what is in another mailbox, too. */
 export async function emptyMailbox(jmap: Jmap, accountId: string, mailbox: string): Promise<void> {
-  await destroy(jmap, accountId, await idsIn(jmap, accountId, mailbox));
+  await destroy(jmap, accountId, await idsIn(jmap, accountId, mailbox), mailbox);
 }
 
 export interface TreeEntry {

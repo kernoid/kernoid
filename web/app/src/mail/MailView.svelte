@@ -183,12 +183,13 @@
   function remove(ids: string[]): void {
     act(async () => {
       // As it is now: the question leaves time for the page to change.
-      const account = store;
-      if (!trash || inTrash) {
+      const [account, from, target] = [store, selected, trash];
+      if (!from) return;
+      if (!target || target.id === from) {
         if (inTrash && !(await sure(counted(ids.length, "Delete this email for good?", "Delete {count} emails for good?"), t("Delete for good")))) return;
-        await destroy(jmap, account, ids);
+        await destroy(jmap, account, ids, from);
       } else {
-        await moveMany(jmap, store, ids, trash.id);
+        await moveMany(jmap, account, ids, from, target.id);
       }
       open = undefined;
       chosen = [];
@@ -196,8 +197,10 @@
   }
 
   function moveTo(ids: string[], to: string): void {
+    const from = selected;
+    if (!from) return;
     act(async () => {
-      await moveMany(jmap, store, ids, to);
+      await moveMany(jmap, store, ids, from, to);
       open = undefined;
       chosen = [];
     });
@@ -399,7 +402,7 @@
             draggable="true"
             ondragstart={(event) => {
               const ids = picked ? chosen : [summary.id];
-              event.dataTransfer?.setData(EMAILS, JSON.stringify({ account: store, ids }));
+              event.dataTransfer?.setData(EMAILS, JSON.stringify({ account: store, box: selected, ids }));
               event.dataTransfer?.setData("text/plain", ids.length === 1 ? summary.subject || "" : t("{count} emails", { count: ids.length }));
               if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
             }}

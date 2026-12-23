@@ -32,6 +32,7 @@ describe("under a hold", () => {
     const ids = Array.from({ length: 1200 }, (_, index) => `m${index}`);
     const { jmap, calls } = server({
       "Email/query": ({ position, limit }) => ({ ids: ids.slice(position, position + limit) }),
+      "Email/get": (args) => ({ list: (args.ids as string[]).map((id) => ({ id, mailboxIds: { trash: true } })) }),
       "Email/set": refuse(["m3", "m1100"]),
     });
     const failure = await emptyMailbox(jmap, "a", "trash").catch((error: unknown) => error as NotDestroyed);
@@ -44,7 +45,7 @@ describe("under a hold", () => {
     const box = (id: string) => ({ id, totalEmails: 1 }) as Mailbox;
     await expect(destroyMailbox(jmap, "a", box("box"), box("trash"))).rejects.toMatchObject({ type: "forbidden" });
     const moves = calls.filter(([name]) => name === "Email/set").map(([, args]) => (args.update as Record<string, unknown>).m);
-    expect(moves).toEqual([{ mailboxIds: { trash: true } }, { mailboxIds: { box: true } }]);
+    expect(moves).toEqual([{ "mailboxIds/box": null, "mailboxIds/trash": true }, { "mailboxIds/trash": null, "mailboxIds/box": true }]);
   });
 
   it("an email taken back goes to the Trash", async () => {

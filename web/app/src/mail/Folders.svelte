@@ -4,7 +4,7 @@
      Emails dragged from the list – and folders dragged within the tree – are dropped onto a folder to move them there,
      a folder also onto "Folders" to move it to the top. -->
 <script lang="ts" module>
-  /** What the list puts into a drag: the account and the ids of the emails dragged (`{ account, ids }`). */
+  /** What the list puts into a drag: the account, the mailbox and the ids of the emails dragged (`{ account, box, ids }`). */
   export const EMAILS = "application/x-kernoid-emails";
   /** What the tree puts into a drag: the account and the id of the folder dragged (`account/id`). */
   export const FOLDER = "application/x-kernoid-mailbox";
@@ -106,9 +106,9 @@
     const emails = data.getData(EMAILS);
     const [from, folder] = data.getData(FOLDER).split("/");
     if (emails && target) {
-      const dragged = JSON.parse(emails) as { account: string; ids: string[] };
+      const dragged = JSON.parse(emails) as { account: string; box: string; ids: string[] };
       if (dragged.account !== account) return onerror(new Error(t("Emails move only within one mailbox.")));
-      act(() => moveMany(jmap, account, dragged.ids, target));
+      act(() => moveMany(jmap, account, dragged.ids, dragged.box, target));
     } else if (folder && from === account && folder !== target && !within(boxes, target, folder)) {
       act(() => updateMailbox(jmap, account, folder, { parentId: target }));
     }
