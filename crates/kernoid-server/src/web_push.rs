@@ -153,6 +153,17 @@ impl WebPush {
 
     /// Sends `payload` to `target`.
     pub async fn send(&self, target: &Target, payload: &Value, urgency: &str) -> Result<(), PushError> {
+        self.send_as(target, payload, urgency, None).await
+    }
+
+    /// With a topic the push service keeps only the newest message of it for a device that is away (RFC 8030, 5.4).
+    async fn send_as(
+        &self,
+        target: &Target,
+        payload: &Value,
+        urgency: &str,
+        topic: Option<&str>,
+    ) -> Result<(), PushError> {
         let url = url::Url::parse(&target.url).map_err(|error| PushError::Refused(error.to_string()))?;
         kernoid_passport::outbound::check_url(&url, self.allow_private).map_err(PushError::Refused)?;
         let vapid = self.vapid(self.instance_of_account(target.account).await?).await?;
@@ -163,6 +174,9 @@ impl WebPush {
             .header("TTL", TTL)
             .header("Urgency", urgency)
             .header("authorization", format!("vapid t={token}, k={}", vapid.public));
+        if let Some(topic) = topic {
+            request = request.header("Topic", topic);
+        }
         let plaintext = serde_json::to_vec(payload).map_err(|error| PushError::Refused(error.to_string()))?;
         request = match &target.keys {
             Some((public, auth)) => {
@@ -185,8 +199,8 @@ impl WebPush {
     }
 
     /// Sends and forgets a subscription the push service no longer knows.
-    async fn deliver(&self, target: &Target, payload: &Value, urgency: &str) {
-        match self.send(target, payload, urgency).await {
+    async fn deliver(&self, target: &Target, payload: &Value, urgency: &str, topic: Option<&str>) {
+        match self.send_as(target, payload, urgency, topic).await {
             Ok(()) => {}
             Err(PushError::Gone) => {
                 if let Err(error) = push::remove(&self.pool, target.id).await {
@@ -199,12 +213,31 @@ impl WebPush {
 
     /// Sends `message` to the subscriptions of `account` that want `kind` – no types, or this one among them.
     pub async fn tell(&self, account: Uuid, kind: &str, message: &Value, urgency: &str) -> sqlx::Result<()> {
-        for subscription in push::due(&self.pool, account).await? {
-            if subscription.types.as_ref().is_none_or(|types| types.iter().any(|wanted| wanted == kind)) {
-                self.deliver(&subscription.target, message, urgency).await;
-            }
+        for target in self.wanting(account, kind).await? {
+            self.deliver(&target, message, urgency, None).await;
         }
         Ok(())
+    }
+
+    /// Like [`WebPush::tell`], for a message that says all an older one of its kind said: a device that was away gets
+    /// the newest alone, and one that is sent twice once.
+    async fn tell_newest(&self, account: Uuid, kind: &str, message: &Value, urgency: &str) -> sqlx::Result<()> {
+        for target in self.wanting(account, kind).await? {
+            let topic = topic(target.id, kind, urgency);
+            self.deliver(&target, message, urgency, Some(&topic)).await;
+        }
+        Ok(())
+    }
+
+    /// The subscriptions of `account` that want `kind`.
+    async fn wanting(&self, account: Uuid, kind: &str) -> sqlx::Result<Vec<Target>> {
+        let wants = |types: &Option<Vec<String>>| types.as_ref().is_none_or(|types| types.iter().any(|t| t == kind));
+        Ok(push::due(&self.pool, account)
+            .await?
+            .into_iter()
+            .filter(|due| wants(&due.types))
+            .map(|due| due.target)
+            .collect())
     }
 
     /// Wakes the devices of whoever reaches an account that changed, until `stop`. At the start, and when changes
@@ -337,7 +370,7 @@ impl WebPush {
         }
         if !change.is_empty() {
             let urgency = if change.names(EMAIL_DELIVERY) { "high" } else { "normal" };
-            self.deliver(&due.target, &change.change(), urgency).await;
+            self.deliver(&due.target, &change.change(), urgency, None).await;
         }
         Ok(true)
     }
@@ -346,7 +379,7 @@ impl WebPush {
 impl Pusher for WebPush {
     fn verify(&self, target: Target, verification: Value) {
         let this = self.clone();
-        tokio::spawn(async move { this.deliver(&target, &verification, "normal").await });
+        tokio::spawn(async move { this.deliver(&target, &verification, "normal", None).await });
     }
 
     fn server_key(&self, tenant: Uuid) -> futures_util::future::BoxFuture<'_, Option<String>> {
@@ -388,9 +421,17 @@ impl kernoid_platform::notify::Pusher for WebPush {
                     "high"
                 }
             };
-            self.tell(account, NOTIFICATION, &change, urgency).await.map_err(|error| error.to_string())
+            self.tell_newest(account, NOTIFICATION, &change, urgency).await.map_err(|error| error.to_string())
         })
     }
+}
+
+/// The topic of a message to a subscription: at most 32 characters of base64url (RFC 8030, 5.4) that tell the push
+/// service nothing. A message that is not urgent does not take the place of one that is.
+fn topic(subscription: Uuid, kind: &str, urgency: &str) -> String {
+    // The id of a subscription is known to its account alone.
+    let hash = kernoid_crypt::secret::keyed(subscription.as_bytes(), format!("topic {kind} {urgency}").as_bytes());
+    URL_SAFE_NO_PAD.encode(&hash[..24])
 }
 
 /// The VAPID token (RFC 8292, 2): a JWT signed with ES256 for the push service's origin, valid for 12 hours.
@@ -413,6 +454,21 @@ mod tests {
 
     fn b64(text: &str) -> Vec<u8> {
         URL_SAFE_NO_PAD.decode(text).unwrap()
+    }
+
+    #[test]
+    fn a_topic_is_one_per_subscription_kind_and_urgency() {
+        let (one, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let first = topic(one, NOTIFICATION, "normal");
+        assert_eq!(first, topic(one, NOTIFICATION, "normal"));
+        // RFC 8030, 5.4: at most 32 characters of base64url.
+        assert_eq!(first.len(), 32);
+        assert!(first.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)));
+        for another in
+            [topic(other, NOTIFICATION, "normal"), topic(one, "Email", "normal"), topic(one, NOTIFICATION, "high")]
+        {
+            assert_ne!(first, another);
+        }
     }
 
     #[test]

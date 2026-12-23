@@ -254,8 +254,7 @@ impl World {
             content: NewContent::Texts { texts: [("en".to_owned(), texts)].into(), link: None },
             expires: None,
         };
-        let mut connection = self.stores.db.acquire().await.unwrap();
-        notify.send(&mut connection, notice).await.unwrap();
+        notify.send_now(notice).await.unwrap();
     }
 
     /// Fills every store of `account` with `marker`.

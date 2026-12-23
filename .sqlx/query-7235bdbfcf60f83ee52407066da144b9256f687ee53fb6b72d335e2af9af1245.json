@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT current_schema()::text",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "current_schema",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7235bdbfcf60f83ee52407066da144b9256f687ee53fb6b72d335e2af9af1245"
+}

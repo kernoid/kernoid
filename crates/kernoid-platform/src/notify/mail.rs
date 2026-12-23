@@ -19,6 +19,8 @@ pub(crate) struct Entry {
 /// A mail to write.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Letter {
+    /// Its `Message-ID`: the same if it has to be sent again.
+    pub id: String,
     pub from: String,
     pub to: String,
     pub subject: String,
@@ -91,6 +93,7 @@ impl Letter {
             .from(Address::from(self.from.as_str()))
             .to([Address::from(self.to.as_str())])
             .subject(self.subject)
+            .message_id(self.id)
             .header("Auto-Submitted", "auto-generated")
             .text_body(text)
             .html_body(html);
@@ -110,6 +113,7 @@ mod tests {
     #[test]
     fn texts_are_escaped_and_unsubscribe_is_one_click() {
         let letter = Letter {
+            id: "abc@firma.example".into(),
             from: "kernoid@firma.example".into(),
             to: "alice@firma.example".into(),
             subject: "A <b>test</b>".into(),
@@ -128,6 +132,7 @@ mod tests {
         let header = |name: &str| root.header(name).map(|value| value.unfolded().trim().to_owned());
         assert_eq!(header("List-Unsubscribe").as_deref(), Some("<https://login.firma.example/notify/unsubscribe/abc>"));
         assert_eq!(header("List-Unsubscribe-Post").as_deref(), Some("List-Unsubscribe=One-Click"));
+        assert_eq!(header("Message-ID").as_deref(), Some("<abc@firma.example>"));
         assert_eq!(header("Auto-Submitted").as_deref(), Some("auto-generated"));
         let html = root.body_html(0).unwrap_or_default();
         assert!(html.contains("&lt;script&gt;"), "{html}");

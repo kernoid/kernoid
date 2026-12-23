@@ -59,6 +59,8 @@ reactivates the account.
 - **Jobs in SQLite.** The queue and the runner protocol of `kernoid-platform` work in PostgreSQL and, with the new feature
   `sqlite`, in SQLite. Programs run `jobs::migrate(&Db::from(pool))` as the owner: it makes the tables or takes over those
   `jobs::MIGRATOR` made and adds an index. `kernoid migrate` does it for kernoid.
+- **Notifications in SQLite** (KPR 0019): the feature `notify` of `kernoid-platform` works in PostgreSQL and, with `sqlite`, in SQLite.
+  `Notify::send_now` sends in a transaction of its own, `Notify::listen` hears whose inbox changed.
 - **Devices without a server** (KPR 0012, 16 to 22): the devices of a space exchange it directly, at configured
   addresses – in a local network or a VPN – over mutual TLS 1.3 with the post-quantum key exchange, each proving a key of the
   roster; `kernoid_spaces::peer` (the feature `peer`). New among them: a roster that may fork and is resolved by rule,
@@ -283,6 +285,18 @@ reactivates the account.
 - **`kernoid_relay::node` is on `kernoid-db`**: `Node::new` takes a pool as before, or a `Db`. Tables and data stay; migration
   0140 renames an index. While a program is replaced process by process, two processes must not write as the same node:
   what the old one writes offline would be sent before what waits from the new one.
+- **Notifications are sent at least once** (KPR 0019, 2.1): no transaction waits for the mail server or a push service any more. A
+  delivery is leased for five minutes, sent, and recorded; a worker that stops in between leaves one that is sent again.
+  Such mails have the same `Message-ID`, and pushes of notifications a `Topic`. Sending one may take two minutes.
+  - `kernoid migrate` adds the recipient to `notify_deliveries` and fills it in steps, with new indexes; migrations in SQL are
+    not needed. **Processes of 0.9 may go on meanwhile:** what they store is delivered, by them or by this version, and
+    a notice still goes out once. Until the last of them is gone, mail they sent does not count towards the 20 an hour,
+    and clients connected to them hear of a notice this version stored only with the next change they hear of or when they ask.
+  - For programs that use the feature `notify`: run `notify::migrate(&Db::from(pool))` as the owner, after kernoid's migrations if they
+    are used. `Notify::new` takes a pool of either database or a `Db`; `send` and `write_preference` take a transaction of
+    either; `Notify::pool` (now `db`) and `with_mail_events` are gone – changes are announced always, on the channel
+    `kernoid_notices_<schema>`, which kernoid's feed hears. `NotifyError::Database` holds `kernoid_db::Error`; `is_database` says
+    whether the transaction is lost. `Mailer` and `Pusher` may be asked twice for one notice.
 - **The relay is on `kernoid-db`.** Protocol, tables and data stay, nothing is migrated. For programs that use `kernoid-relay`:
   `Relay::new` is called as before; `used`, `spaces`, `remove_space` and `remove_destroyed_vaults` fail with a `kernoid_db::Error`
   instead of sqlx's; `RelayError` no longer shows its status and text as fields. When writers keep getting in each other's way, the relay answers
@@ -303,6 +317,8 @@ reactivates the account.
 
 ### Fixed
 
+- **Notices could not be deleted, nor expired ones cleaned up, where kernoid runs as a role of its own** (Compose, Helm, the
+  operator): the statement needed a right on `notify_destroyed` the role never had.
 - **The relay could lose a large original**: of two uploads of the same one at the same time, the second left the object marked for
   removal, and the worker removed it an hour later though it was needed; and an original sent again within an hour of its
   removal was accepted though its object was about to go. The mark is taken back now, or the upload refused with 503.

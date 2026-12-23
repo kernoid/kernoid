@@ -29,6 +29,9 @@ A preference names a program and a kind – empty for every one – and says:
 | `quiet` | `{"start": "22:00", "end": "07:00"}`: nothing but urgent notices in between |
 | `timeZone` | an IANA name; UTC if unknown |
 
+Mail and push are sent at least once: if a worker of kernoid stops at the wrong moment, a mail may come a second time,
+with the same `Message-ID`.
+
 Mail carries a one-click unsubscribe (RFC 8058) for its kind. Security notices always go by mail and cannot be
 switched off.
 

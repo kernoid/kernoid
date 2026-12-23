@@ -80,7 +80,7 @@ impl TaskAlerts {
             if let (Some(notify), Some(text)) = (&self.notify, &alert.email) {
                 match notify.send(due.connection(), notice(&alert, text)).await {
                     Ok(_) => {}
-                    Err(error @ kernoid_platform::notify::NotifyError::Database(_)) => return Err(error.into()),
+                    Err(error) if error.is_database() => return Err(error.into()),
                     // Too many today, say: the others are still told.
                     Err(error) => tracing::warn!(%error, task = %alert.task, "the message about a task"),
                 }

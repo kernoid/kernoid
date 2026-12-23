@@ -263,7 +263,9 @@ across every program that logs in with it, and delivers by push and mail as the 
 program and kind, collections, quiet hours, mandatory and security kinds, content sealed so that the server cannot
 read it. A program declares its kinds and sends notices through kernoid's API with a service account holding its
 project role `notify` – see [Notifications]({{ '/notifications/' | relative_url }}#for-programs). The feature `notify`
-of `kernoid-platform` is the same engine for a program that builds it in; its tables come with kernoid's migrations.
+of `kernoid-platform` is the same engine for a program that builds it in, in PostgreSQL or SQLite: `notify::migrate` makes
+its tables. Its `Mailer` and `Pusher` are asked outside any transaction and may be asked twice for one notice, after a
+crash; `Notify::deliver_due` every few seconds, or a job queue (`with_jobs`), sends what is due.
 
 A program with kernoid's identity [built in](#kernoid-built-in) has notifications with it. It declares its kinds
 at the start and sends in the transaction of what they are about; the accounts read them in kernoid's web app or API:
@@ -276,6 +278,8 @@ let mut transaction = kernoid.state().db.begin().await?;
 notify.send(&mut transaction, notice).await?;                       // a NewNotice, its recipient an account's id
 transaction.commit().await?;
 ```
+
+Without anything to go with, `notify.send_now(notice)` sends in a transaction of its own.
 
 ### Privacy and retention
 
