@@ -218,6 +218,9 @@ impl Identity {
         )
         .fetch_optional(self.pool())
         .await?;
+        if row.is_some() {
+            crate::recognised::mark();
+        }
         Ok(row.map(|row| ScimClient { instance, tenant: row.tenant_id, token: row.id }))
     }
 

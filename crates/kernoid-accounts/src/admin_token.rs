@@ -134,6 +134,9 @@ impl Identity {
         )
         .fetch_optional(self.pool())
         .await?;
+        if row.is_some() {
+            crate::recognised::mark();
+        }
         Ok(row.map(|row| AdminToken {
             id: row.id,
             account: row.account,

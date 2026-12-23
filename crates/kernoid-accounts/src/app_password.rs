@@ -319,6 +319,7 @@ impl Identity {
         .fetch_optional(self.pool())
         .await?
         .ok_or(IdentityError::InvalidCredentials)?;
+        crate::recognised::mark();
         Ok(AppLogin { account: self.account_info(row.account_id).await?, tasks_only: !row.data, project: row.project })
     }
 

@@ -728,6 +728,7 @@ impl Oidc {
                 .map_err(internal)?
                 .ok_or(OidcError::InvalidClient)?;
                 if kernoid_crypt::secret::eq(&stored, &lookup_hash(secret)) {
+                    kernoid_accounts::recognised::mark();
                     Ok(application)
                 } else {
                     Err(OidcError::InvalidClient)

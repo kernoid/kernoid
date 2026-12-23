@@ -124,8 +124,10 @@ the limit names (by default 24 hours), until the scope stayed clean for that max
   forward or answer by themselves is not counted.
 - `mail.recipients_refused` counts recipients other servers refuse for good, and unknown local ones named at submission.
   It finds an account whose password was stolen before the installation's address is on block lists.
-- `requests.anonymous` counts requests without credentials before they are served, and those whose credentials were
-  refused (`401`) after; what authenticated requests do is not counted. An IPv6 client is its /64 network. The files of
+- `requests.anonymous` counts requests without credentials before they are served, and after it those whose credentials no
+  check recognised as a login – whatever the answer was: not every route asks who it is, and a header alone is no login.
+  What authenticated requests do is not counted. While an address is refused, it is served only requests with a session or
+  token that holds, or with credentials the process recognised in the last ten minutes. An IPv6 client is its /64 network. The files of
   the web apps, health checks and CORS preflights are free.
 
 **OPEN**, not built yet:

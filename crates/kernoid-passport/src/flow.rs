@@ -1135,6 +1135,7 @@ impl Oidc {
         .await
         .map_err(store)?
         .ok_or(OidcError::InvalidToken)?;
+        kernoid_accounts::recognised::mark();
         let mut claims = Claims::new();
         claims.insert("sub".into(), Value::String(row.id.to_string()));
         claims.insert(TENANT_CLAIM.into(), Value::String(row.tenant_id.to_string()));

@@ -47,6 +47,7 @@ pub mod password_link;
 pub mod project;
 pub mod provisioning;
 pub mod quota;
+pub mod recognised;
 pub mod registration;
 mod removal;
 pub mod role;

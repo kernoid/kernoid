@@ -263,7 +263,10 @@ impl Identity {
         .fetch_optional(self.pool())
         .await?;
         match row {
-            Some(row) => Ok(ServicePrincipal { account, secret: row.id, tenant: row.tenant_id }),
+            Some(row) => {
+                crate::recognised::mark();
+                Ok(ServicePrincipal { account, secret: row.id, tenant: row.tenant_id })
+            }
             None => Err(IdentityError::InvalidCredentials),
         }
     }

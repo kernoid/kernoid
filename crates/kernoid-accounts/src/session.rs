@@ -380,6 +380,7 @@ impl Identity {
         if !secret::eq(&row.token_hash, &lookup_hash(token)) || !row.account_active || !row.tenant_active {
             return Err(IdentityError::InvalidSession);
         }
+        crate::recognised::mark();
         Ok(SessionInfo {
             id: row.id,
             account: AccountInfo {

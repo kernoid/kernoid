@@ -384,6 +384,45 @@ async fn requests_without_a_login_are_bounded_per_address(owner: PgPool) {
     assert_eq!([tasks().await, tasks().await, tasks().await, tasks().await], [401, 401, 401, 429]);
 }
 
+/// What a request says of its login counts for nothing until the login is recognised.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_invented_login_does_not_lift_the_bound(owner: PgPool) {
+    let w = world(&owner, "anonymous_burst = 3\nanonymous_per_second = 1").await;
+    let query = json!({ "query": "{ __typename }" });
+    let login = json!({});
+    let mut from = 20;
+    // Routes that ask for no login, and GraphQL, which answers 200 whatever the login.
+    for (path, body) in [("/graphql", &query), ("/v1/sessions", &login)] {
+        for token in ["x", "ks1.0193a2b4-0000-7000-8000-000000000001.abc", "a.b.c"] {
+            from += 1;
+            let address = format!("192.0.2.{from}");
+            let mut told = Vec::new();
+            for _ in 0..5 {
+                told.push(w.send(&address, Some(token), "POST", path, body.clone()).await.status().as_u16());
+            }
+            assert!(told[..3].iter().all(|status| *status != 429), "{path} {token}: {told:?}");
+            assert_eq!(told[4], 429, "{path} {token}: {told:?}");
+        }
+    }
+    // A bounded address: whoever is logged in there goes on, also who was not seen before, whatever they ask for.
+    let (root, alice) = (w.login("root@firma.de").await, w.login("alice@firma.de").await);
+    let from = "192.0.2.21";
+    for _ in 0..3 {
+        for token in [&root, &alice] {
+            // Used up right before: what follows meets an address that is refused.
+            let mut asked = 0;
+            while w.send(from, None, "POST", "/graphql", query.clone()).await.status() != 429 {
+                asked += 1;
+                assert!(asked < 50, "never refused");
+            }
+            assert_eq!(w.send(from, Some("x"), "POST", "/graphql", query.clone()).await.status(), 429);
+            let account = json!({ "query": "{ me { id } }" });
+            assert_eq!(w.send(from, Some(token), "POST", "/graphql", account).await.status(), 200);
+            assert_eq!(w.send(from, Some(token), "GET", "/v1/account/app-passwords", Value::Null).await.status(), 200);
+        }
+    }
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_link_takes_so_many_files_an_hour(owner: PgPool) {
     let w = world(&owner, "link_uploads = 2").await;

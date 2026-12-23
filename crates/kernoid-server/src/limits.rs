@@ -25,6 +25,7 @@ use kernoid_accounts::{
     role::{Admin, Permission},
     version::Versioned,
 };
+use kernoid_crypt::secret;
 use kernoid_platform::limits::{Block, Count, Fails, LimitError, Limits, Meter, address_scope, calc::Rate};
 use serde::{Deserialize, Serialize};
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -40,6 +41,7 @@ use crate::{
     errors::{Answer, Code, Failure},
     forwarded::Client,
     graphql::DateTime,
+    instance,
 };
 
 const SENT: Meter = Meter { name: MAIL_SENT, window: 86_400, fails: Fails::Closed };
@@ -51,6 +53,8 @@ const LINK_UPLOADS: Meter = Meter { name: "link.uploads", window: 3600, fails: F
 const ANONYMOUS: &str = "requests.anonymous";
 /// Addresses a process remembers as refused.
 const REMEMBERED: usize = 10_000;
+/// How long credentials count as a login on routes that do not ask, and at an address that is refused.
+const RECOGNISED: Duration = Duration::from_secs(10 * 60);
 
 /// The limits of an installation: its defaults, and where they are counted. Cheap to clone.
 #[derive(Debug, Clone)]
@@ -62,6 +66,8 @@ pub struct InstallationLimits {
     anonymous: Option<Rate>,
     /// Addresses refused a moment ago, and when their next token is there: a flood is not worth a question each.
     refused: Arc<Mutex<HashMap<String, Instant>>>,
+    /// Hashes of credentials that were a login a moment ago, and until when that is believed.
+    recognised: Arc<Mutex<HashMap<[u8; 32], Instant>>>,
 }
 
 impl InstallationLimits {
@@ -79,6 +85,7 @@ impl InstallationLimits {
             link_uploads: bound(config.link_uploads),
             anonymous: (rate.burst > 0 && rate.per_second > 0).then_some(rate),
             refused: Arc::default(),
+            recognised: Arc::default(),
         }
     }
 
@@ -100,17 +107,39 @@ impl InstallationLimits {
         Ok(self.limits.take(&LINK_UPLOADS, 1, &[count]).await?)
     }
 
+    /// The refusal of an address that was refused a moment ago.
+    fn refused(&self, address: IpAddr) -> Option<Failure> {
+        let until = self.refused.lock().expect("no panic while locked").get(&address_scope(address)).copied()?;
+        let wait = until.checked_duration_since(Instant::now())?;
+        let mut failure = Failure::new(Code::TooManyAttempts, "too many requests, try again later");
+        failure.retry_after = Some(wait.as_secs() + 1);
+        Some(failure)
+    }
+
+    fn recognised(&self, credentials: &[u8; 32]) -> bool {
+        let recognised = self.recognised.lock().expect("no panic while locked");
+        recognised.get(credentials).is_some_and(|until| *until > Instant::now())
+    }
+
+    fn recognise(&self, credentials: [u8; 32]) {
+        let now = Instant::now();
+        let mut recognised = self.recognised.lock().expect("no panic while locked");
+        if recognised.len() >= REMEMBERED && !recognised.contains_key(&credentials) {
+            recognised.retain(|_, until| *until > now);
+        }
+        if recognised.len() < REMEMBERED || recognised.contains_key(&credentials) {
+            recognised.insert(credentials, now + RECOGNISED);
+        }
+    }
+
     /// Takes a token of a client address.
     async fn anonymous(&self, address: IpAddr) -> Answer<()> {
         // Without a known peer (a program's own listener) everyone would be the same.
         let Some(rate) = self.anonymous.filter(|_| !address.is_unspecified()) else { return Ok(()) };
         let scope = address_scope(address);
         let now = Instant::now();
-        let remembered = self.refused.lock().expect("no panic while locked").get(&scope).copied();
-        if let Some(wait) = remembered.and_then(|until| until.checked_duration_since(now)) {
-            let mut failure = Failure::new(Code::TooManyAttempts, "too many requests, try again later");
-            failure.retry_after = Some(wait.as_secs() + 1);
-            return Err(failure);
+        if let Some(refused) = self.refused(address) {
+            return Err(refused);
         }
         match self.limits.take_tokens(ANONYMOUS, Fails::Open, 1, &scope, rate).await {
             Err(LimitError::Refused(refusal)) => {
@@ -138,35 +167,104 @@ fn free(method: &Method, path: &str) -> bool {
         || under("/app")
 }
 
-fn has_credentials(headers: &HeaderMap) -> bool {
-    headers.contains_key(header::AUTHORIZATION) || cookie::from_cookie(headers).is_some()
+/// What a request logs in with: its `Authorization`, else the session cookie.
+enum Credentials {
+    Bearer(String),
+    Other(Vec<u8>),
 }
 
-/// Bounds the requests of a client address that come without credentials, before they are served, and those whose
-/// credentials were refused, after. What people who are logged in ask for is not counted, whoever shares their address.
-pub(crate) async fn anonymous(
-    State(limits): State<Option<InstallationLimits>>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let address = request.extensions().get::<Client>().map(|client| client.address);
-    let (Some(limits), Some(address)) = (limits, address) else { return next.run(request).await };
-    if free(request.method(), request.uri().path()) {
+impl Credentials {
+    fn of(headers: &HeaderMap) -> Option<Self> {
+        let Some(given) = headers.get(header::AUTHORIZATION) else {
+            return cookie::from_cookie(headers).map(Self::Bearer);
+        };
+        let bearer = given
+            .to_str()
+            .ok()
+            .and_then(|given| given.split_once(' '))
+            .filter(|(scheme, token)| scheme.eq_ignore_ascii_case("bearer") && !token.trim().is_empty());
+        Some(match bearer {
+            Some((_, token)) => Self::Bearer(token.trim().to_owned()),
+            None => Self::Other(given.as_bytes().to_vec()),
+        })
+    }
+
+    fn hash(&self) -> [u8; 32] {
+        match self {
+            Self::Bearer(token) => secret::lookup_hash(token),
+            Self::Other(given) => secret::lookup_hash(given),
+        }
+    }
+
+    /// Whether they are a session or a token that holds at the instance of the request: for routes that do not ask. What
+    /// takes a password's check is not tried here.
+    async fn hold(&self, state: &AppState, client: &Client) -> bool {
+        let Self::Bearer(token) = self else { return false };
+        let Ok(Some(instance)) = instance::of_request(&state.identity, Some(client)).await else { return false };
+        if token.starts_with("ks1.") {
+            return state.identity.session(instance.id, token).await.is_ok();
+        }
+        state.identity.app_token_login(token).await.is_ok_and(|login| login.account.instance == instance.id)
+            || state.identity.admin_token(instance.id, token).await.is_ok_and(|token| token.is_some())
+            || state.oidc.verify_service_token(&instance, token).await.is_ok()
+    }
+}
+
+/// The relay's requests are signed, each anew, and it checks them itself (KPR 0012, 4): what it took was a login. Two
+/// routes take records from those who are not in the space yet, whatever they say of themselves.
+fn relay_took(method: &Method, path: &str, status: StatusCode) -> Option<bool> {
+    path.strip_prefix("/relay/")?;
+    let open = *method == Method::POST && (path.ends_with("/requests") || path.ends_with("/roster"));
+    let refused = matches!(status.as_u16(), 400 | 401 | 403 | 404);
+    Some(!open && !refused)
+}
+
+/// Bounds the requests of a client address that come without a login: those without credentials before they are served,
+/// and those whose credentials were not recognised as a login after – whatever they were answered, since not every route
+/// asks who it is. What people who are logged in ask for is not counted, whoever shares their address.
+pub(crate) async fn anonymous(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let client = request.extensions().get::<Client>().cloned();
+    let (Some(limits), Some(client)) = (state.limits.as_ref(), client) else { return next.run(request).await };
+    let (method, path) = (request.method().clone(), request.uri().path().to_owned());
+    if free(&method, &path) {
         return next.run(request).await;
     }
-    if !has_credentials(request.headers()) {
+    let address = client.address;
+    let Some(credentials) = Credentials::of(request.headers()) else {
         return match limits.anonymous(address).await {
             Ok(()) => next.run(request).await,
             Err(refused) => refused.into_response(),
         };
-    }
-    let response = next.run(request).await;
-    if response.status() == StatusCode::UNAUTHORIZED
-        && let Err(refused) = limits.anonymous(address).await
+    };
+    let hash = credentials.hash();
+    // An address that is refused is served what comes with a login only. The relay's are each new: it has to look.
+    if let Some(refused) = limits.refused(address)
+        && relay_took(&method, &path, StatusCode::OK) != Some(true)
+        && !limits.recognised(&hash)
+        && !credentials.hold(&state, &client).await
     {
         return refused.into_response();
     }
-    response
+    let (response, recognised) = kernoid_accounts::recognised::watched(next.run(request)).await;
+    let status = response.status();
+    if recognised {
+        limits.recognise(hash);
+        return response;
+    }
+    let login = match relay_took(&method, &path, status) {
+        Some(took) => took,
+        None => {
+            status != StatusCode::UNAUTHORIZED && (limits.recognised(&hash) || credentials.hold(&state, &client).await)
+        }
+    };
+    if login {
+        return response;
+    }
+    match limits.anonymous(address).await {
+        // What was done is answered: only an answer that says nothing gives way.
+        Err(refused) if status == StatusCode::UNAUTHORIZED => refused.into_response(),
+        _ => response,
+    }
 }
 
 // --- the tenants' limits --------------------------------------------------------------------------------------------
@@ -600,9 +698,7 @@ pub(crate) async fn remove_block(
 
 #[cfg(test)]
 mod tests {
-    use axum::http::Method;
-
-    use super::free;
+    use super::*;
 
     #[test]
     fn only_static_files_and_checks_are_free() {
@@ -625,5 +721,36 @@ mod tests {
         assert_eq!(LimitScope::Tenant.key(tenant), sending::tenant_scope(tenant));
         assert_eq!(LimitScope::Accounts.key(tenant), sending::accounts_scope(tenant));
         assert_eq!(LimitScope::Account(account).key(tenant), sending::account_scope(account));
+    }
+
+    #[test]
+    fn what_the_relay_took_was_a_login_except_where_anyone_may_write() {
+        let space = "/relay/acme/v2/spaces/1";
+        let took = |method: Method, path: &str, status: u16| {
+            relay_took(&method, &format!("{space}{path}"), StatusCode::from_u16(status).unwrap())
+        };
+        assert_eq!(took(Method::GET, "/roster", 200), Some(true));
+        assert_eq!(took(Method::POST, "/streams/2/records", 409), Some(true));
+        assert_eq!(took(Method::GET, "/roster", 401), Some(false));
+        assert_eq!(took(Method::GET, "/streams/2/records", 404), Some(false));
+        assert_eq!(took(Method::POST, "/requests", 201), Some(false));
+        assert_eq!(took(Method::POST, "/roster", 201), Some(false));
+        assert_eq!(relay_took(&Method::GET, "/v1/account", StatusCode::OK), None);
+    }
+
+    #[test]
+    fn credentials_are_the_header_and_only_without_one_the_cookie() {
+        let of = |headers: &[(header::HeaderName, &'static str)]| {
+            let headers: HeaderMap =
+                headers.iter().map(|(name, value)| (name.clone(), header::HeaderValue::from_static(value))).collect();
+            Credentials::of(&headers).map(|credentials| credentials.hash())
+        };
+        let (cookie, bearer) =
+            ((header::COOKIE, "kernoid-session=ks1.a.b"), (header::AUTHORIZATION, "bearer  ks1.a.b"));
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(std::slice::from_ref(&cookie)), of(&[bearer]));
+        assert_ne!(of(&[cookie.clone(), (header::AUTHORIZATION, "x")]), of(&[cookie]));
+        // A scheme without anything is something nobody recognises, not nothing.
+        assert!(of(&[(header::AUTHORIZATION, "Bearer")]).is_some());
     }
 }
