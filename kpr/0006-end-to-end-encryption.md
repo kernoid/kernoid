@@ -152,6 +152,18 @@ Sieve, the spam filter and the malware scan and **before** it is stored:
 The apps decrypt in the client: the summary for lists, the message for reading (parsed with `kernoid-mime`, the same
 parser as the server). Text search over encrypted mail happens in the app over what it decrypted.
 
+**Whom an app names as the sender.** A message has a `From` outside, which SPF, DKIM and DMARC looked at, and one
+inside the encryption, which nobody checked. The signature is checked against the keys of the address outside, so:
+
+- The addresses are compared, without regard to ASCII case; display names are not. If both fields name the same
+  addresses, or there is none inside, the sender is theirs.
+- If they differ, the app MUST show the sender outside, MUST NOT show the one inside as the sender, and SHOULD warn that
+  the message names another one.
+- "Signed by the sender" is said only of the sender shown, and only if that is a single address, one of whose keys made
+  the signature. A message without a `From` outside is signed by nobody the app can name.
+
+This is one function for every client, `kernoid_crypt::openpgp::mime::sender`.
+
 ## 6. Files: vaults
 
 A **vault** is a directory whose content only its members can read. It is chosen when the directory is made and

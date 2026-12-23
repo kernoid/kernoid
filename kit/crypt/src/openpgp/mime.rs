@@ -4,11 +4,14 @@
 //! `protected-headers="v1"`, and the outer message keeps the header fields delivery, threads and sorting need – with
 //! the subject replaced by `[...]` and recorded in `HP-Outer`.
 
+use std::collections::BTreeSet;
+
 use kernoid_mime::Message;
 use rand::{Rng, rngs::OsRng};
 
 use super::{
     Error, PublicKey, Result, SecretKey,
+    compose::Mailbox,
     message::{self, Decrypted},
 };
 
@@ -80,6 +83,48 @@ pub fn is_encrypted(raw: &[u8]) -> bool {
 pub fn decrypt_message(raw: &[u8], keys: &[&SecretKey], senders: &[&PublicKey]) -> Result<Decrypted> {
     let payload = encrypted_payload(raw).ok_or(Error::NotEncrypted)?;
     message::decrypt(&payload, keys, senders)
+}
+
+/// Whom an app names as the sender of an encrypted message ([`sender`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sender {
+    /// The addresses to show as `From`.
+    pub from: Vec<Mailbox>,
+    /// Whether the message is signed by a key of the sender in `from`.
+    pub verified: bool,
+    /// The `From` inside the encryption, if it names somebody else than the one outside: not to be shown as the
+    /// sender, only in a warning – whoever encrypted the message wrote it, and no check of the mail's origin saw it.
+    pub claimed: Option<Vec<Mailbox>>,
+}
+
+/// Whom an app shows as the sender of a decrypted message, and whether its signature is theirs – the one rule of
+/// every client (KPR 0006, 5.4; RFC 9788 has clients distrust a differing `From`).
+///
+/// `outer` is the `From` of the message as delivered: what SPF, DKIM and DMARC looked at, and **whose keys `opened`
+/// was checked against** ([`decrypt_message`]'s `senders`). `inner` is the `From` inside the encryption
+/// ([`compose::parse`](super::compose::parse)).
+///
+/// - Both name the same addresses, in any order: the inner one is shown, with its names.
+/// - The inner one is missing: the outer one.
+/// - They differ, or the outer one is missing: the outer one, and the inner one is `claimed`.
+/// - The signature counts only for one address: with several, nobody knows here whose key it was.
+///
+/// Addresses are compared without regard to ASCII case, and nothing else is made equal: what is spelled differently
+/// is somebody else. Names are never compared – they say what their writer likes, addresses among it.
+pub fn sender(outer: &[Mailbox], inner: &[Mailbox], opened: &Decrypted) -> Sender {
+    let (outside, inside) = (distinct(outer), distinct(inner));
+    let differs = !inside.is_empty() && inside != outside;
+    Sender {
+        from: if differs || inside.is_empty() { outer.to_vec() } else { inner.to_vec() },
+        verified: opened.signed && opened.verified_by.is_some() && outside.len() == 1,
+        claimed: differs.then(|| inner.to_vec()),
+    }
+}
+
+/// The addresses of a field, each once.
+fn distinct(list: &[Mailbox]) -> BTreeSet<String> {
+    list.iter().map(|m| m.email.trim().to_ascii_lowercase()).filter(|email| !email.is_empty()).collect()
 }
 
 /// What an app shows of a message in a list (KPR 0006, 5.2).
