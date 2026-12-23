@@ -31,12 +31,12 @@ mod vacation;
 
 pub use access::{Access, Rights, SharedStore};
 pub use changes::{Changes, ObjectType};
-pub use deliver::{Delivered, Delivery, Recipient, without_subaddress};
+pub use deliver::{Arrival, Delivered, Delivery, Recipient, without_subaddress};
 pub use email::{EmailInfo, EmailQuery, Imported, Keyword, NewEmail};
 pub use imap::{MailboxEntry, Removed};
 pub use mailbox::{MailboxInfo, MailboxUpdate, NewMailbox, Role};
 pub use mbox::{MboxImport, MboxMessage, mbox_entry, read_mbox};
-pub use outbox::{Batch, Leased, Outgoing, QueuedRecipient};
+pub use outbox::{Batch, Failure, Leased, Outgoing, QueuedRecipient, Unreported};
 pub use parse::{Mailbox as AddressInfo, search_query};
 pub use scripts::{SieveScript, check_script};
 pub use settings::{MAX_UNDO_SEND_SECONDS, MailSettings};
@@ -94,6 +94,21 @@ pub enum MailError {
 }
 
 pub type Result<T> = std::result::Result<T, MailError>;
+
+impl MailError {
+    /// Whether the same may work later: the database, object storage or a scanner failed – not what was asked for.
+    pub fn is_temporary(&self) -> bool {
+        matches!(
+            self,
+            Self::Store(_)
+                | Self::Blob(_)
+                | Self::Encryption(_)
+                | Self::Sending(_)
+                | Self::Missed(_)
+                | Self::Refused(kernoid_store::scan::Refused::Unavailable)
+        )
+    }
+}
 
 /// Limits of the mail store, from `[mail]` and `[smtp]` in the configuration.
 #[derive(Debug, Clone, Copy)]

@@ -11,7 +11,7 @@ use std::{
 };
 
 use jiff::Timestamp;
-use kernoid_mail::{Delivery, Leased, Mail, Outgoing, Recipient};
+use kernoid_mail::{Delivery, Failure, Leased, Mail, MailError, Outgoing, Recipient, Unreported};
 use kernoid_passport::outbound::Reach;
 use rustls::pki_types::ServerName;
 use tokio_util::sync::CancellationToken;
@@ -19,13 +19,18 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Dns,
     client::{self, Client, ClientError},
-    dsn::{self, Failure},
+    dsn,
 };
 
 /// How long a worker holds the recipients it took.
 const LEASE: jiff::SignedDuration = jiff::SignedDuration::from_mins(10);
+/// How often it says that it still has them, while a slow server takes its time.
+const RENEW: Duration = Duration::from_secs(3 * 60);
 /// Recipients taken at once.
 const BATCH: i64 = 100;
+/// Domains delivered to at the same time, each over one connection: a server that does not answer holds up its own mail
+/// only.
+const DOMAINS: usize = 20;
 /// How often the worker looks for due mail when it found none.
 const POLL: Duration = Duration::from_secs(15);
 
@@ -178,91 +183,137 @@ impl Outbound {
 
     /// Delivers what is due until `stop`.
     pub async fn run(self, stop: CancellationToken) {
+        let mut running = Running::default();
         loop {
-            match self.deliver_due().await {
-                Ok(0) => {}
-                Ok(handled) => tracing::debug!(handled, "delivered queued recipients"),
-                Err(error) => tracing::warn!(%error, "delivering the queue failed; trying again later"),
+            // What became due meanwhile goes out while others are still waited for.
+            if !stop.is_cancelled()
+                && let Err(error) = self.start_due(&mut running).await
+            {
+                tracing::warn!(%error, "delivering the queue failed; trying again later");
+            }
+            if let Err(error) = self.tell_senders().await {
+                tracing::warn!(%error, "telling senders what could not be delivered; trying again later");
             }
             tokio::select! {
-                () = stop.cancelled() => return,
+                Some(_) = running.next() => {}
+                () = stop.cancelled(), if running.is_empty() || !stop.is_cancelled() => {
+                    if running.is_empty() {
+                        return;
+                    }
+                }
                 () = tokio::time::sleep(POLL) => {}
             }
         }
     }
 
-    /// Delivers every recipient that is due now; returns how many were handled.
-    pub async fn deliver_due(&self) -> Result<usize, kernoid_mail::MailError> {
+    /// Delivers every recipient that is due now, and tells the senders what failed; returns how many recipients were
+    /// handled.
+    pub async fn deliver_due(&self) -> Result<usize, MailError> {
+        let mut running = Running::default();
         let mut handled = 0;
-        while let Some(batch) = self.0.mail.lease_due(LEASE, BATCH).await? {
-            handled += batch.recipients.len();
-            self.deliver_batch(&batch.domain, batch.recipients).await;
+        loop {
+            self.start_due(&mut running).await?;
+            match running.next().await {
+                Some(recipients) => handled += recipients,
+                None => break,
+            }
         }
+        self.tell_senders().await?;
         Ok(handled)
     }
 
+    /// Starts delivering to the domains with due mail, as many as there is room for.
+    async fn start_due(&self, running: &mut Running) -> Result<(), MailError> {
+        while running.tasks.len() < DOMAINS {
+            let busy: Vec<String> = running.domains.values().cloned().collect();
+            let Some(batch) = self.0.mail.lease_due(LEASE, BATCH, &busy).await? else { break };
+            let (this, domain) = (self.clone(), batch.domain.clone());
+            let task = running.tasks.spawn(async move {
+                let count = batch.recipients.len();
+                this.deliver_batch(&batch.domain, batch.recipients).await;
+                count
+            });
+            running.domains.insert(task.id(), domain);
+        }
+        Ok(())
+    }
+
+    /// Delivers to one domain, and says from time to time that it still does.
     async fn deliver_batch(&self, domain: &str, recipients: Vec<Leased>) {
+        let Some(lease) = recipients.first().map(|recipient| recipient.lease) else { return };
+        let renewing = async {
+            loop {
+                tokio::time::sleep(RENEW).await;
+                if let Err(error) = self.0.mail.renew_lease(lease, LEASE).await {
+                    tracing::warn!(%error, "holding on to recipients being delivered");
+                }
+            }
+        };
+        tokio::select! {
+            () = self.deliver_to(domain, recipients) => {}
+            () = renewing => {}
+        }
+    }
+
+    async fn deliver_to(&self, domain: &str, recipients: Vec<Leased>) {
         let mut by_message: BTreeMap<uuid::Uuid, Vec<Leased>> = BTreeMap::new();
         for recipient in recipients {
             by_message.entry(recipient.message).or_default().push(recipient);
         }
-        let mut outcomes: Vec<(Leased, Outcome)> = Vec::new();
         match self.routes(domain).await {
             Err(RouteError::Permanent(reason)) => {
-                for recipient in by_message.into_values().flatten() {
+                let outcomes = by_message.into_values().flatten().map(|recipient| {
                     let failure = Failure {
                         recipient: recipient.address.clone(),
                         remote: None,
                         reason: reason.clone(),
                         code: None,
                     };
-                    outcomes.push((recipient, Outcome::Failed(failure)));
-                }
+                    (recipient, Outcome::Failed(failure))
+                });
+                self.record(outcomes.collect()).await;
             }
-            Err(RouteError::Temporary(reason)) => {
-                outcomes.extend(by_message.into_values().flatten().map(|r| (r, Outcome::Retry(reason.clone()))));
-            }
-            Ok(hops) => outcomes = self.deliver_over(&hops, by_message).await,
+            Err(RouteError::Temporary(reason)) => self.put_off(by_message.into_values().flatten(), &reason).await,
+            Ok(hops) => self.deliver_over(&hops, by_message).await,
         }
-        self.record(outcomes).await;
     }
 
-    /// Opens a session over the first hop that answers and delivers every message through it.
-    async fn deliver_over(&self, hops: &[Hop], messages: BTreeMap<uuid::Uuid, Vec<Leased>>) -> Vec<(Leased, Outcome)> {
+    async fn put_off(&self, recipients: impl Iterator<Item = Leased>, reason: &str) {
+        self.record(recipients.map(|recipient| (recipient, Outcome::Retry(reason.to_owned()))).collect()).await;
+    }
+
+    /// Opens a session over the first hop that answers and delivers every message through it. Each message's results are
+    /// recorded before the next one is sent.
+    async fn deliver_over(&self, hops: &[Hop], messages: BTreeMap<uuid::Uuid, Vec<Leased>>) {
         let mut last_error = String::from("no mail server could be reached");
         for hop in hops {
             let Some(mut client) = self.open(hop, &mut last_error).await else { continue };
-            let mut outcomes = Vec::new();
-            let mut broken = false;
-            for (id, recipients) in messages {
-                if broken {
-                    outcomes.extend(recipients.into_iter().map(|r| (r, Outcome::Retry(last_error.clone()))));
-                    continue;
-                }
+            let mut messages = messages.into_iter();
+            while let Some((id, recipients)) = messages.next() {
                 let tenant = recipients[0].tenant;
                 let raw = match self.0.mail.outbound_message(tenant, id).await {
                     Ok(raw) => self.signed(raw).await,
                     Err(error) => {
                         let reason = format!("the message could not be read: {error}");
-                        outcomes.extend(recipients.into_iter().map(|r| (r, Outcome::Retry(reason.clone()))));
+                        self.put_off(recipients.into_iter(), &reason).await;
                         continue;
                     }
                 };
                 match self.send(&mut client, &hop.host, &raw, recipients).await {
-                    Ok(results) => outcomes.extend(results),
+                    Ok(results) => self.record(results).await,
+                    // The connection is gone: the others wait for the next one.
                     Err((results, error)) => {
-                        last_error = error;
-                        broken = true;
-                        outcomes.extend(results);
+                        self.record(results).await;
+                        let reason = format!("{}: {error}", hop.host);
+                        self.put_off(messages.flat_map(|(_, recipients)| recipients), &reason).await;
+                        return;
                     }
                 }
             }
-            if !broken {
-                client.quit().await;
-            }
-            return outcomes;
+            client.quit().await;
+            return;
         }
-        messages.into_values().flatten().map(|r| (r, Outcome::Retry(last_error.clone()))).collect()
+        self.put_off(messages.into_values().flatten(), &last_error).await;
     }
 
     /// One message over an open session. On a broken connection, the recipients not done yet come back with the
@@ -491,114 +542,166 @@ impl Outbound {
             .collect()
     }
 
-    /// Writes each recipient's result, bounces what failed, and removes messages that are done.
+    /// Writes each recipient's result, and removes messages that are done. Of what failed the senders are told next
+    /// ([`Outbound::tell_senders`]).
     async fn record(&self, outcomes: Vec<(Leased, Outcome)>) {
         let mail = &self.0.mail;
-        let mut failures: BTreeMap<uuid::Uuid, (Leased, Vec<Failure>)> = BTreeMap::new();
-        let mut messages = std::collections::BTreeSet::new();
+        let mut messages = std::collections::BTreeMap::new();
         for (recipient, outcome) in outcomes {
             // What happened, for whoever runs kernoid: the recipient's domain only, never the address.
             let domain = recipient.address.rsplit_once('@').map_or("", |(_, domain)| domain).to_owned();
-            match &outcome {
-                Outcome::Delivered => tracing::info!(%domain, message = %recipient.message, "delivered"),
-                Outcome::Retry(reason) => {
-                    tracing::info!(%domain, message = %recipient.message, attempt = recipient.attempts + 1, %reason, "delivery deferred")
-                }
-                Outcome::Failed(failure) => {
-                    tracing::warn!(%domain, message = %recipient.message, reason = %failure.reason, "delivery failed; bouncing")
-                }
-            }
+            let (_, refused) =
+                messages.entry(recipient.message).or_insert_with(|| (recipient.envelope_from.clone(), 0usize));
             let result = match outcome {
-                Outcome::Delivered => mail.outbound_delivered(recipient.message, &recipient.address).await,
+                Outcome::Delivered => {
+                    tracing::info!(%domain, message = %recipient.message, "delivered");
+                    mail.outbound_delivered(&recipient).await
+                }
                 Outcome::Retry(reason) => {
                     let next: Timestamp = Timestamp::now() + retry_after(recipient.attempts + 1);
                     if next > recipient.expires_at {
+                        tracing::warn!(%domain, message = %recipient.message, %reason, "gave up; bouncing");
                         let failure = Failure {
                             recipient: recipient.address.clone(),
                             remote: None,
                             reason: format!("gave up after trying for days: {reason}"),
                             code: None,
                         };
-                        let result = mail.outbound_failed(recipient.message, &recipient.address, &failure.reason).await;
-                        failures
-                            .entry(recipient.message)
-                            .or_insert_with(|| (recipient.clone(), Vec::new()))
-                            .1
-                            .push(failure);
-                        result
+                        mail.outbound_failed(&recipient, &failure).await
                     } else {
-                        mail.outbound_retry(recipient.message, &recipient.address, &reason, next).await
+                        tracing::info!(%domain, message = %recipient.message, attempt = recipient.attempts + 1, %reason, "delivery deferred");
+                        mail.outbound_retry(&recipient, &reason, next).await
                     }
                 }
                 Outcome::Failed(failure) => {
-                    let result = mail.outbound_failed(recipient.message, &recipient.address, &failure.reason).await;
-                    failures
-                        .entry(recipient.message)
-                        .or_insert_with(|| (recipient.clone(), Vec::new()))
-                        .1
-                        .push(failure);
-                    result
+                    tracing::warn!(%domain, message = %recipient.message, reason = %failure.reason, "delivery failed; bouncing");
+                    // What another server refused, not what could not be reached.
+                    *refused += usize::from(failure.code.is_some_and(|code| code >= 500));
+                    mail.outbound_failed(&recipient, &failure).await
                 }
             };
-            if let Err(error) = result {
-                tracing::warn!(%error, "recording a delivery result");
+            match result {
+                Ok(true) => {}
+                Ok(false) => tracing::warn!(%domain, message = %recipient.message, "somebody else took this recipient"),
+                Err(error) => tracing::warn!(%error, "recording a delivery result"),
             }
-            messages.insert(recipient.message);
         }
-        for (message, (leased, failed)) in &failures {
-            // What another server refused, not what could not be reached.
-            let refused = failed.iter().filter(|failure| failure.code.is_some_and(|code| code >= 500)).count();
+        for (message, (from, refused)) in messages {
             if refused > 0 {
-                mail.count_refused_of(*message, &leased.envelope_from, refused).await;
+                mail.count_refused_of(message, &from, refused).await;
             }
-        }
-        // Bounces first: they carry the headers of the message, which goes once it is done.
-        for (message, (leased, failed)) in failures {
-            if let Err(error) = self.bounce(message, &leased, &failed).await {
-                tracing::warn!(%error, "sending a bounce");
-            }
-        }
-        for message in messages {
             if let Err(error) = mail.outbound_finish(message).await {
                 tracing::warn!(%error, "removing a delivered message");
             }
         }
     }
 
+    /// Tells the senders of messages which recipients failed. What cannot be told now is told later: the message stays
+    /// until then.
+    async fn tell_senders(&self) -> Result<(), MailError> {
+        let mail = &self.0.mail;
+        while let Some(unreported) = mail.next_unreported(LEASE).await? {
+            if !unreported.failures.is_empty() {
+                match self.bounce(&unreported).await {
+                    Ok(()) => {}
+                    Err(error) if unreported.hopeless => {
+                        tracing::warn!(%error, message = %unreported.message, "a bounce could not be sent for days; giving up");
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, message = %unreported.message, "sending a bounce; trying again later");
+                        continue;
+                    }
+                }
+                mail.outbound_reported(&unreported).await?;
+            }
+            mail.outbound_finish(unreported.message).await?;
+        }
+        Ok(())
+    }
+
     /// Tells the sender which recipients failed – in their inbox if the sender is local, else through the queue.
-    async fn bounce(
-        &self,
-        message: uuid::Uuid,
-        leased: &Leased,
-        failures: &[Failure],
-    ) -> Result<(), kernoid_mail::MailError> {
-        let sender = leased.envelope_from.as_str();
+    async fn bounce(&self, unreported: &Unreported) -> Result<(), MailError> {
+        let sender = unreported.envelope_from.as_str();
+        // Bounces are never bounced.
         if sender.is_empty() {
             return Ok(());
         }
         let mail = &self.0.mail;
-        let original = mail.outbound_message(leased.tenant, message).await.unwrap_or_default();
-        let bounce = bytes::Bytes::from(dsn::bounce(&self.0.settings.hostname, sender, &original, failures));
+        let original = match mail.outbound_message(unreported.tenant, unreported.message).await {
+            Ok(original) => original,
+            // Without the message's headers the sender still learns who did not get it.
+            Err(MailError::Blob(kernoid_store::BlobError::NotFound)) => bytes::Bytes::new(),
+            Err(error) => return Err(error),
+        };
+        let hostname = &self.0.settings.hostname;
+        // The same when it is made again: whoever got it before a crash skips it as a duplicate.
+        let id = format!("{}.{}.bounce@{hostname}", unreported.message, unreported.reported);
+        let bounce = bytes::Bytes::from(dsn::bounce(hostname, &id, sender, &original, &unreported.failures));
+        let delivery = Delivery { from: "", to: sender, junk: false };
         match mail.resolve_recipient(sender).await? {
             Recipient::Account { account, .. } => {
-                mail.deliver(account, bounce, Delivery { from: "", to: sender, junk: false }).await?;
+                mail.deliver(account, bounce, delivery).await?;
             }
             Recipient::NotLocal => {
                 mail.enqueue(Outgoing {
-                    tenant: leased.tenant,
+                    tenant: unreported.tenant,
                     account: None,
                     from: "",
                     recipients: &[sender.to_owned()],
+                    failed: &[],
                     raw: bounce,
                     lifetime: jiff::SignedDuration::from_hours(24 * 5),
                 })
                 .await?;
             }
-            // A bounce of a bounce to an SRS address is not sent on: bounces are never bounced.
-            Recipient::Group { .. } | Recipient::Disabled | Recipient::Unknown | Recipient::Forwarded { .. } => {
-                tracing::info!(%sender, "a bounce has no one to go to");
+            // Forwarded mail: the first bounce is this one, and it goes to who sent the message (KPR 0002, 10.6).
+            Recipient::Forwarded { to, tenant } => {
+                mail.forward_bounce(tenant, &to, bounce).await?;
+            }
+            // Sent in the name of a group, or of somebody who takes no mail any more: to the account that sent it.
+            Recipient::Group { .. } | Recipient::Disabled | Recipient::Unknown => {
+                let domain = sender.rsplit_once('@').map_or("", |(_, domain)| domain);
+                let Some(account) = unreported.account else {
+                    tracing::info!(%domain, message = %unreported.message, "a bounce has no one to go to");
+                    return Ok(());
+                };
+                match mail.deliver(account, bounce, delivery).await {
+                    Ok(_) => {}
+                    Err(error) if error.is_temporary() || matches!(error, MailError::OverQuota) => return Err(error),
+                    Err(error) => {
+                        tracing::info!(%error, %domain, message = %unreported.message, "a bounce has no one to go to");
+                    }
+                }
             }
         }
         Ok(())
+    }
+}
+
+/// The domains being delivered to.
+#[derive(Default)]
+struct Running {
+    /// Each comes back with the number of recipients it handled.
+    tasks: tokio::task::JoinSet<usize>,
+    domains: std::collections::HashMap<tokio::task::Id, String>,
+}
+
+impl Running {
+    fn is_empty(&self) -> bool {
+        self.tasks.is_empty()
+    }
+
+    /// Waits for one to end; `None` if none runs.
+    async fn next(&mut self) -> Option<usize> {
+        let ended = self.tasks.join_next_with_id().await?;
+        let (id, handled) = match ended {
+            Ok((id, handled)) => (id, handled),
+            Err(error) => {
+                tracing::error!(%error, "delivering to a domain");
+                (error.id(), 0)
+            }
+        };
+        self.domains.remove(&id);
+        Some(handled)
     }
 }

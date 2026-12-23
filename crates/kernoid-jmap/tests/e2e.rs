@@ -241,6 +241,7 @@ async fn sent_mail_announces_a_compatible_key(pool: PgPool) {
                 account: Some(account),
                 from: &address,
                 recipients: &["x@elsewhere.example".to_owned()],
+                failed: &[],
                 raw: Bytes::from(raw),
                 lifetime: jiff::SignedDuration::from_hours(24),
             })

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT undo_status FROM email_submissions WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "undo_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "email_submissions",
+            "name": "undo_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6446242b9b4a6431142b896b9df48842468be750547aada2a85a3e9ef2fe5caf"
+}

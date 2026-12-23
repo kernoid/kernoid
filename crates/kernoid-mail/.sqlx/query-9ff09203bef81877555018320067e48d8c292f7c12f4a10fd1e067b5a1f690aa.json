@@ -1,0 +1,79 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbound_messages SET report_at = now() + make_interval(secs => $1)\n               WHERE id = (SELECT m.id FROM outbound_messages m\n                           WHERE m.report_at <= now()\n                             AND (EXISTS (SELECT 1 FROM outbound_recipients r\n                                          WHERE r.message_id = m.id AND r.status = 'failed' AND NOT r.reported)\n                                  OR NOT EXISTS (SELECT 1 FROM outbound_recipients r\n                                                 WHERE r.message_id = m.id AND r.status = 'queued'))\n                           ORDER BY m.report_at LIMIT 1 FOR UPDATE SKIP LOCKED)\n               RETURNING id, tenant_id, account_id, envelope_from,\n                         expires_at < now() - make_interval(days => $2) AS \"hopeless!\",\n                         (SELECT count(*) FROM outbound_recipients r WHERE r.message_id = id AND r.reported) AS \"reported!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "outbound_messages",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "outbound_messages",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "outbound_messages",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "envelope_from",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "outbound_messages",
+            "name": "envelope_from"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "hopeless!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "reported!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "9ff09203bef81877555018320067e48d8c292f7c12f4a10fd1e067b5a1f690aa"
+}

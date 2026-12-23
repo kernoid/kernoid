@@ -5,10 +5,8 @@
 //! (RFC 5321, 4.4), `Authentication-Results` (RFC 8601), `Received-SPF` (RFC 7208, 9.1) and `X-Spam-Status`. The
 //! message goes to every recipient's account at once – there is no queue for incoming mail, and `250` means stored.
 
-use std::collections::BTreeSet;
-
 use bytes::Bytes;
-use kernoid_mail::{Delivered, Delivery, MailError};
+use kernoid_mail::MailError;
 use uuid::Uuid;
 
 use crate::{
@@ -53,6 +51,8 @@ struct Checked {
     headers: String,
     junk: bool,
     dmarc_pass: bool,
+    /// SPF shows that the envelope's sender is who it says: a bounce to it reaches whoever sent the message.
+    sender_shown: bool,
 }
 
 impl Session {
@@ -89,37 +89,46 @@ impl Session {
         let from = self.mail_from.as_ref().map(|from| from.address.clone()).unwrap_or_default();
         let mail = &self.inner.mail;
 
-        // An account in several recipients – an address and a group – gets the message once.
-        let mut delivered = BTreeSet::new();
-        for rcpt in &self.rcpts {
-            if let Some((to, tenant)) = &rcpt.bounce_to {
-                if let Err(error) = mail.forward_bounce(*tenant, to, full.clone()).await {
-                    tracing::warn!(%error, "sending a bounce on to the original sender");
-                    return "451 4.3.0 Temporary failure, try again later".into();
-                }
-                continue;
+        let to: Vec<(&str, &[Uuid])> =
+            self.rcpts.iter().map(|rcpt| (rcpt.address.as_str(), rcpt.accounts.as_slice())).collect();
+        let arrival = mail.deliver_to_all(&from, &to, &full, checked.junk).await;
+        // Invitations count only when the `From` is shown to be the sender's (KPR 0004, 7).
+        if let Some(groupware) = &self.inner.groupware {
+            for account in &arrival.stored {
+                groupware.receive_imip(*account, &full, checked.dmarc_pass).await;
             }
-            for account in &rcpt.accounts {
-                if !delivered.insert(*account) {
-                    continue;
-                }
-                let delivery = Delivery { from: &from, to: &rcpt.address, junk: checked.junk };
-                match mail.deliver(*account, full.clone(), delivery).await {
-                    Ok(Delivered::Stored(_)) => {
-                        // Invitations count only when the `From` is shown to be the sender's (KPR 0004, 7).
-                        if let Some(groupware) = &self.inner.groupware {
-                            groupware.receive_imip(*account, &full, checked.dmarc_pass).await;
-                        }
-                    }
-                    Ok(Delivered::Duplicate | Delivered::Discarded) => {}
-                    // The sending server tries again; whoever has it by then skips it as a duplicate.
-                    Err(MailError::OverQuota) => return "452 4.2.2 Mailbox full, try again later".into(),
-                    Err(MailError::TooLarge { .. }) => return "552 5.3.4 Message too big for system".into(),
-                    Err(error) => {
-                        tracing::warn!(%error, "delivering a message");
-                        return "451 4.3.0 Temporary failure, try again later".into();
-                    }
-                }
+        }
+        // The sending server tries again; whoever has it by then skips it as a duplicate.
+        if arrival.error.is_some() {
+            return "451 4.3.0 Temporary failure, try again later".into();
+        }
+        if let Some(refusal) = &arrival.refusal {
+            // Somebody has the message and somebody cannot get it: one reply cannot say both. A bounce does – but only
+            // to a sender who sent it, not to whom a forger names; else the sending server is told to try again.
+            let told = arrival.taken && checked.sender_shown && !checked.junk && !from.is_empty();
+            if !told {
+                return match refusal {
+                    MailError::OverQuota => "452 4.2.2 Mailbox full, try again later".into(),
+                    MailError::TooLarge { .. } => "552 5.3.4 Message too big for system".into(),
+                    _ => "550 5.2.0 The mailbox could not take the message".into(),
+                };
+            }
+            let account = to
+                .iter()
+                .find(|(address, _)| arrival.failed.iter().any(|failure| failure.recipient == *address))
+                .and_then(|(_, accounts)| accounts.first());
+            if let Some(account) = account
+                && let Err(error) = mail.tell_sender(*account, &from, &arrival.failed, full.clone()).await
+            {
+                tracing::warn!(%error, "queueing a bounce");
+                return "451 4.3.0 Temporary failure, try again later".into();
+            }
+        }
+        // Last, as it is not known again when the message is given again.
+        for (to, tenant) in self.rcpts.iter().filter_map(|rcpt| rcpt.bounce_to.as_ref()) {
+            if let Err(error) = mail.forward_bounce(*tenant, to, full.clone()).await {
+                tracing::warn!(%error, "sending a bounce on to the original sender");
+                return "451 4.3.0 Temporary failure, try again later".into();
             }
         }
         "250 2.0.0 Message accepted for delivery".into()
@@ -190,7 +199,7 @@ impl Session {
         headers.push_str(&results.to_header());
         headers.push_str(&received_spf(&spf, &spf_params));
         headers.push_str(&verdict.header(settings.junk_score));
-        Ok(Checked { headers, junk, dmarc_pass })
+        Ok(Checked { headers, junk, dmarc_pass, sender_shown: spf.result() == SpfResult::Pass })
     }
 
     /// The `Received` header of the MX (RFC 5321, 4.4): the client's name and address, and how it came.

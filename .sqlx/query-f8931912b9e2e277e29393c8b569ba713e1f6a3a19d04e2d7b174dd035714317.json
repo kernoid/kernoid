@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, account_id, envelope_from, recipients FROM email_submissions\n             WHERE undo_status = 'pending' AND send_at <= now() AND ($1::uuid IS NULL OR id = $1)\n             ORDER BY send_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+  "query": "UPDATE email_submissions SET leased_until = now() + make_interval(secs => $3)\n             WHERE id = (SELECT id FROM email_submissions\n                         WHERE undo_status = 'pending' AND send_at <= now() AND ($1::uuid IS NULL OR id = $1)\n                           AND id <> ALL($2) AND (leased_until IS NULL OR leased_until <= now())\n                         ORDER BY send_at LIMIT 1 FOR UPDATE SKIP LOCKED)\n             RETURNING id, account_id, envelope_from, recipients",
   "describe": {
     "columns": [
       {
@@ -50,7 +50,9 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "UuidArray",
+        "Float8"
       ]
     },
     "nullable": [
@@ -60,5 +62,5 @@
       false
     ]
   },
-  "hash": "6abadd8cb3c71268193c84921c1cbeaa4ce2881b061c6016c375b5250a469d7f"
+  "hash": "f8931912b9e2e277e29393c8b569ba713e1f6a3a19d04e2d7b174dd035714317"
 }

@@ -68,6 +68,8 @@ pub(crate) struct MailFrom {
     pub address: String,
     /// The domain of the address – for a bounce, the `HELO` name, which SPF and DMARC take in its place.
     pub domain: String,
+    /// How large the message will be, as `SIZE` says (RFC 1870); 0 if it does not.
+    pub size: usize,
     pub spf: Option<SpfOutput>,
 }
 
@@ -438,7 +440,7 @@ impl Session {
         let hostname = self.inner.settings.hostname.clone();
         let params = SpfParameters::mail_from(self.remote, &helo, &hostname, &address);
         let spf = spf::verify(dns, &params).await;
-        self.mail_from = Some(MailFrom { address, domain, spf: Some(spf) });
+        self.mail_from = Some(MailFrom { address, domain, size: from.size, spf: Some(spf) });
         self.reply("250 2.1.0 OK");
     }
 
@@ -446,7 +448,9 @@ impl Session {
         if self.inner.submission.is_some() {
             return self.submission_rcpt_to(to).await;
         }
-        let Some(sender_is_empty) = self.mail_from.as_ref().map(|from| from.address.is_empty()) else {
+        let Some((sender_is_empty, size)) =
+            self.mail_from.as_ref().map(|from| (from.address.is_empty(), from.size as u64))
+        else {
             return self.reply("503 5.5.1 MAIL is required first");
         };
         if self.rcpts.len() >= self.inner.settings.max_recipients {
@@ -461,14 +465,9 @@ impl Session {
         use kernoid_mail::Recipient;
         let mail = &self.inner.mail;
         let rcpt = match mail.resolve_recipient(&address).await {
-            Ok(Recipient::Account { account, .. }) => match mail.over_quota(account, 0).await {
-                Ok(false) => Rcpt { address, accounts: vec![account], remote: false, bounce_to: None },
-                Ok(true) => return self.reply("452 4.2.2 Mailbox full, try again later"),
-                Err(error) => {
-                    tracing::warn!(%error, "checking a recipient's quota");
-                    return self.reply("451 4.3.0 Temporary failure, try again later");
-                }
-            },
+            Ok(Recipient::Account { account, .. }) => {
+                Rcpt { address, accounts: vec![account], remote: false, bounce_to: None }
+            }
             Ok(Recipient::Group { members, .. }) => Rcpt { address, accounts: members, remote: false, bounce_to: None },
             Ok(Recipient::Forwarded { to, tenant }) => {
                 if !sender_is_empty {
@@ -484,6 +483,24 @@ impl Session {
                 return self.reply("451 4.3.0 Temporary failure, try again later");
             }
         };
+        // Refused here, a full mailbox – or a group where all are full – holds up nobody else.
+        let mut full = !rcpt.accounts.is_empty();
+        for account in &rcpt.accounts {
+            match mail.over_quota(*account, size).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    full = false;
+                    break;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "checking a recipient's quota");
+                    return self.reply("451 4.3.0 Temporary failure, try again later");
+                }
+            }
+        }
+        if full {
+            return self.reply("452 4.2.2 Mailbox full, try again later");
+        }
         self.rcpts.push(rcpt);
         self.reply("250 2.1.5 OK");
     }

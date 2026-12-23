@@ -90,7 +90,7 @@ impl Mail {
                 keywords: row.keywords.iter().filter_map(|k| Keyword::parse(k).ok()).collect(),
                 received_at: Some(row.received_at.to_jiff()),
             };
-            match self.import(row.account_id, arrival.raw, new, arrival.encrypted_summary, Some(row.id)).await {
+            match self.import(row.account_id, arrival.raw, new, arrival.encrypted_summary, Some(row.id), None).await {
                 Ok(_) => done += 1,
                 // Gone meanwhile, or the account is over its quota with both copies: tried again next round.
                 Err(error) => tracing::info!(%error, email = %row.id, "an email was not encrypted yet"),

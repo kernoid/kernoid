@@ -188,7 +188,8 @@ it at once. It relays nothing: mail for other domains is refused.
   (`group.address_added`, `group.address_removed`; group addresses are in `addresses` with account addresses, one owner
   per address in the installation).
 - Unknown addresses are refused (`550 5.1.1`), and so are deactivated accounts and tenants (`550 5.2.1`) and domains
-  kernoid does not serve (`550 5.7.1`). An account at its quota is told to try later (`452 4.2.2`).
+  kernoid does not serve (`550 5.7.1`). An account at its quota is told to try later (`452 4.2.2`) – also when the
+  size the client declares (`SIZE`) does not fit any more, and a group when none of its members has room.
 
 ### 9.3 Checks
 
@@ -214,7 +215,14 @@ DNS is resolved with caches; signatures are verified with AWS-LC.
 ### 9.4 Delivery
 
 - After the data, kernoid adds `Received`, `Authentication-Results` and `Received-SPF` and delivers to every recipient
-  before it answers. There is no queue for incoming mail: `250` means stored.
+  before it answers. There is no queue for incoming mail: `250` means stored – or, for a recipient who cannot have it,
+  that the sender is told.
+- **One way in** for the MX, submission and JMAP, with a result for each recipient: what stops one – a full mailbox, a
+  message their mailbox refuses – stops nobody else. If something fails that may work later (the database, object
+  storage), the client is asked to try again (`451`). If some recipients have it and others cannot, the answer is `250`
+  and the sender gets a bounce for the others; that only for a sender SPF confirms and mail that is not junk, so that
+  nobody is sent bounces of mail they never wrote. Otherwise, and when nobody could have it, the refusal is the answer
+  (`452`, `552`, `550`).
 - **Sieve** (RFC 5228): the account's active script decides – `keep`, `fileinto` (with `:create`), `discard`, flags
   (`imap4flags`), and `redirect` and `vacation` through the queue (10.6). Scripts are stored per account
   (`sieve_scripts`), checked when saved (errors name line and column); at most one is active.
@@ -224,8 +232,10 @@ DNS is resolved with caches; signatures are verified with AWS-LC.
   variables are bounded. Scripts requiring another extension do not compile; a stored script that no longer compiles
   keeps every message.
 - **Duplicates:** a delivery whose `Message-ID` the account received in the last seven days is skipped. This makes
-  retries safe: if a recipient cannot be stored for now (quota, database error), kernoid answers `451` or `452` for the
-  whole message, and recipients that have it already skip it on the retry.
+  retries safe: recipients that have it already skip it. What counts is what was delivered (`mail_deliveries`, a hash of
+  the `Message-ID`, recorded in the transaction that stores the email), not what the account has: a mail to oneself
+  arrives beside the copy in Sent. What a script sends on is recorded the same way, for each address, with the queueing –
+  if that fails, the delivery fails and is tried again, and nothing goes out twice.
 
 ## 10. Sending mail
 
@@ -251,11 +261,15 @@ Outgoing mail waits in PostgreSQL – `outbound_messages` with the sealed messag
 process stops.
 
 - A worker takes the due recipients of one domain for a lease of a few minutes (`FOR UPDATE SKIP LOCKED`), delivers
-  them in one connection and records each result.
+  them in one connection and records each result. It renews the lease while it works, and a result counts only under
+  the lease it was made with. Domains are delivered to side by side (20), so that a slow server holds up only its own.
 - **Retries:** after 2, 5, 15 and 30 minutes, then hourly, then every four hours, for `smtp.queue_days` (5). A
   permanent refusal (`5xx`) ends at once.
 - **Bounces:** a recipient that fails for good is reported to the sender as a delivery status notification (RFC 3464)
-  in their inbox. Mail with an empty `MAIL FROM` gets no bounce.
+  in their inbox – the account that sent it, also when it sent as a group; of mail a script sent on, the original sender
+  gets it through the queue. Mail with an empty `MAIL FROM` gets no bounce. The message and its failed recipients stay
+  until the bounce is stored (`outbound_recipients.reported`); its `Message-ID` is always the same, so that trying again
+  makes no second one.
 - **Log:** every attempt is logged with the recipient's domain only, never the address.
 - **Routes:** the domain's MX records in order of preference, or the domain itself without them; a null MX (RFC 7505)
   refuses for good. With `[smtp.relay]`, all mail for other servers goes to that relay instead, over TLS and with
@@ -374,8 +388,10 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   sealed in object storage (`submissions/<id>`), and it is `pending` until `send_at` – nothing is delivered or queued.
   Until then the owner may set `undoStatus` to `canceled`; the message then becomes garbage. A job of the
   queue (KPR 0018), added in the transaction that holds it and due at `send_at`, sends it and sets it `final` – with
-  the row locked, so that it does not go out twice; a schedule looks every minute for submissions left behind. A
-  submission sent at once is `final` from the start.
+  the row leased, so that it does not go out twice; a schedule looks every minute for submissions left behind. A
+  recipient who is gone by then gets a bounce to the sender, the others get the message; if storage fails, it stays
+  `pending` and is tried again, and one that fails holds up no other. A submission sent at once is `final` from the
+  start.
 - **`\Deleted`** is no keyword in JMAP: emails marked with it are shown without it, and setting or removing `$deleted`
   is refused (`invalidProperties`). **OPEN:** whether such emails should be hidden instead (RFC 8621, 4.1.1).
 - **Push:** an EventSource stream (`/jmap/eventsource`) sends a `StateChange` whenever a state moves – of the

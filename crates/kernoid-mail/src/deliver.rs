@@ -5,14 +5,16 @@
 use std::collections::{BTreeSet, HashMap};
 
 use bytes::Bytes;
+use sha2::{Digest, Sha256};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    Imported, Keyword, Mail, MailError, MailboxInfo, NewEmail, NewMailbox, Result, Role,
+    Failure, Imported, Keyword, Mail, MailError, MailboxInfo, NewEmail, NewMailbox, Result, Role,
     scripts::{self, Target},
 };
 
-/// Deliveries with a Message-ID the account received this many days ago or later are skipped.
+/// Deliveries with a Message-ID the account received this many days ago or later are skipped (`mail_deliveries`).
 const DUPLICATE_DAYS: i32 = 7;
 
 /// What an address of an incoming message is.
@@ -60,6 +62,47 @@ pub enum Delivered {
     Duplicate,
     /// The account's script discarded it.
     Discarded,
+}
+
+/// What became of a message for all of its recipients here ([`Mail::deliver_to_all`]).
+#[derive(Debug, Default)]
+pub struct Arrival {
+    /// The accounts it was stored for, now.
+    pub stored: Vec<Uuid>,
+    /// Somebody has it: stored now or before, or as their script had it.
+    pub taken: bool,
+    /// Who cannot get it, and why: trying again soon would change nothing.
+    pub failed: Vec<Failure>,
+    /// The first of these reasons.
+    pub refusal: Option<MailError>,
+    /// The first failure that may go away: whoever gave the message is to give it again, and who has it skips it then.
+    pub error: Option<MailError>,
+}
+
+/// What a delivery is known by: its `Message-ID`, and for what a script sent on the address it went to.
+fn delivery_key(message_id: &str, redirected_to: Option<&str>) -> Vec<u8> {
+    let mut hash = Sha256::new();
+    hash.update(message_id.as_bytes());
+    if let Some(address) = redirected_to {
+        hash.update(b"\0");
+        hash.update(address.as_bytes());
+    }
+    hash.finalize().to_vec()
+}
+
+/// Records a delivery in the transaction that makes it; `false` if it was made before, by whoever was faster.
+pub(crate) async fn first(tx: &mut PgConnection, account: Uuid, key: &[u8]) -> Result<bool> {
+    let recorded = sqlx::query!(
+        "INSERT INTO mail_deliveries (account_id, key) VALUES ($1, $2)
+         ON CONFLICT (account_id, key) DO UPDATE SET at = now()
+             WHERE mail_deliveries.at <= now() - make_interval(days => $3)",
+        account,
+        key,
+        DUPLICATE_DAYS,
+    )
+    .execute(tx)
+    .await?;
+    Ok(recorded.rows_affected() > 0)
 }
 
 /// `local+detail@domain` → `local@domain`; lower case.
@@ -198,10 +241,90 @@ impl Mail {
             account: None,
             from: "",
             recipients: &recipients,
+            failed: &[],
             raw,
             lifetime: self.limits.queue_lifetime,
         })
         .await
+    }
+
+    /// Has the queue tell `from`, whose message came from outside, who of its recipients did not get it; `account` is
+    /// one of them.
+    pub async fn tell_sender(&self, account: Uuid, from: &str, failed: &[Failure], raw: Bytes) -> Result<()> {
+        let tenant = self.account_tenant(account).await?;
+        let lifetime = self.limits.queue_lifetime;
+        self.enqueue(crate::Outgoing { tenant, account: None, from, recipients: &[], failed, raw, lifetime }).await?;
+        Ok(())
+    }
+
+    /// Whether `account` received – or sent on – the delivery `key` in the last days.
+    async fn delivered_before(&self, account: Uuid, key: &[u8]) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM mail_deliveries WHERE account_id = $1 AND key = $2
+                              AND at > now() - make_interval(days => $3)) AS "before!""#,
+            account,
+            key,
+            DUPLICATE_DAYS,
+        )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Forgets deliveries older than kernoid looks for; returns how many.
+    pub async fn forget_deliveries(&self, limit: i64) -> Result<usize> {
+        let gone = sqlx::query!(
+            "DELETE FROM mail_deliveries WHERE (account_id, key) IN
+                 (SELECT account_id, key FROM mail_deliveries WHERE at <= now() - make_interval(days => $1) LIMIT $2)",
+            DUPLICATE_DAYS,
+            limit,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(gone.rows_affected() as usize)
+    }
+
+    /// Delivers a message to everybody it is for: `to` are the addresses, each with the accounts it stands for. One
+    /// account that cannot take it keeps nobody else from getting it; an account in several addresses gets it once.
+    pub async fn deliver_to_all(&self, from: &str, to: &[(&str, &[Uuid])], raw: &Bytes, junk: bool) -> Arrival {
+        let mut arrival = Arrival::default();
+        let mut seen = BTreeSet::new();
+        for (address, accounts) in to {
+            for account in *accounts {
+                if !seen.insert(*account) {
+                    continue;
+                }
+                match self.deliver(*account, raw.clone(), Delivery { from, to: address, junk }).await {
+                    Ok(delivered) => {
+                        arrival.taken = true;
+                        if matches!(delivered, Delivered::Stored(_)) {
+                            arrival.stored.push(*account);
+                        }
+                    }
+                    Err(error) if error.is_temporary() => {
+                        tracing::warn!(%error, %account, "delivering a message");
+                        arrival.error.get_or_insert(error);
+                    }
+                    Err(error) => {
+                        tracing::info!(%error, %account, "an account cannot take a message");
+                        let (code, reason) = match &error {
+                            MailError::OverQuota => (552, "552 5.2.2 The mailbox is full"),
+                            MailError::TooLarge { .. } => (552, "552 5.3.4 The message is too big"),
+                            _ => (550, "550 5.2.0 The mailbox could not take the message"),
+                        };
+                        if !arrival.failed.iter().any(|failure| failure.recipient == *address) {
+                            arrival.failed.push(Failure {
+                                recipient: (*address).to_owned(),
+                                remote: None,
+                                reason: reason.into(),
+                                code: Some(code),
+                            });
+                        }
+                        arrival.refusal.get_or_insert(error);
+                    }
+                }
+            }
+        }
+        arrival
     }
 
     /// Whether `domain` (lower case, ASCII) is a verified domain of a tenant: mail for it is kernoid's.
@@ -226,19 +349,11 @@ impl Mail {
         let message_id = kernoid_mime::Message::parse_headers(&raw[..])
             .and_then(|message| message.message_id())
             .filter(|id| !id.is_empty());
-        if let Some(message_id) = &message_id {
-            let duplicate = sqlx::query_scalar!(
-                r#"SELECT EXISTS (SELECT 1 FROM emails WHERE account_id = $1 AND message_id = $2
-                                  AND received_at > now() - make_interval(days => $3)) AS "duplicate!""#,
-                account,
-                message_id,
-                DUPLICATE_DAYS,
-            )
-            .fetch_one(&self.pool)
-            .await?;
-            if duplicate {
-                return Ok(Delivered::Duplicate);
-            }
+        let key = message_id.as_deref().map(|id| delivery_key(id, None));
+        if let Some(key) = &key
+            && self.delivered_before(account, key).await?
+        {
+            return Ok(Delivered::Duplicate);
         }
 
         let mailboxes = self.mailboxes(account).await?;
@@ -276,13 +391,29 @@ impl Mail {
                 .unwrap_or_default();
             outcome.sends.extend(answer.sends.into_iter().filter(|send| send.vacation));
         }
-        // What the script sends goes out whatever happens to the message here; a failure is logged, not the delivery's.
+        // What the script sends on goes into the queue before the message counts as delivered – it may be the only
+        // place it goes to. When the delivery is tried again, what was sent on already is not sent again.
         for send in &outcome.sends {
-            if let Err(error) = self.script_send(account, &raw, delivery, send).await {
-                tracing::warn!(%error, %account, "a Sieve script's message could not be queued");
+            let redirect = message_id.as_deref().map(|id| delivery_key(id, Some(&send.to.to_lowercase())));
+            match self.script_send(account, &raw, delivery, send, redirect).await {
+                Ok(()) => {}
+                Err(error) if send.vacation => {
+                    tracing::warn!(%error, %account, "a Sieve script's reply could not be queued");
+                }
+                Err(error) if error.is_temporary() => return Err(error),
+                // Where it was to go it cannot go: the message is kept (RFC 5228, 2.10.6).
+                Err(error) => {
+                    tracing::warn!(%error, %account, "a message could not be sent on; keeping it");
+                    outcome.targets.push((Target::Keep, Vec::new()));
+                }
             }
         }
         if outcome.targets.is_empty() {
+            if let Some(key) = &key {
+                let mut tx = self.pool.begin().await?;
+                first(&mut tx, account, key).await?;
+                tx.commit().await?;
+            }
             return Ok(Delivered::Discarded);
         }
 
@@ -311,7 +442,9 @@ impl Mail {
             received_at: None,
         };
         let arrival = self.encrypt_on_arrival(account, raw).await?;
-        Ok(Delivered::Stored(self.import_email_with(account, arrival.raw, email, arrival.encrypted_summary).await?))
+        let imported =
+            self.import(account, arrival.raw, email, arrival.encrypted_summary, None, key.as_deref()).await?;
+        Ok(imported.map_or(Delivered::Duplicate, Delivered::Stored))
     }
 
     /// Queues what a script sends (KPR 0002, 10.6): a redirect with the original sender rewritten by SRS into an
@@ -323,7 +456,14 @@ impl Mail {
         raw: &Bytes,
         delivery: Delivery<'_>,
         send: &scripts::Send,
+        redirect: Option<Vec<u8>>,
     ) -> Result<()> {
+        let redirect = redirect.filter(|_| !send.vacation);
+        if let Some(key) = &redirect
+            && self.delivered_before(account, key).await?
+        {
+            return Ok(());
+        }
         if let Some((key, seconds)) = &send.once {
             let fresh = sqlx::query_scalar!(
                 r#"INSERT INTO sieve_vacation_sent (account_id, key, expires_at)
@@ -356,15 +496,16 @@ impl Mail {
             _ => (rewritten.as_str(), raw.clone()),
         };
         let recipients = [send.to.to_lowercase()];
-        self.enqueue(crate::Outgoing {
+        let outgoing = crate::Outgoing {
             tenant,
             account: Some(account),
             from,
             recipients: &recipients,
+            failed: &[],
             raw: message,
             lifetime: self.limits.queue_lifetime,
-        })
-        .await?;
+        };
+        self.enqueue_once(outgoing, redirect.as_deref().map(|key| (account, key))).await?;
         Ok(())
     }
 

@@ -98,6 +98,7 @@ impl MailHolder {
         sqlx::query!("DELETE FROM mailboxes WHERE account_id = $1", account).execute(&mut *tx).await?;
         sqlx::query!("DELETE FROM sieve_scripts WHERE account_id = $1", account).execute(&mut *tx).await?;
         sqlx::query!("DELETE FROM sieve_vacation_sent WHERE account_id = $1", account).execute(&mut *tx).await?;
+        sqlx::query!("DELETE FROM mail_deliveries WHERE account_id = $1", account).execute(&mut *tx).await?;
         sqlx::query!("DELETE FROM vacation_responses WHERE account_id = $1", account).execute(&mut *tx).await?;
         // An upload that a file took over lost its mark then: only what nobody took goes.
         sqlx::query!("DELETE FROM jmap_uploads WHERE account_id = $1", account).execute(&mut *tx).await?;

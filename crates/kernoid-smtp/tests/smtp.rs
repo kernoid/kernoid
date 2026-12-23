@@ -554,6 +554,24 @@ async fn accounts_submit_over_tls_as_themselves(pool: PgPool) {
         ("carol@remote.example", "alice@firma.example")
     );
 
+    // A full mailbox here keeps the message from nobody else; the sender gets a bounce for it.
+    setup.identity.set_mail_quota(bob, Some(10), WHO).await.unwrap();
+    client.command("MAIL FROM:<alice@firma.example>").await;
+    client.command("RCPT TO:<bob@firma.example>").await;
+    client.command("RCPT TO:<dave@remote.example>").await;
+    client.command("DATA").await;
+    client.send("From: Alice <alice@firma.example>\r\nSubject: Dinner\r\n\r\nEight?\r\n.\r\n").await;
+    assert_eq!(client.response().await, "250 2.0.0 Message accepted");
+    let states = sqlx::query!(
+        "SELECT address, status FROM outbound_recipients WHERE address <> 'carol@remote.example' ORDER BY address"
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let states: Vec<_> = states.iter().map(|row| (row.address.as_str(), row.status.as_str())).collect();
+    assert_eq!(states, [("bob@firma.example", "failed"), ("dave@remote.example", "queued")]);
+    setup.identity.set_mail_quota(bob, None, WHO).await.unwrap();
+
     // Port 465: TLS before the greeting.
     let submission = Submission {
         identity: setup.identity.clone(),
@@ -854,4 +872,68 @@ async fn a_load_balancer_names_the_client(pool: PgPool) {
     assert!(other.response().await.starts_with("220 "));
     other.send(header).await;
     assert!(other.response().await.starts_with("50"));
+}
+
+/// One account without room keeps nobody else from getting the message: a sender shown to be one gets a bounce, any
+/// other server is told to try again.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_full_mailbox_holds_up_nobody_else(pool: PgPool) {
+    let setup = setup(pool.clone()).await;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let dns = Dns::offline();
+    txt(&dns, "sender.example.", &format!("v=spf1 ip4:{REMOTE} -all"));
+    let server = setup.server(dns, None);
+    // Room for something, not for this.
+    setup.identity.set_mail_quota(alice, Some(10), WHO).await.unwrap();
+    let send = |from: &'static str, id: &'static str| {
+        let server = server.clone();
+        async move {
+            let mut client = connect(&server);
+            client.response().await;
+            client.command("EHLO mx.sender.example").await;
+            client.command(&format!("MAIL FROM:<{from}>")).await;
+            assert_eq!(client.command("RCPT TO:<alice@firma.example>").await, "250 2.1.5 OK");
+            assert_eq!(client.command("RCPT TO:<bob@firma.example>").await, "250 2.1.5 OK");
+            client.command("DATA").await;
+            client.send(&message(from, "To both", id, "")).await;
+            client.response().await
+        }
+    };
+    let failed = || async {
+        sqlx::query!(
+            "SELECT r.address, r.status, m.envelope_from FROM outbound_recipients r
+             JOIN outbound_messages m ON m.id = r.message_id"
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.address, row.status, row.envelope_from))
+        .collect::<Vec<_>>()
+    };
+
+    assert_eq!(send("carol@other.example", "f1@other.example").await, "452 4.2.2 Mailbox full, try again later");
+    assert_eq!(setup.messages(bob, Role::Inbox).await.len(), 1);
+    assert!(failed().await.is_empty(), "no bounce to whom a forger names");
+    assert_eq!(send("carol@sender.example", "f2@sender.example").await, "250 2.0.0 Message accepted for delivery");
+    assert_eq!(setup.messages(bob, Role::Inbox).await.len(), 2);
+    assert_eq!(
+        failed().await,
+        [("alice@firma.example".to_owned(), "failed".to_owned(), "carol@sender.example".to_owned())]
+    );
+
+    // A size named in advance is refused before anything is sent, also for a group in which nobody has room.
+    let group = setup.identity.add_group(setup.tenant, "Team", WHO).await.unwrap();
+    setup.identity.add_group_member(setup.tenant, group, alice, WHO).await.unwrap();
+    let team = Address::parse("team@firma.example").unwrap();
+    setup.identity.add_group_address(setup.tenant, group, &team, WHO).await.unwrap();
+    let mut client = connect(&server);
+    client.response().await;
+    client.command("EHLO mx.sender.example").await;
+    client.command("MAIL FROM:<carol@sender.example> SIZE=500").await;
+    for to in ["alice", "team"] {
+        let reply = client.command(&format!("RCPT TO:<{to}@firma.example>")).await;
+        assert_eq!(reply, "452 4.2.2 Mailbox full, try again later");
+    }
+    assert_eq!(client.command("RCPT TO:<bob@firma.example>").await, "250 2.1.5 OK");
 }

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbound_recipients SET leased_until = now() + make_interval(secs => $2)\n             WHERE lease = $1 AND status = 'queued' AND leased_until IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7e4da00b7670f449f7552d86bf7d986638c3ec456456d6c71eccc197e095e119"
+}

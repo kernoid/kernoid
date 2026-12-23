@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbound_recipients SET attempts = attempts + 1, next_attempt_at = $4, leased_until = NULL,\n                 last_error = $5\n             WHERE message_id = $1 AND address = $2 AND lease = $3 AND status = 'queued'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bc52244f5f1ab735539e9a135aff7611c9d4478ce0acfd75442f4dff394f37ea"
+}

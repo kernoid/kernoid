@@ -11,6 +11,9 @@ use uuid::Uuid;
 
 use crate::{Mail, MailError, Result};
 
+/// How many days after a message expired kernoid stops trying to tell its sender.
+const REPORT_DAYS: i32 = 5;
+
 /// A message for the queue.
 #[derive(Debug, Clone)]
 pub struct Outgoing<'a> {
@@ -21,15 +24,48 @@ pub struct Outgoing<'a> {
     pub from: &'a str,
     /// Lower case, the domain in ASCII.
     pub recipients: &'a [String],
+    /// Recipients it could not be delivered to already – here, before it came to the queue: the sender is told with
+    /// those that fail in the queue.
+    pub failed: &'a [Failure],
     pub raw: Bytes,
     /// How long kernoid tries before it gives up and bounces.
     pub lifetime: SignedDuration,
+}
+
+/// A recipient kernoid gave up on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub recipient: String,
+    /// The host that refused it, if one did.
+    pub remote: Option<String>,
+    /// What went wrong: the remote reply, or why kernoid could not deliver.
+    pub reason: String,
+    /// An SMTP reply code, for `Diagnostic-Code`.
+    pub code: Option<u16>,
+}
+
+/// A message whose sender has to be told what failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreported {
+    pub message: Uuid,
+    pub tenant: Uuid,
+    /// The account that sent it, if any.
+    pub account: Option<Uuid>,
+    pub envelope_from: String,
+    pub failures: Vec<Failure>,
+    /// How many recipients the sender was told of before: with the message's id, what makes the notification the same
+    /// when it is made again.
+    pub reported: i64,
+    /// Telling the sender has failed for so long that it is not tried again.
+    pub hopeless: bool,
 }
 
 /// One recipient taken from the queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Leased {
     pub message: Uuid,
+    /// The lease it was taken with: results count only as long as nobody else took it since.
+    pub lease: Uuid,
     pub address: String,
     pub attempts: i32,
     pub tenant: Uuid,
@@ -62,7 +98,17 @@ pub(crate) fn blob_key(message: Uuid) -> String {
 impl Mail {
     /// Puts a message into the queue for its recipients; returns its id.
     pub async fn enqueue(&self, outgoing: Outgoing<'_>) -> Result<Uuid> {
-        if outgoing.recipients.is_empty() {
+        Ok(self.enqueue_once(outgoing, None).await?.expect("only a delivery done before is left out"))
+    }
+
+    /// The same, as what an account's script sends of a message: with the account and the key of the delivery, `None`
+    /// if it was sent before ([`crate::deliver`]).
+    pub(crate) async fn enqueue_once(
+        &self,
+        outgoing: Outgoing<'_>,
+        delivery: Option<(Uuid, &[u8])>,
+    ) -> Result<Option<Uuid>> {
+        if outgoing.recipients.is_empty() && outgoing.failed.is_empty() {
             return Err(MailError::Invalid("a message to send needs a recipient".into()));
         }
         // Mail an account sends announces its key (Autocrypt), before DKIM signs it in the worker.
@@ -111,34 +157,59 @@ impl Mail {
             .execute(&mut *tx)
             .await?;
         }
+        for failure in outgoing.failed {
+            let domain = failure.recipient.rsplit_once('@').map(|(_, domain)| domain).unwrap_or_default();
+            sqlx::query!(
+                "INSERT INTO outbound_recipients (message_id, address, domain, status, last_error, remote, code)
+                 VALUES ($1, $2, $3, 'failed', $4, $5, $6) ON CONFLICT DO NOTHING",
+                id,
+                failure.recipient,
+                domain,
+                failure.reason,
+                failure.remote,
+                failure.code.map(|code| code as i16),
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+        if let Some(delivery) = delivery
+            && !crate::deliver::first(&mut tx, delivery.0, delivery.1).await?
+        {
+            return Ok(None);
+        }
         tx.commit().await?;
-        Ok(id)
+        Ok(Some(id))
     }
 
-    /// Leases up to `limit` due recipients of one domain for `lease`; `None` if nothing is due.
-    pub async fn lease_due(&self, lease: SignedDuration, limit: i64) -> Result<Option<Batch>> {
+    /// Leases up to `limit` due recipients of one domain for `lease`, but of none of the domains `busy`; `None` if
+    /// nothing is due.
+    pub async fn lease_due(&self, lease: SignedDuration, limit: i64, busy: &[String]) -> Result<Option<Batch>> {
         let mut tx = self.pool.begin().await?;
         let domain = sqlx::query_scalar!(
             "SELECT domain FROM outbound_recipients
              WHERE status = 'queued' AND next_attempt_at <= now() AND (leased_until IS NULL OR leased_until < now())
+               AND domain <> ALL($1)
              ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+            busy,
         )
         .fetch_optional(&mut *tx)
         .await?;
         let Some(domain) = domain else { return Ok(None) };
+        let id = Uuid::now_v7();
         let recipients = sqlx::query!(
             r#"WITH taken AS (
                    SELECT message_id, address FROM outbound_recipients
                    WHERE domain = $1 AND status = 'queued' AND next_attempt_at <= now()
                      AND (leased_until IS NULL OR leased_until < now())
                    ORDER BY next_attempt_at LIMIT $2 FOR UPDATE SKIP LOCKED)
-               UPDATE outbound_recipients r SET leased_until = now() + make_interval(secs => $3)
+               UPDATE outbound_recipients r SET leased_until = now() + make_interval(secs => $3), lease = $4
                FROM taken, outbound_messages m
                WHERE r.message_id = taken.message_id AND r.address = taken.address AND m.id = r.message_id
                RETURNING r.message_id, r.address, r.attempts, m.tenant_id, m.envelope_from, m.expires_at"#,
             domain,
             limit,
             lease.as_secs() as f64,
+            id,
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -149,6 +220,7 @@ impl Mail {
                 .into_iter()
                 .map(|row| Leased {
                     message: row.message_id,
+                    lease: id,
                     address: row.address,
                     attempts: row.attempts,
                     tenant: row.tenant_id,
@@ -164,69 +236,157 @@ impl Mail {
         Ok(self.blobs.get(tenant, &blob_key(message)).await?)
     }
 
-    /// The recipient has the message.
-    pub async fn outbound_delivered(&self, message: Uuid, address: &str) -> Result<()> {
+    /// Holds on to what was taken with `lease` and is not done yet, for `duration` from now.
+    pub async fn renew_lease(&self, lease: Uuid, duration: SignedDuration) -> Result<()> {
         sqlx::query!(
-            "UPDATE outbound_recipients SET status = 'delivered', attempts = attempts + 1, leased_until = NULL,
-                 last_error = NULL
-             WHERE message_id = $1 AND address = $2",
-            message,
-            address,
+            "UPDATE outbound_recipients SET leased_until = now() + make_interval(secs => $2)
+             WHERE lease = $1 AND status = 'queued' AND leased_until IS NOT NULL",
+            lease,
+            duration.as_secs() as f64,
         )
         .execute(&self.pool)
         .await?;
         Ok(())
     }
 
+    /// The recipient has the message. `false`, as for the other results: somebody else took it since.
+    pub async fn outbound_delivered(&self, recipient: &Leased) -> Result<bool> {
+        let done = sqlx::query!(
+            "UPDATE outbound_recipients SET status = 'delivered', attempts = attempts + 1, leased_until = NULL,
+                 last_error = NULL
+             WHERE message_id = $1 AND address = $2 AND lease = $3 AND status = 'queued'",
+            recipient.message,
+            recipient.address,
+            recipient.lease,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     /// Delivery failed for now: try again at `next`.
-    pub async fn outbound_retry(&self, message: Uuid, address: &str, error: &str, next: Timestamp) -> Result<()> {
-        sqlx::query!(
-            "UPDATE outbound_recipients SET attempts = attempts + 1, next_attempt_at = $3, leased_until = NULL,
-                 last_error = $4
-             WHERE message_id = $1 AND address = $2",
-            message,
-            address,
+    pub async fn outbound_retry(&self, recipient: &Leased, error: &str, next: Timestamp) -> Result<bool> {
+        let done = sqlx::query!(
+            "UPDATE outbound_recipients SET attempts = attempts + 1, next_attempt_at = $4, leased_until = NULL,
+                 last_error = $5
+             WHERE message_id = $1 AND address = $2 AND lease = $3 AND status = 'queued'",
+            recipient.message,
+            recipient.address,
+            recipient.lease,
             next.to_sqlx(),
             error,
         )
         .execute(&self.pool)
         .await?;
-        Ok(())
+        Ok(done.rows_affected() > 0)
     }
 
-    /// Delivery failed for good.
-    pub async fn outbound_failed(&self, message: Uuid, address: &str, error: &str) -> Result<()> {
-        sqlx::query!(
+    /// Delivery failed for good; the message stays until its sender was told ([`Mail::next_unreported`]).
+    pub async fn outbound_failed(&self, recipient: &Leased, failure: &Failure) -> Result<bool> {
+        let done = sqlx::query!(
             "UPDATE outbound_recipients SET status = 'failed', attempts = attempts + 1, leased_until = NULL,
-                 last_error = $3
-             WHERE message_id = $1 AND address = $2",
-            message,
-            address,
-            error,
+                 last_error = $4, remote = $5, code = $6
+             WHERE message_id = $1 AND address = $2 AND lease = $3 AND status = 'queued'",
+            recipient.message,
+            recipient.address,
+            recipient.lease,
+            failure.reason,
+            failure.remote,
+            failure.code.map(|code| code as i16),
         )
         .execute(&self.pool)
         .await?;
-        Ok(())
+        Ok(done.rows_affected() > 0)
     }
 
-    /// Removes a message whose recipients are all done; its object is collected by the worker. `false` if some still
-    /// wait.
-    pub async fn outbound_finish(&self, message: Uuid) -> Result<bool> {
+    /// A message with recipients that failed and of whom its sender was not told yet, for `lease`: whoever takes it
+    /// tells the sender and then calls [`Mail::outbound_reported`]. Without that, somebody takes it again. Without
+    /// failures it is one that is done, but was left behind: [`Mail::outbound_finish`] removes it.
+    pub async fn next_unreported(&self, lease: SignedDuration) -> Result<Option<Unreported>> {
         let mut tx = self.pool.begin().await?;
         let row = sqlx::query!(
-            r#"SELECT tenant_id,
-                      EXISTS (SELECT 1 FROM outbound_recipients WHERE message_id = m.id AND status = 'queued') AS "waiting!"
-               FROM outbound_messages m WHERE id = $1 FOR UPDATE"#,
-            message,
+            r#"UPDATE outbound_messages SET report_at = now() + make_interval(secs => $1)
+               WHERE id = (SELECT m.id FROM outbound_messages m
+                           WHERE m.report_at <= now()
+                             AND (EXISTS (SELECT 1 FROM outbound_recipients r
+                                          WHERE r.message_id = m.id AND r.status = 'failed' AND NOT r.reported)
+                                  OR NOT EXISTS (SELECT 1 FROM outbound_recipients r
+                                                 WHERE r.message_id = m.id AND r.status = 'queued'))
+                           ORDER BY m.report_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+               RETURNING id, tenant_id, account_id, envelope_from,
+                         expires_at < now() - make_interval(days => $2) AS "hopeless!",
+                         (SELECT count(*) FROM outbound_recipients r WHERE r.message_id = id AND r.reported) AS "reported!""#,
+            lease.as_secs() as f64,
+            REPORT_DAYS,
         )
         .fetch_optional(&mut *tx)
         .await?;
-        let Some(row) = row else { return Ok(true) };
-        if row.waiting {
+        let Some(row) = row else { return Ok(None) };
+        let failures = sqlx::query!(
+            "SELECT address, remote, code, last_error FROM outbound_recipients
+             WHERE message_id = $1 AND status = 'failed' AND NOT reported ORDER BY address",
+            row.id,
+        )
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|failed| Failure {
+            recipient: failed.address,
+            remote: failed.remote,
+            reason: failed.last_error.unwrap_or_default(),
+            code: failed.code.and_then(|code| u16::try_from(code).ok()),
+        })
+        .collect();
+        tx.commit().await?;
+        Ok(Some(Unreported {
+            message: row.id,
+            tenant: row.tenant_id,
+            account: row.account_id,
+            envelope_from: row.envelope_from,
+            failures,
+            reported: row.reported,
+            hopeless: row.hopeless,
+        }))
+    }
+
+    /// The sender was told of these recipients: others that fail later are told of by themselves.
+    pub async fn outbound_reported(&self, unreported: &Unreported) -> Result<()> {
+        let addresses: Vec<String> = unreported.failures.iter().map(|failure| failure.recipient.clone()).collect();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query!(
+            "UPDATE outbound_recipients SET reported = true WHERE message_id = $1 AND address = ANY($2)",
+            unreported.message,
+            &addresses,
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!("UPDATE outbound_messages SET report_at = now() WHERE id = $1", unreported.message)
+            .execute(&mut *tx)
+            .await?;
+        Ok(tx.commit().await?)
+    }
+
+    /// Removes a message whose recipients are all done, and of whose failures the sender was told; its object is
+    /// collected by the worker. `false` if something is left to do.
+    pub async fn outbound_finish(&self, message: Uuid) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        // The row first, in a statement of its own: whoever waited for it sees what the others recorded.
+        let tenant = sqlx::query_scalar!("SELECT tenant_id FROM outbound_messages WHERE id = $1 FOR UPDATE", message)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some(tenant) = tenant else { return Ok(true) };
+        let waiting = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM outbound_recipients
+                              WHERE message_id = $1 AND (status = 'queued' OR status = 'failed' AND NOT reported)) AS "waiting!""#,
+            message,
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if waiting {
             return Ok(false);
         }
         sqlx::query!("DELETE FROM outbound_messages WHERE id = $1", message).execute(&mut *tx).await?;
-        garbage::mark_now(&mut tx, row.tenant_id, &blob_key(message)).await?;
+        garbage::mark_now(&mut tx, tenant, &blob_key(message)).await?;
         tx.commit().await?;
         Ok(true)
     }

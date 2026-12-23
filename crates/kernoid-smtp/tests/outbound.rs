@@ -131,6 +131,7 @@ impl Setup {
                 account: None,
                 from,
                 recipients: &recipients,
+                failed: &[],
                 raw: signed,
                 lifetime,
             })
@@ -377,7 +378,8 @@ async fn refused_recipients_stop_an_accounts_sending(pool: PgPool) {
         let recipients: Vec<String> = to.iter().map(|to| (*to).to_owned()).collect();
         let (tenant, raw) = (setup.firma, Bytes::from(message("Hello")));
         let lifetime = jiff::SignedDuration::from_hours(1);
-        let outgoing = Outgoing { tenant, account: Some(account), from, recipients: &recipients, raw, lifetime };
+        let outgoing =
+            Outgoing { tenant, account: Some(account), from, recipients: &recipients, failed: &[], raw, lifetime };
         setup.mail.enqueue(outgoing).await.unwrap();
         outbound.deliver_due().await.unwrap();
     };
@@ -399,4 +401,122 @@ async fn refused_recipients_stop_an_accounts_sending(pool: PgPool) {
         "{refused:?}"
     );
     setup.mail.count_sent(bella, 1).await.unwrap();
+}
+
+/// Bounces of forwarded mail go on to whoever sent it; those of mail sent as a group to the account that did.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn bounces_find_who_sent_the_message(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.account(setup.firma, "alice@firma.example").await;
+    let port = setup.remote_server().await;
+    let outbound = setup.outbound(port);
+    let days = jiff::SignedDuration::from_hours(24 * 5);
+
+    let srs = setup.mail.srs_forward("carol@other.example", "firma.example").await.unwrap().unwrap();
+    setup.send(&srs, &["nobody@remote.example"], message("Forwarded"), days).await;
+    // The bounce waits for other.example, which nobody serves here.
+    outbound.deliver_due().await.unwrap();
+    let left = setup.queued().await;
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!((left[0].0.as_str(), left[0].1.as_str()), ("carol@other.example", "queued"));
+
+    let team = setup.identity.add_group(setup.firma, "Team", WHO).await.unwrap();
+    setup
+        .identity
+        .add_group_address(setup.firma, team, &Address::parse("team@firma.example").unwrap(), WHO)
+        .await
+        .unwrap();
+    setup.identity.add_group_member(setup.firma, team, alice, WHO).await.unwrap();
+    let recipients = ["nobody@remote.example".to_owned()];
+    let (tenant, account, raw) = (setup.firma, Some(alice), Bytes::from(message("As the team")));
+    let from = "team@firma.example";
+    let outgoing = Outgoing { tenant, account, from, recipients: &recipients, failed: &[], raw, lifetime: days };
+    setup.mail.enqueue(outgoing).await.unwrap();
+    outbound.deliver_due().await.unwrap();
+    let inbox = setup.inbox(alice).await;
+    assert_eq!(inbox.len(), 1);
+    assert!(inbox[0].contains("Final-Recipient: rfc822; nobody@remote.example"), "{}", inbox[0]);
+}
+
+/// A bounce that cannot be made waits, with the message it is about; made twice, it arrives once.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+#[allow(clippy::disallowed_methods, reason = "the store is broken and set back under the worker")]
+async fn a_bounce_is_made_until_it_arrived(pool: PgPool) {
+    let setup = setup(pool.clone()).await;
+    let alice = setup.account(setup.firma, "alice@firma.example").await;
+    let port = setup.remote_server().await;
+    let outbound = setup.outbound(port);
+    let days = jiff::SignedDuration::from_hours(24 * 5);
+    let to = ["nobody@remote.example", "bob@slow.example"];
+    setup.send("alice@firma.example", &to, message("Hello"), days).await;
+    sqlx::raw_sql("ALTER TABLE emails ADD CONSTRAINT broken CHECK (false) NOT VALID").execute(&pool).await.unwrap();
+    outbound.deliver_due().await.unwrap();
+    let failed = ("nobody@remote.example".to_owned(), "failed".to_owned(), 1);
+    assert!(setup.queued().await.contains(&failed));
+    sqlx::raw_sql("ALTER TABLE emails DROP CONSTRAINT broken").execute(&pool).await.unwrap();
+    // As if the process had ended after the bounce, before it was recorded.
+    for _ in 0..2 {
+        sqlx::raw_sql(
+            "UPDATE outbound_messages SET report_at = now(); UPDATE outbound_recipients SET reported = false",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        outbound.deliver_due().await.unwrap();
+        assert_eq!(setup.inbox(alice).await.len(), 1);
+    }
+    assert!(setup.queued().await.contains(&failed), "the message stays for who still waits");
+}
+
+/// A worker whose lease ran out changes nothing about a recipient that another one took.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_lease_that_ran_out_counts_no_more(pool: PgPool) {
+    let setup = setup(pool).await;
+    let days = jiff::SignedDuration::from_hours(24 * 5);
+    setup.send("alice@firma.example", &["bob@remote.example"], message("Hello"), days).await;
+    let mail = &setup.mail;
+    let ten = jiff::SignedDuration::from_mins(10);
+    let first = mail.lease_due(jiff::SignedDuration::ZERO, 10, &[]).await.unwrap().unwrap().recipients;
+    let busy = ["remote.example".to_owned()];
+    assert!(mail.lease_due(ten, 10, &busy).await.unwrap().is_none(), "a domain being delivered to is left alone");
+    let second = mail.lease_due(ten, 10, &[]).await.unwrap().unwrap().recipients;
+    assert!(!mail.outbound_retry(&first[0], "too late", jiff::Timestamp::now()).await.unwrap());
+    // Held on to, it is not given away.
+    mail.renew_lease(second[0].lease, ten).await.unwrap();
+    assert!(mail.lease_due(ten, 10, &[]).await.unwrap().is_none());
+    assert!(mail.outbound_delivered(&second[0]).await.unwrap());
+    assert!(mail.outbound_finish(second[0].message).await.unwrap());
+}
+
+/// A server that takes a connection and says nothing holds up its own mail only.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_silent_server_holds_up_no_other_domain(pool: PgPool) {
+    let setup = setup(pool).await;
+    let bob = setup.account(setup.remote, "bob@remote.example").await;
+    let port = setup.remote_server().await;
+    let outbound = setup.outbound(port);
+    let silent = tokio::net::TcpListener::bind(("::1", port)).await.unwrap();
+    let dns = outbound.dns();
+    let mx = vec![Mx { preference: 10, exchange: "mx.slow.example.".into() }];
+    dns.mx.insert("slow.example.".into(), Ok(mx), Instant::now() + FOREVER);
+    dns.ipv4.insert("mx.slow.example.".into(), Ok(Vec::new()), Instant::now() + FOREVER);
+    dns.ipv6.insert("mx.slow.example.".into(), Ok(vec![std::net::Ipv6Addr::LOCALHOST]), Instant::now() + FOREVER);
+    let days = jiff::SignedDuration::from_hours(24 * 5);
+    setup.send("alice@firma.example", &["x@slow.example"], message("Slow"), days).await;
+    setup.send("alice@firma.example", &["bob@remote.example"], message("Fast"), days).await;
+
+    let stop = CancellationToken::new();
+    let worker = tokio::spawn(outbound.run(stop.clone()));
+    let (waiting, _) = tokio::time::timeout(Duration::from_secs(4), silent.accept()).await.unwrap().unwrap();
+    let arrived = async {
+        // Not signed: it may as well be in Junk.
+        while setup.mail.email_ids(bob).await.unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(4), arrived).await.expect("Bob has his mail while the other server waits");
+    // Asked to stop, the worker ends what it began.
+    stop.cancel();
+    drop(waiting);
+    tokio::time::timeout(Duration::from_secs(8), worker).await.unwrap().unwrap();
 }

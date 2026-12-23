@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE email_submissions SET leased_until = NULL WHERE id = $1 AND undo_status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fe78322cc7d1f690284a75cdf537c3c6ed0c1d922bf39c8720d961d9931b2cea"
+}

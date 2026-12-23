@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH taken AS (\n                   SELECT message_id, address FROM outbound_recipients\n                   WHERE domain = $1 AND status = 'queued' AND next_attempt_at <= now()\n                     AND (leased_until IS NULL OR leased_until < now())\n                   ORDER BY next_attempt_at LIMIT $2 FOR UPDATE SKIP LOCKED)\n               UPDATE outbound_recipients r SET leased_until = now() + make_interval(secs => $3)\n               FROM taken, outbound_messages m\n               WHERE r.message_id = taken.message_id AND r.address = taken.address AND m.id = r.message_id\n               RETURNING r.message_id, r.address, r.attempts, m.tenant_id, m.envelope_from, m.expires_at",
+  "query": "WITH taken AS (\n                   SELECT message_id, address FROM outbound_recipients\n                   WHERE domain = $1 AND status = 'queued' AND next_attempt_at <= now()\n                     AND (leased_until IS NULL OR leased_until < now())\n                   ORDER BY next_attempt_at LIMIT $2 FOR UPDATE SKIP LOCKED)\n               UPDATE outbound_recipients r SET leased_until = now() + make_interval(secs => $3), lease = $4\n               FROM taken, outbound_messages m\n               WHERE r.message_id = taken.message_id AND r.address = taken.address AND m.id = r.message_id\n               RETURNING r.message_id, r.address, r.attempts, m.tenant_id, m.envelope_from, m.expires_at",
   "describe": {
     "columns": [
       {
@@ -74,7 +74,8 @@
       "Left": [
         "Text",
         "Int8",
-        "Float8"
+        "Float8",
+        "Uuid"
       ]
     },
     "nullable": [
@@ -86,5 +87,5 @@
       false
     ]
   },
-  "hash": "54771dfa42d69fa8258a7294b2281cf9190f02d8b10ad829895c38aaad636c00"
+  "hash": "1fdb691d996421d8ecde17b8334c424237a21e496eab16d16c08ff509f5a114c"
 }

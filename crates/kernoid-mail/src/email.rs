@@ -281,11 +281,13 @@ impl Mail {
         new: NewEmail,
         encrypted_summary: Option<Vec<u8>>,
     ) -> Result<Imported> {
-        self.import(account, raw, new, encrypted_summary, None).await
+        let imported = self.import(account, raw, new, encrypted_summary, None, None).await?;
+        Ok(imported.expect("only a delivery done before is left out"))
     }
 
     /// Imports, and destroys `replaces` in the same transaction – the encrypted copy taking the place of a stored
-    /// email (KPR 0006, 5.2).
+    /// email (KPR 0006, 5.2). `delivery` is the key of an incoming message: `None` comes back if the account has it by
+    /// then.
     pub(crate) async fn import(
         &self,
         account: Uuid,
@@ -293,7 +295,8 @@ impl Mail {
         new: NewEmail,
         encrypted_summary: Option<Vec<u8>>,
         replaces: Option<Uuid>,
-    ) -> Result<Imported> {
+        delivery: Option<&[u8]>,
+    ) -> Result<Option<Imported>> {
         let size = raw.len() as u64;
         if size > self.limits.max_message_size {
             return Err(MailError::TooLarge { limit: self.limits.max_message_size });
@@ -335,16 +338,9 @@ impl Mail {
         let key = blob_key(account, id);
         garbage::pending(&self.pool, tenant, &key).await?;
         self.blobs.put(tenant, &key, raw).await?;
-        match self.store_imported(account, id, size, &mailboxes, &new, &summary, replaces).await {
-            Ok(imported) => Ok(imported),
-            Err(error) => {
-                // The mark collects it later if this fails as well.
-                if let Err(blob_error) = self.blobs.delete(tenant, &key).await {
-                    tracing::warn!(error = %blob_error, "removing the object of a failed import");
-                }
-                Err(error)
-            }
-        }
+        // Whatever fails now, the object stays: a commit whose answer got lost may have happened, and the email then
+        // needs it. If it did not, the mark is still there and collects the object.
+        self.store_imported(account, id, size, &mailboxes, &new, &summary, replaces, delivery).await
     }
 
     #[allow(clippy::too_many_arguments, reason = "the parts of one import")]
@@ -357,9 +353,15 @@ impl Mail {
         new: &NewEmail,
         summary: &Summary,
         replaces: Option<Uuid>,
-    ) -> Result<Imported> {
+        delivery: Option<&[u8]>,
+    ) -> Result<Option<Imported>> {
         let mut tx = self.pool.begin().await?;
         let mut locked = self.lock(&mut tx, account).await?;
+        if let Some(key) = delivery
+            && !crate::deliver::first(&mut tx, account, key).await?
+        {
+            return Ok(None);
+        }
         over_quota(&locked, size)?;
         for mailbox in mailboxes {
             owned(&mut tx, account, *mailbox).await?;
@@ -465,7 +467,7 @@ impl Mail {
             destroy_in(&mut tx, &mut locked, modseq, old).await?;
         }
         tx.commit().await?;
-        Ok(Imported { id, thread_id, size })
+        Ok(Some(Imported { id, thread_id, size }))
     }
 
     /// Replaces the keywords of an email.
