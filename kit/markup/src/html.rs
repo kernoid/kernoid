@@ -37,7 +37,10 @@ fn render(html: &str, mut writer: Writer) -> String {
         match token {
             Token::Text(text) => writer.text(&decode(text)),
             Token::Start { name, attributes, closed } => {
-                if let Some(end) = RAW.iter().find(|raw| **raw == name) {
+                // Inside a drawing or a formula these are elements like others.
+                if !writer.in_foreign()
+                    && let Some(end) = RAW.iter().find(|raw| **raw == name)
+                {
                     // Raw text: up to the closing tag, never markup, never shown.
                     if !closed {
                         tokens.skip_raw(end);
@@ -57,6 +60,64 @@ const RAW: [&str; 8] = ["script", "style", "title", "textarea", "xmp", "iframe",
 
 /// Elements whose content is not shown (it is markup, not raw text).
 const HIDDEN: [&str; 5] = ["head", "template", "svg", "math", "object"];
+
+/// The hidden elements that hold another markup language: SVG and MathML.
+const FOREIGN: [&str; 2] = ["svg", "math"];
+
+/// The start tags that end a drawing or a formula left open, as the HTML standard has it (13.2.6.5) – `font` too, with
+/// a color, a face or a size.
+const ENDS_FOREIGN: [&str; 44] = [
+    "b",
+    "big",
+    "blockquote",
+    "body",
+    "br",
+    "center",
+    "code",
+    "dd",
+    "div",
+    "dl",
+    "dt",
+    "em",
+    "embed",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "hr",
+    "i",
+    "img",
+    "li",
+    "listing",
+    "menu",
+    "meta",
+    "nobr",
+    "ol",
+    "p",
+    "pre",
+    "ruby",
+    "s",
+    "small",
+    "span",
+    "strong",
+    "strike",
+    "sub",
+    "sup",
+    "table",
+    "tt",
+    "u",
+    "ul",
+    "var",
+];
+
+/// The start tags that leave a head open (13.2.6.4.4, `noscript` read as scripting is off); any other ends it.
+const IN_HEAD: [&str; 13] = [
+    "html", "head", "base", "basefont", "bgsound", "link", "meta", "title", "noscript", "noframes", "style", "script",
+    "template",
+];
 
 #[derive(Debug, PartialEq, Eq)]
 enum Token<'a> {
@@ -448,6 +509,9 @@ struct Writer {
     /// The first newline right after `<pre>` is not content.
     pre_start: bool,
     hidden: Vec<&'static str>,
+    /// How many of each of [`FOREIGN`] are open at the end of `hidden` – so that an end tag without its start is not
+    /// looked for.
+    foreign: [usize; 2],
     /// Open links: their target and where their text started in the paragraph (with the paragraph's number then).
     links: Vec<(Option<String>, usize, usize)>,
     paragraphs: usize,
@@ -471,6 +535,7 @@ impl Writer {
             pre: 0,
             pre_start: false,
             hidden: Vec::new(),
+            foreign: [0; 2],
             links: Vec::new(),
             paragraphs: 0,
             preview: false,
@@ -478,6 +543,10 @@ impl Writer {
     }
 
     fn text(&mut self, text: &str) {
+        if self.hidden.last() == Some(&"head") && text.contains(|c: char| !c.is_ascii_whitespace()) {
+            // Text does not belong in a head: it ends one left open.
+            self.hidden.pop();
+        }
         if !self.hidden.is_empty() {
             return;
         }
@@ -503,7 +572,45 @@ impl Writer {
         }
     }
 
+    /// Whether what is read now is inside an `svg` or `math` element.
+    fn in_foreign(&self) -> bool {
+        self.hidden.last().is_some_and(|open| FOREIGN.contains(open))
+    }
+
+    /// Leaves the drawing or formula being read, with those around it.
+    fn leave_foreign(&mut self) {
+        while self.in_foreign() {
+            self.hidden.pop();
+        }
+        self.foreign = [0; 2];
+    }
+
+    fn enter_foreign(&mut self, which: usize) {
+        self.hidden.push(FOREIGN[which]);
+        self.foreign[which] += 1;
+    }
+
     fn start(&mut self, name: &str, attributes: &str, closed: bool) {
+        if self.in_foreign() {
+            let font = || ["color", "face", "size"].iter().any(|wanted| attribute(attributes, wanted).is_some());
+            if ENDS_FOREIGN.contains(&name) || (name == "font" && font()) {
+                self.leave_foreign();
+            } else {
+                if !closed && let Some(which) = FOREIGN.iter().position(|foreign| *foreign == name) {
+                    self.enter_foreign(which);
+                }
+                return;
+            }
+        }
+        if self.hidden.last() == Some(&"head") && !IN_HEAD.contains(&name) {
+            self.hidden.pop();
+        }
+        if let Some(which) = FOREIGN.iter().position(|foreign| *foreign == name) {
+            if !closed {
+                self.enter_foreign(which);
+            }
+            return;
+        }
         if let Some(hidden) = HIDDEN.iter().find(|h| **h == name) {
             if !closed {
                 self.hidden.push(hidden);
@@ -586,6 +693,22 @@ impl Writer {
     }
 
     fn end(&mut self, name: &str) {
+        if self.in_foreign() {
+            // These end a drawing left open, too; `</svg>` ends what is left open in it.
+            if name == "p" || name == "br" {
+                self.leave_foreign();
+            } else {
+                if FOREIGN.iter().zip(self.foreign).any(|(foreign, open)| *foreign == name && open > 0) {
+                    while let Some(open) = self.hidden.pop() {
+                        self.foreign[usize::from(open == FOREIGN[1])] -= 1;
+                        if open == name {
+                            break;
+                        }
+                    }
+                }
+                return;
+            }
+        }
         if let Some(open) = self.hidden.last() {
             if *open == name {
                 self.hidden.pop();
@@ -922,6 +1045,28 @@ mod tests {
     }
 
     #[test]
+    fn drawings_left_open_hide_nothing_a_browser_shows() {
+        let text = |html: &str| to_text(html, Some(80));
+        assert_eq!(text("<p>a</p><svg><text>drawn</text></svg><p>b</p>"), "a\n\nb");
+        assert_eq!(text("<p>a</p><svg><p>visible</p>"), "a\n\nvisible");
+        assert_eq!(text("a<math><mi>x</mi><div>visible</div>"), "a\nvisible");
+        assert_eq!(text("a<svg></p>visible"), "a\n\nvisible");
+        assert_eq!(text("a<svg><font color=red>visible</font>"), "avisible");
+        assert_eq!(text("a<svg><font>drawn</font></svg>b"), "ab");
+        // Inside a drawing nothing is raw text or hidden for itself.
+        for name in ["style", "script", "title", "textarea", "object", "template", "head", "math"] {
+            assert_eq!(text(&format!("a<svg><{name}><p>visible")), "a\n\nvisible", "{name}");
+            assert_eq!(text(&format!("a<svg><{name}></svg>visible")), "avisible", "{name}");
+        }
+        assert_eq!(text("a<svg><style>p { x: y }</style></svg>b"), "ab");
+        // What is hidden around the drawing stays so.
+        assert_eq!(text("a<object><svg><p>hidden</p></svg></object>b"), "ab");
+        // A head left open ends with what does not belong in one.
+        assert_eq!(text("<head><meta charset=utf-8><p>visible"), "visible");
+        assert_eq!(text("<head><title>T</title><link rel=x><div>visible</div></head>"), "visible");
+    }
+
+    #[test]
     fn hostile_input_takes_linear_work() {
         // Each of these took quadratic time in a naive scan; at this size that would be seconds.
         let n = 200_000;
@@ -932,6 +1077,8 @@ mod tests {
             "<blockquote><ul><li>".repeat(n / 10) + "x",
             "<li>".repeat(n) + &"</blockquote>".repeat(n),
             "<ul>".repeat(n) + &"</ul>".repeat(n),
+            "<svg>".repeat(n) + &"</math>".repeat(n) + &"</g>".repeat(n) + &"</svg>".repeat(n),
+            "<svg><math>".repeat(n) + &"</svg>".repeat(n) + "<p>x",
             "<!--".repeat(n),
             "<script>".to_owned() + &"</scrip".repeat(n),
             "&".repeat(n) + &"&#".repeat(n),
