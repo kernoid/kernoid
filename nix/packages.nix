@@ -158,7 +158,7 @@ let
       "kernoid-relay"
     ];
     # As for kernoid, below.
-    preBuild = "export AWS_LC_SYS_USE_SYSTEM=0";
+    preBuild = "export AWS_LC_SYS_USE_SYSTEM=0 LIBSQLITE3_SYS_USE_PKG_CONFIG=0";
     nativeBuildInputs = [ pkgs.cmake ];
     doCheck = false;
     meta = {
@@ -184,6 +184,8 @@ let
       # AWS-LC from aws-lc-sys' own sources, as the image and CI build it – not nixpkgs' (another version). nixpkgs'
       # cargo setup hook exports 1, so this goes here and not into env.
       export AWS_LC_SYS_USE_SYSTEM=0
+      # The same for SQLite (the relay by itself), which sqlx brings along.
+      export LIBSQLITE3_SYS_USE_PKG_CONFIG=0
       mkdir -p crates/kernoid-web/dist
       cp -r ${kernoid-web}/login crates/kernoid-web/dist/login
       cp -r ${kernoid-web}/app crates/kernoid-web/dist/app
