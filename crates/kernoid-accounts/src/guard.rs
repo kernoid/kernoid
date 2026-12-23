@@ -35,6 +35,20 @@ pub(crate) enum RoleScope {
     Instance,
 }
 
+/// What must hold for a project when its roles are given, or taken from it: who holds them and what it offers are kept
+/// in different aggregates, so both sides take the project's lock and look then.
+#[derive(Debug, Clone)]
+pub(crate) enum OfProject {
+    /// The tenant can give this role: the project is its own and has it, or was granted to it with it.
+    Offers { tenant: Uuid, role: String },
+    /// Nobody holds this role.
+    Unheld { role: String },
+    /// This tenant holds no roles of the project but these.
+    HeldOnly { tenant: Uuid, roles: BTreeSet<String> },
+    /// Nobody holds any role, and no application belongs to it.
+    Unused,
+}
+
 /// The conditions of a change; see the fields. Built with [`Identity::under`].
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Conditions {
@@ -66,6 +80,10 @@ pub(crate) struct Conditions {
     /// This drive must hold no files; whether or not it does, nobody writes to it until the change is done.
     pub drive: Option<(Uuid, bool)>,
     /// This – an object, or a part of one – must be at one of these versions.
+    /// Nobody holds this role, neither an account nor a group.
+    pub unassigned: Option<(RoleScope, Role)>,
+    /// What must hold for a project.
+    pub project: Option<(Uuid, OfProject)>,
     pub version: Option<(Versioned, Versions)>,
 }
 
@@ -233,6 +251,14 @@ impl Checks {
         if let (Some((thing, versions)), Some(instance)) = (&conditions.version, conditions.instance) {
             // The aggregate's own lock, so that nothing is written between this look and the append.
             kernoid_store::events::lock(&mut *connection, &thing.aggregate(instance)).await?;
+        if let (Some((scope, role)), Some(instance)) = (&conditions.unassigned, conditions.instance)
+            && assigned(connection, instance, *scope, role).await?
+        {
+            return Err(refuse(IdentityError::Refused(format!("{role} is assigned; revoke it first"))));
+        }
+        if let Some((project, condition)) = &conditions.project {
+            check_project(connection, *project, condition).await?;
+        }
             if !thing.allows(versions, thing.read(&mut *connection, instance).await?) {
                 return Err(refuse(IdentityError::Changed));
             }
@@ -291,6 +317,107 @@ async fn tenants_with_admin(connection: &mut PgConnection, tenants: &BTreeSet<Uu
     .fetch_one(connection)
     .await?)
 }
+/// Whether anybody holds a role now – as the assignments are, not as the events of a tenant add up: those of an account
+/// that was erased are gone without one.
+async fn assigned(connection: &mut PgConnection, instance: Uuid, scope: RoleScope, role: &Role) -> Result<bool, Error> {
+    Ok(match scope {
+        RoleScope::Tenant(tenant) => {
+            sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT 1 FROM role_assignments WHERE tenant_id = $1 AND role = $2) AS "held!""#,
+                tenant,
+                role.as_str(),
+            )
+            .fetch_one(connection)
+            .await?
+        }
+        RoleScope::Instance => {
+            sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT 1 FROM instance_role_assignments
+                                  WHERE instance_id = $1 AND role = $2) AS "held!""#,
+                instance,
+                role.as_str(),
+            )
+            .fetch_one(connection)
+            .await?
+        }
+    })
+}
+
+async fn check_project(connection: &mut PgConnection, project: Uuid, condition: &OfProject) -> Result<(), Error> {
+    let lock = format!("project-roles/{project}");
+    sqlx::query!(r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#, lock)
+        .fetch_one(&mut *connection)
+        .await?;
+    let refused = |detail: String| refuse(IdentityError::Refused(detail));
+    match condition {
+        OfProject::Offers { tenant, role } => {
+            let offered = sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT 1 FROM projects p
+                                  JOIN project_roles r ON r.project_id = p.id AND r.key = $3
+                                  WHERE p.id = $1
+                                    AND (p.tenant_id = $2
+                                      OR EXISTS (SELECT 1 FROM project_grants g WHERE g.project_id = p.id
+                                                   AND g.tenant_id = $2 AND $3 = ANY(g.roles)))) AS "offered!""#,
+                project,
+                tenant,
+                role,
+            )
+            .fetch_one(connection)
+            .await?;
+            if offered { Ok(()) } else { Err(refuse(IdentityError::NotFound("the project role").at("role"))) }
+        }
+        OfProject::Unheld { role } => {
+            let held = sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT 1 FROM project_authorizations
+                                  WHERE project_id = $1 AND role = $2) AS "held!""#,
+                project,
+                role,
+            )
+            .fetch_one(connection)
+            .await?;
+            if held { Err(refused(format!("the role {role} is assigned; revoke it first"))) } else { Ok(()) }
+        }
+        OfProject::HeldOnly { tenant, roles } => {
+            let roles_left: Vec<String> = roles.iter().cloned().collect();
+            let beyond = sqlx::query_scalar!(
+                "SELECT role FROM project_authorizations
+                 WHERE project_id = $1 AND tenant_id = $2 AND role <> ALL($3) ORDER BY role LIMIT 1",
+                project,
+                tenant,
+                &roles_left,
+            )
+            .fetch_optional(connection)
+            .await?;
+            match beyond {
+                None => Ok(()),
+                Some(_) if roles.is_empty() => {
+                    Err(refused("the tenant holds roles of the project; revoke them first".into()))
+                }
+                Some(role) => {
+                    let held = format!("the role {role} is held in that tenant; revoke it first");
+                    Err(refuse(IdentityError::Refused(held).at("roles")))
+                }
+            }
+        }
+        OfProject::Unused => {
+            let used = sqlx::query!(
+                r#"SELECT EXISTS (SELECT 1 FROM applications WHERE project_id = $1) AS "applications!",
+                          EXISTS (SELECT 1 FROM project_authorizations WHERE project_id = $1) AS "authorizations!""#,
+                project,
+            )
+            .fetch_one(connection)
+            .await?;
+            if used.applications {
+                return Err(refused("the project has applications; remove or move them first".into()));
+            }
+            if used.authorizations {
+                return Err(refused("the project's roles are assigned; revoke them first".into()));
+            }
+            Ok(())
+        }
+    }
+}
+
 
 /// How many active people hold `instance_admin`, directly or as members of a group.
 async fn instance_admins(connection: &mut PgConnection, instance: Uuid) -> Result<i64, Error> {

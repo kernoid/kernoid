@@ -779,17 +779,19 @@ impl Identity {
     /// Deletes a role of the tenant's own – once nobody holds it.
     pub async fn delete_role(&self, tenant: Uuid, role: &Role, creator: &str) -> Result<()> {
         let instance = self.tenant_instance(tenant).await?;
-        self.tenant_command(instance, tenant, creator, None, |state| {
-            crate::existing_tenant(state)?;
-            if !state.custom_roles.contains_key(role) {
-                return Err(IdentityError::NotFound("the role"));
-            }
-            if state.roles.iter().any(|held| &held.role == role) {
-                return Err(IdentityError::Refused(format!("{role} is assigned; revoke it first")));
-            }
-            Ok(vec![TenantEvent::RoleDeleted { role: role.clone() }])
-        })
-        .await
+        let unassigned = self.under(|c| {
+            c.instance = Some(instance);
+            c.unassigned = Some((RoleScope::Tenant(tenant), role.clone()));
+        });
+        unassigned
+            .tenant_command(instance, tenant, creator, None, |state| {
+                crate::existing_tenant(state)?;
+                if !state.custom_roles.contains_key(role) {
+                    return Err(IdentityError::NotFound("the role"));
+                }
+                Ok(vec![TenantEvent::RoleDeleted { role: role.clone() }])
+            })
+            .await
     }
 
     pub async fn role_assignments(&self, tenant: Uuid) -> Result<Vec<Assignment>> {
@@ -921,17 +923,19 @@ impl Identity {
 
     /// Deletes an instance role of the instance's own – once nobody holds it.
     pub async fn delete_instance_role(&self, instance: Uuid, role: &Role, creator: &str) -> Result<()> {
-        self.instance_command(instance, creator, None, |state| {
-            crate::existing_instance(state)?;
-            if !state.custom_roles.contains_key(role) {
-                return Err(IdentityError::NotFound("the instance role"));
-            }
-            if state.roles.iter().any(|held| &held.role == role) {
-                return Err(IdentityError::Refused(format!("{role} is assigned; revoke it first")));
-            }
-            Ok(vec![InstanceEvent::RoleDeleted { role: role.clone() }])
-        })
-        .await
+        let unassigned = self.under(|c| {
+            c.instance = Some(instance);
+            c.unassigned = Some((RoleScope::Instance, role.clone()));
+        });
+        unassigned
+            .instance_command(instance, creator, None, |state| {
+                crate::existing_instance(state)?;
+                if !state.custom_roles.contains_key(role) {
+                    return Err(IdentityError::NotFound("the instance role"));
+                }
+                Ok(vec![InstanceEvent::RoleDeleted { role: role.clone() }])
+            })
+            .await
     }
 
     pub async fn instance_role_assignments(&self, instance: Uuid) -> Result<Vec<Assignment>> {

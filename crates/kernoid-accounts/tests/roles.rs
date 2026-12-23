@@ -508,3 +508,74 @@ async fn the_audit_log_shows_the_tenants_events_to_auditors(pool: PgPool) {
         Err(IdentityError::Forbidden(Permission::InstanceRead))
     ));
 }
+
+/// Who held a role and was erased holds it no longer: it can be deleted.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_role_whose_holder_was_erased_can_go(pool: PgPool) {
+    let identity = identity(pool);
+    let (instance, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let alice = account(&identity, tenant, "alice@firma.de").await;
+    let bob = account(&identity, tenant, "bob@firma.de").await;
+    let own = Role::parse("reader").unwrap();
+    let permissions = [Permission::DirectoryRead].into();
+    identity.define_role(tenant, &own, &permissions, WHO).await.unwrap();
+    identity.define_instance_role(instance, &own, &permissions, WHO).await.unwrap();
+    for account in [alice, bob] {
+        identity.grant_role(tenant, Principal::Account(account), &own, WHO).await.unwrap();
+        identity.grant_instance_role(instance, Principal::Account(account), &own, WHO).await.unwrap();
+    }
+    identity.set_account_active(alice, false, WHO).await.unwrap();
+    identity.remove_account(alice, WHO, |_| Box::pin(async { Ok(()) })).await.unwrap();
+    let refused = |result: Result<(), IdentityError>| {
+        assert!(matches!(result.map_err(IdentityError::into_cause), Err(IdentityError::Refused(_))));
+    };
+    refused(identity.delete_role(tenant, &own, WHO).await);
+    refused(identity.delete_instance_role(instance, &own, WHO).await);
+    identity.set_account_active(bob, false, WHO).await.unwrap();
+    identity.remove_account(bob, WHO, |_| Box::pin(async { Ok(()) })).await.unwrap();
+    identity.delete_role(tenant, &own, WHO).await.unwrap();
+    identity.delete_instance_role(instance, &own, WHO).await.unwrap();
+}
+
+/// A role given while its project is taken back, or while it is removed: one of the two wins, and the other is told.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn project_roles_and_grants_never_pass_each_other(pool: PgPool) {
+    let identity = identity(pool);
+    let (instance, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    let guest = identity.add_tenant(instance, "Guest", WHO).await.unwrap();
+    let carol = identity.add_external_account(guest, "Carol", None, WHO).await.unwrap();
+    let alice = account(&identity, tenant, "alice@firma.de").await;
+    let project = identity.add_project(tenant, "Shop", WHO).await.unwrap();
+    let told = |result: Result<(), IdentityError>| match result.map_err(IdentityError::into_cause) {
+        Ok(()) => 1,
+        Err(IdentityError::Refused(_) | IdentityError::NotFound(_)) => 0,
+        Err(other) => panic!("{other:?}"),
+    };
+    for round in 0..12 {
+        identity.set_project_role(tenant, project, "seller", "Seller", None, WHO).await.unwrap();
+        identity.grant_project(tenant, project, guest, &["seller".to_owned()].into(), WHO).await.unwrap();
+        let give = identity.grant_project_role(guest, project, Principal::Account(carol), "seller", WHO);
+        let take = identity.revoke_project_grant(tenant, project, guest, WHO);
+        let (given, taken) = if round % 2 == 0 {
+            tokio::join!(give, take)
+        } else {
+            let (taken, given) = tokio::join!(take, give);
+            (given, taken)
+        };
+        let (given, taken) = (told(given), told(taken));
+        assert_eq!(given + taken, 1, "round {round}");
+        if given == 1 {
+            identity.revoke_project_role(guest, project, Principal::Account(carol), "seller", WHO).await.unwrap();
+            identity.revoke_project_grant(tenant, project, guest, WHO).await.unwrap();
+        }
+        let (given, removed) = tokio::join!(
+            identity.grant_project_role(tenant, project, Principal::Account(alice), "seller", WHO),
+            identity.remove_project_role(tenant, project, "seller", WHO),
+        );
+        let (given, removed) = (told(given), told(removed));
+        assert_eq!(given + removed, 1, "round {round}");
+        if given == 1 {
+            identity.revoke_project_role(tenant, project, Principal::Account(alice), "seller", WHO).await.unwrap();
+        }
+    }
+}

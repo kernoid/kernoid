@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     AtMember, Identity, IdentityError, Result,
+    guard::OfProject,
     page::{Page, Paged},
     role::Principal,
     valid_name,
@@ -448,58 +449,38 @@ impl Identity {
     /// Removes a role from the project – once nobody holds it.
     pub async fn remove_project_role(&self, tenant: Uuid, project: Uuid, key: &str, creator: &str) -> Result<()> {
         self.project_of(tenant, project).await?;
-        let held = sqlx::query_scalar!(
-            r#"SELECT EXISTS (SELECT 1 FROM project_authorizations WHERE project_id = $1 AND role = $2) AS "held!""#,
-            project,
-            key,
-        )
-        .fetch_one(self.pool())
-        .await?;
-        if held {
-            return Err(IdentityError::Refused(format!("the role {key} is assigned; revoke it first")));
-        }
-        self.project_command(tenant, project, creator, |state| {
-            existing(state)?;
-            if !state.roles.contains_key(key) {
-                return Err(IdentityError::NotFound("the project role").at("key"));
-            }
-            if state.grants.values().any(|roles| roles.contains(key)) {
-                return Err(IdentityError::Refused(format!("the role {key} is granted to other tenants")));
-            }
-            Ok(vec![ProjectEvent::RoleRemoved { key: key.to_owned() }])
-        })
-        .await
+        let unheld = self.under(|c| c.project = Some((project, OfProject::Unheld { role: key.to_owned() })));
+        unheld
+            .project_command(tenant, project, creator, |state| {
+                existing(state)?;
+                if !state.roles.contains_key(key) {
+                    return Err(IdentityError::NotFound("the project role").at("key"));
+                }
+                if state.grants.values().any(|roles| roles.contains(key)) {
+                    return Err(IdentityError::Refused(format!("the role {key} is granted to other tenants")));
+                }
+                Ok(vec![ProjectEvent::RoleRemoved { key: key.to_owned() }])
+            })
+            .await
     }
 
     /// Removes a project – once it has no applications and nobody holds its roles.
     pub async fn remove_project(&self, tenant: Uuid, project: Uuid, creator: &str) -> Result<()> {
         self.project_of(tenant, project).await?;
-        let used = sqlx::query!(
-            r#"SELECT EXISTS (SELECT 1 FROM applications WHERE project_id = $1) AS "applications!",
-                      EXISTS (SELECT 1 FROM project_authorizations WHERE project_id = $1) AS "authorizations!""#,
-            project,
-        )
-        .fetch_one(self.pool())
-        .await?;
-        if used.applications {
-            return Err(IdentityError::Refused("the project has applications; remove or move them first".into()));
-        }
-        if used.authorizations {
-            return Err(IdentityError::Refused("the project's roles are assigned; revoke them first".into()));
-        }
-        self.project_command(tenant, project, creator, |state| {
-            existing(state)?;
-            if !state.grants.is_empty() {
-                return Err(IdentityError::Refused(
-                    "the project is granted to other tenants; revoke that first".into(),
-                ));
-            }
-            let mut events: Vec<_> =
-                state.roles.keys().map(|key| ProjectEvent::RoleRemoved { key: key.clone() }).collect();
-            events.push(ProjectEvent::Removed);
-            Ok(events)
-        })
-        .await
+        self.under(|c| c.project = Some((project, OfProject::Unused)))
+            .project_command(tenant, project, creator, |state| {
+                existing(state)?;
+                if !state.grants.is_empty() {
+                    return Err(IdentityError::Refused(
+                        "the project is granted to other tenants; revoke that first".into(),
+                    ));
+                }
+                let mut events: Vec<_> =
+                    state.roles.keys().map(|key| ProjectEvent::RoleRemoved { key: key.clone() }).collect();
+                events.push(ProjectEvent::Removed);
+                Ok(events)
+            })
+            .await
     }
 
     pub async fn project(&self, project: Uuid) -> Result<ProjectInfo> {
@@ -586,21 +567,17 @@ impl Identity {
         creator: &str,
     ) -> Result<()> {
         self.principal_of(tenant, principal).await.at("principal")?;
-        let known = match self.project_access(tenant, project).await? {
-            ProjectAccess::Own => self.project(project).await?.roles.iter().any(|held| held.key == role),
-            ProjectAccess::Granted(roles) => roles.contains(role),
-        };
-        if !known {
-            return Err(IdentityError::NotFound("the project role").at("role"));
-        }
-        self.authorization_command(tenant, project, principal, creator, |state| {
-            Ok(if state.roles.contains(role) {
-                Vec::new()
-            } else {
-                vec![AuthorizationEvent::Granted { project, principal, role: role.to_owned() }]
+        self.project_access(tenant, project).await?;
+        let offered = OfProject::Offers { tenant, role: role.to_owned() };
+        self.under(|c| c.project = Some((project, offered)))
+            .authorization_command(tenant, project, principal, creator, |state| {
+                Ok(if state.roles.contains(role) {
+                    Vec::new()
+                } else {
+                    vec![AuthorizationEvent::Granted { project, principal, role: role.to_owned() }]
+                })
             })
-        })
-        .await
+            .await
     }
 
     pub async fn revoke_project_role(
@@ -689,46 +666,37 @@ impl Identity {
         if roles.is_empty() {
             return Err(IdentityError::Refused("a grant has at least one role".into()).at("roles"));
         }
-        let held: BTreeSet<String> = self
-            .project_authorizations(project, Some(grantee))
-            .await?
-            .into_iter()
-            .map(|authorization| authorization.role)
-            .collect();
-        if let Some(role) = held.difference(roles).next() {
-            let held = format!("the role {role} is held in that tenant; revoke it first");
-            return Err(IdentityError::Refused(held).at("roles"));
-        }
-        self.project_command(tenant, project, creator, |state| {
-            existing(state)?;
-            if let Some(unknown) = roles.iter().find(|role| !state.roles.contains_key(*role)) {
-                return Err(
-                    IdentityError::Refused(format!("the project has no role {unknown}")).at_item("roles", unknown)
-                );
-            }
-            Ok(if state.grants.get(&grantee) == Some(roles) {
-                Vec::new()
-            } else {
-                vec![ProjectEvent::Granted { tenant: grantee, roles: roles.clone() }]
+        let held_only = OfProject::HeldOnly { tenant: grantee, roles: roles.clone() };
+        self.under(|c| c.project = Some((project, held_only)))
+            .project_command(tenant, project, creator, |state| {
+                existing(state)?;
+                if let Some(unknown) = roles.iter().find(|role| !state.roles.contains_key(*role)) {
+                    return Err(
+                        IdentityError::Refused(format!("the project has no role {unknown}")).at_item("roles", unknown)
+                    );
+                }
+                Ok(if state.grants.get(&grantee) == Some(roles) {
+                    Vec::new()
+                } else {
+                    vec![ProjectEvent::Granted { tenant: grantee, roles: roles.clone() }]
+                })
             })
-        })
-        .await
+            .await
     }
 
     /// Takes a grant back – once the tenant holds none of the project's roles any more.
     pub async fn revoke_project_grant(&self, tenant: Uuid, project: Uuid, grantee: Uuid, creator: &str) -> Result<()> {
         self.project_of(tenant, project).await?;
-        if !self.project_authorizations(project, Some(grantee)).await?.is_empty() {
-            return Err(IdentityError::Refused("the tenant holds roles of the project; revoke them first".into()));
-        }
-        self.project_command(tenant, project, creator, |state| {
-            existing(state)?;
-            if !state.grants.contains_key(&grantee) {
-                return Err(IdentityError::NotFound("the grant").at("tenant"));
-            }
-            Ok(vec![ProjectEvent::GrantRevoked { tenant: grantee }])
-        })
-        .await
+        let none = OfProject::HeldOnly { tenant: grantee, roles: BTreeSet::new() };
+        self.under(|c| c.project = Some((project, none)))
+            .project_command(tenant, project, creator, |state| {
+                existing(state)?;
+                if !state.grants.contains_key(&grantee) {
+                    return Err(IdentityError::NotFound("the grant").at("tenant"));
+                }
+                Ok(vec![ProjectEvent::GrantRevoked { tenant: grantee }])
+            })
+            .await
     }
 
     /// The grants of a project.
