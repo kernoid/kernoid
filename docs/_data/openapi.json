@@ -2114,6 +2114,88 @@
           }
         }
       },
+      "delete": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Deletes an account for good (needs `accounts.manage` and every permission the account holds): only a deactivated one,\nnobody their own, and not while a hold keeps something of it. Its addresses and names are free at once; what it kept\nis erased right after, which `/v1/privacy/requests` shows.",
+        "operationId": "delete_v1_accounts_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "still active, or held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "tags": [
           "accounts"
@@ -10741,6 +10823,85 @@
           }
         }
       },
+      "delete": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "Deletes a tenant for good, with everything it owns (needs `tenants.manage` and every permission its accounts hold in\nthe instance): only a deactivated one, nobody their own, and not while a hold is in force in it. Its domains and\naddresses are free at once; what its accounts kept is erased right after.",
+        "operationId": "delete_v1_instance_tenants_id",
+        "parameters": [
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "with_content",
+            "in": "query",
+            "description": "Delete the tenant even though it holds active accounts, drives or projects. Without, one that does is refused.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "still active, not empty, or held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "tags": [
           "instance"
@@ -15066,6 +15227,88 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Deletes a service account for good, with its secrets and roles (needs `accounts.manage` and every permission it\nholds). Like any account it has to be deactivated first.",
+        "operationId": "delete_v1_service_accounts_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "still active, or held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {

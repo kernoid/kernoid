@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM notify_preferences WHERE scope = 'tenant' AND scope_id = ($1::uuid)::text",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e783635f631858273fd420d28ba255a00699907eaed328d898acc9200e18faab"
+}

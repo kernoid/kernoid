@@ -139,8 +139,9 @@ credentials, notices to others, the names of shared objects, and the log of **we
 and nothing else about a person (KPR 0024, 3), so an erasure takes nothing back from its deliveries: they go after 30
 days like all of them, and `account.erased` is one – by it a service outside learns that it has to erase, too.
 
-Only a person is erased. Shared mailboxes, drives and service accounts belong to the tenant and are removed as such;
-their holders MUST refuse, as they refuse an account that is not of the tenant the request names. The last account that
+Only a person can be asked to be erased. Shared mailboxes, drives and service accounts belong to the tenant: as long as they
+exist, the holders MUST refuse them, as they refuse an account that is not of the tenant the request names. Once such an
+account is deleted, or its tenant (KPR 0024, 4), what it kept is erased by the same holders. The last account that
 can administer the tenant or the instance is refused, too, until another can (the objection of accounts).
 
 ## 4. Flows
@@ -200,6 +201,11 @@ requested → checked → waiting (grace) → erasing → done
    hour.
 4. Data under a hold is **restricted** instead (section 5.3) and erased when the hold ends; kinds no
    hold covers are erased at once.
+   **An account that is deleted** (KPR 0024, 4) begins here, in the transaction that deletes it: its deactivation was the
+   grace period, and a hold on it or on a kind of data in the tenant refuses the deletion as a whole. The request, under the
+   name of who deleted the account, takes over an open one for the account's erasure and can no longer be withdrawn. A hold set
+   afterwards keeps what is left, as in step 4. The accounts of a deleted tenant, drives among them, follow as the
+   worker reaches them; when all are done, it removes what the tenant itself still has.
 5. **done**: an **erasure record** is kept: a keyed hash of the subject's identifier (HMAC-SHA256 with an instance
    secret, so it cannot be computed from a guessed identifier without the secret), the kinds erased, the kinds held back
    with reason and end, and when. It holds no personal data.
@@ -211,7 +217,8 @@ hashes and when – is kept apart from the database, in object storage, sealed w
 (`tenants/<instance>/privacy/erased-subjects.json`). It carries the sealed instance secret, so that a restore older than
 the secret can still compute the hashes. After a restore, `kernoid migrate` (and the worker on start) applies every
 erasure on the list that the restored data does not show as done, before the process serves – through every holder, without a grace period. A hold the restore
-brought back is respected. A subject erased once is not erased by a second request.
+brought back is respected. A tenant deleted since comes back without the content of its accounts, which are on the list, but
+with its names and settings; it has to be deleted again (**OPEN**). A subject erased once is not erased by a second request.
 
 ## 5. Retention and holds
 

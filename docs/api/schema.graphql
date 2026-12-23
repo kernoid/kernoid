@@ -1546,6 +1546,16 @@ type MutationRoot {
 	"""
 	updateAccount(id: String!, displayName: String, primaryAddress: String, active: Boolean, password: String): AccountDetails!
 	"""
+	Deletes a deactivated account for good; what it kept is erased right after (needs `accounts.manage` and every
+	permission the account holds).
+	"""
+	removeAccount(id: String!): Boolean!
+	"""
+	Deletes a deactivated service account for good, with its secrets and roles (needs `accounts.manage` and every
+	permission it holds).
+	"""
+	removeServiceAccount(id: String!): Boolean!
+	"""
 	Gives an account another address, an alias (needs `accounts.manage`).
 	"""
 	addAlias(account: String!, address: String!): Boolean!
@@ -1797,6 +1807,12 @@ type MutationRoot {
 	Renames, deactivates or reactivates a tenant (needs `tenants.manage`).
 	"""
 	updateTenant(id: String!, name: String, active: Boolean): TenantSummary!
+	"""
+	Deletes a deactivated tenant for good, with everything it owns (needs `tenants.manage` and every permission its
+	accounts hold in the instance). One that holds active accounts, drives or projects is refused unless
+	`withContent` says that they go too.
+	"""
+	removeTenant(id: String!, withContent: Boolean! = false): Boolean!
 	"""
 	Defines an instance role of the instance's own, or changes its permissions – instance permissions apply at the
 	instance, tenant permissions in every tenant (needs `instance_roles.manage`).

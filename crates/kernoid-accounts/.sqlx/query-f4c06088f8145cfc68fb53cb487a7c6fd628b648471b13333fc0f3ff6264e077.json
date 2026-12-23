@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM project_authorizations WHERE project_id IN (SELECT id FROM projects WHERE tenant_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f4c06088f8145cfc68fb53cb487a7c6fd628b648471b13333fc0f3ff6264e077"
+}

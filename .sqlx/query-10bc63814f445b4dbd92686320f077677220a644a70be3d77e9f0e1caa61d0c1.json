@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM account_usernames WHERE account_id IN (SELECT id FROM accounts WHERE tenant_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "10bc63814f445b4dbd92686320f077677220a644a70be3d77e9f0e1caa61d0c1"
+}

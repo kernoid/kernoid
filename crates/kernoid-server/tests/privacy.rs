@@ -60,7 +60,7 @@ async fn world(owner: &PgPool) -> World {
         .await
         .unwrap();
     let toml = format!(
-        "[database]\nurl = \"postgres://unused\"\n[blob]\nkind = \"memory\"\n[encryption]\nmain_key = \"{}\"\n",
+        "[database]\nurl = \"postgres://kernoid_test_runtime@unused\"\n[blob]\nkind = \"memory\"\n[encryption]\nmain_key = \"{}\"\n",
         "11".repeat(32)
     );
     let config = Arc::new(kernoid_config::Config::from_sources(&toml, []).unwrap());
@@ -69,6 +69,7 @@ async fn world(owner: &PgPool) -> World {
     let blobs = BlobStore::in_database(pool.clone(), keys.clone());
     let events =
         EventStore::new(pool.clone()).with_erasure(kernoid_platform::privacy::erasure(pool.clone(), main_keys.clone()));
+    kernoid_server::stores::migrate_parts(owner, &config, true).await.unwrap();
     let stores = Stores { config: config.clone(), db: pool.clone(), main_keys, keys, blobs, events };
 
     let identity = stores.identity();
@@ -129,6 +130,36 @@ impl World {
     async fn call(&self, token: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
         let (status, bytes) = self.raw(token, method, path, body).await;
         (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// The same with `If-Match`, if given; answers the `ETag`, too.
+    async fn at(
+        &self,
+        token: &str,
+        method: &str,
+        path: &str,
+        version: Option<&str>,
+        body: Value,
+    ) -> (u16, Option<String>, Value) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", HOST)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header("content-type", "application/json");
+        if let Some(version) = version {
+            request = request.header(header::IF_MATCH, version);
+        }
+        let body = if body.is_null() { Body::empty() } else { Body::from(body.to_string()) };
+        let response = self.app.clone().oneshot(request.body(body).unwrap()).await.unwrap();
+        let status = response.status().as_u16();
+        let version = response.headers().get(header::ETAG).map(|value| value.to_str().unwrap().to_owned());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, version, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    async fn graphql(&self, token: &str, query: &str) -> Value {
+        self.call(token, "POST", "/graphql", json!({ "query": query })).await.1
     }
 
     async fn ask(&self, token: &str, account: Uuid, kind: &str) -> (u16, Value) {
@@ -421,4 +452,151 @@ async fn consents_and_a_program_over_graphql(owner: PgPool) {
     assert_eq!(refused["errors"][0]["extensions"]["code"], "NOT_FOUND", "{refused}");
     // No program asks for itself.
     assert!(query(robot, r#"mutation { requestMyPrivacy(kind: "erase") { id } }"#).await["errors"].is_array());
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn who_may_delete_an_account_and_when(owner: PgPool) {
+    let w = world(&owner).await;
+    let identity = w.stores.identity();
+    let helpers = Role::parse("helpers").unwrap();
+    identity
+        .define_role(w.tenant, &helpers, &[Permission::AccountsManage, Permission::DirectoryRead].into(), WHO)
+        .await
+        .unwrap();
+    let helper = Address::parse("helper@firma.de").unwrap();
+    let helper = identity.add_account(w.tenant, &helper, "Helper", WHO).await.unwrap();
+    identity.set_password(helper, PASSWORD, WHO).await.unwrap();
+    identity.grant_role(w.tenant, Principal::Account(helper), &helpers, WHO).await.unwrap();
+    let (root, officer) = (w.login("root@firma.de").await, w.login("officer@firma.de").await);
+    let helper = w.login("helper@firma.de").await;
+    let path = |account: Uuid| format!("/v1/accounts/{account}");
+    let delete = async |token: &str, path: &str| w.call(token, "DELETE", path, Value::Null).await;
+
+    // Without the permission nothing, not even whether there is such an account.
+    for account in [w.alice, w.eve, Uuid::now_v7()] {
+        assert_eq!(delete(&officer, &path(account)).await.0, 403);
+    }
+    // Another tenant's does not exist, and is still there afterwards.
+    assert_eq!(delete(&root, &path(w.eve)).await.0, 404);
+    // Active: refused. Nobody deletes themselves, or who holds more.
+    let (status, refused) = delete(&root, &path(w.alice)).await;
+    assert_eq!((status, refused["type"].as_str().unwrap().ends_with("refused")), (400, true), "{refused}");
+    assert_eq!(delete(&root, &path(w.root)).await.0, 400);
+    identity.set_account_active(w.officer, false, WHO).await.unwrap();
+    assert_eq!(delete(&helper, &path(w.officer)).await.0, 403, "the officer may what the helper may not");
+    // A service account under the address of accounts is one; an account under that of service accounts is not.
+    assert_eq!(delete(&root, &format!("/v1/service-accounts/{}", w.alice)).await.0, 404);
+    let service = identity.add_service(w.tenant, "Backup", WHO).await.unwrap();
+    identity.set_account_active(service, false, WHO).await.unwrap();
+    assert_eq!(delete(&helper, &format!("/v1/service-accounts/{service}")).await.0, 204);
+    assert_eq!(w.call(&root, "GET", &format!("/v1/service-accounts/{service}"), Value::Null).await.0, 404);
+
+    // Deactivated, then deleted – as long as it is as it was read.
+    let (_, old, _) = w.at(&root, "GET", &path(w.alice), None, Value::Null).await;
+    let off = json!({ "active": false });
+    let (status, version, _) = w.at(&root, "PATCH", &path(w.alice), old.as_deref(), off).await;
+    assert_eq!(status, 200);
+    assert_ne!(old, version);
+    assert_eq!(w.at(&root, "DELETE", &path(w.alice), old.as_deref(), Value::Null).await.0, 412);
+    // A hold keeps it.
+    let hold = json!({ "account": w.alice, "reason": "a dispute" });
+    let (status, held) = w.call(&root, "POST", "/v1/privacy/holds", hold).await;
+    assert_eq!(status, 201, "{held}");
+    let (status, refused) = delete(&root, &path(w.alice)).await;
+    assert_eq!(status, 400, "{refused}");
+    assert!(refused["detail"].as_str().unwrap().contains("hold"), "{refused}");
+    let held = format!("/v1/privacy/holds/{}", held["id"].as_str().unwrap());
+    assert_eq!(w.call(&root, "DELETE", &held, Value::Null).await.0, 204);
+    assert_eq!(w.at(&root, "DELETE", &path(w.alice), version.as_deref(), Value::Null).await.0, 204);
+
+    // Gone at once, wherever one looks; the address is free.
+    assert_eq!(w.call(&root, "GET", &path(w.alice), Value::Null).await.0, 404);
+    assert_eq!(delete(&root, &path(w.alice)).await.0, 404);
+    assert_eq!(w.call(&root, "PATCH", &path(w.alice), json!({ "active": true })).await.0, 404);
+    let (_, listed) = w.call(&root, "GET", "/v1/accounts", Value::Null).await;
+    assert!(!listed.to_string().contains(&w.alice.to_string()));
+    let again = json!({ "address": "alice@firma.de", "display_name": "Another" });
+    assert_eq!(w.call(&root, "POST", "/v1/accounts", again).await.0, 201);
+    // Its erasure can be watched, and is not to be withdrawn.
+    let (_, requests) = w.call(&root, "GET", "/v1/privacy/requests", Value::Null).await;
+    let request = requests["items"].as_array().unwrap().iter().find(|r| r["account"] == json!(w.alice)).unwrap();
+    assert_eq!((request["kind"].as_str(), request["state"].as_str()), (Some("erase"), Some("erasing")));
+    let shown = format!("/v1/privacy/requests/{}", request["id"].as_str().unwrap());
+    assert_eq!(w.call(&root, "POST", &format!("{shown}/withdraw"), Value::Null).await.0, 400);
+    w.work(0).await;
+    assert_eq!(w.call(&root, "GET", &shown, Value::Null).await.1["state"].as_str(), Some("done"));
+    // The audit log says who deleted what, and nothing of the person.
+    let event = sqlx::query!(
+        "SELECT creator, payload::text FROM events WHERE event_type = 'account.erased' AND aggregate_id = $1",
+        w.alice.to_string()
+    );
+    let event = event.fetch_one(&owner).await.unwrap();
+    assert_eq!(event.creator, format!("account:{}", w.root));
+    assert!(!event.payload.unwrap().contains("alice"));
+
+    // GraphQL has the same.
+    let mutation = format!("mutation {{ removeAccount(id: \"{}\") }}", w.officer);
+    let refused = w.graphql(&helper, &mutation).await;
+    assert_eq!(refused["errors"][0]["extensions"]["code"].as_str(), Some("FORBIDDEN"), "{refused}");
+    assert_eq!(w.graphql(&root, &mutation).await["data"]["removeAccount"], json!(true));
+    let none = w.graphql(&root, &mutation).await;
+    assert_eq!(none["errors"][0]["extensions"]["code"].as_str(), Some("NOT_FOUND"), "{none}");
+    assert!(w.active(w.eve).await && w.active(w.root).await);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn who_may_delete_a_tenant_and_when(owner: PgPool) {
+    let w = world(&owner).await;
+    let identity = w.stores.identity();
+    // Someone with nothing but `tenants.manage`, and the operator's administrator of the other tenant.
+    let keepers = Role::parse("tenant_keepers").unwrap();
+    identity.define_instance_role(w.instance, &keepers, &[Permission::TenantsManage].into(), WHO).await.unwrap();
+    identity.grant_instance_role(w.instance, Principal::Account(w.alice), &keepers, WHO).await.unwrap();
+    let everything = Role::parse("instance_admin").unwrap();
+    identity.grant_instance_role(w.instance, Principal::Account(w.root), &everything, WHO).await.unwrap();
+    let (alice, root, officer) =
+        (w.login("alice@firma.de").await, w.login("root@firma.de").await, w.login("officer@firma.de").await);
+    let other = identity.account(w.eve).await.unwrap().tenant;
+    let path = format!("/v1/instance/tenants/{other}");
+    let delete = async |token: &str, path: &str| w.call(token, "DELETE", path, Value::Null).await;
+
+    for path in [path.clone(), format!("/v1/instance/tenants/{}", Uuid::now_v7())] {
+        assert_eq!(delete(&officer, &path).await.0, 403);
+    }
+    let own = format!("/v1/instance/tenants/{}?with_content=true", w.tenant);
+    assert_eq!(delete(&root, &own).await.0, 400, "one's own");
+    let foreign = identity.add_instance("Elsewhere", &DomainName::parse("login.elsewhere.de").unwrap(), WHO).await;
+    let foreign = identity.add_tenant(foreign.unwrap(), "Elsewhere", WHO).await.unwrap();
+    assert_eq!(delete(&root, &format!("/v1/instance/tenants/{foreign}")).await.0, 404);
+    assert_eq!(delete(&root, &path).await.0, 400, "still active");
+    let (status, version, _) = w.at(&root, "PATCH", &path, None, json!({ "active": false })).await;
+    assert_eq!(status, 200);
+    let (status, refused) = delete(&root, &path).await;
+    assert_eq!(status, 400);
+    assert!(refused["detail"].as_str().unwrap().contains("active accounts"), "{refused}");
+    // Who administers the instance is not deleted by someone who does not.
+    let all = format!("{path}?with_content=true");
+    identity.grant_instance_role(w.instance, Principal::Account(w.eve), &everything, WHO).await.unwrap();
+    assert_eq!(delete(&alice, &all).await.0, 403);
+    identity.revoke_instance_role(w.instance, Principal::Account(w.eve), &everything, WHO).await.unwrap();
+    assert_eq!(w.at(&root, "DELETE", &all, Some("\"1\""), Value::Null).await.0, 412);
+    assert_eq!(w.at(&alice, "DELETE", &all, version.as_deref(), Value::Null).await.0, 204);
+
+    assert_eq!(w.call(&root, "GET", &path, Value::Null).await.0, 404);
+    assert_eq!(delete(&root, &all).await.0, 404);
+    let (_, listed) = w.call(&root, "GET", "/v1/instance/tenants", Value::Null).await;
+    assert!(!listed.to_string().contains(&other.to_string()));
+    let client = ClientMeta::default();
+    identity.create_session(w.instance, "eve@andere.de", PASSWORD, None, &client).await.unwrap_err();
+    // Its domain is another's at once.
+    let domain = DomainName::parse("andere.de").unwrap();
+    identity.add_tenant_domain(w.instance, w.tenant, &domain, WHO).await.unwrap();
+    identity.trust_tenant_domain(w.instance, w.tenant, &domain, WHO).await.unwrap();
+    // GraphQL has the same.
+    let empty = identity.add_tenant(w.instance, "Empty", WHO).await.unwrap();
+    let mutation = format!("mutation {{ removeTenant(id: \"{empty}\") }}");
+    let refused = w.graphql(&root, &mutation).await;
+    assert_eq!(refused["errors"][0]["extensions"]["code"].as_str(), Some("BAD_REQUEST"), "{refused}");
+    identity.set_tenant_active(w.instance, empty, false, WHO).await.unwrap();
+    assert_eq!(w.graphql(&root, &mutation).await["data"]["removeTenant"], json!(true));
 }

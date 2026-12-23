@@ -11,7 +11,7 @@ use kernoid_store::events::{
     erasure::{self, Erasure, Rewritten},
 };
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::{Identity, IdentityError, account::AccountEvent};
@@ -26,6 +26,37 @@ pub const CREATOR: &str = "system:privacy";
 /// `kernoid migrate` with the owner's connection; `erasure` keeps its keys on a pool of its own.
 pub async fn migrate(owner: &PgPool, erasure: &dyn Erasure) -> Result<Rewritten, kernoid_store::events::Error> {
     erasure::rewrite::<AccountEvent>(owner, erasure, "account").await
+}
+
+/// What was noted for a short while under the account's names: counts of failed logins, and answers kept for repeated
+/// requests that show the account. Before the names are free again: afterwards nobody knows whose they were.
+pub(crate) async fn forget_attempts(
+    connection: &mut PgConnection,
+    instance: Uuid,
+    account: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"DELETE FROM login_failures f
+           WHERE instance_id = $1
+             AND EXISTS (SELECT 1 FROM (SELECT address AS name FROM addresses WHERE account_id = $2
+                                        UNION SELECT username FROM accounts WHERE id = $2
+                                        UNION SELECT email FROM accounts WHERE id = $2
+                                        UNION SELECT $2::uuid::text) n
+                         WHERE n.name <> '' AND right(f.key, length(n.name) + 1) = ':' || lower(n.name))"#,
+        instance,
+        account,
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM idempotent_requests
+         WHERE instance_id = $1 AND position(convert_to($2::text, 'UTF8') IN body) > 0",
+        instance,
+        account.to_string(),
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 /// The identity as a holder of personal data.
@@ -108,15 +139,22 @@ impl AccountHolder {
     }
 
     /// Only people are erased – a shared mailbox, a drive and a service account belong to the tenant –, and never the
-    /// last who can administer.
+    /// last who can administer. What was deleted objects to nothing: that was decided then (`crate::removal`).
     async fn objection_to(&self, subject: &Subject) -> Result<Option<HeldBack>, HolderError> {
         let (_, _, account) = self.owned(subject).await?;
         let mut connection = self.identity.pool().acquire().await.map_err(HolderError::new)?;
-        let kind = sqlx::query_scalar!("SELECT kind FROM accounts WHERE id = $1", account)
-            .fetch_one(&mut *connection)
-            .await
-            .map_err(HolderError::new)?;
-        let reason = if kind != "person" {
+        let found = sqlx::query!(
+            r#"SELECT kind, a.removed_at IS NOT NULL OR t.removed_at IS NOT NULL AS "deleted!"
+               FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1"#,
+            account,
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(HolderError::new)?;
+        if found.deleted {
+            return Ok(None);
+        }
+        let reason = if found.kind != "person" {
             "not the account of a person: it belongs to the tenant"
         } else if crate::guard::last_admin(&mut connection, account).await.map_err(HolderError::new)? {
             "the last administrator"
@@ -124,35 +162,6 @@ impl AccountHolder {
             return Ok(None);
         };
         Ok(Some(HeldBack { kind: KIND.into(), reason: reason.into(), until: None }))
-    }
-
-    /// What was noted for a short while under the account's names: counts of failed logins, and answers kept for
-    /// repeated requests that show the account.
-    async fn forget_attempts(&self, instance: Uuid, account: Uuid) -> Result<(), HolderError> {
-        sqlx::query!(
-            r#"DELETE FROM login_failures f
-               WHERE instance_id = $1
-                 AND EXISTS (SELECT 1 FROM (SELECT address AS name FROM addresses WHERE account_id = $2
-                                            UNION SELECT username FROM accounts WHERE id = $2
-                                            UNION SELECT email FROM accounts WHERE id = $2
-                                            UNION SELECT $2::uuid::text) n
-                             WHERE n.name <> '' AND right(f.key, length(n.name) + 1) = ':' || lower(n.name))"#,
-            instance,
-            account,
-        )
-        .execute(self.identity.pool())
-        .await
-        .map_err(HolderError::new)?;
-        sqlx::query!(
-            "DELETE FROM idempotent_requests
-             WHERE instance_id = $1 AND position(convert_to($2::text, 'UTF8') IN body) > 0",
-            instance,
-            account.to_string(),
-        )
-        .execute(self.identity.pool())
-        .await
-        .map_err(HolderError::new)?;
-        Ok(())
     }
 
     async fn erase_account(&self, subject: &Subject, scope: &Scope) -> Result<Erased, HolderError> {
@@ -163,7 +172,9 @@ impl AccountHolder {
         if self.objection_to(subject).await?.is_some() {
             return Err(HolderError::new("this account is not erased"));
         }
-        self.forget_attempts(instance, account).await?;
+        let mut connection = self.identity.pool().acquire().await.map_err(HolderError::new)?;
+        forget_attempts(&mut connection, instance, account).await.map_err(HolderError::new)?;
+        drop(connection);
         let identity = self.identity.under(|c| {
             c.instance = Some(instance);
             c.keep_admin.get_or_insert_default().insert(tenant);

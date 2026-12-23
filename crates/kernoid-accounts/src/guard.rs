@@ -57,6 +57,8 @@ pub(crate) struct Conditions {
     pub bare_groups: Vec<(Uuid, Option<Permission>)>,
     /// The administrator holds everything the accounts hold that log in with this provider.
     pub over_linked: Option<Uuid>,
+    /// The administrator holds everything the accounts of this tenant hold in the instance.
+    pub over_tenant: Option<Uuid>,
     /// The tenants – and the instance – that must not lose their last administrator.
     pub keep_admin: Option<BTreeSet<Uuid>>,
     /// No service account may come to hold an instance role with a secret that does not expire.
@@ -179,6 +181,13 @@ impl Checks {
                     covers(&theirs)?;
                 }
             }
+            if let Some(tenant) = conditions.over_tenant {
+                for account in with_instance_roles(connection, tenant).await? {
+                    // What it holds in its own tenant ends with that.
+                    let theirs = rights_of(connection, None, account).await?;
+                    covers(&Rights { tenant: BTreeSet::new(), ..theirs })?;
+                }
+            }
             for group in &conditions.over_groups {
                 covers(&group_rights(connection, *group).await?)?;
             }
@@ -223,11 +232,7 @@ impl Checks {
         }
         if let (Some((thing, versions)), Some(instance)) = (&conditions.version, conditions.instance) {
             // The aggregate's own lock, so that nothing is written between this look and the append.
-            let id = thing.aggregate(instance);
-            let lock = format!("{}/{}/{}", id.instance_id, id.aggregate_type, id.aggregate_id);
-            sqlx::query!(r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#, lock)
-                .fetch_one(&mut *connection)
-                .await?;
+            kernoid_store::events::lock(&mut *connection, &thing.aggregate(instance)).await?;
             if !thing.allows(versions, thing.read(&mut *connection, instance).await?) {
                 return Err(refuse(IdentityError::Changed));
             }
@@ -358,6 +363,21 @@ async fn linked_with_roles(connection: &mut PgConnection, idp: Uuid) -> Result<V
     .fetch_all(connection)
     .await?;
     Ok(rows.into_iter().map(|row| (row.id, row.tenant_id)).collect())
+}
+
+/// Accounts of a tenant that hold an instance role, directly or through a group.
+async fn with_instance_roles(connection: &mut PgConnection, tenant: Uuid) -> Result<Vec<Uuid>, Error> {
+    Ok(sqlx::query_scalar!(
+        "SELECT a.id FROM accounts a
+         WHERE a.tenant_id = $1
+           AND EXISTS (SELECT 1 FROM instance_role_assignments r
+                       WHERE (r.principal_kind = 'account' AND r.principal_id = a.id)
+                          OR (r.principal_kind = 'group' AND r.principal_id IN
+                              (SELECT group_id FROM group_members WHERE account_id = a.id)))",
+        tenant,
+    )
+    .fetch_all(connection)
+    .await?)
 }
 
 /// Refuses service accounts of the instance that hold an instance role with a secret that does not expire within a year

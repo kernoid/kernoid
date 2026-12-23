@@ -179,12 +179,28 @@ days and tells those who may change it. Setting and changing one is in the audit
 which may hold a secret. The secret is kernoid's, shown once, or one you give in `secret` (`whsec_` and base64 of 32 to 64
 random bytes) – so that a lost answer loses nothing.
 
-## Removing accounts
+## Deleting accounts and tenants
 
-`PATCH /v1/accounts/{id}` with `active: false` deactivates an account and keeps what it holds. Erasing a person's data is
-not a `DELETE` of the administration API but a request of the privacy flow, which finds what every part of kernoid holds,
-minds retention and holds, and leaves a record of the erasure
-([Privacy]({{ '/privacy/' | relative_url }})). A drive, which is nobody's, is removed with
+Deleting takes two steps. `PATCH /v1/accounts/{id}` with `active: false` deactivates an account: nobody logs in with it any
+more, and it keeps what it holds. `DELETE /v1/accounts/{id}` then deletes it for good – an account that is still active is
+refused –, and **cannot be undone**; there is no further grace period. It needs `accounts.manage` and every permission the account
+holds; nobody deletes themselves or the last administrator. The account is gone at once, and its addresses and names can be given to
+others. What it kept in every part of kernoid is erased right after by the
+[privacy flow]({{ '/privacy/' | relative_url }}), where the request can be watched
+(`GET /v1/privacy/requests`) and a record of the erasure stays. While a hold covers the account or a kind of data in the
+tenant, it cannot be deleted. To let a person's data go after a time to withdraw, ask for its erasure there instead.
+
+Service accounts are deleted the same way (`DELETE /v1/service-accounts/{id}`), and so are shared mailboxes, under
+`/v1/accounts/{id}`. In GraphQL: `removeAccount`, `removeServiceAccount`; on the command line `kernoid account remove <ACCOUNT>`.
+
+**A tenant** is deleted by the instance's administrators (`tenants.manage`): deactivate it, then
+`DELETE /v1/instance/tenants/{id}`, GraphQL `removeTenant`, `kernoid tenant remove <TENANT>`. Everything it owns goes with it: accounts and
+what they kept, drives, groups, projects with their applications, its domains, webhooks, settings and keys. While it still
+holds active accounts, drives or projects this has to be said: `with_content=true` (`--with-content`). Any hold in the
+tenant refuses it. Its domains are free at once, also for a new tenant of the same name. The audit log keeps its events,
+and with them the names of its groups, projects and domains.
+
+A drive, which is nobody's, is removed with
 `DELETE /v1/drives/{id}` – refused while it holds files, unless `with_content=true` says that they go too.
 
 ## The language of kernoid's emails

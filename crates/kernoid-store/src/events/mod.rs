@@ -135,6 +135,15 @@ pub trait Guard: std::fmt::Debug + Send + Sync {
     fn after<'c>(&'c self, connection: &'c mut PgConnection) -> InlineFuture<'c>;
 }
 
+/// Holds the writers of `aggregate` back until the transaction ends: what is read of it now stays true.
+pub async fn lock(connection: &mut PgConnection, aggregate: &AggregateId) -> Result<(), Error> {
+    let lock = format!("{}/{}/{}", aggregate.instance_id, aggregate.aggregate_type, aggregate.aggregate_id);
+    sqlx::query!(r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#, lock)
+        .fetch_one(connection)
+        .await?;
+    Ok(())
+}
+
 /// What an inline projection returns: boxed, so that commands stay `Send` – an `async` closure holding references
 /// would not be. Write inline projections as `|connection, events| Box::pin(async move { … })`, moving owned copies
 /// of what they need into the block, or as `|c, e| Box::pin(some_async_fn(c, e))`.
@@ -251,10 +260,7 @@ impl EventStore {
             return Err(Error::InvalidRevision);
         }
         // Serialises writers of the same aggregate; also covers the first event, where there is no row to lock yet.
-        let lock = format!("{}/{}/{}", aggregate.instance_id, aggregate.aggregate_type, aggregate.aggregate_id);
-        sqlx::query!(r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#, lock)
-            .fetch_one(&mut *tx)
-            .await?;
+        lock(&mut *tx, aggregate).await?;
         let last = last_sequence(&mut *tx, aggregate).await?;
         let matches = match expected {
             Expected::Any => true,

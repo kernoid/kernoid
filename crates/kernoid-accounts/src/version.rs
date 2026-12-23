@@ -291,6 +291,8 @@ impl Versioned {
         executor: impl PgExecutor<'c>,
         instance: Uuid,
     ) -> std::result::Result<i64, Error> {
+        // Not every event has something to say beside its type (`account.deactivated`): only what is about a part of the
+        // aggregate is looked for in there.
         let nothing = json!({});
         let (only, ended, but, about) = match &self.kind {
             Kind::Object { but } => (vec![], &[][..], *but, &nothing),
@@ -302,7 +304,7 @@ impl Versioned {
             "SELECT sequence, event_type FROM events
              WHERE instance_id = $1 AND aggregate_type = $2 AND aggregate_id = $3
                AND (cardinality($4::text[]) = 0 OR event_type = ANY($4)) AND event_type <> ALL($5::text[])
-               AND payload @> $6
+               AND ($6 = '{}'::jsonb OR payload @> $6)
              ORDER BY sequence DESC LIMIT 1",
             instance,
             self.aggregate,

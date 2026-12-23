@@ -5,9 +5,8 @@
 use async_graphql::{Context, Object};
 use kernoid_platform::privacy::kernoid_privacy::retention::Rule;
 
-use super::{admin::admin, instance, paged, token};
+use super::{admin::admin, instance, paged, state, token};
 use crate::{
-    AppState,
     admin::List,
     privacy::{
         self, ConsentDecisionView, ConsentTextView, ErasureRecordView, NewConsentDecision, NewConsentText,
@@ -15,10 +14,6 @@ use crate::{
         PrivacyRequestView, PrivacyRetentionView,
     },
 };
-
-fn state<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a AppState> {
-    context.data::<AppState>()
-}
 
 #[derive(Default)]
 pub struct PrivacyQuery;

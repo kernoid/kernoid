@@ -141,6 +141,22 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   an `x-request-id`, which the log carries too.
 - **`PUT`** sets a state and MAY be repeated; `PATCH` changes only the members it names; `DELETE` of what is gone
   answers `404`.
+- **Deleting for good** takes two steps where people or a whole organisation hang on it. An account of a person, a shared
+  mailbox or a service (`DELETE /v1/accounts/{id}`, `/v1/service-accounts/{id}`) and a tenant
+  (`DELETE /v1/instance/tenants/{id}`) can be deleted once they are **deactivated**, and are refused until then: that is the time to think
+  again, so the deletion itself has none and cannot be undone.
+  - It takes `accounts.manage` or `tenants.manage`, and every permission the account holds – for a tenant, those its
+    accounts hold in the instance. Nobody deletes themselves or their own tenant; the last administrator, the tenant
+    people register with, and whatever a hold covers (KPR 0020, 5.2; for a tenant, any hold in it) are `refused`. A tenant
+    that holds active accounts, drives or projects is, too, unless the request says `with_content=true`.
+  - Once accepted, the object does not exist: reading it, changing it and deleting it again answer `404`. Its addresses,
+    usernames, contact address and domains are free for others in the same moment; its id is never used again.
+  - What an account kept is erased as KPR 0020, 4.3 says, begun at once and without a grace period; the request can be
+    read there. A tenant takes everything it owns with it: its accounts and drives, each erased the same way, groups,
+    roles, projects, applications, webhooks, settings and limits, the encrypted spaces founded in it, and at last its
+    keys. What was interrupted goes on.
+  - Its events stay in the audit log, without what they said about people (KPR 0020, 2.3); names of tenants, groups,
+    projects and domains are still in there.
 - **One object by its id.** Whatever can be listed can be read by its id – a role held, an authorization or a grant by
   what it consists of: `/v1/roles/{role}/{kind}/{id}`. What a `POST` creates is
   answered whole, as reading it answers. What can be set can be read, with the permission to set it or, where that is
@@ -425,11 +441,13 @@ receiver reads the object again. What happens to an account's own logins, sessio
 | `project.added`, `project.changed`, `project.removed` | project | |
 | `authorization.granted`, `authorization.revoked` | authorization | the project, the account or group |
 | `application.added`, `application.changed`, `application.deactivated`, `application.reactivated`, `application.removed` | application | |
-| `tenant.added`, `tenant.changed`, `tenant.deactivated`, `tenant.reactivated` | tenant | |
+| `tenant.added`, `tenant.changed`, `tenant.deactivated`, `tenant.reactivated`, `tenant.removed` | tenant | |
 | `instance.changed` | instance | |
 | `webhook.test` | webhook | |
 
-A service account is an account: that it was deactivated is `account.deactivated`.
+A service account is an account: that it was deactivated is `account.deactivated`. A deleted account is `account.erased`,
+a deleted drive `account.removed`. Of a deleted tenant the instance's webhooks hear – the tenant's own go with it –: first
+`tenant.removed`, then `account.erased` for each account as it is erased.
 
 ### 10.7 Headers and cookies
 

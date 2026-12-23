@@ -668,7 +668,12 @@ export interface paths {
         get: operations["get_v1_accounts_id"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Deletes an account for good (needs `accounts.manage` and every permission the account holds): only a deactivated one,
+         *     nobody their own, and not while a hold keeps something of it. Its addresses and names are free at once; what it kept
+         *     is erased right after, which `/v1/privacy/requests` shows.
+         */
+        delete: operations["delete_v1_accounts_id"];
         options?: never;
         head?: never;
         /**
@@ -2775,7 +2780,12 @@ export interface paths {
         get: operations["get_v1_instance_tenants_id"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Deletes a tenant for good, with everything it owns (needs `tenants.manage` and every permission its accounts hold in
+         *     the instance): only a deactivated one, nobody their own, and not while a hold is in force in it. Its domains and
+         *     addresses are free at once; what its accounts kept is erased right after.
+         */
+        delete: operations["delete_v1_instance_tenants_id"];
         options?: never;
         head?: never;
         /** Renames, deactivates or reactivates a tenant (needs `tenants.manage`); not one's own by deactivation. */
@@ -3693,7 +3703,11 @@ export interface paths {
         get: operations["get_v1_service_accounts_id"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Deletes a service account for good, with its secrets and roles (needs `accounts.manage` and every permission it
+         *     holds). Like any account it has to be deactivated first.
+         */
+        delete: operations["delete_v1_service_accounts_id"];
         options?: never;
         head?: never;
         patch?: never;
@@ -9163,6 +9177,64 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_accounts_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description still active, or held */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14666,6 +14738,65 @@ export interface operations {
             };
         };
     };
+    delete_v1_instance_tenants_id: {
+        parameters: {
+            query?: {
+                /** @description Delete the tenant even though it holds active accounts, drives or projects. Without, one that does is refused. */
+                with_content?: boolean;
+            };
+            header?: {
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description still active, not empty, or held */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     patch_v1_instance_tenants_id: {
         parameters: {
             query?: never;
@@ -17365,6 +17496,64 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_service_accounts_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description still active, or held */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };

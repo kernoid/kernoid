@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0140). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0150). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 **Behind a reverse proxy, name it in `http.trusted_proxies`:** requests without a login are now bounded per client address
@@ -18,6 +18,11 @@ reactivates the account.
 
 ### Added
 
+- **Deleting accounts and tenants for good** (KPR 0024, 4; migration 0150): `DELETE /v1/accounts/{id}`,
+  `/v1/service-accounts/{id}` and `/v1/instance/tenants/{id}`, GraphQL `removeAccount`, `removeServiceAccount`,
+  `removeTenant`, `kernoid account remove` and `kernoid tenant remove`. Only what is deactivated can be deleted, and not
+  while a hold covers it; addresses, names and domains are free at once, and what was kept is erased right after through
+  every store. Webhooks of the instance hear `tenant.removed`.
 - **Erasing a person reaches everything** (KPR 0020; migration 0130): mail, calendars, tasks and contacts, files, encrypted
   spaces, notifications and push subscriptions as well as the account, with their objects in object storage – and again
   after an old backup was restored. What lies in the stores of others stays: drives, shared mailboxes, other people's

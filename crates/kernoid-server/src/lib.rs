@@ -59,6 +59,7 @@ mod problem;
 mod registration;
 #[cfg(feature = "relay")]
 pub mod relay;
+pub mod removal;
 mod scim;
 mod services;
 mod sessions;
@@ -362,7 +363,7 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::tenant::get_domain, admin::tenant::remove_domain))
         .routes(routes!(admin::accounts::list, admin::accounts::add))
         .routes(routes!(admin::service_accounts::list, admin::service_accounts::add))
-        .routes(routes!(admin::service_accounts::get))
+        .routes(routes!(admin::service_accounts::get, admin::service_accounts::remove))
         .routes(routes!(admin::service_accounts::secrets, admin::service_accounts::add_secret))
         .routes(routes!(admin::service_accounts::remove_secret))
         .routes(routes!(admin::webhooks::types))
@@ -373,7 +374,7 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::webhooks::deliveries))
         .routes(routes!(admin::webhooks::delivery))
         .routes(routes!(admin::webhooks::redeliver))
-        .routes(routes!(admin::accounts::get, admin::accounts::change))
+        .routes(routes!(admin::accounts::get, admin::accounts::change, admin::accounts::remove))
         .routes(routes!(admin::accounts::addresses))
         .routes(routes!(admin::accounts::recovery_copy))
         .routes(routes!(admin::accounts::add_alias, admin::accounts::remove_alias))
@@ -457,7 +458,7 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::instance::set_passkey_rp_id))
         .routes(routes!(admin::instance::role, admin::instance::define_role, admin::instance::delete_role))
         .routes(routes!(admin::instance::tenants, admin::instance::add_tenant))
-        .routes(routes!(admin::instance::tenant, admin::instance::change_tenant))
+        .routes(routes!(admin::instance::tenant, admin::instance::change_tenant, admin::instance::remove_tenant))
         .routes(routes!(admin::instance::roles))
         .routes(routes!(admin::instance::assignments))
         .routes(routes!(admin::instance::assignment, admin::instance::grant_role, admin::instance::revoke_role))

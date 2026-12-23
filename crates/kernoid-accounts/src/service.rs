@@ -304,7 +304,7 @@ impl Identity {
         self.over_account(admin, account).await
     }
 
-    async fn managed_service(&self, admin: &Admin, account: Uuid) -> Result<()> {
+    pub(crate) async fn managed_service(&self, admin: &Admin, account: Uuid) -> Result<()> {
         let info = self.managed_account(admin, account).await?;
         if !info.service {
             return Err(IdentityError::NotFound("the service account"));

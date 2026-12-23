@@ -48,6 +48,7 @@ pub mod project;
 pub mod provisioning;
 pub mod quota;
 pub mod registration;
+mod removal;
 pub mod role;
 pub mod service;
 pub mod services;
@@ -624,7 +625,7 @@ impl Identity {
         self.instance(instance).await?;
         let id = Uuid::now_v7();
         self.tenant_command(instance, id, creator, None, |tenant| {
-            if tenant.exists {
+            if tenant.exists || tenant.removed {
                 return Err(IdentityError::Exists("the tenant"));
             }
             Ok(vec![TenantEvent::Added { instance, name: name.clone() }])
@@ -836,7 +837,7 @@ impl Identity {
 
     /// The instance a tenant belongs to.
     pub async fn tenant_instance(&self, tenant: Uuid) -> Result<Uuid> {
-        sqlx::query_scalar!("SELECT instance_id FROM tenants WHERE id = $1", tenant)
+        sqlx::query_scalar!("SELECT instance_id FROM tenants WHERE id = $1 AND removed_at IS NULL", tenant)
             .fetch_optional(self.pool())
             .await?
             .ok_or(IdentityError::NotFound("the tenant"))
@@ -865,7 +866,8 @@ impl Identity {
     /// A page of them, in the order of their creation.
     pub async fn tenants_page(&self, instance: Uuid, page: &Page) -> Result<Paged<TenantInfo>> {
         let rows = sqlx::query!(
-            "SELECT instance_id, id, name, active FROM tenants WHERE instance_id = $1 AND ($2::uuid IS NULL OR id > $2) ORDER BY id LIMIT $3",
+            "SELECT instance_id, id, name, active FROM tenants
+             WHERE instance_id = $1 AND removed_at IS NULL AND ($2::uuid IS NULL OR id > $2) ORDER BY id LIMIT $3",
             instance,
             page.after_id()?,
             page.rows(),

@@ -3,7 +3,7 @@
 
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -279,6 +279,34 @@ pub(crate) async fn change_tenant(
     state.identity.admin_update_tenant(&admin, tenant, &change).await?;
     let load = state.identity.admin_instance_tenant(&admin, tenant);
     changed::<TenantSummary, _, _>(&state, &admin, Versioned::tenant(tenant), load).await
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+pub(crate) struct TenantRemoval {
+    /// Delete the tenant even though it holds active accounts, drives or projects. Without, one that does is refused.
+    #[serde(default)]
+    with_content: bool,
+}
+
+/// Deletes a tenant for good, with everything it owns (needs `tenants.manage` and every permission its accounts hold in
+/// the instance): only a deactivated one, nobody their own, and not while a hold is in force in it. Its domains and
+/// addresses are free at once; what its accounts kept is erased right after.
+#[utoipa::path(delete, path = "/v1/instance/tenants/{id}", tag = "instance", params(IfMatchHeader, TenantRemoval),
+    responses((status = 204), (status = 400, description = "still active, not empty, or held", body = Problem),
+        (status = 403, body = Problem), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
+pub(crate) async fn remove_tenant(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    known: IfMatch,
+    Path(tenant): Path<String>,
+    Query(removal): Query<TenantRemoval>,
+) -> Answer<Response> {
+    let tenant = id(&tenant, "the tenant")?;
+    let state = known.on(&state, &admin, Versioned::tenant(tenant));
+    let privacy = crate::privacy::of(&state)?;
+    crate::removal::admin_remove_tenant(&state.identity, privacy, &admin, tenant, removal.with_content).await?;
+    Ok(no_content(()))
 }
 
 /// The instance roles (needs `instance.read`).

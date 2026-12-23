@@ -3,16 +3,11 @@
 
 use async_graphql::{Context, Object};
 
-use super::{admin::admin, paged};
+use super::{admin::admin, paged, state};
 use crate::{
-    AppState,
     admin::List,
     limits::{self, LimitView, NewLimit, SendingBlockView},
 };
-
-fn state<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a AppState> {
-    context.data::<AppState>()
-}
 
 #[derive(Default)]
 pub struct LimitsQuery;

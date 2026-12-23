@@ -2,10 +2,10 @@
 //! Accounts and service accounts in GraphQL – the operations, checks and views of the REST routes in `crate::admin`.
 
 use async_graphql::{Context, Object};
-use kernoid_accounts::account::AccountUpdate;
+use kernoid_accounts::{Identity, account::AccountUpdate, role::Admin};
 use kernoid_passport::Oidc;
 
-use super::super::{DateTime, error, instance, oidc_error, paged};
+use super::super::{DateTime, error, instance, oidc_error, paged, state};
 use super::{address, admin, uuid, uuid_at};
 use crate::{
     admin::{
@@ -16,6 +16,18 @@ use crate::{
     },
     consents::ConsentView,
 };
+
+async fn remove(
+    context: &Context<'_>,
+    identity: &Identity,
+    admin: &Admin,
+    account: uuid::Uuid,
+    service: bool,
+) -> async_graphql::Result<bool> {
+    let privacy = crate::privacy::of(state(context)?)?;
+    crate::removal::admin_remove_account(identity, privacy, admin, account, service).await.map_err(error)?;
+    Ok(true)
+}
 
 #[derive(Debug, Default)]
 pub struct AccountsQuery;
@@ -225,6 +237,20 @@ impl AccountsMutation {
         let account = uuid(&id, "the account")?;
         identity.admin_update_account(&admin, account, &change).await.map_err(error)?;
         Ok(identity.admin_account(&admin.reading(), account).await.map_err(error)?.into())
+    }
+
+    /// Deletes a deactivated account for good; what it kept is erased right after (needs `accounts.manage` and every
+    /// permission the account holds).
+    async fn remove_account(&self, context: &Context<'_>, id: String) -> async_graphql::Result<bool> {
+        let (identity, admin) = admin(context).await?;
+        remove(context, identity, &admin, uuid(&id, "the account")?, false).await
+    }
+
+    /// Deletes a deactivated service account for good, with its secrets and roles (needs `accounts.manage` and every
+    /// permission it holds).
+    async fn remove_service_account(&self, context: &Context<'_>, id: String) -> async_graphql::Result<bool> {
+        let (identity, admin) = admin(context).await?;
+        remove(context, identity, &admin, uuid(&id, "the service account")?, true).await
     }
 
     /// Gives an account another address, an alias (needs `accounts.manage`).

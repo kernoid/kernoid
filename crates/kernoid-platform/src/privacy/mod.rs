@@ -32,10 +32,13 @@ pub use kernoid_privacy::{
     request::{Kind, Periods, Standing, State},
     retention::{Covers, Hold, Rule},
 };
-use kernoid_store::events::{EventStore, aggregate::CommandError};
+use kernoid_store::events::{
+    AggregateId, EventStore, Expected,
+    aggregate::{Aggregate, CommandError},
+};
 use kernoid_store::{BlobStore, MainKeys};
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 pub use erasure::EventErasure;
@@ -297,19 +300,13 @@ impl Privacy {
 
     /// The periods of requests in `tenant`; the defaults if it set none.
     pub async fn periods(&self, instance: Uuid, tenant: Uuid) -> Result<Periods> {
-        let stored = sqlx::query_scalar!(
-            "SELECT periods FROM privacy_settings WHERE instance_id = $1 AND owner = $2",
-            instance,
-            tenant
-        )
-        .fetch_optional(self.pool())
-        .await?;
-        Ok(stored.and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default())
+        periods_of(self.pool(), instance, tenant).await
     }
 
     // --- holds ------------------------------------------------------------------------------------------------------
 
-    /// Sets a hold in `tenant`; returns its id.
+    /// Sets a hold in `tenant`; returns its id. It waits for a deletion that is being accepted, and the other way round:
+    /// what is accepted was not held.
     pub async fn set_hold(&self, instance: Uuid, tenant: Uuid, hold: &Hold, by: &str) -> Result<Uuid> {
         if hold.reason.trim().is_empty() {
             return Err(refused("a hold needs a reason"));
@@ -323,7 +320,12 @@ impl Privacy {
                 &id.to_string(),
                 by,
                 |_| Ok(vec![event.clone()]),
-                events::project_holds,
+                |connection, events| {
+                    Box::pin(async move {
+                        lock_holds(connection, tenant).await?;
+                        events::project_holds(connection, events).await
+                    })
+                },
             )
             .await?;
         Ok(id)
@@ -350,33 +352,7 @@ impl Privacy {
 
     /// The holds of `tenant` in force at `now`.
     pub async fn holds(&self, instance: Uuid, tenant: Uuid, now: Timestamp) -> Result<Vec<HoldView>> {
-        let rows = sqlx::query!(
-            "SELECT id, covers_type, covers_id, reason, ends_at, set_by, set_at FROM privacy_holds
-             WHERE instance_id = $1 AND owner = $2 AND lifted_at IS NULL AND (ends_at IS NULL OR ends_at > $3)
-             ORDER BY set_at",
-            instance,
-            tenant,
-            now.to_sqlx(),
-        )
-        .fetch_all(self.pool())
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| HoldView {
-                id: row.id,
-                hold: Hold {
-                    covers: match row.covers_type.as_str() {
-                        "object" => Covers::Object(row.covers_id),
-                        "kind" => Covers::Kind(row.covers_id),
-                        _ => Covers::Subject(row.covers_id),
-                    },
-                    reason: row.reason,
-                    end: row.ends_at.map(|t| t.to_jiff()),
-                },
-                set_by: row.set_by,
-                set_at: row.set_at.to_jiff(),
-            })
-            .collect())
+        holds_of(self.pool(), instance, tenant, now).await
     }
 
     // --- consents ---------------------------------------------------------------------------------------------------
@@ -887,7 +863,12 @@ impl Privacy {
 
     /// The kinds of the holders that a hold in force covers for `subject`.
     async fn held_kinds(&self, instance: Uuid, tenant: Uuid, subject: &str, now: Timestamp) -> Result<Vec<HeldBack>> {
-        let holds: Vec<Hold> = self.holds(instance, tenant, now).await?.into_iter().map(|view| view.hold).collect();
+        Ok(self.held_by(self.holds(instance, tenant, now).await?, subject, now))
+    }
+
+    /// The kinds of the holders that `holds` cover for `subject`.
+    fn held_by(&self, holds: Vec<HoldView>, subject: &str, now: Timestamp) -> Vec<HeldBack> {
+        let holds: Vec<Hold> = holds.into_iter().map(|view| view.hold).collect();
         let mut held = Vec::new();
         for holder in &self.holders {
             for kind in holder.inventory() {
@@ -904,7 +885,7 @@ impl Privacy {
                 }
             }
         }
-        Ok(held)
+        held
     }
 
     /// Erases what is not held through every holder; restricts what is. Once nothing is held, destroys the subject's
@@ -1093,6 +1074,87 @@ impl Privacy {
 }
 
 impl Privacy {
+    /// Refuses while a hold is in force: one that covers something of `subject`, or, without one, any in the tenant. No
+    /// hold is set until the transaction ends.
+    pub async fn refuse_held(
+        &self,
+        connection: &mut PgConnection,
+        instance: Uuid,
+        tenant: Uuid,
+        subject: Option<&str>,
+    ) -> Result<()> {
+        lock_holds(connection, tenant).await?;
+        let now = Timestamp::now();
+        let holds = holds_of(&mut *connection, instance, tenant, now).await?;
+        let held = match subject {
+            Some(subject) => !self.held_by(holds, subject, now).is_empty(),
+            None => !holds.is_empty(),
+        };
+        // Not why: whoever deletes need not be allowed to read the holds.
+        if held { Err(refused("a hold is in force: it is deleted once that has ended")) } else { Ok(()) }
+    }
+
+    /// Has everything kept of `subject` erased at once, in the transaction that removes the account (KPR 0020, 4.3): the
+    /// request – the open one, if there is one – is past its checks and its grace period, and the next
+    /// [`run_due`](Self::run_due) carries it out. The caller refused what is held ([`refuse_held`](Self::refuse_held)) and
+    /// what must not go.
+    pub async fn begin_erasure(
+        &self,
+        connection: &mut PgConnection,
+        instance: Uuid,
+        tenant: Uuid,
+        subject: &str,
+        by: &str,
+    ) -> Result<Uuid> {
+        let now = Timestamp::now();
+        let open = sqlx::query_scalar!(
+            "SELECT id FROM privacy_requests
+             WHERE instance_id = $1 AND owner = $2 AND subject = $3 AND kind = 'erase'
+               AND state NOT IN ('done', 'withdrawn')
+             ORDER BY requested_at LIMIT 1",
+            instance,
+            tenant,
+            subject,
+        )
+        .fetch_optional(&mut *connection)
+        .await?;
+        // Withdrawn or done at this very moment: then it is not that one's to carry on.
+        let mut taken = None;
+        if let Some(id) = open {
+            let aggregate = AggregateId::new(instance, Request::TYPE, id.to_string());
+            kernoid_store::events::lock(&mut *connection, &aggregate).await?;
+            let state = sqlx::query_scalar!("SELECT state FROM privacy_requests WHERE id = $1", id)
+                .fetch_one(&mut *connection)
+                .await?;
+            let state: State = state.parse().map_err(|_| PrivacyError::Corrupt("an unknown request state"))?;
+            taken = (!state.is_final()).then_some((id, state));
+        }
+        let mut events = Vec::new();
+        let (id, mut state) = match taken {
+            Some(taken) => taken,
+            None => {
+                let due = periods_of(&mut *connection, instance, tenant).await?.due(Kind::Erase, now);
+                let (subject, requested_by) = (subject.to_owned(), by.to_owned());
+                events.push(RequestEvent::Requested { subject, kind: Kind::Erase, requested_by, due });
+                (Uuid::now_v7(), State::Requested)
+            }
+        };
+        for to in [State::Checked, State::Waiting, State::Erasing] {
+            if may_move(Kind::Erase, state, to) {
+                let grace_ends = (to == State::Waiting).then_some(now);
+                events.push(RequestEvent::Moved { state: to, grace_ends, held_until: None });
+                state = to;
+            }
+        }
+        let owned = (instance, tenant);
+        let stored = self
+            .events
+            .append_on::<Request>(&mut *connection, owned, &id.to_string(), by, Expected::Any, &events)
+            .await?;
+        events::project_requests(connection, &stored).await?;
+        Ok(id)
+    }
+
     /// The holders erase what a restore brought back, at once and without a grace period – that ended before the
     /// backup was restored. A step that fails is tried again by the worker; a hold the restore brought back is
     /// respected until it is lifted.
@@ -1125,6 +1187,61 @@ impl Privacy {
         }
         Ok(())
     }
+}
+
+/// The lock setting a hold and accepting a deletion take: neither decides on what the other is about to change.
+async fn lock_holds(connection: &mut PgConnection, tenant: Uuid) -> Result<(), kernoid_store::events::Error> {
+    let lock = format!("privacy/holds/{tenant}");
+    sqlx::query!(r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#, lock)
+        .fetch_one(connection)
+        .await?;
+    Ok(())
+}
+
+async fn periods_of(from: impl sqlx::PgExecutor<'_>, instance: Uuid, tenant: Uuid) -> Result<Periods> {
+    let stored = sqlx::query_scalar!(
+        "SELECT periods FROM privacy_settings WHERE instance_id = $1 AND owner = $2",
+        instance,
+        tenant
+    )
+    .fetch_optional(from)
+    .await?;
+    Ok(stored.and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default())
+}
+
+async fn holds_of(
+    from: impl sqlx::PgExecutor<'_>,
+    instance: Uuid,
+    tenant: Uuid,
+    now: Timestamp,
+) -> Result<Vec<HoldView>> {
+    let rows = sqlx::query!(
+        "SELECT id, covers_type, covers_id, reason, ends_at, set_by, set_at FROM privacy_holds
+             WHERE instance_id = $1 AND owner = $2 AND lifted_at IS NULL AND (ends_at IS NULL OR ends_at > $3)
+             ORDER BY set_at",
+        instance,
+        tenant,
+        now.to_sqlx(),
+    )
+    .fetch_all(from)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| HoldView {
+            id: row.id,
+            hold: Hold {
+                covers: match row.covers_type.as_str() {
+                    "object" => Covers::Object(row.covers_id),
+                    "kind" => Covers::Kind(row.covers_id),
+                    _ => Covers::Subject(row.covers_id),
+                },
+                reason: row.reason,
+                end: row.ends_at.map(|t| t.to_jiff()),
+            },
+            set_by: row.set_by,
+            set_at: row.set_at.to_jiff(),
+        })
+        .collect())
 }
 
 /// The latest end among what is held; none if any is held without an end.

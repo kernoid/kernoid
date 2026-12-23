@@ -74,12 +74,17 @@ impl MailHolder {
             // Where one waits to be sent; for the others there is nothing to collect.
             garbage::mark_now(&mut tx, tenant, &submission::held_key(submission)).await?;
         }
-        // What it still had to send, but for what goes out in the name of somebody else: a shared mailbox, a group.
+        // What it still had to send, but for what goes out in the name of somebody else: a shared mailbox, a group. Not
+        // in the name of whoever took its own address after it was deleted.
         let unsent = sqlx::query_scalar!(
             "DELETE FROM outbound_messages m
              WHERE m.account_id = $1
-               AND NOT EXISTS (SELECT 1 FROM addresses a WHERE a.address = lower(m.envelope_from)
-                                 AND a.account_id IS DISTINCT FROM $1)
+               AND NOT EXISTS (SELECT 1 FROM addresses a
+                               LEFT JOIN accounts other ON other.id = a.account_id
+                               LEFT JOIN groups g ON g.id = a.group_id
+                               WHERE a.address = lower(m.envelope_from) AND a.account_id IS DISTINCT FROM $1
+                                 AND coalesce(other.created_at, g.created_at)
+                                     < (SELECT coalesce(removed_at, now()) FROM accounts WHERE id = $1))
              RETURNING m.id",
             account,
         )

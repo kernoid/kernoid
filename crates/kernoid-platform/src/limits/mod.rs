@@ -408,6 +408,14 @@ pub async fn remove_block(tx: impl Into<Tx<'_>>, meter: &str, scope: &str) -> Re
     Ok(())
 }
 
+/// Removes every bound and block within a scope that is gone itself (a deleted tenant's).
+pub async fn remove_within(tx: impl Into<Tx<'_>>, within: &str) -> Result<(), LimitError> {
+    let mut tx = tx.into();
+    tx.remove_all(tables::bounds().by("within").when(is("within", within))).await?;
+    tx.remove_all(tables::blocks().by("within").when(is("within", within))).await?;
+    Ok(())
+}
+
 /// The scope of a client's address: an IPv4 address, or the /64 network of an IPv6 one – what one customer gets, who could
 /// otherwise use a new address each time.
 pub fn address_scope(address: IpAddr) -> String {

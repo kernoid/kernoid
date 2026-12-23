@@ -5,7 +5,7 @@ use async_graphql::{Context, Object};
 use kernoid_accounts::{InstanceUpdate, TenantUpdate};
 use kernoid_passport::Oidc;
 
-use super::super::{error, oidc_error, paged};
+use super::super::{error, oidc_error, paged, state};
 use super::{admin, domain, holder_error, principal, role, uuid};
 #[cfg(feature = "saml")]
 use crate::admin::instance::{SamlKeyView, new_saml_key};
@@ -178,6 +178,22 @@ impl InstanceMutation {
         let tenant = uuid(&id, "the tenant")?;
         identity.admin_update_tenant(&admin, tenant, &change).await.map_err(error)?;
         Ok(identity.admin_instance_tenant(&admin.reading(), tenant).await.map_err(error)?.into())
+    }
+
+    /// Deletes a deactivated tenant for good, with everything it owns (needs `tenants.manage` and every permission its
+    /// accounts hold in the instance). One that holds active accounts, drives or projects is refused unless
+    /// `withContent` says that they go too.
+    async fn remove_tenant(
+        &self,
+        context: &Context<'_>,
+        id: String,
+        #[graphql(default)] with_content: bool,
+    ) -> async_graphql::Result<bool> {
+        let (identity, admin) = admin(context).await?;
+        let tenant = uuid(&id, "the tenant")?;
+        let privacy = crate::privacy::of(state(context)?)?;
+        crate::removal::admin_remove_tenant(identity, privacy, &admin, tenant, with_content).await.map_err(error)?;
+        Ok(true)
     }
 
     /// Defines an instance role of the instance's own, or changes its permissions – instance permissions apply at the

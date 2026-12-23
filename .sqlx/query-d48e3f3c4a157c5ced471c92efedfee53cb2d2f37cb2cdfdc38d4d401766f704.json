@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tenants SET cleared_at = now() WHERE id = $1 AND removed_at IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d48e3f3c4a157c5ced471c92efedfee53cb2d2f37cb2cdfdc38d4d401766f704"
+}

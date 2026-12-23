@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE accounts SET active = false, username = NULL, email = NULL, email_verified = false,\n                primary_address = NULL, external_id = NULL, removed_at = coalesce(removed_at, now())\n         WHERE tenant_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "addb3f64f204c2f9a79b332dc9eb6c0eff5826cf9c836589a64850b33afc89df"
+}

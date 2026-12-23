@@ -98,13 +98,14 @@ pub fn limits(stores: &Stores) -> Work {
     })
 }
 
-/// Carries the privacy requests that are due one step further (KPR 0020, 4.1), through every holder.
+/// Carries the privacy requests that are due one step further (KPR 0020, 4.1), through every holder, and clears deleted
+/// tenants. A deletion adds a job of the same kind, so that it need not wait for the schedule ([`crate::removal`]).
 pub fn privacy(stores: &Stores) -> Result<Work, StartError> {
-    let privacy = stores.privacy()?;
+    let (stores, privacy) = (stores.clone(), stores.privacy()?);
     Ok(Work::new().every(PRIVACY_REQUESTS, "*/5 * * * *", move |_| {
-        let privacy = privacy.clone();
+        let (stores, privacy) = (stores.clone(), privacy.clone());
         async move {
-            match privacy.run_due(jiff::Timestamp::now()).await {
+            match crate::removal::run(&stores, &privacy).await {
                 Ok(progress) => {
                     if progress.moved + progress.failed > 0 {
                         tracing::info!(?progress, "privacy requests");

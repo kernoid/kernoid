@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM outbound_messages m\n             WHERE m.account_id = $1\n               AND NOT EXISTS (SELECT 1 FROM addresses a\n                               LEFT JOIN accounts other ON other.id = a.account_id\n                               LEFT JOIN groups g ON g.id = a.group_id\n                               WHERE a.address = lower(m.envelope_from) AND a.account_id IS DISTINCT FROM $1\n                                 AND coalesce(other.created_at, g.created_at)\n                                     < (SELECT coalesce(removed_at, now()) FROM accounts WHERE id = $1))\n             RETURNING m.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "outbound_messages",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a64819ee4381a47f80bd9d538bc50a3540908f71633113efbce9dbdbf29d26a1"
+}

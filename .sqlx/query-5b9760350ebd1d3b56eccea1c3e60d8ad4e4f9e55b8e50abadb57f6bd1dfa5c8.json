@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id FROM tenants t\n         WHERE t.removed_at IS NOT NULL AND t.cleared_at IS NULL\n           AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.tenant_id = t.id\n                             AND NOT EXISTS (SELECT 1 FROM privacy_requests r\n                                             WHERE r.owner = t.id AND r.subject = a.id::text AND r.kind = 'erase'\n                                               AND r.state = 'done'))\n         ORDER BY t.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5b9760350ebd1d3b56eccea1c3e60d8ad4e4f9e55b8e50abadb57f6bd1dfa5c8"
+}

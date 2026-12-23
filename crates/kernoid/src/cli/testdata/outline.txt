@@ -84,6 +84,9 @@ tenant deactivate
   <tenant> required
 tenant reactivate
   <tenant> required
+tenant remove
+  <tenant> required
+  --with-content switch
 tenant domains
   <tenant> required
 tenant add-domain
@@ -222,6 +225,8 @@ account set-primary
 account deactivate
   <account> required
 account reactivate
+  <account> required
+account remove
   <account> required
 account check-login
   <instance> required

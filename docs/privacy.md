@@ -46,7 +46,9 @@ anybody else is in it.
 else: services outside that keep something about the person have to erase it themselves.
 
 Refused are the last administrator of a tenant or of the instance, and accounts that are no person's: drives, shared
-mailboxes and service accounts are removed as such.
+mailboxes and service accounts are [deleted]({{ '/administration/' | relative_url }}#deleting-accounts-and-tenants) as such. An account an
+administrator deletes is erased the same way, but without a grace period, since it had to be deactivated before; its
+request is in the list like the others and cannot be withdrawn.
 
 What remains is a record without the person's name (`GET /v1/privacy/erasures`), and a list by which `kernoid migrate`
 erases them again after an old backup was restored ([Operations]({{ '/operations/' | relative_url }})). Copies in the

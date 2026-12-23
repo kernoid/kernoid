@@ -157,9 +157,7 @@ impl Unit<'_> {
         expected: Expected,
         events: &[A::Event],
     ) -> Result<Vec<Event>, Error> {
-        let aggregate = AggregateId::new(instance, A::TYPE, id);
-        let events = encode_all(events, creator)?;
-        self.store.append_in(&mut self.tx, &aggregate, owner, expected, &events).await
+        self.store.append_on::<A>(&mut self.tx, (instance, owner), id, creator, expected, events).await
     }
 
     pub async fn commit(self) -> Result<(), Error> {
@@ -171,6 +169,23 @@ impl EventStore {
     /// Begins a transaction that writes several aggregates.
     pub async fn begin(&self) -> Result<Unit<'_>, Error> {
         Ok(Unit { store: self, tx: self.pool().begin().await? })
+    }
+
+    /// Appends `events` to the aggregate `id` in a transaction the caller has open – for an inline projection of one
+    /// command that makes another aggregate move with it. As with [`Unit::append`], no [`Guard`](super::Guard) and no
+    /// projection run here.
+    pub async fn append_on<A: Aggregate>(
+        &self,
+        connection: &mut PgConnection,
+        (instance, owner): (Uuid, Uuid),
+        id: &str,
+        creator: &str,
+        expected: Expected,
+        events: &[A::Event],
+    ) -> Result<Vec<Event>, Error> {
+        let aggregate = AggregateId::new(instance, A::TYPE, id);
+        let events = encode_all(events, creator)?;
+        self.append_in(connection, &aggregate, owner, expected, &events).await
     }
 
     /// Folds the events of aggregate `id` in `instance` into its state.

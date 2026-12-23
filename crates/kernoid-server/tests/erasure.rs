@@ -38,6 +38,9 @@ use kernoid_store::{
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 
+#[path = "erasure/deleted.rs"]
+mod deleted;
+
 const WHO: &str = "test";
 /// In everything that is the person's.
 const GONE: &str = "zyxalice";
@@ -129,12 +132,19 @@ async fn world(pool: &PgPool) -> World {
     let identity = stores.identity();
     let domain = |name: &str| DomainName::parse(name).unwrap();
     let instance = identity.add_instance("Firma", &domain("login.firma.de"), WHO).await.unwrap();
-    let tenant = identity.add_tenant(instance, "Firma", WHO).await.unwrap();
-    identity.add_tenant_domain(instance, tenant, &domain("firma.de"), WHO).await.unwrap();
-    identity.trust_tenant_domain(instance, tenant, &domain("firma.de"), WHO).await.unwrap();
+    company(stores, instance, "Firma", "firma.de").await
+}
+
+/// A tenant with two people, a drive and a shared mailbox.
+async fn company(stores: Stores, instance: Uuid, name: &str, at: &str) -> World {
+    let identity = stores.identity();
+    let domain = DomainName::parse(at).unwrap();
+    let tenant = identity.add_tenant(instance, name, WHO).await.unwrap();
+    identity.add_tenant_domain(instance, tenant, &domain, WHO).await.unwrap();
+    identity.trust_tenant_domain(instance, tenant, &domain, WHO).await.unwrap();
     let mut accounts = Vec::new();
     for name in [GONE, "bob"] {
-        let address = Address::parse(&format!("{name}@firma.de")).unwrap();
+        let address = Address::parse(&format!("{name}@{at}")).unwrap();
         let account = identity.add_account(tenant, &address, name, WHO).await.unwrap();
         identity.set_password(account, "correct horse battery staple", WHO).await.unwrap();
         identity.grant_service(account, Service::Files, WHO).await.unwrap();
@@ -145,7 +155,7 @@ async fn world(pool: &PgPool) -> World {
         .await
         .unwrap();
     let drive = identity.add_drive(tenant, "Team", WHO).await.unwrap();
-    let info = Address::parse("info@firma.de").unwrap();
+    let info = Address::parse(&format!("info@{at}")).unwrap();
     let shared = identity.add_shared_mailbox(tenant, &info, "Info", WHO).await.unwrap();
     stores.notify().await.unwrap();
     let privacy = stores.privacy().unwrap();
