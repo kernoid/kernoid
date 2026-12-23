@@ -221,40 +221,38 @@ impl Identity {
     /// Opens a link with its password: an access token, valid for [`ACCESS_LIFETIME`]. Wrong passwords are
     /// `InvalidCredentials`; too many in a while, `TooManyAttempts`.
     pub async fn unlock_file_link(&self, link: Uuid, password: &str) -> Result<String> {
-        let row = sqlx::query!(
-            "SELECT l.password_hash, f.failures AS \"failures?\", f.window_start AS \"window_start?\"
-             FROM file_links l LEFT JOIN file_link_failures f ON f.link_id = l.id WHERE l.id = $1",
+        // Every attempt counts as a failure before its password is looked at, so that many at once are no more than one
+        // after the other; the right password takes the count away.
+        let attempt = sqlx::query!(
+            r#"INSERT INTO file_link_failures AS f (link_id, failures, window_start)
+               SELECT id, 1, now() FROM file_links WHERE id = $1
+               ON CONFLICT (link_id) DO UPDATE SET
+                   failures = CASE WHEN f.window_start + make_interval(secs => $2) > now()
+                                   THEN least(f.failures, $3) + 1 ELSE 1 END,
+                   window_start = CASE WHEN f.window_start + make_interval(secs => $2) > now()
+                                       THEN f.window_start ELSE now() END
+               RETURNING failures, extract(epoch FROM window_start - now())::float8 + $2 AS "left!""#,
             link,
+            FAILURE_WINDOW.as_secs() as f64,
+            MAX_FAILURES,
         )
         .fetch_optional(self.pool())
         .await?
         .ok_or(IdentityError::InvalidCredentials)?;
-        let window = jiff::SignedDuration::try_from(FAILURE_WINDOW).unwrap_or_default();
-        if let (Some(failures), Some(start)) = (row.failures, row.window_start.map(|t| t.to_jiff()))
-            && failures >= MAX_FAILURES
-            && start + window > Timestamp::now()
-        {
-            let left = std::time::Duration::try_from(start + window - Timestamp::now()).unwrap_or_default();
-            return Err(IdentityError::TooManyAttempts { retry_after: left });
+        if attempt.failures > MAX_FAILURES {
+            let retry_after = std::time::Duration::try_from_secs_f64(attempt.left).unwrap_or_default();
+            return Err(IdentityError::TooManyAttempts { retry_after });
         }
-        let stored = row.password_hash.clone();
+        let stored = sqlx::query_scalar!("SELECT password_hash FROM file_links WHERE id = $1", link)
+            .fetch_optional(self.pool())
+            .await?
+            .flatten();
+        let protected = stored.is_some();
         let given = zeroize::Zeroizing::new(password.to_owned());
         let matches = tokio::task::spawn_blocking(move || crate::password::verify(stored.as_deref(), &given))
             .await
             .map_err(|error| IdentityError::Refused(error.to_string()))?;
-        if !matches || row.password_hash.is_none() {
-            sqlx::query!(
-                "INSERT INTO file_link_failures (link_id, failures, window_start) VALUES ($1, 1, now())
-                 ON CONFLICT (link_id) DO UPDATE SET
-                     failures = CASE WHEN file_link_failures.window_start + make_interval(secs => $2) > now()
-                                     THEN file_link_failures.failures + 1 ELSE 1 END,
-                     window_start = CASE WHEN file_link_failures.window_start + make_interval(secs => $2) > now()
-                                         THEN file_link_failures.window_start ELSE now() END",
-                link,
-                FAILURE_WINDOW.as_secs() as f64,
-            )
-            .execute(self.pool())
-            .await?;
+        if !matches || !protected {
             return Err(IdentityError::InvalidCredentials);
         }
         let token = secret::token()?;
