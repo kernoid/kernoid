@@ -3,6 +3,7 @@
 <script lang="ts">
   import { loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { ask } from "../ui/ask.svelte.js";
   import { admin, every, need, setTenant } from "./api.svelte.js";
   import { Action, go } from "./ui.svelte.js";
@@ -68,8 +69,8 @@
             class="quiet"
             class:danger={entry.active}
             disabled={action.busy}
-            onclick={() =>
-              (!entry.active || window.confirm(t("Deactivate {name}? Its accounts can no longer log in.", { name: entry.name }))) &&
+            onclick={async () =>
+              (!entry.active || (await sure(t("Deactivate {name}? Its accounts can no longer log in.", { name: entry.name }), t("Deactivate")))) &&
               void change(() => need(admin.PATCH("/v1/instance/tenants/{id}", { params: { path: { id: entry.id } }, body: { active: !entry.active } })))}
           >
             {entry.active ? t("Deactivate") : t("Reactivate")}

@@ -6,6 +6,7 @@
   import { changed, resource, touch, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { services } from "../services.svelte.js";
   import {
     type Entry,
@@ -122,13 +123,13 @@
 
   async function destroy(): Promise<void> {
     if (single) {
-      if (window.confirm(t("Delete this task of the series?"))) await run(() => removeTasks(jmap, entry.accountId, [entry.id]), true);
+      if (await sure(t("Delete this task of the series?"), t("Delete"))) await run(() => removeTasks(jmap, entry.accountId, [entry.id]), true);
       return;
     }
     await run(async () => {
       const all = await allSubtasks(jmap, entry.accountId, entry.uid);
-      const sure = all.length > 0 ? t("Delete this task and the {count} below it?", { count: all.length }) : t("Delete this task?");
-      if (!window.confirm(sure)) return;
+      const question = all.length > 0 ? t("Delete this task and the {count} below it?", { count: all.length }) : t("Delete this task?");
+      if (!(await sure(question, t("Delete")))) return;
       await removeTasks(jmap, entry.accountId, [entry.baseTaskId ?? entry.id, ...all.map((task) => task.id)]);
       onclose(true);
     }, false);

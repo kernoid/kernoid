@@ -4,6 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../../app.svelte.js";
   import { t } from "../../i18n.js";
+  import { sure } from "../../ui/sure.svelte.js";
   import { admin, every, need } from "../api.svelte.js";
   import { Action } from "../ui.svelte.js";
   import Buttons from "../ui/Buttons.svelte";
@@ -81,8 +82,8 @@
               type="button"
               class="quiet danger"
               disabled={action.busy}
-              onclick={() =>
-                window.confirm(t("Delete the credential type {name}? Credentials already issued stay valid until they expire.", { name: type.title })) &&
+              onclick={async () =>
+                (await sure(t("Delete the credential type {name}? Credentials already issued stay valid until they expire.", { name: type.title }), t("Delete"))) &&
                 void change(() => need(admin.DELETE("/v1/credentials/types/{id}", { params: { path: { id: type.id } } })))}
             >
               {t("Delete")}

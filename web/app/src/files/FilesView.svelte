@@ -31,6 +31,7 @@
   import { changed, resource, touch, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { ask } from "../ui/ask.svelte.js";
   import CopyDialog from "./CopyDialog.svelte";
   import LinkDialog from "./LinkDialog.svelte";
@@ -215,8 +216,9 @@
     void run(async () => void (await spaces.create(jmap, account, directory, name.trim())));
   }
 
-  function moveOnto(node: FileNode): void {
-    if (!window.confirm(t("Copy this vault into a new one beside it, kept end to end with post-quantum keys? The old vault stays until you remove it."))) return;
+  async function moveOnto(node: FileNode): Promise<void> {
+    const question = t("Copy this vault into a new one beside it, kept end to end with post-quantum keys? The old vault stays until you remove it.");
+    if (!(await sure(question, t("Copy into a new vault"), { danger: false }))) return;
     void run(async () => {
       await spaces.moveVault(jmap, account, node);
       note = t("Copied into a new vault. Check it, then remove the old one.");
@@ -239,10 +241,10 @@
     else void run(() => rename(jmap, account, node, name.trim()));
   }
 
-  function remove(node: FileNode): void {
+  async function remove(node: FileNode): Promise<void> {
     const target = bin.value;
     if (inTrash || !target || node.role) {
-      if (window.confirm(t("Delete this for good?"))) void run(() => destroy(jmap, account, node));
+      if (await sure(t("Delete this for good?"), t("Delete for good"))) void run(() => destroy(jmap, account, node));
     } else {
       void run(() => move(jmap, account, node, target.id));
     }

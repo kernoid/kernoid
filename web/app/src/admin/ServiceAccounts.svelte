@@ -5,6 +5,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { type Schema, admin, every, need } from "./api.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
   import Dialog from "./ui/Dialog.svelte";
@@ -41,9 +42,9 @@
       <button
         type="button"
         disabled={action.busy}
-        onclick={() => {
+        onclick={async () => {
           const active = !account.active;
-          if (active || window.confirm(t("Deactivate {name}? Its programs stop working at once.", { name: account.display_name }))) {
+          if (active || (await sure(t("Deactivate {name}? Its programs stop working at once.", { name: account.display_name }), t("Deactivate")))) {
             void change(() => need(admin.PATCH("/v1/accounts/{id}", { params: { path: { id } }, body: { active } })));
           }
         }}>{account.active ? t("Deactivate") : t("Activate")}</button
@@ -73,8 +74,8 @@
           type="button"
           class="quiet danger"
           disabled={action.busy}
-          onclick={() =>
-            window.confirm(t("Remove this secret? What uses it stops working at once.")) &&
+          onclick={async () =>
+            (await sure(t("Remove this secret? What uses it stops working at once."), t("Remove"))) &&
             void change(() =>
               need(admin.DELETE("/v1/service-accounts/{id}/secrets/{secret}", { params: { path: { id, secret: secret.id } } })),
             )}>{t("Remove")}</button

@@ -15,6 +15,7 @@
   import { loaded, resource, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import {
     type Calendar,
     type EventForm,
@@ -341,8 +342,8 @@
           type="button"
           class="danger"
           disabled={busy}
-          onclick={() =>
-            window.confirm(single ? t("Delete this event of the series?") : t("Delete this?")) && void destroy()}
+          onclick={async () =>
+            (await sure(single ? t("Delete this event of the series?") : t("Delete this?"), t("Delete"))) && void destroy()}
         >
           {t("Delete")}
         </button>

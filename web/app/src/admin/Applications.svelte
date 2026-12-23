@@ -3,6 +3,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { type ApplicationView, type ProjectView, admin, every, need } from "./api.svelte.js";
   import { Action, lines, toList } from "./ui.svelte.js";
   import Area from "./ui/Area.svelte";
@@ -159,9 +160,9 @@
           <button
             type="button"
             disabled={action.busy}
-            onclick={() => {
+            onclick={async () => {
               const id = app.id;
-              if (!window.confirm(t("Make a new client secret? The old one stops working."))) return;
+              if (!(await sure(t("Make a new client secret? The old one stops working."), t("New client secret"), { danger: false }))) return;
               void action.run(async () => {
                 const made = await need(admin.POST("/v1/applications/{id}/secret", { params: { path: { id } } }));
                 if (made.client_secret) secret = { id, value: made.client_secret };

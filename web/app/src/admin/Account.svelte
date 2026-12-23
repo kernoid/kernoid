@@ -3,6 +3,7 @@
      its mail and files, sessions, applications, linked providers and linked credentials. -->
 <script lang="ts" module>
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import type { AccountDetails } from "./api.svelte.js";
 
   export function kindOf(account: AccountDetails): string {
@@ -221,8 +222,8 @@
           type="button"
           class="danger"
           disabled={action.busy}
-          onclick={() =>
-            window.confirm(t("Remove all second factors, recovery codes and app passwords of this account?")) &&
+          onclick={async () =>
+            (await sure(t("Remove all second factors, recovery codes and app passwords of this account?"), t("Reset second factors"))) &&
             void change(
               () => need(admin.DELETE("/v1/accounts/{id}/second-factors", { params: path })),
               t("The second factors are removed."),
@@ -487,8 +488,8 @@
                 type="button"
                 class="quiet danger"
                 disabled={action.busy}
-                onclick={() =>
-                  window.confirm(t("Remove this credential as a way to log in?")) &&
+                onclick={async () =>
+                  (await sure(t("Remove this credential as a way to log in?"), t("Remove"))) &&
                   void change(
                     () => need(admin.DELETE("/v1/accounts/{id}/credential-links/{link}", { params: { path: { id, link: link.id } } })),
                     t("The link is removed."),

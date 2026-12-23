@@ -1057,6 +1057,10 @@ const de: Record<string, string> = {
   "Your password was set anew": "Ihr Passwort wurde neu gesetzt",
   "Files added through a link of yours": "Dateien, die über einen Ihrer Links hinzukamen",
   "A webhook gets nothing any more": "Ein Webhook erhält nichts mehr",
+
+  // Questions before something is done.
+  "Type {text} to go on": "Zum Fortfahren {text} eingeben",
+  "Copy into a new vault": "In neuen Tresor kopieren",
 };
 
 const lang = (navigator.languages?.[0] ?? navigator.language ?? "en").toLowerCase().startsWith("de") ? "de" : "en";

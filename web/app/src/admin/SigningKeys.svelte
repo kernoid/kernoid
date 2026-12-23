@@ -3,6 +3,7 @@
 <script lang="ts">
   import { loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { admin, every, need } from "./api.svelte.js";
   import { Action, when } from "./ui.svelte.js";
   import Head from "./ui/Head.svelte";
@@ -58,8 +59,8 @@
               type="button"
               class="quiet danger"
               disabled={action.busy}
-              onclick={() =>
-                window.confirm(t("Delete this key? Tokens it signed are no longer valid.")) &&
+              onclick={async () =>
+                (await sure(t("Delete this key? Tokens it signed are no longer valid."), t("Delete"))) &&
                 void change(() => need(admin.DELETE("/v1/instance/signing-keys/{kid}", { params: { path: { kid: key.kid } } })))}
             >
               {t("Delete")}

@@ -4,6 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../../app.svelte.js";
   import { t } from "../../i18n.js";
+  import { sure } from "../../ui/sure.svelte.js";
   import { admin, every, need } from "../api.svelte.js";
   import { Action } from "../ui.svelte.js";
   import Area from "../ui/Area.svelte";
@@ -136,8 +137,8 @@
               type="button"
               class="quiet danger"
               disabled={action.busy}
-              onclick={() =>
-                window.confirm(t("Delete the purpose {name}?", { name: purpose.name })) &&
+              onclick={async () =>
+                (await sure(t("Delete the purpose {name}?", { name: purpose.name }), t("Delete"))) &&
                 void change(() => need(admin.DELETE("/v1/credentials/purposes/{id}", { params: { path: { id: purpose.id } } })))}
             >
               {t("Delete")}

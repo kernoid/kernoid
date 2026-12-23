@@ -3,6 +3,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { type Schema, admin, every, need } from "./api.svelte.js";
   import { Action, when } from "./ui.svelte.js";
   import Form from "./ui/Form.svelte";
@@ -33,8 +34,8 @@
         type="button"
         class="quiet danger"
         disabled={action.busy}
-        onclick={() =>
-          window.confirm(t("Revoke the token {name}?", { name: token.name })) &&
+        onclick={async () =>
+          (await sure(t("Revoke the token {name}?", { name: token.name }), t("Revoke"))) &&
           void action
             .run(() => need(admin.DELETE("/v1/scim-tokens/{id}", { params: { path: { id: token.id } } })))
             .then(() => tokens.refetch())}>{t("Revoke")}</button

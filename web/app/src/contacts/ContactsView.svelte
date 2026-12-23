@@ -8,6 +8,7 @@
   import { changed, resource, touch, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { ask } from "../ui/ask.svelte.js";
   import CardDialog from "./CardDialog.svelte";
   import { type Card, addressBooks, cards, encryptedBook, fullName, remove } from "./model.js";
@@ -43,8 +44,8 @@
       .catch((failure: unknown) => (making = failure));
   }
 
-  function removeCard(card: Card): void {
-    if (!window.confirm(t("Delete this?"))) return;
+  async function removeCard(card: Card): Promise<void> {
+    if (!(await sure(t("Delete this?"), t("Delete")))) return;
     void remove(jmap, card, books.value ?? []).then(() => {
       open = undefined;
       touch("ContactCard");

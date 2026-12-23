@@ -3,6 +3,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { type GrantView, type TenantSummary, admin, every, need } from "./api.svelte.js";
   import { Action, go, principal, useDirectory } from "./ui.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
@@ -42,8 +43,8 @@
       type="button"
       class="danger"
       disabled={action.busy}
-      onclick={() =>
-        window.confirm(t("Delete the project {name}?", { name: me.name })) &&
+      onclick={async () =>
+        (await sure(t("Delete the project {name}?", { name: me.name }), t("Delete"))) &&
         void change(
           () => need(admin.DELETE("/v1/projects/{id}", { params: path })),
           () => go("projects"),

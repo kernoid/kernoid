@@ -18,6 +18,7 @@
 
   import { useJmap } from "../app.svelte.js";
   import { t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import FolderDialog from "./FolderDialog.svelte";
   import {
     type Mailbox,
@@ -72,17 +73,17 @@
     run().then(onchanged, onerror);
   }
 
-  function remove(box: Mailbox): void {
+  async function remove(box: Mailbox): Promise<void> {
     const text =
       box.totalEmails > 0
         ? t("Delete the folder {name}? Its {count} emails go to the Trash.", { name: box.name, count: box.totalEmails })
         : t("Delete the folder {name}?", { name: box.name });
-    if (window.confirm(text)) act(() => destroyMailbox(jmap, account, box, trash));
+    if (await sure(text, t("Delete"))) act(() => destroyMailbox(jmap, account, box, trash));
   }
 
-  function empty(box: Mailbox): void {
+  async function empty(box: Mailbox): Promise<void> {
     const text = t("Delete the {count} emails in {name} for good?", { count: box.totalEmails, name: boxName(box) });
-    if (window.confirm(text)) act(() => emptyMailbox(jmap, account, box.id));
+    if (await sure(text, t("Empty"))) act(() => emptyMailbox(jmap, account, box.id));
   }
 
   /** What may be dropped where: emails onto any folder but the one shown; a folder onto one not beneath itself.

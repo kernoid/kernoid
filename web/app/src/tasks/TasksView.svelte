@@ -7,6 +7,7 @@
   import { changed, message, resource, touch, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
   import { locale, t } from "../i18n.js";
+  import { sure } from "../ui/sure.svelte.js";
   import { toast } from "../ui/toasts.svelte.js";
   import ListDialog from "./ListDialog.svelte";
   import ShareList from "./ShareList.svelte";
@@ -189,13 +190,13 @@
     await run(async () => {
       const tasks = await countTasks(jmap, list);
       const name = list.name;
-      const sure =
+      const question =
         tasks === 0
           ? t("Delete the task list {name}?", { name })
           : tasks === 1
             ? t("Delete the task list {name} and the one task in it?", { name })
             : t("Delete the task list {name} and the {count} tasks in it?", { name, count: tasks });
-      if (!window.confirm(sure)) return;
+      if (!(await sure(question, t("Delete")))) return;
       await removeList(jmap, list);
       choose("");
       touch("TaskList");
