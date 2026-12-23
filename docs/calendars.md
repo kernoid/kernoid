@@ -166,5 +166,18 @@ calendar, an answer updates the organizer's event, a cancellation marks the even
 sender is who the invitation says and that is shown: the message passed DMARC, or a logged-in account sent it. The
 email stays in the mailbox either way.
 
+A new event is added by itself only if the invitation names the account: one of its addresses, or that of a group it is
+a member of. An invitation that was forwarded, came over a mailing list elsewhere or was sent to many stays an email. The web app
+shows its event with the email, and **Add to my calendar** puts it into a calendar of your choice. Nobody is told of
+that, nor of what you do with the event later; you are not invited by it either. When its organizer changes or cancels the
+event and you get that email, your calendar follows. If the email names you as the organizer of an event that is not in your
+calendar, it is added without its participants. Events of end-to-end encrypted emails are not offered, since the
+server would have to read them, and an encrypted calendar takes none.
+
+Forwarding an invitation invites nobody. To bring somebody in, the organizer adds them to the event's participants: they get
+an invitation of their own, which they can answer. The web app says so when an organizer forwards an email about their
+event, and opens the event.
+
 {: .note }
-OPEN: invitation texts in languages other than German and English, answers by link in the email.
+OPEN: invitation texts in languages other than German and English, answers by link in the email, adding the event of an email
+in the terminal app and in the apps.
