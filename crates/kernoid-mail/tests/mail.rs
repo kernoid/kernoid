@@ -1170,3 +1170,170 @@ async fn old_uploads_make_room_for_new_ones(pool: PgPool) {
     }
     mail.upload_info(alice, bob, other).await.unwrap();
 }
+
+/// Upload sessions (KPR 0005, 5.1): what is under way has its room, goes as a whole or not at all, and leaves nothing.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn upload_sessions_have_their_room(pool: PgPool) {
+    use kernoid_mail::{MAX_UPLOAD_SESSIONS, SessionError, UPLOAD_ROOM};
+    use kernoid_store::{garbage, parts::PART_SIZE};
+    let setup = setup(pool.clone(), Limits::default()).await;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let mail = &setup.mail;
+    // Room for four of the largest; three quarters of it for sessions.
+    let largest = UPLOAD_ROOM / 4;
+    let open = async |uploader, size| mail.open_upload_session(alice, uploader, "video/mp4", size, largest).await;
+    let quiet = async |id: Uuid, minutes: i32| {
+        sqlx::query!(
+            "UPDATE upload_sessions SET expires_at = expires_at - make_interval(mins => $2) WHERE id = $1",
+            id,
+            minutes
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+    };
+    let ids = async |uploader| -> Vec<Uuid> {
+        mail.upload_sessions(alice, uploader).await.unwrap().into_iter().map(|session| session.id).collect()
+    };
+    assert!(matches!(open(alice, largest + 1).await, Err(SessionError::TooLarge { .. })));
+
+    // Uploads make room for a session, not the other way round: one that is large leaves the sessions alone.
+    let content =
+        |n: usize| futures_util::stream::iter([Ok::<_, std::convert::Infallible>(Bytes::from(vec![b'x'; n]))]);
+    let old = mail.put_upload(alice, alice, "text/plain", content(100), largest).await.unwrap().0;
+    sqlx::query!("UPDATE jmap_uploads SET size = $1", UPLOAD_ROOM as i64 / 2).execute(&pool).await.unwrap();
+    let first = open(alice, largest).await.unwrap();
+    let second = open(alice, largest).await.unwrap();
+    mail.upload_info(alice, alice, old).await.unwrap();
+    let third = open(alice, largest).await.unwrap();
+    assert!(mail.upload_info(alice, alice, old).await.is_err(), "the upload went for the third session");
+    let new = mail.put_upload(alice, alice, "text/plain", content(100), largest).await.unwrap().0;
+    mail.upload_info(alice, alice, new).await.unwrap();
+    assert_eq!(ids(alice).await, [third.id, second.id, first.id]);
+
+    // A fourth waits for room; another person has their own.
+    assert!(matches!(open(alice, 1).await, Err(SessionError::NoRoom)));
+    let others = open(bob, largest).await.unwrap();
+    assert_eq!(ids(bob).await, [others.id]);
+    // One nobody touched for an hour goes, as a whole; a part keeps another alive.
+    let part = Bytes::from(vec![b'a'; PART_SIZE]);
+    mail.put_upload_session_part(alice, alice, first.id, 0, part.clone()).await.unwrap();
+    mail.put_upload_session_part(alice, alice, second.id, 0, part.clone()).await.unwrap();
+    quiet(first.id, 61).await;
+    quiet(second.id, 50).await;
+    let fourth = open(alice, 1).await.unwrap();
+    assert_eq!(ids(alice).await, [fourth.id, third.id, second.id]);
+    let late = mail.put_upload_session_part(alice, alice, first.id, 1, part.clone()).await;
+    assert!(matches!(late, Err(SessionError::NotFound)));
+    // What was stored of it is garbage within the hour.
+    let due = async |id: Uuid, minutes: i32| {
+        sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM blob_garbage
+               WHERE starts_with(key, $1) AND due_at < now() + make_interval(mins => $2)"#,
+            format!("upload/{alice}/{id}/"),
+            minutes,
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!((due(first.id, 50).await, due(first.id, 61).await), (0, 1));
+    // That of an open session waits longer than the session, however old it gets.
+    let deadline = 24 * 60;
+    assert_eq!(due(second.id, deadline).await, 0);
+    sqlx::query!("UPDATE upload_sessions SET garbage_at = now() + interval '1 hour' WHERE id = $1", second.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query!(
+        "UPDATE blob_garbage SET due_at = now() + interval '1 hour' WHERE key LIKE $1",
+        format!("%{}%", second.id)
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    mail.put_upload_session_part(alice, alice, second.id, 1, part.clone()).await.unwrap();
+    assert_eq!((due(second.id, deadline).await, due(second.id, 3 * deadline).await), (0, 2));
+
+    // Expired sessions are gone, and the worker removes them.
+    quiet(second.id, 24 * 60).await;
+    assert_eq!(ids(alice).await, [fourth.id, third.id]);
+    assert!(matches!(mail.finish_upload_session(alice, alice, second.id, largest).await, Err(SessionError::NotFound)));
+    assert_eq!(mail.prune_uploads().await.unwrap(), 1);
+    assert_eq!(due(second.id, 61).await, 2);
+    sqlx::query!("UPDATE blob_garbage SET due_at = now() WHERE due_at < now() + interval '61 minutes'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    while garbage::collect(&pool, &setup.blobs, 100).await.unwrap() > 0 {}
+    for (id, n) in [(first.id, 0), (second.id, 0), (second.id, 1)] {
+        assert!(setup.blobs.get(setup.tenant, &format!("upload/{alice}/{id}/{n}")).await.is_err());
+    }
+
+    // No more than so many at once.
+    assert!(mail.close_upload_session(alice, alice, third.id).await.unwrap());
+    assert!(!mail.close_upload_session(alice, alice, third.id).await.unwrap());
+    assert!(!mail.close_upload_session(alice, alice, others.id).await.unwrap(), "another person's");
+    for _ in 1..MAX_UPLOAD_SESSIONS {
+        open(alice, 1).await.unwrap();
+    }
+    assert!(matches!(open(alice, 1).await, Err(SessionError::TooMany)));
+}
+
+/// Whatever is written for a part of a session is the same, and what is finished is what was sent, uncopied.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_upload_session_becomes_an_upload(pool: PgPool) {
+    use kernoid_mail::SessionError;
+    use kernoid_store::{garbage, parts::PART_SIZE};
+    let setup = setup(pool.clone(), Limits::default()).await;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let mail = &setup.mail;
+    let largest = 100 * PART_SIZE as u64;
+    let whole: Vec<u8> = (0..PART_SIZE * 2 + 5).map(|n| (n / 1000 % 251) as u8).collect();
+    let part = |n: usize| Bytes::copy_from_slice(&whole[n * PART_SIZE..whole.len().min((n + 1) * PART_SIZE)]);
+    let session = mail.open_upload_session(alice, alice, "video/mp4", whole.len() as u64, largest).await.unwrap();
+    let id = session.id;
+    let put = async |uploader, n: u32, content| mail.put_upload_session_part(alice, uploader, id, n, content).await;
+    // In any order, at once, and twice.
+    let (last, first) = tokio::join!(put(alice, 2, part(2)), put(alice, 0, part(0)));
+    last.unwrap();
+    first.unwrap();
+    put(alice, 0, part(0)).await.unwrap();
+    assert!(matches!(put(alice, 0, part(1)).await, Err(SessionError::OtherContent)));
+    assert!(matches!(put(alice, 2, part(1)).await, Err(SessionError::WrongSize { expected: 5, .. })));
+    assert!(matches!(put(alice, 3, part(2)).await, Err(SessionError::NoPart(3))));
+    assert!(matches!(put(bob, 1, part(1)).await, Err(SessionError::NotFound)));
+    assert_eq!(mail.upload_sessions(alice, alice).await.unwrap()[0].received, [0, 2]);
+    assert!(mail.upload_sessions(alice, bob).await.unwrap().is_empty());
+    let finish = async |uploader| mail.finish_upload_session(alice, uploader, id, largest).await;
+    assert!(matches!(finish(alice).await, Err(SessionError::Incomplete { missing: 1 })));
+    // Named, and never stored: a request that broke off. The same content may come again, no other.
+    put(alice, 1, part(1)).await.unwrap();
+    sqlx::query!("UPDATE upload_session_parts SET stored = false WHERE number = 1").execute(&pool).await.unwrap();
+    assert!(matches!(finish(alice).await, Err(SessionError::Incomplete { missing: 1 })));
+    assert!(matches!(put(alice, 1, part(0)).await, Err(SessionError::OtherContent)));
+    put(alice, 1, part(1)).await.unwrap();
+    assert!(matches!(finish(bob).await, Err(SessionError::NotFound)));
+
+    // Two at once, and once more: one upload.
+    let done = (id, "video/mp4".to_owned(), whole.len() as u64);
+    let (one, two) = tokio::join!(finish(alice), finish(alice));
+    assert_eq!((one.unwrap(), two.unwrap()), (done.clone(), done.clone()));
+    assert_eq!(finish(alice).await.unwrap(), done);
+    assert!(mail.upload_sessions(alice, alice).await.unwrap().is_empty());
+    assert!(matches!(put(alice, 0, part(0)).await, Err(SessionError::NotFound)));
+    let upload = mail.upload_info(alice, alice, id).await.unwrap();
+    let (prefix, stored) = upload.parts.unwrap();
+    assert_eq!((stored.parts, stored.size), (3, whole.len() as u64));
+    assert_eq!(stored.sha256, <[u8; 32]>::from(<sha2::Sha256 as sha2::Digest>::digest(&whole)));
+    // A file takes the parts as they are, and nothing collects them.
+    assert!(kernoid_store::parts::keep(&mut pool.acquire().await.unwrap(), setup.tenant, &prefix, 3).await.unwrap());
+    sqlx::query!("UPDATE blob_garbage SET due_at = now()").execute(&pool).await.unwrap();
+    while garbage::collect(&pool, &setup.blobs, 100).await.unwrap() > 0 {}
+    let read = kernoid_store::parts::read_all(&setup.blobs, setup.tenant, &prefix, 3, stored.size).await.unwrap();
+    assert!(read[..] == whole[..]);
+
+    // Nothing is an upload, too.
+    let empty = mail.open_upload_session(alice, alice, "text/plain", 0, largest).await.unwrap().id;
+    assert_eq!(mail.finish_upload_session(alice, alice, empty, largest).await.unwrap().2, 0);
+}

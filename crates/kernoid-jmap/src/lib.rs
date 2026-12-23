@@ -27,6 +27,7 @@ mod request;
 mod sharing;
 pub mod states;
 mod tasks;
+mod upload_sessions;
 mod vacation;
 pub use notifications::NOTIFICATIONS;
 pub use tasks::{TASK_ALERT, TASK_TYPES, TASKS, TASKS_PARSE};
@@ -52,6 +53,8 @@ pub const WEBSOCKET: &str = "urn:ietf:params:jmap:websocket";
 pub const FILE_VERSIONS: &str = "https://kernoid.dev/jmap/file-versions";
 /// kernoid's own: links to files for people without an account (`FileLink/get`, `/set`, KPR 0005, 11.3).
 pub const FILE_LINKS: &str = "https://kernoid.dev/jmap/file-links";
+/// kernoid's extension for large uploads in parts that belong together (KPR 0005, 5.1).
+pub const UPLOAD_SESSIONS: &str = "https://kernoid.dev/jmap/upload-sessions";
 /// Vaults on spaces (KPR 0006, 10): the relay whose spaces hold them – `relayUrl`, the base of its protocol 2 for
 /// kernoid's own spaces.
 pub const SPACE_VAULTS: &str = "https://kernoid.dev/jmap/space-vaults";
@@ -325,9 +328,11 @@ impl Jmap {
         // Blobs (RFC 9404) in every account the caller reaches: uploads in pieces, joined.
         for entry in accounts.values_mut() {
             entry["accountCapabilities"][blob_methods::BLOB] = blob_methods::capability(self.max_size);
+            entry["accountCapabilities"][UPLOAD_SESSIONS] = json!({});
         }
         if accounts.contains_key(&own) {
             primary.insert(blob_methods::BLOB.into(), json!(own));
+            primary.insert(UPLOAD_SESSIONS.into(), json!(own));
         }
         let mut capabilities = json!({
             CORE: {
@@ -387,6 +392,7 @@ impl Jmap {
             capabilities[WEB_PUSH] = json!({ "applicationServerKey": key });
         }
         capabilities[blob_methods::BLOB] = json!({});
+        capabilities[UPLOAD_SESSIONS] = upload_sessions::capability(base);
         // RFC 8887: requests and push over one WebSocket.
         let websocket = base.replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
         capabilities[WEBSOCKET] = json!({ "url": format!("{websocket}/jmap/ws"), "supportsPush": true });

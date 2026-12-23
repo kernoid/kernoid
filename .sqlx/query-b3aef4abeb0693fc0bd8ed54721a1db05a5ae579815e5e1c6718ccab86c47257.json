@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE upload_session_parts SET stored = false WHERE number = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b3aef4abeb0693fc0bd8ed54721a1db05a5ae579815e5e1c6718ccab86c47257"
+}

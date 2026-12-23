@@ -868,6 +868,7 @@ fn data_routes(state: &AppState, services: Services, rest_transfers: Router<AppS
         // Calls keep the time and the size of other requests, unless they move contents: `jmap::api` sees to it.
         let api = post(jmap::api).layer(RequestBodyLimitLayer::new(MAIL_BODY_LIMIT));
         uploads = uploads.route("/jmap/upload/{account}/", post(jmap::upload)).route("/jmap/api", api);
+        uploads = uploads.route("/jmap/upload/{account}/{session}/{part}", axum::routing::put(jmap::upload_part));
     }
     if services.files {
         uploads = uploads.route("/jmap/files/{account}/{node}", axum::routing::put(jmap::write_file));

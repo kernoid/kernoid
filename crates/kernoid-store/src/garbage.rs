@@ -112,6 +112,25 @@ pub async fn later(
     Ok(())
 }
 
+/// Everything that waits as garbage below `prefix` (ending in `/`) is due at `due_at`, sooner or later than it was; what
+/// was due before stays so.
+pub async fn reschedule(
+    connection: &mut PgConnection,
+    tenant: Uuid,
+    prefix: &str,
+    due_at: Timestamp,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE blob_garbage SET due_at = $3 WHERE tenant_id = $1 AND starts_with(key, $2) AND due_at >= now()",
+        tenant,
+        prefix,
+        due_at.to_sqlx(),
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 /// How long an object that could not be deleted waits for the next attempt.
 const AGAIN: SignedDuration = SignedDuration::from_mins(30);
 

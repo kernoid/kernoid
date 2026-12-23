@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE upload_session_parts SET stored = true WHERE session_id = $1 AND number = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a774337d9fe74585ad7f032be80a019348578a6e255dae2c3915674f7b2c0ca0"
+}

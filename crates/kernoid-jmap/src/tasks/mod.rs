@@ -63,6 +63,7 @@ impl Caller {
                     | ("PushSubscription", "get" | "set")
                     | ("Principal", "get" | "query")
                     | ("Blob", "upload" | "get" | "lookup")
+                    | ("UploadSession", "get" | "set" | "finish")
             )
     }
 }

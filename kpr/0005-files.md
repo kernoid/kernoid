@@ -117,12 +117,13 @@ goes into the trash – what WebDAV deletes or replaces always does (section 9) 
   up to 1024 sources: blobs the caller may read, ranges of them, and inline data. The joined content is streamed into a
   new upload (pieces are read, not referenced, and expire as uploads do). `Blob/get` (size, `digest:sha-256`, data up
   to the request limit) and `Blob/lookup` (`Email`, `Mailbox`, `Thread`, `FileNode`) complete the capability.
+- **Upload sessions** (5.1) are the way for one large file: its parts become the file as they are.
 - **Copies between accounts:** `Blob/copy` (RFC 8620, 6.3) makes uploads of an account of blobs the caller may read in
   another. The caller must be able to read the blob where it is and to upload where it goes; a blob that is there but not
   theirs to read is `notFound` like one that is not. The content is read, scanned and stored anew, a part at a time:
   parts are sealed for the place they are at. The copy takes nothing from the quota until it is used, as any upload; one that
   no quota of the account has room for is `overQuota` and not made. At most 500 in one call.
-- **Time:** a JMAP request with `Blob/copy` or `Blob/upload` may take as long as a transfer, not 30 seconds.
+- **Time:** a JMAP request with `Blob/copy`, `Blob/upload` or `UploadSession/finish` may take as long as a transfer, not 30 seconds.
 - **Malware:** where the tenant switched on a scanning module (`clamav`), content is handed to the scanner while it is
   stored – uploads, joined pieces, copies, direct writes, WebDAV – up to the scanner's size limit. Refused content fails the
   request (HTTP 422 with the malware's name, WebDAV 403) and its parts are garbage at once. If the scanner cannot be
@@ -130,6 +131,66 @@ goes into the trash – what WebDAV deletes or replaces always does (section 9) 
   The worker scans stored contents (`file_contents.scanned_at`, `malware`): never scanned ones first, then each again
   after the scanner's `rescan_days`. A content with malware stays but is not read or copied until a later scan finds it
   clean.
+
+### 5.1 Upload sessions
+
+The extension `https://kernoid.dev/jmap/upload-sessions`: one large upload in parts that belong together. `Blob/upload`
+reads pieces that are uploads of their own – each may make room for the next, and joining stores all of it a second time.
+A session has its room from the start, and its parts are stored where and as the finished upload has them. The plain
+upload and `Blob/upload` stay as they are for clients that do not know sessions.
+
+**Capability:** the session object's `capabilities` have `uploadUrl`, a template with `{accountId}`, `{sessionId}` and
+`{part}`, `partSize` (8 MiB, the parts of section 5) and `maxSessions` (32); `accountCapabilities` have an empty object in
+every account with `urn:ietf:params:jmap:blob`.
+
+**`UploadSession`** has
+
+- `id`, given by the server;
+- `size`, the bytes of the whole, and `type`, its media type (`application/octet-stream` if none is given) – both given
+  when it is created and fixed from then on;
+- `partSize`: every part has exactly so many bytes, except the last, which has the rest. Clients take it from here, not
+  from this text;
+- `received`: the numbers of the parts that are stored, from 0, ascending;
+- `expires`: when it goes if nothing happens.
+
+**Methods.** `UploadSession/set` creates and destroys; there are no updates and no states, `UploadSession/changes` does
+not exist. `UploadSession/get` answers for the caller's own sessions in the account, all of them with `ids` null.
+`UploadSession/finish` (`accountId`, `ids`) makes uploads of sessions that have all their parts: `finished` maps each id
+to `blobId`, `type` and `size`, `notFinished` to a SetError.
+
+**A part** is sent with `PUT` to `uploadUrl`; 204 says that it is stored. The number of its bytes must be right (400). A
+part that is stored may be sent again: the same content is answered with 204, other content with 409, also from the moment
+another request with this part has begun to store it. So whatever a part's object is written with is the same, whenever a
+late request arrives, and what was checked at the end is what is there. Parts may come in any order and at the same time.
+
+**Rules:**
+
+- **Whose:** a session belongs to the person who made it, like an upload; for everybody else it is not there. Making one,
+  sending a part and finishing need the right to upload to the account, each time.
+- **Room first:** before anything is sent, `size` is held against the largest upload (`tooLarge`), what the quotas of the
+  account leave (`overQuota`; as for any upload the quota is charged when something uses it) and the room for uploads:
+  open sessions count in it with their whole `size`, and may take up to three quarters of it together, so that the largest
+  upload always fits beside them. A session that does not fit is `noUploadRoom`, one beyond `maxSessions`
+  `tooManyUploadSessions`.
+- **Nothing goes singly:** uploads make room for a session, oldest first, never the parts of another session. Only whole
+  sessions without a sign of life for an hour go for a new one, the longest idle first; those of closed pages do not block
+  the room for a day.
+- **Deadline:** 24 hours from the last activity – creating it, a part, finishing.
+- **Finishing** reads the content once, in order: for its size, its SHA-256 and the malware scanner (as section 5 says).
+  Nothing is copied: the parts lie below `upload/<account>/<session id>`, and the upload has the session's id. An upload
+  lives a day from there, as any. Missing parts are `incomplete`. With malware the session is gone (`forbidden`); if the
+  scanner cannot be reached it stays, and finishing can be tried again (`serverFail`).
+- **Asking twice:** finishing a session that is finished answers the same upload as long as that is there, for a client
+  whose connection broke while it waited.
+- **Encryption** as for all parts: each is sealed for its path with the tenant's key. The SHA-256 of each part is kept in
+  `upload_session_parts` until the session ends.
+- **Garbage:** each part is named in `blob_garbage` before it is written. The names are due after the session's deadline
+  and are put off with it; those of a session that is destroyed, expired, displaced or refused are due within an hour,
+  when no request can be writing one of its parts any more: storing a part takes ten minutes at most.
+- **Time:** a request with `UploadSession/finish` may take as long as a transfer.
+
+A client that finds the capability uses sessions for what it would send in pieces, and `Blob/upload` or the plain upload
+where it does not, or where a session is refused for lack of room.
 
 ## 6. Versions
 
@@ -168,8 +229,8 @@ shared with it (`isPersonal` false), and the tenant's drives it has rights on (`
 - An account with `files` and without `mail` logs in to JMAP and sees only files; mail, calendar and contact methods
   answer `accountNotSupportedByMethod`, and no mail store is made for it.
 - **Login** as KPR 0002, 11 says for programs over HTTP; accounts without a native address log in too.
-- **Uploads** (RFC 8620, 6.1) go to an account whose files the caller may add to or write, up to the larger of
-  `mail.max_message_size` and `files.max_file_size`.
+- **Uploads** (RFC 8620, 6.1), upload sessions (5.1) too, go to an account whose files the caller may add to or write,
+  up to the larger of `mail.max_message_size` and `files.max_file_size`.
 - **Methods:** `FileNode/get` (with `fetchParents`), `/changes`, `/set` (with `onDestroyRemoveChildren`, `onExists`
   `replace` and `rename`, `compareCaseInsensitively`, `shareWith`), `/query` (with `depth`), `/queryChanges` (answers
   `cannotCalculateChanges`), `/copy`. Principals are those of KPR 0002, 12.

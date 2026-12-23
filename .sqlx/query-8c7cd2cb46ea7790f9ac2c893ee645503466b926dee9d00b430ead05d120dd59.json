@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM jmap_uploads WHERE id <> $1 AND id IN (\n             SELECT id FROM (SELECT id, (sum(size) OVER (ORDER BY expires_at DESC, id DESC))::float8 AS together\n                             FROM jmap_uploads WHERE account_id = $2 AND uploader_id = $4) AS uploads\n             WHERE together > $3 - (SELECT coalesce(sum(size), 0)::float8 FROM upload_sessions\n                                    WHERE account_id = $2 AND uploader_id = $4))\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jmap_uploads",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Float8",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8c7cd2cb46ea7790f9ac2c893ee645503466b926dee9d00b430ead05d120dd59"
+}

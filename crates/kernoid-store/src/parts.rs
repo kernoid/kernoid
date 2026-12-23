@@ -175,6 +175,45 @@ where
     Ok(Stored { parts, size, sha256: hash.finalize().into() })
 }
 
+/// How many bytes part `n` of `size` bytes has; `None` beyond the last.
+pub fn part_size(size: u64, n: u32) -> Option<u64> {
+    let start = u64::from(n) * PART_SIZE as u64;
+    (start < size).then(|| (size - start).min(PART_SIZE as u64))
+}
+
+/// The number of parts `size` bytes have.
+pub fn count(size: u64) -> u32 {
+    u32::try_from(size.div_ceil(PART_SIZE as u64)).unwrap_or(u32::MAX)
+}
+
+/// Reads content that was stored part by part (an upload session, KPR 0005, 5.1) as [`put`] sees it when it stores a whole:
+/// that each part is there with its bytes, the SHA-256 of all, and the malware scanner's word where the tenant asks for it.
+pub async fn check(
+    blobs: &BlobStore,
+    pool: &PgPool,
+    tenant: Uuid,
+    prefix: &str,
+    size: u64,
+) -> Result<Stored, PartsError> {
+    let mut scan = scan::for_tenants(blobs, pool, &[tenant]).await?.map(|scanner| scan::Scan::start(&scanner));
+    let parts = count(size);
+    let mut hash = Sha256::new();
+    for n in 0..parts {
+        let part = blobs.get(tenant, &part_key(prefix, n)).await?;
+        if Some(part.len() as u64) != part_size(size, n) {
+            return Err(BlobError::NotFound.into());
+        }
+        hash.update(&part);
+        if let Some(scan) = &mut scan {
+            scan.feed(&part).await;
+        }
+    }
+    if let Some(scan) = scan {
+        scan.finish().await?;
+    }
+    Ok(Stored { parts, size, sha256: hash.finalize().into() })
+}
+
 /// Stores content that is in memory already.
 pub async fn put_bytes(
     blobs: &BlobStore,
@@ -279,5 +318,15 @@ mod tests {
     fn part_keys_count_from_zero() {
         assert_eq!(part_key("upload/a/b", 0), "upload/a/b/0");
         assert_eq!(part_key("upload/a/b", 12), "upload/a/b/12");
+    }
+
+    #[test]
+    fn the_last_part_has_the_rest() {
+        let whole = PART_SIZE as u64;
+        assert_eq!((count(0), part_size(0, 0)), (0, None));
+        assert_eq!((count(1), part_size(1, 0), part_size(1, 1)), (1, Some(1), None));
+        assert_eq!((count(whole), part_size(whole, 0), part_size(whole, 1)), (1, Some(whole), None));
+        assert_eq!((count(whole + 1), part_size(whole + 1, 0), part_size(whole + 1, 1)), (2, Some(whole), Some(1)));
+        assert_eq!(part_size(u64::MAX, u32::MAX), Some(whole));
     }
 }

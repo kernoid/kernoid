@@ -9,7 +9,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 What a review of 0.10.0 found, and what the programs built on kernoid asked for.
 
-**Upgrading:** stop the old workers, run `kernoid migrate` (migrations 0171 to 0203), then start the new version: old workers
+**Upgrading:** stop the old workers, run `kernoid migrate` (migrations 0171 to 0204), then start the new version: old workers
 do not know the leases of the mail queue (0181).
 **Whoever ever changed the main key:** put the old one back into `encryption.previous_main_keys` and run `kernoid keys rewrap`
 again before removing it. Not everything it sealed was sealed again (below); `kernoid keys status` now counts all of it.
@@ -216,6 +216,12 @@ or root, and nobody else may write in it.
 
 ### Added
 
+- **Upload sessions** (KPR 0005, 5.1; migration 0204; JMAP extension `https://kernoid.dev/jmap/upload-sessions`): a large
+  file goes up in parts that belong together. Whether there is room is said before anything is sent; no part is
+  displaced while others are on their way; the time to finish runs from the last part; the parts become the file without
+  being stored again. The web app, the sync and the Rust SDK (`Client::upload_large`) use them where the server offers them;
+  `Blob/upload` and the plain upload work as before. **Upgrading:** a proxy in front has to let `PUT` through below
+  `/jmap/upload/`.
 - **Confirming one's own contact address:** the account page shows the address and, while it is unverified, sends a code
   there; entering it verifies the address (`GET /v1/account/contact`, `POST /v1/account/contact/code` and `…/confirm`; in
   the SDK `contact`, `sendContactCode`, `confirmContact`). It needs a session, and a kernoid that sends mail. A code is

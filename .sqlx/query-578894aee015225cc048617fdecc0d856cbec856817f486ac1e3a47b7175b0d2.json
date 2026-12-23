@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE blob_garbage SET due_at = now() + interval '1 hour' WHERE key LIKE $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "578894aee015225cc048617fdecc0d856cbec856817f486ac1e3a47b7175b0d2"
+}

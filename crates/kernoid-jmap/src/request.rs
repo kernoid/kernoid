@@ -279,10 +279,10 @@ fn within_limits(name: &str, args: &Object) -> Result<(), MethodError> {
     Ok(())
 }
 
-/// Whether a request may take as long as a transfer: it has the server join or copy contents of any size.
+/// Whether a request may take as long as a transfer: it has the server join, copy or read contents of any size.
 pub fn moves_contents(body: &[u8]) -> bool {
     // As JSON may write the names; one written yet otherwise gets the time of any other request.
-    ["Blob/copy", "Blob\\/copy", "Blob/upload", "Blob\\/upload"]
+    ["Blob/copy", "Blob\\/copy", "Blob/upload", "Blob\\/upload", "UploadSession/finish", "UploadSession\\/finish"]
         .iter()
         .any(|name| body.windows(name.len()).any(|at| at == name.as_bytes()))
 }
@@ -312,6 +312,7 @@ impl Jmap {
                 PRINCIPALS,
                 OPENPGP,
                 BLOB,
+                crate::UPLOAD_SESSIONS,
                 crate::NOTIFICATIONS,
             ]
             .contains(&capability)
@@ -487,6 +488,9 @@ impl Jmap {
             "FileVersion/get" => context.file_versions(args).await,
             "VaultKey/get" => context.vault_key_get(args).await,
             "VaultKey/set" => context.vault_key_set(args).await,
+            "UploadSession/get" => context.upload_session_get(args).await,
+            "UploadSession/set" => context.upload_session_set(args).await,
+            "UploadSession/finish" => context.upload_session_finish(args).await,
             "Blob/copy" => context.blob_copy(args).await,
             "Blob/upload" => context.blob_upload(args).await,
             "Blob/get" => context.blob_get(args).await,
@@ -524,6 +528,8 @@ mod tests {
             ("Blob/copy", true),
             ("Blob\\/copy", true),
             ("Blob/upload", true),
+            ("UploadSession/finish", true),
+            ("UploadSession/set", false),
             ("Blob/get", false),
             ("Task/copy", false),
         ] {

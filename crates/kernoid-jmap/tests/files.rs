@@ -1065,3 +1065,140 @@ async fn an_upload_is_its_uploaders(pool: PgPool) {
     let content = set["created"]["f"]["blobId"].as_str().unwrap();
     assert_eq!(setup.download(&two, drive, content).await, b"draft");
 }
+
+const SESSIONS: &str = kernoid_jmap::UPLOAD_SESSIONS;
+
+impl Setup {
+    /// One call of the upload sessions on the store of `account`.
+    async fn sessions(&self, caller: &Caller, account: Uuid, name: &str, mut args: Value) -> Value {
+        args["accountId"] = json!(account.to_string());
+        let request = json!({ "using": ["urn:ietf:params:jmap:core", SESSIONS], "methodCalls": [[name, args, "c"]] });
+        let response = self.jmap.api(caller, request.to_string().as_bytes()).await.unwrap();
+        response["methodResponses"][0][1].clone()
+    }
+
+    async fn open_session(&self, caller: &Caller, account: Uuid, wanted: Value) -> Value {
+        self.sessions(caller, account, "UploadSession/set", json!({ "create": { "u": wanted } })).await
+    }
+
+    async fn send(&self, caller: &Caller, account: Uuid, session: &str, n: u32, content: &[u8]) -> Result<(), String> {
+        let (account, session) = (account.to_string(), Uuid::parse_str(session).unwrap());
+        self.jmap
+            .upload_part(caller, &account, session, n, Bytes::copy_from_slice(content))
+            .await
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// A large file in a session (KPR 0005, 5.1), in a store shared with others.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_large_file_is_uploaded_in_a_session(pool: PgPool) {
+    use sha2::Digest;
+    let setup = setup(pool).await;
+    let one = setup.caller("one", false).await;
+    let two = setup.caller("two", false).await;
+    let guest = setup.caller("guest", false).await;
+    let drive = setup.identity.add_drive(setup.tenant, "Acme", WHO).await.unwrap();
+    for (caller, rights) in [(&one, "randws"), (&two, "randws"), (&guest, "r")] {
+        setup.identity.set_file_access(drive, None, Principal::Account(caller.account), rights, WHO).await.unwrap();
+    }
+    let session = setup.jmap.session(&one, "https://login.firma.example").await.unwrap();
+    let capability = &session["capabilities"][SESSIONS];
+    assert_eq!(capability["uploadUrl"], "https://login.firma.example/jmap/upload/{accountId}/{sessionId}/{part}");
+    assert_eq!(session["accounts"][drive.to_string()]["accountCapabilities"][SESSIONS], json!({}));
+    let part_size = capability["partSize"].as_u64().unwrap() as usize;
+
+    let whole: Vec<u8> = (0..part_size + 7).map(|n| (n / 999 % 250) as u8).collect();
+    let (first, rest) = whole.split_at(part_size);
+    let opened = setup.open_session(&one, drive, json!({ "type": "video/mp4", "size": whole.len() })).await;
+    let made = &opened["created"]["u"];
+    let id = made["id"].as_str().unwrap_or_else(|| panic!("{opened}"));
+    assert_eq!((&made["received"], &made["partSize"]), (&json!([]), &json!(part_size)));
+    setup.send(&one, drive, id, 1, rest).await.unwrap();
+    let got =
+        setup.sessions(&one, drive, "UploadSession/get", json!({ "ids": null, "properties": ["received"] })).await;
+    assert_eq!(got["list"], json!([{ "id": id, "received": [1] }]));
+    let early = setup.sessions(&one, drive, "UploadSession/finish", json!({ "ids": [id] })).await;
+    assert_eq!((&early["finished"], &early["notFinished"][id]["type"]), (&Value::Null, &json!("incomplete")));
+
+    // Nobody else's: they neither see it, nor add to it, finish or end it.
+    let args = json!({ "ids": [id] });
+    assert_eq!(setup.sessions(&two, drive, "UploadSession/get", args.clone()).await["notFound"], json!([id]));
+    assert_eq!(
+        setup.sessions(&two, drive, "UploadSession/finish", args.clone()).await["notFinished"][id]["type"],
+        "notFound"
+    );
+    let ended = setup.sessions(&two, drive, "UploadSession/set", json!({ "destroy": [id] })).await;
+    assert_eq!(ended["notDestroyed"][id]["type"], "notFound");
+    assert_eq!(setup.send(&two, drive, id, 0, first).await.unwrap_err(), "no such upload session");
+    // Who may only read uploads nothing; who has no share has no account.
+    assert_eq!(setup.open_session(&guest, drive, json!({ "size": 1 })).await["type"], "accountReadOnly");
+    let stranger = setup.caller("stranger", false).await;
+    assert_eq!(setup.open_session(&stranger, drive, json!({ "size": 1 })).await["type"], "accountNotFound");
+
+    setup.send(&one, drive, id, 0, first).await.unwrap();
+    // Who may write no longer cannot go on.
+    setup.identity.set_file_access(drive, None, Principal::Account(one.account), "r", WHO).await.unwrap();
+    assert_eq!(setup.send(&one, drive, id, 0, first).await.unwrap_err(), "no such upload session");
+    assert_eq!(setup.sessions(&one, drive, "UploadSession/finish", args.clone()).await["type"], "accountReadOnly");
+    setup.identity.set_file_access(drive, None, Principal::Account(one.account), "randws", WHO).await.unwrap();
+    let done = setup.sessions(&one, drive, "UploadSession/finish", args.clone()).await;
+    let blob = done["finished"][id]["blobId"].as_str().unwrap_or_else(|| panic!("{done}")).to_owned();
+    assert_eq!(done["finished"][id], json!({ "blobId": blob, "type": "video/mp4", "size": whole.len() }));
+    assert_eq!(setup.sessions(&one, drive, "UploadSession/finish", args).await["finished"], done["finished"]);
+    let create =
+        json!({ "create": { "f": { "@type": "File", "parentId": null, "name": "film.mp4", "blobId": blob } } });
+    let (_, set) = setup.in_account(&one, drive, "FileNode/set", create).await;
+    let content = set["created"]["f"]["blobId"].as_str().unwrap_or_else(|| panic!("{set}"));
+    assert!(setup.download(&two, drive, content).await == whole);
+    let stored = sqlx::query!("SELECT prefix, sha256, parts FROM file_contents").fetch_one(&setup.pool).await.unwrap();
+    assert_eq!((stored.prefix, stored.parts), (format!("upload/{drive}/{id}"), 2), "not copied");
+    assert_eq!(stored.sha256, sha2::Sha256::digest(&whole)[..]);
+
+    // What has no room is refused before anything is sent.
+    let refused = async |wanted| {
+        let answer = setup.open_session(&two, two.account, wanted).await;
+        answer["notCreated"]["u"]["type"].as_str().unwrap_or_else(|| panic!("{answer}")).to_owned()
+    };
+    assert_eq!(refused(json!({ "size": 20_000_001 })).await, "tooLarge");
+    assert_eq!(refused(json!({ "size": "7" })).await, "invalidProperties");
+    assert_eq!(refused(json!({ "size": 7, "type": "text/plain\r\nx: y" })).await, "invalidProperties");
+    assert_eq!(refused(json!({ "size": 7, "received": [0] })).await, "invalidProperties");
+    sqlx::query!("UPDATE accounts SET files_quota = 5, mail_quota = 5 WHERE id = $1", two.account)
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    assert_eq!(refused(json!({ "size": 6 })).await, "overQuota");
+    let opened = setup.open_session(&two, two.account, json!({ "size": 5 })).await;
+    let id = opened["created"]["u"]["id"].as_str().unwrap();
+    let ended = json!({ "destroy": [id], "update": { "x": {} } });
+    let ended = setup.sessions(&two, two.account, "UploadSession/set", ended).await;
+    assert_eq!((&ended["destroyed"], &ended["notUpdated"]["x"]["type"]), (&json!([id]), &json!("forbidden")));
+}
+
+/// The scanner sees a session as a whole, at its end: malware ends it, a scanner that is away does not.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_upload_session_is_scanned(pool: PgPool) {
+    let scanner = Arc::new(FakeScanner::default());
+    let setup = setup_with(pool, Some(scanner.clone())).await;
+    let carol = setup.caller("carol", true).await;
+    setup.identity.set_tenant_module(setup.instance, setup.tenant, "clamav", true, &["clamav"], WHO).await.unwrap();
+    let session = async |content: &[u8]| {
+        let opened = setup.open_session(&carol, carol.account, json!({ "size": content.len() })).await;
+        let id = opened["created"]["u"]["id"].as_str().unwrap().to_owned();
+        setup.send(&carol, carol.account, &id, 0, content).await.unwrap();
+        id
+    };
+    let finish =
+        async |id: &str| setup.sessions(&carol, carol.account, "UploadSession/finish", json!({ "ids": [id] })).await;
+    let infected = session(EICAR).await;
+    let refused = finish(&infected).await["notFinished"][&infected].clone();
+    assert_eq!(refused["type"], "forbidden");
+    assert!(refused["description"].as_str().unwrap().contains("Eicar-Signature"), "{refused}");
+    assert_eq!(finish(&infected).await["notFinished"][&infected]["type"], "notFound");
+    let clean = session(b"hello").await;
+    scanner.away.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(finish(&clean).await["notFinished"][&clean]["type"], "serverFail");
+    scanner.away.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(finish(&clean).await["finished"][&clean]["blobId"].is_string());
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO upload_session_parts (session_id, number, sha256) VALUES ($1, $2, $3)\n             ON CONFLICT (session_id, number) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f6f496570a3ffa59a81a24c1c0a92fc638ea4e748ff38416b9d961bc3e095ea8"
+}

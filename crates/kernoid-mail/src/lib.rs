@@ -26,6 +26,7 @@ pub mod srs;
 mod store;
 mod submission;
 mod thread;
+mod upload_sessions;
 mod uploads;
 mod vacation;
 
@@ -42,6 +43,7 @@ pub use scripts::{SieveScript, check_script};
 pub use settings::{MAX_UNDO_SEND_SECONDS, MailSettings};
 pub use store::{StoreChange, StoreRead};
 pub use submission::{HELD_SUBMISSION, SendError};
+pub use upload_sessions::{MAX_UPLOAD_SESSIONS, SESSION_LIFETIME, SessionError, UploadSession};
 pub use uploads::{UPLOAD_LIFETIME, UPLOAD_ROOM, Upload};
 pub use vacation::VacationResponse;
 

@@ -173,6 +173,7 @@ async fn mail_programs_log_in_and_talk_jmap(pool: PgPool) {
     .await;
     assert_eq!((status, body.as_str()), (StatusCode::OK, "hello"));
     assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "text/plain");
+    upload_session(&app, &account, &basic("alice@firma.de", &app_password)).await;
     let args = json!({ "fromAccountId": account, "accountId": account, "blobIds": [blob] });
     let copy = Request::post("/jmap/api")
         .header("host", HOST)
@@ -534,6 +535,7 @@ async fn a_token_for_tasks_reaches_tasks_and_nothing_else(pool: PgPool) {
             kernoid_jmap::TASKS_PARSE,
             "urn:ietf:params:jmap:core",
             "urn:ietf:params:jmap:blob",
+            kernoid_jmap::UPLOAD_SESSIONS,
             "urn:ietf:params:jmap:principals",
             "urn:ietf:params:jmap:websocket",
         ]
@@ -786,4 +788,54 @@ async fn whoever_registers_with_a_foreign_address_has_tasks(pool: PgPool) {
 
     let mailboxes = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM mailboxes WHERE account_id = $1"#, account);
     assert_eq!(mailboxes.fetch_one(&pool).await.unwrap(), 0);
+}
+
+/// The parts of an upload session over HTTP (KPR 0005, 5.1).
+async fn upload_session(app: &axum::Router, account: &str, auth: &str) {
+    const SESSIONS: &str = "https://kernoid.dev/jmap/upload-sessions";
+    let call = async |name: &str, mut args: Value| {
+        args["accountId"] = json!(account);
+        let request = json!({ "using": ["urn:ietf:params:jmap:core", SESSIONS], "methodCalls": [[name, args, "0"]] });
+        let request = Request::post("/jmap/api")
+            .header("host", HOST)
+            .header(header::AUTHORIZATION, auth)
+            .body(Body::from(request.to_string()))
+            .unwrap();
+        let mut answer: Value = serde_json::from_str(&send(app, request).await.2).unwrap();
+        answer["methodResponses"][0][1].take()
+    };
+    let opened = call("UploadSession/set", json!({ "create": { "u": { "size": 5, "type": "text/plain" } } })).await;
+    let id = opened["created"]["u"]["id"].as_str().unwrap_or_else(|| panic!("{opened}")).to_owned();
+    let put = async |session: &str, part: &str, auth: Option<&str>, content: Body| {
+        let mut request = Request::put(format!("/jmap/upload/{account}/{session}/{part}"))
+            .header("host", HOST)
+            .header("origin", "https://elsewhere.example");
+        if let Some(auth) = auth {
+            request = request.header(header::AUTHORIZATION, auth);
+        }
+        let (status, headers, _) = send(app, request.body(content).unwrap()).await;
+        assert_eq!(headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(), "*");
+        status
+    };
+    let unsized_body = |content: &'static str| {
+        Body::from_stream(futures_util::stream::iter([Ok::<_, std::convert::Infallible>(content)]))
+    };
+    assert_eq!(put(&id, "0", None, Body::from("hello")).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(put(&id, "1", Some(auth), Body::from("hello")).await, StatusCode::NOT_FOUND);
+    assert_eq!(put(&id, "x", Some(auth), Body::from("hello")).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        put("0190a3d6-0000-7000-8000-000000000000", "0", Some(auth), Body::from("hello")).await,
+        StatusCode::NOT_FOUND
+    );
+    for wrong in ["hell", "hello!"] {
+        assert_eq!(put(&id, "0", Some(auth), Body::from(wrong)).await, StatusCode::BAD_REQUEST);
+        assert_eq!(put(&id, "0", Some(auth), unsized_body(wrong)).await, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(put(&id, "0", Some(auth), unsized_body("hello")).await, StatusCode::NO_CONTENT);
+    assert_eq!(put(&id, "0", Some(auth), Body::from("hello")).await, StatusCode::NO_CONTENT);
+    assert_eq!(put(&id, "0", Some(auth), Body::from("world")).await, StatusCode::CONFLICT);
+    let done = call("UploadSession/finish", json!({ "ids": [&id] })).await;
+    let blob = done["finished"][&id]["blobId"].as_str().unwrap_or_else(|| panic!("{done}"));
+    let (status, _, body) = send(app, get(&format!("/jmap/download/{account}/{blob}/hello.txt"), Some(auth))).await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "hello"));
 }

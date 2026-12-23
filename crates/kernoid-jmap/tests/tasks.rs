@@ -790,6 +790,7 @@ async fn a_login_for_tasks_reaches_nothing_else(pool: PgPool) {
     let mut capabilities: Vec<&str> = session["capabilities"].as_object().unwrap().keys().map(String::as_str).collect();
     capabilities.sort_unstable();
     let allowed = [
+        kernoid_jmap::UPLOAD_SESSIONS,
         "urn:ietf:params:jmap:blob",
         "urn:ietf:params:jmap:core",
         "urn:ietf:params:jmap:principals",
@@ -826,7 +827,9 @@ async fn a_login_for_tasks_reaches_nothing_else(pool: PgPool) {
     let (mut open, mut closed) = (0, 0);
     for method in methods {
         let kind = method.split('/').next().unwrap();
-        if ["Task", "TaskList", "TaskNotification", "Principal", "PushSubscription", "Blob", "Core"].contains(&kind) {
+        if ["Task", "TaskList", "TaskNotification", "Principal", "PushSubscription", "Blob", "UploadSession", "Core"]
+            .contains(&kind)
+        {
             open += 1;
             continue;
         }

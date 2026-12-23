@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE accounts SET files_quota = 20 WHERE id = $1",
+  "query": "UPDATE accounts SET files_quota = 23 WHERE id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -10,5 +10,5 @@
     },
     "nullable": []
   },
-  "hash": "1c25513443091f7665fd6785c7bd83fc22bbbe344f5f6b0ab0693913bb202b54"
+  "hash": "9519d58c7f99b193c9cfe311f96ebf35031b2e9b529fcb0fb29db99fab01e786"
 }

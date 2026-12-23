@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE blob_garbage SET due_at = now() WHERE due_at < now() + interval '61 minutes'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "9ef26d7c84414032ab96ca2278a3f7e5c2ef2a4ed3493be6954e688dcdb64fba"
+}

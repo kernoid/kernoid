@@ -10,6 +10,7 @@ use futures_util::Stream;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
 use kernoid_store::{BlobError, garbage, parts};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{Mail, MailError, Result};
@@ -21,11 +22,11 @@ pub const UPLOAD_LIFETIME: SignedDuration = SignedDuration::from_hours(24);
 /// and as much again –, and at least this. Beyond it their oldest go (RFC 8620, 6.1).
 pub const UPLOAD_ROOM: u64 = 1 << 30;
 
-fn upload_room(max_size: u64) -> u64 {
+pub(crate) fn upload_room(max_size: u64) -> u64 {
     max_size.saturating_mul(4).max(UPLOAD_ROOM)
 }
 
-fn key(account: Uuid, id: Uuid) -> String {
+pub(crate) fn key(account: Uuid, id: Uuid) -> String {
     format!("upload/{account}/{id}")
 }
 
@@ -51,6 +52,36 @@ impl From<parts::PartsError> for MailError {
             parts::PartsError::Refused(refused) => Self::Refused(refused),
         }
     }
+}
+
+/// Makes the oldest of what `uploader` uploaded to the account go until the rest fits in `room` beside their open upload
+/// sessions, whose room is taken whole (KPR 0005, 5.1); `kept`, the newest, stays in any case.
+pub(crate) async fn make_room(
+    tx: &mut PgConnection,
+    tenant: Uuid,
+    account: Uuid,
+    uploader: Uuid,
+    room: u64,
+    kept: Uuid,
+) -> Result<()> {
+    let oldest = sqlx::query_scalar!(
+        "DELETE FROM jmap_uploads WHERE id <> $1 AND id IN (
+             SELECT id FROM (SELECT id, (sum(size) OVER (ORDER BY expires_at DESC, id DESC))::float8 AS together
+                             FROM jmap_uploads WHERE account_id = $2 AND uploader_id = $4) AS uploads
+             WHERE together > $3 - (SELECT coalesce(sum(size), 0)::float8 FROM upload_sessions
+                                    WHERE account_id = $2 AND uploader_id = $4))
+         RETURNING id",
+        kept,
+        account,
+        room as f64,
+        uploader,
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for upload in oldest {
+        garbage::sooner(tx, tenant, &format!("{}/", key(account, upload))).await?;
+    }
+    Ok(())
 }
 
 impl Mail {
@@ -94,22 +125,7 @@ impl Mail {
         )
         .execute(&mut *tx)
         .await?;
-        let oldest = sqlx::query_scalar!(
-            "DELETE FROM jmap_uploads WHERE id <> $1 AND id IN (
-                 SELECT id FROM (SELECT id, (sum(size) OVER (ORDER BY expires_at DESC, id DESC))::float8 AS together
-                                 FROM jmap_uploads WHERE account_id = $2 AND uploader_id = $4) AS uploads
-                 WHERE together > $3)
-             RETURNING id",
-            id,
-            account,
-            upload_room(max_size) as f64,
-            uploader,
-        )
-        .fetch_all(&mut *tx)
-        .await?;
-        for upload in oldest {
-            garbage::sooner(&mut tx, tenant, &key(account, upload)).await?;
-        }
+        make_room(&mut tx, tenant, account, uploader, upload_room(max_size), id).await?;
         tx.commit().await?;
         Ok((id, stored.size))
     }
@@ -178,9 +194,14 @@ impl Mail {
         }
     }
 
-    /// Removes the rows of expired uploads (their objects are garbage already); for the worker.
+    /// Removes the rows of expired uploads (their objects are garbage already) and upload sessions; for the worker.
     pub async fn prune_uploads(&self) -> Result<u64> {
-        Ok(sqlx::query!("DELETE FROM jmap_uploads WHERE expires_at < now()").execute(&self.pool).await?.rows_affected())
+        let sessions = self.prune_upload_sessions().await?;
+        Ok(sessions
+            + sqlx::query!("DELETE FROM jmap_uploads WHERE expires_at < now()")
+                .execute(&self.pool)
+                .await?
+                .rows_affected())
     }
 
     /// The ids of all emails of the account, newest first.

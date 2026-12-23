@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE file_nodes SET parent_id = $3, trashed_from = parent_id, name = $4, changed = now()\n         WHERE id = $1 AND account_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "598228a5f2e71c91e663f3833e0d5b796d68a72f7ac120ed103c77e5dc86dd80"
+}

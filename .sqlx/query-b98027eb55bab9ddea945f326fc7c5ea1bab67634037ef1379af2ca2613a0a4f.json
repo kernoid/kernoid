@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE upload_sessions SET expires_at = expires_at - make_interval(mins => $2) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b98027eb55bab9ddea945f326fc7c5ea1bab67634037ef1379af2ca2613a0a4f"
+}

@@ -163,10 +163,19 @@ revision 19 – a draft, which may still change – and JMAP Sharing's principal
   `mayDelete` there; `Principal/get` and `Principal/query`.
 - Content is uploaded as a blob (`/jmap/upload/<account>/`, streamed) and given to a file with its `blobId`; any blob
   the account may read will do – an attachment of an email, too. Downloads take ranges.
-- **Large files in pieces:** JMAP Blob Management ([RFC 9404](https://www.rfc-editor.org/rfc/rfc9404),
+- **Large files in an upload session** (`https://kernoid.dev/jmap/upload-sessions`, KPR 0005, 5.1):
+  1. `UploadSession/set` with `create` and the `size` and `type` of the whole. If there is no room for it, that is said
+     here, before anything is sent.
+  2. each part of `partSize` bytes – the last has the rest – with `PUT` to the capability's `uploadUrl`, numbered from 0, in
+     any order. A part whose connection broke is sent again; `UploadSession/get` says which are `received`, also to
+     go on after a restart.
+  3. `UploadSession/finish` with the session's id: it answers the `blobId`. This takes as long as reading the file.
+
+  A session is open for a day after the last part. A person has up to 32 of them in an account. The web app, the sync and
+  the Rust SDK send files over 16 MiB (the sync over 8) this way.
+- **Joining blobs:** JMAP Blob Management ([RFC 9404](https://www.rfc-editor.org/rfc/rfc9404),
   `urn:ietf:params:jmap:blob`) joins uploaded blobs – or ranges of them, and inline data – into one with
-  `Blob/upload`; a piece whose connection broke is uploaded again, not the whole file. The web app sends files over
-  16 MiB this way, each piece tried up to four times. `Blob/get` gives a blob's size, SHA-256 and (small) data,
+  `Blob/upload`, which stores all of it once more. `Blob/get` gives a blob's size, SHA-256 and (small) data,
   `Blob/lookup` the emails, mailboxes, threads and files that use it.
 - **Into another account:** `Blob/copy` (RFC 8620, 6.3) copies blobs one may read into an account one may write in, without
   downloading them; they are uploads there, kept a day until something names them.

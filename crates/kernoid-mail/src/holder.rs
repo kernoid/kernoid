@@ -105,6 +105,16 @@ impl MailHolder {
         for prefix in ["upload", "mail"] {
             garbage::sooner(&mut tx, tenant, &format!("{prefix}/{account}/")).await?;
         }
+        // What they uploaded elsewhere and nothing took, and their upload sessions everywhere; a part of one may be on its
+        // way still.
+        let elsewhere =
+            sqlx::query!("DELETE FROM jmap_uploads WHERE uploader_id = $1 RETURNING id, account_id", account)
+                .fetch_all(&mut *tx)
+                .await?;
+        for upload in elsewhere {
+            garbage::sooner(&mut tx, tenant, &format!("upload/{}/{}/", upload.account_id, upload.id)).await?;
+        }
+        crate::upload_sessions::forget(&mut tx, account).await?;
         // The row is the one calendars and contacts hang on, too: it stays while a hold keeps those.
         let row = sqlx::query!(
             "DELETE FROM mail_accounts WHERE account_id = $1

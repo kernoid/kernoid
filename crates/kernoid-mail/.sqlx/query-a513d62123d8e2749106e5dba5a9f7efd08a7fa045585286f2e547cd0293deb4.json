@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sha256, stored FROM upload_session_parts WHERE session_id = $1 AND number = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sha256",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "upload_session_parts",
+            "name": "sha256"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "stored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "upload_session_parts",
+            "name": "stored"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "a513d62123d8e2749106e5dba5a9f7efd08a7fa045585286f2e547cd0293deb4"
+}

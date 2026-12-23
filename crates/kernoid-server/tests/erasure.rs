@@ -318,6 +318,11 @@ impl World {
         mail_store.enqueue(sent).await.unwrap();
         let upload = futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from(format!("{marker} upload")))]);
         mail_store.put_upload(account, account, "text/plain", upload, 1000).await.unwrap();
+        // An upload under way (KPR 0005, 5.1).
+        let kind = format!("text/{marker}");
+        let session = mail_store.open_upload_session(account, account, &kind, 100, 1000).await.unwrap().id;
+        let part = Bytes::from(format!("{marker:<100}"));
+        mail_store.put_upload_session_part(account, account, session, 0, part).await.unwrap();
         self.calendars(account, marker).await;
         self.notice(account, marker).await;
         let file = self.file(account, account, &format!("{marker}.txt"), &format!("Diary of {marker}")).await;
@@ -468,6 +473,13 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
         .unwrap()
         .node
         .id;
+    // What she uploaded to the drive and nothing took, and an upload to it under way.
+    let content = futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from(format!("{GONE} for the drive")))]);
+    let kind = format!("text/{GONE}");
+    world.stores.mail().put_upload(drive, alice, &kind, content, 1000).await.unwrap();
+    let session = world.stores.mail().open_upload_session(drive, alice, &kind, 100, 1000).await.unwrap().id;
+    let part = Bytes::from(format!("{GONE:<100}"));
+    world.stores.mail().put_upload_session_part(drive, alice, session, 0, part).await.unwrap();
     let client = ClientMeta { address: Some([192, 0, 2, 77].into()), user_agent: Some(format!("Browser of {GONE}")) };
     let login = format!("{GONE}@firma.de");
     identity.create_session(world.instance, &login, "correct horse battery staple", None, &client).await.unwrap();
@@ -476,7 +488,17 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
     // The search finds what is there: else it would prove nothing below.
     let before = tables(&pool).await;
     let found = containing(&before, GONE);
-    for table in ["emails", "mailboxes", "sieve_scripts", "file_nodes", "push_subscriptions", "addresses", "sessions"] {
+    for table in [
+        "emails",
+        "mailboxes",
+        "sieve_scripts",
+        "file_nodes",
+        "push_subscriptions",
+        "addresses",
+        "sessions",
+        "jmap_uploads",
+        "upload_sessions",
+    ] {
         assert!(found.iter().any(|name| name == table), "{table} not in {found:?}");
     }
     let objects_before = objects(&world.stores, &pool).await;

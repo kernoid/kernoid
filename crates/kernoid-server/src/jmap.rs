@@ -20,6 +20,7 @@ use futures_util::stream::{self, Stream, StreamExt};
 use kernoid_accounts::{Identity, IdentityError, app_password::AppLogin, services::Service};
 use kernoid_config::Services;
 use kernoid_jmap::{Caller, Jmap};
+use kernoid_mail::SessionError;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -438,6 +439,61 @@ pub(crate) async fn upload(
         Ok(answer) => (StatusCode::CREATED, Json(answer)).into_response(),
         Err(error) => blob_problem(error),
     }
+}
+
+/// Longest time for a part of an upload session to arrive: 8 MiB, on the slowest line.
+const PART_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
+/// Stores a part of an upload session (KPR 0005, 5.1). What it must have is asked first; no more than that is read.
+pub(crate) async fn upload_part(
+    State(state): State<AppState>,
+    JmapCaller(caller, _): JmapCaller,
+    Path((account, session, part)): Path<(String, String, String)>,
+    headers: HeaderMap,
+    body: axum::body::Body,
+) -> Response {
+    let jmap = match jmap(&state) {
+        Ok(jmap) => jmap,
+        Err(response) => return response,
+    };
+    let (Ok(session), Ok(part)) = (Uuid::parse_str(&session), part.parse()) else {
+        return session_problem(SessionError::NotFound);
+    };
+    let expected = match jmap.upload_part_size(&caller, &account, session, part).await {
+        Ok(expected) => expected,
+        Err(error) => return session_problem(error),
+    };
+    let announced = headers.get(header::CONTENT_LENGTH).and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
+    if let Some(found) = announced.filter(|found| *found != expected) {
+        return session_problem(SessionError::WrongSize { expected, found });
+    }
+    let most = usize::try_from(expected).unwrap_or(usize::MAX);
+    let content = match tokio::time::timeout(PART_TIMEOUT, axum::body::to_bytes(body, most)).await {
+        Ok(Ok(content)) => content,
+        Ok(Err(_)) => {
+            let detail = format!("the part could not be read, or has more than {expected} bytes");
+            return Problem::new(StatusCode::BAD_REQUEST).detail(detail).into_response();
+        }
+        Err(_) => return Problem::new(StatusCode::REQUEST_TIMEOUT).into_response(),
+    };
+    match jmap.upload_part(&caller, &account, session, part, content).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => session_problem(error),
+    }
+}
+
+fn session_problem(error: SessionError) -> Response {
+    let status = match &error {
+        SessionError::NotFound | SessionError::NoPart(_) => StatusCode::NOT_FOUND,
+        SessionError::WrongSize { .. } => StatusCode::BAD_REQUEST,
+        SessionError::OtherContent => StatusCode::CONFLICT,
+        SessionError::TooSlow => StatusCode::SERVICE_UNAVAILABLE,
+        _ => {
+            tracing::warn!(%error, "a part of an upload");
+            return Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response();
+        }
+    };
+    Problem::new(status).detail(error.to_string()).into_response()
 }
 
 #[derive(Debug, Deserialize)]

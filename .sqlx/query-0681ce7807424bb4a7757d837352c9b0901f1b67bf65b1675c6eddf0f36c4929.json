@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT tenant_id, content_type, size, parts, sha256 FROM jmap_uploads\n             WHERE id = $1 AND account_id = $2 AND expires_at > now()",
+  "query": "SELECT id, content_type, size, expires_at,\n                      ARRAY(SELECT number FROM upload_session_parts WHERE session_id = s.id AND stored ORDER BY number)\n                          AS \"received!\"\n               FROM upload_sessions s WHERE account_id = $1 AND uploader_id = $2 AND expires_at > now()\n               ORDER BY id DESC",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "tenant_id",
+        "name": "id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "jmap_uploads",
-            "name": "tenant_id"
+            "table": "upload_sessions",
+            "name": "id"
           }
         }
       },
@@ -20,7 +20,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "jmap_uploads",
+            "table": "upload_sessions",
             "name": "content_type"
           }
         }
@@ -31,32 +31,27 @@
         "type_info": "Int8",
         "origin": {
           "Table": {
-            "table": "jmap_uploads",
+            "table": "upload_sessions",
             "name": "size"
           }
         }
       },
       {
         "ordinal": 3,
-        "name": "parts",
-        "type_info": "Int4",
+        "name": "expires_at",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "jmap_uploads",
-            "name": "parts"
+            "table": "upload_sessions",
+            "name": "expires_at"
           }
         }
       },
       {
         "ordinal": 4,
-        "name": "sha256",
-        "type_info": "Bytea",
-        "origin": {
-          "Table": {
-            "table": "jmap_uploads",
-            "name": "sha256"
-          }
-        }
+        "name": "received!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -69,9 +64,9 @@
       false,
       false,
       false,
-      true,
-      true
+      false,
+      null
     ]
   },
-  "hash": "4c4d597a5e5aca3a30d8e0bc03b08ac162d1607c1a16606c818497413a044555"
+  "hash": "0681ce7807424bb4a7757d837352c9b0901f1b67bf65b1675c6eddf0f36c4929"
 }
