@@ -206,7 +206,8 @@ class KTopBar extends StatelessWidget implements PreferredSizeWidget {
     final closes = route is PageRoute && route.fullscreenDialog;
     final t = AppLocalizations.of(context);
     return Container(
-      height: KSize.bar,
+      // The status bar of a phone comes on top of the bar's own height; within it, nothing would be left on some.
+      height: KSize.bar + MediaQuery.paddingOf(context).top,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
         color: k.panel,
@@ -449,9 +450,12 @@ class KBadge extends StatelessWidget {
 
 /// Initials in a colour of the person's own, as in the web app (ui/Avatar.svelte).
 class KAvatar extends StatelessWidget {
-  const KAvatar({super.key, required this.name, this.size = 32, this.image});
+  const KAvatar({super.key, required this.name, this.address, this.size = 32, this.image});
 
   final String name;
+
+  /// Their address, when known: the colour comes from it, the same everywhere.
+  final String? address;
   final double size;
 
   /// The person's picture; without one, their initials.
@@ -460,13 +464,14 @@ class KAvatar extends StatelessWidget {
   static int hue(String name) {
     var h = 0;
     for (final unit in name.toLowerCase().codeUnits) {
-      h = (h * 31 + unit) & 0x7fffffff;
+      h = (h * 31 + unit) & 0xffffffff;
     }
     return h % 360;
   }
 
+  /// Up to two letters: of the first and the last word, of an address only what is before the @.
   static String initials(String name) {
-    final words = name.trim().split(RegExp(r'[\s@._-]+')).where((w) => w.isNotEmpty).toList();
+    final words = name.split('@').first.split(RegExp(r'[\s._-]+')).where((w) => w.isNotEmpty).toList();
     if (words.isEmpty) return '?';
     final first = words.first.characters.first;
     return (words.length > 1 ? '$first${words.last.characters.first}' : first).toUpperCase();
@@ -475,7 +480,7 @@ class KAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final k = context.k;
-    final h = hue(name).toDouble();
+    final h = hue(address ?? name).toDouble();
     final background = k.dark
         ? HSLColor.fromAHSL(1, h, 0.42, 0.36).toColor()
         : HSLColor.fromAHSL(1, h, 0.70, 0.88).toColor();
