@@ -1222,7 +1222,14 @@ const de: Record<string, string> = {
   "Hold an account": "Konto sperren",
   "{kind} of everyone": "{kind} aller Konten",
   "a single object: {id}": "ein einzelnes Objekt: {id}",
-  "Set by a program. What is of the same kind and account is kept with it.": "Von einem Programm gesetzt. Was von derselben Art und demselben Konto ist, bleibt mit erhalten.",
+  "Hold a single object": "Ein einzelnes Objekt sperren",
+  "A single object, with what is in it": "Ein einzelnes Objekt samt Inhalt",
+  "Id or link": "Kennung oder Link",
+  "of an email, a folder, a file, a calendar, a task list, an address book, an entry of one or an encrypted space – as JMAP names it, or the link of a folder or a task in this app":
+    "einer Nachricht, eines Ordners, einer Datei, eines Kalenders, einer Aufgabenliste, eines Adressbuchs, eines Eintrags darin oder eines verschlüsselten Bereichs – wie JMAP sie nennt, oder der Link eines Ordners oder einer Aufgabe in dieser App",
+  "Nobody deletes it for good, nor what is in it. If its account is erased, everything of the same kind is kept with it.":
+    "Niemand löscht es endgültig, auch nicht, was darin ist. Wird sein Konto gelöscht, bleibt alles derselben Art mit ihm erhalten.",
+  "There is no id in this link.": "In diesem Link steht keine Kennung.",
   "The hold is set.": "Die Sperre ist gesetzt.",
   "Lift the hold on {name}? Erasures it kept back go on within minutes, and what they erase cannot be brought back.": "Die Sperre für {name} aufheben? Löschungen, die sie zurückhielt, gehen in wenigen Minuten weiter, und was sie löschen, lässt sich nicht zurückholen.",
   "Lift the hold": "Sperre aufheben",

@@ -5941,7 +5941,10 @@ export interface components {
                 id: string;
                 /** @description … or the kind of data, in the whole tenant … */
                 kind?: string | null;
-                /** @description … or one object, by its id. Programs set these; what is of the same kind and account is kept with it. */
+                /**
+                 * @description … or one object, by its id: a message, thread or mailbox, a file, folder or vault, a calendar, task list or address
+                 *     book, an entry of one, or a space. When its account is erased, what is of the same kind is kept with it.
+                 */
                 object?: string | null;
                 reason: string;
                 set_at: components["schemas"]["DateTime"];
@@ -5974,6 +5977,8 @@ export interface components {
                  * @description How often its present step failed; it is tried again.
                  */
                 attempts: number;
+                /** @description Whether it can still be withdrawn. An erasure of a tenant without a grace period never can: it begins at once. */
+                can_withdraw: boolean;
                 due?: components["schemas"]["DateTime"] | null;
                 export_expires?: components["schemas"]["DateTime"] | null;
                 /** @description The SHA-256 of an export's manifest, hexadecimal. */
@@ -6535,12 +6540,17 @@ export interface components {
             password: string;
         };
         NewPrivacyHold: {
-            /** @description Everything kept about this account; either this or `kind`. */
+            /** @description Everything kept about this account; one of `account`, `kind` and `object` is given. */
             account?: string | null;
             /** @description When it ends by itself, in RFC 3339; left out: when it is lifted. */
             end?: string | null;
             /** @description Everything of this kind in the tenant, as the inventory names it. */
             kind?: string | null;
+            /**
+             * @description One object of the tenant and what is in it, by the id JMAP names it with: a message, thread or mailbox, a file,
+             *     folder or vault, a calendar, task list or address book, an event, task or contact, or a space.
+             */
+            object?: string | null;
             reason: string;
         };
         NewPrivacyRequest: {
@@ -6801,7 +6811,10 @@ export interface components {
             id: string;
             /** @description … or the kind of data, in the whole tenant … */
             kind?: string | null;
-            /** @description … or one object, by its id. Programs set these; what is of the same kind and account is kept with it. */
+            /**
+             * @description … or one object, by its id: a message, thread or mailbox, a file, folder or vault, a calendar, task list or address
+             *     book, an entry of one, or a space. When its account is erased, what is of the same kind is kept with it.
+             */
             object?: string | null;
             reason: string;
             set_at: components["schemas"]["DateTime"];
@@ -6863,6 +6876,8 @@ export interface components {
              * @description How often its present step failed; it is tried again.
              */
             attempts: number;
+            /** @description Whether it can still be withdrawn. An erasure of a tenant without a grace period never can: it begins at once. */
+            can_withdraw: boolean;
             due?: components["schemas"]["DateTime"] | null;
             export_expires?: components["schemas"]["DateTime"] | null;
             /** @description The SHA-256 of an export's manifest, hexadecimal. */

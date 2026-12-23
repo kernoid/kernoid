@@ -5,7 +5,7 @@
   import { emptyText, loaded, resource } from "../../app.svelte.js";
   import { counted, t } from "../../i18n.js";
   import { saveArchive } from "../../privacy/archive.js";
-  import { type Request, canWithdraw, isOpen, isReady, kindText, stateText } from "../../privacy/model.js";
+  import { type Request, isOpen, isReady, kindText, stateText } from "../../privacy/model.js";
   import { sure } from "../../ui/sure.svelte.js";
   import { admin, every, need } from "../api.svelte.js";
   import { Action, principal, useDirectory, when } from "../ui.svelte.js";
@@ -136,7 +136,7 @@
               {t("Download")}
             </button>
           {/if}
-          {#if canWithdraw(request)}
+          {#if request.can_withdraw}
             <button type="button" class="quiet" disabled={action.busy} onclick={() => void withdraw(request)}>{t("Withdraw the request")}</button>
           {/if}
         </td>
