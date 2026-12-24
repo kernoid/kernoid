@@ -96,6 +96,53 @@ fn devices_keep_in_step_over_one_reachable_side() {
     assert_eq!(b.with(|s| s.original(&space, &folder, &parts)).unwrap(), bytes);
 }
 
+/// The space stream has no key made with it, only the roster's: its originals arrive all the same, both ways, also at a
+/// device let in after its keys were changed.
+#[test]
+fn originals_of_the_space_stream_arrive() {
+    let (space, root, a, at) = founded();
+    let made = |size: u32, salt: u32| -> Vec<u8> { (0..size).map(|n| (n ^ (n >> 9) ^ salt) as u8).collect() };
+    let put = |node: &PeerNode, bytes: &[u8]| node.with(|s| s.put_original(&space, &root, bytes)).unwrap();
+    let (small, large) = (made(1000, 1), made(17 << 20, 2));
+    let before = put(&a, &small);
+    // Someone comes and goes: the space stream has another key from then on.
+    let gone = invited(&a, at, &space, "gone", ALL).device_id(&space).unwrap();
+    a.with(|s| s.remove_device(&space, &gone)).unwrap();
+    let b = PeerNode::new(invited(&a, at, &space, "b", ALL), limits()).unwrap();
+    b.connect(&space, &at.to_string()).unwrap();
+    let after = put(&a, &large);
+    let (theirs, more) = (put(&b, &small), put(&b, &large));
+    assert_eq!((after.len(), more.len()), (2, 2));
+    for (node, parts, bytes) in [(&b, before, &small), (&b, after, &large), (&a, theirs, &small), (&a, more, &large)] {
+        node.want(&space, &root, &parts);
+        until(node, "the original", || node.with(|s| s.missing_originals(&parts)).unwrap().is_empty());
+        assert!(node.with(|s| s.original(&space, &root, &parts)).unwrap() == *bytes);
+    }
+}
+
+/// An original of a stream this device cannot open is not said to have arrived, and nobody who waits is woken by it.
+#[test]
+fn an_original_nobody_can_give_is_told() {
+    let (space, _, a, at) = founded();
+    let b = PeerNode::new(invited(&a, at, &space, "b", ALL), limits()).unwrap();
+    b.connect(&space, &at.to_string()).unwrap();
+    let unknown = StreamId::generate();
+    let part = kernoid_base::Sha256Hash::of(b"nothing");
+    b.want(&space, &unknown, &[part]);
+    until(&b, "being told", || b.problems().contains_key(unknown.as_str()));
+    // What the connection itself brings is over at some time.
+    let mut seen = b.wait(0, Duration::from_millis(10));
+    let mut woken = 0;
+    for _ in 0..10 {
+        b.want(&space, &unknown, &[part]);
+        let now = b.wait(seen, Duration::from_millis(100));
+        woken += usize::from(now != seen);
+        seen = now;
+    }
+    assert!(woken < 5, "woken {woken} times for nothing");
+    assert_eq!(b.with(|s| s.missing_originals(&[part])).unwrap(), [part]);
+}
+
 #[test]
 fn a_third_device_passes_on_and_both_may_dial() {
     let (space, root, a, at) = founded();

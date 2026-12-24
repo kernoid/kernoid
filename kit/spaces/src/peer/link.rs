@@ -873,6 +873,13 @@ fn ask_for_originals(shared: &Shared, channel: &mut Channel, space: &SpaceId, pe
                 drop(ledger);
                 shared.news();
             }
+            // Nothing arrived: whoever waits for it is not woken.
+            Ok(Fetched::Gone) => {
+                ledger.known.remove(&want);
+                drop(ledger);
+                let why = "an original of this stream was not fetched: the stream is not open on this device";
+                shared.problem(want.stream.as_str(), Some(why.into()));
+            }
             Ok(not) => {
                 let time = if matches!(not, Fetched::NoRoom) { NO_ROOM } else { LACKING };
                 lacking.insert(want.clone(), Instant::now() + time);
@@ -900,6 +907,8 @@ enum Fetched {
     Lacking,
     /// It is more than this device takes in ([`crate::streams::Room`]).
     NoRoom,
+    /// This device cannot open the stream, or no longer: nobody would give it.
+    Gone,
 }
 
 /// Fetches a part of an original in ranges, from where it stopped; whether it is here now.
@@ -912,8 +921,7 @@ fn fetch(shared: &Shared, channel: &mut Channel, want: &Want) -> io::Result<Fetc
         }
         streams.offer(&want.space, &want.stream, &channel.exporter).map_err(failed)?
     };
-    // A stream that is gone from here: nothing to wait for.
-    let Some(offer) = offer else { return Ok(Fetched::Kept) };
+    let Some(offer) = offer else { return Ok(Fetched::Gone) };
     let has_room = |size: Option<u64>| {
         let has = held(&shared.streams).has_room_for_part(&want.space, &want.stream, &want.part, size);
         has.map_err(failed)

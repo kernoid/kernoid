@@ -650,6 +650,8 @@ member; if not, it says so and ends the connection.
 - `backfill` – the records of a stream opened for the first time, up to the cursor.
 - `original` – a range of a part of an original of an opened stream. An interrupted part goes on where it stopped,
   also after a restart, and is stored only if its hash is the one asked for; anything else touches nothing that is stored.
+  An original of the space stream or of a person's needs no proof either: the asker is a member, and the bytes are sealed. What
+  is asked for of a stream the asker cannot open is not asked of anyone, and `PeerNode::problems` says so.
 - `amend` – a roster record for the keeper.
 
 A cursor names the place in the answerer's arrival log and the record there. If that is not what the answerer has (a restored
