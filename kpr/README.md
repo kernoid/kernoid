@@ -16,7 +16,7 @@ Each rule has one KPR that owns it; the others refer to it. Rust interfaces are 
 [`docs/`](../docs/).
 
 Until 2026-12-20 these documents were called RFCs and lay in `rfcs/`; links to `rfcs/…` of older text are `kpr/…` now.
-Text written before – the migrations, the changelog of released versions, the history – says "RFC 0012" for KPR 0012;
+Text written before – the changelog of released versions, the history – says "RFC 0012" for KPR 0012;
 the numbers are the same.
 
 | KPR | Title |

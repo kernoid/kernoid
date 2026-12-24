@@ -404,11 +404,6 @@ sealed. A task with neither `start` nor `due` has no span.
 `task` or as `event`, a collection as `calendar`, as `tasklist` or – being both – as each. `sync-collection` reads
 `task` and `event` together. Taking `VTODO` in or out of `components` creates or destroys the `tasklist`.
 
-**Migration.** Existing `VTODO` rows were journaled as events and shown as `CalendarEvent`. The migration writes for
-each, at the account's next `modseq`, `event` *destroyed* and `task` *created*, and likewise for collections that
-change sides, so that JMAP clients drop them from their calendars. ETags do not change, so CalDAV clients fetch nothing
-again; a sync reports a resource by whether it exists now.
-
 ## 13. JMAP for tasks
 
 ### 13.1 Capabilities
