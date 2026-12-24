@@ -366,6 +366,14 @@ async fn has_room(files: &Files, owner: Uuid, headers: &HeaderMap) -> Result<()>
     Ok(())
 }
 
+/// The times and attributes Windows sets on every file it writes. They are accepted, as it calls the file broken else,
+/// and not kept (OPEN).
+fn is_of_windows(property: &DavProperty) -> bool {
+    ["Win32CreationTime", "Win32LastAccessTime", "Win32LastModifiedTime", "Win32FileAttributes"]
+        .iter()
+        .any(|name| property.is("urn:schemas-microsoft-com:", name))
+}
+
 /// Whether the caller may put something into a directory, or at the top of the store.
 fn may_add(view: &View, parent: Option<&NodeInfo>) -> bool {
     match parent {
@@ -611,16 +619,23 @@ async fn dispatch(
                 files.check_unlocked(&store.access, node.id, false, &guard.tokens).await?;
             }
             let update = PropertyUpdate::parse(&xml_body(body).await?).map_err(|_| StatusCode::BAD_REQUEST)?;
-            // Properties programs set (Windows' times and attributes) are accepted and not kept (OPEN).
-            let changed: Vec<DavPropertyValue> = update
-                .set
-                .into_iter()
-                .map(|value| value.property)
-                .chain(update.remove)
-                .map(DavPropertyValue::empty)
-                .collect();
+            let named = update.set.into_iter().map(|value| value.property).chain(update.remove);
+            let (accepted, refused): (Vec<DavProperty>, Vec<DavProperty>) = named.partition(is_of_windows);
+            let list = |properties: Vec<DavProperty>| {
+                PropStat::new_list(properties.into_iter().map(DavPropertyValue::empty).collect())
+            };
+            // All or nothing (RFC 4918, 9.2).
+            let stats = if refused.is_empty() {
+                vec![list(accepted)]
+            } else {
+                let mut stats = vec![list(refused).with_status(StatusCode::FORBIDDEN)];
+                if !accepted.is_empty() {
+                    stats.push(list(accepted).with_status(StatusCode::FAILED_DEPENDENCY));
+                }
+                stats
+            };
             let item = node.map_or(Item::Store(store), |node| Item::Node(store, node));
-            let response = DavResponse::new_propstat(item.href(&view), vec![PropStat::new_list(changed)]);
+            let response = DavResponse::new_propstat(item.href(&view), stats);
             Ok(xml(StatusCode::MULTI_STATUS, MultiStatus::new(vec![response])))
         }
         "LOCK" => {

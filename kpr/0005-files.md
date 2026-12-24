@@ -278,7 +278,10 @@ WebDAV (RFC 4918, classes 1 and 2) at `/webdav/` of every instance host. Login a
   so that such a path never leads to another store. Below a store, paths are the nodes' names.
 - **Methods:** `OPTIONS`, `PROPFIND` (depth 0 and 1; `infinity` answers like 1), `GET` and `HEAD` (with ranges), `PUT`
   (streaming; an existing file gets new content and the old becomes a version), `DELETE`, `MKCOL`, `COPY`, `MOVE`,
-  `PROPPATCH` (accepted, not kept), `LOCK`, `UNLOCK`.
+  `PROPPATCH`, `LOCK`, `UNLOCK`.
+- **`PROPPATCH`** keeps nothing. It accepts the times and attributes Windows sets on each file it writes
+  (`Win32CreationTime`, `Win32LastAccessTime`, `Win32LastModifiedTime`, `Win32FileAttributes`), without which Explorer
+  takes the copy for failed. Any other property is refused with 403, and the rest of the request with 424 (RFC 4918, 9.2).
 - `COPY` and `MOVE` work within a store and into any other store the caller reaches (section 7.1). `COPY` of a
   directory with `Depth: 0` makes the directory alone. A resource copied or moved onto itself, onto a directory it lies in
   or below itself is refused (403). A directory that holds a vault is not copied, moved to another store or deleted over
