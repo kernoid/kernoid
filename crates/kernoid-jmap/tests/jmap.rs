@@ -1341,3 +1341,31 @@ async fn what_an_email_cannot_have_is_refused_by_name(pool: PgPool) {
     let (_, set) = setup.one(&compose.alice, "Email/import", import).await;
     assert_eq!(set["notCreated"]["e"]["properties"], json!(["subject"]), "{set}");
 }
+
+/// RFC 8620, 5.3: what a mailbox, a submission or a push subscription cannot have is refused, not left out.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn unknown_properties_are_refused_by_name(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.caller("alice").await;
+    let id = alice.account.to_string();
+    for (property, value) in [
+        ("colour", json!("red")),
+        ("totalEmails", json!(1)),
+        ("sortOrder", json!("1")),
+        ("sortOrder", json!(-1)),
+        ("isSubscribed", json!("yes")),
+        ("parentId", json!(1)),
+        ("role", json!("bin")),
+        ("name", json!(null)),
+    ] {
+        let mut create = json!({ "name": "Projects" });
+        create[property] = value;
+        let args = json!({ "accountId": id, "create": { "m": create } });
+        let (_, set) = setup.one(&alice, "Mailbox/set", args).await;
+        assert_eq!(set["notCreated"]["m"]["properties"], json!([property]), "{set}");
+    }
+    let submit = json!({ "identityId": "x", "emailId": "x", "sendAt": "2026-01-01T00:00:00Z" });
+    let args = json!({ "accountId": id, "create": { "s": submit } });
+    let (_, set) = setup.one(&alice, "EmailSubmission/set", args).await;
+    assert_eq!(set["notCreated"]["s"]["properties"], json!(["sendAt"]), "{set}");
+}

@@ -19,7 +19,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
-    method::{Object, Set, SetError},
+    method::{Object, Set, SetError, bad},
     request::{Context, MethodError, MethodResult},
     states::States,
 };
@@ -267,6 +267,7 @@ impl Context<'_> {
 
     async fn subscribe(&self, object: &Object) -> Result<Value, SetError> {
         let pusher = self.pusher().map_err(|_| SetError::forbidden("this server sends no pushes"))?;
+        SetError::only(object, &["deviceClientId", "url", "keys", "verificationCode", "expires", "types"])?;
         let account = self.caller.account;
         let count: i64 = sqlx::query_scalar!(
             r#"SELECT count(*) AS "count!" FROM push_subscriptions WHERE account_id = $1"#,
@@ -290,6 +291,9 @@ impl Context<'_> {
         let keys = match object.get("keys") {
             None | Some(Value::Null) => None,
             Some(Value::Object(keys)) => {
+                if keys.keys().any(|key| key != "p256dh" && key != "auth") {
+                    return Err(bad("keys", "has p256dh and auth"));
+                }
                 let public = key(keys.get("p256dh"), 65)?;
                 if public[0] != 4 {
                     return Err(SetError::invalid("p256dh is an uncompressed P-256 point"));

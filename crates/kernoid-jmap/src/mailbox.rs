@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
-    method::{Object, Page, Set, SetError, comparators, filter, matches, parents_first},
+    method::{Given, Object, Page, Set, SetError, bad, comparators, filter, matches, parents_first},
     request::{Context, MethodError, MethodResult},
     sharing::{Shares, Sharing, refused},
 };
@@ -141,8 +141,8 @@ fn object(mailbox: &MailboxInfo, access: &Access, shares: &Shares, properties: &
 fn role(value: &Value) -> Result<Option<Role>, String> {
     match value {
         Value::Null => Ok(None),
-        Value::String(role) => Role::parse(role).map(Some).ok_or_else(|| format!("kernoid has no role {role:?}")),
-        _ => Err("role is a string or null".into()),
+        Value::String(role) => Role::parse(role).map(Some).ok_or_else(|| format!("is none that kernoid has: {role:?}")),
+        _ => Err("is a string or null".into()),
     }
 }
 
@@ -258,7 +258,7 @@ impl Context<'_> {
         let account = access.owner;
         let (mut set, mail) = Set::of_mail(&args, account, self.jmap.mail()).await?;
         for (creation, object) in parents_first(set.creates()) {
-            let result = self.create_mailbox(&mail, &access, &object).await;
+            let result = self.create_mailbox(&mail, &access, object).await;
             set.created(&mut self.created, creation, result);
         }
         for (id, patch) in set.updates() {
@@ -280,8 +280,9 @@ impl Context<'_> {
         set.finish("Mailbox/set", mail.state(account).await?)
     }
 
-    async fn create_mailbox(&self, mail: &Mail, access: &Access, object: &Object) -> Result<Value, SetError> {
-        let new = self.new_mailbox(object).map_err(SetError::invalid)?;
+    async fn create_mailbox(&self, mail: &Mail, access: &Access, mut object: Object) -> Result<Value, SetError> {
+        let sharing = Sharing::take(&mut object)?.filter(|sharing| !sharing.is_empty());
+        let new = self.new_mailbox(&object)?;
         let may = match new.parent_id {
             Some(parent) => access.mailbox(parent).contains(Rights::CREATE),
             None => access.store.contains(Rights::CREATE),
@@ -291,6 +292,13 @@ impl Context<'_> {
         }
         let is_subscribed = new.is_subscribed;
         let id = mail.create_mailbox(access.owner, new).await?;
+        if let Some(sharing) = sharing
+            && let Err(error) = self.share_mailbox(mail, access, id, sharing).await
+        {
+            // Not created means that it is not there.
+            mail.destroy_mailbox(access.owner, id, false).await?;
+            return Err(error);
+        }
         Ok(json!({
             "id": id.to_string(),
             "totalEmails": 0, "unreadEmails": 0, "totalThreads": 0, "unreadThreads": 0,
@@ -307,7 +315,7 @@ impl Context<'_> {
                 return Ok(());
             }
         }
-        let change = self.mailbox_update(&patch).map_err(SetError::invalid)?;
+        let change = self.mailbox_update(&patch)?;
         // Others change a mailbox only with `x`, move it only where they may create, and leave roles and subscriptions
         // to the owner.
         let may = access.owned
@@ -325,40 +333,31 @@ impl Context<'_> {
         Ok(mail.update_mailbox(access.owner, mailbox, change).await?)
     }
 
-    fn new_mailbox(&self, value: &Object) -> Result<NewMailbox, String> {
-        let name = value.get("name").and_then(Value::as_str).ok_or("name is required")?.to_owned();
-        let parent_id = match value.get("parentId") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(id)) => Some(self.id(id).ok_or("no such parent")?),
-            Some(_) => return Err("parentId is a string or null".into()),
-        };
+    fn new_mailbox(&self, object: &Object) -> Result<NewMailbox, SetError> {
+        let given = self.mailbox_update(object)?;
         Ok(NewMailbox {
-            parent_id,
-            name,
-            role: role(value.get("role").unwrap_or(&Value::Null))?,
-            sort_order: value.get("sortOrder").and_then(Value::as_u64).unwrap_or(0) as u32,
-            is_subscribed: value.get("isSubscribed").and_then(Value::as_bool).unwrap_or(false),
+            parent_id: given.parent_id.flatten(),
+            name: given.name.ok_or_else(|| bad("name", "is required"))?,
+            role: given.role.flatten(),
+            sort_order: given.sort_order.unwrap_or(0),
+            is_subscribed: given.is_subscribed.unwrap_or(false),
         })
     }
 
-    fn mailbox_update(&self, patch: &Object) -> Result<MailboxUpdate, String> {
-        let mut update = MailboxUpdate::default();
-        for (key, value) in patch {
-            match key.as_str() {
-                "name" => update.name = Some(value.as_str().ok_or("name is a string")?.to_owned()),
-                "parentId" => {
-                    update.parent_id = Some(match value.as_str() {
-                        Some(id) => Some(self.id(id).ok_or("no such parent")?),
-                        None => None,
-                    })
-                }
-                "role" => update.role = Some(role(value)?),
-                "sortOrder" => update.sort_order = Some(value.as_u64().ok_or("sortOrder is a number")? as u32),
-                "isSubscribed" => update.is_subscribed = Some(value.as_bool().ok_or("isSubscribed is true or false")?),
-                other => return Err(format!("{other} cannot be changed")),
-            }
-        }
-        Ok(update)
+    fn mailbox_update(&self, object: &Object) -> Result<MailboxUpdate, SetError> {
+        SetError::only(object, &["name", "parentId", "role", "sortOrder", "isSubscribed"])?;
+        let given = Given(object);
+        let parent = |id: Option<String>| match id {
+            Some(id) => self.id(&id).map(Some).ok_or_else(|| bad("parentId", "is no mailbox")),
+            None => Ok(None),
+        };
+        Ok(MailboxUpdate {
+            name: given.name()?,
+            parent_id: given.text("parentId")?.map(parent).transpose()?,
+            role: object.get("role").map(role).transpose().map_err(|why| bad("role", why))?,
+            sort_order: given.sort_order()?.map(|order| order as u32),
+            is_subscribed: given.flag("isSubscribed", false)?,
+        })
     }
 }
 

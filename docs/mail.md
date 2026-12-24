@@ -171,6 +171,8 @@ password of an account without a second factor – or with a kernoid session.
   people and groups found with `Principal/query`.
 - The attachments of one email take together at most `mail.max_message_size` (`maxSizeAttachmentsPerEmail`). The keyword
   `$deleted`, IMAP's mark, is neither shown nor taken.
+- What an email, a mailbox or a submission cannot have is refused by name (`invalidProperties`), not left out. A
+  `bodyStructure` may be 16 levels deep and have 1000 parts.
 - Searching message text (`body`, `text`) uses the full-text index; search snippets mark the words found.
 - The filter `header` is in the raw message only: a query that would have to open more than 2000 messages for it is
   refused (`unsupportedFilter`); narrow it with another condition, such as a mailbox or a date.

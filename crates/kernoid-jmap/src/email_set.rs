@@ -12,8 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     blob::{BlobError, BlobId},
-    compose::bad,
-    method::{Object, Set, SetError},
+    method::{Object, Set, SetError, bad},
     request::{Context, MethodError, MethodResult},
 };
 

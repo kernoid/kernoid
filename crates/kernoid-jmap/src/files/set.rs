@@ -249,6 +249,7 @@ impl Context<'_> {
         move_it: bool,
         options: &SetOptions,
     ) -> Result<(Original, Value, Vec<Uuid>), SetError> {
+        SetError::only(object, &["id", "parentId", "name"])?;
         let id = object.get("id").and_then(Value::as_str).ok_or_else(|| SetError::invalid("id"))?;
         let node = Uuid::parse_str(id)
             .ok()

@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    method::{Found, Object, Set, SetError, filter_texts},
+    method::{Found, Object, Set, SetError, bad, filter_texts},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -206,6 +206,8 @@ impl Context<'_> {
     ) -> Result<(Uuid, Uuid, jiff::Timestamp, &'static str), SetError> {
         let account = access.owner;
         let mail = self.jmap.mail();
+        SetError::only(object, &["identityId", "emailId", "envelope"])?;
+        let envelope = Envelope::read(object.get("envelope"))?;
         let identity = object
             .get("identityId")
             .and_then(Value::as_str)
@@ -233,30 +235,20 @@ impl Context<'_> {
         if senders.is_empty() || senders.iter().any(|sender| !own.contains(sender.as_str())) {
             return Err(SetError::new("forbiddenFrom", "send as the account's own addresses"));
         }
-        let envelope = object.get("envelope");
-        let mail_from = envelope
-            .and_then(|envelope| envelope.get("mailFrom"))
-            .and_then(|from| from.get("email"))
-            .and_then(Value::as_str)
-            .map_or_else(|| address.clone(), str::to_lowercase);
+        let mail_from = envelope.from.as_deref().map_or_else(|| address.clone(), str::to_lowercase);
         if !own.contains(mail_from.as_str()) {
             return Err(SetError::new("forbiddenMailFrom", "send as the account's own addresses"));
         }
-        let mut recipients: Vec<String> =
-            match envelope.and_then(|envelope| envelope.get("rcptTo")).and_then(Value::as_array) {
-                Some(list) => list
-                    .iter()
-                    .filter_map(|rcpt| rcpt.get("email").and_then(Value::as_str))
-                    .map(str::to_lowercase)
-                    .collect(),
-                None => [message.to(), message.cc(), message.bcc()]
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|list| {
-                        list.mailboxes().filter_map(|addr| addr.address()).map(str::to_lowercase).collect::<Vec<_>>()
-                    })
-                    .collect(),
-            };
+        let mut recipients: Vec<String> = match envelope.recipients {
+            Some(list) => list.iter().map(|recipient| recipient.to_lowercase()).collect(),
+            None => [message.to(), message.cc(), message.bcc()]
+                .into_iter()
+                .flatten()
+                .flat_map(|list| {
+                    list.mailboxes().filter_map(|addr| addr.address()).map(str::to_lowercase).collect::<Vec<_>>()
+                })
+                .collect(),
+        };
         recipients.sort();
         recipients.dedup();
         if recipients.is_empty() {
@@ -271,7 +263,7 @@ impl Context<'_> {
             SendError::Mail(error) => error.into(),
         };
         // Held for later (RFC 8621, 7; FUTURERELEASE, RFC 4865): what is held is checked now and sent by the worker.
-        let hold = hold_for(envelope).map_err(SetError::invalid)?;
+        let hold = envelope.hold;
         let id = Uuid::now_v7();
         if let Err(error) = mail.check_recipients(&recipients).await {
             if matches!(error, SendError::InvalidRecipient(_)) {
@@ -448,48 +440,124 @@ mod tests {
 /// The longest a submission may be held (`maxDelayedSend` in the session).
 pub(crate) const MAX_DELAYED_SEND: i64 = 60;
 
+/// The envelope of a submission (RFC 8621, 7), as far as it is given.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Envelope {
+    from: Option<String>,
+    recipients: Option<Vec<String>>,
+    /// For how many seconds the submission is held.
+    hold: Option<i64>,
+}
+
+impl Envelope {
+    fn read(value: Option<&Value>) -> Result<Self, SetError> {
+        let wrong = |why: &str| bad("envelope", why);
+        let Some(value) = value.filter(|value| !value.is_null()) else { return Ok(Self::default()) };
+        let envelope = value.as_object().ok_or_else(|| wrong("is an object"))?;
+        if envelope.keys().any(|key| key != "mailFrom" && key != "rcptTo") {
+            return Err(wrong("has mailFrom and rcptTo"));
+        }
+        let none = Object::new();
+        let address = |value: &'_ Value| -> Result<(String, Object), SetError> {
+            let address = value.as_object().ok_or_else(|| wrong("has addresses that are objects"))?;
+            if address.keys().any(|key| key != "email" && key != "parameters") {
+                return Err(wrong("has addresses of email and parameters"));
+            }
+            let email =
+                address.get("email").and_then(Value::as_str).ok_or_else(|| wrong("has addresses with email"))?;
+            let parameters = match address.get("parameters") {
+                None | Some(Value::Null) => none.clone(),
+                Some(Value::Object(parameters)) => parameters.clone(),
+                Some(_) => return Err(wrong("has parameters that are an object or null")),
+            };
+            Ok((email.to_owned(), parameters))
+        };
+        let mut read = Self::default();
+        if let Some(from) = envelope.get("mailFrom") {
+            let (email, parameters) = address(from)?;
+            read.from = Some(email);
+            read.hold = hold_for(&parameters)?;
+        }
+        if let Some(recipients) = envelope.get("rcptTo") {
+            let recipients = recipients.as_array().ok_or_else(|| wrong("has a list of recipients"))?;
+            let mut list = Vec::with_capacity(recipients.len());
+            for recipient in recipients {
+                let (email, parameters) = address(recipient)?;
+                if let Some(parameter) = parameters.keys().next() {
+                    return Err(wrong(&format!("has the parameter {parameter} at a recipient, which is not known")));
+                }
+                list.push(email);
+            }
+            read.recipients = Some(list);
+        }
+        Ok(read)
+    }
+}
+
 /// How long a submission is held: `HOLDFOR` (seconds) or `HOLDUNTIL` (a time) among the parameters of the envelope's
 /// `mailFrom` (RFC 8621, 7; RFC 4865), up to [`MAX_DELAYED_SEND`]; none sends at once.
-fn hold_for(envelope: Option<&Value>) -> Result<Option<i64>, String> {
-    let parameters = envelope.and_then(|envelope| envelope.get("mailFrom")).and_then(|from| from.get("parameters"));
-    let Some(parameters) = parameters.and_then(Value::as_object) else {
-        return Ok(None);
-    };
-    let seconds = if let Some(value) = parameters.get("HOLDFOR") {
-        value
-            .as_str()
-            .and_then(|text| text.parse::<i64>().ok())
-            .or_else(|| value.as_i64())
-            .ok_or("HOLDFOR is a number of seconds")?
-    } else if let Some(value) = parameters.get("HOLDUNTIL") {
-        let until =
-            value.as_str().and_then(|text| text.parse::<jiff::Timestamp>().ok()).ok_or("HOLDUNTIL is a date-time")?;
-        (until - jiff::Timestamp::now()).as_secs().max(0)
+fn hold_for(parameters: &Object) -> Result<Option<i64>, SetError> {
+    let wrong = |why: &str| bad("envelope", format!("has a parameter that is wrong: {why}"));
+    let known = |name: &str| name.eq_ignore_ascii_case("HOLDFOR") || name.eq_ignore_ascii_case("HOLDUNTIL");
+    if let Some(parameter) = parameters.keys().find(|name| !known(name)) {
+        return Err(wrong(&format!("{parameter} is not known")));
+    }
+    let mut given = parameters.iter();
+    let Some((name, value)) = given.next() else { return Ok(None) };
+    if given.next().is_some() {
+        return Err(wrong("either HOLDFOR or HOLDUNTIL"));
+    }
+    let seconds = if name.eq_ignore_ascii_case("HOLDFOR") {
+        let seconds = value.as_str().and_then(|text| text.parse::<i64>().ok()).or_else(|| value.as_i64());
+        seconds.ok_or_else(|| wrong("HOLDFOR is a number of seconds"))?
     } else {
-        return Ok(None);
+        let until = value.as_str().and_then(|text| text.parse::<jiff::Timestamp>().ok());
+        (until.ok_or_else(|| wrong("HOLDUNTIL is a date-time"))? - jiff::Timestamp::now()).as_secs().max(0)
     };
     if !(0..=MAX_DELAYED_SEND).contains(&seconds) {
-        return Err(format!("a submission is held for up to {MAX_DELAYED_SEND} seconds"));
+        return Err(wrong(&format!("a submission is held for up to {MAX_DELAYED_SEND} seconds")));
     }
     Ok((seconds > 0).then_some(seconds))
 }
 
 #[cfg(test)]
-mod hold_tests {
+mod envelope_tests {
     use serde_json::json;
 
-    use super::hold_for;
+    use super::Envelope;
 
     #[test]
     fn submissions_are_held_for_seconds_or_until_a_time() {
-        let with = |parameters| json!({ "mailFrom": { "email": "a@b", "parameters": parameters } });
-        assert_eq!(hold_for(None), Ok(None));
-        assert_eq!(hold_for(Some(&with(json!(null)))), Ok(None));
-        assert_eq!(hold_for(Some(&with(json!({ "HOLDFOR": "10" })))), Ok(Some(10)));
-        assert_eq!(hold_for(Some(&with(json!({ "HOLDFOR": "0" })))), Ok(None));
-        assert!(hold_for(Some(&with(json!({ "HOLDFOR": "100000" })))).is_err());
-        assert!(hold_for(Some(&with(json!({ "HOLDFOR": "soon" })))).is_err());
+        let hold = |parameters| {
+            let envelope = json!({ "mailFrom": { "email": "a@b", "parameters": parameters } });
+            Envelope::read(Some(&envelope)).map(|envelope| envelope.hold)
+        };
+        assert_eq!(Envelope::read(None).unwrap(), Envelope::default());
+        assert_eq!(hold(json!(null)).unwrap(), None);
+        assert_eq!(hold(json!({ "HOLDFOR": "10" })).unwrap(), Some(10));
+        assert_eq!(hold(json!({ "holdfor": "0" })).unwrap(), None);
+        assert!(hold(json!({ "HOLDFOR": "100000" })).is_err());
+        assert!(hold(json!({ "HOLDFOR": "soon" })).is_err());
         let soon = (jiff::Timestamp::now() + jiff::SignedDuration::from_secs(30)).to_string();
-        assert!(matches!(hold_for(Some(&with(json!({ "HOLDUNTIL": soon })))), Ok(Some(29..=30))));
+        assert!(matches!(hold(json!({ "HOLDUNTIL": soon })).unwrap(), Some(29..=30)));
+        assert!(hold(json!({ "HOLDUNTIL": soon, "HOLDFOR": "1" })).is_err());
+    }
+
+    #[test]
+    fn what_an_envelope_cannot_have_is_refused() {
+        let read = |envelope: serde_json::Value| Envelope::read(Some(&envelope));
+        let whole = read(json!({ "mailFrom": { "email": "a@b" }, "rcptTo": [{ "email": "c@d", "parameters": {} }] }));
+        assert_eq!(whole.unwrap().recipients.unwrap(), ["c@d"]);
+        for wrong in [
+            json!("a@b"),
+            json!({ "sender": "a@b" }),
+            json!({ "mailFrom": { "mail": "a@b" } }),
+            json!({ "mailFrom": { "email": "a@b", "parameters": { "RET": "HDRS" } } }),
+            json!({ "rcptTo": { "email": "c@d" } }),
+            json!({ "rcptTo": [{ "email": "c@d" }, { "address": "e@f" }] }),
+            json!({ "rcptTo": [{ "email": "c@d", "parameters": { "NOTIFY": "NEVER" } }] }),
+        ] {
+            assert!(read(wrong.clone()).is_err(), "{wrong}");
+        }
     }
 }

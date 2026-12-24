@@ -87,6 +87,7 @@ impl Context<'_> {
         object: &Object,
         who: &str,
     ) -> Result<Value, SetError> {
+        SetError::only(object, &["nodeId", "mayRead", "mayAdd", "expires", "password"])?;
         let node = object
             .get("nodeId")
             .and_then(Value::as_str)

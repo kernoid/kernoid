@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::{
     blob::BlobError,
-    method::{Object, SetError},
+    method::{Object, SetError, bad},
     request::Context,
 };
 
@@ -43,12 +43,6 @@ const CONVENIENT: [(&str, &str, Form); 11] = [
 /// Where a new email goes, read by whoever stores it, and its body.
 const OTHERS: [&str; 8] =
     ["mailboxIds", "keywords", "receivedAt", "bodyStructure", "bodyValues", "textBody", "htmlBody", "attachments"];
-
-/// A property that cannot be as it was given: `at` is its name, or the path to a part of it.
-pub(crate) fn bad(at: &str, why: impl std::fmt::Display) -> SetError {
-    let property = if at.starts_with("header:") { at } else { at.split('/').next().unwrap_or(at) };
-    SetError::invalid(format!("{at} {why}")).with("properties", json!([property]))
-}
 
 /// The forms of a header field (RFC 8621, 4.1.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

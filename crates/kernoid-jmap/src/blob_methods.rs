@@ -16,7 +16,9 @@ use uuid::Uuid;
 use crate::{
     MAX_SIZE_REQUEST,
     blob::{BlobError, BlobId},
-    method::{Found, Object, Set, SetError, account_id, account_not_found, or_null, properties_or, respond, strings},
+    method::{
+        Found, Object, Set, SetError, account_id, account_not_found, bad, or_null, properties_or, respond, strings,
+    },
     request::{Context, MethodError, MethodResult},
 };
 
@@ -62,6 +64,12 @@ impl Context<'_> {
         let mut pieces: Vec<Piece> = Vec::new();
         for source in data {
             let source = source.as_object().ok_or_else(|| SetError::invalid("a data source is an object"))?;
+            if source
+                .keys()
+                .any(|key| !matches!(key.as_str(), "data:asText" | "data:asBase64" | "blobId" | "offset" | "length"))
+            {
+                return Err(bad("data", "has a source with a property that is not known"));
+            }
             let inline = match (source.get("data:asText"), source.get("data:asBase64")) {
                 (Some(Value::String(text)), None) => Some(Bytes::from(text.clone().into_bytes())),
                 (None, Some(Value::String(encoded))) => Some(Bytes::from(
@@ -123,6 +131,7 @@ impl Context<'_> {
     }
 
     async fn join(&self, account: &str, object: &Object) -> Result<Value, SetError> {
+        SetError::only(object, &["data", "type"])?;
         let data = object.get("data").and_then(Value::as_array).ok_or_else(|| SetError::invalid("data"))?;
         let kind = object.get("type").and_then(Value::as_str).unwrap_or("application/octet-stream");
         let joined = stream::iter(self.pieces(account, data).await?).flatten();

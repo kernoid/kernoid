@@ -376,6 +376,9 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   a `*/set` `tooLarge`; so does every call after answers that used it up. A client asks for less at once.
 - **Attachments** of an email together have at most `maxSizeAttachmentsPerEmail` bytes, the size of the largest message; a
   blob attached twice counts twice.
+- **What a client gives** is kept or refused, never left out: a property that is unknown, contradicts another one or has
+  the wrong type answers `invalidProperties` and is named there (RFC 8620, 5.3). `Email/set` writes the `bodyStructure`
+  as given, up to 16 levels deep and 1000 parts, and header fields in each form of RFC 8621, 4.1.2.
 - **`onSuccessUpdateEmail`** and `onSuccessDestroyEmail` name submissions (RFC 8621, 7.5): those this call created or
   took back; others are ignored. To take one back needs the right to send as the account, as seeing it does.
 - **States** are the account's `modseq` (section 6), one for all types. `*/queryChanges` and `Identity/changes` answer
