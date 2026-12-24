@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# How the program of 0.9.0 read its arguments.
+# How the program reads its arguments.
 	Args { address: None, server: None, password_command: None, downloads: None, allow_http: false, config: None, check: false, device: false, forget_login: false }
 --address a-address	Args { address: Some("a-address"), server: None, password_command: None, downloads: None, allow_http: false, config: None, check: false, device: false, forget_login: false }
 --server a-server	Args { address: None, server: Some("a-server"), password_command: None, downloads: None, allow_http: false, config: None, check: false, device: false, forget_login: false }
