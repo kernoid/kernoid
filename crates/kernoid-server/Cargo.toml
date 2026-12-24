@@ -91,7 +91,8 @@ kernoid-store = { path = "../kernoid-store" }
 # A wallet against this server (`tests/credentials.rs`).
 kernoid-credentials = { path = "../../kit/credentials", features = ["mdoc"] }
 # A runner logging in as a service account against this server (`tests/runner_service.rs`).
-kernoid-auth = { path = "../kernoid-auth", default-features = false }
+# – and the programs the documentation shows (`tests/guide.rs`).
+kernoid-auth = { path = "../kernoid-auth" }
 kernoid-platform = { path = "../kernoid-platform", features = ["service-accounts"] }
 kernoid-privacy = { path = "../../kit/privacy" }
 kernoid-runner = { path = "../kernoid-runner" }
@@ -99,7 +100,8 @@ serde_json = "1.0.154"
 sha2 = "0.11.1"
 tempfile = "3.27.0"
 sqlx = { version = "0.9.0", default-features = false, features = ["postgres", "runtime-tokio", "macros", "migrate"] }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "fs", "signal"] }
+toml = "1.1.8"
 tokio-tungstenite = "0.29.0"
 tokio-util = "0.7.20"
 tower = { version = "0.5.3", features = ["util"] }

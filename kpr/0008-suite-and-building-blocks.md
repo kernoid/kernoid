@@ -172,23 +172,29 @@ A program MAY offer both and let its operator choose. Moving from built in to be
 `kernoid-auth` is the **relying party** of OpenID Connect for a program's server. It is written against the standard
 and works with any provider; kernoid's claims are optional extras. It provides:
 
-- discovery, the authorization code flow with PKCE, `state` and `nonce`, the callback, refresh;
+- discovery, the authorization code flow with PKCE, `state` and `nonce`, the callback. The refresh token is handed to the program (`Login::refresh_token`) and not used: with
+  rotating tokens, two processes that renew the same one at once end the login (**OPEN**);
 - checking ID tokens and JWT access tokens against the provider's keys (JWKS, cached, fetched again for an unknown key
   id, at once and then at most every 30 seconds);
-- `Principal { subject, tenant, roles, name, email, session }` from the claims: after a login, a name and an address the
+- `Principal { subject, tenant, roles, name, email, session, service }` from the claims: after a login, a name and an address the
   ID token does not have come from userinfo, which MUST name the same `sub` and whose failure ends no login; the address
   only if the provider says it is verified, the tenant from `urn:kernoid:tenant` (present in every ID token, JWT
   access token and userinfo response kernoid issues), the roles from `urn:kernoid:project:roles` (KPR 0001), or from a
-  claim the program names for another provider;
+  claim the program names for another provider. `service` marks a service account: its access token names it as `client_id`
+  and as `sub` (KPR 0023, 5). The roles of a session are those of its login, until it ends;
 - the program's own **sessions** after login: an HttpOnly cookie for its web app, protected against cross-site requests
   as kernoid's are (header `kernoid-csrf` and the origin), and bearer tokens for its apps; stored behind the trait
   `Sessions` – in the process (`MemorySessions`), in the program's database (`DbSessions` on
   the interface of KPR 0025, 3; features `postgres` and `sqlite`) in the table `kernoid_auth_sessions`, session ids
   stored only as hashes, or in a store of the program's;
 - **back-channel logout** (an endpoint ending the sessions of a `sid` or `sub`; a logout token counts once and until it
-  expires) and front-channel logout;
-- where people go: after the login only to a path of the program, after the logout to the address the program names;
-- an axum extractor that gives a handler the `Principal` or answers `401`.
+  expires). There is no front-channel logout: the program's cookie is `SameSite=Lax`, which a frame of the provider's page
+  does not get, and the back channel ends the same sessions;
+- where people go: after the login only to a path of the program, after the logout and after a login that failed to the
+  address the program names; without the latter they read what happened;
+- an axum extractor that gives a handler the `Principal` or answers `401`; a service account gets `403` unless the program
+  lets them in. What cannot be told – the store of the sessions or the provider does not answer – is `503` or `502`,
+  never `401`: clients throw their login away on that.
 
 Outbound requests follow KPR 0024, 9, except to a provider the operator marks
 as local (`allow_private`, for development), and through a proxy the operator trusts (`trust_proxy`). kernoid uses the same code for its tenants' external identity providers.

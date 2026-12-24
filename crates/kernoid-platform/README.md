@@ -18,16 +18,20 @@ and needs nothing of kernoid's server:
 Each of them has a `migrate` that makes its tables in the program's own database, or brings those that are there up to
 date. `access::MIGRATOR` and `jobs::MIGRATOR` make the same tables as migrations in SQL for PostgreSQL:
 
-```rust,ignore
-use kernoid_platform::access::kernoid_db::Db;
+```rust,no_run
+use kernoid_platform::access::{self, Grants, kernoid_access::{Actor, At, Change, Tuple}, kernoid_db::Db};
 
-// As the owner of the tables: a sqlx pool of PostgreSQL or SQLite.
-kernoid_platform::access::migrate(&Db::from(pool.clone())).await?;
-let grants = kernoid_platform::access::Grants::install(pool.clone(), SCHEMA).await?;
-let mut tx = pool.begin().await?;
-grants.write(&mut tx, &[Change::add(Actor::System, Tuple::parse("org:acme#owner@user:ada")?)]).await?;
-tx.commit().await?;
-assert!(grants.check(&"user:ada".parse()?, "admin", &"org:acme".parse()?, &At::now()).await?);
+const SCHEMA: &str = "type user {} type org { relation owner: user granted by owner  permission admin = owner }";
+
+async fn example(pool: sqlx::PgPool) -> Result<(), Box<dyn std::error::Error>> {
+    access::migrate(&Db::from(pool.clone())).await?; // as the owner of the tables: a sqlx pool of PostgreSQL or SQLite
+    let grants = Grants::install(pool.clone(), SCHEMA).await?;
+    let mut tx = pool.begin().await?;
+    grants.write(&mut tx, &[Change::add(Actor::System, Tuple::parse("org:acme#owner@user:ada")?)]).await?;
+    tx.commit().await?;
+    assert!(grants.check(&"user:ada".parse()?, "admin", &"org:acme".parse()?, &At::now()).await?);
+    Ok(())
+}
 ```
 
 A runtime role that owns nothing gets what it needs with `kernoid_db::postgres::PostgresDb::grant(part(), role)` – or, after
@@ -35,15 +39,21 @@ A runtime role that owns nothing gets what it needs with `kernoid_db::postgres::
 
 The queue:
 
-```rust,ignore
-use kernoid_platform::jobs::{Queue, kernoid_db::Db, migrate};
+```rust,no_run
+use kernoid_platform::jobs::{self, Queue, kernoid_db::Db, kernoid_jobs::NewJob};
 
-migrate(&Db::from(pool.clone())).await?; // as the owner of the tables: a sqlx pool of PostgreSQL or SQLite
-let queue = Queue::new(pool.clone());
-queue.add(&mut tx, job).await?; // in the program's own transaction
+async fn example(pool: sqlx::PgPool) -> Result<(), Box<dyn std::error::Error>> {
+    jobs::migrate(&Db::from(pool.clone())).await?; // as the owner of the tables
+    let queue = Queue::new(pool.clone());
+    let mut tx = pool.begin().await?;
+    // … what the job is about …
+    queue.add(&mut tx, NewJob::new("invoice.send", serde_json::json!({ "invoice": 42 }))).await?;
+    tx.commit().await?; // both, or neither
+    Ok(())
+}
 ```
 
 The parts a device uses are in kernoid's kit under MIT: `kernoid-access`, `kernoid-jobs`, `kernoid-privacy`. The
-program `kernoid-runner` runs jobs of a queue on other machines through the runners' protocol.
+program [`kernoid-runner`](https://crates.io/crates/kernoid-runner) runs jobs of a queue on other machines through the runners' protocol.
 
 Licence: AGPL-3.0-or-later.

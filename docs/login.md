@@ -235,7 +235,7 @@ program checks it with `verify_service_token` of `kernoid-auth`, or asks at the 
 application of the same project –, which answers with the roles as they are now. A deactivated service account gets no
 tokens, and those it has count as inactive. kernoid itself takes such tokens for
 [notifications]({{ '/notifications/' | relative_url }}#for-programs) (project role `notify`), and runners of a
-program's jobs log in with them ([Building on kernoid]({{ '/building-on-kernoid/' | relative_url }})).
+program's jobs log in with them ([Runners]({{ '/runners/' | relative_url }})).
 
 ### Application options
 
@@ -269,7 +269,7 @@ offline grants – withdraw those on the account page, too.
 ### Logout
 
 - **RP-initiated:** `/oidc/v1/end_session` with `id_token_hint` ends the session, and the browser goes back to a
-  registered `post_logout_redirect_uri`.
+  registered `post_logout_redirect_uri`. Without one, the browser shows that the login ended.
 - **Front-channel** (OpenID Connect Front-Channel Logout 1.0): if applications the session logged in to have a
   `frontchannel_logout_uri`, the end-session endpoint answers with a page that loads each of them in a hidden frame
   (with `iss` and `sid`) and then goes on to the redirect URI.

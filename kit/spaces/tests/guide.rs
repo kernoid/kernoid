@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! The example of "Calendars, contacts and tasks in a space" in docs/building-on-kernoid.md: it compiles, does what the
-//! page says, and is what the page shows.
+//! The examples of "Spaces, end to end" and "Calendars, contacts and tasks in a space" in docs/building-on-kernoid.md:
+//! they compile, do what the page says, and are what the page shows. The first needs a relay that keeps the spaces of the
+//! scheme `notes`: `scripts/client-check.sh` names one in `KERNOID_TEST_RELAY`, without it nothing is founded.
+
+use std::path::Path;
 
 use kernoid_base::SpaceId;
 use kernoid_spaces::store::Store;
@@ -10,6 +13,49 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn at(time: &str) -> jiff::Timestamp {
     time.parse().unwrap()
+}
+
+fn founded_and_shared(relay: &str, token: Option<&str>, dir: &Path) -> Result<Vec<String>> {
+    // <page>
+    use kernoid_crypt::Domain;
+    use kernoid_spaces::{store::Store, streams::Streams};
+    use serde_json::json;
+
+    // The program's own: its keys open nothing of another program's, and the relay knows it by its scheme.
+    const NOTES: Domain = Domain { label: "notes/crypt", scheme: "notes" };
+
+    // Ann's laptop founds a space at `relay`, https://id.example.org/relay/notes, with her account's `token`.
+    let mut ann = Streams::open(NOTES, "laptop".parse()?, Store::open(&dir.join("ann.db"))?);
+    let (space, code) = ann.found(relay, token, Some("Laptop"), Some("Ann"))?;
+    println!("Write this down, it brings you back when every device is lost: {code}");
+    let notes = ann.space_stream(&space)?; // the stream every member reads
+    ann.write(&space, &notes, &json!({ "kind": "note", "title": "Buy milk" }))?;
+    let invitation = ann.invite(&space, true)?; // a link for one new person; how it gets there is the program's matter
+
+    // Ben's phone asks to come in, and waits until a device that may let him in is there. Keep the space's id.
+    let mut ben = Streams::open(NOTES, "phone".parse()?, Store::open(&dir.join("ben.db"))?);
+    let joined = ben.join(&invitation, Some("Phone"), Some("Ben"))?;
+    ann.sync(&space)?; // lets him in
+    let report = ben.sync(&joined)?; // brings what is there
+    assert!(!report.waiting);
+    ben.write(&joined, &notes, &json!({ "kind": "note", "title": "Bought" }))?;
+
+    // Both read the same, in the same order.
+    ann.sync(&space)?;
+    let log = ann.log(&space, &notes)?;
+    let titles: Vec<String> = log.ordered().iter().map(|(_, event)| event.members["title"].to_string()).collect();
+    // </page>
+    Ok(titles)
+}
+
+#[test]
+fn a_space_is_founded_and_shared() {
+    let Ok(relay) = std::env::var("KERNOID_TEST_RELAY") else { return };
+    let dir = std::env::temp_dir().join(format!("kernoid-spaces-guide-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let titles = founded_and_shared(&relay.replace("/relay/kernoid", "/relay/notes"), None, &dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(titles.unwrap(), ["\"Buy milk\"", "\"Bought\""]);
 }
 
 #[rustfmt::skip]
@@ -51,8 +97,12 @@ fn the_page_shows_the_example() {
     let page = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/building-on-kernoid.md");
     let Ok(page) = std::fs::read_to_string(page) else { return };
     let here = include_str!("guide.rs");
-    let example = here.split("    // <page>\n").nth(1).and_then(|rest| rest.split("    // </page>").next()).unwrap();
-    let example: String =
-        example.lines().map(|line| format!("{}\n", line.strip_prefix("    ").unwrap_or(line))).collect();
-    assert!(page.contains(&format!("```rust\n{example}```")), "docs/building-on-kernoid.md is to show:\n{example}");
+    let examples = here.split("    // <page>\n").skip(1).filter_map(|rest| rest.split_once("    // </page>\n"));
+    let examples: Vec<_> = examples.map(|(example, _)| example).collect();
+    assert_eq!(examples.len(), 2);
+    for example in examples {
+        let example: String =
+            example.lines().map(|line| format!("{}\n", line.strip_prefix("    ").unwrap_or(line))).collect();
+        assert!(page.contains(&format!("```rust\n{example}```")), "docs/building-on-kernoid.md is to show:\n{example}");
+    }
 }

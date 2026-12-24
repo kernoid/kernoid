@@ -42,6 +42,7 @@ developer accounts.
 | [A relay by itself]({{ '/relay/' | relative_url }}) | a relay of end-to-end encrypted spaces without accounts, in one file |
 | [Modules]({{ '/modules/' | relative_url }}) | virus scanning (ClamAV) and video meetings (Jitsi), switched on per tenant |
 | [Building on kernoid]({{ '/building-on-kernoid/' | relative_url }}) | identity alone, logging other programs in, kernoid built in, end-to-end encrypted spaces, building blocks for programs |
+| [Runners]({{ '/runners/' | relative_url }}) | jobs of a program on other machines: the program's side, setting a runner up, what a job says |
 | [Flutter SDK]({{ '/flutter/' | relative_url }}) | login, data, synchronisation and push for Flutter apps |
 | [App kit]({{ '/app-kit/' | relative_url }}) | an app of one's own from kernoid's Flutter packages |
 | [Folders without a server]({{ '/peer-sync/' | relative_url }}) | a folder in step among your own machines, directly |
