@@ -1,1 +1,0 @@
-../../kernoid-platform/migrations/jobs/0080_queue.sql

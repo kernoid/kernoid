@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What the grants keep, declared for every database (KPR 0025, 3). Version 1 is what `0070_access.sql` made in
-//! PostgreSQL: grants that are there are taken over as they stand.
+//! What the grants keep, declared for every database (KPR 0025, 3). Version 1 is what
+//! `migrations/access/0001_access.sql` makes in PostgreSQL: grants that are there are taken over as they stand.
 
 use std::sync::{Arc, LazyLock};
 

@@ -60,22 +60,6 @@ fn groupware(pool: PgPool) -> Groupware {
     Groupware::new(Mail::new(pool, blobs, Limits::default()), keys)
 }
 
-/// A tenant with two people in the schema of an earlier release, written as rows: today's identity needs today's schema.
-#[allow(clippy::disallowed_methods)] // the state before a migration, which the checked macros do not know
-async fn people_before(pool: &PgPool) -> [Uuid; 3] {
-    let [instance, tenant, alice, bob] = std::array::from_fn(|_| Uuid::now_v7());
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO instances (id, name) VALUES ('{instance}', 'Instance');
-         INSERT INTO tenants (id, instance_id, name) VALUES ('{tenant}', '{instance}', 'Firma');
-         INSERT INTO accounts (id, tenant_id, display_name, primary_address) VALUES
-             ('{alice}', '{tenant}', 'alice', 'alice@firma.example'), ('{bob}', '{tenant}', 'bob', 'bob@firma.example');"
-    )))
-    .execute(pool)
-    .await
-    .unwrap();
-    [tenant, alice, bob]
-}
-
 impl Setup {
     async fn account(&self, local: &str) -> Uuid {
         let address = Address::parse(&format!("{local}@firma.example")).unwrap();
@@ -387,51 +371,6 @@ async fn calendar_programs_neither_change_nor_lose_what_programs_keep(pool: PgPo
     assert!(!data(new.event.id).await.contains("X-KERNOID"));
     let copy = groupware.put_copy(viewer, list, "c.ics", &task("c", kept)).await.unwrap();
     assert!(data(copy.event.id).await.contains(kept));
-}
-
-/// KPR 0004, 12: what was an event to JMAP is a task after the upgrade; CalDAV fetches nothing again.
-#[sqlx::test(migrations = false)]
-#[allow(clippy::disallowed_methods)] // the state before a migration, which the checked macros do not know
-async fn tasks_become_tasks_with_the_upgrade(pool: PgPool) {
-    kernoid_store::MIGRATOR.run_to(119, &pool).await.unwrap();
-    let [tenant, alice, bob] = people_before(&pool).await;
-    let [todo, event, calendar, only, bobs] = std::array::from_fn(|_| Uuid::now_v7());
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO mail_accounts (account_id, tenant_id, modseq) VALUES ('{alice}', '{tenant}', 7), ('{bob}', '{tenant}', 3);
-             INSERT INTO groupware_accounts (account_id) VALUES ('{alice}'), ('{bob}');
-             INSERT INTO calendars (id, account_id, resource_name, name, components, is_default) VALUES
-                 ('{calendar}', '{alice}', 'c', 'Calendar', '{{VEVENT,VTODO}}', true),
-                 ('{only}', '{alice}', 'o', 'Only', '{{VTODO}}', false),
-                 ('{bobs}', '{bob}', 'c', 'Calendar', '{{VEVENT}}', true);
-             INSERT INTO calendar_events (id, account_id, calendar_id, resource_name, uid, component, organized, data, size, modseq)
-             VALUES ('{todo}', '{alice}', '{calendar}', 't.ics', 't', 'VTODO', false, '', 0, 6),
-                    ('{event}', '{alice}', '{calendar}', 'e.ics', 'e', 'VEVENT', false, '', 0, 7);
-             INSERT INTO groupware_changes (account_id, modseq, object_type, object_id, collection_id, resource_name, change)
-             VALUES ('{alice}', 6, 'event', '{todo}', '{calendar}', 't.ics', 'created'),
-                    ('{alice}', 7, 'event', '{event}', '{calendar}', 'e.ics', 'created');"
-    )))
-    .execute(&pool)
-    .await
-    .unwrap();
-    kernoid_store::MIGRATOR.run(&pool).await.unwrap();
-    let (groupware, owner) = (&groupware(pool.clone()), Viewer::owner(alice));
-    assert_eq!((groupware.state(alice).await.unwrap(), groupware.state(bob).await.unwrap()), (8, 3));
-    let changes = async |kind| groupware.changes(owner, kind, &[], 7, None).await.unwrap();
-    assert_eq!(changes(ObjectType::Event).await.destroyed, [todo]);
-    assert_eq!(changes(ObjectType::Task).await.created, [todo]);
-    assert_eq!(changes(ObjectType::Calendar).await.destroyed, [only]);
-    let mut lists = changes(ObjectType::TaskList).await.created;
-    lists.sort_unstable();
-    assert_eq!(lists, [calendar, only]);
-    let sync = groupware.sync(owner, calendar, 7).await.unwrap();
-    assert_eq!((sync.changed, sync.removed), (vec!["t.ics".to_owned()], vec![]));
-    let row = groupware.event(owner, todo).await.unwrap();
-    assert_eq!((row.modseq, row.open), (6, true));
-    // The calendar that holds a task is the default list; who has none gets one when asked for it.
-    assert_eq!(groupware.default_task_list(alice).await.unwrap().id, calendar);
-    assert_eq!(groupware.calendars(bob).await.unwrap().len(), 1);
-    assert_eq!(groupware.default_task_list(bob).await.unwrap().name, "Tasks");
-    assert_eq!(groupware.calendars(bob).await.unwrap().len(), 2);
 }
 
 /// The alerts due at `now`: whose, which, and of which instance.

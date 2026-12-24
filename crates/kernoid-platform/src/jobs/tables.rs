@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What the queue keeps, declared for every database (KPR 0025, 3). Version 1 is what `0080_queue.sql` made in
-//! PostgreSQL: a queue that is there is taken over as it stands.
+//! What the queue keeps, declared for every database (KPR 0025, 3). Versions 1 and 3 are what
+//! `migrations/jobs/0001_queue.sql` makes in PostgreSQL: a queue that is there is taken over as it stands.
 
 use std::sync::{Arc, LazyLock};
 
@@ -134,8 +134,7 @@ fn versions() -> Vec<Vec<Step>> {
         [jobs, schedules, runners, logs, results].into_iter().map(Step::Create).collect(),
         // Counting the jobs of a state and kind, and paging through them, without reading all.
         vec![Step::AddIndex { to: "queue_jobs", index: Index::new("kinds").up("state").up("kind").up("id") }],
-        // Logs and results by attempt, and jobs bound to accounts; `0200_queue_attempts.sql` in PostgreSQL. A result
-        // sent again replaces the one before since then.
+        // Logs and results by attempt, and jobs bound to accounts. A result sent again replaces the one before.
         vec![
             Step::AddField { to: "queue_jobs", field: Field::int("attempts_ever").default(0) },
             Step::AddField { to: "queue_jobs", field: Field::texts("accounts").optional() },

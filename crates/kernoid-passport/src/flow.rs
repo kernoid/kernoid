@@ -390,7 +390,7 @@ pub fn discovery(issuer: &str, apps_client: Option<Uuid>) -> Value {
 }
 
 impl Oidc {
-    /// The client id of kernoid's own apps on an instance (migration 0051).
+    /// The client id of kernoid's own apps on an instance.
     pub async fn apps_client(&self, instance: Uuid) -> Result<Option<Uuid>> {
         sqlx::query_scalar!("SELECT id FROM applications WHERE instance_id = $1 AND builtin", instance)
             .fetch_optional(self.pool())

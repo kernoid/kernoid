@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What nodes keep, declared for every database (KPR 0025, 3). Version 1 is what kernoid's migrations 0059 and 0060 made
-//! in PostgreSQL.
+//! What nodes keep, declared for every database (KPR 0025, 3). Version 1 is what kernoid's
+//! migrations make in PostgreSQL (`0008_relay.sql`).
 
 use std::sync::{Arc, LazyLock};
 

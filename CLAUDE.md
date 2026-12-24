@@ -402,7 +402,7 @@ registered in KPR 0024, 10.
   goes to crates.io and builds there outside the workspace, so each carries the queries of its library (all features)
   in its own `.sqlx`; CI runs `scripts/sqlx-crates.sh --check`.
 - **Two database roles.** The owner runs migrations; the runtime role serves with only what
-  `kernoid_grant_runtime` gives it. A migration that adds a table replaces that function with the complete list of
+  `kernoid_grant_runtime` gives it. A migration that adds a table replaces that function (`CREATE OR REPLACE`) with the complete list of
   grants – least privilege: no `UPDATE`/`DELETE` unless the runtime truly needs it. Connections carry a statement
   timeout and an idle-in-transaction timeout.
 - **Mail is data, not events** (KPR 0002): mailboxes, emails and threads are tables changed in transactions that
@@ -454,8 +454,11 @@ registered in KPR 0024, 10.
   ids and instance ids are UUIDv7. Requests find their instance with `CurrentInstance` (by host, see KPR 0001).
 - **Identity and administration are events.** State is derived from `kernoid_store::events`; the `events` table is
   append-only (enforced by triggers). Keep transactions short – an open transaction holds back readers of all events.
-- **Migrations** live in `crates/kernoid-store/migrations`, are never edited once released, and run with
-  `kernoid migrate`, not on start.
+- **Migrations** live in `crates/kernoid-store/migrations` and run with `kernoid migrate`, not on start. 0001 to 0012
+  make the schema of 0.10.0, one file per domain, the grants last; the queue's file is a link to
+  `kernoid-platform`'s, whose migrations of `jobs` and `access` are a file each. Once 0.10.0 is released no file is
+  edited any more: every change is a new file with the next number. Code maps errors by the names of constraints and
+  indexes: never rename one in passing. A migration cites KPRs like all other text (`scripts/kpr-refs.py`).
 - **Secrets** are `kernoid_config::Secret` and never logged.
 - **Licences:** every file carries `SPDX-License-Identifier` (own code `AGPL-3.0-or-later`); files without a header are
   covered in `REUSE.toml`. Since 2026-11-20 no code of Stalwart is left (`CREDITS.md`). Should code be taken over
@@ -611,7 +614,6 @@ scripts/restore-check.sh  # a backup from before an erasure restored: erased aga
 scripts/semver-check.sh      # breaks in the kit's public interfaces since the last release (cargo-semver-checks 0.51.0)
 scripts/fuzz.sh 60           # libFuzzer on kernoid's own parsers, a minute each
 scripts/image-check.sh kernoid kernoid:local    # the image's first start, with deploy/compose: bootstrap, mail, a file; kernoid-relay too
-scripts/upgrade-check.sh v0.1.0 kernoid:local   # after `docker build -t kernoid:local .`; not in CI before 1.0: no upgrades are promised
 ./scripts/check-sel.sh
 cargo deny check && (cd kit && cargo deny check) && (cd tui && cargo deny check) && (cd operator && cargo deny check)    # cargo-deny 0.20.2
 docker run --rm -v "$PWD":/data fsfe/reuse:6.2.0 lint

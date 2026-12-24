@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The relay's spaces – in kernoid's PostgreSQL (set `DATABASE_URL` as for the other crates), alone in PostgreSQL and, with the
 //! feature `sqlite`, alone in SQLite –: founded only by accounts – or by anyone on an open relay –, each program's spaces apart, large originals in object storage or PostgreSQL, a quota,
-//! spaces removed by their tenant, vaults closed to deactivated accounts, and what the migration does with spaces of
-//! the first protocol.
+//! spaces removed by their tenant, and vaults closed to deactivated accounts.
 
 use std::sync::Arc;
 
@@ -534,44 +533,4 @@ async fn a_deactivated_account_gets_nothing_from_a_vault(pool: PgPool) {
     assert_eq!(status().await, StatusCode::OK);
     sqlx::query!("UPDATE tenants SET active = false WHERE id = $1", relay.founder.tenant).execute(&pool).await.unwrap();
     assert_eq!(status().await, StatusCode::UNAUTHORIZED);
-}
-
-/// The migration that ends the first protocol refuses while a space of it is held, names it and changes nothing; with
-/// the space removed it goes through, and spaces of streams stay.
-#[sqlx::test(migrations = false)]
-#[allow(clippy::disallowed_methods, reason = "the schema before this version, which the checked macros do not know")]
-async fn the_migration_refuses_while_spaces_of_the_first_protocol_are_held(pool: PgPool) {
-    kernoid_store::MIGRATOR.run_to(116, &pool).await.unwrap();
-    let (instance, tenant) = (Uuid::now_v7(), Uuid::now_v7());
-    sqlx::query("INSERT INTO instances (id, name) VALUES ($1, 'Test')").bind(instance).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO tenants (id, instance_id, name) VALUES ($1, $2, 'Firma')")
-        .bind(tenant)
-        .bind(instance)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let old = "0192f1e4-0000-7000-8000-0000000000c2";
-    for (space, protocol) in [(old, 1i16), (space().as_str(), 2)] {
-        sqlx::query("INSERT INTO relay_spaces (space, domain, tenant_id, protocol) VALUES ($1, 'kernoid', $2, $3)")
-            .bind(space)
-            .bind(tenant)
-            .bind(protocol)
-            .execute(&pool)
-            .await
-            .unwrap();
-    }
-    sqlx::query("INSERT INTO relay_records (space, seq, canonical) VALUES ($1, 0, 'x')")
-        .bind(old)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let refused = kernoid_store::MIGRATOR.run(&pool).await.unwrap_err().to_string();
-    assert!(refused.contains(&format!("kernoid relay remove {tenant} {old}")), "{refused}");
-    assert!(!refused.contains(space().as_str()), "{refused}");
-    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM relay_records").fetch_one(&pool).await.unwrap();
-    assert_eq!(kept, 1, "nothing was changed");
-    sqlx::query("DELETE FROM relay_spaces WHERE space = $1").bind(old).execute(&pool).await.unwrap();
-    kernoid_store::MIGRATOR.run(&pool).await.unwrap();
-    let left: Vec<String> = sqlx::query_scalar("SELECT space FROM relay_spaces").fetch_all(&pool).await.unwrap();
-    assert_eq!(left, [space().as_str()]);
 }
