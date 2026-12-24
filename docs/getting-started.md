@@ -21,10 +21,11 @@ For a public machine with TLS and mail, see `deploy/test` and its README.
 git clone https://github.com/kernoid/kernoid && cd kernoid/deploy/compose
 cp env.example .env    # set every value; the comments in the file say how to generate them
 docker compose up -d
-curl localhost:8080/readyz
+curl --retry 10 --retry-all-errors localhost:8080/readyz
 ```
 
-`readyz` answers `{"database":"ok","blob":"ok"}` once PostgreSQL and Garage are reachable. The `migrate` service has
+`readyz` answers `{"database":"ok","blob":"ok"}` once PostgreSQL and Garage are reachable. (Docker
+takes connections a moment before kernoid listens, and resets them: hence the retries.) The `migrate` service has
 then brought the database schema up to date – with the owner role, while kernoid itself serves with a role that has
 only the rights it needs.
 
