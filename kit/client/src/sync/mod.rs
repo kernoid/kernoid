@@ -1239,12 +1239,16 @@ fn stat(path: &Path) -> Result<Local> {
 }
 
 fn local_of(meta: &std::fs::Metadata) -> Local {
-    let modified = meta
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |since| since.as_nanos() as i128);
-    Local { directory: meta.is_dir(), size: if meta.is_dir() { 0 } else { meta.len() }, modified, file: file_id(meta) }
+    let nanos = |time: std::io::Result<std::time::SystemTime>| {
+        time.ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map_or(0, |since| since.as_nanos() as i128)
+    };
+    Local {
+        directory: meta.is_dir(),
+        size: if meta.is_dir() { 0 } else { meta.len() },
+        modified: nanos(meta.modified()),
+        file: file_id(meta),
+        made: nanos(meta.created()),
+    }
 }
 
 /// The file's id on its file system: the inode on Unix; none elsewhere yet (**OPEN**: Windows' file index).
@@ -1525,7 +1529,7 @@ mod tests {
             "Vault".to_owned(),
             Base {
                 remote: Remote { id: "1".into(), directory: true, blob: None, size: 0, vault: Some("1".into()) },
-                local: Local { directory: true, size: 0, modified: 0, file: 0 },
+                local: Local { directory: true, size: 0, modified: 0, file: 0, made: 0 },
             },
         )]);
         let mut locked = Vec::new();

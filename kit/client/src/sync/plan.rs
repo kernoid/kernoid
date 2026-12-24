@@ -9,7 +9,8 @@
 //!
 //! A move is carried over as a move – what was moved keeps its node on the server (its versions, its shares) and is not
 //! sent again. On the server a move is told by the node's id at another path; here by the file's id on the file system
-//! (its inode) at another path, the size and modification time unchanged. A move that cannot be one – onto a path taken
+//! (its inode) at another path – and, since ids are given again, for a file the size and modification time unchanged,
+//! for a directory the time it was made or a file in it that came along. A move that cannot be one – onto a path taken
 //! on the other side, into or out of a vault (KPR 0006, 6), a file system without file ids (**OPEN**: Windows) – is
 //! a deletion and a creation.
 
@@ -39,6 +40,9 @@ pub struct Local {
     pub modified: i128,
     /// The file's id on its file system (the inode); 0 where there is none to read.
     pub file: u64,
+    /// When it was made, nanoseconds since 1970; 0 where the file system does not tell. File systems give the id of
+    /// what was deleted to what is made next: the time tells the two apart.
+    pub made: i128,
 }
 
 /// A path as both sides were when they last agreed.
@@ -184,9 +188,11 @@ fn moved_on_server(
         }
         let Some(to) = by_id.get(b.remote.id.as_str()).map(|to| (*to).clone()) else { continue };
         let here = local.get(&from);
-        let unchanged =
-            here.is_some_and(|l| l.directory == b.local.directory && (l.directory || same_file(l, &b.local)));
-        if !unchanged || local.contains_key(&to) || base.contains_key(&to) || under(&to, &from) {
+        if !here.is_some_and(|l| unchanged(l, &b.local))
+            || local.contains_key(&to)
+            || base.contains_key(&to)
+            || under(&to, &from)
+        {
             continue;
         }
         if let Some(fold) = fold {
@@ -211,7 +217,7 @@ fn moved_on_server(
     actions
 }
 
-/// Paths whose file is at another path here now (the same file id, size and time), unchanged on the server and with
+/// Paths whose file is at another path here now (the same file id, and what else tells it is the same), unchanged on the server and with
 /// nothing in the way: moved on the server too. `base` and `remote` are changed as if done.
 fn moved_here(
     base: &mut BTreeMap<RelPath, Base>,
@@ -232,7 +238,7 @@ fn moved_here(
         }
         let Some(Some(to)) = by_file.get(&b.local.file).map(|to| to.cloned()) else { continue };
         let l = &local[&to];
-        if l.directory != b.local.directory || (!l.directory && !same_file(l, &b.local)) {
+        if !unchanged(l, &b.local) || (l.directory && !same_directory(&from, &to, base, local)) {
             continue;
         }
         let Some(r) = remote.get(&from).filter(|r| r.id == b.remote.id).cloned() else { continue };
@@ -252,9 +258,24 @@ fn moved_here(
     actions
 }
 
-/// The same file content as far as the folder tells: size and modification time.
-fn same_file(a: &Local, b: &Local) -> bool {
-    a.size == b.size && a.modified == b.modified
+/// The same content as far as the folder tells: size and modification time; of a directory, that it still is one.
+pub(super) fn unchanged(a: &Local, b: &Local) -> bool {
+    a.directory == b.directory && (a.directory || (a.size == b.size && a.modified == b.modified))
+}
+
+/// Whether the directory now at `to`, which has the id of the one known at `from`, is that one: made at the same time,
+/// or with something in it that was in the other. If in doubt it is not – a new directory must not take over the node
+/// of a deleted one, whom that is shared with, and be a vault in its place.
+fn same_directory(from: &str, to: &str, base: &BTreeMap<RelPath, Base>, local: &BTreeMap<RelPath, Local>) -> bool {
+    let made = base[from].local.made;
+    (made != 0 && made == local[to].made)
+        || base.iter().filter(|(path, b)| under(path, from) && !b.local.directory && b.local.file != 0).any(
+            |(path, b)| {
+                local
+                    .get(&format!("{to}{}", &path[from.len()..]))
+                    .is_some_and(|l| l.file == b.local.file && unchanged(l, &b.local))
+            },
+        )
 }
 
 fn under(path: &str, root: &str) -> bool {
@@ -308,10 +329,7 @@ fn compare(
             _ => false,
         };
         let local_changed = match (b, l) {
-            (Some(b), Some(l)) => {
-                b.local.directory != l.directory
-                    || (!l.directory && (b.local.size != l.size || b.local.modified != l.modified))
-            }
+            (Some(b), Some(l)) => l.differs(b),
             (None, Some(_)) => true,
             _ => false,
         };
@@ -433,8 +451,7 @@ trait Changed {
 
 impl Changed for Local {
     fn differs(&self, base: &Base) -> bool {
-        base.local.directory != self.directory
-            || (!self.directory && (base.local.size != self.size || base.local.modified != self.modified))
+        !unchanged(self, &base.local)
     }
 }
 
@@ -485,10 +502,10 @@ mod tests {
         Remote { id: id.into(), directory: true, blob: None, size: 0, vault: None }
     }
     fn here(size: u64, modified: i128) -> Local {
-        Local { directory: false, size, modified, file: 0 }
+        Local { directory: false, size, modified, file: 0, made: 0 }
     }
     fn here_dir() -> Local {
-        Local { directory: true, size: 0, modified: 0, file: 0 }
+        Local { directory: true, size: 0, modified: 0, file: 0, made: 0 }
     }
     fn with_file(mut local: Local, file: u64) -> Local {
         local.file = file;
@@ -673,6 +690,47 @@ mod tests {
                 Action::MakeRemoteDirectory("New".into()),
                 Action::MoveRemote { from: "D".into(), to: "E".into(), id: "d".into() },
                 Action::MoveRemote { from: "b".into(), to: "New/b".into(), id: "n2".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn an_id_given_again_is_no_move() {
+        let made = |mut local: Local, made: i128| {
+            local.made = made;
+            local
+        };
+        let base = agreed(&[
+            ("D", dir("d"), made(with_file(here_dir(), 7), 1)),
+            ("D/a", file("n1", "b1"), with_file(here(1, 10), 8)),
+            ("b", file("n2", "b2"), with_file(here(1, 10), 9)),
+        ]);
+        let remote = map(&[("D", dir("d")), ("D/a", file("n1", "b1")), ("b", file("n2", "b2"))]);
+        // D and b deleted, another directory and another file made, which got their ids.
+        for later in [2, 0] {
+            let local = map(&[
+                ("New", made(with_file(here_dir(), 7), later)),
+                ("New/a", with_file(here(1, 12), 8)),
+                ("c", with_file(here(1, 11), 9)),
+            ]);
+            assert_eq!(
+                plan(&base, &remote, &local),
+                [
+                    Action::MakeRemoteDirectory("New".into()),
+                    Action::Upload { path: "c".into(), id: None },
+                    Action::Upload { path: "New/a".into(), id: None },
+                    Action::DeleteRemote { path: "D".into(), id: "d".into() },
+                    Action::DeleteRemote { path: "b".into(), id: "n2".into() },
+                ]
+            );
+        }
+        // Told by the time it was made, whatever is in it.
+        let local = map(&[("New", made(with_file(here_dir(), 7), 1)), ("b", with_file(here(1, 10), 9))]);
+        assert_eq!(
+            plan(&base, &remote, &local),
+            [
+                Action::MoveRemote { from: "D".into(), to: "New".into(), id: "d".into() },
+                Action::DeleteRemote { path: "New/a".into(), id: "n1".into() },
             ]
         );
     }
