@@ -28,9 +28,84 @@ const _taskFilters = {
   'inTaskList', 'after', 'before', 'progress', 'text', 'title', 'description', 'uid', 'relatedTo', 'external', //
 };
 
+const _progress = ['needs-action', 'in-process', 'completed', 'failed', 'cancelled'];
+
+/// A date as it is written, without its zone: enough to compare those of a test.
+String? _written(Object? date) => date is String ? date.replaceFirst(RegExp(r'Z$'), '') : null;
+
+String _progressOf(Json task) => task['progress'] as String? ?? 'needs-action';
+
+Comparable<Object?>? _sortKey(Json task, String property) {
+  final value = task[property];
+  final key = switch (property) {
+    'progress' => _progress.indexOf(_progressOf(task)),
+    'start' || 'due' => _written(value),
+    'sortOrder' => value ?? 0,
+    // 0 is no priority.
+    'priority' => value == 0 ? null : value,
+    _ => value,
+  };
+  return key as Comparable<Object?>?;
+}
+
+/// A task filter as kernoid reads it (KPR 0004, 13.3 and 21).
+bool Function(Json task) _taskFilter(Json filter) {
+  if (filter['operator'] case final String operator) {
+    final all = [for (final condition in filter['conditions'] as List? ?? const []) _taskFilter(condition as Json)];
+    return switch (operator) {
+      'AND' => (task) => all.every((meets) => meets(task)),
+      'OR' => (task) => all.any((meets) => meets(task)),
+      _ => (task) => !all.any((meets) => meets(task)),
+    };
+  }
+  if (filter.keys.any((name) => !_taskFilters.contains(name))) throw const _Refused('unsupportedFilter');
+  return (task) => filter.entries.every((condition) => _meets(task, condition.key, condition.value));
+}
+
+bool _meets(Json task, String name, Object? wanted) {
+  bool contains(Iterable<Object?> texts) {
+    final text = texts.map((text) => '${text ?? ''}').join('\n').toLowerCase();
+    return '$wanted'.toLowerCase().split(RegExp(r'\s+')).every(text.contains);
+  }
+
+  Json? entry(String property, Object? key) => (task[property] as Map?)?[key] as Json?;
+  final start = _written(task['start']), due = _written(task['due']);
+  switch (name) {
+    case 'inTaskList':
+      return (task['taskListIds']! as Map).containsKey(wanted);
+    case 'after':
+      return (due ?? start ?? '').compareTo(_written(wanted)!) >= 0;
+    case 'before':
+      final at = start ?? due;
+      return at != null && at.compareTo(_written(wanted)!) < 0;
+    case 'progress':
+      return (wanted! as List).contains(_progressOf(task));
+    case 'text':
+      return contains([task['title'], task['description'], ...?(task['keywords'] as Map?)?.keys]);
+    case 'title' || 'description':
+      return contains([task[name]]);
+    case 'uid':
+      return task['uid'] == wanted;
+    case 'relatedTo':
+      final related = entry('relatedTo', (wanted! as Map)['uid']);
+      if (related == null) return false;
+      final relation = (wanted as Map)['relation'] as String?;
+      final kinds = (related['relation'] as Map?)?.cast<String, Object?>() ?? const <String, Object?>{};
+      return relation == null ||
+          kinds.entries.any((kind) => kind.value == true && kind.key.toLowerCase() == relation.toLowerCase());
+    case 'external':
+      final found = entry('kernoid:external', (wanted! as Map)['program']);
+      final id = (wanted as Map)['id'];
+      return found != null && (id == null || found['id'] == id);
+    default:
+      throw const _Refused('unsupportedFilter');
+  }
+}
+
 /// kernoid as far as an app's tests look at it: it answers the JMAP session, `/get`, `/set`, `/changes` and `/query` on
 /// objects of any type, result references, uploads, downloads and the event stream. Task lists and tasks follow KPR
-/// 0004, 11 to 15; what kernoid checks in other types is not checked. A query filters and sorts tasks only.
+/// 0004, 11 to 15; what kernoid checks in other types is not checked. A query filters and sorts tasks only;
+/// it compares dates as they are written, whatever their zone, and looks at a series as one task.
 class FakeKernoid extends http.BaseClient {
   /// The address to give to the client.
   final Uri server = Uri.parse('https://kernoid.test');
@@ -394,25 +469,24 @@ class FakeKernoid extends http.BaseClient {
   Json _query(String type, Json args) {
     final found = all(type);
     if (type == 'Task') {
-      final filter = args['filter'] as Json? ?? const {};
+      final meets = _taskFilter(args['filter'] as Json? ?? const {});
       final sort = (args['sort'] as List? ?? const []).cast<Json>();
-      if (filter.keys.any((name) => !_taskFilters.contains(name))) throw const _Refused('unsupportedFilter');
       if (sort.any((by) => !_taskSorts.contains(by['property']))) throw const _Refused('unsupportedSort');
-      final text = '${filter['text'] ?? filter['title'] ?? ''}'.toLowerCase();
-      found.removeWhere((task) {
-        final list = filter['inTaskList'], progress = filter['progress'] as List?;
-        return (list != null && !(task['taskListIds']! as Json).containsKey(list)) ||
-            (progress != null && !progress.contains(task['progress'] ?? 'needs-action')) ||
-            !'${task['title']}'.toLowerCase().contains(text);
-      });
-      found.sort((a, b) {
-        for (final by in sort) {
-          final x = a[by['property']] ?? '', y = b[by['property']] ?? '';
-          final order = x is num && y is num ? x.compareTo(y) : '$x'.compareTo('$y');
-          if (order != 0) return by['isAscending'] == false ? -order : order;
-        }
-        return 0;
-      });
+      found
+        ..removeWhere((task) => !meets(task))
+        ..sort((a, b) {
+          for (final by in sort) {
+            final x = _sortKey(a, by['property']! as String), y = _sortKey(b, by['property']! as String);
+            // What has none comes last either way.
+            if (x == null || y == null) {
+              if (x != y) return x == null ? 1 : -1;
+              continue;
+            }
+            final order = x.compareTo(y);
+            if (order != 0) return by['isAscending'] == false ? -order : order;
+          }
+          return 0;
+        });
     }
     final position = args['position'] as int? ?? 0;
     final limit = min(args['limit'] as int? ?? idsPerPage, idsPerPage);

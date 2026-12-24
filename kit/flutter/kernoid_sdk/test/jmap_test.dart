@@ -62,6 +62,58 @@ void main() {
       expect((await client.session()).username, 'ada@example.org');
     });
 
+    test('for tasks are filtered and sorted as kernoid does', () async {
+      put('t1', {'uid': 'u1', 'description': 'Buy oat milk', 'due': '2026-12-24T18:00:00', 'priority': 10});
+      put('t2', {
+        'uid': 'u2',
+        'start': '2026-12-26T09:00:00',
+        'priority': 9,
+        'relatedTo': {
+          'u1': {
+            'relation': {'parent': true},
+          },
+        },
+      });
+      put('t3', {
+        'uid': 'u3',
+        'kernoid:external': {
+          'p1': {'id': '42'},
+        },
+        'relatedTo': {'u1': <String, Object?>{}},
+      });
+      Future<Object?> ids(Json filter, {String by = 'id', bool ascending = true}) async {
+        final answer = await client.call('Task/query', {
+          'accountId': account,
+          'filter': filter,
+          'sort': [
+            {'property': by, 'isAscending': ascending},
+          ],
+        });
+        return answer['ids'];
+      }
+
+      Json related(String uid, [String? relation]) => {
+        'relatedTo': {'uid': uid, 'relation': ?relation},
+      };
+      expect(await ids(related('u1')), ['t2', 't3']);
+      expect(await ids(related('u1', 'parent')), ['t2']);
+      expect(await ids(related('u1', 'depends-on')), isEmpty);
+      expect(await ids(related('u2')), isEmpty);
+      expect(await ids({'uid': 'u1'}), ['t1']);
+      expect(await ids({'description': 'milk oat'}), ['t1']);
+      expect(
+        await ids({
+          'external': {'program': 'p1', 'id': '42'},
+        }),
+        ['t3'],
+      );
+      expect(await ids({'after': '2026-12-25T00:00:00'}), ['t2']);
+      expect(await ids({'before': '2026-12-25T00:00:00Z'}), ['t1']);
+      // Numbers as numbers, and what has none last either way.
+      expect(await ids({}, by: 'priority'), ['t2', 't1', 't3']);
+      expect(await ids({}, by: 'priority', ascending: false), ['t1', 't2', 't3']);
+    });
+
     test('carry several calls with references, each result with its type', () async {
       put('t1', {'due': '2026-12-24T18:00:00'});
       put('t2', {'progress': 'completed'});

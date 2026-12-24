@@ -14,10 +14,82 @@ const RIGHTS = { mayReadItems: true, mayWrite: true, mayUpdatePrivate: true, may
 const TASK_SORTS = "id uid due start sortOrder priority progress percentComplete created updated".split(" ");
 const TASK_FILTERS = "inTaskList after before progress text title description uid relatedTo external".split(" ");
 
+/** A date as it is written, without its zone: enough to compare those of a test. */
+const written = (date: unknown): string | undefined => (typeof date === "string" ? date.replace(/Z$/, "") : undefined);
+
+const progressOf = (task: Json): string => (task.progress as string | undefined) ?? "needs-action";
+
+const PROGRESS = ["needs-action", "in-process", "completed", "failed", "cancelled"];
+
+function sortKey(task: Json, property: string): string | number | undefined {
+  if (property === "progress") return PROGRESS.indexOf(progressOf(task));
+  if (property === "start" || property === "due") return written(task[property]);
+  const value = task[property] as string | number | null | undefined;
+  if (property === "sortOrder") return value ?? 0;
+  // 0 is no priority.
+  return property === "priority" ? value || undefined : (value ?? undefined);
+}
+
+/** A task filter as kernoid reads it (KPR 0004, 13.3 and 21). */
+function taskFilter(filter: Json): (task: Json) => boolean {
+  if (filter.operator) {
+    const all = ((filter.conditions as Json[] | undefined) ?? []).map(taskFilter);
+    if (filter.operator === "AND") return (task) => all.every((meets) => meets(task));
+    if (filter.operator === "OR") return (task) => all.some((meets) => meets(task));
+    return (task) => !all.some((meets) => meets(task));
+  }
+  const contains = (wanted: unknown, ...texts: unknown[]) => {
+    const text = texts.map((text) => String(text ?? "")).join("\n").toLowerCase();
+    return String(wanted).toLowerCase().split(/\s+/).every((word) => text.includes(word));
+  };
+  const entry = (task: Json, property: string, name: unknown) =>
+    (task[property] as Record<string, Json> | null | undefined)?.[String(name)];
+  const met = (task: Json, name: string, wanted: unknown): boolean => {
+    const [start, due] = [written(task.start), written(task.due)];
+    switch (name) {
+      case "inTaskList":
+        return String(wanted) in (task.taskListIds as Json);
+      case "after":
+        return (due ?? start ?? "") >= written(wanted)!;
+      case "before": {
+        const at = start ?? due;
+        return at !== undefined && at < written(wanted)!;
+      }
+      case "progress":
+        return (wanted as string[]).includes(progressOf(task));
+      case "text":
+        return contains(wanted, task.title, task.description, ...Object.keys((task.keywords as Json | undefined) ?? {}));
+      case "title":
+      case "description":
+        return contains(wanted, task[name]);
+      case "uid":
+        return task.uid === wanted;
+      case "relatedTo": {
+        const { uid, relation } = wanted as { uid: string; relation?: string | null };
+        const related = entry(task, "relatedTo", uid);
+        if (!related) return false;
+        const kinds = (related.relation as Json | null | undefined) ?? {};
+        return !relation || Object.keys(kinds).some((kind) => kinds[kind] === true && kind.toLowerCase() === relation.toLowerCase());
+      }
+      case "external": {
+        const { program, id } = wanted as { program: string; id?: string | null };
+        const found = entry(task, "kernoid:external", program);
+        return found !== undefined && (!id || found.id === id);
+      }
+      default:
+        throw new Refused("unsupportedFilter");
+    }
+  };
+  const given = Object.entries(filter);
+  if (given.some(([name]) => !TASK_FILTERS.includes(name))) throw new Refused("unsupportedFilter");
+  return (task) => given.every(([name, wanted]) => met(task, name, wanted));
+}
+
 /**
  * kernoid as far as an app's tests look at it: a `fetch` that answers the JMAP session, `/get`, `/set`, `/changes` and
  * `/query` on objects of any type, result references, uploads, downloads and the event stream. Task lists and tasks
- * follow KPR 0004, 11 to 15; what kernoid checks in other types is not checked. A query filters and sorts tasks only.
+ * follow KPR 0004, 11 to 15; what kernoid checks in other types is not checked. A query filters and sorts tasks only; it
+ * compares dates as they are written, whatever their zone, and looks at a series as one task.
  *
  *     const kernoid = new FakeKernoid();
  *     const client = kernoid.connect();
@@ -361,21 +433,19 @@ export class FakeKernoid {
   private query(type: string, args: Json): Json {
     let found = this.all(type);
     if (type === "Task") {
-      const filter = (args.filter as Json | null | undefined) ?? {};
-      const sort = ((args.sort as Json[] | null | undefined) ?? []).slice();
-      if (Object.keys(filter).some((name) => !TASK_FILTERS.includes(name))) throw new Refused("unsupportedFilter");
+      const sort = (args.sort as Json[] | null | undefined) ?? [];
+      const meets = taskFilter((args.filter as Json | null | undefined) ?? {});
       if (sort.some(({ property }) => !TASK_SORTS.includes(String(property)))) throw new Refused("unsupportedSort");
-      found = found.filter((task) => {
-        const progress = (task.progress as string | undefined) ?? "needs-action";
-        if (filter.inTaskList && !(String(filter.inTaskList) in (task.taskListIds as Json))) return false;
-        if (filter.progress && !(filter.progress as string[]).includes(progress)) return false;
-        const text = filter.text ?? filter.title;
-        return !text || String(task.title).toLowerCase().includes(String(text).toLowerCase());
+      found = found.filter(meets).sort((a, b) => {
+        for (const { property, isAscending } of sort) {
+          const [x, y] = [sortKey(a, String(property)), sortKey(b, String(property))];
+          // What has none comes last either way.
+          if (x === undefined || y === undefined) {
+            if (x !== y) return x === undefined ? 1 : -1;
+          } else if (x !== y) return x < y === (isAscending !== false) ? -1 : 1;
+        }
+        return 0;
       });
-      for (const { property, isAscending } of sort.reverse()) {
-        const value = (task: Json) => String(task[String(property)] ?? "");
-        found.sort((a, b) => value(a).localeCompare(value(b)) * (isAscending === false ? -1 : 1));
-      }
     }
     const ids = found.map((object) => String(object.id));
     const position = Number(args.position ?? 0);

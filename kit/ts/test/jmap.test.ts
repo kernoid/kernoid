@@ -64,6 +64,30 @@ describe("requests", () => {
     expect(server.requests.filter((request) => request.endsWith("/api"))).toHaveLength(1);
   });
 
+  it("filters and sorts tasks in its fake as kernoid does", async () => {
+    const child = { uid: "u2", relatedTo: { u1: { relation: { parent: true } } } };
+    server.put("Task", task("t1", { uid: "u1", description: "Buy oat milk", due: "2026-12-24T18:00:00", priority: 10 }));
+    server.put("Task", task("t2", { ...child, start: "2026-12-26T09:00:00", priority: 9 }));
+    server.put("Task", task("t3", { uid: "u3", "kernoid:external": { p1: { id: "42" } }, relatedTo: { u1: {} } }));
+    const ids = async (filter: object, sort: object[] = [{ property: "id" }]) =>
+      (await client.call("Task/query", { accountId: account, filter, sort } as never)).ids;
+    expect(await ids({ relatedTo: { uid: "u1" } })).toEqual(["t2", "t3"]);
+    expect(await ids({ relatedTo: { uid: "u1", relation: "parent" } })).toEqual(["t2"]);
+    expect(await ids({ relatedTo: { uid: "u1", relation: "depends-on" } })).toEqual([]);
+    expect(await ids({ relatedTo: { uid: "u2" } })).toEqual([]);
+    expect(await ids({ uid: "u1" })).toEqual(["t1"]);
+    expect(await ids({ description: "milk oat" })).toEqual(["t1"]);
+    expect(await ids({ external: { program: "p1", id: "42" } })).toEqual(["t3"]);
+    expect(await ids({ external: { program: "p1", id: "43" } })).toEqual([]);
+    expect(await ids({ after: "2026-12-25T00:00:00" })).toEqual(["t2"]);
+    expect(await ids({ before: "2026-12-25T00:00:00Z" })).toEqual(["t1"]);
+    expect(await ids({ operator: "NOT", conditions: [{ uid: "u1" }, { uid: "u2" }] })).toEqual(["t3"]);
+    await expect(ids({ colour: "red" })).rejects.toMatchObject({ type: "unsupportedFilter" });
+    // Numbers as numbers, and what has none last either way.
+    expect(await ids({}, [{ property: "priority" }])).toEqual(["t2", "t1", "t3"]);
+    expect(await ids({}, [{ property: "priority", isAscending: false }])).toEqual(["t1", "t2", "t3"]);
+  });
+
   it("gets and queries by type, alone and in a batch", async () => {
     server.put("Task", task("t1"));
     server.put("Task", task("t2", { progress: "completed" }));
