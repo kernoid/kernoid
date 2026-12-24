@@ -391,6 +391,44 @@ async fn refresh_revoke_and_logout_over_http(pool: PgPool) {
     let program = send(&setup.app, get(&path).body(Body::empty()).unwrap()).await;
     assert_eq!((program.status, program.body), (StatusCode::OK, json!({ "logged_out": true })));
 
+    // Without an ID token nobody's session ends, and nobody is told so.
+    let bare = "/oidc/v1/end_session";
+    let program = send(&setup.app, get(bare).body(Body::empty()).unwrap()).await;
+    assert_eq!((program.status, program.body), (StatusCode::OK, json!({ "logged_out": false })));
+    let login = Request::post("/v1/sessions").header("host", HOST).header("content-type", "application/json");
+    let login = login.body(Body::from(json!({ "address": "alice@firma.de", "password": PASSWORD }).to_string()));
+    let session = send(&setup.app, login.unwrap()).await.body["token"].as_str().unwrap().to_owned();
+    let query = kernoid_codec::percent::form::encode([
+        ("client_id", setup.client_id.as_str()),
+        ("post_logout_redirect_uri", LOGGED_OUT),
+        ("state", "s 2"),
+    ]);
+    let browser = async |request: axum::http::request::Builder, body: String| {
+        let request = request
+            .header(header::ACCEPT, "text/html")
+            .header(header::COOKIE, format!("__Host-kernoid-session={session}"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        let answer = send(&setup.app, request.body(Body::from(body)).unwrap()).await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER);
+        answer.headers[header::LOCATION].to_str().unwrap().to_owned()
+    };
+    // Still logged in: the person is asked. The token of the session that ended above changes nothing about it, and is
+    // not handed on.
+    assert_eq!(browser(get(bare), String::new()).await, "/login/logout");
+    assert_eq!(browser(get(&format!("{bare}?{query}")), String::new()).await, format!("/login/logout?{query}"));
+    let old = format!("{bare}?{query}&{hint}");
+    assert_eq!(browser(get(&old), String::new()).await, format!("/login/logout?{query}"));
+    // Another site's form comes without the cookie: a GET shows who is logged in.
+    let form = Request::post(bare).header("host", HOST);
+    assert_eq!(browser(form, format!("{query}&{hint}")).await, format!("{bare}?{query}"));
+    // Logged out: on to the application.
+    let logout = Request::post("/v1/sessions/current/logout")
+        .header("host", HOST)
+        .header(header::AUTHORIZATION, format!("Bearer {session}"));
+    assert!(send(&setup.app, logout.body(Body::empty()).unwrap()).await.status.is_success());
+    assert_eq!(browser(get(&format!("{bare}?{query}")), String::new()).await, "https://app.firma.de/bye?state=s+2");
+    assert_eq!(browser(get(bare), String::new()).await, "/login/logged-out");
+
     // An unregistered redirect is not followed.
     let evil = kernoid_codec::percent::form::encode([
         ("client_id", setup.client_id.as_str()),

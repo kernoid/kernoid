@@ -290,6 +290,9 @@ offline grants – withdraw those on the account page, too.
 - **RP-initiated:** `/oidc/v1/end_session` with `id_token_hint` ends the session, and the browser goes back to a
   registered `post_logout_redirect_uri`. Without one, a browser gets a page that says one is logged out
   (`/login/logged-out`), and a program – a request that does not accept `text/html` – the JSON `{"logged_out": true}`.
+  Send the ID token: without it kernoid does not know whose logout is asked for. A browser that is still logged in then –
+  or in another session than the token's – is asked on `/login/logout` whether to log out, and goes on to the
+  `post_logout_redirect_uri` (with `client_id`) afterwards; a program gets `{"logged_out": false}`.
 - **Front-channel** (OpenID Connect Front-Channel Logout 1.0): if applications the session logged in to have a
   `frontchannel_logout_uri`, the end-session endpoint answers with a page that loads each of them in a hidden frame
   (with `iss` and `sid`) and then goes on to the redirect URI.

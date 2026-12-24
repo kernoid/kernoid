@@ -3,7 +3,7 @@
 // page; /login/register registers; /login/password sets a password with a one-time link; /login/idp is where kernoid
 // sends the browser back from an identity provider; /login/device logs in a device without a browser by the code it
 // shows (RFC 8628); /login/credential is where a wallet on this device sends the browser back, /login/wallet where a
-// wallet's request for a credential is answered; /login/logged-out says one is logged out;
+// wallet's request for a credential is answered; /login/logout asks whether to log out, /login/logged-out says one is;
 // /login alone logs in and goes to the account page.
 
 import "../../fonts/ibm-plex-sans.css";
@@ -26,7 +26,7 @@ import { passwordLink } from "./password-link.js";
 import { showRegistration } from "./register.js";
 import { show } from "./screen.svelte.js";
 import Choice from "./screens/Choice.svelte";
-import { client } from "./session.js";
+import { client, currentSession } from "./session.js";
 
 applyTheme();
 const target = document.getElementById("app");
@@ -110,6 +110,29 @@ async function propose(link: string, request: string | null, next: (authRequest:
   });
 }
 
+/**
+ * An application asked for a logout without saying whose (kernoid-server, oidc.rs): the person decides. Then back to the
+ * end-session endpoint, which checks where the application wants the browser to go.
+ */
+async function logOut(): Promise<void> {
+  document.title = t("Log out – kernoid");
+  const done = `/oidc/v1/end_session${window.location.search}`;
+  const session = await currentSession();
+  if (!session) return window.location.replace(done);
+  show(Choice, {
+    title: t("Log out?"),
+    text: t("You are logged in as {name}. Logging out ends this for every application you opened with it.", { name: session.account.display_name }),
+    actions: [
+      {
+        label: t("Log out"),
+        run: async () => window.location.replace((await client.logout()) ?? done),
+        kind: "primary",
+      },
+      { label: t("Stay logged in"), run: async () => window.location.replace("/login/account") },
+    ],
+  });
+}
+
 async function start(): Promise<void> {
   document.documentElement.lang = lang;
   document.title = t("Log in – kernoid");
@@ -120,6 +143,7 @@ async function start(): Promise<void> {
     document.title = t("Logged out – kernoid");
     return show(Choice, { title: t("You are logged out"), notice: { text: t("You can close this page now."), kind: "info" } });
   }
+  if (window.location.pathname.replace(/\/+$/, "").endsWith("/logout")) return logOut();
   if (window.location.pathname.replace(/\/+$/, "").endsWith("/wallet")) return walletAuthorization();
   if (window.location.pathname.replace(/\/+$/, "").endsWith("/credential")) {
     return returnedFromWallet(async (authRequest) => {

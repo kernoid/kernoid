@@ -34,6 +34,11 @@ const de = {
   "A password has at least {count} characters.": "Ein Passwort hat mindestens {count} Zeichen.",
   "Passkeys cannot be used here.": "Passkeys können hier nicht verwendet werden.",
   "This device has a passkey for the account already.": "Dieses Gerät hat schon einen Passkey für das Konto.",
+  "Log out – kernoid": "Abmelden – kernoid",
+  "Log out?": "Abmelden?",
+  "You are logged in as {name}. Logging out ends this for every application you opened with it.":
+    "Sie sind als {name} angemeldet. Mit dem Abmelden endet das für alle Anwendungen, die Sie damit geöffnet haben.",
+  "Stay logged in": "Angemeldet bleiben",
   "Logged out – kernoid": "Abgemeldet – kernoid",
   "You are logged out": "Sie sind abgemeldet",
   "You can close this page now.": "Sie können diese Seite jetzt schließen.",

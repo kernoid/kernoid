@@ -861,14 +861,12 @@ async fn logout_at_the_request_of_the_application(pool: PgPool) {
         Err(OidcError::InvalidGrant(_))
     ));
     // Logging out again – the token is old now – is harmless.
-    assert_eq!(
-        setup
-            .oidc
-            .end_session(&setup.instance, &logout(Some(tokens.id_token.as_deref().unwrap()), None))
-            .await
-            .unwrap(),
-        kernoid_passport::EndSession::default()
-    );
+    let again = setup
+        .oidc
+        .end_session(&setup.instance, &logout(Some(tokens.id_token.as_deref().unwrap()), None))
+        .await
+        .unwrap();
+    assert_eq!(again, kernoid_passport::EndSession { client: Some(setup.app), ..Default::default() });
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

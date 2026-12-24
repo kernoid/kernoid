@@ -154,6 +154,10 @@ pub struct EndSession {
     /// Front-channel logout URIs of the applications the session logged in to, with `iss` and `sid`: the page that
     /// confirms the logout loads each in a frame.
     pub frontchannel: Vec<String>,
+    /// The application that asked, if it is known.
+    pub client: Option<Uuid>,
+    /// `redirect` is the SAML provider the session came from, which sends the browser on.
+    pub at_provider: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -1202,6 +1206,8 @@ impl Oidc {
         #[cfg_attr(not(feature = "saml"), allow(unused_mut))]
         let mut redirect = redirect;
         let mut frontchannel = Vec::new();
+        #[cfg_attr(not(feature = "saml"), allow(unused_mut))]
+        let mut at_provider = false;
         if let Some(session) = session {
             #[cfg(feature = "saml")]
             let saml = self.saml_session(session).await?;
@@ -1231,13 +1237,13 @@ impl Oidc {
             #[cfg(feature = "saml")]
             if let Some(saml) = saml {
                 match self.saml_logout_url(instance, saml, redirect.as_deref()).await {
-                    Ok(Some(url)) => redirect = Some(url),
+                    Ok(Some(url)) => (redirect, at_provider) = (Some(url), true),
                     Ok(None) => {}
                     Err(error) => tracing::warn!(%error, "SAML single logout at end_session failed"),
                 }
             }
         }
-        Ok(EndSession { redirect, frontchannel })
+        Ok(EndSession { redirect, frontchannel, client, at_provider })
     }
 
     /// The claims of an ID token this instance signed, if its signature and claims are right ([`jwt::check_own`]);

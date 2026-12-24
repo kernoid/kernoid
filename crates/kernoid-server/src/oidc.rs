@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
-use kernoid_accounts::InstanceInfo;
+use kernoid_accounts::{IdentityError, InstanceInfo};
 use kernoid_codec::base64::STANDARD;
 use kernoid_passport::{
     AuthRequestInfo, AuthorizeRequest, Authorized, EndSession, EndSessionRequest, OidcError, TokenRequest, discovery,
@@ -213,14 +213,15 @@ pub(crate) async fn revoke(
 
 /// RP-initiated logout: ends the session named in `id_token_hint` and sends the browser back to a registered
 /// `post_logout_redirect_uri` – or, without one, says it is done: a browser gets the login UI's page, a program JSON.
-/// Accepts the query (GET) or a form (POST).
+/// A browser that is still logged in then – no ID token was given, or one of another session – is asked first
+/// (RP-Initiated Logout 1.0, 2 and 6). Accepts the query (GET) or a form (POST).
 pub(crate) async fn end_session_get(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
     headers: HeaderMap,
     Query(request): Query<EndSessionRequest>,
 ) -> Response {
-    end_session(&state, &instance, &headers, &request).await
+    end_session(&state, &instance, &headers, &request, false).await
 }
 
 pub(crate) async fn end_session_post(
@@ -229,27 +230,83 @@ pub(crate) async fn end_session_post(
     headers: HeaderMap,
     Form(request): Form<EndSessionRequest>,
 ) -> Response {
-    end_session(&state, &instance, &headers, &request).await
+    end_session(&state, &instance, &headers, &request, true).await
 }
 
 async fn end_session(
     state: &AppState,
-    instance: &kernoid_accounts::InstanceInfo,
+    instance: &InstanceInfo,
     headers: &HeaderMap,
     request: &EndSessionRequest,
+    posted: bool,
 ) -> Response {
     let accept = headers.get(header::ACCEPT).and_then(|value| value.to_str().ok()).unwrap_or_default();
     let browser = accept.contains("text/html");
-    match state.oidc.end_session(instance, request).await {
-        Ok(EndSession { redirect, frontchannel }) if !frontchannel.is_empty() => {
+    let ended = match state.oidc.end_session(instance, request).await {
+        Ok(ended) => ended,
+        Err(error) => return problem(error),
+    };
+    if browser && !ended.at_provider {
+        // Another site's form comes without the session's cookie (`SameSite=Lax`): who is logged in shows a GET.
+        let next = if posted {
+            Some("/oidc/v1/end_session")
+        } else {
+            match logged_in(state, instance, headers).await {
+                Ok(true) => Some(LOG_OUT),
+                Ok(false) => None,
+                Err(error) => return crate::sessions::problem(error),
+            }
+        };
+        if let Some(path) = next {
+            let next = again(path, request, ended.client);
+            return if ended.frontchannel.is_empty() {
+                Redirect::to(&next).into_response()
+            } else {
+                frontchannel_page(&next, &ended.frontchannel)
+            };
+        }
+    }
+    match ended {
+        EndSession { redirect, frontchannel, .. } if !frontchannel.is_empty() => {
             frontchannel_page(redirect.as_deref().unwrap_or(LOGGED_OUT), &frontchannel)
         }
-        Ok(EndSession { redirect: Some(url), .. }) => Redirect::to(&url).into_response(),
-        Ok(EndSession { redirect: None, .. }) if browser => Redirect::to(LOGGED_OUT).into_response(),
-        Ok(EndSession { redirect: None, .. }) => Json(json!({ "logged_out": true })).into_response(),
-        Err(error) => problem(error),
+        EndSession { redirect: Some(url), .. } => Redirect::to(&url).into_response(),
+        EndSession { redirect: None, .. } if browser => Redirect::to(LOGGED_OUT).into_response(),
+        // Without an ID token no session was named, and none ended.
+        EndSession { redirect: None, .. } => {
+            Json(json!({ "logged_out": request.id_token_hint.is_some() })).into_response()
+        }
     }
 }
+
+/// Whether the browser has a session that stands.
+async fn logged_in(state: &AppState, instance: &InstanceInfo, headers: &HeaderMap) -> Result<bool, IdentityError> {
+    let Some(token) = crate::cookie::from_cookie(headers, crate::cookie::secure(state)) else { return Ok(false) };
+    match state.identity.session(instance.id, &token).await {
+        Ok(_) => Ok(true),
+        Err(IdentityError::InvalidSession) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// `path` with what is left of a logout request: the session its ID token named has ended, so the token itself – and
+/// what it says of the person – stays out of the address.
+fn again(path: &str, request: &EndSessionRequest, client: Option<uuid::Uuid>) -> String {
+    let client = client.map(|client| client.to_string());
+    let query = kernoid_codec::percent::form::encode(
+        [
+            ("client_id", client.as_deref()),
+            ("post_logout_redirect_uri", request.post_logout_redirect_uri.as_deref()),
+            ("state", request.state.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?))),
+    );
+    if query.is_empty() { path.to_owned() } else { format!("{path}?{query}") }
+}
+
+/// The page of kernoid's login UI that asks whether to log out, and comes back here with the same query.
+const LOG_OUT: &str = "/login/logout";
 
 /// The page of kernoid's login UI that says one is logged out.
 const LOGGED_OUT: &str = "/login/logged-out";

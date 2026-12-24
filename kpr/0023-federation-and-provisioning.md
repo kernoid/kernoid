@@ -75,6 +75,8 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **RP-initiated logout** at `/oidc/v1/end_session` (RP-Initiated Logout 1.0): the session named in `id_token_hint` –
   an ID token of this instance, its signature checked, expired accepted – ends, with its access and refresh tokens.
   The browser goes back only to a `post_logout_redirect_uri` registered for the client. Offline grants survive it.
+  A browser whose own session still stands afterwards – there was no hint, or one of another session – MUST NOT be told
+  that it is logged out: it is asked at `/login/logout`, and only the person's answer ends that session.
 - **Application options** (`application.options_set`): access tokens as JWTs (RFC 9068: `typ` `at+jwt`, audience the
   application, `scope`, `client_id`, `jti`, project roles) instead of opaque – stored by hash either way, so that
   revocation, introspection and userinfo treat both alike; whether the application may ask for `offline_access`;
