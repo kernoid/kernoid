@@ -10,7 +10,7 @@ use kernoid_jmap::{
     Caller, Jmap,
     states::{Reach, States},
 };
-use kernoid_store::feed::{Feed, Message};
+use kernoid_store::feed::{EVERY_ACCOUNT, Feed, Message};
 use serde_json::Value;
 use tokio::{
     sync::broadcast::{
@@ -119,7 +119,9 @@ impl Watcher {
     }
 
     fn heard(&mut self, account: Uuid) {
-        if self.reach.contains(account) {
+        if account == EVERY_ACCOUNT {
+            self.all = true;
+        } else if self.reach.contains(account) {
             self.changed.insert(account);
         }
     }

@@ -298,6 +298,7 @@ impl WebPush {
                     Err(TryRecvError::Empty | TryRecvError::Closed) => break,
                 }
             }
+            missed |= changed.contains(&kernoid_store::feed::EVERY_ACCOUNT);
             match self.whom(&changed, std::mem::take(&mut missed)).await {
                 Ok(mut whom) => {
                     // Whoever waits for another attempt is looked at for all it reaches: what it missed may be anywhere.

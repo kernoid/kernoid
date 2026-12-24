@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use kernoid_store::feed::{self, Feed};
+use kernoid_store::feed::{self, EVERY_ACCOUNT, Feed};
 use sqlx::PgPool;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 use tokio_util::sync::CancellationToken;
@@ -14,12 +14,11 @@ async fn next(heard: &mut Receiver<Uuid>) -> Result<Uuid, RecvError> {
     tokio::time::timeout(Duration::from_secs(60), heard.recv()).await.expect("a change is heard")
 }
 
-/// Waits until the connection listens. What happened before that nobody knows: every account counts as changed.
+/// Waits until the connection listens. What happened before that nobody knows: every account counts as changed, which
+/// is said once – a listener that keeps up hears it as well as one that does not.
 async fn connected(heard: &mut Receiver<Uuid>) {
-    assert!(matches!(next(heard).await, Err(RecvError::Lagged(_))));
-    while !heard.is_empty() {
-        assert_eq!(next(heard).await, Ok(Uuid::nil()));
-    }
+    assert_eq!(next(heard).await, Ok(EVERY_ACCOUNT));
+    assert!(heard.is_empty());
 }
 
 #[sqlx::test(migrations = false)]
@@ -62,7 +61,7 @@ async fn a_lost_connection_counts_as_a_change_of_every_account(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(ended, 1);
-    assert!(matches!(next(&mut changes).await, Err(RecvError::Lagged(_))));
+    assert_eq!(next(&mut changes).await, Ok(EVERY_ACCOUNT));
     stop.cancel();
     listening.await.unwrap();
 }
