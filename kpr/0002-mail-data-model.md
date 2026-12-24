@@ -422,8 +422,7 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   account's own stores or of those shared with it (KPR 0019, 10.4) –, as does JMAP over WebSocket (RFC 8887, `/jmap/ws`),
   which also carries requests. Every change to an account's mail,
   files, calendars, contacts or notifications notifies PostgreSQL's channel `kernoid_feed` (`NOTIFY`, the account's id)
-  in its transaction, so that any process serving a stream hears of it (`kernoid_store::feed`; processes until 0.9 use
-  `kernoid_mail`, which is still heard). Push subscriptions are KPR 0019.
+  in its transaction, so that any process serving a stream hears of it (`kernoid_store::feed`). Push subscriptions are KPR 0019.
 - **VacationResponse** (RFC 8621, 8) reads and changes the account's vacation response (9.1).
 - **Original view:** `/jmap/view/{account}/{blob}` serves an HTML email as its sender laid it out, as a page of its
   own in a sandbox: its styles and embedded images, no scripts, no forms, nothing loaded from elsewhere.

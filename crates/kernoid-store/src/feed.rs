@@ -23,8 +23,6 @@ pub const CHANNEL: &str = "kernoid_feed";
 const MESSAGES: &str = "kernoid_messages";
 /// The longest message: PostgreSQL takes less than 8000 bytes.
 const MAX_MESSAGE: usize = 7900;
-/// What processes until 0.9 announce changes on: heard too, so that nothing is missed while they are replaced.
-const UNTIL_0_9: &str = "kernoid_mail";
 
 /// The channel of notices (KPR 0019) before `_` and the schema, as `kernoid-db` names it: whose inbox changed.
 pub const NOTICES: &str = "kernoid_notices";
@@ -109,7 +107,7 @@ impl Feed {
     async fn hear(&self, pool: &PgPool) -> sqlx::Result<std::convert::Infallible> {
         let mut listener = PgListener::connect_with(pool).await?;
         let schema = sqlx::query_scalar!("SELECT current_schema()::text").fetch_one(pool).await?.unwrap_or_default();
-        listener.listen_all([CHANNEL, MESSAGES, UNTIL_0_9, &format!("{NOTICES}_{schema}")]).await?;
+        listener.listen_all([CHANNEL, MESSAGES, &format!("{NOTICES}_{schema}")]).await?;
         // The first time as well: whoever listens in this process may have begun before the connection was there.
         self.announce(EVERY_ACCOUNT);
         loop {
