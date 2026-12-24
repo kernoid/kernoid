@@ -2,8 +2,16 @@
 //! The programs docs/building-on-kernoid.md and docs/runners.md show: they compile, and are what the pages show.
 #![allow(dead_code, reason = "the programs are shown and compiled, not run")]
 
+/// What the programs call of the crate of this name, which kernoid itself does without.
+mod tracing_subscriber {
+    pub mod fmt {
+        pub fn init() {}
+    }
+}
+
 /// "Beside kernoid: `kernoid-auth`".
 mod beside {
+    use super::tracing_subscriber;
     // <page building-on-kernoid.md>
     use std::sync::Arc;
 
@@ -16,6 +24,7 @@ mod beside {
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
+        tracing_subscriber::fmt::init(); // the program's log
         let settings: Settings = toml::from_str(&std::fs::read_to_string("login.toml")?)?;
         let db = Db::from(sqlx::PgPool::connect(&std::env::var("DATABASE_URL")?).await?);
         sessions::migrate(&db).await?; // makes the table of the sessions, as its owner
@@ -39,6 +48,7 @@ mod beside {
 
 /// "kernoid built in".
 mod within {
+    use super::tracing_subscriber;
     // <page building-on-kernoid.md>
     use std::path::Path;
 
@@ -54,6 +64,7 @@ mod within {
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
+        tracing_subscriber::fmt::init(); // the program's log
         let config = Config::load(Some(Path::new("kernoid.toml")))?; // and KERNOID__… variables
         let shutdown = CancellationToken::new();
         let program = Program::new().without_personal_data(); // or .holder(…): what it keeps about people
@@ -84,6 +95,7 @@ mod within {
 
 /// "The program's side" of runners.
 mod runners {
+    use super::tracing_subscriber;
     // <page runners.md>
     use std::{path::PathBuf, sync::Arc};
 
@@ -113,6 +125,7 @@ mod runners {
 
     #[tokio::main]
     async fn main() -> Result<(), Box<dyn std::error::Error>> {
+        tracing_subscriber::fmt::init(); // the program's log
         let db = Db::from(sqlx::PgPool::connect(&std::env::var("DATABASE_URL")?).await?);
         jobs::migrate(&db).await?; // makes the tables of the queue, as their owner
         let queue = Queue::new(db);
