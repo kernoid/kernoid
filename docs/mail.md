@@ -281,6 +281,18 @@ kernoid mail export <ACCOUNT> ./alice              # every mailbox, one .mbox fi
 kernoid mail import-mbox <ACCOUNT> Archive.mbox --mailbox archive
 ```
 
+The files, and a folder the command makes, are readable for their owner only. A file without a line that begins with
+`From ` is no mbox and is refused.
+
+With Compose, the running container writes nothing but temporary files; a container of its own gets a folder of the
+host. The image runs as user 65532, who must be able to write there:
+
+```sh
+mkdir -m 700 export && sudo chown 65532 export
+docker compose run --rm -v "$PWD/export:/export" kernoid mail export <ACCOUNT> /export/alice
+docker compose run --rm -v "$PWD/export:/export:ro" kernoid mail import-mbox <ACCOUNT> /export/Archive.mbox
+```
+
 The API does the same per mailbox: `GET` and `POST /v1/accounts/{id}/mail/mailboxes/{mailbox}/mbox` (by id or
 role; imports up to 128 MiB – larger files with the CLI). Moving whole accounts from another provider comes with the
 migration module.
