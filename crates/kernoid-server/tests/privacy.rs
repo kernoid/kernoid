@@ -315,6 +315,32 @@ async fn an_account_asks_for_itself(owner: PgPool) {
     assert_eq!(w.call(&officer, "POST", &withdraw, json!({})).await.0, 400);
 }
 
+/// A login at a provider reaches the data without the account's own factor, but does not erase them (KPR 0020, 4.1).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn erasing_oneself_needs_the_accounts_own_factor(owner: PgPool) {
+    let w = world(&owner).await;
+    let alice = w.login("alice@firma.de").await;
+    let factor = "INSERT INTO account_totp (account_id, secret_sealed, confirmed_at) VALUES ($1, '', now())";
+    sqlx::query(factor).bind(w.alice).execute(&owner).await.unwrap();
+    let passed = async |checks: &[&str]| {
+        let checks: Vec<String> = checks.iter().map(|check| (*check).to_owned()).collect();
+        let set = "UPDATE sessions SET checks = $1 WHERE account_id = $2";
+        sqlx::query(set).bind(checks).bind(w.alice).execute(&owner).await.unwrap();
+    };
+    let ask = async |kind: &str| {
+        let (status, answer) = w.call(&alice, "POST", "/v1/account/privacy/requests", json!({ "kind": kind })).await;
+        (status, answer["type"].as_str().map(str::to_owned))
+    };
+    let refused = (401, Some("urn:kernoid:problem:mfa-required".to_owned()));
+    passed(&["idp"]).await;
+    assert_eq!(ask("export").await, (201, None));
+    assert_eq!(ask("erase").await, refused);
+    passed(&["idp", "idp_mfa"]).await;
+    assert_eq!(ask("erase").await, refused, "the provider's factor is not the account's");
+    passed(&["idp", "totp"]).await;
+    assert_eq!(ask("erase").await, (201, None));
+}
+
 /// A tenant may leave erasing to its administrators (KPR 0020, 4.1).
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_tenant_switches_off_that_people_ask_for_their_erasure(owner: PgPool) {

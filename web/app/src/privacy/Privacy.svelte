@@ -5,7 +5,7 @@
 <script lang="ts">
   import type { KernoidError } from "@kernoid/sdk";
 
-  import { client, relogin } from "../account/account.js";
+  import { askForFactor, client, relogin } from "../account/account.js";
   import type { Schema } from "../admin/api.svelte.js";
   import { loaded } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
@@ -44,6 +44,7 @@
       notice = await work();
     } catch (failure) {
       if ((failure as KernoidError).kind === "login-required") return relogin(HERE);
+      if ((failure as KernoidError).kind === "mfa-required") return askForFactor(HERE);
       error = failure;
     } finally {
       busy = false;
@@ -61,6 +62,8 @@
   async function erase(): Promise<void> {
     // Before the question, not after it.
     if (!(await recentLogin(HERE))) return;
+    const factors = await client.secondFactors();
+    if (factors.can_add && (factors.totp || factors.passkeys > 0)) return askForFactor(HERE);
     const days = may.value?.grace_days ?? 0;
     const yes = await sure(
       days > 0

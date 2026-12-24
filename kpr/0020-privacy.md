@@ -151,7 +151,9 @@ to the tenant's administrators.
 Over kernoid's API a subject is the account of a person in the tenant; programs with subjects of their own use the crate.
 
 - **For oneself**, an account MAY ask for an export and for its erasure, over REST and GraphQL. Asking and fetching the
-  archive require a login not older than 15 minutes that meets the tenant's rules for data (a second factor). It MAY
+  archive require a login not older than 15 minutes that meets the tenant's rules for data (a second factor). Asking for
+  the erasure also requires the account's own second factor, if it has one, whatever a provider asked for (KPR 0003, 12):
+  it cannot be undone in the end. It MAY
   withdraw what it asked for itself while it can still log in: once an erasure waits, the account is out of use, and only
   the administrators withdraw it.
 - **A tenant MAY switch off** that its people ask for their own erasure; unless it does, they may. It is a setting of its

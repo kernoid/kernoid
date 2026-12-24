@@ -945,7 +945,11 @@ pub(crate) async fn ask(state: &AppState, instance: Uuid, token: &str, kind: &st
     if kind == Kind::Erase && !privacy.own_erasure(instance, account.tenant).await? {
         return Err(PrivacyError::from(OwnErasureOff).into());
     }
-    state.identity.recent_session(instance, token).await?;
+    match kind {
+        // Nothing takes it back in the end: a login at a provider alone is not enough where there is a factor.
+        Kind::Erase => state.identity.factor_session(instance, token).await?,
+        _ => state.identity.recent_session(instance, token).await?,
+    };
     let made = privacy.request_own(instance, account.tenant, account.id, kind, Timestamp::now()).await?;
     crate::removal::carry_on(&state.db).await;
     let periods = privacy.periods(instance, account.tenant).await?;
@@ -1442,7 +1446,8 @@ pub(crate) struct OwnPrivacyRequest {
     kind: String,
 }
 
-/// Asks for an archive of everything kept about oneself, or for its erasure; needs a login not older than 15 minutes. An
+/// Asks for an archive of everything kept about oneself, or for its erasure; needs a login not older than 15 minutes, for an
+/// erasure one that gave the account's own second factor, if it has one (`urn:kernoid:problem:mfa-required`). An
 /// erasure ends every session within minutes; until its grace period is over, the administrators of the tenant can still
 /// withdraw it – after that it cannot be undone. A tenant can switch off that its people ask for their erasure
 /// (`urn:kernoid:problem:own-erasure-off`; `GET /v1/account/privacy` says so beforehand).

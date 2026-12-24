@@ -135,7 +135,7 @@ is given here.
 
 **What lets somebody in** – the password, second factors, recovery codes, app passwords and linked providers – changes
 only in a login that gave the account's own second factor, if it has one: after a login at a provider, too, whatever the
-provider asked for. The account page asks for it when it is needed. Removing an app password and ending a login only
+provider asked for. The same goes for having the account erased. The account page asks for it when it is needed. Removing an app password and ending a login only
 take access away and do not need it after a provider's login.
 
 `GET /v1/account/factors` tells a login UI what to do with a session: `needed` – ask for a second factor, or have one

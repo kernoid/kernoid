@@ -637,7 +637,8 @@ export interface paths {
         get: operations["get_v1_account_privacy_requests"];
         put?: never;
         /**
-         * Asks for an archive of everything kept about oneself, or for its erasure; needs a login not older than 15 minutes. An
+         * Asks for an archive of everything kept about oneself, or for its erasure; needs a login not older than 15 minutes, for an
+         *     erasure one that gave the account's own second factor, if it has one (`urn:kernoid:problem:mfa-required`). An
          *     erasure ends every session within minutes; until its grace period is over, the administrators of the tenant can still
          *     withdraw it – after that it cannot be undone. A tenant can switch off that its people ask for their erasure
          *     (`urn:kernoid:problem:own-erasure-off`; `GET /v1/account/privacy` says so beforehand).

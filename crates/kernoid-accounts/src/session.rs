@@ -708,7 +708,7 @@ impl Identity {
     }
 
     /// The token's session, if it may change how its account logs in – its password, second factors, recovery codes,
-    /// linked logins and app passwords: a recent one, and if the account has a second factor, one that passed it
+    /// linked logins and app passwords – or have the account erased: a recent one, and if the account has a second factor, one that passed it
     /// ([`MfaStatus::asks_own`](crate::MfaStatus::asks_own)). Otherwise whoever knows the password alone could make a factor of their own and pass as the person.
     /// The first factor is set up with the password; who lost every factor has them reset (KPR 0003, 12).
     pub async fn factor_session(&self, instance: Uuid, token: &str) -> Result<SessionInfo> {

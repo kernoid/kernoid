@@ -3159,7 +3159,7 @@
         "tags": [
           "account"
         ],
-        "summary": "Asks for an archive of everything kept about oneself, or for its erasure; needs a login not older than 15 minutes. An\nerasure ends every session within minutes; until its grace period is over, the administrators of the tenant can still\nwithdraw it – after that it cannot be undone. A tenant can switch off that its people ask for their erasure\n(`urn:kernoid:problem:own-erasure-off`; `GET /v1/account/privacy` says so beforehand).",
+        "summary": "Asks for an archive of everything kept about oneself, or for its erasure; needs a login not older than 15 minutes, for an\nerasure one that gave the account's own second factor, if it has one (`urn:kernoid:problem:mfa-required`). An\nerasure ends every session within minutes; until its grace period is over, the administrators of the tenant can still\nwithdraw it – after that it cannot be undone. A tenant can switch off that its people ask for their erasure\n(`urn:kernoid:problem:own-erasure-off`; `GET /v1/account/privacy` says so beforehand).",
         "operationId": "post_v1_account_privacy_requests",
         "requestBody": {
           "content": {
