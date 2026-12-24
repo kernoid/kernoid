@@ -183,7 +183,7 @@ fn by_purpose(tallies: Vec<(Purpose, Tally)>) -> BTreeMap<&'static str, Tally> {
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn everything_opens_with_the_new_main_key_alone(pool: PgPool) {
     let old = stores(&pool, "11", &[]);
-    kernoid_server::stores::migrate_parts(&pool, &old.config, true).await.unwrap();
+    kernoid_server::stores::migrate_parts(&pool, &old.config, false).await.unwrap();
     let (instance, tenant) = seed(&old).await;
 
     let both = stores(&pool, "22", &["11"]);
@@ -234,7 +234,7 @@ async fn everything_opens_with_the_new_main_key_alone(pool: PgPool) {
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn what_no_main_key_opens_is_counted_and_the_rest_goes_on(pool: PgPool) {
     let old = stores(&pool, "11", &[]);
-    kernoid_server::stores::migrate_parts(&pool, &old.config, true).await.unwrap();
+    kernoid_server::stores::migrate_parts(&pool, &old.config, false).await.unwrap();
     seed(&old).await;
     sqlx::query!("UPDATE account_totp SET secret_sealed = 'damaged'").execute(&pool).await.unwrap();
 
@@ -249,7 +249,7 @@ async fn what_no_main_key_opens_is_counted_and_the_rest_goes_on(pool: PgPool) {
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn the_runtime_role_counts_but_is_not_taken_for_the_owner(pool: PgPool) {
     let it = stores(&pool, "11", &[]);
-    kernoid_server::stores::migrate_parts(&pool, &it.config, true).await.unwrap();
+    kernoid_server::stores::migrate_parts(&pool, &it.config, false).await.unwrap();
     seed(&it).await;
     let _ = sqlx::query!("CREATE ROLE kernoid_test_runtime NOLOGIN").execute(&pool).await;
     sqlx::query!(r#"SELECT 1 AS "granted!" FROM kernoid_grant_runtime('kernoid_test_runtime')"#)
