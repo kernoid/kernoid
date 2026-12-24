@@ -1045,6 +1045,39 @@ fn a_new_generation_that_breaks_off_goes_on() {
 }
 
 #[test]
+fn what_was_sealed_again_leaves_no_gap() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    // The relay takes the phone's second record, but the phone never learns; then the stream gets a new generation.
+    house.phone.write(&space, &folder, &note("two")).unwrap();
+    house.phone_wire.does(|_, target, _| if target.ends_with("/records") { Do::LoseAnswer } else { Do::Pass });
+    let _ = house.phone.write(&space, &folder, &note("three"));
+    house.phone_wire.passes();
+    house.laptop.renew(&space, &folder).unwrap();
+    house.phone.sync(&space).unwrap();
+    house.phone.write(&space, &folder, &note("four")).unwrap();
+    for streams in [&mut house.laptop, &mut house.bob] {
+        let report = streams.sync(&space).unwrap();
+        assert_eq!((report.refused, report.missing), (0, 0), "{report:?}");
+        assert_eq!(titles(streams, &space, &folder), ["one", "two", "three", "four"]);
+    }
+}
+
+#[test]
+fn what_was_written_before_a_generation_of_ones_own_is_read() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    // The laptop makes a generation without having read what the phone wrote before it.
+    house.phone.write(&space, &folder, &note("two")).unwrap();
+    house.laptop.renew(&space, &folder).unwrap();
+    let report = house.laptop.sync(&space).unwrap();
+    assert_eq!((report.received, report.refused, report.missing), (1, 0, 0), "{report:?}");
+    assert_eq!(titles(&house.laptop, &space, &folder), ["one", "two"]);
+}
+
+#[test]
 fn an_explicit_renewal_goes_on_too() {
     let Some(url) = relay() else { return };
     let mut house = House::new(&url);

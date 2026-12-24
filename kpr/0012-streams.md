@@ -86,8 +86,9 @@ record = {
   `HKDF(key, "kernoid stream seal v1")`; the two tokens (section 4) are derived separately.
 - The payload of an `event` record is the program's event (section 12: clock, position in the device's chain, hash of
   the event before). Merging is union.
-- **Chains.** A reader that receives a record whose `previous` is not the last record it saw of that author in that
-  stream counts it (`StreamsReport::missing`): the relay omitted or reordered records.
+- **Chains.** A reader that receives a record whose `previous` it was not handed before, or one without `previous` of an
+  author it has records of in that stream, counts it (`StreamsReport::missing`): the relay omitted or reordered records.
+  Two records that name the same one are no gap: a record sealed again (section 11) names the one before the first.
 - **Generations.** A stream's first generation is made with the stream. A new generation is a record of kind
   `generation` in the stream, written under the **new** key, holding the previous key sealed with the new one; whoever
   has the newest key reads back to the beginning.
