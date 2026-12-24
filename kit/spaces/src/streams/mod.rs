@@ -245,9 +245,25 @@ impl<B: StreamBackend> Streams<B> {
         &self.store
     }
 
-    /// The spaces of streams on this device.
+    /// The spaces of streams on this device – without those it waits to be let into ([`Streams::waiting`]).
     pub fn spaces(&self) -> Result<Vec<SpaceId>, SyncError> {
-        Ok(self.store.stream_spaces()?)
+        let mut spaces = self.store.stream_spaces()?;
+        let waiting = self.waiting()?;
+        spaces.retain(|space| !waiting.contains(space));
+        Ok(spaces)
+    }
+
+    /// The spaces this device asked to join and is not let into yet, also after a restart: each becomes one of
+    /// [`Streams::spaces`] when it is synchronised – or, among peers, reaches the inviting device – after that device added
+    /// this one. [`Streams::forget`] gives up waiting.
+    pub fn waiting(&self) -> Result<Vec<SpaceId>, SyncError> {
+        let mut waiting = Vec::new();
+        for space in self.store.spaces_with_state()? {
+            if !self.state(&space)?.joined {
+                waiting.push(space);
+            }
+        }
+        Ok(waiting)
     }
 
     fn state(&self, space: &SpaceId) -> Result<State, SyncError> {

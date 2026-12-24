@@ -422,6 +422,8 @@ async fn what_a_node_keeps(_: PgPool, db: Db) {
         node.set_space_state(space, "first").unwrap();
         node.set_space_state(space, "second").unwrap();
         assert_eq!(node.space_state(space).unwrap().as_deref(), Some("second"));
+        assert_eq!(node.spaces_with_state().unwrap(), std::slice::from_ref(space));
+        assert!(other.spaces_with_state().unwrap().is_empty());
 
         let parent = Parent::Stream(stream.clone());
         node.add_parent(space, &below, &parent).unwrap();

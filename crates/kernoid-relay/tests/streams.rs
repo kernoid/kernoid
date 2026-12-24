@@ -1065,7 +1065,11 @@ async fn the_runtime_role_is_enough(pool: PgPool) {
         .unwrap();
     // Its accounts are made by the owner of the database, all else by the role.
     let (app, relay, founder) = relay(&pool, &as_role).await;
-    let remove = async || assert!(relay.remove_space(founder.tenant, space().as_str()).await.unwrap());
+    // The next part founds the space of the same identity: what notes that it was removed goes, which the role may not do.
+    let remove = async || {
+        assert!(relay.remove_space(founder.tenant, space().as_str()).await.unwrap());
+        run("DELETE FROM relay_removed_spaces".into()).await.unwrap();
+    };
     streams_are_read_and_written_with_their_tokens(app.clone()).await;
     remove().await;
     a_removed_device_gets_nothing_and_sealed_links_need_no_token(app.clone()).await;

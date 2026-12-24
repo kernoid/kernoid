@@ -59,6 +59,10 @@ pub enum SyncError {
     /// waits in its outbox ([`streams::Streams::sync`] sends it).
     #[error("the relay cannot be reached: {0}")]
     Unreachable(String),
+    /// The space is no longer at its relay: whoever runs the relay removed it, for good. The device keeps what it has,
+    /// also what waits to be sent; nobody else gets it ([`streams::Streams::forget`]).
+    #[error("the space was removed at its relay; this device keeps what it has")]
+    SpaceRemoved,
     /// The relay no longer has what this device had read from it or sent to it: most likely it was restored from a
     /// backup (KPR 0025, 2). Named are the streams it lost records of, which this device read on as far as it could;
     /// with none, it is the space's roster, and synchronising ended there. The device keeps what it has; nobody sends

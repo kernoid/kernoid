@@ -8,7 +8,10 @@ use kernoid_base::SpaceId;
 use kernoid_crypt::stream::StreamId;
 #[cfg(feature = "installation")]
 use kernoid_db::op::{all, any};
-use kernoid_db::{Collection, Db, Error, Field, Find, Index, Migrated, One, Part, Step, op::is};
+use kernoid_db::{
+    Collection, Db, Error, Field, Find, Index, Migrated, Object, One, Part, Step, Tx,
+    op::{self, is},
+};
 #[cfg(feature = "installation")]
 use uuid::Uuid;
 
@@ -122,6 +125,13 @@ pub(crate) fn space(space: &str) -> One {
     of("relay_spaces").at([space])
 }
 
+/// Notes that a space was removed, in the transaction that does it.
+pub(crate) async fn note_removed(tx: &mut Tx<'_>, space: &str) -> Result<(), kernoid_db::Error> {
+    let removed = Object::new().set("space", space).set("removed_at", op::now());
+    tx.insert(of("relay_removed_spaces"), removed).await?;
+    Ok(())
+}
+
 /// A stream of a space.
 pub(crate) fn stream(space: &SpaceId, stream: &StreamId) -> One {
     of("relay_streams").at([space.as_str(), stream.as_str()])
@@ -154,6 +164,8 @@ fn versions() -> Vec<Vec<Step>> {
             .field(Field::time("written_at"))
             .key(&["space"])
             .index(Index::new("by_tenant").up("tenant_id")),
+        // The identities of those that were removed.
+        of_a_space("relay_removed_spaces").field(Field::time("removed_at")).key(&["space"]).append_only(),
         of_a_space("relay_roster")
             .field(Field::int("seq"))
             .field(Field::bytes("canonical").max(ROSTER_RECORD))

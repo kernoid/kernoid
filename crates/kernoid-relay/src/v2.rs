@@ -52,7 +52,7 @@ use uuid::Uuid;
 use crate::{
     Code, MAX_BODY, MAX_REQUESTS, QUOTA_USED_UP, REQUEST_LIFETIME, Relay, RelayError,
     around::Place,
-    bad, forbidden, full, not_found, now, of_tenant, refused, removed, space_id,
+    bad, forbidden, full, not_found, now, of_tenant, refused, removed, space_id, space_removed,
     tables::{self, of, of_space, of_stream},
     wrong_token,
 };
@@ -148,11 +148,17 @@ impl Relay {
     async fn held(&self, scheme: &str, space: &SpaceId) -> Result<(Domain, Uuid), RelayError> {
         let domain = self.domain(scheme)?;
         let one = tables::space(space.as_str()).read(&["domain", "tenant_id"]);
-        let row = self.db.get(one).await?.ok_or_else(not_found)?;
+        let Some(row) = self.db.get(one).await? else { return Err(self.absent(space).await?) };
         if row.get::<String>("domain")? != scheme {
             return Err(not_found());
         }
         Ok((domain, row.get("tenant_id")?))
+    }
+
+    /// What is said of a space that is not here.
+    async fn absent(&self, space: &SpaceId) -> Result<RelayError, RelayError> {
+        let removed = self.db.get(of("relay_removed_spaces").at([space.as_str()])).await?.is_some();
+        Ok(if removed { space_removed() } else { not_found() })
     }
 
     /// The roster of a space: the one read last, with the records added since – a roster only grows, and a record
@@ -536,6 +542,9 @@ async fn add_roster_record(
         let held = relay.db.get(tables::space(space.as_str()).read(&["space"])).await?;
         if held.is_some() {
             return Err(refused(StatusCode::CONFLICT, "not the next record"));
+        }
+        if let error @ RelayError { status: StatusCode::GONE, .. } = relay.absent(&space).await? {
+            return Err(error);
         }
         // An account founds a space as its own, also on an open relay (a vault names the space it founded).
         let founder = match (relay.founders.founder(&extensions, &headers).await, relay.open_for) {

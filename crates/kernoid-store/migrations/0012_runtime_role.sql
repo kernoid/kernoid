@@ -86,6 +86,7 @@ BEGIN
 
     -- The relay (KPR 0012, 14): spaces are founded and removed with what they hold; requests to join come and go.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON relay_spaces, relay_requests TO %I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT ON relay_removed_spaces TO %I', runtime);
     -- The roster, streams, their tokens, records and originals are added and removed with their stream or space, never
     -- changed – but for the bytes a stream holds, counted as records and originals arrive (and the stream's row locked
     -- for it, `FOR UPDATE`, which needs an UPDATE right too). Spaces of destroyed vaults wait for the worker.

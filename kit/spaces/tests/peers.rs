@@ -43,7 +43,10 @@ fn invited(keeper: &PeerNode, at: SocketAddr, space: &SpaceId, name: &str, may: 
     let invitation = keeper.with(|s| s.invite_among_peers(space, &[at.to_string()], true, may)).unwrap();
     let mut new = device(name);
     assert_eq!(new.accept_among_peers(&invitation, None, Some(name)).unwrap(), *space);
+    // Asked for, and in the store: a program finds it again after a restart.
+    assert_eq!((new.waiting().unwrap(), new.spaces().unwrap()), (vec![space.clone()], vec![]));
     join(&mut new, space, &limits()).unwrap();
+    assert_eq!((new.waiting().unwrap(), new.spaces().unwrap()), (vec![], vec![space.clone()]));
     new
 }
 

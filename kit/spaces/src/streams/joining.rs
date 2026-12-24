@@ -156,7 +156,8 @@ impl<B: StreamBackend> Streams<B> {
 
     /// Asks to join a space with an invitation; the space arrives once the inviting device has added this one. If the
     /// relay cannot be reached, the request is kept: joining again with the invitation, or synchronising, sends the same
-    /// one again.
+    /// one again. Until this device is added, the space is one of [`Streams::waiting`], not of [`Streams::spaces`]:
+    /// synchronise it until [`StreamsReport::waiting`] is false.
     pub fn join(
         &mut self,
         invitation: &str,

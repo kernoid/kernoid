@@ -1221,6 +1221,80 @@ fn a_refusal_that_may_pass_is_not_final() {
     }
 }
 
+/// A relay that fails at one entry, for good, says so, and holds up nothing but what needs that entry.
+#[test]
+fn what_the_relay_fails_at_is_named_and_the_rest_goes_on() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    let root = house.phone.space_stream(&space).unwrap();
+    house.phone = house.phone.with_blobs(Arc::new(MemoryBlobs::new()));
+    let puts = Arc::new(Mutex::new(0));
+    let fails = |wire: &Wire| {
+        let puts = puts.clone();
+        wire.does(move |method, target, _| match method {
+            "PUT" if target.contains("/originals/") => {
+                *puts.lock().unwrap() += 1;
+                Do::Say(500, json!({ "error": "the database says no" }))
+            }
+            _ => Do::Pass,
+        });
+    };
+    fails(&house.phone_wire);
+    let parts = house.phone.put_original(&space, &folder, b"a picture").unwrap();
+    house.phone.write(&space, &folder, &note("of the picture")).unwrap();
+    house.phone.write(&space, &root, &note("elsewhere")).unwrap();
+    let delayed = house.phone.delayed(&space).unwrap();
+    assert_eq!(delayed.len(), 1, "{delayed:?}");
+    assert_eq!((&delayed[0].stream, delayed[0].kind.as_str(), &delayed[0].hashes), (&folder, "original", &parts));
+    assert!(delayed[0].reason.contains("500") && delayed[0].reason.contains("says no"), "{delayed:?}");
+    house.laptop.sync(&space).unwrap();
+    assert_eq!(titles(&house.laptop, &space, &root), ["elsewhere"]);
+    assert_eq!(titles(&house.laptop, &space, &folder), ["one"], "nothing before what it needs");
+    // Never given up.
+    for _ in 0..8 {
+        assert_eq!(house.phone.sync(&space).unwrap().queued, 2);
+    }
+    change_state(&house.phone, &space, |state| {
+        for held in state["held"].as_object_mut().unwrap().values_mut() {
+            held["since"] = json!(held["since"].as_u64().unwrap() - 30 * 86_400);
+        }
+    });
+    let report = house.phone.sync(&space).unwrap();
+    assert_eq!((report.queued, report.rejected.len()), (2, 0), "{report:?}");
+
+    // A relay that fails at everything is not asked about every entry.
+    let mut others = Vec::new();
+    for _ in 0..5 {
+        let other = house.phone.new_stream(&space, &Parent::Stream(root.clone())).unwrap();
+        house.phone.put_original(&space, &other, b"another picture").unwrap();
+        others.push(other);
+    }
+    *puts.lock().unwrap() = 0;
+    house.phone.sync(&space).unwrap();
+    assert_eq!(*puts.lock().unwrap(), 3);
+
+    house.phone_wire.passes();
+    let report = house.phone.sync(&space).unwrap();
+    assert_eq!((report.queued, report.rejected.len()), (0, 0), "{report:?}");
+    assert!(house.phone.delayed(&space).unwrap().is_empty());
+    house.laptop.sync(&space).unwrap();
+    assert_eq!(titles(&house.laptop, &space, &folder), ["one", "of the picture"]);
+    assert_eq!(house.laptop.original(&space, &folder, &parts).unwrap(), b"a picture");
+
+    // What is refused for good is named by its hash, too; also a signed event.
+    house.phone_wire.does(|_, _, _| Do::Fail);
+    let plain = house.phone.write(&space, &folder, &note("plain")).unwrap();
+    let signed = house.phone.write_signed(&space, &folder, &note("signed")).unwrap();
+    house.phone_wire.does(|method, target, _| match method {
+        "POST" if target.ends_with("/records") => Do::Say(400, json!({ "error": "not a record" })),
+        _ => Do::Pass,
+    });
+    let rejected = house.phone.sync(&space).unwrap().rejected;
+    let named: Vec<_> = rejected.iter().map(|rejected| rejected.hashes.clone()).collect();
+    assert_eq!(named, [vec![plain], vec![signed.id()]]);
+}
+
 /// What the relay means is in its code, whatever its words are.
 #[test]
 fn a_refusal_is_told_by_its_code() {

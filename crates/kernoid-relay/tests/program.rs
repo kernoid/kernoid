@@ -311,6 +311,35 @@ fn a_backup_is_a_relay() {
 }
 
 #[test]
+fn devices_are_told_that_their_space_was_removed() {
+    let folder = Folder::new();
+    let relay = folder.serve(&[("FOUNDING", "anyone")]);
+    let mut first = device("first");
+    let (space, _) = first.found(&relay.url(), None, None, None).unwrap();
+    let stream = first.space_stream(&space).unwrap();
+    write(&mut first, &space, &stream, "Kept");
+    let mut other = second(&mut first, &space);
+    let mut third = device("third");
+    third.join(&first.invite(&space, false).unwrap(), None, None).unwrap();
+    assert_eq!((third.spaces().unwrap(), third.waiting().unwrap()), (vec![], vec![space.clone()]));
+    folder.said(&["spaces", "remove", space.as_str()]);
+
+    for _ in 0..2 {
+        for device in [&mut first, &mut other, &mut third] {
+            let error = device.sync(&space).unwrap_err();
+            assert!(matches!(error, SyncError::SpaceRemoved), "{error}");
+        }
+    }
+    let error = first.write(&space, &stream, &json!({ "kind": "note", "title": "Late" })).unwrap_err();
+    assert!(matches!(error, SyncError::SpaceRemoved), "{error}");
+    assert_eq!(first.queued(&space).unwrap(), 1);
+    assert_eq!(titles(&first, &space, &stream), ["Kept", "Late"], "a device keeps what it has");
+    third.forget(&space).unwrap();
+    assert!(third.waiting().unwrap().is_empty());
+    relay.stop();
+}
+
+#[test]
 fn a_relay_older_than_its_devices_is_told_of() {
     let folder = Folder::new();
     let relay = folder.serve(&[("FOUNDING", "anyone")]);

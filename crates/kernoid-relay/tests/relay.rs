@@ -264,7 +264,12 @@ async fn large_originals_go_to_object_storage_and_leave_with_their_space(pool: P
     assert!(relay.relay.remove_space(relay.founder.tenant, space().as_str()).await.unwrap());
     let garbage = sqlx::query_scalar!("SELECT key FROM blob_garbage").fetch_all(&pool).await.unwrap();
     assert_eq!(garbage, [stored.blob.unwrap()]);
-    assert_eq!(relay.send("GET", &original, call(), vec![]).await.0, StatusCode::NOT_FOUND);
+    // Whoever asks is told that it was removed; one that never was here is not.
+    let (status, answer) = relay.send("GET", &original, call(), vec![]).await;
+    let answer: serde_json::Value = serde_json::from_slice(&answer).unwrap();
+    assert_eq!((status, answer["code"].as_str()), (StatusCode::GONE, Some("space_removed")));
+    let never = original.replace(space().as_str(), SpaceId::generate(9).as_str());
+    assert_eq!(relay.send("GET", &never, call(), vec![]).await.0, StatusCode::NOT_FOUND);
 }
 
 /// An object is garbage until the row that needs it is there. Sent several times at once, it is no garbage once one of

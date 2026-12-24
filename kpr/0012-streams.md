@@ -185,6 +185,7 @@ Below `/relay/<scheme>/v2/spaces/{space}/`:
   | `code` | Status | What it says |
   |---|---|---|
   | `removed` | 401 | the space has no such device (any more) |
+  | `space_removed` | 410 | the space was at the relay and was removed there (section 14) |
   | `clock` | 401 | the request was signed more than 300 seconds off the relay's time, which is `now` (seconds since 1970); said before anything about the device |
   | `deactivated` | 401 | the account of the device's person, or its tenant, is deactivated; the device is still one of the space |
   | `not_allowed` | 403 | the device may not do this, or nobody may |
@@ -222,7 +223,8 @@ receiving key is the one the roster published.
 **Invitations.** An invited device gets the permissions the invitation was made with (`invite_with`; `invite` gives
 `write` if the inviting device may write, otherwise nothing, i.e. reading), whatever its request asks for, and never
 more than the inviting device has when it adds it. The permissions stay with the inviting device; the invitation does
-not carry them. An invitation is good for 24 hours and once: the inviting device takes nobody in after that. A request
+not carry them. Until it is added, the invited device knows the space as one it waits for (`Streams::waiting`), also
+after a restart, and not among those it is in (`Streams::spaces`). An invitation is good for 24 hours and once: the inviting device takes nobody in after that. A request
 the roster's rules refuse is passed over. A person who asked to join checks that the roster gives the person the key its
 device made.
 
@@ -338,13 +340,20 @@ The protocol is unchanged; what changes is when a device sends.
   again unchanged after a break. When the relay refuses an entry because the stream moved on (403) or was renewed by
   another device at the same time (409), the device reads the space again – if its record came back, it was taken – and
   otherwise seals the entry anew, once.
-- **Refused for now** – another device registered a new generation and did not link its key yet, or the relay has no
-  room (`full`) – the entry waits, with everything that needs it: what follows of its stream, and links below it. Other
-  streams go on. `Streams::delayed` names such entries with what the relay said. One that waits for another device is
-  refused for good after a week and at least eight tries; one that waits for room is not.
+- **Refused for now** – another device registered a new generation and did not link its key yet, the relay has no
+  room (`full`), or it fails at the entry (a status of 500 or above, or 408) – the entry waits, with everything that
+  needs it: what follows of its stream, and links below it. Other streams go on: the order holds within a stream and
+  from a stream to what is linked below it, and nothing depends on it beyond that. `Streams::delayed` names such entries
+  with what the relay said. One that waits for another device is refused for good after a week and at least eight tries;
+  one that waits for room, or that the relay fails at, is not. A relay that fails at three entries fails at all: the
+  others are not tried that time.
 - **Refused for good** – `write` lost, the person taken out of the stream's audience, the stream purged – the entry
   leaves the outbox and is named in `StreamsReport::rejected`; what it wrote stays on the writing device only.
-- **Not sendable now** – the relay unreachable (`SyncError::Unreachable`), busy, too slow or failing – the entry waits
+- An entry is named by its stream, its kind and what the program knows it by: the hash of the event, or those of the
+  original's parts.
+- **The space was removed at the relay** (`space_removed`) – every operation that asks the relay says so
+  (`SyncError::SpaceRemoved`). The device keeps what it has, also what waits.
+- **Not sendable now** – the relay unreachable (`SyncError::Unreachable`), or asking for patience (429) – the entry waits
   (`StreamsReport::queued`, `Streams::queued`); the operation does not fail.
 - **A wrong clock.** The relay refuses a request signed more than five minutes off its own time as such (`clock`,
   section 5), and the device says that its clock is wrong, and by how much. A vault a device was removed from is forgotten there only when nothing waits in its outbox; what waits
@@ -438,7 +447,10 @@ device whose person's account, or its tenant, is deactivated (`401`).
 (`kernoid_spaces::streams::EVENT`), which sealed is below that; larger content is an original.
 
 **Administration.** A tenant's spaces (identity, scheme, founder, size, last write) can be listed and removed: REST
-`/v1/relay/spaces`, GraphQL `relaySpaces` and `removeRelaySpace`, CLI `kernoid relay`.
+`/v1/relay/spaces`, GraphQL `relaySpaces` and `removeRelaySpace`, CLI `kernoid relay`. Of a removed space – by an
+administrator, with its vault or with the account that was alone in it – the relay keeps the identity and the time, and
+nothing else (table `relay_removed_spaces`). It answers every request for it with `space_removed`, and nobody founds a
+space of that identity there again. So a device tells a space that was removed from a relay that lost it (KPR 0025, 2).
 
 ## 15. A server as a node
 

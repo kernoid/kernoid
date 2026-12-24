@@ -86,7 +86,7 @@ installation's, and needs no PostgreSQL. Its spaces belong to one tenant.
 **A relay restored from a backup** gives positions a second time (KPR 0012, 5), and what was written after the backup is not
 sent again. A device notices without the relay's help: with every synchronisation it asks for the last roster record and
 for the last record of each stream it keeps once more. Where the relay has none there, or another one, the device MUST tell its program
-(`SyncError::RelayBehind`). If it is the roster, synchronising ends there, before the outbox and the streams; if it is a stream, it reads on what comes after
+(`SyncError::RelayBehind`) – unless the relay says that the space was removed (KPR 0012, 14). If it is the roster, synchronising ends there, before the outbox and the streams; if it is a stream, it reads on what comes after
 its position, which may leave out what the relay put at positions used before. It does not notice: a stream the relay no
 longer knows, which looks like a purged one; a stream whose last record it had refused; originals; and a device added after the
 backup is told that it was removed. **OPEN:** giving a relay back what it lost (below).
