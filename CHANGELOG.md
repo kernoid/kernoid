@@ -23,9 +23,11 @@ started](https://kernoid.dev/getting-started/). What is not there yet: [Roadmap]
 - **One account** for mail, calendars, files and every program that logs in with it; each service is given on its own,
   by rule or by hand, so that there are accounts with calendars and no mailbox. Instances hold tenants, tenants hold
   domains, groups, roles and projects (KPR 0001, KPR 0003).
-- **Login** with password, TOTP, passkeys and recovery codes; the tenant decides who needs a second factor. An account
-  that has one needs it to change how it logs in, too. Forgotten passwords by one-time link, where the tenant allows it;
-  attempts are bounded, also side by side.
+- **Login** with password, TOTP, passkeys and recovery codes; whoever has set up a second factor is asked for it, and
+  tenant and application can require one. After a login at another provider it is asked for only where it is required
+  and the provider did not say that it asked for one. Changing how one logs in always needs the account's own. Forgotten
+  passwords by one-time link, where the tenant allows it; attempts are bounded, also side by side.
+- **What is open ends with its login:** event streams, WebSockets, IMAP connections that idle and push subscriptions.
 - **OpenID Connect provider** (KPR 0023): authorization code with PKCE, device flow, refresh tokens, introspection,
   front- and back-channel logout. Whoever wants a person's mail or data (`mail`, `urn:kernoid:data`,
   `urn:kernoid:data:tasks`) needs that person's consent, whatever the application's settings say;
@@ -84,8 +86,9 @@ started](https://kernoid.dev/getting-started/). What is not there yet: [Roadmap]
 ### Administration, privacy and limits
 
 - **One administration API** in REST and GraphQL, mostly also on the command line (KPR 0024): pages with cursors, whole
-  objects as answers, `ETag` and `If-Match`, idempotency keys, problems a program can read. Nobody grants what they do
-  not hold, nor changes the logins of stronger accounts or opens their data.
+  objects as answers, `ETag` and `If-Match`, idempotency keys, problems a program can read; what a request names and
+  kernoid does not know is refused. Nobody grants what they do not hold, nor changes the logins of stronger accounts or
+  opens their data.
 - **Deleting for good:** accounts and tenants, through every store, and again after an older backup is restored.
 - **Privacy** (KPR 0020): export, erasure, restriction, holds, retention and consents, by the administration and by
   people themselves. What a hold covers cannot be deleted for good.
@@ -96,8 +99,8 @@ started](https://kernoid.dev/getting-started/). What is not there yet: [Roadmap]
 ### SDKs and crates
 
 - **`@kernoid/sdk`** (TypeScript, npm) and **`kernoid_sdk`** (Flutter, pub.dev), both MIT: login, typed JMAP, a copy
-  kept in step, push, and a to-do app as the example. Begin with [Connect your
-  app](https://kernoid.dev/connect-your-app/).
+  kept in step, push, and a to-do app as the example; `@kernoid/sdk/testing` stands in for a server in tests. Begin with
+  [Connect your app](https://kernoid.dev/connect-your-app/).
 - **The kit** (`kit/`, MIT, crates.io): `kernoid-client`, `kernoid-spaces`, `kernoid-crypt`, `kernoid-access`,
   `kernoid-jobs`, `kernoid-search`, `kernoid-proof`, `kernoid-http` and more.
 - **For servers** (AGPL): `kernoid-auth` for logging in; `kernoid-platform` with access, jobs, limits, notifications,
@@ -115,6 +118,7 @@ started](https://kernoid.dev/getting-started/). What is not there yet: [Roadmap]
 - **TLS** by itself, with certificates from files or an ACME CA, or behind a proxy. **A proxy has to be named** in
   `http.trusted_proxies`, and only the headers named by `http.forwarded_headers` are read: `X-Forwarded-*`, unless told
   otherwise ([Operations](https://kernoid.dev/operations/#tls-and-reverse-proxies)).
+- **Certificates of one's own CA** for what kernoid calls: `outbound.ca_roots`.
 - **Modules** for virus scanning (ClamAV) and video meetings (Jitsi); health, metrics and traces.
 - kernoid's own parsers – mail, calendars, HTML, XML, certificates and more – are bounded in time and memory and fuzzed
   weekly.
