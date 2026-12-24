@@ -50,7 +50,7 @@ pub enum SyncError {
     Refused {
         /// The HTTP status.
         status: u16,
-        /// Why, if the relay says so: those up to 0.10.0 do not.
+        /// Why, if the relay says so; what stands before one does not.
         code: Option<RefusalCode>,
         /// Why, for a person to read.
         message: String,

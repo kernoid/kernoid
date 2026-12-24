@@ -185,15 +185,8 @@ impl<B: StreamBackend> Streams<B> {
         let client = Client::new(&self.transport, &relay, self.domain, &keys);
         let mut report = StreamsReport::default();
         let before = self.store.roster(self.domain, space)?;
-        // A device that came to the space before 0.7.0 knows it by the roster it holds.
         if state.founding.is_none() {
-            let Some(founding) = before.founding() else {
-                return Err(state_error(
-                    "asked to join with an invitation that does not name the roster: ask for a new one",
-                ));
-            };
-            state.founding = Some(founding.hex());
-            self.save_state(space, &state)?;
+            return Err(state_error("this device does not know what the space's roster begins with"));
         }
         let mut roster = match self.fetch_roster(&client, space, &before, state.founding.as_deref()) {
             // The relay hands the roster to the space's devices alone: one it no longer knows was removed.

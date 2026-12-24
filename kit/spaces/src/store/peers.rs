@@ -21,11 +21,7 @@ use super::Backend as _;
 use super::streams::identity;
 use super::{Store, StoreError};
 
-/// What version 6 adds to version 5.
-#[cfg(feature = "sqlite")]
-pub(crate) const SIZES: &str = "ALTER TABLE peer_originals ADD COLUMN size INTEGER NOT NULL DEFAULT 0;";
-
-/// Version 5: spaces among peers.
+/// The tables of spaces among peers.
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS peer_roster (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,

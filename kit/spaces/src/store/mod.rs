@@ -80,7 +80,7 @@ pub enum StoreError {
 }
 
 /// The version of the schema, kept in `user_version`.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 1;
 
 #[cfg(feature = "sqlite")]
 const SCHEMA: &str = "
@@ -140,7 +140,7 @@ fn connect(path: &Path) -> Result<Connection, StoreError> {
         if named {
             // Made here, so that it is never readable by others. What goes wrong SQLite says below.
             let _ = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path);
-            // One of before, and what lies beside it.
+            // One that others may read, and what lies beside it.
             for beside in ["", "-wal", "-shm"] {
                 let mut file = path.as_os_str().to_owned();
                 file.push(beside);
@@ -203,8 +203,7 @@ impl Store {
         Self::prepare(Connection::open_in_memory()?, None)
     }
 
-    /// A store in memory with what `bytes` holds – a whole database as [`Store::to_bytes`] gave it –, brought to this
-    /// version. Where a program keeps it elsewhere than in a file: a web page's IndexedDB.
+    /// A store in memory with what `bytes` holds – a whole database as [`Store::to_bytes`] gave it. Where a program keeps it elsewhere than in a file: a web page's IndexedDB.
     #[cfg(feature = "serialize")]
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, StoreError> {
         let mut connection = Connection::open_in_memory()?;
@@ -245,7 +244,7 @@ impl Store {
             return Err(StoreError::Version(version));
         }
         if version < SCHEMA_VERSION {
-            Self::upgrade(&connection)?;
+            Self::create(&connection)?;
         }
         let mut store = Store {
             connection,
@@ -264,24 +263,12 @@ impl Store {
         Ok(store)
     }
 
-    /// Brings the schema to this version, all of it or nothing: a store is never left between two versions.
-    fn upgrade(connection: &Connection) -> Result<(), StoreError> {
+    /// Makes the tables, all of them or none.
+    fn create(connection: &Connection) -> Result<(), StoreError> {
         // Writing from the start, so that of two programs opening one store the second waits and finds it done.
         let step = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-        step.execute_batch(SCHEMA)?;
-        // Version 2: the tables of streams (KPR 0012), added beside those of 1.
-        step.execute_batch(streams::SCHEMA)?;
-        // Version 3: the outbox of streams – what waits for the relay.
-        step.execute_batch(streams::OUTBOX)?;
-        // Version 4: streams that wait to be purged.
-        if step.prepare("SELECT purging FROM streams").is_err() {
-            step.execute_batch(streams::PURGING)?;
-        }
-        // Version 5: spaces among peers.
-        step.execute_batch(peers::SCHEMA)?;
-        // Version 6: how large the parts of originals are that were fetched from others.
-        if step.prepare("SELECT size FROM peer_originals").is_err() {
-            step.execute_batch(peers::SIZES)?;
+        for tables in [SCHEMA, streams::SCHEMA, peers::SCHEMA] {
+            step.execute_batch(tables)?;
         }
         step.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         step.commit()?;
@@ -456,65 +443,34 @@ mod tests {
             store.set_setting(None, "device", "laptop").unwrap();
             assert!(modes().len() > 1 && modes().iter().all(|mode| *mode == 0o600), "{:?}", modes());
         }
-        // One made before.
+        // One that others may read.
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         let store = Store::open(&file).unwrap();
         assert!(modes().iter().all(|mode| *mode == 0o600), "{:?}", modes());
         assert_eq!(store.setting(None, "device").unwrap().as_deref(), Some("laptop"));
     }
 
-    /// An upgrade that fails halfway leaves the store as it was.
+    /// Tables that cannot be made all leave the database as it was.
     #[test]
-    fn a_store_is_upgraded_whole_or_not_at_all() {
+    fn a_store_is_made_whole_or_not_at_all() {
         let scratch = Scratch::new("halfway");
         let file = scratch.0.join("spaces.sqlite");
         let tables = |connection: &Connection| -> i64 {
             connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0)).unwrap()
         };
         let connection = Connection::open(&file).unwrap();
-        connection.execute_batch(SCHEMA).unwrap();
-        // In the way of a step near the end.
-        connection.execute_batch("CREATE VIEW peer_originals AS SELECT 1 AS x; PRAGMA user_version = 1;").unwrap();
-        let before = tables(&connection);
+        // In the way of a table near the end.
+        connection.execute_batch("CREATE VIEW peer_originals AS SELECT 1 AS x;").unwrap();
         assert!(Store::open(&file).is_err());
-        assert_eq!(tables(&connection), before);
+        assert_eq!(tables(&connection), 1);
         connection.execute_batch("DROP VIEW peer_originals;").unwrap();
         drop(connection);
         Store::open(&file).unwrap();
     }
 
     #[test]
-    fn a_store_of_version_5_gets_the_sizes_of_originals() {
-        let scratch = Scratch::new("version5");
-        let file = scratch.0.join("spaces.sqlite");
-        let old = "ALTER TABLE peer_originals DROP COLUMN size; PRAGMA user_version = 5;
-                   INSERT INTO peer_originals (space, stream, hash) VALUES ('s', 't', 'h');";
-        Store::open(&file).unwrap().connection().execute_batch(old).unwrap();
-        let store = Store::open(&file).unwrap();
-        let kept: i64 = store.connection().query_row("SELECT size FROM peer_originals", [], |row| row.get(0)).unwrap();
-        assert_eq!(kept, 0);
-    }
-
-    #[test]
-    fn a_store_of_version_2_gets_the_outbox() {
-        let scratch = Scratch::new("version2");
-        let file = scratch.0.join("spaces.sqlite");
-        {
-            // A store as 0.7.0 left it: the tables of 1 and 2, `user_version` 2.
-            let connection = Connection::open(&file).unwrap();
-            connection.execute_batch(SCHEMA).unwrap();
-            connection.execute_batch(streams::SCHEMA).unwrap();
-            connection.execute_batch("PRAGMA user_version = 2;").unwrap();
-            connection
-                .execute("INSERT INTO stream_events (space, stream, hash, canonical) VALUES ('s', 't', 'h', x'00')", [])
-                .unwrap();
-        }
-        let store = Store::open(&file).unwrap();
-        let version: i64 = store.connection().query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, SCHEMA_VERSION);
-        let kept: i64 =
-            store.connection().query_row("SELECT count(*) FROM stream_events", [], |row| row.get(0)).unwrap();
-        assert_eq!(kept, 1, "what was there stays");
+    fn the_outbox_keeps_its_order_and_what_was_made() {
+        let store = Store::in_memory().unwrap();
         let stream = StreamId::generate();
         let first = store.enqueue(&space(1), &stream, "event", b"{}").unwrap();
         let second = store.enqueue(&space(1), &stream, "link", b"{}").unwrap();

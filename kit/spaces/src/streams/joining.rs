@@ -31,16 +31,11 @@ pub(super) struct Invited {
     pub(super) made: u64,
     /// A new person, or a device of this device's person.
     pub(super) new_person: bool,
-    /// What the invited device may once it is added – none: reading. Invitations of before 0.8.2 gave `write`.
-    #[serde(default = "write_only")]
+    /// What the invited device may once it is added – none: reading.
     permissions: Vec<Permission>,
     /// Among peers: the device it was used by, which may ask again after a break.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) used: Option<String>,
-}
-
-fn write_only() -> Vec<Permission> {
-    vec![Permission::Write]
 }
 
 /// The recovery code of a person added from here.
@@ -74,7 +69,7 @@ pub(super) fn parse_invitation(text: &str) -> Result<Invitation, SyncError> {
     let (relay, rest) = text.trim().split_once("#streams=").ok_or_else(invalid)?;
     let mut parts = rest.split('.');
     let (space, secret, kind, founding) = (parts.next(), parts.next(), parts.next(), parts.next());
-    // An invitation without the roster's first record is one of before 0.7.0: it cannot tell the space from a forgery.
+    // Without the roster's first record nothing tells the space from a forgery.
     let founding: [u8; 32] = from_base64url(
         founding
             .ok_or_else(|| state_error("an invitation that does not name the roster it is for: ask for a new one"))?,
