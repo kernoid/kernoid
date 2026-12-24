@@ -172,8 +172,8 @@ pub(crate) struct PrivacyHoldView {
     /// … or one object, by its id: a message, thread or mailbox, a file, folder or vault, a calendar, task list or address
     /// book, an entry of one, or a space. When its account is erased, what is of the same kind is kept with it.
     object: Option<String>,
-    /// The kind of data the object is of, as the inventory names it; nothing else of the object is told. None for holds
-    /// set before 0.10.
+    /// The kind of data the object is of, as the inventory names it; nothing else of the object is told. None if
+    /// nothing knew the object when the hold was set.
     object_kind: Option<String>,
     reason: String,
     /// None: until it is lifted.
