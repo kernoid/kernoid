@@ -806,7 +806,7 @@ impl Oidc {
     /// Exchanges a refresh token for new tokens and the next refresh token. A refresh token is used once: one that
     /// comes back after it was used has been copied, and every token of its login is revoked (RFC 9700, 4.14.2).
     /// An offline one (`offline_access`) does not need its session, but the consent it was given on; so do the scopes
-    /// that reach a person's data ([`PERSONAL_SCOPES`]), also in a token from before consent was asked for them.
+    /// that reach a person's data ([`PERSONAL_SCOPES`]).
     async fn refresh(&self, instance: &InstanceInfo, request: &TokenRequest) -> Result<TokenResponse> {
         let client_id = request.client_id.as_deref().ok_or(OidcError::InvalidClient)?;
         let client = self.authenticate_client(instance.id, client_id, request.client_secret.as_deref()).await?;

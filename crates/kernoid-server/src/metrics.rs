@@ -229,7 +229,7 @@ fn number(value: f64) -> String {
 mod tests {
     use super::*;
 
-    /// The output of the `metrics` facade's recorder before kernoid's own interface replaced it, unchanged.
+    /// Prometheus' text format, as the `metrics` facade's recorder writes it.
     #[test]
     fn counters_gauges_and_histograms_are_rendered_in_the_text_format() {
         let handle = Handle::default();

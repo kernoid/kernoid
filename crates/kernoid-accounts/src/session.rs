@@ -723,9 +723,9 @@ mod tests {
         }
     }
 
-    /// Session tokens stored before are found by the same hash: SHA-256 of the whole token.
+    /// The hash a session is found by, pinned: SHA-256 of the whole token.
     #[test]
-    fn token_hashes_stay_as_they_were() {
+    fn token_hashes_stay_the_same() {
         assert_eq!(
             kernoid_codec::base64::hex::encode(lookup_hash("ks1.0193a2b4-0000-7000-8000-000000000001.abc")),
             "9f2283995cb3b23c26f39831ca105923b637674cfd0d7613e3a82cb479108164"
