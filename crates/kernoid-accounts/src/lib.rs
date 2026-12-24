@@ -64,7 +64,7 @@ pub mod version;
 pub mod webhooks;
 
 pub use address::{Address, InvalidAddress};
-pub use dns::{DnsResolver, TxtLookup};
+pub use dns::{DnsResolver, TxtLookup, system_resolver};
 pub use domain::{DomainName, InvalidDomain};
 pub use password::{MAX_BYTES as PASSWORD_MAX_BYTES, MIN_CHARS as PASSWORD_MIN_CHARS};
 

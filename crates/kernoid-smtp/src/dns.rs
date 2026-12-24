@@ -20,6 +20,7 @@ use hickory_resolver::{
     net::NetError,
     proto::rr::{Name, RData, RecordType},
 };
+use kernoid_accounts::system_resolver;
 
 /// A cached answer: records, or a negative answer (RFC 2308).
 pub type Answer<T> = Result<Vec<T>, Negative>;
@@ -149,11 +150,10 @@ pub fn absolute(name: &str) -> String {
 }
 
 impl Dns {
-    /// The system's resolvers (`/etc/resolv.conf`), one of them validating DNSSEC.
+    /// The system's resolvers, one of them validating DNSSEC.
     pub fn from_system() -> Result<Self, String> {
-        let resolver =
-            TokioResolver::builder_tokio().and_then(|builder| builder.build()).map_err(|error| error.to_string())?;
-        let mut builder = TokioResolver::builder_tokio().map_err(|error| error.to_string())?;
+        let resolver = system_resolver()?.build().map_err(|error| error.to_string())?;
+        let mut builder = system_resolver()?;
         builder.options_mut().validate = true;
         let dnssec = builder.build().map_err(|error| error.to_string())?;
         let mut dns = Self::with(Some(resolver));
