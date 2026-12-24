@@ -155,7 +155,6 @@ impl Embedded {
         let identity = jobs::IdentityWork {
             identity: Identity::new(stores.events.clone()),
             oidc,
-            db: stores.db.clone(),
             config: config.oidc.clone(),
             orderer: acme::serving::orderer(&stores)?,
         };

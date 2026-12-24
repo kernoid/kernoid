@@ -22,7 +22,6 @@ fn work(pool: &PgPool) -> IdentityWork {
     IdentityWork {
         identity: Identity::with_secrets(events.clone(), main.clone()),
         oidc: Oidc::new(events, main, "https"),
-        db: pool.clone(),
         config: kernoid_config::Oidc::default(),
         orderer: None,
     }
@@ -152,7 +151,7 @@ async fn a_programs_jobs_run_in_the_same_worker(pool: PgPool) {
 async fn the_handlers_say_done(pool: PgPool) {
     let work = work(&pool);
     assert_eq!(jobs::logout_notifications(&work.oidc).await, Outcome::Done);
-    assert_eq!(jobs::rotate_keys(&work.oidc, &pool, &work.config).await, Outcome::Done);
+    assert_eq!(jobs::rotate_keys(&work.oidc, &work.config).await, Outcome::Done);
 }
 
 /// An alert of a task from the schedule to its person (KPR 0004, 15): the message for event streams, the push, and for

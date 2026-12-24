@@ -17,7 +17,6 @@ pub(crate) async fn start(process: &mut Process) -> error::Result<()> {
     let identity = IdentityWork {
         identity: Identity::new(stores.events.clone()),
         oidc: process.oidc.clone(),
-        db: stores.db.clone(),
         config: config.oidc.clone(),
         orderer: process.orderer.take(),
     };
