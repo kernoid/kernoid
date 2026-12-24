@@ -6,8 +6,8 @@
 //! One object per `UID`: the series (or single event or task) with its overrides as `recurrenceOverrides` – a
 //! component with `RECURRENCE-ID` becomes the patch of what it changes, an `RDATE` an empty patch, an `EXDATE`
 //! `{"excluded": true}`. Times keep their zone: a `TZID` becomes its IANA name, UTC `Etc/UTC`, a floating time no
-//! `timeZone`, a date `showWithoutTime`; a zone only the calendar's `VTIMEZONE` defines is converted to UTC (OPEN:
-//! `timeZones`). What has no JSCalendar property is kept: properties in `iCalProps` (`[name, params, "unknown",
+//! `timeZone`, a date `showWithoutTime`; a zone only the calendar's `VTIMEZONE` defines is the IANA zone with the same
+//! changes ([`Zones`]), and without one converted to UTC, which [`nameless_zone`] tells of what repeats. What has no JSCalendar property is kept: properties in `iCalProps` (`[name, params, "unknown",
 //! value]`, the value as written) and components in `iCalComponents` (their text), so that they go back unchanged. What
 //! a Task has of its own is in [`crate::task`].
 //! Back to iCalendar, every override is a whole component, and each IANA zone used gets its `VTIMEZONE`.
@@ -183,6 +183,21 @@ pub fn from_icalendar(calendar: &Component) -> Vec<Object> {
     out
 }
 
+/// The `TZID` of a time zone without an IANA name that something of `calendar` repeats in. Its object is in UTC, where a
+/// series is another one once the clocks change: such an object is to be read, not to be written back.
+pub fn nameless_zone(calendar: &Component) -> Option<String> {
+    let zones = Zones::of(calendar);
+    let repeats = |component: &&Component| {
+        ["RRULE", "RDATE", "RECURRENCE-ID"].iter().any(|name| component.property(name).is_some())
+    };
+    calendar.schedulable().filter(repeats).find_map(|component| {
+        let times = component.properties.iter().filter(|property| {
+            ["DTSTART", "DTEND", "DUE", "RDATE", "EXDATE", "RECURRENCE-ID"].iter().any(|name| property.is(name))
+        });
+        times.filter_map(|time| time.param("TZID")).find(|tzid| zones.iana_name(tzid).is_none()).map(str::to_owned)
+    })
+}
+
 /// What JSCalendar calls instances of `calendar` ([`crate::expand`]): the recurrence id of each as a `LocalDateTime` in
 /// the zone of its series – its key in `recurrenceOverrides` –, or `None` for what does not repeat.
 pub fn recurrence_keys(calendar: &Component, instances: &[Instance]) -> Vec<Option<String>> {
@@ -240,7 +255,10 @@ impl Frame {
         let start = start_of(component);
         let zone = match &start {
             Some(Time::Utc(_)) => Some(TimeZone::UTC),
-            Some(Time::Zoned(_, tzid)) => Some(zones.get(tzid).unwrap_or(TimeZone::UTC)),
+            // Shown in UTC when it has no name (`local_and_zone`), and so are the times of its instances.
+            Some(Time::Zoned(_, tzid)) => {
+                Some(zones.iana_name(tzid).and_then(|_| zones.get(tzid)).unwrap_or(TimeZone::UTC))
+            }
             _ => None,
         };
         Frame { start, zone }
@@ -371,7 +389,7 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
                 }
                 _ => extra.push(property),
             },
-            "JSPROP" if task => js_props.push(property),
+            "JSPROP" => js_props.push(property),
             "SHOW-WITHOUT-TIME" if task => {}
             "SUMMARY" => insert_text(&mut object, "title", property),
             "DESCRIPTION" if !object.contains_key("description") => insert_text(&mut object, "description", property),
@@ -1495,10 +1513,9 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
             }
         }
     }
-    if task {
-        let lost = task::lost(object, &component_object(&component, &Zones::default()));
-        component.properties.extend(lost);
-    }
+    let read = component_object(&component, &Zones::default());
+    let lost = if task { task::lost(object, &read) } else { task::lost_whole(object, &read) };
+    component.properties.extend(lost);
     Ok(component)
 }
 
@@ -1819,12 +1836,80 @@ mod tests {
         assert_eq!(objects[0]["timeZone"], "Europe/Berlin");
         assert_eq!(objects[0]["duration"], "PT30M");
         assert!(back.to_string().contains("DTSTART;TZID=Europe/Berlin:20261105T090000"));
-        let custom = text.replace("W. Europe Standard Time", "Custom");
-        let (objects, _) = round(&custom);
-        assert_eq!(
-            (objects[0]["start"].as_str(), objects[0]["timeZone"].as_str()),
-            (Some("2026-11-05T08:00:00"), Some("Etc/UTC"))
-        );
+    }
+
+    /// A daily series over the end of summer time in a zone of the calendar's own: one instance left out, one moved.
+    fn own_zone(summer: &str, winter: &str) -> String {
+        format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Home\r\nBEGIN:DAYLIGHT\r\nDTSTART:19810329T020000\r\n\
+             TZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nRRULE:FREQ=YEARLY;{summer}\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\n\
+             DTSTART:19961027T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nRRULE:FREQ=YEARLY;{winter}\r\n\
+             END:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:s\r\nDTSTAMP:20261001T000000Z\r\n\
+             DTSTART;TZID=Home:20261023T090000\r\nDTEND;TZID=Home:20261023T100000\r\nRRULE:FREQ=DAILY;COUNT=6\r\n\
+             EXDATE;TZID=Home:20261026T090000\r\nSUMMARY:Series\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\n\
+             DTSTAMP:20261001T000000Z\r\nRECURRENCE-ID;TZID=Home:20261027T090000\r\nDTSTART;TZID=Home:20261027T140000\r\n\
+             DTEND;TZID=Home:20261027T150000\r\nSUMMARY:Series\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    }
+
+    fn starts(calendar: &Component) -> Vec<String> {
+        let mut found: Vec<_> = crate::expand::expand(calendar, &TimeZone::UTC, None, 100)
+            .instances
+            .into_iter()
+            .map(|instance| format_utc(instance.start))
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn a_series_in_a_zone_of_its_own_stays_where_it_is() {
+        let text = own_zone("BYDAY=-1SU;BYMONTH=3", "BYDAY=-1SU;BYMONTH=10");
+        let calendar = crate::ical::parse(&text).unwrap();
+        let expected = [
+            "2026-10-23T07:00:00Z",
+            "2026-10-24T07:00:00Z",
+            "2026-10-25T08:00:00Z",
+            "2026-10-27T13:00:00Z",
+            "2026-10-28T08:00:00Z",
+        ];
+        assert_eq!(starts(&calendar), expected);
+        let (objects, back) = round(&text);
+        assert_eq!(objects[0]["timeZone"], "Europe/Berlin");
+        assert_eq!(objects[0]["recurrenceOverrides"]["2026-10-26T09:00:00"], json!({ "excluded": true }));
+        assert_eq!(objects[0]["recurrenceOverrides"]["2026-10-27T09:00:00"], json!({ "start": "2026-10-27T14:00:00" }));
+        assert_eq!(starts(&back), expected);
+        assert_eq!(nameless_zone(&calendar), None);
+    }
+
+    #[test]
+    fn a_series_in_a_zone_without_a_name_is_told() {
+        let text = own_zone("BYDAY=1MO;BYMONTH=2", "BYDAY=1MO;BYMONTH=10");
+        let calendar = crate::ical::parse(&text).unwrap();
+        assert_eq!(nameless_zone(&calendar).as_deref(), Some("Home"));
+        // Its instances are named in the zone it is shown in.
+        let (objects, _) = round(&text);
+        assert_eq!((&objects[0]["start"], &objects[0]["timeZone"]), (&json!("2026-10-23T08:00:00"), &json!("Etc/UTC")));
+        assert!(objects[0]["recurrenceOverrides"].get("2026-10-27T08:00:00").is_some(), "{objects:?}");
+        // What happens once is the same instant in any zone.
+        let mut once = calendar.clone();
+        once.components.truncate(2);
+        once.components[1].remove("RRULE");
+        assert_eq!(nameless_zone(&once), None);
+    }
+
+    #[test]
+    fn what_icalendar_has_no_word_for_is_kept() {
+        let event = json!({
+            "@type": "Event", "uid": "k", "title": "x", "start": "2026-11-02T10:00:00", "timeZone": "Europe/Berlin",
+            "locale": "de", "example.com:mood": { "a/b": [1, true, "\u{e4}, \"q\""] },
+        });
+        let event = event.as_object().unwrap().clone();
+        let text = to_icalendar(std::slice::from_ref(&event), "p").unwrap().to_string();
+        let read = from_icalendar(&crate::ical::parse(&text).unwrap()).remove(0);
+        for (key, value) in &event {
+            assert_eq!(read.get(key), Some(value), "{key}: {text}");
+        }
     }
 
     #[test]

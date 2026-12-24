@@ -5,6 +5,8 @@
 use kernoid_pim::{ical, jscalendar, jscontact, vcard};
 use serde_json::{Map, Value};
 
+use crate::method::SetError;
+
 /// A vCard as a JSContact Card object.
 pub(crate) fn card_to_json(text: &str) -> Option<Map<String, Value>> {
     let card = vcard::parse(text).ok()?;
@@ -56,6 +58,17 @@ pub(crate) fn json_to_event(object: &Map<String, Value>) -> Result<String, Strin
     let calendar = jscalendar::to_icalendar(std::slice::from_ref(object), kernoid_groupware::PROD_ID)
         .map_err(|error| error.to_string())?;
     Ok(calendar.to_string())
+}
+
+/// Refuses a change to what repeats in a time zone that JSCalendar cannot name: written back, it would happen at other
+/// times.
+pub(crate) fn keeps_its_times(calendar: &ical::Component) -> Result<(), SetError> {
+    match jscalendar::nameless_zone(calendar) {
+        Some(zone) => Err(SetError::forbidden(format!(
+            "it repeats in a time zone of its own, {zone}, that is none of the IANA database: change it over CalDAV"
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// Applies a patch (RFC 8620, 5.3): keys are JSON pointers, `null` removes.

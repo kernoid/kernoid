@@ -10,10 +10,10 @@ use kernoid_pim::{task, time};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{MAX_EXPANDED, Stored, zone_argument};
+use super::{MAX_EXPANDED, Stored};
 use crate::{
     instances,
-    method::{Object, Page, comparators, filter, matches},
+    method::{Object, Page, comparators, date_in, filter, matches, zone_argument},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -54,10 +54,7 @@ impl Condition {
     fn new(key: &str, value: &Value, zone: &TimeZone, context: &Context<'_>) -> Result<Self, MethodError> {
         let wrong = |what: &str| MethodError::invalid(format!("{key} is {what}"));
         let text = || value.as_str().ok_or_else(|| wrong("a string"));
-        let date = || {
-            let local = value.as_str().and_then(time::parse_local);
-            local.map(|local| time::to_timestamp(zone, local).as_second()).ok_or_else(|| wrong("a LocalDateTime"))
-        };
+        let date = || date_in(zone, value).ok_or_else(|| wrong("a LocalDateTime"));
         // An object with one member that must be there, and one that may.
         let pair = |needed: &str, optional: &str| {
             let object = value.as_object().filter(|object| object.keys().all(|key| key == needed || key == optional));

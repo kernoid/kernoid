@@ -3,9 +3,10 @@
 //!
 //! A `TZID` is resolved, in this order, as an IANA name; as an IANA name behind a prefix (`/mozilla.org/…/Europe/Berlin`,
 //! `/freeassociation.sourceforge.net/Tzfile/…`); as a Windows name (`W. Europe Standard Time`, as Outlook and Exchange
-//! write, after the territory-neutral mappings of CLDR's `windowsZones`); through `X-LIC-LOCATION`; and last from the
-//! rules of the calendar's own `VTIMEZONE` – its current standard and daylight observances as a POSIX rule, or its
-//! offset. Historic rules of an unknown zone are not kept (OPEN).
+//! write, after the territory-neutral mappings of CLDR's `windowsZones`) or the name Windows shows, `(UTC+01:00) Amsterdam,
+//! Berlin, …`; through `X-LIC-LOCATION`; as the IANA zone whose clocks change when those of the calendar's own
+//! `VTIMEZONE` do, from the first start in the calendar on; and last from the rules of that `VTIMEZONE` – its current
+//! standard and daylight observances as a POSIX rule, or its offset. Historic rules of such a zone are not kept (OPEN).
 //!
 //! [`vtimezone`] writes the `VTIMEZONE` of an IANA zone: its transitions over a span, yearly ones as `RRULE`s.
 
@@ -30,10 +31,17 @@ impl Zones {
     /// The zones of a `VCALENDAR` (or of the components given).
     pub fn of(calendar: &Component) -> Zones {
         let mut zones = HashMap::new();
+        let first = calendar
+            .schedulable()
+            .flat_map(|component| ["DTSTART", "DUE"].into_iter().filter_map(|name| component.property(name)))
+            .filter_map(|property| property.time_value())
+            .map(|time| time::to_timestamp(&TimeZone::UTC, time.civil()))
+            .min();
         for component in calendar.components.iter().filter(|component| component.is("VTIMEZONE")) {
             let Some(tzid) = component.property("TZID").map(|tzid| tzid.as_text()) else { continue };
             let zone = iana(&tzid)
                 .or_else(|| component.property("X-LIC-LOCATION").and_then(|location| iana(&location.as_text())))
+                .or_else(|| changing_alike(component, first?))
                 .or_else(|| from_rules(component));
             if let Some(zone) = zone {
                 zones.insert(tzid, zone);
@@ -50,7 +58,7 @@ impl Zones {
     /// The IANA name of the zone a `TZID` names, if it has one.
     pub fn iana_name(&self, tzid: &str) -> Option<String> {
         match self.zones.get(tzid) {
-            Some(zone) => zone.iana_name().map(str::to_owned),
+            Some(zone) => name_of(zone),
             None => iana_name(tzid),
         }
     }
@@ -81,17 +89,120 @@ pub fn iana(name: &str) -> Option<TimeZone> {
     if let Some(iana) = windows(name) {
         return TimeZone::get(iana).ok();
     }
+    if name.starts_with('(') {
+        return displayed(name);
+    }
     // Names without an area (`GB`, `Japan`, `EST5EDT`) last: they are less likely meant.
     TimeZone::get(name).ok()
 }
 
 /// The IANA name of what a name means.
 pub fn iana_name(name: &str) -> Option<String> {
-    let zone = iana(name)?;
-    if zone == TimeZone::UTC {
+    name_of(&iana(name)?)
+}
+
+fn name_of(zone: &TimeZone) -> Option<String> {
+    if *zone == TimeZone::UTC {
         return Some("Etc/UTC".into());
     }
     zone.iana_name().map(str::to_owned)
+}
+
+/// The zone of a name as Windows shows it, `(UTC+01:00) Amsterdam, Berlin, Rome` (or `GMT`): that of a city the IANA
+/// has a zone for, if it has that offset in winter or summer.
+fn displayed(name: &str) -> Option<TimeZone> {
+    let (offset, cities) = name.strip_prefix('(')?.split_once(')')?;
+    let offset = offset.strip_prefix("UTC").or_else(|| offset.strip_prefix("GMT"))?;
+    let offset = if offset.is_empty() { 0 } else { parse_offset(&offset.replace([':', '.'], ""))? };
+    let fits = |zone: &TimeZone| {
+        [1_767_225_600, 1_782_864_000]
+            .into_iter()
+            .filter_map(|at| Timestamp::from_second(at).ok())
+            .any(|at| zone.to_offset(at).seconds() == offset)
+    };
+    let cities: Vec<String> =
+        cities.split(',').map(|city| city.trim().replace(' ', "_").to_ascii_lowercase()).collect();
+    let is_city = |zone: &str| {
+        zone.rsplit_once('/').is_some_and(|(_, city)| cities.iter().any(|named| named.eq_ignore_ascii_case(city)))
+    };
+    // The zones Windows itself stands for first.
+    let known = WINDOWS.iter().map(|(_, iana)| (*iana).to_owned());
+    let all = jiff::tz::db().available().map(|name| name.as_str().to_owned());
+    known.chain(all).filter(|zone| is_city(zone)).filter_map(|zone| TimeZone::get(&zone).ok()).find(fits)
+}
+
+/// The IANA zone whose offset is, from `first` on, always that of a `VTIMEZONE`: over 20 years, or as long as the
+/// `VTIMEZONE` lists its changes one by one.
+fn changing_alike(component: &Component, first: Timestamp) -> Option<TimeZone> {
+    let day = jiff::SignedDuration::from_hours(24);
+    let from = first.checked_sub(day).ok()?;
+    let years = from.checked_add(day * (366 * 20)).ok()?;
+    // Every change up to then: when, and the offsets before and after it.
+    let mut changes: Vec<(Timestamp, i32, i32)> = Vec::new();
+    let mut open = false;
+    for part in component.components.iter().filter(|part| part.is("STANDARD") || part.is("DAYLIGHT")) {
+        let start = part.property("DTSTART")?.time_value()?.civil();
+        let before = parse_offset(&part.property("TZOFFSETFROM")?.value)?;
+        let after = parse_offset(&part.property("TZOFFSETTO")?.value)?;
+        let zone = TimeZone::fixed(jiff::tz::Offset::from_seconds(before).ok()?);
+        let mut onsets = vec![start];
+        onsets.extend(part.properties("RDATE").flat_map(|dates| dates.time_values()).map(|time| time.civil()));
+        for rule in part.properties("RRULE") {
+            let rule: Rule = rule.value.parse().ok()?;
+            // Once a year on the nth weekday, as every such zone has it.
+            posix_date(&rule, start)
+                .filter(|_| [&rule.by_hour, &rule.by_minute, &rule.by_second].iter().all(|by| by.is_empty()))?;
+            open |= !rule.is_bounded();
+            let until = rule.until.as_ref().map(|until| match until {
+                Time::Utc(until) => zone.to_datetime(time::to_timestamp(&TimeZone::UTC, *until)),
+                other => other.civil(),
+            });
+            // One change before the window is enough, if the rule goes back that far.
+            let near = zone.to_datetime(from.checked_sub(day * 800).ok()?);
+            let last = zone.to_datetime(years);
+            onsets.extend(rule.occurrences(start, false, until).skip_to(near).take_while(|onset| *onset <= last));
+        }
+        changes.extend(onsets.into_iter().map(|onset| (time::to_timestamp(&zone, onset), before, after)));
+    }
+    changes.sort_unstable();
+    changes.dedup();
+    let to = match changes.last() {
+        Some((last, _, _)) if !open && *last > from => (*last).min(years),
+        _ => years,
+    };
+    let at_first =
+        changes.iter().rev().find(|(at, _, _)| *at <= from).map_or(changes.first()?.1, |(_, _, after)| *after);
+    let expected = steps(at_first, changes.iter().map(|(at, _, after)| (*at, *after)), from, to);
+    // An offset that never changes has names of its own.
+    if expected.len() == 1 && at_first % 3600 == 0 && to == years {
+        return match at_first / 3600 {
+            0 => Some(TimeZone::UTC),
+            hours => TimeZone::get(&format!("Etc/GMT{:+}", -hours)).ok(),
+        };
+    }
+    WINDOWS.iter().filter_map(|(_, iana)| TimeZone::get(iana).ok()).find(|zone| {
+        let start = zone.to_offset(from).seconds();
+        start == at_first && {
+            let following = zone.following(from).map(|change| (change.timestamp(), change.offset().seconds()));
+            steps(start, following.take_while(|(at, _)| *at <= to), from, to) == expected
+        }
+    })
+}
+
+/// The offset at `from`, and each one that differs from the one before it until `to`.
+fn steps(
+    at_first: i32,
+    changes: impl Iterator<Item = (Timestamp, i32)>,
+    from: Timestamp,
+    to: Timestamp,
+) -> Vec<(Timestamp, i32)> {
+    let mut out = vec![(from, at_first)];
+    for (at, offset) in changes.filter(|(at, _)| *at > from && *at <= to) {
+        if out.last().is_none_or(|(_, last)| *last != offset) {
+            out.push((at, offset));
+        }
+    }
+    out
 }
 
 /// A zone from a `VTIMEZONE`'s rules: the current standard and daylight observances, or the current offset.
@@ -280,152 +391,154 @@ pub fn vtimezone(name: &str, from: Timestamp, to: Timestamp) -> Option<Component
     Some(out)
 }
 
-/// The IANA zone of a Windows time zone name (CLDR `windowsZones`, territory 001).
+/// Windows time zone names and their IANA zones (CLDR `windowsZones`, territory 001).
+const WINDOWS: &[(&str, &str)] = &[
+    ("Dateline Standard Time", "Etc/GMT+12"),
+    ("UTC-11", "Etc/GMT+11"),
+    ("Aleutian Standard Time", "America/Adak"),
+    ("Hawaiian Standard Time", "Pacific/Honolulu"),
+    ("Marquesas Standard Time", "Pacific/Marquesas"),
+    ("Alaskan Standard Time", "America/Anchorage"),
+    ("UTC-09", "Etc/GMT+9"),
+    ("Pacific Standard Time (Mexico)", "America/Tijuana"),
+    ("UTC-08", "Etc/GMT+8"),
+    ("Pacific Standard Time", "America/Los_Angeles"),
+    ("US Mountain Standard Time", "America/Phoenix"),
+    ("Mountain Standard Time (Mexico)", "America/Mazatlan"),
+    ("Mountain Standard Time", "America/Denver"),
+    ("Yukon Standard Time", "America/Whitehorse"),
+    ("Central America Standard Time", "America/Guatemala"),
+    ("Central Standard Time", "America/Chicago"),
+    ("Easter Island Standard Time", "Pacific/Easter"),
+    ("Central Standard Time (Mexico)", "America/Mexico_City"),
+    ("Canada Central Standard Time", "America/Regina"),
+    ("SA Pacific Standard Time", "America/Bogota"),
+    ("Eastern Standard Time (Mexico)", "America/Cancun"),
+    ("Eastern Standard Time", "America/New_York"),
+    ("Haiti Standard Time", "America/Port-au-Prince"),
+    ("Cuba Standard Time", "America/Havana"),
+    ("US Eastern Standard Time", "America/Indianapolis"),
+    ("Turks And Caicos Standard Time", "America/Grand_Turk"),
+    ("Paraguay Standard Time", "America/Asuncion"),
+    ("Atlantic Standard Time", "America/Halifax"),
+    ("Venezuela Standard Time", "America/Caracas"),
+    ("Central Brazilian Standard Time", "America/Cuiaba"),
+    ("SA Western Standard Time", "America/La_Paz"),
+    ("Pacific SA Standard Time", "America/Santiago"),
+    ("Newfoundland Standard Time", "America/St_Johns"),
+    ("Tocantins Standard Time", "America/Araguaina"),
+    ("E. South America Standard Time", "America/Sao_Paulo"),
+    ("SA Eastern Standard Time", "America/Cayenne"),
+    ("Argentina Standard Time", "America/Buenos_Aires"),
+    ("Greenland Standard Time", "America/Godthab"),
+    ("Montevideo Standard Time", "America/Montevideo"),
+    ("Magallanes Standard Time", "America/Punta_Arenas"),
+    ("Saint Pierre Standard Time", "America/Miquelon"),
+    ("Bahia Standard Time", "America/Bahia"),
+    ("UTC-02", "Etc/GMT+2"),
+    ("Mid-Atlantic Standard Time", "Etc/GMT+2"),
+    ("Azores Standard Time", "Atlantic/Azores"),
+    ("Cape Verde Standard Time", "Atlantic/Cape_Verde"),
+    ("UTC", "Etc/UTC"),
+    ("Coordinated Universal Time", "Etc/UTC"),
+    ("GMT Standard Time", "Europe/London"),
+    ("Greenwich Standard Time", "Atlantic/Reykjavik"),
+    ("Sao Tome Standard Time", "Africa/Sao_Tome"),
+    ("Morocco Standard Time", "Africa/Casablanca"),
+    ("W. Europe Standard Time", "Europe/Berlin"),
+    ("Central Europe Standard Time", "Europe/Budapest"),
+    ("Romance Standard Time", "Europe/Paris"),
+    ("Central European Standard Time", "Europe/Warsaw"),
+    ("W. Central Africa Standard Time", "Africa/Lagos"),
+    ("Jordan Standard Time", "Asia/Amman"),
+    ("GTB Standard Time", "Europe/Bucharest"),
+    ("Middle East Standard Time", "Asia/Beirut"),
+    ("Egypt Standard Time", "Africa/Cairo"),
+    ("E. Europe Standard Time", "Europe/Chisinau"),
+    ("Syria Standard Time", "Asia/Damascus"),
+    ("West Bank Standard Time", "Asia/Hebron"),
+    ("South Africa Standard Time", "Africa/Johannesburg"),
+    ("FLE Standard Time", "Europe/Kiev"),
+    ("Israel Standard Time", "Asia/Jerusalem"),
+    ("South Sudan Standard Time", "Africa/Juba"),
+    ("Kaliningrad Standard Time", "Europe/Kaliningrad"),
+    ("Sudan Standard Time", "Africa/Khartoum"),
+    ("Libya Standard Time", "Africa/Tripoli"),
+    ("Namibia Standard Time", "Africa/Windhoek"),
+    ("Arabic Standard Time", "Asia/Baghdad"),
+    ("Turkey Standard Time", "Europe/Istanbul"),
+    ("Arab Standard Time", "Asia/Riyadh"),
+    ("Belarus Standard Time", "Europe/Minsk"),
+    ("Russian Standard Time", "Europe/Moscow"),
+    ("E. Africa Standard Time", "Africa/Nairobi"),
+    ("Volgograd Standard Time", "Europe/Volgograd"),
+    ("Iran Standard Time", "Asia/Tehran"),
+    ("Arabian Standard Time", "Asia/Dubai"),
+    ("Astrakhan Standard Time", "Europe/Astrakhan"),
+    ("Azerbaijan Standard Time", "Asia/Baku"),
+    ("Russia Time Zone 3", "Europe/Samara"),
+    ("Mauritius Standard Time", "Indian/Mauritius"),
+    ("Saratov Standard Time", "Europe/Saratov"),
+    ("Georgian Standard Time", "Asia/Tbilisi"),
+    ("Caucasus Standard Time", "Asia/Yerevan"),
+    ("Afghanistan Standard Time", "Asia/Kabul"),
+    ("West Asia Standard Time", "Asia/Tashkent"),
+    ("Qyzylorda Standard Time", "Asia/Qyzylorda"),
+    ("Ekaterinburg Standard Time", "Asia/Yekaterinburg"),
+    ("Pakistan Standard Time", "Asia/Karachi"),
+    ("India Standard Time", "Asia/Calcutta"),
+    ("Sri Lanka Standard Time", "Asia/Colombo"),
+    ("Nepal Standard Time", "Asia/Katmandu"),
+    ("Central Asia Standard Time", "Asia/Bishkek"),
+    ("Bangladesh Standard Time", "Asia/Dhaka"),
+    ("Omsk Standard Time", "Asia/Omsk"),
+    ("Myanmar Standard Time", "Asia/Rangoon"),
+    ("SE Asia Standard Time", "Asia/Bangkok"),
+    ("Altai Standard Time", "Asia/Barnaul"),
+    ("W. Mongolia Standard Time", "Asia/Hovd"),
+    ("North Asia Standard Time", "Asia/Krasnoyarsk"),
+    ("N. Central Asia Standard Time", "Asia/Novosibirsk"),
+    ("Tomsk Standard Time", "Asia/Tomsk"),
+    ("China Standard Time", "Asia/Shanghai"),
+    ("North Asia East Standard Time", "Asia/Irkutsk"),
+    ("Singapore Standard Time", "Asia/Singapore"),
+    ("W. Australia Standard Time", "Australia/Perth"),
+    ("Taipei Standard Time", "Asia/Taipei"),
+    ("Ulaanbaatar Standard Time", "Asia/Ulaanbaatar"),
+    ("Aus Central W. Standard Time", "Australia/Eucla"),
+    ("Transbaikal Standard Time", "Asia/Chita"),
+    ("Tokyo Standard Time", "Asia/Tokyo"),
+    ("North Korea Standard Time", "Asia/Pyongyang"),
+    ("Korea Standard Time", "Asia/Seoul"),
+    ("Yakutsk Standard Time", "Asia/Yakutsk"),
+    ("Cen. Australia Standard Time", "Australia/Adelaide"),
+    ("AUS Central Standard Time", "Australia/Darwin"),
+    ("E. Australia Standard Time", "Australia/Brisbane"),
+    ("AUS Eastern Standard Time", "Australia/Sydney"),
+    ("West Pacific Standard Time", "Pacific/Port_Moresby"),
+    ("Tasmania Standard Time", "Australia/Hobart"),
+    ("Vladivostok Standard Time", "Asia/Vladivostok"),
+    ("Lord Howe Standard Time", "Australia/Lord_Howe"),
+    ("Bougainville Standard Time", "Pacific/Bougainville"),
+    ("Russia Time Zone 10", "Asia/Srednekolymsk"),
+    ("Magadan Standard Time", "Asia/Magadan"),
+    ("Norfolk Standard Time", "Pacific/Norfolk"),
+    ("Sakhalin Standard Time", "Asia/Sakhalin"),
+    ("Central Pacific Standard Time", "Pacific/Guadalcanal"),
+    ("Russia Time Zone 11", "Asia/Kamchatka"),
+    ("New Zealand Standard Time", "Pacific/Auckland"),
+    ("UTC+12", "Etc/GMT-12"),
+    ("Fiji Standard Time", "Pacific/Fiji"),
+    ("Chatham Islands Standard Time", "Pacific/Chatham"),
+    ("UTC+13", "Etc/GMT-13"),
+    ("Tonga Standard Time", "Pacific/Tongatapu"),
+    ("Samoa Standard Time", "Pacific/Apia"),
+    ("Line Islands Standard Time", "Pacific/Kiritimati"),
+];
+
+/// The IANA zone of a Windows time zone name.
 fn windows(name: &str) -> Option<&'static str> {
-    const ZONES: &[(&str, &str)] = &[
-        ("Dateline Standard Time", "Etc/GMT+12"),
-        ("UTC-11", "Etc/GMT+11"),
-        ("Aleutian Standard Time", "America/Adak"),
-        ("Hawaiian Standard Time", "Pacific/Honolulu"),
-        ("Marquesas Standard Time", "Pacific/Marquesas"),
-        ("Alaskan Standard Time", "America/Anchorage"),
-        ("UTC-09", "Etc/GMT+9"),
-        ("Pacific Standard Time (Mexico)", "America/Tijuana"),
-        ("UTC-08", "Etc/GMT+8"),
-        ("Pacific Standard Time", "America/Los_Angeles"),
-        ("US Mountain Standard Time", "America/Phoenix"),
-        ("Mountain Standard Time (Mexico)", "America/Mazatlan"),
-        ("Mountain Standard Time", "America/Denver"),
-        ("Yukon Standard Time", "America/Whitehorse"),
-        ("Central America Standard Time", "America/Guatemala"),
-        ("Central Standard Time", "America/Chicago"),
-        ("Easter Island Standard Time", "Pacific/Easter"),
-        ("Central Standard Time (Mexico)", "America/Mexico_City"),
-        ("Canada Central Standard Time", "America/Regina"),
-        ("SA Pacific Standard Time", "America/Bogota"),
-        ("Eastern Standard Time (Mexico)", "America/Cancun"),
-        ("Eastern Standard Time", "America/New_York"),
-        ("Haiti Standard Time", "America/Port-au-Prince"),
-        ("Cuba Standard Time", "America/Havana"),
-        ("US Eastern Standard Time", "America/Indianapolis"),
-        ("Turks And Caicos Standard Time", "America/Grand_Turk"),
-        ("Paraguay Standard Time", "America/Asuncion"),
-        ("Atlantic Standard Time", "America/Halifax"),
-        ("Venezuela Standard Time", "America/Caracas"),
-        ("Central Brazilian Standard Time", "America/Cuiaba"),
-        ("SA Western Standard Time", "America/La_Paz"),
-        ("Pacific SA Standard Time", "America/Santiago"),
-        ("Newfoundland Standard Time", "America/St_Johns"),
-        ("Tocantins Standard Time", "America/Araguaina"),
-        ("E. South America Standard Time", "America/Sao_Paulo"),
-        ("SA Eastern Standard Time", "America/Cayenne"),
-        ("Argentina Standard Time", "America/Buenos_Aires"),
-        ("Greenland Standard Time", "America/Godthab"),
-        ("Montevideo Standard Time", "America/Montevideo"),
-        ("Magallanes Standard Time", "America/Punta_Arenas"),
-        ("Saint Pierre Standard Time", "America/Miquelon"),
-        ("Bahia Standard Time", "America/Bahia"),
-        ("UTC-02", "Etc/GMT+2"),
-        ("Mid-Atlantic Standard Time", "Etc/GMT+2"),
-        ("Azores Standard Time", "Atlantic/Azores"),
-        ("Cape Verde Standard Time", "Atlantic/Cape_Verde"),
-        ("UTC", "Etc/UTC"),
-        ("Coordinated Universal Time", "Etc/UTC"),
-        ("GMT Standard Time", "Europe/London"),
-        ("Greenwich Standard Time", "Atlantic/Reykjavik"),
-        ("Sao Tome Standard Time", "Africa/Sao_Tome"),
-        ("Morocco Standard Time", "Africa/Casablanca"),
-        ("W. Europe Standard Time", "Europe/Berlin"),
-        ("Central Europe Standard Time", "Europe/Budapest"),
-        ("Romance Standard Time", "Europe/Paris"),
-        ("Central European Standard Time", "Europe/Warsaw"),
-        ("W. Central Africa Standard Time", "Africa/Lagos"),
-        ("Jordan Standard Time", "Asia/Amman"),
-        ("GTB Standard Time", "Europe/Bucharest"),
-        ("Middle East Standard Time", "Asia/Beirut"),
-        ("Egypt Standard Time", "Africa/Cairo"),
-        ("E. Europe Standard Time", "Europe/Chisinau"),
-        ("Syria Standard Time", "Asia/Damascus"),
-        ("West Bank Standard Time", "Asia/Hebron"),
-        ("South Africa Standard Time", "Africa/Johannesburg"),
-        ("FLE Standard Time", "Europe/Kiev"),
-        ("Israel Standard Time", "Asia/Jerusalem"),
-        ("South Sudan Standard Time", "Africa/Juba"),
-        ("Kaliningrad Standard Time", "Europe/Kaliningrad"),
-        ("Sudan Standard Time", "Africa/Khartoum"),
-        ("Libya Standard Time", "Africa/Tripoli"),
-        ("Namibia Standard Time", "Africa/Windhoek"),
-        ("Arabic Standard Time", "Asia/Baghdad"),
-        ("Turkey Standard Time", "Europe/Istanbul"),
-        ("Arab Standard Time", "Asia/Riyadh"),
-        ("Belarus Standard Time", "Europe/Minsk"),
-        ("Russian Standard Time", "Europe/Moscow"),
-        ("E. Africa Standard Time", "Africa/Nairobi"),
-        ("Volgograd Standard Time", "Europe/Volgograd"),
-        ("Iran Standard Time", "Asia/Tehran"),
-        ("Arabian Standard Time", "Asia/Dubai"),
-        ("Astrakhan Standard Time", "Europe/Astrakhan"),
-        ("Azerbaijan Standard Time", "Asia/Baku"),
-        ("Russia Time Zone 3", "Europe/Samara"),
-        ("Mauritius Standard Time", "Indian/Mauritius"),
-        ("Saratov Standard Time", "Europe/Saratov"),
-        ("Georgian Standard Time", "Asia/Tbilisi"),
-        ("Caucasus Standard Time", "Asia/Yerevan"),
-        ("Afghanistan Standard Time", "Asia/Kabul"),
-        ("West Asia Standard Time", "Asia/Tashkent"),
-        ("Qyzylorda Standard Time", "Asia/Qyzylorda"),
-        ("Ekaterinburg Standard Time", "Asia/Yekaterinburg"),
-        ("Pakistan Standard Time", "Asia/Karachi"),
-        ("India Standard Time", "Asia/Calcutta"),
-        ("Sri Lanka Standard Time", "Asia/Colombo"),
-        ("Nepal Standard Time", "Asia/Katmandu"),
-        ("Central Asia Standard Time", "Asia/Bishkek"),
-        ("Bangladesh Standard Time", "Asia/Dhaka"),
-        ("Omsk Standard Time", "Asia/Omsk"),
-        ("Myanmar Standard Time", "Asia/Rangoon"),
-        ("SE Asia Standard Time", "Asia/Bangkok"),
-        ("Altai Standard Time", "Asia/Barnaul"),
-        ("W. Mongolia Standard Time", "Asia/Hovd"),
-        ("North Asia Standard Time", "Asia/Krasnoyarsk"),
-        ("N. Central Asia Standard Time", "Asia/Novosibirsk"),
-        ("Tomsk Standard Time", "Asia/Tomsk"),
-        ("China Standard Time", "Asia/Shanghai"),
-        ("North Asia East Standard Time", "Asia/Irkutsk"),
-        ("Singapore Standard Time", "Asia/Singapore"),
-        ("W. Australia Standard Time", "Australia/Perth"),
-        ("Taipei Standard Time", "Asia/Taipei"),
-        ("Ulaanbaatar Standard Time", "Asia/Ulaanbaatar"),
-        ("Aus Central W. Standard Time", "Australia/Eucla"),
-        ("Transbaikal Standard Time", "Asia/Chita"),
-        ("Tokyo Standard Time", "Asia/Tokyo"),
-        ("North Korea Standard Time", "Asia/Pyongyang"),
-        ("Korea Standard Time", "Asia/Seoul"),
-        ("Yakutsk Standard Time", "Asia/Yakutsk"),
-        ("Cen. Australia Standard Time", "Australia/Adelaide"),
-        ("AUS Central Standard Time", "Australia/Darwin"),
-        ("E. Australia Standard Time", "Australia/Brisbane"),
-        ("AUS Eastern Standard Time", "Australia/Sydney"),
-        ("West Pacific Standard Time", "Pacific/Port_Moresby"),
-        ("Tasmania Standard Time", "Australia/Hobart"),
-        ("Vladivostok Standard Time", "Asia/Vladivostok"),
-        ("Lord Howe Standard Time", "Australia/Lord_Howe"),
-        ("Bougainville Standard Time", "Pacific/Bougainville"),
-        ("Russia Time Zone 10", "Asia/Srednekolymsk"),
-        ("Magadan Standard Time", "Asia/Magadan"),
-        ("Norfolk Standard Time", "Pacific/Norfolk"),
-        ("Sakhalin Standard Time", "Asia/Sakhalin"),
-        ("Central Pacific Standard Time", "Pacific/Guadalcanal"),
-        ("Russia Time Zone 11", "Asia/Kamchatka"),
-        ("New Zealand Standard Time", "Pacific/Auckland"),
-        ("UTC+12", "Etc/GMT-12"),
-        ("Fiji Standard Time", "Pacific/Fiji"),
-        ("Chatham Islands Standard Time", "Pacific/Chatham"),
-        ("UTC+13", "Etc/GMT-13"),
-        ("Tonga Standard Time", "Pacific/Tongatapu"),
-        ("Samoa Standard Time", "Pacific/Apia"),
-        ("Line Islands Standard Time", "Pacific/Kiritimati"),
-    ];
-    ZONES.iter().find(|(windows, _)| windows.eq_ignore_ascii_case(name)).map(|(_, iana)| *iana)
+    WINDOWS.iter().find(|(windows, _)| windows.eq_ignore_ascii_case(name)).map(|(_, iana)| *iana)
 }
 
 #[cfg(test)]
@@ -450,6 +563,63 @@ mod tests {
         assert_eq!(iana_name("UTC").as_deref(), Some("Etc/UTC"));
         assert!(iana("Mars/Base").is_none());
         assert!(iana("Customized Time Zone").is_none());
+    }
+
+    /// A calendar with an event and a time zone of its own.
+    fn home(observances: &str, start: &str) -> Zones {
+        let text = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Home\r\n{observances}END:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:1\r\n\
+             DTSTART;TZID=Home:{start}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        Zones::of(&ical::parse(&text).unwrap())
+    }
+
+    fn observance(kind: &str, start: &str, from: &str, to: &str, more: &str) -> String {
+        format!("BEGIN:{kind}\r\nDTSTART:{start}\r\nTZOFFSETFROM:{from}\r\nTZOFFSETTO:{to}\r\n{more}END:{kind}\r\n")
+    }
+
+    #[test]
+    fn an_unknown_zone_is_the_one_whose_clocks_change_alike() {
+        let rule = |month: u8, day: &str| format!("RRULE:FREQ=YEARLY;BYMONTH={month};BYDAY={day}\r\n");
+        let zone = |summer: &str, winter: &str, dst: &str, std: &str, spring: &str, autumn: &str| {
+            observance("DAYLIGHT", spring, std, dst, summer) + &observance("STANDARD", autumn, dst, std, winter)
+        };
+        let europe = zone(&rule(3, "-1SU"), &rule(10, "-1SU"), "+0200", "+0100", "19810329T020000", "19961027T030000");
+        assert_eq!(home(&europe, "20261020T100000").iana_name("Home").as_deref(), Some("Europe/Berlin"));
+        let america = zone(&rule(3, "2SU"), &rule(11, "1SU"), "-0400", "-0500", "20070311T020000", "20071104T020000");
+        assert_eq!(home(&america, "20261020T100000").iana_name("Home").as_deref(), Some("America/New_York"));
+        // Changes one by one.
+        let listed = zone(
+            "RDATE:20270328T020000\r\n",
+            "RDATE:20271031T030000\r\n",
+            "+0200",
+            "+0100",
+            "20260329T020000",
+            "20261025T030000",
+        );
+        assert_eq!(home(&listed, "20261020T100000").iana_name("Home").as_deref(), Some("Europe/Berlin"));
+        // One offset for ever.
+        let fixed = |offset| home(&observance("STANDARD", "19700101T000000", offset, offset, ""), "20261020T100000");
+        assert_eq!(fixed("+0530").iana_name("Home").as_deref(), Some("Asia/Calcutta"));
+        assert_eq!(fixed("+0100").iana_name("Home").as_deref(), Some("Etc/GMT-1"));
+        assert_eq!(fixed("+0000").iana_name("Home").as_deref(), Some("Etc/UTC"));
+        assert_eq!(fixed("+0115").iana_name("Home"), None);
+        // No zone changes its clocks like this one.
+        let own = zone(&rule(2, "1MO"), &rule(12, "1MO"), "+0200", "+0100", "20000207T020000", "20001204T030000");
+        let own = home(&own, "20261020T100000");
+        assert_eq!(own.iana_name("Home"), None);
+        assert_eq!(own.get("Home").unwrap().to_offset(utc("2026-11-20T00:00:00Z")).seconds(), 7200);
+    }
+
+    #[test]
+    fn names_as_windows_shows_them_are_the_zone_of_a_city() {
+        let name = "(UTC+01:00) Amsterdam, Berlin, Bern, Rom, Stockholm, Wien";
+        assert_eq!(iana_name(name).as_deref(), Some("Europe/Berlin"));
+        assert_eq!(iana_name("(GMT+01.00) Paris").as_deref(), Some("Europe/Paris"));
+        assert_eq!(iana_name("(UTC-05:00) New York").as_deref(), Some("America/New_York"));
+        for unknown in ["(UTC+05:00) Berlin", "(UTC+01:00) Atlantis", "(Berlin", "()"] {
+            assert_eq!(iana_name(unknown), None, "{unknown}");
+        }
     }
 
     #[test]

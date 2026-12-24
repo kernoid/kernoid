@@ -33,6 +33,7 @@ impl TxtLookup for FakeDns {
 struct Setup {
     identity: Identity,
     jmap: Jmap,
+    groupware: Groupware,
     tenant: Uuid,
 }
 
@@ -52,9 +53,9 @@ async fn setup(pool: PgPool) -> Setup {
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), MainKeys::new(Key::random().unwrap(), Vec::new())));
     let blobs = BlobStore::in_memory(keys.clone());
     let mail = Mail::new(pool, blobs, Limits::default());
-    let jmap = Jmap::new(mail.clone(), 1_000_000, jiff::SignedDuration::from_hours(24 * 5))
-        .with_groupware(Groupware::new(mail, keys));
-    Setup { identity, jmap, tenant }
+    let groupware = Groupware::new(mail.clone(), keys);
+    let jmap = Jmap::new(mail, 1_000_000, jiff::SignedDuration::from_hours(24 * 5)).with_groupware(groupware.clone());
+    Setup { identity, jmap, groupware, tenant }
 }
 
 impl Setup {
@@ -922,4 +923,127 @@ async fn the_event_of_an_email_is_added_and_tells_nobody(pool: PgPool) {
     assert_eq!(changed["notUpdated"], Value::Null, "{changed}");
     assert_eq!(set(json!({ "destroy": [id] })).await["destroyed"], json!([id]));
     silent().await;
+}
+
+/// RFC 8620, 5.3: what a calendar or an address book cannot have is refused, what it can have is kept at once; an event
+/// or a contact keeps what kernoid does not know.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn nothing_given_is_left_out_silently(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.caller("alice").await;
+    let account = alice.account.to_string();
+    for (kind, given) in [
+        (
+            "Calendar",
+            json!({ "name": "Team", "description": "x", "color": "#ff0000", "sortOrder": 3, "isSubscribed": false,
+                    "isVisible": false, "timeZone": "Europe/Berlin" }),
+        ),
+        ("AddressBook", json!({ "name": "Team", "description": "x", "sortOrder": 3, "isSubscribed": false })),
+    ] {
+        let create = |object: Value| json!({ "accountId": account, "create": { "c": object } });
+        let made = setup.one(&alice, &format!("{kind}/set"), create(given.clone())).await;
+        let id = made["created"]["c"]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+        let got = setup.one(&alice, &format!("{kind}/get"), json!({ "accountId": account, "ids": [id] })).await;
+        for (property, value) in given.as_object().unwrap() {
+            assert_eq!(&got["list"][0][property], value, "{kind} {property}");
+        }
+        for (property, value) in
+            [("colour", json!("red")), ("sortOrder", json!("1")), ("myRights", json!({})), ("isSubscribed", json!(1))]
+        {
+            let mut wrong = json!({ "name": "Other" });
+            wrong[property] = value.clone();
+            let made = setup.one(&alice, &format!("{kind}/set"), create(wrong)).await;
+            assert_eq!(made["notCreated"]["c"]["properties"], json!([property]), "{made}");
+            let update = json!({ "accountId": account, "update": { &id: { property: value } } });
+            let made = setup.one(&alice, &format!("{kind}/set"), update).await;
+            assert_eq!(made["notUpdated"][&id]["properties"], json!([property]), "{made}");
+        }
+    }
+    let book = setup.one(&alice, "AddressBook/get", json!({ "accountId": account })).await["list"][0]["id"].clone();
+    let calendar = setup.one(&alice, "Calendar/get", json!({ "accountId": account })).await["list"][0]["id"].clone();
+    for (kind, object) in [
+        (
+            "CalendarEvent",
+            json!({ "@type": "Event", "calendarIds": { calendar.as_str().unwrap(): true }, "title": "x",
+                    "start": "2026-11-05T15:00:00", "timeZone": "Europe/Berlin", "duration": "PT1H",
+                    "example.com:mood": { "a": [1, true] }, "mood": "good" }),
+        ),
+        (
+            "ContactCard",
+            json!({ "@type": "Card", "version": "1.0", "addressBookIds": { book.as_str().unwrap(): true },
+                    "name": { "full": "X" }, "example.com:mood": { "a": [1, true] }, "mood": "good" }),
+        ),
+    ] {
+        let create = json!({ "accountId": account, "create": { "c": object } });
+        let made = setup.one(&alice, &format!("{kind}/set"), create).await;
+        let id = made["created"]["c"]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+        let got = setup.one(&alice, &format!("{kind}/get"), json!({ "accountId": account, "ids": [id] })).await;
+        for property in ["example.com:mood", "mood"] {
+            assert_eq!(got["list"][0][property], object[property], "{kind}: {got}");
+        }
+    }
+}
+
+/// A calendar program's own `VTIMEZONE`: a change of the title moves no instance, or is refused; dates of a filter are
+/// local times in `timeZone`, or instants.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_series_in_a_zone_of_its_own_is_not_moved(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.caller("alice").await;
+    let account = alice.account.to_string();
+    let calendar = setup.one(&alice, "Calendar/get", json!({ "accountId": account })).await["list"][0]["id"].clone();
+    let calendar = Uuid::parse_str(calendar.as_str().unwrap()).unwrap();
+    let groupware = &setup.groupware;
+    // Daily at nine over the end of summer time; one left out, one moved.
+    let text = |uid: &str, summer: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VTIMEZONE\r\nTZID:Home\r\nBEGIN:DAYLIGHT\r\n\
+             DTSTART:19810329T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nRRULE:FREQ=YEARLY;{summer}\r\n\
+             END:DAYLIGHT\r\nBEGIN:STANDARD\r\nDTSTART:19961027T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\n\
+             RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n\
+             DTSTAMP:20261001T000000Z\r\nDTSTART;TZID=Home:20261023T090000\r\nDTEND;TZID=Home:20261023T100000\r\n\
+             RRULE:FREQ=DAILY;COUNT=6\r\nEXDATE;TZID=Home:20261026T090000\r\nSUMMARY:Series\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20261001T000000Z\r\nRECURRENCE-ID;TZID=Home:20261027T090000\r\n\
+             DTSTART;TZID=Home:20261027T140000\r\nDTEND;TZID=Home:20261027T150000\r\nSUMMARY:Moved\r\nEND:VEVENT\r\n\
+             END:VCALENDAR\r\n"
+        )
+    };
+    let viewer = kernoid_groupware::Viewer::owner(alice.account);
+    let known = groupware.create_event(viewer, calendar, &text("known", "BYDAY=-1SU;BYMONTH=3")).await.unwrap().id;
+    let own = groupware.create_event(viewer, calendar, &text("own", "BYDAY=1MO;BYMONTH=2")).await.unwrap().id;
+    let starts = async |uid: &str| {
+        let filter = json!({ "uid": uid, "after": "2026-10-01T00:00:00Z", "before": "2026-11-10T00:00:00Z" });
+        let query = json!({ "accountId": account, "expandRecurrences": true, "filter": filter });
+        let ids = setup.one(&alice, "CalendarEvent/query", query).await["ids"].clone();
+        let got = setup.one(&alice, "CalendarEvent/get", json!({ "accountId": account, "ids": ids })).await;
+        let list = got["list"].as_array().unwrap();
+        list.iter().map(|event| event["utcStart"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    let expected = [
+        "2026-10-23T07:00:00Z",
+        "2026-10-24T07:00:00Z",
+        "2026-10-25T08:00:00Z",
+        "2026-10-27T13:00:00Z",
+        "2026-10-28T08:00:00Z",
+    ];
+    assert_eq!(starts("known").await, expected);
+    assert_eq!(starts("own").await, expected);
+    let rename = |id: Uuid| json!({ "accountId": account, "update": { id.to_string(): { "title": "Renamed" } } });
+    let set = setup.one(&alice, "CalendarEvent/set", rename(known)).await;
+    assert!(set["updated"].get(known.to_string()).is_some(), "{set}");
+    assert_eq!(starts("known").await, expected);
+    let set = setup.one(&alice, "CalendarEvent/set", rename(own)).await;
+    assert_eq!(set["notUpdated"][own.to_string()]["type"], "forbidden", "{set}");
+    assert_eq!(starts("own").await, expected);
+
+    // 24 October in Berlin starts at 22:00 UTC the day before.
+    let count = async |zone: Value, after: &str, before: &str| {
+        let filter = json!({ "uid": "known", "after": after, "before": before });
+        let query = json!({ "accountId": account, "expandRecurrences": true, "timeZone": zone, "filter": filter });
+        setup.one(&alice, "CalendarEvent/query", query).await["ids"].as_array().unwrap().len()
+    };
+    let (nine, ten) = ("2026-10-24T09:00:00", "2026-10-24T10:00:00");
+    assert_eq!(count(json!("Europe/Berlin"), nine, ten).await, 1);
+    assert_eq!(count(json!(null), nine, ten).await, 0);
+    assert_eq!(count(json!("Europe/Berlin"), "2026-10-24T07:00:00Z", "2026-10-24T08:00:00Z").await, 1);
 }
