@@ -20,6 +20,8 @@ async fn waiting(pool: &PgPool) -> i64 {
         .unwrap()
 }
 
+const REMOVED_SPACE: &str = "5f0c1a52-7d3e-4c66-9a41-2b8f6e0d9c17";
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_deleted_account_is_erased_and_its_names_are_free(pool: PgPool) {
     let runtime = as_runtime(&pool).await;
@@ -143,7 +145,8 @@ async fn a_deleted_tenant_leaves_nothing_and_its_neighbour_is_whole(pool: PgPool
             .await
             .unwrap();
         assert!(!project.is_nil());
-        let space = format!("space of {marker}");
+        // Its identity is a random UUID, and names nobody.
+        let space = if world.tenant == gone.tenant { REMOVED_SPACE.to_owned() } else { format!("space of {marker}") };
         sqlx::query!(
             "INSERT INTO relay_spaces (space, domain, tenant_id, account_id) VALUES ($1, 'kernoid', $2, $3)",
             space,
@@ -211,6 +214,8 @@ async fn a_deleted_tenant_leaves_nothing_and_its_neighbour_is_whole(pool: PgPool
         named.iter().filter(|table| *table != "events").count()
     });
     assert_eq!(containing(&objects(&gone.stores, &pool).await, GONE), Vec::<String>::new());
+    // Only that there was such a space, for its devices (KPR 0012, 14).
+    assert_eq!(containing(&after, REMOVED_SPACE), ["relay_removed_spaces"]);
     assert_eq!(
         containing(&after, &gone.tenant.to_string()),
         ["accounts", "events", "privacy_holds", "privacy_records", "privacy_requests", "tenants"],
