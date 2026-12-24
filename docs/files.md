@@ -215,6 +215,8 @@ adding here, and for moving deleting there.
 
 - **Size:** a file takes at most `files.max_file_size` bytes (10 GiB unless configured); content is stored in parts
   of 8 MiB and never held in memory as a whole.
+- **Uploads** nothing has taken yet belong to whoever made them. One person's in an account take together at most four times
+  the largest upload, or 1 GiB if that is more; beyond it the oldest go first.
 - **Quota:** files have a quota of their own, apart from mail: `kernoid account files-quota <ACCOUNT> <BYTES>`
   (`none` for the tenant's default) and `kernoid tenant files-quota <TENANT> <BYTES>` (`none` for no limit), or
   `PUT /v1/accounts/{id}/files/quota` and `PUT /v1/tenant/files-quota`. `GET /v1/accounts/{id}/files` shows what an

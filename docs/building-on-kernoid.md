@@ -59,7 +59,9 @@ A web app sends the browser to `/auth/login?next=/library`; kernoid's login does
 cookie that change something carry the header `kernoid-csrf`. The program's apps send kernoid's access tokens as
 `Authorization: Bearer` (for an application with JWT access tokens). `MemorySessions` keeps sessions in the process;
 `DbSessions` in the program's PostgreSQL or, with the feature `sqlite`, SQLite (`sessions::migrate(&Db::from(pool))` once at
-start makes its table).
+start makes its table). A store of your own implements `Sessions`; if it cannot store a login it says `Unavailable`, and the
+login ends with `503`. `Principal::email` is there only if the provider says that the address is verified: know people by
+their subject, not by their address.
 
 `GET /auth/login?next=…` only leads to paths of the program itself. After `POST /auth/logout` the web app sends the browser
 to the `next` of the answer, which ends the login at the provider too; `Auth::with_after_logout("https://music.example.org/goodbye")`
@@ -327,7 +329,9 @@ time zones, schedules with a rule for missed runs, backoff, and a queue on devic
 `jobs` of `kernoid-platform` is a durable queue in the program's PostgreSQL or – with the feature `sqlite` – SQLite: a job added in the caller's transaction
 (`Queue::add`), claimed with leases and heartbeats, retried with backoff, keys (`dedupe`: one waiting job per key; `exclusive`: one at a time),
 schedules whose runs happen exactly once however many processes run, a `Worker` with `Handlers`. The program runs
-`jobs::migrate(&Db::from(pool))` as the owner of its schema; it makes the tables or takes over those `jobs::MIGRATOR` made. kernoid's own background work runs on it ([CLI]({{ '/cli/' | relative_url }}):
+`jobs::migrate(&Db::from(pool))` as the owner of its schema; it makes the tables or takes over those `jobs::MIGRATOR` made. If the
+program serves with another role, that one gets its rights from the owner after each migration: `SELECT jobs_grant_runtime('<role>')`
+where `MIGRATOR` ran, `kernoid_db::postgres::PostgresDb::grant` otherwise. kernoid's own background work runs on it ([CLI]({{ '/cli/' | relative_url }}):
 `kernoid jobs`).
 
 Jobs can also run on other machines: the program mounts the runners' routes (`jobs::runner::router`), and
@@ -340,6 +344,8 @@ the account and its role are looked up by introspection at each request), or wit
 kernoid-runner --url https://ci.example.org/queue --issuer https://id.example.org \
   --client-id <service account> --project <project> --secret-file runner.secret --kind process,container
 ```
+
+The directory the runner works in (`--work-dir`) must belong to its user or root, and nobody else may write in it.
 
 A job is for whoever has its capabilities – which a runner says of itself. One that only a certain party's machines may
 run is bound to their accounts, which the program knows from the login; and what must not lie in the queue, like a secret,
