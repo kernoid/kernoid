@@ -43,13 +43,24 @@ says() { # file, the version it says
 }
 table() { sed -n "/^\\[$2\\]/,/^\\[/s/^version = \"\\(.*\\)\"/\\1/p" "$1"; } # manifest, table
 for manifest in Cargo.toml kit/Cargo.toml; do says "$manifest" "$(table "$manifest" workspace.package)"; done
-for manifest in tui/Cargo.toml operator/Cargo.toml; do says "$manifest" "$(table "$manifest" package)"; done
+bridge=kit/flutter/kernoid_bridge/rust/Cargo.toml
+for manifest in tui/Cargo.toml operator/Cargo.toml "$bridge"; do says "$manifest" "$(table "$manifest" package)"; done
 for manifest in $(git ls-files 'kit/ts/*package.json' 'web/*/package.json'); do
     said=$(sed -n 's/^  "version": "\(.*\)",*$/\1/p' "$manifest")
     [ -z "$said" ] || says "$manifest" "$said"
 done
 for manifest in kit/flutter/kernoid_*/pubspec.yaml; do
     says "$manifest" "$(sed -n 's/^version: //p' "$manifest")"
+done
+# The bridge names the kit's crates by version; the plugins' platform parts have a version of their own.
+while IFS=: read -r line crate; do
+    says "$bridge:$line" "$(sed -E 's/^kernoid-[a-z]+ = (\{ version = )?"([^"]*)".*/\2/' <<<"$crate")"
+done < <(grep -nE '^kernoid-[a-z]+ = ' "$bridge" | grep -v 'path = ')
+for part in $(git ls-files 'kit/flutter/kernoid_*/*.podspec'); do
+    says "$part" "$(sed -n "s/^ *s\.version *= '\(.*\)'/\1/p" "$part")"
+done
+for part in $(git ls-files 'kit/flutter/kernoid_*/android/build.gradle' 'kit/flutter/kernoid_*/android/build.gradle.kts' | grep -v /example/); do
+    says "$part" "$(sed -nE "s/^version (= )?[\"'](.*)[\"']/\2/p" "$part")"
 done
 chart=deploy/helm/kernoid-operator/Chart.yaml
 says "$chart" "$(sed -n 's/^version: //p' "$chart" | tr -d '"')"
