@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Checks that every reference to a section of a KPR names a section the KPR has (CI's job `rust-checks`).
+"""Checks that every reference to a section of a KPR names a section the KPR has (CI's job `docs`).
 
 A reference is written "KPR 0002, 12.1" – also "[KPR 0002](…/kpr/0002-mail-data-model.md), 12.1", lists
 ("KPR 0005, 11–13", "KPR 0016, 8, 9, 11 and 12"), a following KPR of the same list ("KPR 0008, 5; 0001, 6"), or an

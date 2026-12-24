@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Refuses names of crates that are gone (CI's job `rust-checks`): text that names one sends its reader looking for it.
+"""Refuses names of crates that are gone (CI's job `docs`): text that names one sends its reader looking for it.
 
 A name may stay where its history is told: in CHANGELOG.md, CREDITS.md and the migrations, and on a line that says
 until when the crate was there ("until 0.8.6 the crate `kernoid-e2e`"). What replaced a crate is in `GONE`; a crate that

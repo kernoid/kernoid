@@ -59,7 +59,7 @@ jobs:
             sleep 60
           done
           if [ -z "$kernoid" ] || [ -z "$relay" ]; then
-            echo "::error::no images sha-$GITHUB_SHA: push the commit to main and let its run pass first"; exit 1
+            echo "::error::no images sha-$GITHUB_SHA: push the commit to main and let its run pass first (of documentation alone: start CI by hand)"; exit 1
           fi
           echo "kernoid=$kernoid" >> "$GITHUB_OUTPUT"
           echo "relay=$relay" >> "$GITHUB_OUTPUT"

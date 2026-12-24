@@ -17,33 +17,67 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces a run that is still going. What it had not checked is not lost: the next run compares with the
+# last commit that passed (scripts/ci-changes.sh). So a release's commit stays the newest until its images are there.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
 
 jobs:
-  # Which Mac the jobs `macos` and `flutter-sdk` take: the project's own if it is online, else GitHub's
+  # What the other jobs go by. `code`: whether there is anything but documentation to check (scripts/ci-changes.sh); on
+  # pull requests and when started by hand always. A commit of documentation alone gets no images: a release of it needs
+  # a run by hand first.
+  # `mac`: which Mac `macos` and `flutter-sdk` take – the project's own if it is online, else GitHub's
   # (scripts/ci-mac.sh). Only main asks, never a pull request: the own Mac stays as a job leaves it. This chooses and
   # protects nothing – a fork's pull request can name the labels in a workflow of its own; against that, runs of outside
-  # contributors need approval (the repository's settings). "Re-run failed jobs" keeps the first answer; "re-run all
+  # contributors need approval (the repository's settings). "Re-run failed jobs" keeps the first answers; "re-run all
   # jobs" asks again.
-  mac:
+  plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      runner: ${{ steps.choose.outputs.runner }}
+      code: ${{ steps.plan.outputs.code }}
+      mac: ${{ steps.plan.outputs.mac }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - id: choose
+      - id: plan
         env:
-          TOKEN: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.RUNNERS_TOKEN || '' }}
+          RUNS: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' && github.token || '' }}
+          RUNNERS: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.RUNNERS_TOKEN || '' }}
         run: |
-          runner=$(scripts/ci-mac.sh)
-          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+          code=$(TOKEN="$RUNS" scripts/ci-changes.sh)
+          mac=$(TOKEN="$RUNNERS" scripts/ci-mac.sh)
+          { echo "code=$code"; echo "mac=$mac"; } >> "$GITHUB_OUTPUT"
 
+  # What documentation alone can break: checked on every commit.
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: The REST API's description is valid OpenAPI
+        run: scripts/openapi-check.sh
+      - name: The documentation's map of crates and KPRs (docs/map.md) is current
+        run: python3 scripts/crate-map.py --check
+      - name: References to sections of KPRs name sections that exist
+        run: python3 scripts/kpr-refs.py
+      - name: The API's page shows every operation
+        run: python3 scripts/api-tags.py
+      - name: No names of crates that are gone
+        run: python3 scripts/crate-names.py
   # The server's workspace in four jobs side by side, each with a PostgreSQL and a build of its own: what is checked
   # without running it, its tests, the parts that store in SQLite or S3 with the relay, and a real kernoid put to use.
   rust-checks:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     services: &postgres
       postgres:
@@ -88,20 +122,19 @@ jobs:
           cargo build --locked -q --bin kernoid
           ./target/debug/kernoid openapi | diff - docs/_data/openapi.json
           ./target/debug/kernoid graphql-schema | diff - docs/api/schema.graphql
-      - name: The REST API's description is valid OpenAPI
-        run: scripts/openapi-check.sh
-      - name: The documentation's map of crates and KPRs (docs/map.md) is current
-        run: python3 scripts/crate-map.py --check
-      - name: References to sections of KPRs name sections that exist
-        run: python3 scripts/kpr-refs.py
-      - name: The API's page shows every operation
-        run: python3 scripts/api-tags.py
-      - name: No names of crates that are gone
-        run: python3 scripts/crate-names.py
       - if: always()
         run: df -h .
 
+  # In two halves of about the same length, by crate; the second is whatever the first does not name.
   rust-test:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: server, crates: -p kernoid-server -p kernoid-accounts -p kernoid-platform }
+          - { part: others, crates: --workspace --exclude kernoid-server --exclude kernoid-accounts --exclude kernoid-platform }
     runs-on: ubuntu-latest
     services: *postgres
     env: *database
@@ -110,13 +143,19 @@ jobs:
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
-      - run: cargo test --locked
+        with:
+          # Both halves build the same dependencies.
+          shared-key: rust-test
+          save-if: ${{ matrix.part == 'server' }}
+      - run: cargo test --locked ${{ matrix.crates }}
       - if: always()
         run: df -h .
 
   # The macros of some of these check their queries against the database: it is migrated first. relay-check.sh leaves
   # `kernoid relay-alone` out where there is no binary of kernoid.
   rust-storage:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     services: *postgres
     env: *database
@@ -125,6 +164,8 @@ jobs:
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          shared-key: rust-binary
       - name: sqlx CLI
         run: cargo install sqlx-cli@0.9.0 --locked --no-default-features --features postgres,rustls,sqlx-toml
       - name: Migrations apply
@@ -160,6 +201,8 @@ jobs:
 
   # The SDKs against a server of this commit, small installations of it, and a restored backup.
   rust-live:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     services: *postgres
     env: *database
@@ -167,7 +210,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
+      # What other jobs built, never saved from here: the server's dependencies from `rust-storage`, the kit's from `kit`,
+      # the bridge's from `flutter`. A cache is found by its workspace and the environment's CARGO_* and RUST*.
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: .
+          shared-key: rust-binary
+          save-if: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: kit
+          shared-key: kit
+          save-if: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: kit/flutter/kernoid_bridge/rust
+          shared-key: bridge
+          save-if: false
       - name: The server's binary
         run: cargo build --locked --bin kernoid
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -202,7 +261,11 @@ jobs:
   # (scripts/client-check.sh). The end-to-end library (kernoid-crypt's feature `openpgp-wasm`) is built as WebAssembly
   # for the web app, which takes the build from here.
   kit:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
     defaults:
       run:
         working-directory: kit
@@ -212,6 +275,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
         with:
+          shared-key: kit
           workspaces: kit
       - name: Only MIT, and no server crate
         run: ../scripts/kit-check.sh
@@ -249,11 +313,14 @@ jobs:
   # The kit's Flutter packages (kit/flutter/, MIT, KPR 0008): each analysed and tested; the bridge's Rust side checked
   # (its own workspace, on the kit by path), and the code flutter_rust_bridge and gen-l10n generate up to date.
   flutter:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     env:
       FLUTTER_VERSION: 3.50.0
       FRB_VERSION: 2.13.0
-      CARGO_EXPAND_VERSION: 1.0.127
+      EXPAND_VERSION: 1.0.127
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Flutter
@@ -265,6 +332,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
         with:
+          shared-key: bridge
           workspaces: kit/flutter/kernoid_bridge/rust
       - name: The bridge's Rust side
         working-directory: kit/flutter/kernoid_bridge/rust
@@ -274,7 +342,7 @@ jobs:
           cargo test --locked
       - name: Generated code up to date (flutter_rust_bridge, gen-l10n)
         run: |
-          cargo install --locked "flutter_rust_bridge_codegen@$FRB_VERSION" "cargo-expand@$CARGO_EXPAND_VERSION"
+          cargo install --locked "flutter_rust_bridge_codegen@$FRB_VERSION" "cargo-expand@$EXPAND_VERSION"
           (cd kit/flutter/kernoid_bridge && flutter pub get && flutter_rust_bridge_codegen generate && (cd rust && cargo fmt))
           for package in kernoid_l10n kernoid_mail kernoid_calendar kernoid_tasks kernoid_contacts kernoid_files kernoid_credentials; do
             (cd "kit/flutter/$package" && flutter pub get && flutter gen-l10n)
@@ -295,7 +363,8 @@ jobs:
   # system's key store –, its example built for each of them, and the package as pub.dev would get it. The job `rust-live` runs
   # it against a real kernoid.
   flutter-sdk:
-    needs: mac
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -303,7 +372,7 @@ jobs:
           - { os: ubuntu-latest, builds: "linux --debug;web;apk --debug" }
           - { os: windows-latest, builds: "windows --debug" }
           - { os: macos-latest, builds: "macos --debug;ios --simulator --debug" }
-    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON(needs.mac.outputs.runner) || matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON(needs.plan.outputs.mac) || matrix.os }}
     timeout-minutes: 60
     env:
       FLUTTER_VERSION: 3.50.0
@@ -354,6 +423,8 @@ jobs:
 
   # The terminal app: a Cargo workspace of its own (AGPL), apart from the server's, on the SDK.
   tui:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -376,6 +447,8 @@ jobs:
   # The Kubernetes operator: a workspace of its own (operator/); its CustomResourceDefinition must be the one in
   # deploy/kubernetes and in the Helm chart, which must lint (with the runner's Helm).
   operator:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -430,6 +503,8 @@ jobs:
   # The TypeScript SDK (kit/ts, MIT) with its example: types, tests, and the package as npm would get it. The job
   # `rust-live` runs it against a real kernoid.
   sdk:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     container: docker.io/library/node:26.11.1-trixie-slim
     defaults:
@@ -448,6 +523,8 @@ jobs:
   # operator/deny.toml; pnpm's audit for
   # web/ and kit/ts). Separate from the image: an advisory published today fails this job, not the release of unrelated changes.
   deps:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -479,12 +556,27 @@ jobs:
   # The server, the kit and the terminal app on macOS too, where much of the development happens. macOS runners have no
   # containers: PostgreSQL comes from Homebrew, its major version pinned (the minor one is Homebrew's).
   macos:
-    needs: mac
-    runs-on: ${{ fromJSON(needs.mac.outputs.runner) }}
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.mac) }}
     env:
+      # PostgreSQL does not start on macOS without a locale, and a runner without a terminal may have none.
+      LC_ALL: en_US.UTF-8
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # On our own Mac the builds stay from run to run, outside the checkout, which is cleaned each time; all of them go
+      # when they have grown too large. Only tests come from them, nothing that is published.
+      - name: Builds that stay
+        if: runner.environment == 'self-hosted'
+        run: |
+          keep="$HOME/Library/Caches/kernoid-ci"
+          mkdir -p "$keep"
+          if [ "$(du -sk "$keep" | cut -f 1)" -gt $((30 * 1024 * 1024)) ]; then rm -rf "$keep"; fi
+          for workspace in . kit tui; do
+            mkdir -p "$keep/$workspace/target"
+            ln -sfn "$keep/$workspace/target" "$workspace/target"
+          done
       # A cluster of the job's own on a free port: our own Mac stays, and other projects' jobs run beside this one.
       - name: PostgreSQL 18
         run: |
@@ -536,6 +628,8 @@ jobs:
   # finds what the modules do not know –, and the web build's packages are fetched, whose hash in nix/packages.nix changes
   # with web/pnpm-lock.yaml. kernoid itself is not built here: `image` builds it.
   nix:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -559,7 +653,7 @@ jobs:
   # Two images: kernoid's, and the relay's by itself (deploy/relay/Dockerfile). Each is started and used once before its
   # digest goes to `manifest` (scripts/image-check.sh).
   image:
-    needs: [rust-checks, rust-test, rust-storage, rust-live, kit, flutter, flutter-sdk, macos, tui, operator, web, sdk, deps, nix, stalwart, licences]
+    needs: [docs, rust-checks, rust-test, rust-storage, rust-live, kit, flutter, flutter-sdk, macos, tui, operator, web, sdk, deps, nix, stalwart, licences]
     strategy:
       matrix:
         image: [kernoid, kernoid-relay]
@@ -578,7 +672,7 @@ jobs:
       contents: read
       packages: write
     env:
-      PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      PUSH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -620,7 +714,7 @@ jobs:
 
   manifest:
     needs: image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     strategy:
       matrix:
         image: [kernoid, kernoid-relay]

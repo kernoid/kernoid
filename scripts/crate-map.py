@@ -4,7 +4,7 @@
 of the five Cargo workspaces with its licence, description, features (and the comment above each in Cargo.toml) and
 the kernoid crates and the outside crates it depends on; every KPR with its title, status and abstract. Where a crate sits
 on the map – its layer and its area – and which KPRs it builds are written here, in PLACES and IMPLEMENTS: a crate missing there fails the script, so that the
-map cannot fall behind. `--check` compares instead of writing (CI's job `rust-checks`).
+map cannot fall behind. `--check` compares instead of writing (CI's job `docs`).
 
     python3 scripts/crate-map.py [--check]
 """

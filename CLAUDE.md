@@ -601,7 +601,11 @@ pinned by commit, CI on Linux and macOS. Where kernoid deviates, it has a reason
 - **macOS CI** takes PostgreSQL from Homebrew, its major version pinned: macOS runners have no containers. Its jobs run on
   the project's own Mac if one is online, else on GitHub's (`scripts/ci-mac.sh`; only for main, never for pull requests).
   The own Mac stays between jobs and is shared: a job keeps to its own ports and to `$RUNNER_TEMP`, and stops what it
-  started.
+  started; only the builds stay (`~/Library/Caches/kernoid-ci`).
+- **What CI runs.** A newer push cancels the run before it. Where only documentation changed since the last commit that
+  passed, only `docs`, `licences` and `stalwart` run and there are no images (`scripts/ci-changes.sh`; a page a test or a
+  build begins to read has to be named there). A commit to be released needs its images: it stays the newest on main
+  until they are there, and one of documentation alone gets them by starting CI by hand.
 
 ## Checks
 
