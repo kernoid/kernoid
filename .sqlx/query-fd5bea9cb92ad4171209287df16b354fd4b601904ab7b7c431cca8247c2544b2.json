@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE blob_objects SET content = content || '\\x00'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "fd5bea9cb92ad4171209287df16b354fd4b601904ab7b7c431cca8247c2544b2"
+}
