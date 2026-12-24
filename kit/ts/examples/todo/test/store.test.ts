@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-// The to-do list against a kernoid in memory (the SDK's own, kit/ts/test/fake.ts).
-import { bearer, JmapClient, type Task } from "@kernoid/sdk";
+// The to-do list against the SDK's kernoid in memory.
+import { type Task, TASKS } from "@kernoid/sdk";
+import { FakeKernoid } from "@kernoid/sdk/testing";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { FakeKernoid } from "../../../test/fake";
 import { isDone, TodoStore } from "../src/store";
 
 let fake: FakeKernoid;
@@ -13,8 +13,8 @@ const task = (title: string) => store.tasksOf("l1", "all").find((one) => one.tit
 
 beforeEach(async () => {
   fake = new FakeKernoid();
-  const client = new JmapClient({ server: fake.origin, auth: bearer("good"), fetch: fake.fetch });
-  store = new TodoStore(client, await client.account("urn:ietf:params:jmap:tasks"));
+  const client = fake.connect();
+  store = new TodoStore(client, await client.account(TASKS));
   await store.open();
 });
 afterEach(() => store.close());

@@ -9,7 +9,7 @@ import {
   BrowserLogin,
   CALENDARS,
   CONTACTS,
-  FILENODE,
+  FILES,
   JmapClient,
   type Listener,
   LoginClient,
@@ -153,7 +153,7 @@ describe.skipIf(!server)("against kernoid", { timeout: 60_000 }, () => {
     expect(found.ids).toEqual([card.id]);
     await client.destroy("ContactCard", contacts, card.id);
 
-    const files = await client.account(FILENODE);
+    const files = await client.account(FILES);
     const folder = await client.create("FileNode", files, { "@type": "Directory", name: stamp, parentId: null });
     const { blobId } = await client.upload(files, "content", { type: "text/plain" });
     const file = { "@type": "File", name: "a.txt", parentId: folder.id, blobId } as const;

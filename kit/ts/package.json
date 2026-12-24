@@ -17,6 +17,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
     }
   },
   "files": [
@@ -27,7 +31,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "sh scripts/build.sh",
-    "check": "tsc -p tsconfig.json --noEmit && pnpm run build && pnpm -r run check",
+    "check": "tsc -p tsconfig.json --noEmit && node scripts/check-docs.mjs && pnpm run build && pnpm -r run check",
     "check-package": "node scripts/check-package.mjs",
     "test": "pnpm run build && vitest run && pnpm -r run test"
   },

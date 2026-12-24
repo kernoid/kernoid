@@ -10,6 +10,7 @@ let you.
 - **Push** for apps of any origin.
 - **Webhooks**, checked on your program's server (`verifyWebhook`).
 - **The session API**, for a login page or account page of your own.
+- **A kernoid in memory** for your tests (`@kernoid/sdk/testing`).
 
 No runtime dependencies; ES modules with strict types. Written on web standards alone: made for current browsers, tested in
 Node 24 or later. MIT.
@@ -36,12 +37,8 @@ const client = new JmapClient({ server: "https://kernoid.example.org", auth: log
 const accountId = await client.account(MAIL);
 
 const batch = client.batch();
-const newest = batch.call("Email/query", {
-  accountId,
-  sort: [{ property: "receivedAt", isAscending: false }],
-  limit: 20,
-});
-const emails = batch.call("Email/get", { accountId, ids: newest.ref("/ids"), properties: ["subject", "from"] });
+const newest = batch.query("Email", accountId, { sort: [{ property: "receivedAt", isAscending: false }], limit: 20 });
+const emails = batch.get("Email", accountId, { ids: newest.ref("/ids"), properties: ["subject", "from"] });
 await batch.send();
 for (const email of emails.result.list) console.log(email.subject);
 ```

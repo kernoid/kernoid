@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Checks the package as npm would get it: exactly the files meant, nothing they name missing, no dependencies, and
 // usable – its types checked in full from a program with each of TypeScript's module resolutions, its code loaded by
-// Node. Run `pnpm run build` first.
+// Node, and the to-do app checked and tested outside of the repository. Run `pnpm run build` first.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,11 +90,25 @@ export const logins = [BrowserLogin, LoginClient];
       problems.push(`with moduleResolution ${resolution}:\n${error.stdout}`);
     }
   }
-  const load = 'const sdk = await import("@kernoid/sdk"); if (typeof sdk.JmapClient !== "function") process.exit(1)';
+  const load = `const sdk = await import("@kernoid/sdk"); const { FakeKernoid } = await import("@kernoid/sdk/testing");
+if (!(new FakeKernoid().connect() instanceof sdk.JmapClient)) process.exit(1)`;
   try {
     execFileSync(process.execPath, ["--input-type=module", "-e", load], { cwd: work, stdio: "pipe" });
   } catch (error) {
     problems.push(`Node cannot load it:\n${error.stderr}`);
+  }
+  // The example as somebody copies it, with the package from npm.
+  const app = join(work, "todo");
+  const example = join(root, "examples", "todo");
+  cpSync(example, app, { recursive: true, filter: (path) => !/[\\/](node_modules|dist)$/.test(path) });
+  const tools = join(root, "node_modules");
+  for (const name of ["vite", "vitest"]) symlinkSync(join(tools, name), join(work, "node_modules", name), "junction");
+  for (const command of [[tsc, "-p", app], [join(tools, "vitest", "vitest.mjs"), "run", "--root", app]]) {
+    try {
+      execFileSync(process.execPath, command, { cwd: app, stdio: "pipe" });
+    } catch (error) {
+      problems.push(`examples/todo, copied elsewhere:\n${error.stdout}${error.stderr}`);
+    }
   }
   console.log(`${manifest.name} ${manifest.version}: ${packed.length} files`);
 } finally {

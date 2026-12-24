@@ -15,22 +15,20 @@ SDK – and so that it carries over to whatever framework you use.
 
 ## Look at it without a server
 
-In a checkout of kernoid's repository:
+Copy this folder to where you like, then:
 
 ```sh
-cd kit/ts
-pnpm install
-cd examples/todo
-pnpm run demo
+npm install
+npm run demo
 ```
 
-This runs the app on a kernoid in memory. In the browser's console, `fake.offline = true` cuts the connection.
+This runs the app on the SDK's kernoid in memory (`@kernoid/sdk/testing`), as its tests do (`npm test`). In the browser's console, `fake.offline = true` cuts the connection.
 
 ## Run it on your kernoid
 
 You need Node 24 or later, a kernoid of 0.10.0 or later, and someone who may register applications in your tenant.
 
-1. **Copy this folder** to where you like and install:
+1. **Copy this folder** to where you like and install, if you have not yet:
 
    ```sh
    npm install

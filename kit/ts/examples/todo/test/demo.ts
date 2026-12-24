@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
-// The app with a kernoid in memory, to look at it without a server: `pnpm run demo` in the repository. `fake` in the
+// The app with a kernoid in memory, to look at it without a server: `npm run demo`. `fake` in the
 // browser's console is that kernoid – `fake.offline = true`, or `fake.put("Task", …)` as another device would.
 
-import { bearer, JmapClient } from "@kernoid/sdk";
+import { FakeKernoid } from "@kernoid/sdk/testing";
 
-import { FakeKernoid } from "../../../test/fake";
 import { TodoStore } from "../src/store";
 import { mountApp } from "../src/view";
 
@@ -13,7 +12,6 @@ fake.put("Task", { id: "t1", title: "Read the KPRs", taskListIds: { l1: true }, 
 fake.put("Task", { id: "t2", title: "Write an app", taskListIds: { l1: true } });
 Object.assign(globalThis, { fake });
 
-const client = new JmapClient({ server: fake.origin, auth: bearer("good"), fetch: fake.fetch });
-const store = new TodoStore(client, fake.account);
+const store = new TodoStore(fake.connect(), fake.account);
 mountApp(document.querySelector<HTMLElement>("#app")!, store, async () => location.reload());
 void store.open();

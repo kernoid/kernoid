@@ -11,7 +11,7 @@ import {
   LoginRequiredError,
   type StateChange,
 } from "../src/index.js";
-import { FakeKernoid } from "./fake.js";
+import { FakeKernoid } from "../src/testing.js";
 
 describe("the event stream's format", () => {
   it("is read however it is cut", () => {
