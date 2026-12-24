@@ -57,6 +57,7 @@ pub(crate) struct ApplicationView {
     async_graphql::InputObject,
 )]
 #[graphql(name = "ApplicationOptions", input_name = "ApplicationOptionsInput")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct OptionsView {
     /// `opaque` (checked with kernoid at userinfo or introspection) or `jwt` (RFC 9068, checked by the resource
     /// server itself).
@@ -130,6 +131,7 @@ impl From<ApplicationInfo> for ApplicationView {
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewApplication {
     project: String,
     name: String,
@@ -140,7 +142,7 @@ pub(crate) struct NewApplication {
     post_logout_redirect_uris: Vec<String>,
     /// For a confidential application: its secret, chosen by the caller instead of made by kernoid – 32 to 256 visible
     /// ASCII characters that look random.
-    client_secret: Option<String>,
+    secret: Option<String>,
 }
 
 #[derive(Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
@@ -151,7 +153,7 @@ pub(crate) struct ApplicationCreated {
     application: ApplicationView,
     /// For a confidential application: the secret kernoid made for it, shown this once.
     #[serde(skip_serializing_if = "Option::is_none")]
-    client_secret: Option<String>,
+    secret: Option<String>,
 }
 
 /// Registers an application, for either API.
@@ -162,7 +164,7 @@ pub(crate) async fn register(
 ) -> Answer<(uuid::Uuid, ApplicationCreated)> {
     let (id, secret) = state.oidc.admin_add_application(admin, new).await?;
     let application = state.oidc.admin_application(&admin.reading(), id).await?.into();
-    Ok((id, ApplicationCreated { application, client_secret: secret.map(once) }))
+    Ok((id, ApplicationCreated { application, secret: secret.map(once) }))
 }
 
 pub(crate) fn secret(chosen: Option<&str>) -> Result<Option<application::ClientSecret>, OidcError> {
@@ -170,6 +172,7 @@ pub(crate) fn secret(chosen: Option<&str>) -> Result<Option<application::ClientS
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ApplicationChange {
     name: Option<String>,
     /// Move it to another project of the tenant.
@@ -197,21 +200,23 @@ impl ApplicationChange {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Policy {
     mfa_required: bool,
 }
 
 #[derive(Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewClientSecret {
     /// The secret, chosen by the caller instead of made by kernoid – 32 to 256 visible ASCII characters that look random.
-    client_secret: Option<String>,
+    secret: Option<String>,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct ClientSecret {
     /// The secret kernoid made, shown this once; left out if the caller chose it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    client_secret: Option<String>,
+    secret: Option<String>,
 }
 
 /// The tenant's applications (needs `directory.read`).
@@ -236,7 +241,7 @@ pub(crate) async fn add(
     let new = application::NewApplication {
         project: id(&body.project, "the project").at("project")?,
         kind: kind(&body.kind)?,
-        secret: secret(body.client_secret.as_deref())?,
+        secret: secret(body.secret.as_deref())?,
         name: body.name,
         redirect_uris: body.redirect_uris,
         post_logout_redirect_uris: body.post_logout_redirect_uris,
@@ -261,7 +266,9 @@ pub(crate) async fn get(
 
 /// Changes an application – all of it or nothing (needs `applications.manage`).
 #[utoipa::path(patch, path = "/v1/applications/{id}", tag = "applications", params(TenantHeader, IfMatchHeader),
-    request_body = ApplicationChange, responses((status = 200, body = ApplicationView), (status = 400, body = Problem),
+    request_body = ApplicationChange, responses((status = 200, body = ApplicationView),
+        (status = 204, description = crate::openapi::UNSEEN),
+        (status = 400, body = Problem),
         (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn change(
     State(state): State<AppState>,
@@ -325,10 +332,10 @@ pub(crate) async fn new_secret(
     Path(application): Path<String>,
     body: Option<Json<NewClientSecret>>,
 ) -> Answer<Json<ClientSecret>> {
-    let chosen = secret(body.and_then(|Json(body)| body.client_secret).as_deref())?;
+    let chosen = secret(body.and_then(|Json(body)| body.secret).as_deref())?;
     let application = id(&application, "the application")?;
     let made = state.oidc.admin_new_client_secret(&admin, application, chosen.as_ref()).await?;
-    Ok(Json(ClientSecret { client_secret: made.map(once) }))
+    Ok(Json(ClientSecret { secret: made.map(once) }))
 }
 
 /// Sets the application's options: token format, offline access, consent, logout notifications (needs

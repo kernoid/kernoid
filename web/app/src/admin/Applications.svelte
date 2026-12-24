@@ -73,7 +73,7 @@
               },
             }),
           );
-          if (made.client_secret) secret = { id: made.id, value: made.client_secret };
+          if (made.secret) secret = { id: made.id, value: made.secret };
           creating = false;
           await applications.refetch();
         })}
@@ -165,7 +165,7 @@
               if (!(await sure(t("Make a new client secret? The old one stops working."), t("New client secret"), { danger: false }))) return;
               void action.run(async () => {
                 const made = await need(admin.POST("/v1/applications/{id}/secret", { params: { path: { id } } }));
-                if (made.client_secret) secret = { id, value: made.client_secret };
+                if (made.secret) secret = { id, value: made.secret };
                 editing = undefined;
               });
             }}>{t("New client secret")}</button

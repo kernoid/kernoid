@@ -323,7 +323,7 @@ async fn applications_come_with_their_own_secret_and_go(pool: PgPool) {
     let application = |secret: Value| {
         json!({
             "project": project["id"], "name": "Shop", "kind": "confidential",
-            "redirect_uris": ["https://shop.firma.de/callback"], "client_secret": secret,
+            "redirect_uris": ["https://shop.firma.de/callback"], "secret": secret,
         })
     };
     for weak in ["short", &"a".repeat(64), "correct horse battery staple and more"] {
@@ -640,7 +640,11 @@ async fn who_may_not_learns_not_what_there_is(pool: PgPool) {
         ("GET", "/v1/instance/tenants/{}".into(), tenant),
     ];
     for (method, path, there) in paths {
-        let body = if method == "PATCH" { json!({ "name": "x" }) } else { Value::Null };
+        let body = match (method, path.starts_with("/v1/accounts")) {
+            ("PATCH", true) => json!({ "display_name": "x" }),
+            ("PATCH", false) => json!({ "name": "x" }),
+            _ => Value::Null,
+        };
         let mut answers = Vec::new();
         for id in [there, nobody] {
             let answer = call(&stranger, method, &path.replace("{}", &id.to_string()), &[], body.clone()).await;

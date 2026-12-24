@@ -462,7 +462,7 @@ impl Oidc {
                 (Some(secret), Some(hash))
             }
             (Kind::Public, Some(_)) => {
-                return Err(OidcError::InvalidRequest("a public application has no secret".into()).at("client_secret"));
+                return Err(OidcError::InvalidRequest("a public application has no secret".into()).at("secret"));
             }
             (Kind::Public, None) => (None, None),
         };

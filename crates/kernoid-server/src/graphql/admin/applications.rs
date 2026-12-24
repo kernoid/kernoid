@@ -47,7 +47,7 @@ pub struct ApplicationsMutation;
 
 #[Object]
 impl ApplicationsMutation {
-    /// Registers an application in a project (needs `applications.manage`). `clientSecret` is the caller's own for a
+    /// Registers an application in a project (needs `applications.manage`). `secret` is the caller's own for a
     /// confidential application, 32 to 256 visible ASCII characters that look random; without it kernoid makes one.
     #[allow(clippy::too_many_arguments, reason = "each argument is a field of the GraphQL mutation")]
     async fn add_application(
@@ -58,7 +58,7 @@ impl ApplicationsMutation {
         kind: String,
         redirect_uris: Vec<String>,
         #[graphql(default)] post_logout_redirect_uris: Vec<String>,
-        client_secret: Option<String>,
+        #[graphql(name = "secret")] chosen: Option<String>,
     ) -> async_graphql::Result<ApplicationCreated> {
         let (_, admin) = admin(context).await?;
         let new = NewApplication {
@@ -67,7 +67,7 @@ impl ApplicationsMutation {
             kind: self::kind(&kind).map_err(oidc_error)?,
             redirect_uris,
             post_logout_redirect_uris,
-            secret: secret(client_secret.as_deref()).map_err(oidc_error)?,
+            secret: secret(chosen.as_deref()).map_err(oidc_error)?,
         };
         Ok(register(context.data()?, &admin, &new).await?.1)
     }
@@ -139,10 +139,10 @@ impl ApplicationsMutation {
         &self,
         context: &Context<'_>,
         id: String,
-        client_secret: Option<String>,
+        #[graphql(name = "secret")] chosen: Option<String>,
     ) -> async_graphql::Result<Option<String>> {
         let (_, admin) = admin(context).await?;
-        let chosen = secret(client_secret.as_deref()).map_err(oidc_error)?;
+        let chosen = secret(chosen.as_deref()).map_err(oidc_error)?;
         let application = uuid(&id, "the application")?;
         let oidc = context.data::<Oidc>()?;
         let made = oidc.admin_new_client_secret(&admin, application, chosen.as_ref()).await.map_err(oidc_error)?;

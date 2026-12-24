@@ -92,7 +92,7 @@ curl -H "$H" -H "$T" -H 'content-type: application/json' localhost:8080/v1/appli
   "project": "<project>", "name": "Portal", "kind": "confidential",
   "redirect_uris": ["https://portal.example/callback"]
 }'
-# → {"id": "<client id>", "client_secret": "kcs1.…"} – the secret is shown once
+# → {"id": "<client id>", "secret": "kcs1.…"} – the secret is shown once
 curl -H "$H" localhost:8080/.well-known/openid-configuration
 ```
 
