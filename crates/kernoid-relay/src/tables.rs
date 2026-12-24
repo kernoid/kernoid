@@ -19,7 +19,7 @@ pub fn part() -> &'static Part {
     &PART
 }
 
-/// Makes the relay's tables, or takes over those that are there, as their owner – for a relay of its own
+/// Makes the relay's tables or brings them to the newest version, as their owner – for a relay of its own
 /// ([`crate::Relay::alone`]). In kernoid's database they come from kernoid's migrations.
 pub async fn migrate(db: &Db) -> Result<Migrated, Error> {
     db.migrate(alone()).await?;
