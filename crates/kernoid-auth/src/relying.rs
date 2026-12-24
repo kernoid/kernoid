@@ -131,6 +131,11 @@ pub struct Principal {
     pub email: Option<String>,
     /// The provider's login session, for logging out (`sid`).
     pub session: Option<String>,
+    /// Not a person but a **service account**: software acting on its own, with a token of the client credentials grant.
+    /// Known by the access token's `client_id`, which is its own `sub` (RFC 9068, 2.2, as kernoid issues them) – a
+    /// person's names the application they use.
+    #[serde(default)]
+    pub service: bool,
 }
 
 impl Principal {
@@ -150,6 +155,7 @@ impl Principal {
         };
         let text = |name: &str| claims[name].as_str().map(str::to_owned);
         Some(Self {
+            service: claims["client_id"].as_str() == Some(&subject),
             subject,
             tenant: text(KERNOID_TENANT_CLAIM),
             roles,
@@ -252,8 +258,8 @@ pub struct RelyingParty {
     client: kernoid_http::Client,
     known: Arc<RwLock<Option<Known>>>,
     /// Held while the provider is asked, so that many requests at once ask once; when it was last asked because of an
-    /// unknown key.
-    asked: Arc<Mutex<Option<Instant>>>,
+    /// unknown key, and whether it answered.
+    asked: Arc<Mutex<Option<(Instant, bool)>>>,
     /// The logout tokens taken, until they expire: each counts once.
     logouts: Arc<Mutex<HashMap<String, i64>>>,
 }
@@ -263,7 +269,9 @@ impl RelyingParty {
         let redirect =
             Url::parse(&settings.redirect_uri).map_err(|e| AuthError::Settings(format!("redirect_uri: {e}")))?;
         if redirect.scheme() != "https" && !settings.allow_private {
-            return Err(AuthError::Settings("redirect_uri must be HTTPS".into()));
+            return Err(AuthError::Settings(
+                "redirect_uri must be HTTPS (or set allow_private, for development)".into(),
+            ));
         }
         let client = outbound::client(outbound::Reach {
             allow_private: settings.allow_private,
@@ -297,27 +305,36 @@ impl RelyingParty {
     }
 
     /// The provider's metadata and keys – fetched again when they are old, or when `refresh` (an unknown key), but for
-    /// that at most once in [`REFRESH_PAUSE`]: until then what is known has to do.
+    /// that at most once in [`REFRESH_PAUSE`]: until then what is known has to do – or, if the provider did not answer, it is
+    /// an outage and not the token's fault.
     async fn known(&self, refresh: bool) -> Result<Known> {
         if !refresh && let Some(known) = self.fresh().await {
             return Ok(known);
         }
         let mut asked = self.asked.lock().await;
         // Whoever waited here finds what the one before fetched.
-        if let Some(known) = self.fresh().await
-            && (!refresh || asked.is_some_and(|asked| asked.elapsed() < REFRESH_PAUSE))
-        {
-            return Ok(known);
+        if let Some(known) = self.fresh().await {
+            match *asked {
+                _ if !refresh => return Ok(known),
+                Some((at, answered)) if at.elapsed() < REFRESH_PAUSE => {
+                    let silent = || ExternalError::Unreachable("it did not answer a moment ago".into());
+                    return if answered { Ok(known) } else { Err(silent().into()) };
+                }
+                _ => {}
+            }
         }
         // Only this counts: a program that has just fetched the keys may meet a new one in the very next token.
         if refresh {
-            *asked = Some(Instant::now());
+            *asked = Some((Instant::now(), false));
         }
         let allow = self.settings.allow_private;
         let metadata = provider::discover(&self.client, &self.settings.issuer, allow).await?;
         let keys = provider::keys(&self.client, &metadata, allow).await?;
         let known = Known { metadata, keys, fetched: Instant::now() };
         *self.known.write().await = Some(known.clone());
+        if let Some((_, answered)) = asked.as_mut() {
+            *answered = true;
+        }
         Ok(known)
     }
 
@@ -420,7 +437,9 @@ impl RelyingParty {
     }
 
     /// Checks an access token the program's apps send as `Authorization: Bearer` – a JWT (RFC 9068, as kernoid issues
-    /// for applications that ask for it) for this application, not expired.
+    /// for applications that ask for it) for this application, not expired. Service accounts of the project have such
+    /// tokens, too ([`Principal::service`]). An [`AuthError::Token`] is the token's fault; any other says that it could not
+    /// be checked.
     pub async fn verify_access_token(&self, token: &str) -> Result<Principal> {
         let (header, claims) = self.verify(token).await?;
         let kind = header["typ"].as_str().unwrap_or_default().to_ascii_lowercase();
@@ -560,6 +579,23 @@ mod tests {
         assert_eq!(principal.roles.len(), 2);
         assert_eq!(principal.email, None);
         assert!(Principal::from_claims(&json!({ "sub": "" }), "roles").is_none());
+    }
+
+    #[test]
+    fn service_accounts_are_known_by_their_token() {
+        let service = |claims: Value| Principal::from_claims(&claims, "roles").unwrap().service;
+        assert!(service(json!({ "sub": "robot", "client_id": "robot" })));
+        assert!(!service(json!({ "sub": "ada", "client_id": "music" })) && !service(json!({ "sub": "ada" })));
+    }
+
+    #[test]
+    fn plain_http_is_for_development() {
+        let settings = |allow: bool| {
+            let settings = json!({ "issuer": "http://localhost:8080", "client_id": "music",
+                "redirect_uri": "http://localhost:8112/auth/callback", "allow_private": allow });
+            RelyingParty::new(serde_json::from_value(settings).unwrap())
+        };
+        assert!(settings(false).unwrap_err().to_string().contains("allow_private") && settings(true).is_ok());
     }
 
     #[test]
