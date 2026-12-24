@@ -24,7 +24,7 @@ const de = {
   "The account is deactivated.": "Das Konto ist deaktiviert.",
   "The session is not valid.": "Die Sitzung ist nicht gültig.",
   "This needs a login with a second factor.": "Dafür ist eine Anmeldung mit zweitem Faktor nötig.",
-  "Log in again to change how you log in.": "Melden Sie sich erneut an, um Ihre Anmeldung zu ändern.",
+  "Log in again to do this.": "Melden Sie sich dafür erneut an.",
   "You cannot register here.": "Hier können Sie sich nicht registrieren.",
   "Usernames are not used here.": "Benutzernamen werden hier nicht verwendet.",
   "There is an account with this address already.": "Es gibt schon ein Konto mit dieser Adresse.",

@@ -51,7 +51,12 @@ pub fn roots(file: &Path) -> Result<Vec<CertificateDer<'static>>> {
     let roots = CertificateDer::pem_slice_iter(&pem).collect::<std::result::Result<Vec<_>, _>>();
     match roots.map_err(|error| unusable(&error))? {
         roots if roots.is_empty() => Err(unusable(&"none in there")),
-        roots => Ok(roots),
+        roots => {
+            // One that cannot be a root is told of with the name of its file.
+            #[cfg(not(target_os = "android"))]
+            platform_and(roots.clone()).map_err(|error| unusable(&error))?;
+            Ok(roots)
+        }
     }
 }
 

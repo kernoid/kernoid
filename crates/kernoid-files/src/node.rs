@@ -406,6 +406,21 @@ async fn subtree(connection: &mut PgConnection, id: Uuid) -> Result<Vec<Uuid>> {
     .await?)
 }
 
+/// Ends the locks on a node that moves, and on all below it: they hold the place, not what lies there (RFC 4918, 7.6).
+async fn release_locks(connection: &mut PgConnection, id: Uuid) -> Result<()> {
+    sqlx::query!(
+        "WITH RECURSIVE tree AS (
+             SELECT id FROM file_nodes WHERE id = $1
+             UNION ALL
+             SELECT n.id FROM file_nodes n JOIN tree ON n.parent_id = tree.id)
+         DELETE FROM file_locks WHERE node_id IN (SELECT id FROM tree)",
+        id
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 /// The trash of a store.
 async fn trash_of(connection: &mut PgConnection, account: Uuid) -> Result<Uuid> {
     sqlx::query_scalar!("SELECT id FROM file_nodes WHERE account_id = $1 AND role = 'trash'", account)
@@ -786,6 +801,7 @@ async fn put_away(
     )
     .execute(&mut **tx)
     .await?;
+    release_locks(tx, id).await?;
     if let Some(parent) = node.parent {
         let held = locked.held(tx).await?;
         leaves(tx, &held, locked.tenant, id, parent).await?;
@@ -1267,6 +1283,9 @@ impl Files {
         )
         .execute(&mut *tx)
         .await?;
+        if renamed {
+            release_locks(&mut tx, id).await?;
+        }
         if new_content.is_some() || moved {
             let held = locked.held(&mut tx).await?;
             let above = match node.parent {

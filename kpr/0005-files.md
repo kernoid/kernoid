@@ -317,7 +317,8 @@ WebDAV (RFC 4918, classes 1 and 2) at `/webdav/` of every instance host. Login a
   an hour unless refreshed. A change to what a lock holds needs its token in the `If` header (423 otherwise); a
   lock on a directory also holds which members it has. This is checked in the transaction of the change. Refreshing a lock
   needs its token and the right to write there. `owner` is kept as sent, up to 4096 bytes. A lock on a free name makes
-  an empty file there. Only WebDAV honours locks.
+  an empty file there. A lock does not go along: what is moved or renamed – over JMAP, too –, and what lies below it,
+  has none afterwards (RFC 4918, 7.6). Only WebDAV honours locks.
 - Media types of files sent without one are guessed from the name.
 - WebDAV does not show vaults (KPR 0006).
 

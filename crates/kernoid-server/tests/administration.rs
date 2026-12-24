@@ -15,7 +15,7 @@ use kernoid_accounts::{
     Address, DomainName, Identity,
     role::{Principal, Role},
 };
-use kernoid_config::{Blob, Http};
+use kernoid_config::{Blob, Http, Services};
 use kernoid_passport::Oidc;
 use kernoid_server::{AppState, router};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key, events::EventStore};
@@ -37,11 +37,11 @@ struct Setup {
 }
 
 async fn setup(pool: &PgPool) -> Setup {
-    setup_sending(pool, false).await.0
+    setup_sending(pool, Services::default(), false).await.0
 }
 
-/// With `queue`, kernoid keeps mail, and its own messages wait in the queue.
-async fn setup_sending(pool: &PgPool, queue: bool) -> (Setup, BlobStore) {
+/// With `jmap`, there are the stores behind it, and with the service `mail` kernoid's own messages wait in their queue.
+async fn setup_sending(pool: &PgPool, services: Services, jmap: bool) -> (Setup, BlobStore) {
     let events = EventStore::new(pool.clone());
     let main = MainKeys::new(Key::random().unwrap(), Vec::new());
     let identity = Identity::with_secrets(events.clone(), main.clone());
@@ -68,8 +68,9 @@ async fn setup_sending(pool: &PgPool, queue: bool) -> (Setup, BlobStore) {
     };
     let mut state = AppState::new(pool.clone(), blobs.clone(), identity.clone(), oidc)
         .with_notifications("no-reply@firma.de".into())
-        .with_notification_relay(&relay);
-    if queue {
+        .with_notification_relay(&relay)
+        .with_services(services);
+    if jmap {
         let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());
         let jmap = kernoid_jmap::Jmap::new(mail, 1_000_000, jiff::SignedDuration::from_hours(24));
         state = state.with_jmap(jmap, kernoid_store::feed::Feed::default());
@@ -420,7 +421,7 @@ async fn a_forgotten_password_is_set_anew(pool: PgPool) {
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn people_confirm_their_contact_address_themselves(pool: PgPool) {
-    let (mut s, blobs) = setup_sending(&pool, true).await;
+    let (mut s, blobs) = setup_sending(&pool, Services::default(), true).await;
     let (path, send, confirm) = ("/v1/account/contact", "/v1/account/contact/code", "/v1/account/contact/confirm");
     let own = |email: Option<&str>, verified: bool, can_confirm: bool| json!({ "email": email, "verified": verified, "can_confirm": can_confirm });
     assert_eq!(call(&s, "GET", path, &[], Value::Null).await.body, own(None, false, false));
@@ -479,6 +480,28 @@ async fn an_administrator_has_a_password_link_sent(pool: PgPool) {
     let sent = call(&s, "POST", &path, &[], Value::Null).await;
     assert_eq!(sent.status, 202, "{}", sent.body);
     assert!(!sent.body.to_string().contains("kpl1."), "the administrator does not see it");
+}
+
+/// How many of kernoid's messages wait in the queue after an administrator had a password link sent.
+async fn queued_by_a_password_link(pool: &PgPool, services: Services) -> i64 {
+    let (s, _) = setup_sending(pool, services, true).await;
+    s.identity.set_contact_email(s.alice, Some("alice@home.example"), true, "test").await.unwrap();
+    let sent = call(&s, "POST", &format!("/v1/accounts/{}/password-link", s.alice), &[], Value::Null).await;
+    assert_eq!(sent.status, 202, "{}", sent.body);
+    // It is sent after the answer.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM outbound_messages"#).fetch_one(pool).await.unwrap()
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn with_mail_a_password_link_waits_in_the_queue(pool: PgPool) {
+    assert_eq!(queued_by_a_password_link(&pool, Services::default()).await, 1);
+}
+
+/// JMAP serves files without the service `mail`, but nobody works through the queue then: the relay takes it.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn without_mail_a_password_link_goes_through_the_relay(pool: PgPool) {
+    assert_eq!(queued_by_a_password_link(&pool, Services { files: true, ..Services::NONE }).await, 0);
 }
 
 /// The type of a problem after `urn:kernoid:problem:`, and what its first error names.

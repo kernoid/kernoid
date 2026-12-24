@@ -302,8 +302,9 @@ impl AppState {
         let mailer = notify::KernoidMailer::default();
         #[cfg(feature = "data")]
         let mailer = match &self.jmap {
-            Some(jmap) => mailer.with_queue(jmap.mail().clone()),
-            None => mailer,
+            // JMAP is served for calendars and files, too: then nobody works through the queue.
+            Some(jmap) if self.services.mail => mailer.with_queue(jmap.mail().clone()),
+            _ => mailer,
         };
         match &self.notification_relay {
             Some(relay) => mailer.with_relay(relay.clone()),

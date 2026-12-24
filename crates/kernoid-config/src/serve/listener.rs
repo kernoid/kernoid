@@ -9,6 +9,8 @@
 //! - An answer that stays open – an event stream, a WebSocket, a long poll – ends by itself when the `CancellationToken`
 //!   in its request's extensions is cancelled, which is when `shutdown` completes; nobody waits out `grace` for it.
 //! - [`serve_within`] keeps no more connections than its [`Connections`] allow, and none that ask for nothing.
+//! - A connection that ends is read for [`LINGER`] more: who still sends – a body that was answered before it was read –
+//!   gets the answer, and no reset.
 //! - An error of `accept` (too many open files) is waited out, as the listener stays usable.
 
 use std::{
@@ -16,10 +18,12 @@ use std::{
     future::Future,
     io,
     net::{IpAddr, Ipv6Addr, SocketAddr},
+    pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    task::{Context, Poll, ready},
     time::{Duration, Instant},
 };
 
@@ -34,7 +38,11 @@ use hyper_util::{
     service::TowerToHyperService,
 };
 use ipnet::IpNet;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
+    net::{TcpListener, TcpStream},
+    time::Sleep,
+};
 use tokio_rustls::TlsAcceptor;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tower_http::add_extension::{AddExtension, AddExtensionLayer};
@@ -45,6 +53,70 @@ pub const HANDSHAKE: Duration = Duration::from_secs(10);
 /// How long a limited connection may take until its first request, wait for the next (HTTP/1.1), and leave a ping
 /// unanswered (HTTP/2).
 pub const IDLE: Duration = Duration::from_secs(30);
+
+/// How long a connection that ends is still read, for the answer to arrive before the end.
+pub const LINGER: Duration = Duration::from_secs(2);
+
+/// A connection that, when it is shut down, takes no notice of what still comes until the other side ends it, too, or
+/// [`LINGER`] is over. Closed with something unread, TCP would reset it, and the answer could be lost on the way.
+struct Lingering<I> {
+    io: I,
+    until: Option<Pin<Box<Sleep>>>,
+}
+
+impl<I> Lingering<I> {
+    fn new(io: I) -> Self {
+        Self { io, until: None }
+    }
+}
+
+impl<I: AsyncRead + Unpin> AsyncRead for Lingering<I> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl<I: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Lingering<I> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.io.is_write_vectored()
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        if this.until.is_none() {
+            ready!(Pin::new(&mut this.io).poll_shutdown(cx))?;
+        }
+        let until = this.until.get_or_insert_with(|| Box::pin(tokio::time::sleep(LINGER)));
+        let mut unread = [0; 16 * 1024];
+        loop {
+            // First, so that who sends without end is no reason to stay.
+            if until.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Ok(()));
+            }
+            let mut buf = ReadBuf::new(&mut unread);
+            match ready!(Pin::new(&mut this.io).poll_read(cx, &mut buf)) {
+                Ok(()) if !buf.filled().is_empty() => {}
+                _ => return Poll::Ready(Ok(())),
+            }
+        }
+    }
+}
 
 /// How many connections are open at once; 0 is no limit. One more is closed at once.
 #[derive(Debug, Clone)]
@@ -237,14 +309,16 @@ async fn connection(
 ) {
     let service = TowerToHyperService::new(service);
     match tls {
-        None => run(TokioIo::new(stream), service, &builder, &stopping, &dropping).await,
+        None => run(TokioIo::new(Lingering::new(stream)), service, &builder, &stopping, &dropping).await,
         Some(acceptor) => {
             let handshake = tokio::select! {
                 () = stopping.cancelled() => return,
                 result = tokio::time::timeout(HANDSHAKE, acceptor.accept(stream)) => result,
             };
             match handshake {
-                Ok(Ok(stream)) => run(TokioIo::new(stream), service, &builder, &stopping, &dropping).await,
+                Ok(Ok(stream)) => {
+                    run(TokioIo::new(Lingering::new(stream)), service, &builder, &stopping, &dropping).await;
+                }
                 Ok(Err(error)) => tracing::debug!(%peer, %error, "TLS handshake failed"),
                 Err(_) => tracing::debug!(%peer, "TLS handshake timed out"),
             }
@@ -281,7 +355,7 @@ async fn run<I>(
 mod tests {
     use std::time::Instant;
 
-    use axum::{Extension, routing::get};
+    use axum::{Extension, http::StatusCode, routing::get};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
@@ -324,6 +398,30 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_millis(150), "the running request was waited for");
         assert!(slow.await.unwrap().ends_with("done"));
         assert!(TcpStream::connect(address).await.is_err(), "no new connections after shutdown");
+    }
+
+    /// As a proxy sends it: it reads the answer after the body, or when it can write no more.
+    #[tokio::test]
+    async fn an_answer_before_the_end_of_the_body_arrives() {
+        let router =
+            Router::new().route("/", axum::routing::put(|| async { (StatusCode::INSUFFICIENT_STORAGE, "full") }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let stop = CancellationToken::new();
+        let stopped = stop.clone().cancelled_owned();
+        let server = tokio::spawn(serve(listener, None, router, stopped, Duration::from_secs(5)));
+        let body = vec![0; 32 * 1024 * 1024];
+        for _ in 0..5 {
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            let head = format!("PUT / HTTP/1.1\r\nhost: test\r\ncontent-length: {}\r\n\r\n", body.len());
+            stream.write_all(head.as_bytes()).await.unwrap();
+            stream.write_all(&body).await.expect("no reset while it is sent");
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).await.expect("and none before the answer is read");
+            assert!(answer.starts_with("HTTP/1.1 507"), "{answer}");
+        }
+        stop.cancel();
+        server.await.unwrap().unwrap();
     }
 
     #[tokio::test]

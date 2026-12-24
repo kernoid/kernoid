@@ -22,7 +22,8 @@ and which periods and holds that means, is yours to decide; kernoid gives the fu
 
 **People** ask for their own export or erasure (`POST /v1/account/privacy/requests`, `requestMyPrivacy`), with a login not
 older than 15 minutes, and for an erasure one that gave the account's own second factor, if it has one – in the web app under Account → Your data, where the archive is fetched, too. **Administrators** with `privacy.manage` ask for an account of their tenant – as long as they hold
-every permission that account holds –, see all requests and withdraw them
+every permission that account holds –, see all requests and withdraw them; fetching a person's archive needs a login not
+older than 15 minutes, too (a service account's token does)
 – in the web app under Administration → Privacy, which has everything below as well –, or over the API:
 
 ```sh
@@ -38,6 +39,9 @@ for. `GET /v1/account/privacy` (`myPrivacy`) says whether an account may ask, so
 
 Operators do the same with `kernoid privacy`. The worker begins with a request at once – the person
 is logged out within seconds – and looks every five minutes for grace periods and holds that have ended.
+
+**Mail to an account that is restricted, or waits for its erasure, is refused** (`550 5.2.1`), so that whoever wrote
+learns of it at once; kernoid keeps none of it for later, also when the restriction ends or the erasure is withdrawn.
 
 **An erasure cannot be undone** once its grace period is over. Until then, administrators withdraw it with
 `POST /v1/privacy/requests/<id>/withdraw`, and the account is as it was. A request says whether that is still possible

@@ -107,7 +107,7 @@ pub enum IdentityError {
     #[error("the passkey was not accepted")]
     PasskeyRejected,
     /// Adding or removing a way to log in needs a session from the last minutes.
-    #[error("log in again to change how you log in")]
+    #[error("log in again to do this")]
     RecentLoginRequired,
     /// The right password, but the account or its tenant is deactivated.
     #[error("the account is deactivated")]

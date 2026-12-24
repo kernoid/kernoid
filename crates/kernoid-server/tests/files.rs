@@ -1175,6 +1175,37 @@ async fn link_to(pool: &PgPool, owner: Uuid, node: Uuid) {
     made.execute(pool).await.unwrap();
 }
 
+/// A lock holds the place, not what lies there: davfs2 locks a file, moves it, and writes to it at its new place without
+/// the lock (RFC 4918, 7.6).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_lock_does_not_move_along(pool: PgPool) {
+    let (app, ..) = setup(&pool).await;
+    let info = r#"<?xml version="1.0"?><D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>"#;
+    let lock = async |path: &str| {
+        let lock = dav("LOCK", &format!("/webdav/bob@firma.de/{path}"), "bob@firma.de", &[], info);
+        let (status, headers, body) = text(&app, lock).await;
+        assert!(status.is_success(), "{status} {body}");
+        format!("({})", headers["lock-token"].to_str().unwrap())
+    };
+    let moved = async |from: &str, to: &str, token: &str| {
+        let to = format!("http://{HOST}/webdav/bob@firma.de/{to}");
+        bobs(&app, "MOVE", from, &[("destination", &to), ("if", token)], "").await.0
+    };
+    let token = lock("a").await;
+    assert_eq!(bobs_to(&app, "MOVE", "a", "b").await, StatusCode::LOCKED);
+    assert_eq!(moved("a", "b", &token).await, StatusCode::CREATED);
+    assert!(!bobs(&app, "PROPFIND", "b", &[("depth", "0")], "").await.1.contains("activelock"));
+    assert_eq!(bobs(&app, "PUT", "b", &[], "what was meant for it").await.0, StatusCode::NO_CONTENT);
+    // Nor do those below a directory; and what is deleted is not locked in the trash.
+    assert_eq!(bobs(&app, "MKCOL", "dir", &[], "").await.0, StatusCode::CREATED);
+    let token = lock("dir/f").await;
+    assert_eq!(moved("dir", "other", &token).await, StatusCode::CREATED);
+    assert_eq!(bobs(&app, "PUT", "other/f", &[], "x").await.0, StatusCode::NO_CONTENT);
+    let token = lock("b").await;
+    assert_eq!(bobs(&app, "DELETE", "b", &[("if", &token)], "").await.0, StatusCode::NO_CONTENT);
+    assert_eq!(sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_locks"#).fetch_one(&pool).await.unwrap(), 0);
+}
+
 /// A program that saves by moving a new file over the old one saves into the old one, as `PUT` does: that keeps its id,
 /// its links and its versions, and nothing is in the trash (KPR 0005, 9).
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

@@ -18,7 +18,7 @@ const KNOWN: Record<string, Key> = {
   "the account is deactivated": "The account is deactivated.",
   "the session is not valid": "The session is not valid.",
   "this needs a login with a second factor": "This needs a login with a second factor.",
-  "log in again to change how you log in": "Log in again to change how you log in.",
+  "log in again to do this": "Log in again to do this.",
   "registering is not possible here": "You cannot register here.",
   "this tenant does not use usernames": "Usernames are not used here.",
   "an account with this address exists already": "There is an account with this address already.",
