@@ -11,7 +11,7 @@
 //! - integers of one to eight octets, not necessarily the shortest ([`integer`]); booleans of one octet, every
 //!   non-zero value true ([`boolean`]).
 //!
-//! Nesting of indefinite lengths is bounded by [`MAX_DEPTH`](crate::der::MAX_DEPTH); definite lengths are checked
+//! Nesting of indefinite lengths is bounded by [`MAX_DEPTH`]; definite lengths are checked
 //! against what is there, not read ahead.
 
 use crate::der::MAX_DEPTH;

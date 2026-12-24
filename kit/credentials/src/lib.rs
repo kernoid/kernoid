@@ -2,7 +2,7 @@
 //! Digital credentials (kernoid's KPR 0022): the formats and checks a verifier, an issuer and a holder share, as pure
 //! functions without I/O.
 //!
-//! - [`jose`]: JSON Web Keys, Signatures and Encryption – what the formats and protocols below need of JOSE;
+//! - JSON Web Keys, Signatures and Encryption, which the formats and protocols below need, are [`kernoid_crypt::jose`];
 //! - [`sdjwt`]: SD-JWT (RFC 9901) – issuing, reading with every refusal, key binding, presenting a subset;
 //! - [`vc`]: SD-JWT VC – the format `dc+sd-jwt`, issuer keys from `x5c` or issuer metadata;
 //! - [`status`]: token status lists;

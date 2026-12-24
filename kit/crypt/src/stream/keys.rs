@@ -136,7 +136,7 @@ fn recovery_mac(domain: Domain, seed: &[u8; 32], space: &SpaceId, founding: &Sha
 }
 
 /// What only who knows a recovery code can make: HMAC-SHA256, keyed from the code's seed, over the space and the hash
-/// of record 0 of its roster. The code's device carries it in the roster ([`Device::proof`]); whoever comes back with
+/// of record 0 of its roster. The code's device carries it in the roster ([`Device::proof`](super::Device::proof)); whoever comes back with
 /// the code checks it ([`proves_recovery`]) before trusting a roster a relay hands out.
 pub fn recovery_proof(domain: Domain, seed: &[u8; 32], space: &SpaceId, founding: &Sha256Hash) -> Bytes {
     use hmac::Mac;

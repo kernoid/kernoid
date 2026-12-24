@@ -12,7 +12,7 @@
 //!
 //! No input takes more than near-linear time or output: what a document writes once and has shown many times – the
 //! cells its short table rows lack, the addresses and titles of its references – is shown up to the length of the
-//! document, or [`EXPANSION`] if that is more; past it, rows stay short and references stay text. Nesting
+//! document, or `EXPANSION` if that is more; past it, rows stay short and references stay text. Nesting
 //! thousands of levels deep neither overflows the stack building, rendering or dropping the document.
 //!
 //! ```

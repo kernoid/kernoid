@@ -8,7 +8,7 @@
 //! 1.0:
 //! - [`dom`]: the tree, on kernoid-base's strict XML reader – no DTD, no entities but the predefined ones, no processing instructions,
 //!   unique IDs, bounded size and depth; comments are dropped, so the text kernoid reads is the text that was signed;
-//! - [`c14n`]: Exclusive XML Canonicalization without comments;
+//! - `c14n`: Exclusive XML Canonicalization without comments;
 //! - [`xmldsig`]: enveloped signatures – one per signed element, as its child, one reference to exactly that element,
 //!   SHA-2 digests, RSA or ECDSA, the key only from the provider's configured certificates (never from the message);
 //! - [`xmlenc`]: EncryptedAssertion with RSA-OAEP and AES-GCM (AES-CBC only inside a signed Response);

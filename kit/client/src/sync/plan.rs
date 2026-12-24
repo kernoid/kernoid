@@ -217,8 +217,8 @@ fn moved_on_server(
     actions
 }
 
-/// Paths whose file is at another path here now (the same file id, and what else tells it is the same), unchanged on the server and with
-/// nothing in the way: moved on the server too. `base` and `remote` are changed as if done.
+/// Paths whose file is at another path here now (the same file id, and what else tells it is the same), unchanged on the
+/// server and with nothing in the way: moved on the server too. `base` and `remote` are changed as if done.
 fn moved_here(
     base: &mut BTreeMap<RelPath, Base>,
     remote: &mut BTreeMap<RelPath, Remote>,

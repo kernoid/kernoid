@@ -2,7 +2,7 @@
 //! Webhooks (KPR 0024, 3): telling services outside that something happened – signed, in order, tried again, and with a
 //! log of what became of it. In PostgreSQL or SQLite, through kernoid-db.
 //!
-//! The program says what an event is. It owns the **endpoints** (their settings are its data: [`Webhooks::put`] takes
+//! The program says what an event is. It owns the **endpoints** (their settings are its data: `Webhooks::put` takes
 //! them in the transaction that decides them), seals their secrets ([`Sealer`]), hands over [`Message`]s in the
 //! transaction of its events ([`Webhooks::enqueue`]) and sends the requests ([`Sender`]) – so that its rules for
 //! requests to the outside hold. This module keeps the rest:

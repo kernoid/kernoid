@@ -89,7 +89,7 @@ pub struct Caller {
     /// Vaults on spaces: the installation and the tenant have the relay (KPR 0006, 10).
     pub relay: bool,
     /// The login is an access token for tasks and nothing else (KPR 0004, 13.6): the other services are off, and what is
-    /// left is a list of what it may do ([`Caller::may_call`]).
+    /// left is a list of what it may do (`Caller::may_call`).
     pub tasks_only: bool,
     /// The project of the application an access token was given to: the program it speaks for (KPR 0004, 20).
     pub program: Option<Uuid>,

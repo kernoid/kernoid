@@ -354,7 +354,7 @@ impl Jmap {
     }
 
     /// Stores an upload (RFC 8620, 6.1) as it arrives; the answer names its blob. Uploads go to an account the caller may
-    /// write something in ([`takes_uploads`]).
+    /// write something in (`takes_uploads`).
     pub async fn upload<S, E>(&self, caller: &Caller, account: &str, kind: &str, content: S) -> Result<Value, BlobError>
     where
         S: Stream<Item = Result<Bytes, E>>,

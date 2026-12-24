@@ -7,7 +7,7 @@
 //! What is different: changes are made at once, also offline, and go out with [`Collections::sync`]. Nobody is
 //! invited – participants are data –, and there are no private events: who sees a collection sees all of it. Two devices
 //! may change one thing without knowing of each other; what does not show is in [`Opened::conflicts`]. A form is best
-//! saved against what it was [`open`]ed with, by `update_opened`: what arrived meanwhile then stays.
+//! saved against what it was `open`ed with, by `update_opened`: what arrived meanwhile then stays.
 //!
 //! kernoid's apps do not show these collections yet.
 

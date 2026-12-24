@@ -754,7 +754,7 @@ impl crate::Oidc {
     }
 
     /// Reads the trusted lists of trust configurations that are due – never read, failed a while ago, read
-    /// [`REFRESH`] ago, or past their `NextUpdate` (the worker's job). A failure keeps the anchors read before until
+    /// `REFRESH` ago, or past their `NextUpdate` (the worker's job). A failure keeps the anchors read before until
     /// their `NextUpdate`. Gives how many were read.
     pub async fn refresh_trusted_lists(&self) -> crate::Result<usize> {
         let refresh = i64::try_from(REFRESH.as_secs()).unwrap_or(i64::MAX);

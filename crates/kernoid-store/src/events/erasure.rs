@@ -62,7 +62,7 @@ pub trait Erasure: Send + Sync + fmt::Debug {
     fn open<'a>(&'a self, members: Vec<Sealed>) -> ErasureFuture<'a, Vec<Value>>;
 
     /// As [`open`](Self::open), reading on `connection` – which sees what its transaction sealed but did not commit
-    /// yet ([`rewrite`] checks with it what it wrote).
+    /// yet (`rewrite` checks with it what it wrote).
     fn open_on<'a>(&'a self, connection: &'a mut PgConnection, members: Vec<Sealed>) -> ErasureFuture<'a, Vec<Value>> {
         let _ = connection;
         self.open(members)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A relay by itself as a program (KPR 0012, 14): one file of SQLite, or PostgreSQL, and nothing else – no accounts, and
-//! object storage only for large originals, where `blob` names one. The binaries `kernoid-relay` and `kernoid relay-alone` are both [`main`].
+//! object storage only for large originals, where `blob` names one. The binaries `kernoid-relay` and `kernoid relay-alone`
+//! are both [`main`](crate::program::main).
 //!
 //! Who may found a space is a setting: holders of a founding key (`keys`), anyone, or nobody. A key travels in the
 //! header that carries a session elsewhere ([`crate::FOUNDER_HEADER`]).

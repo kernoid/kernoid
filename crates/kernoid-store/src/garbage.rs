@@ -135,7 +135,7 @@ pub async fn reschedule(
 const AGAIN: SignedDuration = SignedDuration::from_mins(30);
 
 /// Deletes up to `limit` due objects and their rows; returns how many. A row goes only after its object did: an object
-/// that cannot be deleted waits [`AGAIN`] and holds nothing else up; the first such error is returned, once all were
+/// that cannot be deleted waits `AGAIN` and holds nothing else up; the first such error is returned, once all were
 /// tried. Meant for one process at a time ([`crate::lock::Lock`]).
 pub async fn collect(pool: &PgPool, blobs: &BlobStore, limit: i64) -> Result<usize, GarbageError> {
     let due =

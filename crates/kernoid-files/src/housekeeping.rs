@@ -199,7 +199,7 @@ impl Files {
 
     /// Indexes up to `limit` contents not looked at yet; returns how many it looked at. Contents that are not text or
     /// too large get an empty index. One that cannot be read is tried again later,
-    /// up to [`INDEX_ATTEMPTS`] times over a day and a half.
+    /// up to `INDEX_ATTEMPTS` times over a day and a half.
     pub async fn index_pending(&self, limit: i64) -> Result<u64> {
         let pending = sqlx::query!(
             "SELECT id, media_type, size FROM file_contents

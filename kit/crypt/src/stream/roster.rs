@@ -52,7 +52,7 @@ pub struct Device {
     /// A server: always online, every key sealed for it too – every member sees that its operator can read the space.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub server: bool,
-    /// Of a recovery code's device: [`recovery_proof`] – what tells whoever comes with the code that this roster is
+    /// Of a recovery code's device: [`recovery_proof`](super::recovery_proof) – what tells whoever comes with the code that this roster is
     /// the one the code was made for, and not one a relay made up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<Bytes>,

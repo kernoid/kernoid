@@ -177,7 +177,7 @@ impl std::error::Error for Error {}
 pub mod form {
     use super::{Error, FORM, decode, decode_strict, encode_into};
 
-    /// The URL Standard's byte serializer: [`FORM`](super::FORM) percent-encoded, a space as `+`.
+    /// The URL Standard's byte serializer: [`FORM`] percent-encoded, a space as `+`.
     pub fn encode_component(text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         encode_component_into(&mut out, text);

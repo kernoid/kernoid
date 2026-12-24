@@ -282,7 +282,7 @@ impl Oidc {
     /// Rotates the signing keys of every instance (the worker, by `oidc.key_rotation_days`): a key active for
     /// `rotation` gets a successor, published (initial) for `publish` before it signs, so that clients caching the
     /// JWKS know it in time; a key inactive for `keep` is removed. Instances without an active key are left to
-    /// [`Oidc::signer`], which makes one when it is needed.
+    /// `Oidc::signer`, which makes one when it is needed.
     pub async fn rotate_signing_keys(&self, rotation: Duration, publish: Duration, keep: Duration) -> Result<Rotated> {
         let mut done = Rotated::default();
         let now = Timestamp::now();

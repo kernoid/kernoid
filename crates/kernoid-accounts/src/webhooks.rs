@@ -3,7 +3,7 @@
 //! hear. Who may set them and the events that say so are here; keeping, signing and sending is
 //! `kernoid_platform::webhooks`, and the requests go through the server's rules for them (KPR 0024, 9).
 //!
-//! What is sent is a list of **public** types of its own ([`TYPES`]): [`public`] says which internal event is which of
+//! What is sent is a list of **public** types of its own ([`TYPES`]): `public` says which internal event is which of
 //! them, and an event it does not name is never sent. The body holds ids only.
 
 use std::{sync::Arc, time::Duration};

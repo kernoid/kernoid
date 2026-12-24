@@ -12,7 +12,7 @@
 //! the account (sealed to its OpenPGP key, kept by the server) is the caller's.
 //!
 //! Everything here is synchronous: the relay's requests and the store block. `kernoid-client` runs it off its async
-//! runtime; the web app (the feature `wasm`, [`wasm`]) in a worker.
+//! runtime; the web app (the feature `wasm`) in a worker.
 
 pub mod sealed;
 pub mod tree;

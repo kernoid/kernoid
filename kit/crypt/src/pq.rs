@@ -277,7 +277,7 @@ impl HybridKeys {
         signature
     }
 
-    /// Opens what [`seal`] sealed to this key with `context`.
+    /// Opens what [`seal`](fn@seal) sealed to this key with `context`.
     pub fn open(&self, context: &[u8], sealed: &[u8]) -> Result<Vec<u8>, EncryptionError> {
         if sealed.len() < CIPHERTEXT_LEN + seal::NONCE_LEN {
             return Err(EncryptionError::Format("sealed data"));

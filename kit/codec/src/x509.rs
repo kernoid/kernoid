@@ -7,11 +7,11 @@
 //! may be used for – that is the caller's, with its cryptography and its policy (kernoid-proof's `x509`, the server
 //! through aws-lc-rs). PEM (RFC 7468), the textual form of DER, is [`pem`].
 //!
-//! Reading is strict: DER as [`der`](crate::der) reads it (shortest lengths and integers, no trailing bytes, nesting
+//! Reading is strict: DER as [`der`] reads it (shortest lengths and integers, no trailing bytes, nesting
 //! bounded, SETs in DER's order), the fields in their order and nothing after them, extensions only in version 3 and
 //! never an empty list, keys and signatures in whole octets. Two DEFAULTs written out – an extension's `critical`
 //! FALSE and basicConstraints' `cA` FALSE – are not DER either, but are read (as other readers do) and reported as
-//! written ([`Extension::critical`], [`BasicConstraints::ca`]), so that a strict caller can refuse them.
+//! written ([`Extension::critical`], [`BasicConstraints::ca`](ext::BasicConstraints::ca)), so that a strict caller can refuse them.
 
 pub mod pem;
 
@@ -455,13 +455,13 @@ pub mod ext {
     /// A GeneralName (4.2.1.6) – the kinds kernoid reads; the others kept as their tag and encoding.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum GeneralName {
-        /// rfc822Name [1].
+        /// rfc822Name, `[1]`.
         Email(String),
-        /// dNSName [2].
+        /// dNSName, `[2]`.
         Dns(String),
-        /// uniformResourceIdentifier [6].
+        /// uniformResourceIdentifier, `[6]`.
         Uri(String),
-        /// iPAddress [7]: 4 or 16 octets.
+        /// iPAddress, `[7]`: 4 or 16 octets.
         Ip(Vec<u8>),
         /// Any other: its tag and its encoding.
         Other(u8, Vec<u8>),
