@@ -58,7 +58,6 @@ pub fn init_app() {
 
 /// A logged-in account and the stores it reaches.
 #[frb(opaque)]
-#[derive(Debug)]
 pub struct Kernoid {
     pub(crate) client: Client,
     e2e: Arc<Mutex<E2e>>,
@@ -72,6 +71,12 @@ pub struct Kernoid {
     sealed: Arc<std::sync::Mutex<Known>>,
     /// Where the codes of vaults entered go for the shell, and their key ([`Kernoid::share_vaults_with_shell`]).
     shell_codes: Arc<std::sync::Mutex<Option<CodesFile>>>,
+}
+
+impl std::fmt::Debug for Kernoid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Kernoid").field("client", &self.client).field("login", &self.login).finish_non_exhaustive()
+    }
 }
 
 /// A login with OpenID Connect while the app runs: the server, the tokens – renewed in the background –, and who
@@ -104,11 +109,17 @@ struct Kept {
 
 /// What a shell (the system's file manager) needs for vaults on spaces: its own sealed store – a device of its own,
 /// written by it alone –, the sealed file of codes the app writes for it, and the key of both (hexadecimal).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ShellVaults {
     pub store: String,
     pub codes: String,
     pub key: String,
+}
+
+impl std::fmt::Debug for ShellVaults {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShellVaults").field("store", &self.store).field("codes", &self.codes).finish_non_exhaustive()
+    }
 }
 
 impl ShellVaults {
@@ -3156,6 +3167,12 @@ impl Kernoid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_shows_no_secrets() {
+        let vaults = ShellVaults { store: "store".into(), codes: "codes".into(), key: "secret".into() };
+        assert!(!format!("{vaults:?}").contains("secret"));
+    }
 
     #[tokio::test]
     async fn downloads_stay_in_their_directory_and_do_not_overwrite() {

@@ -32,7 +32,7 @@ const SLOW_DOWN: i32 = 5;
 const MAX_INTERVAL: i32 = 60;
 
 /// The answer to a device authorization request (RFC 8628, 3.2).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct DeviceAuthorization {
     pub device_code: String,
     /// As the person reads and types it: `BCDF-GHJK`.
@@ -42,6 +42,16 @@ pub struct DeviceAuthorization {
     pub verification_uri_complete: String,
     pub expires_in: u64,
     pub interval: i32,
+}
+
+impl std::fmt::Debug for DeviceAuthorization {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceAuthorization")
+            .field("verification_uri", &self.verification_uri)
+            .field("expires_in", &self.expires_in)
+            .field("interval", &self.interval)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A user code as stored: its letters, upper case, without the hyphen or spaces the person may have typed.

@@ -29,7 +29,7 @@ pub(crate) struct OwnContactView {
     can_confirm: bool,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct ContactCode {
     /// From the message.
     code: String,

@@ -335,7 +335,7 @@ impl Session {
                 } else if self.mail_from.is_some() {
                     self.reply("503 5.5.1 AUTH is not allowed during a mail transaction");
                 } else {
-                    return Ok(self.auth(mechanism, initial_response).await);
+                    return Ok(self.auth(mechanism, initial_response.0).await);
                 }
             }
             Request::StartTls => {

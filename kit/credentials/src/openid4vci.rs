@@ -65,7 +65,7 @@ pub struct TxCode {
 }
 
 /// A credential offer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Offer {
     pub credential_issuer: String,
     pub configuration_ids: Vec<String>,
@@ -73,6 +73,15 @@ pub struct Offer {
     pub pre_authorized: Option<(String, Option<TxCode>)>,
     /// The authorization code flow, with the issuer's state.
     pub authorization_code: Option<Option<String>>,
+}
+
+impl std::fmt::Debug for Offer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Offer")
+            .field("credential_issuer", &self.credential_issuer)
+            .field("configuration_ids", &self.configuration_ids)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Offer {
@@ -345,7 +354,7 @@ pub const OPENID_CREDENTIAL: &str = "openid_credential";
 pub const REQUEST_URI_PREFIX: &str = "urn:ietf:params:oauth:request_uri:";
 
 /// A token request: of the pre-authorized code flow or of the authorization code flow.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TokenRequest {
     PreAuthorized {
         code: String,
@@ -358,6 +367,19 @@ pub enum TokenRequest {
         redirect_uri: String,
         client_id: Option<String>,
     },
+}
+
+impl std::fmt::Debug for TokenRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TokenRequest::PreAuthorized { .. } => f.debug_struct("PreAuthorized").finish_non_exhaustive(),
+            TokenRequest::AuthorizationCode { redirect_uri, client_id, .. } => f
+                .debug_struct("AuthorizationCode")
+                .field("redirect_uri", redirect_uri)
+                .field("client_id", client_id)
+                .finish_non_exhaustive(),
+        }
+    }
 }
 
 /// Reads a token request of either flow; the code verifier must have the form RFC 7636 gives it.
@@ -521,7 +543,7 @@ pub struct Dpop {
 }
 
 /// What a DPoP proof must say.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct DpopCheck<'a> {
     pub method: &'a str,
     /// The URI without query and fragment.
@@ -533,6 +555,19 @@ pub struct DpopCheck<'a> {
     pub now: i64,
     pub max_age: i64,
     pub leeway: i64,
+}
+
+impl std::fmt::Debug for DpopCheck<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DpopCheck")
+            .field("method", &self.method)
+            .field("uri", &self.uri)
+            .field("nonce", &self.nonce)
+            .field("now", &self.now)
+            .field("max_age", &self.max_age)
+            .field("leeway", &self.leeway)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Checks a DPoP proof (RFC 9449, 4.3).
@@ -591,6 +626,18 @@ pub fn dpop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_shows_no_secrets() {
+        let request = TokenRequest::AuthorizationCode {
+            code: "c-secret".into(),
+            code_verifier: "v-secret".into(),
+            redirect_uri: "https://wallet.example/cb".into(),
+            client_id: None,
+        };
+        let shown = format!("{request:?}");
+        assert!(shown.contains("wallet.example") && !shown.contains("secret"), "{shown}");
+    }
 
     #[test]
     fn offers() {

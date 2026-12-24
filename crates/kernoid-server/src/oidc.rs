@@ -113,7 +113,7 @@ async fn start_login(state: &AppState, instance: &InstanceInfo, request: &Author
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(crate) struct TokenForm {
     grant_type: Option<String>,
     code: Option<String>,
@@ -186,7 +186,7 @@ pub(crate) async fn token(
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(crate) struct RevokeForm {
     token: String,
     client_id: Option<String>,
@@ -276,7 +276,7 @@ fn frontchannel_page(redirect: Option<&str>, uris: &[String]) -> Response {
     response
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(crate) struct IntrospectForm {
     token: String,
     /// A hint only; kernoid looks at access tokens first, then refresh tokens.
@@ -424,7 +424,7 @@ pub(crate) async fn decline(
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(crate) struct DeviceAuthorizationForm {
     client_id: Option<String>,
     client_secret: Option<String>,
@@ -453,7 +453,7 @@ pub(crate) async fn device_authorization(
     }
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct UserCode {
     /// As the device shows it (`BCDF-GHJK`); case, spaces and the hyphen do not matter.
     user_code: String,

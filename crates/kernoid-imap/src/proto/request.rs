@@ -4,13 +4,16 @@
 
 use super::sequence::SequenceSet;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct Request {
     pub tag: String,
     pub command: Command,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Without `Debug` outside of tests: it carries passwords.
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) enum Command {
     Capability,
     Noop,

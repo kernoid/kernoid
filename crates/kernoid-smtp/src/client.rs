@@ -380,13 +380,23 @@ impl ServerCertVerifier for AnyCertificate {
 }
 
 /// A relay (smarthost) to submit through.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Relay {
     pub host: String,
     pub port: u16,
     /// TLS from the start (port 465) instead of `STARTTLS`.
     pub implicit_tls: bool,
     pub credentials: Option<(String, String)>,
+}
+
+impl std::fmt::Debug for Relay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Relay")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("implicit_tls", &self.implicit_tls)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Submits one message through `relay` – always over TLS with a certificate valid for the relay's host – and logs in
@@ -478,6 +488,18 @@ async fn deliver_to_relay(
 mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, BufReader, DuplexStream};
+
+    #[test]
+    fn debug_shows_no_secrets() {
+        let relay = Relay {
+            host: "relay.example".into(),
+            port: 465,
+            implicit_tls: true,
+            credentials: Some(("user".into(), "secret".into())),
+        };
+        let shown = format!("{relay:?}");
+        assert!(shown.contains("relay.example") && !shown.contains("secret"), "{shown}");
+    }
 
     /// A server in memory that answers each line the client sends with the next of `replies`; the lines it got come
     /// back when the client is done.

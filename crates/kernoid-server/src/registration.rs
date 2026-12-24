@@ -42,7 +42,7 @@ pub(crate) async fn options(State(state): State<AppState>, CurrentInstance(insta
     }
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewRegistrationBody {
     /// The code goes here; it becomes the verified contact address.
     email: String,
@@ -123,7 +123,7 @@ pub(crate) async fn begin(
     Ok(started.id)
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct Confirmation {
     code: String,
 }

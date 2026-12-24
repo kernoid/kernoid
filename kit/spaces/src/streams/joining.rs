@@ -25,7 +25,7 @@ pub(super) fn now_s() -> u64 {
     now_ms() / 1000
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Invited {
     pub(super) secret: String,
     pub(super) made: u64,
@@ -44,7 +44,7 @@ fn write_only() -> Vec<Permission> {
 }
 
 /// The recovery code of a person added from here.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Code {
     person: PersonId,
     /// Hexadecimal.

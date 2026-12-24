@@ -129,7 +129,7 @@ impl From<ApplicationInfo> for ApplicationView {
     }
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewApplication {
     project: String,
     name: String,
@@ -143,7 +143,7 @@ pub(crate) struct NewApplication {
     client_secret: Option<String>,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[derive(Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "ApplicationCreated")]
 pub(crate) struct ApplicationCreated {
     #[serde(flatten)]
@@ -201,13 +201,13 @@ pub(crate) struct Policy {
     mfa_required: bool,
 }
 
-#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[derive(Default, Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewClientSecret {
     /// The secret, chosen by the caller instead of made by kernoid – 32 to 256 visible ASCII characters that look random.
     client_secret: Option<String>,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct ClientSecret {
     /// The secret kernoid made, shown this once; left out if the caller chose it.
     #[serde(skip_serializing_if = "Option::is_none")]

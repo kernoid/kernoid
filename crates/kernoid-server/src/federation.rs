@@ -118,7 +118,7 @@ pub(crate) async fn start_in_browser(
     response
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(crate) struct Callback {
     state: Option<String>,
     code: Option<String>,
@@ -138,7 +138,7 @@ pub(crate) async fn callback(
     Redirect::to(&target).into_response()
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct ExchangeLogin {
     /// What the login UI got after the callback: `<login id>.<code>`, usable once.
     login: String,
@@ -149,7 +149,7 @@ pub(crate) struct ExchangeLogin {
     cookie: bool,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct ExchangedLogin {
     session: SessionCreated,
     /// The auth request the login was for – finish it next.
@@ -191,7 +191,7 @@ pub(crate) async fn exchange(
 }
 
 #[cfg(feature = "saml")]
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(crate) struct AcsForm {
     #[serde(rename = "SAMLResponse")]
     saml_response: Option<String>,

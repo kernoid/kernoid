@@ -97,13 +97,13 @@ pub(crate) struct Answer {
     cookie: bool,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct Code {
     /// Six digits from the app.
     code: String,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct TotpSetupView {
     /// The secret in base32, for typing it in.
     secret: String,
@@ -359,7 +359,7 @@ pub(crate) async fn factors(
     })
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct RecoveryCodes {
     /// Shown this once; each works once.
     codes: Vec<String>,

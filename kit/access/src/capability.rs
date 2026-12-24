@@ -68,7 +68,7 @@ pub struct Block {
 }
 
 /// A capability token.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Token {
     /// The version of the format: 1.
@@ -83,6 +83,16 @@ pub struct Token {
     pub blocks: Vec<Block>,
     /// The seed of the last block's `next` key, base64url.
     pub secret: String,
+}
+
+impl std::fmt::Debug for Token {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Token")
+            .field("v", &self.v)
+            .field("schema", &self.schema)
+            .field("issuer", &self.issuer)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why a token is refused.

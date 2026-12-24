@@ -102,7 +102,7 @@ pub struct ClientMeta {
 }
 
 /// A session just created, with the token – shown this once.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct NewSession {
     pub id: Uuid,
     pub token: String,
@@ -111,6 +111,16 @@ pub struct NewSession {
     /// After a password login: the token that makes this device known for the login name (see
     /// [`Identity::create_session_on_device`]).
     pub device_token: Option<String>,
+}
+
+impl std::fmt::Debug for NewSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewSession")
+            .field("id", &self.id)
+            .field("expires_at", &self.expires_at)
+            .field("account", &self.account)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A valid session, found by its token.

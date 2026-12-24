@@ -63,7 +63,7 @@ impl From<AccountInfo> for AccountDetails {
     }
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewAccount {
     /// The login name; on a verified domain of the tenant.
     address: String,
@@ -72,7 +72,7 @@ pub(crate) struct NewAccount {
     password: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[derive(Default, Deserialize, utoipa::ToSchema)]
 pub(crate) struct AccountChange {
     display_name: Option<String>,
     /// An alias of the account that becomes its login name; the former one stays as an alias.
@@ -95,7 +95,7 @@ impl AccountChange {
     }
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewPassword {
     password: String,
 }

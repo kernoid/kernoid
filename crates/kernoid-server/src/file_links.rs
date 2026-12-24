@@ -74,7 +74,7 @@ pub(crate) struct PasswordRequired {
     password_required: bool,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct Unlock {
     password: String,
 }

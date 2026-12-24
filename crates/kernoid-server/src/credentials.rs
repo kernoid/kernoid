@@ -136,7 +136,7 @@ pub(crate) struct StartPresentation {
     dc_api: bool,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[derive(Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "StartedPresentation")]
 pub(crate) struct StartedView {
     id: String,
@@ -173,7 +173,7 @@ fn qr_code(uri: &str) -> Option<String> {
     Some(format!("data:image/svg+xml;base64,{}", STANDARD.encode(code.svg(240))))
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct DcApiResponse {
     secret: String,
     /// The `data` of the credential `navigator.credentials.get` returned (`{"response": "<JWE>"}`).
@@ -258,7 +258,7 @@ pub(crate) struct WalletRedirect {
     redirect: String,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct PresentationSecret {
     secret: String,
     /// On the same device: the `response_code` the wallet's redirect carried in its fragment.
@@ -316,7 +316,7 @@ impl From<CheckResult> for CheckResultView {
     }
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct PresentationLogin {
     secret: String,
     response_code: Option<String>,
@@ -325,7 +325,7 @@ pub(crate) struct PresentationLogin {
     cookie: bool,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct LinkPresentation {
     /// The presentation of a login purpose, done.
     presentation: String,
@@ -669,7 +669,7 @@ pub(crate) struct NewOffer {
     tx_code: bool,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[derive(Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "MadeCredentialOffer")]
 pub(crate) struct MadeOfferView {
     id: String,

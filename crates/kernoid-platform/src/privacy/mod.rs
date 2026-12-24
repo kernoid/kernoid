@@ -200,7 +200,7 @@ pub struct ErasureRecord {
 
 /// The list of erased subjects as it lies in object storage: the instance's secret (sealed with the main key, so that
 /// a restore older than the secret can still compute the hashes) and the hashes.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 struct ErasedList {
     secret: String,
     erased: Vec<ErasedEntry>,

@@ -288,6 +288,8 @@ fn capabilities_narrow_and_are_revoked() {
     let token =
         Token::issue(DOMAIN, &issuer, link.clone(), schema.hash(), vec![Caveat::Object(o("folder:f"))]).unwrap();
     let token = Token::decode(&token.encode()).unwrap();
+    let shown = format!("{token:?}");
+    assert!(shown.contains(&token.issuer) && !shown.contains(&token.secret), "{shown}");
     token.check(&verifier, &memory, "edit", &o("doc:d"), &at).unwrap();
     token.check(&verifier, &memory, "read", &o("folder:f"), &at).unwrap();
     assert!(matches!(token.check(&verifier, &memory, "read", &o("doc:e"), &at), Err(CapabilityError::Caveat(_))));

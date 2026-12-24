@@ -26,10 +26,16 @@ pub const PREFIX: &str = "ksa1.";
 pub const LIFETIME: Duration = Duration::from_secs(15 * 60);
 
 /// A new token – shown once.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct NewAdminToken {
     pub token: String,
     pub expires_in: Duration,
+}
+
+impl std::fmt::Debug for NewAdminToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewAdminToken").field("expires_in", &self.expires_in).finish_non_exhaustive()
+    }
 }
 
 /// Whose a valid token is.

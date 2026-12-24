@@ -72,10 +72,15 @@ impl Transport for PageTransport {
 
 /// A space founded: its identity and the founder's recovery code.
 #[wasm_bindgen]
-#[derive(Debug)]
 pub struct Founded {
     space: String,
     code: Vec<u8>,
+}
+
+impl std::fmt::Debug for Founded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Founded").field("space", &self.space).finish_non_exhaustive()
+    }
 }
 
 #[wasm_bindgen]

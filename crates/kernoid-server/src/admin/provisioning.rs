@@ -39,7 +39,7 @@ pub(crate) struct NewScimToken {
     name: String,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[derive(Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "ScimTokenCreated")]
 pub(crate) struct ScimTokenCreated {
     #[serde(flatten)]

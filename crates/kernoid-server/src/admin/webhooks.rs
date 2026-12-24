@@ -86,7 +86,7 @@ impl From<(WebhookOwner, Endpoint)> for WebhookView {
     }
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema, async_graphql::InputObject)]
+#[derive(Deserialize, utoipa::ToSchema, async_graphql::InputObject)]
 pub(crate) struct NewWebhook {
     #[serde(default)]
     #[graphql(default)]
@@ -113,7 +113,7 @@ pub(crate) struct WebhookChange {
     on: Option<bool>,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[derive(Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "WebhookCreated")]
 pub(crate) struct WebhookCreated {
     #[serde(flatten)]

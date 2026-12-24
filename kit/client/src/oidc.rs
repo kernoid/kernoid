@@ -27,7 +27,7 @@ pub const SCOPES: &str = "openid profile email offline_access urn:kernoid:data";
 pub const APP_REDIRECT_URI: &str = "dev.kernoid.kernoid:/oauth";
 
 /// A login begun: the URL for the browser, and what [`finish`] needs. Keep it until the browser comes back.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Login {
     pub url: String,
     issuer: String,
@@ -39,9 +39,21 @@ pub struct Login {
     state: String,
 }
 
+impl std::fmt::Debug for Login {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Login")
+            .field("issuer", &self.issuer)
+            .field("token_endpoint", &self.token_endpoint)
+            .field("revocation_endpoint", &self.revocation_endpoint)
+            .field("client_id", &self.client_id)
+            .field("redirect_uri", &self.redirect_uri)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The tokens of a login. `refresh_token` renews them ([`refresh`]); `expires_at` is the access token's end, in
 /// seconds since 1970.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Tokens {
     pub access_token: String,
     pub refresh_token: Option<String>,
@@ -53,16 +65,37 @@ pub struct Tokens {
     pub revocation_endpoint: Option<String>,
 }
 
+impl std::fmt::Debug for Tokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tokens")
+            .field("expires_at", &self.expires_at)
+            .field("token_endpoint", &self.token_endpoint)
+            .field("client_id", &self.client_id)
+            .field("revocation_endpoint", &self.revocation_endpoint)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What an app keeps of a login to resume it after a restart – in the system's key store, as it is a credential:
 /// the refresh token and where it is used, never the access token. kernoid rotates refresh tokens, so it is kept
 /// again after every [`refresh`]; presenting one used before ends the login (OAuth 2.0 Security BCP, 4.14).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Saved {
     pub refresh_token: String,
     pub token_endpoint: String,
     pub client_id: String,
     #[serde(default)]
     pub revocation_endpoint: Option<String>,
+}
+
+impl std::fmt::Debug for Saved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Saved")
+            .field("token_endpoint", &self.token_endpoint)
+            .field("client_id", &self.client_id)
+            .field("revocation_endpoint", &self.revocation_endpoint)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Tokens {
@@ -312,7 +345,7 @@ async fn tokens(
 
 /// A device's login begun (RFC 8628): show `user_code` and `verification_uri` – or `verification_uri_complete`, as a
 /// link or a QR code – and hand it to [`wait_device`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct DeviceLogin {
     /// As the person types it on the other device: `BCDF-GHJK`.
     pub user_code: String,
@@ -326,6 +359,19 @@ pub struct DeviceLogin {
     token_endpoint: String,
     revocation_endpoint: Option<String>,
     client_id: String,
+}
+
+impl std::fmt::Debug for DeviceLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceLogin")
+            .field("verification_uri", &self.verification_uri)
+            .field("expires_at", &self.expires_at)
+            .field("interval", &self.interval)
+            .field("token_endpoint", &self.token_endpoint)
+            .field("revocation_endpoint", &self.revocation_endpoint)
+            .field("client_id", &self.client_id)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Deserialize)]
@@ -417,6 +463,20 @@ pub async fn revoke(tokens: &Tokens, options: &Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_shows_no_secrets() {
+        let tokens = Tokens {
+            access_token: "at-secret".into(),
+            refresh_token: Some("rt-secret".into()),
+            expires_at: 1,
+            token_endpoint: "https://kernoid.example/token".into(),
+            client_id: "app".into(),
+            revocation_endpoint: None,
+        };
+        let shown = format!("{tokens:?} {:?}", tokens.saved());
+        assert!(shown.contains("kernoid.example") && !shown.contains("secret"), "{shown}");
+    }
 
     #[test]
     fn origins_as_people_type_them() {

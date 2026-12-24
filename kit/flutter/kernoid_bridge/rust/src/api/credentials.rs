@@ -66,13 +66,21 @@ pub struct PresentationRequest {
 
 /// The credentials of this device and its connection to issuers and verifiers.
 #[frb(opaque)]
-#[derive(Debug)]
 pub struct CredentialWallet {
     wallet: Wallet,
     path: PathBuf,
     key: [u8; 32],
     held: Mutex<Vec<Held>>,
     pending: Mutex<HashMap<String, ReceivedRequest>>,
+}
+
+impl std::fmt::Debug for CredentialWallet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CredentialWallet")
+            .field("wallet", &self.wallet)
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
 }
 
 fn shown(h: &Held) -> HeldCredential {
