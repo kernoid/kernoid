@@ -263,7 +263,7 @@ pub fn effective(kind: &KindSpec, tenant: &[&Setting], own: &[&Setting]) -> Effe
     }
     channels.extend(required.iter().copied());
     channels.remove(&Channel::Inbox);
-    let zone = zone.and_then(|name| TimeZone::get(&name).ok()).unwrap_or(TimeZone::UTC);
+    let zone = zone.and_then(|name| kernoid_jobs::time_zone(&name)).unwrap_or(TimeZone::UTC);
     let quiet = quiet.filter(|quiet| quiet.start != quiet.end);
     Effective { channels, delivery, quiet, zone, mandatory, required, security: kind.security, mail_text }
 }

@@ -18,7 +18,7 @@ categories = ["date-and-time", "asynchronous", "database"]
 workspace = true
 
 [dependencies]
-jiff = { version = "1.0.1", features = ["serde"] }
+jiff = { version = "1.0.1", features = ["serde", "tzdb-bundle-always"] }
 # The device's store; without it, a program brings its own `Store`.
 rusqlite = { version = "0.42.0", features = ["bundled"], optional = true }
 serde = { version = "1.0.228", features = ["derive"] }

@@ -181,7 +181,7 @@ impl Task {
 
     /// A time by the clock at `zone` as this task writes it.
     fn at_home(&self, time: DateTime, zone: &TimeZone) -> DateTime {
-        let own = self.time_zone.as_deref().filter(|_| !self.show_without_time).and_then(|id| TimeZone::get(id).ok());
+        let own = self.time_zone.as_deref().filter(|_| !self.show_without_time).and_then(kernoid_pim::tz::iana);
         match own.map(|own| Some(zone.to_zoned_datetime(time).ok()?.with_time_zone(own).datetime())) {
             Some(Some(time)) => time,
             _ if self.show_without_time => time.date().at(0, 0, 0, 0),
@@ -193,7 +193,7 @@ impl Task {
     /// Times without a zone are those of the place one is at.
     pub fn due_in(&self, zone: &TimeZone) -> Option<DateTime> {
         let due = parse_local(self.due.as_deref()?)?;
-        let own = self.time_zone.as_deref().filter(|_| !self.show_without_time).and_then(|id| TimeZone::get(id).ok());
+        let own = self.time_zone.as_deref().filter(|_| !self.show_without_time).and_then(kernoid_pim::tz::iana);
         match own {
             Some(own) => Some(own.to_zoned_datetime(due).ok()?.with_time_zone(zone.clone()).datetime()),
             None => Some(due),

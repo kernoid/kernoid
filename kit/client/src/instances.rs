@@ -97,7 +97,7 @@ pub(crate) fn following(before: &Object, after: &Object, now: Timestamp) -> Foll
     }
     let parsed = |object: &Object| time::parse_local(&first(object)?);
     let (Some(from), Some(to)) = (parsed(before), parsed(after)) else { return Following::default() };
-    let zone = |object: &Object| text(object, "timeZone").and_then(|name| TimeZone::get(&name).ok());
+    let zone = |object: &Object| text(object, "timeZone").and_then(|name| kernoid_pim::tz::iana(&name));
     // Another program may move the series to the zone where one is: its instances' own times stay the moments they were.
     let zones = zone(before).zip(zone(after)).filter(|(was, is)| was != is);
     let rule = |object: &Object| object.get("recurrenceRule").and_then(Value::as_object).cloned();

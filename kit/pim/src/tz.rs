@@ -12,7 +12,10 @@
 
 use std::collections::HashMap;
 
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{
+    Timestamp,
+    tz::{TimeZone, TimeZoneDatabase},
+};
 
 use crate::{
     content::Property,
@@ -64,6 +67,12 @@ impl Zones {
     }
 }
 
+/// The zone of an IANA name. What the system does not know – Debian and Ubuntu keep former names, as `Asia/Calcutta`, in a
+/// package of their own, and browsers still say them – is looked up in the database built in.
+fn named(name: &str) -> Option<TimeZone> {
+    TimeZone::get(name).or_else(|_| TimeZoneDatabase::bundled().get(name)).ok()
+}
+
 /// The IANA zone a name means – an IANA name, one behind a prefix, a Windows name; `None` for anything else.
 pub fn iana(name: &str) -> Option<TimeZone> {
     let name = name.trim().trim_matches('"').trim();
@@ -74,7 +83,7 @@ pub fn iana(name: &str) -> Option<TimeZone> {
         return Some(TimeZone::UTC);
     }
     if name.contains('/')
-        && let Ok(zone) = TimeZone::get(name)
+        && let Some(zone) = named(name)
     {
         return Some(zone);
     }
@@ -82,18 +91,18 @@ pub fn iana(name: &str) -> Option<TimeZone> {
     let segments: Vec<&str> = name.split('/').filter(|segment| !segment.is_empty()).collect();
     for start in 1..segments.len().saturating_sub(1) {
         let candidate = segments[start..].join("/");
-        if let Ok(zone) = TimeZone::get(&candidate) {
+        if let Some(zone) = named(&candidate) {
             return Some(zone);
         }
     }
     if let Some(iana) = windows(name) {
-        return TimeZone::get(iana).ok();
+        return named(iana);
     }
     if name.starts_with('(') {
         return displayed(name);
     }
     // Names without an area (`GB`, `Japan`, `EST5EDT`) last: they are less likely meant.
-    TimeZone::get(name).ok()
+    named(name)
 }
 
 /// The IANA name of what a name means.
@@ -128,7 +137,7 @@ fn displayed(name: &str) -> Option<TimeZone> {
     // The zones Windows itself stands for first.
     let known = WINDOWS.iter().map(|(_, iana)| (*iana).to_owned());
     let all = jiff::tz::db().available().map(|name| name.as_str().to_owned());
-    known.chain(all).filter(|zone| is_city(zone)).filter_map(|zone| TimeZone::get(&zone).ok()).find(fits)
+    known.chain(all).filter(|zone| is_city(zone)).filter_map(|zone| named(&zone)).find(fits)
 }
 
 /// The IANA zone whose offset is, from `first` on, always that of a `VTIMEZONE`: over 20 years, or as long as the
@@ -177,10 +186,10 @@ fn changing_alike(component: &Component, first: Timestamp) -> Option<TimeZone> {
     if expected.len() == 1 && at_first % 3600 == 0 && to == years {
         return match at_first / 3600 {
             0 => Some(TimeZone::UTC),
-            hours => TimeZone::get(&format!("Etc/GMT{:+}", -hours)).ok(),
+            hours => named(&format!("Etc/GMT{:+}", -hours)),
         };
     }
-    WINDOWS.iter().filter_map(|(_, iana)| TimeZone::get(iana).ok()).find(|zone| {
+    WINDOWS.iter().filter_map(|(_, iana)| named(iana)).find(|zone| {
         let start = zone.to_offset(from).seconds();
         start == at_first && {
             let following = zone.following(from).map(|change| (change.timestamp(), change.offset().seconds()));
@@ -417,7 +426,7 @@ const WINDOWS: &[(&str, &str)] = &[
     ("Eastern Standard Time", "America/New_York"),
     ("Haiti Standard Time", "America/Port-au-Prince"),
     ("Cuba Standard Time", "America/Havana"),
-    ("US Eastern Standard Time", "America/Indianapolis"),
+    ("US Eastern Standard Time", "America/Indiana/Indianapolis"),
     ("Turks And Caicos Standard Time", "America/Grand_Turk"),
     ("Paraguay Standard Time", "America/Asuncion"),
     ("Atlantic Standard Time", "America/Halifax"),
@@ -429,8 +438,8 @@ const WINDOWS: &[(&str, &str)] = &[
     ("Tocantins Standard Time", "America/Araguaina"),
     ("E. South America Standard Time", "America/Sao_Paulo"),
     ("SA Eastern Standard Time", "America/Cayenne"),
-    ("Argentina Standard Time", "America/Buenos_Aires"),
-    ("Greenland Standard Time", "America/Godthab"),
+    ("Argentina Standard Time", "America/Argentina/Buenos_Aires"),
+    ("Greenland Standard Time", "America/Nuuk"),
     ("Montevideo Standard Time", "America/Montevideo"),
     ("Magallanes Standard Time", "America/Punta_Arenas"),
     ("Saint Pierre Standard Time", "America/Miquelon"),
@@ -458,7 +467,7 @@ const WINDOWS: &[(&str, &str)] = &[
     ("Syria Standard Time", "Asia/Damascus"),
     ("West Bank Standard Time", "Asia/Hebron"),
     ("South Africa Standard Time", "Africa/Johannesburg"),
-    ("FLE Standard Time", "Europe/Kiev"),
+    ("FLE Standard Time", "Europe/Kyiv"),
     ("Israel Standard Time", "Asia/Jerusalem"),
     ("South Sudan Standard Time", "Africa/Juba"),
     ("Kaliningrad Standard Time", "Europe/Kaliningrad"),
@@ -486,13 +495,13 @@ const WINDOWS: &[(&str, &str)] = &[
     ("Qyzylorda Standard Time", "Asia/Qyzylorda"),
     ("Ekaterinburg Standard Time", "Asia/Yekaterinburg"),
     ("Pakistan Standard Time", "Asia/Karachi"),
-    ("India Standard Time", "Asia/Calcutta"),
+    ("India Standard Time", "Asia/Kolkata"),
     ("Sri Lanka Standard Time", "Asia/Colombo"),
-    ("Nepal Standard Time", "Asia/Katmandu"),
+    ("Nepal Standard Time", "Asia/Kathmandu"),
     ("Central Asia Standard Time", "Asia/Bishkek"),
     ("Bangladesh Standard Time", "Asia/Dhaka"),
     ("Omsk Standard Time", "Asia/Omsk"),
-    ("Myanmar Standard Time", "Asia/Rangoon"),
+    ("Myanmar Standard Time", "Asia/Yangon"),
     ("SE Asia Standard Time", "Asia/Bangkok"),
     ("Altai Standard Time", "Asia/Barnaul"),
     ("W. Mongolia Standard Time", "Asia/Hovd"),
@@ -600,7 +609,7 @@ mod tests {
         assert_eq!(home(&listed, "20261020T100000").iana_name("Home").as_deref(), Some("Europe/Berlin"));
         // One offset for ever.
         let fixed = |offset| home(&observance("STANDARD", "19700101T000000", offset, offset, ""), "20261020T100000");
-        assert_eq!(fixed("+0530").iana_name("Home").as_deref(), Some("Asia/Calcutta"));
+        assert_eq!(fixed("+0530").iana_name("Home").as_deref(), Some("Asia/Kolkata"));
         assert_eq!(fixed("+0100").iana_name("Home").as_deref(), Some("Etc/GMT-1"));
         assert_eq!(fixed("+0000").iana_name("Home").as_deref(), Some("Etc/UTC"));
         assert_eq!(fixed("+0115").iana_name("Home"), None);
@@ -609,6 +618,19 @@ mod tests {
         let own = home(&own, "20261020T100000");
         assert_eq!(own.iana_name("Home"), None);
         assert_eq!(own.get("Home").unwrap().to_offset(utc("2026-11-20T00:00:00Z")).seconds(), 7200);
+    }
+
+    #[test]
+    fn former_names_are_known_on_every_system() {
+        for (_, name) in WINDOWS {
+            assert!(TimeZoneDatabase::bundled().get(name).is_ok(), "{name}");
+        }
+        // The system may lack them.
+        for (name, seconds) in [("Asia/Calcutta", 19_800), ("Asia/Saigon", 25_200), ("Asia/Katmandu", 20_700)] {
+            assert!(TimeZoneDatabase::bundled().get(name).is_ok(), "{name}");
+            assert_eq!(iana(name).unwrap().to_offset(utc("2026-01-01T00:00:00Z")).seconds(), seconds, "{name}");
+        }
+        assert_eq!(iana_name("India Standard Time").as_deref(), Some("Asia/Kolkata"));
     }
 
     #[test]

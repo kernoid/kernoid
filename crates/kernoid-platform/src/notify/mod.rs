@@ -1199,7 +1199,7 @@ pub fn check_scope(program: &str, kind: &str, setting: Option<&Setting>) -> Resu
         return Err(NotifyError::Invalid("a kind belongs to a program".into()));
     }
     if let Some(Setting { time_zone: Some(zone), .. }) = setting
-        && jiff::tz::TimeZone::get(zone).is_err()
+        && kernoid_jobs::time_zone(zone).is_none()
     {
         return Err(NotifyError::Invalid(format!("{zone} is not a time zone")));
     }

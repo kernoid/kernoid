@@ -24,6 +24,12 @@ pub use job::{KeyMode, NewJob, Outcome, State};
 pub use queue::{Handler, Handlers, JobContext, JobId, NewSchedule, Queue, RoundReport, Store};
 pub use schedule::{Missed, Schedule, When, due_runs};
 
+/// The zone of an IANA name. What the system does not know – Debian and Ubuntu keep former names, as `Asia/Calcutta`, in a
+/// package of their own, and browsers still say them – is looked up in the database built in.
+pub fn time_zone(name: &str) -> Option<jiff::tz::TimeZone> {
+    jiff::tz::TimeZone::get(name).or_else(|_| jiff::tz::TimeZoneDatabase::bundled().get(name)).ok()
+}
+
 /// What went wrong with jobs.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JobError {

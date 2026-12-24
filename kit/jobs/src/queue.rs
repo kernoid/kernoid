@@ -147,7 +147,8 @@ impl ScheduleText {
         let when = match (&self.cron, &self.at) {
             (Some(cron), None) => {
                 let zone = self.zone.as_deref().unwrap_or("UTC");
-                let zone = TimeZone::get(zone).map_err(|_| JobError::Invalid(format!("unknown time zone {zone}")))?;
+                let zone =
+                    crate::time_zone(zone).ok_or_else(|| JobError::Invalid(format!("unknown time zone {zone}")))?;
                 When::Cron { cron: Cron::parse(cron).map_err(|error| JobError::Invalid(error.to_string()))?, zone }
             }
             (None, Some(at)) => When::At(*at),
