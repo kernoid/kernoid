@@ -332,12 +332,11 @@ pub fn seal(
 mod tests {
     use super::*;
 
-    /// What 0.8.6 sealed to a hybrid key (`tests/data/sealed-0.8.6.json`): its sealing key and nonce seal the same
+    /// What was once sealed to a hybrid key (`tests/data/sealed.json`): its sealing key and nonce seal the same
     /// bytes again through `seal`.
     #[test]
     fn a_seal_to_a_hybrid_key_is_x_wing_and_seal() {
-        let fixtures: serde_json::Value =
-            serde_json::from_str(include_str!("../tests/data/sealed-0.8.6.json")).unwrap();
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!("../tests/data/sealed.json")).unwrap();
         let sealed = kernoid_codec::hex::decode(fixtures["pq"].as_str().unwrap()).unwrap();
         let person = HybridKeys::from_seed(Domain::KERNOID, [13; 32]);
         let (encapsulated, rest) = sealed.split_at(CIPHERTEXT_LEN);

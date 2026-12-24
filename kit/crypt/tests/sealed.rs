@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! What the spaces sealed before keeps opening: an original, a generation and a link of a
-//! stream, and a seed sealed to a hybrid receiving key – written by kernoid-crypt 0.8.6 (`tests/data/sealed-0.8.6.json`,
-//! never written again), opened with the keys they were sealed with, and refused when a byte changes.
+//! The forms of what spaces seal stay: an original, a generation and a link of a
+//! stream, and a seed sealed to a hybrid receiving key – written once (`tests/data/sealed.json`,
+//! never again), opened with the keys they were sealed with, and refused when a byte changes.
 
 use kernoid_base::{Bytes, SpaceId};
 use kernoid_crypt::{
@@ -14,7 +14,7 @@ use serde_json::Value;
 const D: Domain = Domain::KERNOID;
 
 fn fixtures() -> Value {
-    serde_json::from_str(include_str!("data/sealed-0.8.6.json")).unwrap()
+    serde_json::from_str(include_str!("data/sealed.json")).unwrap()
 }
 
 fn hex(value: &Value) -> Vec<u8> {
