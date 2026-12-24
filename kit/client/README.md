@@ -102,6 +102,7 @@ if let Err(Error::Refused(why)) = folder.sync(&client).await {               // 
   in the folder itself – the second of them.
 - **State** in SQLite (built in), outside the folder.
 
-OPEN: vault contents in pieces (a file there is encrypted in memory); file ids on Windows.
+Limits: a file in a vault is encrypted and decrypted in memory as a whole. On Windows files have no ids here, so one
+moved or renamed goes as a new file and a deletion.
 
 MIT – see [LICENSE](LICENSE).

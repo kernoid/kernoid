@@ -8,7 +8,7 @@ plain text (`signed`, [KPR 0013](https://github.com/kernoid/kernoid/blob/main/kp
 codes. The labels of key derivation are a `Domain`: kernoid's own is `Domain::KERNOID`; a program passes its own, so
 that its keys open nothing of another program's. The records and originals of streams and what is sealed to a hybrid key
 are sealed through `seal` (below), the nonce kept in a field of its own where the format has one; `tests/sealed.rs` pins
-what 0.8.6 sealed. A crate that needs only the other features turns the default off (`default-features = false`) and
+the formats. A crate that needs only the other features turns the default off (`default-features = false`) and
 builds neither ML-KEM, ML-DSA, Ed25519 nor X25519.
 
 ## Sealing (feature `seal`)
@@ -56,7 +56,6 @@ in `kernoid_crypt::openpgp` – OpenPGP through [rpgp](https://github.com/rpgp/r
 Without the feature, neither rpgp nor kernoid-mime is built. With `openpgp-wasm` it builds the `Keyring` of kernoid's
 web app (wasm-bindgen), which `scripts/build-wasm-e2e.sh` turns into `web/e2e/dist` (`@kernoid/e2e`). The protocol
 around it – finding keys, publishing them, the copies kept by the server – is in `kernoid-client`.
-Until 0.8.6 this was the crate `kernoid-e2e`.
 
 ## Checking X.509 (feature `pki`)
 

@@ -64,7 +64,7 @@ Register the app at kernoid as a **public** application with the redirect URIs o
 
 The TypeScript SDK `@kernoid/sdk` has the same parts under the same names.
 
-Tasks need kernoid 0.10.0 or later. **OPEN:** end-to-end encrypted mail, calendars and files are not decrypted.
+The package does not decrypt: end-to-end encrypted mail, calendars and files arrive as they are kept, encrypted.
 
 Problems and questions: [kernoid/kernoid](https://github.com/kernoid/kernoid/issues). Security problems:
 [SECURITY.md](https://github.com/kernoid/kernoid/blob/main/SECURITY.md).
