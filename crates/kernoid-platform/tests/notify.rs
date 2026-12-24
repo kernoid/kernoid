@@ -291,8 +291,8 @@ async fn what_is_refused(db: Db) {
     assert!(matches!(s.send(notice("alice", "approval.waiting", "x:3", "x")).await, Err(NotifyError::TooMany)));
 }
 
-on_both!(notify: a_kind_has_a_title_beside_what_0_9_reads after kernoid_store::MIGRATOR);
-async fn a_kind_has_a_title_beside_what_0_9_reads(db: Db) {
+on_both!(notify: a_kind_has_a_title after kernoid_store::MIGRATOR);
+async fn a_kind_has_a_title(db: Db) {
     let s = setup(db, Limits::default()).await;
     let titles =
         |en: &str| BTreeMap::from([("en".to_owned(), en.to_owned()), ("de".to_owned(), "Freigaben".to_owned())]);
@@ -301,10 +301,6 @@ async fn a_kind_has_a_title_beside_what_0_9_reads(db: Db) {
     let found =
         async || s.notify.kinds(Some(PROGRAM)).await.unwrap().into_iter().map(|kind| kind.spec).collect::<Vec<_>>();
     assert!(found().await.contains(&titled));
-    // A process of 0.9 refuses a field it does not know in `spec`: the title is not in it.
-    let kinds = kernoid_platform::notify::part().of("notify_kinds");
-    let row = s.db.get(kinds.at([PROGRAM, "approval.waiting"])).await.unwrap().unwrap();
-    assert!(row.get::<serde_json::Value>("spec").unwrap().get("title").is_none());
     // Declared again without one, it has none.
     let plain = KindSpec { title: BTreeMap::new(), ..titled.clone() };
     s.notify.declare(PROGRAM, "Approvals", std::slice::from_ref(&plain), false).await.unwrap();
@@ -889,66 +885,6 @@ async fn kernoids_feed_hears_whose_inbox_changed(pool: PgPool) {
     }
     listening.abort();
     assert_eq!(heard, Some(account));
-}
-
-/// Tables of kernoid 0.9 with what it left in them, and what a process of it goes on writing while it is replaced.
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-#[allow(clippy::disallowed_methods, reason = "the statements of 0.9")]
-async fn what_0_9_wrote_is_delivered(pool: PgPool) {
-    let db = Db::from(pool.clone());
-    let write = async |subjects: std::ops::Range<i32>, state: &str| {
-        sqlx::query(
-            "INSERT INTO notify_kinds (program, kind, program_name, spec) VALUES ('approvals', 'report.ready', 'A', $1)
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(serde_json::to_value(kind("report.ready", &[Channel::Mail])).unwrap())
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query("INSERT INTO notify_recipients (recipient, modseq) VALUES ('alice', 1) ON CONFLICT DO NOTHING")
-            .execute(&pool)
-            .await
-            .unwrap();
-        for number in subjects {
-            let id = Uuid::now_v7();
-            sqlx::query(
-                "INSERT INTO notify_notices (id, recipient, tenant_id, program, kind, subject, urgency, content,
-                                             language, created, created_modseq, modseq)
-                 VALUES ($1, 'alice', $2, 'approvals', 'report.ready', $3, 'normal', $4, 'en', now(), 1, 1)",
-            )
-            .bind(id)
-            .bind(Uuid::nil())
-            .bind(format!("report:{number}"))
-            .bind([b"sealed:".to_vec(), br#"{"title":"Old","text":""}"#.iter().rev().copied().collect()].concat())
-            .execute(&pool)
-            .await
-            .unwrap();
-            sqlx::query(
-                "INSERT INTO notify_deliveries (notice_id, channel, state, due) VALUES ($1, 'mail', $2, now())",
-            )
-            .bind(id)
-            .bind(state)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-    };
-    // More than a step fills in one transaction.
-    write(0..250, "sent").await;
-    write(250..252, "waiting").await;
-    kernoid_platform::notify::migrate(&db).await.unwrap();
-    let whose = "SELECT count(*) FROM notify_deliveries WHERE recipient IS DISTINCT FROM 'alice'";
-    assert_eq!(sqlx::query_scalar::<_, i64>(whose).fetch_one(&pool).await.unwrap(), 0);
-    assert_eq!(kernoid_platform::notify::migrate(&db).await.unwrap().versions, [] as [i64; 0]);
-
-    write(252..254, "waiting").await;
-    write(254..256, "collected").await;
-    assert_eq!(sqlx::query_scalar::<_, i64>(whose).fetch_one(&pool).await.unwrap(), 4);
-    let s = setup(db, Limits::default()).await;
-    let round = s.notify.deliver_due(later(1)).await.unwrap();
-    assert_eq!((round.mailed, round.collections, round.failed), (4, 1, 0));
-    assert_eq!(s.mails().len(), 5);
-    assert_eq!(sqlx::query_scalar::<_, i64>(whose).fetch_one(&pool).await.unwrap(), 0);
 }
 
 /// A program's own transaction of sqlx takes a notice in, or leaves it.

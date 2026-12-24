@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What notifications keep, declared for every database (KPR 0025, 3). Version 1 is what kernoid's migration 0090 made in
-//! PostgreSQL: tables that are there are taken over as they stand.
+//! PostgreSQL.
 
 use std::sync::{Arc, LazyLock};
 
-use kernoid_db::{
-    BoxFuture, Changes, Collection, Collections, Db, Error, Field, Index, Migrated, Only, Part, Row, Step, Tx,
-};
-use uuid::Uuid;
+use kernoid_db::{Collection, Db, Field, Index, Migrated, Only, Part, Step};
 
 use super::Result;
 
@@ -138,10 +135,8 @@ fn versions() -> Vec<Vec<Step>> {
             .map(Step::Create)
             .collect(),
         vec![
-            // Whose it is, so that what is due to somebody is found without their notices. Empty in one that a process
-            // of 0.9 wrote, until somebody delivers (`Notify::take_over`).
+            // Whose it is, so that what is due to somebody is found without their notices.
             Step::AddField { to: "notify_deliveries", field: Field::text("recipient").optional() },
-            Step::Fill { of: "notify_deliveries", fill: whose },
             add("notify_deliveries", Index::new("recipient").up("recipient").up("due").only(open())),
             // The mails of the last hour.
             add(
@@ -152,8 +147,7 @@ fn versions() -> Vec<Vec<Step>> {
                     .only(Only::is("channel", "mail"))
                     .only(Only::is("state", "sent")),
             ),
-            // The inbox, newest first. Migration 0090's `notify_notices_inbox` and `notify_notices_dedupe` are used by
-            // processes of 0.9 alone: they go in a release after 0.10.
+            // The inbox, newest first.
             add("notify_notices", Index::new("newest").up("recipient").down("created").down("id")),
             add(
                 "notify_notices",
@@ -168,23 +162,5 @@ fn versions() -> Vec<Vec<Step>> {
             add("notify_notices", Index::new("archived").up("archived_at").only(Only::present("archived_at"))),
             add("notify_destroyed", Index::new("old").up("at")),
         ],
-        // Beside `spec`, not in it: processes of 0.9 refuse a specification with a field they do not know.
-        vec![Step::AddField { to: "notify_kinds", field: Field::json("title").optional() }],
     ]
-}
-
-/// The recipient of a delivery, from its notice.
-fn whose<'a>(
-    tx: &'a mut Tx<'static>,
-    collections: &'a Collections,
-    row: &'a Row,
-) -> BoxFuture<'a, Result<Option<Changes>, Error>> {
-    Box::pin(async move {
-        if row.get::<Option<String>>("recipient")?.is_some() {
-            return Ok(None);
-        }
-        let notice = collections.of("notify_notices").at([row.get::<Uuid>("notice_id")?]).read(&["recipient"]);
-        let Some(notice) = tx.get(notice).await? else { return Ok(None) };
-        Ok(Some(Changes::new().set("recipient", notice.get::<String>("recipient")?)))
-    })
 }

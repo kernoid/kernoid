@@ -362,13 +362,9 @@ pub struct DeclaredKind {
     pub spec: KindSpec,
 }
 
-/// A kind's specification from its row, where the title is a field of its own (`tables`).
+/// A kind's specification from its row.
 fn spec_of(row: &kernoid_db::Row) -> Result<Result<KindSpec, serde_json::Error>> {
-    let title = row.get::<Option<Value>>("title")?;
-    Ok(serde_json::from_value(row.get("spec")?).and_then(|spec: KindSpec| {
-        let title = title.map(serde_json::from_value).transpose()?.unwrap_or_default();
-        Ok(KindSpec { title, ..spec })
-    }))
+    Ok(serde_json::from_value(row.get("spec")?))
 }
 
 /// Notifications of one installation – or of one program that takes them in.
@@ -493,21 +489,16 @@ impl Notify {
         }
         let kinds = kinds
             .iter()
-            .map(|kind| {
-                let title = (!kind.title.is_empty()).then(|| serde_json::to_value(&kind.title)).transpose()?;
-                let spec = KindSpec { title: BTreeMap::new(), ..kind.clone() };
-                Ok((&kind.name, serde_json::to_value(spec)?, title))
-            })
+            .map(|kind| Ok((&kind.name, serde_json::to_value(kind)?)))
             .collect::<Result<Vec<_>, serde_json::Error>>()
             .map_err(|error| NotifyError::Invalid(error.to_string()))?;
         kernoid_db::transaction!(self.inner.db, Isolation::Locked, |tx| {
-            for (kind, spec, title) in &kinds {
+            for (kind, spec) in &kinds {
                 let object = Object::new()
                     .set("program", program)
                     .set("kind", *kind)
                     .set("program_name", program_name)
                     .set("spec", spec.clone())
-                    .set("title", title.clone())
                     .set("declared_at", now());
                 tx.put(tables::kinds(), object).await?;
             }
