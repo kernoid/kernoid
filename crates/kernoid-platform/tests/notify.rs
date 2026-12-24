@@ -878,9 +878,13 @@ async fn kernoids_feed_hears_whose_inbox_changed(pool: PgPool) {
     let mut heard = None;
     for _ in 0..100 {
         s.notify.mark(&account.to_string(), &[], Mark { read: Some(true), archived: None }).await.unwrap();
-        if let Ok(change) = tokio::time::timeout(std::time::Duration::from_millis(100), changes.recv()).await {
-            heard = Some(change.unwrap());
-            break;
+        // Until the connection listens nobody knows what changed: the feed says so once (`Lagged`, then no account's id).
+        match tokio::time::timeout(std::time::Duration::from_millis(100), changes.recv()).await {
+            Ok(Ok(change)) if change == account => {
+                heard = Some(change);
+                break;
+            }
+            _ => while changes.try_recv().is_ok_and(|change| change.is_nil()) {},
         }
     }
     listening.abort();
