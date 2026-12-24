@@ -1858,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid_bridge"
-version = "0.4.1"
+version = "0.10.0"
 dependencies = [
  "flutter_rust_bridge",
  "jiff",

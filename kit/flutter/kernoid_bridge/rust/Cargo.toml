@@ -7,7 +7,7 @@
 
 [package]
 name = "kernoid_bridge"
-version = "0.4.1"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT"
