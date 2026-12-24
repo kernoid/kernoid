@@ -70,7 +70,7 @@ CREATE TABLE emails (
     preview           text        NOT NULL DEFAULT '',
     has_attachment    boolean     NOT NULL DEFAULT false,
     keywords          text[]      NOT NULL DEFAULT '{}',
-    -- The words of the text, for full-text search (KPR 0002, 13.1); null until the worker has indexed them.
+    -- The words of the text, for full-text search (KPR 0002, 13.1), indexed at import.
     body_search       tsvector,
 
     -- An email encrypted to its account's key carries its summary encrypted the same way (KPR 0006, 5.2), as an OpenPGP
@@ -87,7 +87,6 @@ CREATE TABLE emails (
 CREATE INDEX emails_by_account ON emails (account_id, received_at DESC);
 CREATE INDEX emails_by_thread ON emails (thread_id, received_at);
 CREATE INDEX emails_body_search ON emails USING gin (body_search);
-CREATE INDEX emails_not_indexed ON emails (id) WHERE body_search IS NULL;
 
 -- The mailboxes an email is in, with its IMAP UID there and the modseq of its last change there.
 CREATE TABLE email_mailboxes (
