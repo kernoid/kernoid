@@ -2,7 +2,8 @@
 //! Writing messages (RFC 5322, MIME): header fields folded at 78 characters, text that is not ASCII in encoded words
 //! (RFC 2047) and parameters after RFC 2231, bodies in 7bit, quoted-printable or base64 as their content needs,
 //! multiparts with boundaries that do not occur in them. A message without `Date` gets the present time, one without
-//! `Message-ID` an id of its own.
+//! `Message-ID` an id of its own. Whatever names and values hold, a field stays one field: nothing given here starts
+//! another one, or the body.
 
 use std::hash::{BuildHasher, Hasher};
 
@@ -45,13 +46,59 @@ impl From<(String, String)> for Address {
     }
 }
 
-#[derive(Debug, Clone)]
-enum Value {
+/// The value of a header field to write, in one of the forms of RFC 8621, 4.1.2.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    /// As it is, folded where it is folded already.
     Raw(String),
+    /// Unstructured text, encoded where it needs to be.
     Text(String),
     Addresses(Vec<Address>),
+    /// Groups of addresses with their names; addresses without a name are of no group.
+    Groups(Vec<(Option<String>, Vec<Address>)>),
+    /// Message ids, without angle brackets.
     Ids(Vec<String>),
+    /// URLs (RFC 2369), without angle brackets.
+    Urls(Vec<String>),
     Date(DateTime),
+}
+
+impl Value {
+    fn write(&self, name: &str, header: &mut String) {
+        // What no name of a field may hold (RFC 5322, 2.2) would end it.
+        let name: String = name.chars().filter(|c| c.is_ascii_graphic() && *c != ':').collect();
+        if name.is_empty() {
+            return;
+        }
+        let bracketed = |items: &[String], between: &str| {
+            let item = |item: &String| {
+                format!("<{}>", item.trim().trim_matches(['<', '>']).replace([' ', '\r', '\n', '\0'], ""))
+            };
+            items.iter().map(item).collect::<Vec<_>>().join(between)
+        };
+        let addresses = |list: &[Address]| list.iter().map(address).collect::<Vec<_>>().join(", ");
+        match self {
+            Self::Raw(raw) => {
+                let raw = folded(raw);
+                let space = if raw.starts_with([' ', '\t']) { "" } else { " " };
+                header.push_str(&format!("{name}:{space}{raw}\r\n"));
+            }
+            Self::Text(text) => fold_into(header, &name, &words::encode(text)),
+            Self::Addresses(list) => fold_into(header, &name, &addresses(list)),
+            Self::Groups(groups) => {
+                let group = |(name, members): &(Option<String>, Vec<Address>)| match name {
+                    Some(name) if members.is_empty() => format!("{}:;", display_name(name)),
+                    Some(name) => format!("{}: {};", display_name(name), addresses(members)),
+                    None => addresses(members),
+                };
+                let groups = groups.iter().filter(|(name, members)| name.is_some() || !members.is_empty());
+                fold_into(header, &name, &groups.map(group).collect::<Vec<_>>().join(", "));
+            }
+            Self::Ids(ids) => fold_into(header, &name, &bracketed(ids, " ")),
+            Self::Urls(urls) => fold_into(header, &name, &bracketed(urls, ", ")),
+            Self::Date(date) => header.push_str(&format!("{name}: {}\r\n", date.to_rfc822())),
+        }
+    }
 }
 
 /// The content of a part.
@@ -70,6 +117,7 @@ pub struct Part {
     parameters: Vec<(String, String)>,
     disposition: Option<(String, Option<String>)>,
     content_id: Option<String>,
+    headers: Vec<(String, Value)>,
     encoding: Option<transfer::Encoding>,
     body: Body,
 }
@@ -82,6 +130,7 @@ impl Part {
             parameters: Vec::new(),
             disposition: None,
             content_id: None,
+            headers: Vec::new(),
             encoding: None,
             body,
         }
@@ -108,12 +157,35 @@ impl Part {
     }
 
     /// An attachment named `name` (in the content type's `name` too).
-    pub fn attachment(mut self, name: impl Into<String>) -> Self {
-        let name = name.into();
-        if !self.parameters.iter().any(|(n, _)| n.eq_ignore_ascii_case("name")) {
-            self.parameters.push(("name".into(), name.clone()));
+    pub fn attachment(self, name: impl Into<String>) -> Self {
+        self.disposition("attachment", Some(name.into()))
+    }
+
+    /// How to show the part (RFC 2183: `inline`, `attachment`), and its file's name, which the content type's `name`
+    /// gets too.
+    pub fn disposition(mut self, kind: impl Into<String>, name: Option<String>) -> Self {
+        if let Some(name) = &name {
+            self = self.named(name.clone());
         }
-        self.disposition = Some(("attachment".into(), Some(name)));
+        self.disposition = Some((kind.into(), name));
+        self
+    }
+
+    /// The name of the part in its content type, unless that has one.
+    pub fn named(self, name: impl Into<String>) -> Self {
+        let has = self.parameters.iter().any(|(n, _)| n.eq_ignore_ascii_case("name"));
+        if has { self } else { self.parameter("name", name) }
+    }
+
+    /// A `Content-ID` (without angle brackets) to refer to the part by.
+    pub fn content_id(mut self, content_id: impl Into<String>) -> Self {
+        self.content_id = Some(content_id.into());
+        self
+    }
+
+    /// Another field of the part's header – none of those the part writes itself.
+    pub fn field(mut self, name: impl Into<String>, value: Value) -> Self {
+        self.headers.push((name.into(), value));
         self
     }
 
@@ -169,6 +241,10 @@ impl Part {
                 Some(transfer::Encoding::QuotedPrintable) => {
                     (Some("quoted-printable"), kernoid_codec::quoted_printable::encode(data).into_bytes())
                 }
+                None if is_message(&self.media_type) => match as_it_is(data) {
+                    Some(encoding) => (Some(encoding), data.clone()),
+                    None => (Some("base64"), base64_body(data)),
+                },
                 _ => (Some("base64"), base64_body(data)),
             },
         };
@@ -176,7 +252,7 @@ impl Part {
             header.push_str(&format!("Content-Transfer-Encoding: {encoding}\r\n"));
         }
         if let Some((kind, filename)) = &self.disposition {
-            let mut value = kind.clone();
+            let mut value = on_one_line(kind);
             if let Some(filename) = filename {
                 value.push_str(&parameter("filename", filename, false));
             }
@@ -184,6 +260,9 @@ impl Part {
         }
         if let Some(id) = &self.content_id {
             header.push_str(&format!("Content-ID: <{}>\r\n", on_one_line(id.trim_matches(['<', '>']))));
+        }
+        for (name, value) in &self.headers {
+            value.write(name, &mut header);
         }
         bytes.extend_from_slice(header.as_bytes());
         bytes.extend_from_slice(b"\r\n");
@@ -200,6 +279,20 @@ impl Part {
             _ => bytes.extend_from_slice(&content),
         }
     }
+}
+
+/// A message in a message, which is not to be encoded (RFC 2046, 5.2).
+fn is_message(media_type: &str) -> bool {
+    ["message/rfc822", "message/partial", "message/external-body"].iter().any(|m| m.eq_ignore_ascii_case(media_type))
+}
+
+/// The transfer encoding that writes `data` as it is; `None` where its lines are none of a message (RFC 5322, 2.1.1).
+fn as_it_is(data: &[u8]) -> Option<&'static str> {
+    let whole = |line: &[u8]| line.len() <= 998 && !line.contains(&b'\r') && !line.contains(&0);
+    let mut lines = data.split(|b| *b == b'\n');
+    let last = lines.next_back().unwrap_or_default();
+    let lines = whole(last) && lines.all(|line| line.strip_suffix(b"\r").is_some_and(whole));
+    lines.then_some(if data.is_ascii() { "7bit" } else { "8bit" })
 }
 
 /// Line breaks as CRLF.
@@ -253,6 +346,17 @@ fn on_one_line(text: &str) -> String {
     text.replace(['\r', '\n', '\0'], " ")
 }
 
+/// A value folded as it came, if every further line of it begins with white space and has something else too;
+/// otherwise on one line.
+fn folded(value: &str) -> String {
+    let value = value.strip_suffix("\r\n").unwrap_or(value);
+    let mut lines = value.split("\r\n");
+    let whole = |line: &str| !line.contains(['\r', '\n', '\0']);
+    let folds = lines.next().is_some_and(whole)
+        && lines.all(|line| whole(line) && line.starts_with([' ', '\t']) && !line.trim_ascii().is_empty());
+    if folds { value.to_owned() } else { on_one_line(value) }
+}
+
 /// `; name=value`: a token, a quoted string, or RFC 2231 for what is not ASCII – for `name`, an encoded word too.
 fn parameter(name: &str, value: &str, words_too: bool) -> String {
     let value = on_one_line(value);
@@ -269,18 +373,17 @@ fn parameter(name: &str, value: &str, words_too: bool) -> String {
     format!("; {name}*=utf-8''{encoded}")
 }
 
-/// A field folded at white space so that lines stay within 78 characters where they can.
+/// A field folded at white space so that lines stay within 78 characters where they can. White space stays as it is.
 fn fold_into(out: &mut String, name: &str, value: &str) {
     let mut line_length = name.len() + 1;
     out.push_str(name);
     out.push(':');
     let mut first = true;
+    // Folded inside white space, a line could end in it, or be nothing but it.
+    let mut in_space = false;
     for word in value.split(' ') {
-        if word.is_empty() && !first {
-            continue;
-        }
         // A first word too long for the line of the name goes to the next line.
-        let breakable = !first || word.len() < 78;
+        let breakable = !in_space && !word.is_empty() && (!first || word.len() < 78);
         if breakable && line_length + 1 + word.len() > 78 && (line_length > name.len() + 1 || first) {
             out.push_str("\r\n");
             line_length = 0;
@@ -289,6 +392,7 @@ fn fold_into(out: &mut String, name: &str, value: &str) {
         out.push_str(word);
         line_length += 1 + word.len();
         first = false;
+        in_space = word.is_empty();
     }
     out.push_str("\r\n");
 }
@@ -306,7 +410,11 @@ fn display_name(name: &str) -> String {
 }
 
 fn address(address: &Address) -> String {
-    let email = address.email.trim().replace(['\r', '\n', ' '], "");
+    let mut email = address.email.trim().replace(['\r', '\n', '\0'], "");
+    // White space is part of a quoted local part only.
+    if !email.starts_with('"') {
+        email.retain(|c| c != ' ');
+    }
     match address.name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => format!("{} <{email}>", display_name(name)),
         None => email,
@@ -413,8 +521,13 @@ impl MessageBuilder {
     }
 
     /// A field written as it is (ASCII, no line breaks).
-    pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.headers.push((name.into(), Value::Raw(on_one_line(&value.into()))));
+    pub fn header(self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.field(name, Value::Raw(on_one_line(&value.into())))
+    }
+
+    /// Another field of the header, beside those of the same name.
+    pub fn field(mut self, name: impl Into<String>, value: Value) -> Self {
+        self.headers.push((name.into(), value));
         self
     }
 
@@ -515,23 +628,7 @@ impl MessageBuilder {
             self.headers.push(("Message-ID".into(), Value::Ids(vec![format!("{}@{domain}", unique())])));
         }
         for (name, value) in &self.headers {
-            match value {
-                Value::Raw(raw) => header.push_str(&format!("{name}: {raw}\r\n")),
-                Value::Text(text) => fold_into(&mut header, name, &words::encode(text)),
-                Value::Addresses(list) => {
-                    let joined = list.iter().map(address).collect::<Vec<_>>().join(", ");
-                    fold_into(&mut header, name, &joined);
-                }
-                Value::Ids(ids) => {
-                    let joined = ids
-                        .iter()
-                        .map(|id| format!("<{}>", id.trim().trim_matches(['<', '>']).replace([' ', '\r', '\n'], "")))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    fold_into(&mut header, name, &joined);
-                }
-                Value::Date(date) => header.push_str(&format!("{name}: {}\r\n", date.to_rfc822())),
-            }
+            value.write(name, &mut header);
         }
         header.push_str("MIME-Version: 1.0\r\n");
         let mut out = header.into_bytes();
@@ -681,5 +778,110 @@ mod tests {
             let written = String::from_utf8(bytes).unwrap();
             assert!(!written.contains("\r\nBcc") && !written.contains('\0'), "{written:?}");
         }
+    }
+
+    #[test]
+    fn fields_in_every_form() {
+        let address = |email: &str| Address::from(email);
+        let groups =
+            vec![(Some("Team".to_owned()), vec![address("a@x"), address("b@x")]), (None, vec![address("c@x")])];
+        let raw = MessageBuilder::new()
+            .field("X-Raw", Value::Raw(" one\r\n two".into()))
+            .field("X-Text", Value::Text("Grüße  aus Köln".into()))
+            .field("X-Group", Value::Groups(groups))
+            .field("X-Nobody", Value::Groups(vec![(Some("undisclosed".into()), Vec::new())]))
+            .field("X-Ids", Value::Ids(vec!["a@x".into(), "b@x".into()]))
+            .field("List-Unsubscribe", Value::Urls(vec!["https://x.example/u?a=1,2".into(), "mailto:u@x".into()]))
+            .field("X-Date", Value::Date(DateTime::from_timestamp_in(1_700_000_000, 480)))
+            .field("X-Raw", Value::Raw("again".into()))
+            .body(
+                Part::binary("image/png", "x")
+                    .content_id("c@x")
+                    .disposition("inline", Some("a  b.png".into()))
+                    .field("Content-Description", Value::Text("Ein schönes Bild".into())),
+            )
+            .write();
+        let message = Message::parse(&raw).unwrap();
+        let get = |name: &str| message.headers().get(name).unwrap();
+        assert_eq!(
+            message.headers().all("X-Raw").map(|h| h.unfolded().trim().to_owned()).collect::<Vec<_>>(),
+            ["one two", "again"]
+        );
+        assert_eq!(get("X-Text").text(), "Grüße  aus Köln");
+        let list = get("X-Group").addresses();
+        let groups: Vec<_> = list.groups().into_iter().map(|(name, members)| (name, members.len())).collect();
+        assert_eq!(groups, [(Some("Team"), 2), (None, 1)]);
+        assert_eq!(get("X-Nobody").addresses().groups(), [(Some("undisclosed"), Vec::new())]);
+        assert_eq!(get("X-Ids").message_ids(), ["a@x", "b@x"]);
+        assert_eq!(get("List-Unsubscribe").urls(), ["https://x.example/u?a=1,2", "mailto:u@x"]);
+        assert_eq!(get("X-Date").date().unwrap().to_rfc3339(), "2023-11-15T06:13:20+08:00");
+        let part = message.root().root_part();
+        assert_eq!(part.content_id().as_deref(), Some("c@x"));
+        assert_eq!(part.content_disposition().unwrap().ctype(), "inline");
+        assert_eq!(part.attachment_name(), Some("a  b.png"));
+        assert_eq!(part.content_description().as_deref(), Some("Ein schönes Bild"));
+    }
+
+    #[test]
+    fn white_space_is_kept_and_lines_never_consist_of_it() {
+        let subject = format!("{}  {}   x", "a".repeat(60), "b".repeat(30));
+        let raw = MessageBuilder::new().from("a@x.example").subject(subject.clone()).write();
+        assert_eq!(Message::parse(&raw).unwrap().subject().as_deref(), Some(subject.as_str()));
+        let raw = MessageBuilder::new().subject(format!("x{}y", " ".repeat(200))).write();
+        assert!(
+            String::from_utf8(raw).unwrap().split("\r\n\r\n").next().unwrap().lines().all(|l| !l.trim().is_empty())
+        );
+    }
+
+    #[test]
+    fn no_value_and_no_name_begins_another_field() {
+        let evil = "x\r\nBcc: eve@x.example\r\n\r\nbody\nBcc: eve@x.example\0";
+        let text = || evil.to_owned();
+        let address = || Address::new(Some(evil), evil);
+        for value in [
+            Value::Raw(text()),
+            Value::Raw("x\r\n \r\n\r\n y".into()),
+            Value::Text(text()),
+            Value::Addresses(vec![address()]),
+            Value::Groups(vec![(Some(text()), vec![address()]), (None, vec![address()])]),
+            Value::Ids(vec![text()]),
+            Value::Urls(vec![text()]),
+        ] {
+            for name in ["X-Field", evil] {
+                let part = Part::text("text/plain", "").field(name, value.clone()).disposition(evil, Some(text()));
+                let raw = MessageBuilder::new().from("a@x.example").field(name, value.clone()).body(part).write();
+                let message = Message::parse(&raw).unwrap();
+                assert!(!message.headers().contains("Bcc") && !raw.contains(&0), "{:?}", String::from_utf8(raw));
+                assert_eq!(message.headers().len(), 9, "{:?}", String::from_utf8(raw.clone()));
+            }
+        }
+    }
+
+    #[test]
+    fn messages_in_messages_are_not_encoded() {
+        let write = |data: &[u8]| {
+            let part = Part::binary("message/rfc822", data).attachment("m.eml");
+            MessageBuilder::new().body(Part::multipart("mixed", vec![part])).write()
+        };
+        let long = format!("Subject: x\r\n\r\n{}\r\n", "x".repeat(999));
+        for (data, encoding) in [
+            ("Subject: x\r\n\r\nHello\r\n", "7bit"),
+            ("Subject: x\r\n\r\nGrüße", "8bit"),
+            ("Subject: x\n\nHello\n", "base64"),
+            (&long, "base64"),
+        ] {
+            let raw = write(data.as_bytes());
+            let message = Message::parse(&raw).unwrap();
+            let part = message.root().root_part().children().next().unwrap();
+            assert_eq!(part.content_transfer_encoding().as_deref(), Some(encoding));
+            assert_eq!(&*part.decoded(), data.as_bytes());
+        }
+    }
+
+    #[test]
+    fn a_quoted_local_part_keeps_its_space() {
+        let raw = MessageBuilder::new().from("\"john doe\"@x.example").to(["a b@x.example"]).write();
+        let raw = String::from_utf8(raw).unwrap();
+        assert!(raw.contains("From: \"john doe\"@x.example\r\nTo: ab@x.example\r\n"), "{raw}");
     }
 }
