@@ -545,8 +545,6 @@ Message text is searched with PostgreSQL's full-text search.
 - Each email has `body_search`, a `tsvector` of its text parts (HTML as text) and the names of its attachments, from
   at most 512 KiB of text, made at import with the configuration `simple`: lower case, no stemming.
 - The vector holds the words of the text; it is protected like the summary (section 1), not sealed by kernoid.
-- Emails without an index get theirs from the worker in batches, one process at a time; until then they are not found
-  by their text.
 - A text search matches whole words and word prefixes, every word of the query. JMAP `body` and IMAP `BODY` use the
   index; JMAP `text` and IMAP `TEXT` also look at subject and addresses; `from`, `to`, `cc`, `bcc` and `subject` look
   at the summary. IMAP `HEADER` reads the messages.

@@ -512,11 +512,6 @@ async fn text_is_found_retention_empties_trash_and_mbox_round_trips(pool: PgPool
     assert_eq!(mail.search_text(alice, "LUNCH brauhaus").await.unwrap(), [lunch.id].into());
     assert!(mail.search_text(alice, "lunch nothing").await.unwrap().is_empty());
     assert!(mail.search_text(alice, "' | !").await.unwrap().is_empty());
-    // An email stored before the index gets it from the worker.
-    sqlx::query!("UPDATE emails SET body_search = NULL WHERE id = $1", lunch.id).execute(&pool).await.unwrap();
-    assert!(mail.search_text(alice, "brauhaus").await.unwrap().is_empty());
-    assert_eq!(mail.index_pending(100).await.unwrap(), 1);
-    assert_eq!(mail.search_text(alice, "brauhaus").await.unwrap(), [lunch.id].into());
 
     // Retention: only what has been in the Trash longer than the tenant keeps it.
     assert_eq!(mail.apply_retention(100).await.unwrap(), 0);
@@ -810,72 +805,6 @@ async fn deleted_is_no_keyword_of_the_email(pool: PgPool) {
     ));
 }
 
-/// What was marked before 0.11 keeps the mark only where no other mailbox can have been meant.
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-#[allow(clippy::disallowed_methods, reason = "runs a migration's own statements")]
-async fn old_marks_stay_only_where_they_were_certain(pool: PgPool) {
-    let setup = setup(pool.clone(), Limits::default()).await;
-    let alice = setup.account("alice").await;
-    let mail = &setup.mail;
-    mail.ensure_account(alice).await.unwrap();
-    let inbox = mail.mailbox_with_role(alice, Role::Inbox).await.unwrap();
-    let archive = mail.mailbox_with_role(alice, Role::Archive).await.unwrap();
-    let add = async |id: &str| {
-        let new = NewEmail { mailbox_ids: vec![inbox], ..NewEmail::default() };
-        mail.import_email(alice, message(id, id, None, "x"), new).await.unwrap().id
-    };
-    let old = add("old@x").await;
-    let floor = mail.state(alice).await.unwrap();
-    let (alone, both, moved, unmarked) = (add("a@x").await, add("b@x").await, add("c@x").await, add("d@x").await);
-    // Read: its mailbox's counts changed, no other's.
-    mail.update_keywords(alice, alone, &[keyword("$seen")], &[]).await.unwrap();
-    mail.copy_to_mailbox(alice, &[both, moved], archive).await.unwrap();
-    mail.update_flags(alice, inbox, moved, &[keyword("$deleted")], &[], None).await.unwrap();
-    mail.expunge(alice, inbox, None).await.unwrap();
-
-    // As the version before kept them.
-    sqlx::raw_sql(
-        "ALTER TABLE email_mailboxes DROP COLUMN deleted;
-         ALTER TABLE emails DROP CONSTRAINT emails_deleted_is_no_keyword",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query("UPDATE emails SET keywords = keywords || '{$deleted}' WHERE id = ANY($1)")
-        .bind(vec![old, alone, both, moved])
-        .execute(&pool)
-        .await
-        .unwrap();
-    // The journal no longer says where `old` came from.
-    sqlx::query("UPDATE mail_accounts SET changes_floor = $1").bind(floor as i64).execute(&pool).await.unwrap();
-    let before = mail.state(alice).await.unwrap();
-    let mut tx = pool.begin().await.unwrap();
-    sqlx::raw_sql(include_str!("../../kernoid-store/migrations/0180_deleted_per_mailbox.sql"))
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-
-    let marked = async |mailbox| -> Vec<Uuid> {
-        let entries = mail.mailbox_entries(alice, mailbox).await.unwrap();
-        entries.into_iter().filter(|e| e.keywords.iter().any(|k| k == "$deleted")).map(|e| e.email).collect()
-    };
-    assert_eq!(marked(inbox).await, [alone]);
-    assert!(marked(archive).await.is_empty());
-    let mut changed = mail.changes(alice, ObjectType::Email, before, None).await.unwrap().updated;
-    changed.sort();
-    assert_eq!(changed, [old, alone, both, moved]);
-    for entry in mail.mailbox_entries(alice, inbox).await.unwrap() {
-        assert_eq!(entry.modseq > before, entry.email != unmarked);
-    }
-    mail.expunge(alice, inbox, None).await.unwrap();
-    mail.expunge(alice, archive, None).await.unwrap();
-    assert!(matches!(mail.email(alice, alone).await, Err(MailError::NotFound(_))));
-    for kept in [old, both, moved] {
-        mail.email(alice, kept).await.unwrap();
-    }
-}
-
 /// How many emails lie in the inbox.
 async fn in_inbox(mail: &Mail, account: Uuid) -> usize {
     let inbox = mail.mailbox_with_role(account, Role::Inbox).await.unwrap();
@@ -1106,12 +1035,6 @@ async fn what_a_message_contains_never_keeps_it_out(pool: PgPool) {
     assert_eq!(mail.search_text(alice, "firstword").await.unwrap().len(), 1, "found by the words that had room");
     let subjects = sqlx::query_scalar!(r#"SELECT subject AS "subject!" FROM emails WHERE subject LIKE 'a%'"#);
     assert_eq!(subjects.fetch_one(&pool).await.unwrap(), "ab c d");
-
-    // The same for what was stored before there was an index.
-    sqlx::query!("UPDATE emails SET body_search = NULL").execute(&pool).await.unwrap();
-    assert_eq!(mail.index_pending(100).await.unwrap(), 4);
-    assert_eq!(mail.search_text(alice, "firstword").await.unwrap().len(), 1);
-    assert_eq!(mail.index_pending(100).await.unwrap(), 0);
 
     // And for whatever else the database refuses for what it is: the message is kept, without what was read of it.
     alter(&pool, "emails ADD COLUMN odd int GENERATED ALWAYS AS (CASE WHEN subject = 'Odd' THEN length(subject) / (length(subject) - 3) END) STORED").await;
