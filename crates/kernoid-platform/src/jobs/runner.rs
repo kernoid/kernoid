@@ -50,9 +50,17 @@ pub const MAX_LINES: u64 = 4 * 1024 * 1024;
 /// The longest a claim waits.
 pub const LONG_POLL: Duration = Duration::from_secs(50);
 
+/// Who a request comes from cannot be told now: the login's provider does not answer, or is set up wrongly. What
+/// happened is for the program's log, not for the runner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("who the request comes from cannot be told now")]
+pub struct Unavailable;
+
 /// Who may run jobs: the service account a request's bearer token names, if it holds the permission `runner`.
 pub trait Runners: Send + Sync + 'static {
-    fn account<'a>(&'a self, headers: &'a HeaderMap) -> BoxFuture<'a, Option<String>>;
+    /// `None` refuses the runner (`401`), which then takes its credentials for wrong; [`Unavailable`] has it come again
+    /// (`503`). Asked at every request, and again before a job is handed to a runner that waited for it.
+    fn account<'a>(&'a self, headers: &'a HeaderMap) -> BoxFuture<'a, Result<Option<String>, Unavailable>>;
 }
 
 /// Where results go: the program's object storage.
@@ -128,7 +136,7 @@ impl StaticTokens {
 }
 
 impl Runners for StaticTokens {
-    fn account<'a>(&'a self, headers: &'a HeaderMap) -> BoxFuture<'a, Option<String>> {
+    fn account<'a>(&'a self, headers: &'a HeaderMap) -> BoxFuture<'a, Result<Option<String>, Unavailable>> {
         let token = headers
             .get(axum::http::header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
@@ -138,7 +146,7 @@ impl Runners for StaticTokens {
             // Compared as hashes, in constant time: no timing tells a token's prefix.
             self.tokens.iter().find(|(known, _)| secret::eq(known, &hash)).map(|(_, account)| account.clone())
         });
-        Box::pin(async move { found })
+        Box::pin(async move { Ok(found) })
     }
 }
 
@@ -166,20 +174,24 @@ impl ServiceAccounts {
 
 #[cfg(feature = "service-accounts")]
 impl Runners for ServiceAccounts {
-    fn account<'a>(&'a self, headers: &'a HeaderMap) -> BoxFuture<'a, Option<String>> {
+    fn account<'a>(&'a self, headers: &'a HeaderMap) -> BoxFuture<'a, Result<Option<String>, Unavailable>> {
         let token = headers
             .get(axum::http::header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "));
         Box::pin(async move {
-            let principal = match self.relying.current_service(token?).await {
-                Ok(principal) => principal,
-                Err(error) => {
+            let Some(token) = token else { return Ok(None) };
+            match self.relying.current_service(token).await {
+                Ok(principal) => Ok(principal.has_role(RUNNER_ROLE).then_some(principal.subject)),
+                Err(error @ kernoid_auth::relying::AuthError::Token(_)) => {
                     tracing::debug!(%error, "a runner's token is not taken");
-                    return None;
+                    Ok(None)
                 }
-            };
-            principal.has_role(RUNNER_ROLE).then_some(principal.subject)
+                Err(error) => {
+                    tracing::warn!(%error, "a runner's token cannot be checked");
+                    Err(Unavailable)
+                }
+            }
         })
     }
 }
@@ -556,13 +568,17 @@ struct Shared {
     results: Arc<dyn Results>,
     handover: Option<Arc<dyn Handover>>,
     options: RunnerOptions,
+    /// When leases that ended were last looked for.
+    looked: std::sync::Mutex<Option<tokio::time::Instant>>,
 }
 
 type Api = State<Arc<Shared>>;
 
-/// The runners' routes, to mount below a path of the program's (`Router::nest("/queue", …)`).
+/// The runners' routes, to mount below a path of the program's (`Router::nest("/queue", …)`). Jobs of runners that are
+/// gone are taken back as others ask for jobs; schedules, and removing old jobs, need a
+/// [`Worker`](crate::jobs::worker::Worker) somewhere.
 pub fn router(queue: Queue, runners: Arc<dyn Runners>, results: Arc<dyn Results>, options: RunnerOptions) -> Router {
-    routes(Shared { queue, runners, results, handover: None, options })
+    routes(Shared { queue, runners, results, handover: None, options, looked: Default::default() })
 }
 
 /// The same, and `handover` is asked before a job is handed to a runner.
@@ -573,7 +589,7 @@ pub fn router_with_handover(
     handover: Arc<dyn Handover>,
     options: RunnerOptions,
 ) -> Router {
-    routes(Shared { queue, runners, results, handover: Some(handover), options })
+    routes(Shared { queue, runners, results, handover: Some(handover), options, looked: Default::default() })
 }
 
 fn routes(shared: Shared) -> Router {
@@ -593,6 +609,7 @@ fn routes(shared: Shared) -> Router {
 #[derive(Debug)]
 enum Refused {
     Unauthorized,
+    Unavailable,
     NotHolder,
     NotFound,
     Invalid(String),
@@ -616,6 +633,10 @@ impl IntoResponse for Refused {
     fn into_response(self) -> Response {
         match self {
             Refused::Unauthorized => StatusCode::UNAUTHORIZED.into_response(),
+            Refused::Unavailable => {
+                (StatusCode::SERVICE_UNAVAILABLE, "the program cannot check who the runner is; try again later")
+                    .into_response()
+            }
             // The lease is gone (taken back, or the job ended): the runner stops.
             Refused::NotHolder => (StatusCode::CONFLICT, "the job is not this runner's").into_response(),
             Refused::NotFound => StatusCode::NOT_FOUND.into_response(),
@@ -626,7 +647,7 @@ impl IntoResponse for Refused {
 }
 
 async fn account(shared: &Shared, headers: &HeaderMap) -> Result<String, Refused> {
-    shared.runners.account(headers).await.ok_or(Refused::Unauthorized)
+    shared.runners.account(headers).await.map_err(|_| Refused::Unavailable)?.ok_or(Refused::Unauthorized)
 }
 
 /// The attempt a request of a job is of.
@@ -654,12 +675,43 @@ async fn register(
     Ok(Json(Registered { id: shared.queue.register_runner(&account, &registration).await? }))
 }
 
+/// How often a process looks for leases that ended, as runners ask it for jobs.
+const LOOK: Duration = Duration::from_secs(30);
+
+/// Takes back the jobs of runners that are gone: a program that mounts these routes and runs no worker has nobody else
+/// who does.
+async fn take_back(shared: &Shared) {
+    {
+        let mut looked = shared.looked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if looked.is_some_and(|looked| looked.elapsed() < LOOK.min(shared.options.lease)) {
+            return;
+        }
+        *looked = Some(tokio::time::Instant::now());
+    }
+    match shared.queue.reclaim().await {
+        Ok(0) => {}
+        Ok(reclaimed) => tracing::info!(reclaimed, "jobs of lost leases taken back"),
+        Err(error) => tracing::warn!(%error, "taking back lost leases failed"),
+    }
+}
+
 async fn claim(State(shared): Api, headers: HeaderMap, Path(runner): Path<Uuid>) -> Result<Response, Refused> {
     let to = Recipient { runner, account: account(&shared, &headers).await? };
     let deadline = tokio::time::Instant::now() + shared.options.long_poll;
     let mut listener = shared.queue.listen().await.ok();
+    let mut just_checked = true;
     loop {
+        take_back(&shared).await;
         if let Some(job) = shared.queue.claim_for_runner(runner, &to.account, shared.options.lease).await? {
+            // The account may have lost its role while the runner waited, or while another job was not handed out.
+            if !just_checked {
+                let still = account(&shared, &headers).await;
+                if still.as_ref().ok() != Some(&to.account) {
+                    shared.queue.put_back(&job, &worker_name(runner)).await?;
+                    return Err(still.err().unwrap_or(Refused::Unauthorized));
+                }
+            }
+            just_checked = false;
             if let Some(job) = hand_over(&shared, job, &to).await? {
                 // A payload may hold secrets.
                 return Ok(([(header::CACHE_CONTROL, "no-store")], Json(job)).into_response());
@@ -673,6 +725,7 @@ async fn claim(State(shared): Api, headers: HeaderMap, Path(runner): Path<Uuid>)
         if now >= deadline {
             return Ok(StatusCode::NO_CONTENT.into_response());
         }
+        just_checked = false;
         // Woken by a new job, or again in a few seconds (a job may come due without anyone telling).
         let wait = (deadline - now).min(Duration::from_secs(5));
         let woken = match listener.as_mut() {

@@ -121,10 +121,15 @@ async fn a_runner_logs_in_as_a_service_account(pool: PgPool) {
     let mut headers = axum::http::HeaderMap::new();
     let bearer = format!("Bearer {}", token["access_token"].as_str().unwrap());
     headers.insert("authorization", bearer.parse().unwrap());
-    assert_eq!(service_accounts.account(&headers).await, Some(robot.to_string()));
+    assert_eq!(service_accounts.account(&headers).await, Ok(Some(robot.to_string())));
     identity.revoke_project_role(tenant, project, Principal::Account(robot), "runner", "test").await.unwrap();
-    assert_eq!(service_accounts.account(&headers).await, None);
+    assert_eq!(service_accounts.account(&headers).await, Ok(None));
     identity.grant_project_role(tenant, project, Principal::Account(robot), "runner", "test").await.unwrap();
+
+    // A program that cannot ask kernoid does not blame the token.
+    let lost = Settings { issuer: "http://127.0.0.1:1".into(), ..relying.settings().clone() };
+    let lost = ServiceAccounts::new(RelyingParty::new(lost).unwrap());
+    assert_eq!(lost.account(&headers).await, Err(runner::Unavailable));
 
     // Without the role, the program does not take the account: registering fails.
     let refused = Client::new(&program, credentials(idle, &idle_secret)).unwrap();
