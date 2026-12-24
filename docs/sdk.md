@@ -122,12 +122,13 @@ refused.
 ### Calls
 
 ```ts
-const { list } = await client.call("Mailbox/get", { accountId });
+const { list } = await client.get("Mailbox", accountId);
+const unread = await client.query("Email", accountId, { filter: { notKeyword: "$seen" }, limit: 20 });
 
 // Several in one request; a later call may take its arguments from an earlier one's result.
 const batch = client.batch();
-const found = batch.call("Email/query", { accountId, filter: { text: "invoice" }, limit: 20 });
-const emails = batch.call("Email/get", { accountId, ids: found.ref("/ids"), properties: ["subject", "receivedAt"] });
+const found = batch.query("Email", accountId, { filter: { text: "invoice" }, limit: 20 });
+const emails = batch.get("Email", accountId, { ids: found.ref("/ids"), properties: ["subject", "receivedAt"] });
 await batch.send();
 emails.result.list[0]?.subject;       // typed: only what was asked for is there
 
@@ -135,6 +136,9 @@ emails.result.list[0]?.subject;       // typed: only what was asked for is there
 const { id } = await client.create("Mailbox", accountId, { name: "Projects" });
 await client.update("Email", accountId, emailId, { "keywords/$seen": true });
 await client.destroy("Mailbox", accountId, id);
+
+// Any method by its name
+await client.call("Mailbox/set", { accountId, destroy: [id], onDestroyRemoveEmails: true });
 ```
 
 Arguments, filters, sort properties and results are typed for `Mailbox`, `Email`, `Thread`, `Identity`,
@@ -152,27 +156,43 @@ What a path goes through has to be there: a task without keywords gets its first
 the specification of tasks.
 
 ```ts
+import { JmapClient, TASKS } from "@kernoid/sdk";
+
 const account = await client.account(TASKS);
 const lists = await client.get("TaskList", account);
 const list = lists.list.find((one) => one.isDefault)!;
-const move = await client.create("Task", account, { taskListIds: { [list.id]: true }, title: "Move house" });
-// A subtask names the task above it by its uid.
+const taskListIds = { [list.id]: true as const };
+// A subtask names the task above it by its uid – kernoid's, or one of your own as here.
+const uid = crypto.randomUUID();
+await client.create("Task", account, { taskListIds, uid, title: "Move house" });
 await client.create("Task", account, {
-  taskListIds: { [list.id]: true },
+  taskListIds,
   title: "Pack boxes",
   due: "2027-01-08T18:00:00",
   timeZone: "Europe/Berlin",
-  relatedTo: { [move.uid]: { relation: { parent: true } } },
+  relatedTo: { [uid]: { relation: { parent: true } } },
 });
-const below = { relatedTo: { uid: move.uid, relation: "parent" } };
-const parts = await client.query("Task", account, { filter: below });
+const parts = await client.query("Task", account, { filter: { relatedTo: { uid, relation: "parent" } } });
 ```
 
 A task that repeats is one object. `Task/query` with `expandRecurrences: true`, `after`, `before` and `timeZone` gives
 the ids of its instances; `Task/get` and `Task/set` take these like any other, so `{ progress: "completed" }` on one
 ticks that day off and leaves the series alone.
 
-`{ [patchPath("shareWith", accountId)]: { mayReadItems: true, mayWrite: true } }` on a list shares it. Whoever sets
+A list is shared by giving a principal – a person or group, found with `Principal/query` – one of three sets of rights:
+
+| Level | Rights |
+|---|---|
+| read | `mayReadItems`, `mayUpdatePrivate` (their own colour, keywords and alerts) |
+| write | also `mayWrite` |
+| administer | also `mayShare` |
+
+```ts
+const write = { mayReadItems: true, mayUpdatePrivate: true, mayWrite: true };
+await client.update("TaskList", account, list.id, { [patchPath("shareWith", principalId)]: write });
+```
+
+Any other set is refused (`invalidProperties`); `null` ends the sharing. Whoever sets
 `isSubscribed` on a list is told in a `TaskNotification` what others did in it.
 
 When an alert of a task is due, `onAlert` of `listen` is called with ids – the task's, the alert's, and the instance of a
@@ -227,8 +247,11 @@ This reads the server's event stream with `fetch`, since a browser's `EventSourc
 again after a break – after a wait that grows from one second to a minute, at once when the browser is back online –, and
 notices a connection that fell silent. The first event after connecting names the current states, and `onChange` hears of
 those that differ from the last it was told: nothing is missed. If a `pull` failed meanwhile, pull again when the status
-is `open`. Which accounts are watched is fixed when the connection is made; after something new is shared, call
-`client.session({ refresh: true })` and listen anew.
+is `open`. An account of which something is shared with the person for the first time is heard of on the same connection,
+within a minute; `client.session({ refresh: true })` then has it among its `accounts`.
+
+This works while the page is open. How a closed one is woken with Web Push is in
+[Connect your app]({{ '/connect-your-app/' | relative_url }}#wake-a-closed-app).
 
 ### Uploads and downloads
 
@@ -248,7 +271,7 @@ const minutes = await client.upload(accountId, file);
 const link = { rel: "enclosure", blobId: minutes.blobId, title: file.name, contentType: file.type };
 await client.update("Task", accountId, task.id, { links: { ...task.links, minutes: link } });
 
-const attached = (await client.call("Task/get", { accountId, ids: [task.id] })).list[0]?.links?.minutes;
+const attached = (await client.get("Task", accountId, { ids: [task.id] })).list[0]?.links?.minutes;
 const again = await client.download(accountId, attached?.blobId ?? "");
 await client.update("Task", accountId, task.id, { "links/minutes": null });
 ```
@@ -267,6 +290,21 @@ declare module "@kernoid/sdk" {
   }
 }
 await client.call("Note/get", { accountId }, { using: ["https://example.org/jmap/notes"] });
+```
+
+## Testing your app
+
+`@kernoid/sdk/testing` has a kernoid in memory, for tests and demos. It speaks JMAP with changes and push, checks tasks
+and task lists as KPR 0004 asks – other types it takes as they come –, and can lose its connection. It stands in for the
+data only, not for the login.
+
+```ts
+import { FakeKernoid } from "@kernoid/sdk/testing";
+
+const kernoid = new FakeKernoid();
+const client = kernoid.connect();
+kernoid.put("Task", { id: "x", title: "From the phone", taskListIds: { l1: true } });
+kernoid.offline = true;
 ```
 
 ## Receiving webhooks

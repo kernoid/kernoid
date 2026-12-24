@@ -174,15 +174,20 @@ curl -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' https
 
 ### People with any address, and their tasks
 
-An app for tasks whose people come from anywhere needs no mail in kernoid. The tenant's administrator sets, once:
+An app for tasks whose people come from anywhere needs no mailboxes in kernoid. Once, the operator and the tenant's
+administrator see to this:
 
-1. **Registration** is open, and the instance names the tenant for people without an address of its own
+1. **kernoid can send mail**: whoever registers gets a code by email. The operator sets `mail.notification_from`, and the
+   way out – kernoid's own SMTP, or without the service `mail` a relay (`mail.notification_relay`,
+   [Configuration]({{ '/configuration/' | relative_url }})). Without it people can only register through an identity
+   provider.
+2. **Registration** is open, and the instance names the tenant for people without an address of its own
    (`PUT /v1/tenant/registration`, `PUT /v1/instance/registration-tenant`), or a provider to sign in with allows
    registering ([Login]({{ '/login/' | relative_url }})).
-2. **Everybody gets calendars** – tasks are part of them:
+3. **Everybody gets calendars** – tasks are part of them:
    `PUT /v1/tenant/service-policies/calendars` with `{"assign": "all", "approval": false}`. Accounts that exist already
    are given the service one by one.
-3. Your app asks for the scopes `openid urn:kernoid:data:tasks`.
+4. Your app asks for the scopes `openid urn:kernoid:data:tasks`.
 
 Whoever registers then has a task list at the first login. In a calendar program the same tasks show over CalDAV, with an
 app password. Reminders by email go to the address the person confirmed.
@@ -217,8 +222,33 @@ connecting names all current states, the later ones only what moved – so after
 mail, calendars, contacts, files and notifications, your user's own and what others share with them. Then ask `<Type>/changes` with the last state you
 have; it may answer in pages (`hasMoreChanges`) or say `cannotCalculateChanges`, which means: fetch everything again.
 
-The stream works while the page or the app is open. Web Push to a closed page (JMAP `PushSubscription`, RFC 8291) is
-there on the server, for the same types, but the SDKs do not wrap it. Push for phone apps goes through the operator's own set-up.
+### Wake a closed app
+
+The stream works while the page or the app is open. A closed one is woken with Web Push, for the same types; the SDKs do
+not wrap it. In short – [KPR 0019](https://github.com/kernoid/kernoid/blob/main/kpr/0019-notifications.md), 10 is the
+whole of it:
+
+1. Your service worker subscribes at the browser's push service, with kernoid's public key: `applicationServerKey` of the
+   session's capability `https://kernoid.dev/jmap/web-push`.
+2. The app makes a `PushSubscription` of that at kernoid. It belongs to the login, so there is no `accountId`:
+
+   ```ts
+   const registration = await navigator.serviceWorker.ready;
+   const { capabilities } = await client.session();
+   const { applicationServerKey } = capabilities["https://kernoid.dev/jmap/web-push"] as { applicationServerKey: string };
+   const pushed = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+   const { keys } = pushed.toJSON();
+   await client.call("PushSubscription/set", {
+     create: { new: { deviceClientId, url: pushed.endpoint, keys, types: ["CalendarEvent"] } },
+   });
+   ```
+
+3. kernoid pushes a `PushVerification` at once. The service worker hands its `verificationCode` back –
+   `PushSubscription/set` with `update` –; before that nothing else is sent.
+4. Then a `StateChange` arrives whenever something moved: ids and states, no content. Ask `/changes` for the rest.
+
+A subscription lasts 7 days: renew it at each start. An Android app does the same with the endpoint it has from
+UnifiedPush. Push through Apple or Google goes through the operator's own set-up.
 
 ## Without a person: service accounts
 
