@@ -6,7 +6,7 @@ inputs:
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
   kernoid:
-    # A release: github:kernoid/kernoid?ref=v0.10.0 – 0.8.0 is the first release with a flake.
+    # A release: github:kernoid/kernoid?ref=v0.10.0
     url: github:kernoid/kernoid
   # Machines: disko for `devenv machines install`, nixos-facter-modules for the hardware report it writes.
   disko:
