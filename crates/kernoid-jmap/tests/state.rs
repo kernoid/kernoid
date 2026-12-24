@@ -7,7 +7,7 @@ use std::{collections::HashMap, sync::Arc, sync::Mutex, time::Duration};
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup, services::Service};
 use kernoid_files::Files;
 use kernoid_groupware::Groupware;
-use kernoid_jmap::{Caller, FILENODE, Jmap, PRINCIPALS, TASKS};
+use kernoid_jmap::{Caller, FILENODE, Jmap, PRINCIPALS, TASKS, states::States};
 use kernoid_mail::{Limits, Mail};
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
@@ -335,4 +335,73 @@ async fn copies_against_each_other_do_not_block(pool: PgPool) {
             }
         }
     }
+}
+
+/// What `caller` is told has moved in `account` since `before`: the names of the types.
+async fn told(setup: &Setup, caller: &Caller, account: Uuid, before: &States) -> (States, Vec<String>) {
+    let reach = setup.jmap.heard(caller).await.unwrap();
+    let now = setup.jmap.states(&reach, None).await.unwrap();
+    let change = setup.jmap.moved(caller.account, &now, before).await.unwrap().change();
+    let types = change["changed"][account.to_string()].as_object();
+    (now, types.into_iter().flatten().map(|(kind, _)| kind.clone()).collect())
+}
+
+/// RFC 8620, 7.1: a change of one type says nothing of the others, though the mail store has one state for all.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn only_the_types_that_changed_are_told(pool: PgPool) {
+    let setup = setup(pool.clone()).await;
+    let alice = setup.caller("alice").await;
+    let bob = setup.caller("bob").await;
+    let account = alice.account;
+    let mailbox = setup.id(&alice, "Mailbox", json!({ "name": "Work" })).await;
+    let mailbox = json!({ mailbox: true });
+    let email = setup.id(&alice, "Email", json!({ "mailboxIds": mailbox, "subject": "a" })).await;
+    let id = |list: Value| list["list"][0]["id"].as_str().unwrap().to_owned();
+    let calendar = id(setup.get(&alice, "Calendar").await);
+    let list = id(setup.get(&alice, "TaskList").await);
+    let book = id(setup.get(&alice, "AddressBook").await);
+    let share = json!({ "update": { &calendar: { "shareWith": { bob.account.to_string(): { "mayReadFreeBusy": true, "mayReadItems": true } } } } });
+    let (_, set) = setup.one(&alice, "Calendar/set", share).await;
+    assert!(set["notUpdated"].is_null(), "{set}");
+
+    let (mut sent, first) = told(&setup, &alice, account, &States::default()).await;
+    assert!(first.len() > 8, "at first all: {first:?}");
+    let (mut bobs, _) = told(&setup, &bob, account, &States::default()).await;
+    let state = setup.get(&alice, "CalendarEvent").await["state"].clone();
+    let event = json!({ "@type": "Event", "calendarIds": { &calendar: true }, "title": "x",
+                        "start": "2027-03-01T10:00:00", "duration": "PT1H", "timeZone": "Europe/Berlin" });
+    let mut secret = event.clone();
+    secret["privacy"] = json!("secret");
+    let card = json!({ "@type": "Card", "version": "1.0", "addressBookIds": { book: true }, "name": { "full": "C" } });
+    let email_types = ["Email", "EmailSubmission"];
+    for (name, args, types, guest) in [
+        ("Email/set", json!({ "update": { &email: { "keywords/$flagged": true } } }), &email_types[..], &[][..]),
+        ("CalendarEvent/set", json!({ "create": { "o": event } }), &["CalendarEvent"], &["CalendarEvent"]),
+        ("CalendarEvent/set", json!({ "create": { "o": secret } }), &["CalendarEvent"], &[]),
+        ("Task/set", json!({ "create": { "o": { "taskListIds": { list: true }, "title": "x" } } }), &["Task"], &[]),
+        ("ContactCard/set", json!({ "create": { "o": card } }), &["ContactCard"], &[]),
+    ] {
+        let (_, set) = setup.one(&alice, name, args).await;
+        assert!(set["notCreated"].is_null() && set["notUpdated"].is_null() && set["type"].is_null(), "{set}");
+        let (now, moved) = told(&setup, &alice, account, &sent).await;
+        // Whether a flag moves the mailbox too is the journal's to say.
+        let moved: Vec<&String> = moved.iter().filter(|kind| *kind != "Mailbox").collect();
+        assert_eq!(moved, types, "{name}");
+        sent = now;
+        let (now, moved) = told(&setup, &bob, account, &bobs).await;
+        assert_eq!(moved, guest, "{name}, to a guest");
+        bobs = now;
+    }
+    // The state told of a type is one its `/changes` answers from, however much else happened.
+    let (_, changes) = setup.one(&alice, "CalendarEvent/changes", json!({ "sinceState": state })).await;
+    assert_eq!(changes["created"].as_array().unwrap().len(), 2, "{changes}");
+
+    // Where the journal does not reach back, everything may have changed.
+    setup.one(&alice, "Email/set", json!({ "update": { &email: { "keywords/$flagged": null } } })).await;
+    sqlx::query!("UPDATE mail_accounts SET changes_floor = modseq WHERE account_id = $1", account)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, moved) = told(&setup, &alice, account, &sent).await;
+    assert!(moved.iter().any(|kind| kind == "CalendarEvent"), "{moved:?}");
 }

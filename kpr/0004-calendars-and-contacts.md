@@ -239,7 +239,7 @@ HTTP Basic over HTTPS.
 ### 8.2 JMAP
 
 The capabilities `urn:ietf:params:jmap:calendars` and `urn:ietf:params:jmap:contacts` join mail's (KPR 0002), with the
-same state (one `modseq` per account) and push.
+same state (one `modseq` per account) and push, which names only the types that changed (KPR 0019, 10.2).
 
 - **Contacts (RFC 9610):** `AddressBook/get`, `/changes`, `/set`; `ContactCard/get`, `/changes`, `/query`,
   `/queryChanges` (answers `cannotCalculateChanges`), `/set`, `/copy`. Contacts are stored as vCard and converted.

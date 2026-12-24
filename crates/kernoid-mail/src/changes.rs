@@ -20,6 +20,8 @@ pub enum ObjectType {
 }
 
 impl ObjectType {
+    const ALL: [Self; 3] = [Self::Mailbox, Self::Email, Self::Thread];
+
     fn as_str(self) -> &'static str {
         match self {
             Self::Mailbox => "mailbox",
@@ -106,6 +108,27 @@ impl Mail {
             .filter_map(|row| Some(Row { modseq: row.modseq, id: row.object_id, change: Change::parse(&row.change)? }))
             .collect();
         page.fold(rows).ok_or(MailError::CannotCalculateChanges)
+    }
+
+    /// The types of which something changed after `since`; `None` if the journal does not reach back that far.
+    pub async fn changed_types(&self, account: Uuid, since: i64) -> Result<Option<Vec<ObjectType>>> {
+        let kinds: Vec<String> = ObjectType::ALL.iter().map(|kind| kind.as_str().to_owned()).collect();
+        let changed = sqlx::query_scalar!(
+            r#"SELECT kind AS "kind!" FROM unnest($3::text[]) AS kind
+               WHERE EXISTS (SELECT 1 FROM mail_changes WHERE account_id = $1 AND object_type = kind AND modseq > $2)"#,
+            account,
+            since,
+            &kinds,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        // Read after the journal: had it been cut before, rows would be missing.
+        let floor = sqlx::query_scalar!("SELECT changes_floor FROM mail_accounts WHERE account_id = $1", account)
+            .fetch_optional(&self.pool)
+            .await?;
+        let reaches = floor.is_none_or(|floor| floor <= since);
+        let changed = |kind: &ObjectType| changed.iter().any(|name| name == kind.as_str());
+        Ok(reaches.then(|| ObjectType::ALL.into_iter().filter(changed).collect()))
     }
 
     /// Removes up to `limit` journal rows written before `before` and raises each account's floor past them;

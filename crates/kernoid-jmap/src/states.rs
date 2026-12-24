@@ -3,7 +3,7 @@
 //! those shared with it. The event stream, the WebSocket and push subscriptions all compare two of these to know what
 //! to tell; the string of a type is the one its `/get` answers.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,6 +22,11 @@ pub const CONTACT_TYPES: &[&str] = &["AddressBook", "ContactCard"];
 pub const FILE_TYPES: &[&str] = &["FileNode"];
 /// The own inbox of notices (KPR 0019, 5).
 pub const NOTIFICATION: &str = "Notification";
+
+/// Whether a type's state is that of the mail store.
+fn in_mail_store(kind: &str) -> bool {
+    [MAIL_TYPES, CALENDAR_TYPES, CONTACT_TYPES, &TASK_TYPES].iter().any(|kinds| kinds.contains(&kind))
+}
 
 /// What a caller sees of one account.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -226,21 +231,67 @@ impl Jmap {
         Ok(States(states))
     }
 
-    /// What of `now` a person was not told in `before`. All that lives in the mail store has one state (KPR 0004, 2), which new
-    /// mail moves too: of tasks it is told only if the journal has a change of theirs, so that a login for tasks alone
-    /// learns nothing of the rest, not even when it happens (KPR 0004, 13.6).
+    /// What of `now` a person was not told in `before`. All that lives in the mail store has one state (KPR 0004, 2),
+    /// which every change there moves: a type is told only if the journal has a change of it. So an app for calendars is
+    /// not woken by mail, and a login for tasks alone learns nothing of the rest, not even when it happens (KPR 0004,
+    /// 13.6).
     pub async fn moved(&self, person: Uuid, now: &States, before: &States) -> Result<States, SessionError> {
         let mut moved = now.since(before);
         for (account, types) in &mut moved.0 {
-            let told =
-                before.0.get(account).and_then(|known| known.get(TASK_TYPES[0])).and_then(|told| told.parse().ok());
-            let (Some(told), true) = (told, types.contains_key(TASK_TYPES[0])) else { continue };
-            if !kernoid_groupware::tasks_changed(self.mail.pool(), *account, person, told).await? {
-                types.retain(|kind, _| !TASK_TYPES.contains(&kind.as_str()));
+            let Some(known) = before.0.get(account) else { continue };
+            // One query for each state told before, of which there is one unless a type came into sight later.
+            let mut journaled: BTreeMap<i64, Option<BTreeSet<&str>>> = BTreeMap::new();
+            for kind in types.keys().filter(|kind| in_mail_store(kind)) {
+                if let Some(told) = known.get(kind).and_then(|told| told.parse().ok())
+                    && let Entry::Vacant(entry) = journaled.entry(told)
+                {
+                    entry.insert(self.journaled(*account, person, told).await?);
+                }
             }
+            types.retain(|kind, _| {
+                let told = known.get(kind).filter(|_| in_mail_store(kind)).and_then(|told| told.parse().ok());
+                match told.and_then(|told: i64| journaled.get(&told)) {
+                    Some(Some(changed)) => changed.contains(kind.as_str()),
+                    // Never told, not of this store, or older than the journal.
+                    _ => true,
+                }
+            });
         }
         moved.0.retain(|_, types| !types.is_empty());
         Ok(moved)
+    }
+
+    /// The types of the mail store that changed in `account` after `since`, as far as `person` is told; `None` if the
+    /// journal does not reach back that far.
+    async fn journaled(
+        &self,
+        account: Uuid,
+        person: Uuid,
+        since: i64,
+    ) -> Result<Option<BTreeSet<&'static str>>, SessionError> {
+        use kernoid_groupware::ObjectType as Groupware;
+        use kernoid_mail::ObjectType as Mail;
+        let Some(mail) = self.mail.changed_types(account, since).await? else { return Ok(None) };
+        let groupware = kernoid_groupware::changed_types(self.mail.pool(), account, person, since).await?;
+        let Some(groupware) = groupware else { return Ok(None) };
+        // Submissions are not in the journal: what is sent is told of with the email that was moved after it.
+        let submission = (!mail.is_empty()).then_some("EmailSubmission");
+        let mail = mail.into_iter().map(|kind| match kind {
+            Mail::Mailbox => "Mailbox",
+            Mail::Email => "Email",
+            Mail::Thread => "Thread",
+        });
+        let groupware = groupware.into_iter().map(|kind| match kind {
+            Groupware::Calendar => "Calendar",
+            Groupware::Event => "CalendarEvent",
+            Groupware::Notification => "CalendarEventNotification",
+            Groupware::TaskList => "TaskList",
+            Groupware::Task => "Task",
+            Groupware::TaskNotification => "TaskNotification",
+            Groupware::AddressBook => "AddressBook",
+            Groupware::Contact => "ContactCard",
+        });
+        Ok(Some(mail.chain(groupware).chain(submission).collect()))
     }
 
     /// The account's inbox and its next UID.

@@ -258,7 +258,9 @@ operator: what a device registers, kernoid sends to.
   verification, these are the current ones.
 - The worker (role `worker`) listens to changes, gathers them for two seconds and looks at the subscriptions of the
   account that changed and of those something of it is shared with. Each is sent one `StateChange` of the types it asked
-  for whose state is another than it was told. At its start, and when it missed changes, the worker compares every
+  for that changed since it was told. Mail, calendars, tasks and contacts have one state (KPR 0004, 2); of them a type
+  is told only if the journal has a change of it, so new mail does not wake an app for calendars. `EmailSubmission`,
+  which is not in the journal, goes with changes of mail. At its start, and when it missed changes, the worker compares every
   subscription.
 - The state of `EmailDelivery` is the inbox's next UID, which grows exactly when mail comes in. A change with it is sent
   with `Urgency: high`; for a shared mailbox it is told only to who may read its inbox.
