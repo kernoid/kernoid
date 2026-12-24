@@ -61,7 +61,8 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **Endpoints:** `/.well-known/openid-configuration`, `/oauth/v2/authorize`, `/oauth/v2/token`, `/oauth/v2/keys`,
   `/oauth/v2/revoke`, `/oauth/v2/introspect`, `/oauth/v2/device_authorization`, `/oidc/v1/userinfo`,
   `/oidc/v1/end_session`.
-- **Signing keys** are one aggregate per instance; the first login creates and activates one.
+- **Signing keys** are one aggregate per instance. An instance without an active key gets one when its key set is
+  first fetched or a token is first signed: a published key set always has the key that signs.
 - **Refresh tokens** (`krt1.…`) come with every code exchange and live as long as the session they came from. Each
   refresh hands out the next one and uses up the old (rotation); a used refresh token that comes back was copied, and
   every token of that login is revoked (RFC 9700, 4.14.2). A refresh may ask for fewer scopes, not more; that is

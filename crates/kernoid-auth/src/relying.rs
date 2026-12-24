@@ -123,8 +123,11 @@ pub struct Principal {
     pub tenant: Option<String>,
     /// The person's roles in the program – kernoid's project roles.
     pub roles: BTreeSet<String>,
+    /// The person's name, if the scope `profile` was asked for. After a login it comes from the ID token or userinfo;
+    /// from an access token ([`RelyingParty::verify_access_token`]) only if the token has it, which kernoid's do not.
     pub name: Option<String>,
-    /// The person's address, only if the provider says that it has checked it (`email_verified`).
+    /// The person's address (scope `email`), from where the name comes – only if the provider says that it has checked
+    /// it (`email_verified`).
     pub email: Option<String>,
     /// The provider's login session, for logging out (`sid`).
     pub session: Option<String>,
@@ -248,7 +251,8 @@ pub struct RelyingParty {
     settings: Arc<Settings>,
     client: kernoid_http::Client,
     known: Arc<RwLock<Option<Known>>>,
-    /// Held while the provider is asked, so that many requests at once ask once; when it was last asked.
+    /// Held while the provider is asked, so that many requests at once ask once; when it was last asked because of an
+    /// unknown key.
     asked: Arc<Mutex<Option<Instant>>>,
     /// The logout tokens taken, until they expire: each counts once.
     logouts: Arc<Mutex<HashMap<String, i64>>>,
@@ -305,7 +309,10 @@ impl RelyingParty {
         {
             return Ok(known);
         }
-        *asked = Some(Instant::now());
+        // Only this counts: a program that has just fetched the keys may meet a new one in the very next token.
+        if refresh {
+            *asked = Some(Instant::now());
+        }
         let allow = self.settings.allow_private;
         let metadata = provider::discover(&self.client, &self.settings.issuer, allow).await?;
         let keys = provider::keys(&self.client, &metadata, allow).await?;
@@ -342,7 +349,7 @@ impl RelyingParty {
     }
 
     /// Finishes the login the browser came back with: `state` must be the pending one's; the code is exchanged and
-    /// the ID token checked.
+    /// the ID token checked. The person's name and address come from userinfo if the ID token does not have them.
     pub async fn finish(&self, pending: &Pending, code: &str, state: &str) -> Result<Login> {
         if !secret::eq(state.as_bytes(), pending.state.as_bytes()) {
             return Err(AuthError::State);
@@ -369,7 +376,16 @@ impl RelyingParty {
             nonce: &pending.nonce,
             now: jiff::Timestamp::now().as_second(),
         };
-        let claims = provider::verify_id_token(&tokens.id_token, &keys, expected)?;
+        let mut claims = provider::verify_id_token(&tokens.id_token, &keys, expected)?;
+        provider::add_profile(
+            &self.client,
+            &known.metadata,
+            &mut claims,
+            tokens.access_token.as_deref(),
+            &self.settings.scopes,
+            self.settings.allow_private,
+        )
+        .await;
         let principal = Principal::from_claims(&claims, self.roles_claim())
             .ok_or_else(|| AuthError::Token("the ID token has no subject".into()))?;
         Ok(Login {

@@ -636,7 +636,16 @@ impl Oidc {
             nonce,
             now: Timestamp::now().as_second(),
         };
-        let claims = external::verify_id_token(&tokens.id_token, &keys, expected).map_err(unreachable)?;
+        let mut claims = external::verify_id_token(&tokens.id_token, &keys, expected).map_err(unreachable)?;
+        external::add_profile(
+            &self.outbound,
+            &metadata,
+            &mut claims,
+            tokens.access_token.as_deref(),
+            &info.settings.scopes,
+            self.allow_private,
+        )
+        .await;
         let subject = claims["sub"].as_str().unwrap_or_default().to_owned();
         let multi_factor = claims["amr"].as_array().is_some_and(|amr| amr.iter().any(|method| method == "mfa"));
         // Linking and creating need an email address the provider vouches for.

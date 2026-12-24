@@ -40,6 +40,9 @@ pub struct ProviderMetadata {
     /// Where a resource server asks about a token (RFC 7662), if it says.
     #[serde(default)]
     pub introspection_endpoint: Option<String>,
+    /// Where it says more about a person than in the ID token (OpenID Connect Core 1.0, 5.3), if it says.
+    #[serde(default)]
+    pub userinfo_endpoint: Option<String>,
 }
 
 /// Reads an answer of at most `MAX_BODY` bytes as JSON.
@@ -73,6 +76,7 @@ pub async fn discover(client: &Client, issuer: &str, allow_private: bool) -> Res
     for url in [&metadata.authorization_endpoint, &metadata.token_endpoint, &metadata.jwks_uri] {
         endpoint(url, allow_private)?;
     }
+    // Userinfo is checked where it is asked: without it, a login only lacks the name.
     for url in [&metadata.end_session_endpoint, &metadata.introspection_endpoint].into_iter().flatten() {
         endpoint(url, allow_private)?;
     }
@@ -147,6 +151,72 @@ pub async fn exchange_code(
         return Err(ExternalError::Refused(format!("{error} ({status})")));
     }
     serde_json::from_value(body).map_err(|e| ExternalError::Invalid(format!("no ID token: {e}")))
+}
+
+/// What the provider says about the person `subject` whose access token this is (OpenID Connect Core 1.0, 5.3) – an
+/// answer about anyone else is refused (5.3.2).
+pub async fn userinfo(
+    client: &Client,
+    metadata: &ProviderMetadata,
+    access_token: &str,
+    subject: &str,
+    allow_private: bool,
+) -> Result<Value> {
+    let url = metadata
+        .userinfo_endpoint
+        .as_deref()
+        .ok_or_else(|| ExternalError::Invalid("the provider has no userinfo endpoint".into()))?;
+    let response = client
+        .get(endpoint(url, allow_private)?)
+        .bearer_auth(access_token)
+        .send()
+        .await
+        .map_err(|e| ExternalError::Unreachable(e.to_string()))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(ExternalError::Refused(format!("userinfo answered {status}")));
+    }
+    let (_, claims): (_, Value) = json(response).await?;
+    if claims["sub"].as_str() != Some(subject) {
+        return Err(ExternalError::Invalid("userinfo is about someone else".into()));
+    }
+    Ok(claims)
+}
+
+/// Adds the name and the address to the claims of a verified ID token where `scopes` asked for them and the token does
+/// not have them: with the code flow a provider may leave them to userinfo (OpenID Connect Core 1.0, 5.4), as kernoid
+/// does. Who logged in is known without them: a provider that does not answer leaves them out and ends no login.
+pub async fn add_profile(
+    client: &Client,
+    metadata: &ProviderMetadata,
+    claims: &mut Value,
+    access_token: Option<&str>,
+    scopes: &[String],
+    allow_private: bool,
+) {
+    let asked = |scope: &str| scopes.iter().any(|asked| asked == scope);
+    let lacks = |claim: &str| claims[claim].is_null();
+    let name = asked("profile") && lacks("name");
+    let email = asked("email") && (lacks("email") || lacks("email_verified"));
+    let (Some(token), Some(subject)) = (access_token, claims["sub"].as_str()) else { return };
+    if !(name || email) || metadata.userinfo_endpoint.is_none() {
+        return;
+    }
+    let said = match userinfo(client, metadata, token, subject, allow_private).await {
+        Ok(said) => said,
+        Err(error) => {
+            tracing::warn!(%error, "a login without the person's name or address");
+            return;
+        }
+    };
+    if name && said["name"].is_string() {
+        claims["name"] = said["name"].clone();
+    }
+    // The address and whether it was checked belong together: never the word about one address for another.
+    if email && said["email"].is_string() && (claims["email"].is_null() || claims["email"] == said["email"]) {
+        claims["email"] = said["email"].clone();
+        claims["email_verified"] = said["email_verified"].clone();
+    }
 }
 
 /// Asks the provider about a token (RFC 7662), as a confidential client: what it says of one that counts, `None` for

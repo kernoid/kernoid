@@ -39,6 +39,8 @@ struct Provider {
     nonce: String,
     /// The claims besides iss, aud, exp, iat, nonce.
     claims: Value,
+    /// What userinfo says, if anything.
+    userinfo: Value,
 }
 
 type Shared = Arc<(Mutex<Provider>, KeyPair)>;
@@ -57,11 +59,23 @@ async fn discovery(State(shared): State<Shared>) -> Json<Value> {
         "authorization_endpoint": format!("{issuer}/authorize"),
         "token_endpoint": format!("{issuer}/token"),
         "jwks_uri": format!("{issuer}/keys"),
+        "userinfo_endpoint": format!("{issuer}/userinfo"),
     }))
 }
 
 async fn keys(State(shared): State<Shared>) -> Json<Value> {
     Json(json!({ "keys": [jwk(&shared.1)] }))
+}
+
+async fn userinfo(
+    State(shared): State<Shared>,
+    headers: axum::http::HeaderMap,
+) -> (axum::http::StatusCode, Json<Value>) {
+    let said = shared.0.lock().unwrap().userinfo.clone();
+    let known = headers.get("authorization").is_some_and(|value| value == "Bearer x");
+    let status =
+        if known && !said.is_null() { axum::http::StatusCode::OK } else { axum::http::StatusCode::UNAUTHORIZED };
+    (status, Json(said))
 }
 
 async fn token(
@@ -100,6 +114,7 @@ async fn provider() -> Shared {
         .route("/.well-known/openid-configuration", get(discovery))
         .route("/keys", get(keys))
         .route("/token", post(token))
+        .route("/userinfo", get(userinfo))
         .with_state(shared.clone());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     shared
@@ -225,6 +240,45 @@ async fn a_first_login_creates_the_account_and_later_ones_find_it(pool: PgPool) 
     assert_eq!((links[0].idp, links[0].subject.as_str()), (idp, "ext-bob"));
     // A provider with linked accounts stays.
     assert!(s.oidc.remove_identity_provider(s.tenant, idp, "test").await.is_err());
+}
+
+/// A provider that keeps the name and the address out of the ID token, as another kernoid does.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_the_id_token_lacks_comes_from_userinfo(pool: PgPool) {
+    let s = setup(&pool).await;
+    let issuer = s.shared.0.lock().unwrap().issuer.clone();
+    let idp =
+        s.oidc.add_identity_provider(s.tenant, &settings(&issuer, true, false), Some("s3cret"), "test").await.unwrap();
+    let said = |userinfo: Value| s.shared.0.lock().unwrap().userinfo = userinfo;
+
+    // Nothing said, someone else's, not checked, or checked for another address than the ID token's: no account.
+    let bob = json!({ "sub": "ext-bob", "name": "Bob", "email": "bob@firma.de", "email_verified": true });
+    let with = |claim: &str, value: Value| {
+        let mut changed = bob.clone();
+        changed[claim] = value;
+        changed
+    };
+    let bare = json!({ "sub": "ext-bob" });
+    for (claims, userinfo) in [
+        (bare.clone(), Value::Null),
+        (bare.clone(), with("sub", json!("ext-eve"))),
+        (bare.clone(), with("email_verified", json!(false))),
+        (json!({ "sub": "ext-bob", "email": "boss@firma.de" }), bob.clone()),
+    ] {
+        said(userinfo.clone());
+        let answer = login(&s, idp, claims.clone()).await;
+        assert!(!answer.contains_key("login"), "{claims} {userinfo}: {answer:?}");
+    }
+
+    said(bob);
+    let answer = login(&s, idp, bare).await;
+    let result = s
+        .oidc
+        .exchange_idp_login(s.instance.id, &answer["login"], &browser(), None, &ClientMeta::default())
+        .await
+        .unwrap();
+    assert_eq!(result.session.account.address, "bob@firma.de");
+    assert_eq!(result.session.account.display_name, "Bob");
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

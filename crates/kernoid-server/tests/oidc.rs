@@ -170,7 +170,9 @@ async fn discovery_and_keys(pool: PgPool) {
     assert_eq!(send(&setup.app, elsewhere).await.status, StatusCode::NOT_FOUND);
 
     let keys = send(&setup.app, get("/oauth/v2/keys").body(Body::empty()).unwrap()).await;
-    assert_eq!(keys.body, json!({ "keys": [] }), "no key before the first login");
+    assert_eq!(keys.body["keys"].as_array().unwrap().len(), 1, "the key that signs, before the first login");
+    let again = send(&setup.app, get("/oauth/v2/keys").body(Body::empty()).unwrap()).await;
+    assert_eq!(again.body, keys.body);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

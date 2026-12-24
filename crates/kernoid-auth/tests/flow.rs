@@ -38,11 +38,17 @@ const CLIENT: &str = "music";
 #[derive(Clone)]
 struct Provider {
     issuer: String,
+    /// Where it says userinfo is.
+    userinfo_at: Arc<Mutex<String>>,
     key: Arc<KeyPair>,
     /// code → (PKCE challenge, nonce)
     codes: Arc<Mutex<HashMap<String, (String, String)>>>,
     /// How often its keys were fetched.
     fetched: Arc<AtomicUsize>,
+    /// How many of these fetches find no key yet.
+    keyless: Arc<AtomicUsize>,
+    /// What userinfo says; nothing: it fails.
+    userinfo: Arc<Mutex<Option<Value>>>,
 }
 
 impl Provider {
@@ -65,7 +71,7 @@ impl Provider {
     fn claims(&self) -> Value {
         let now = jiff::Timestamp::now().as_second();
         json!({ "iss": self.issuer, "sub": "account-1", "aud": CLIENT, "iat": now, "exp": now + 300, "sid": "login-1",
-            "name": "Ada", "urn:kernoid:tenant": "tenant-1",
+            "urn:kernoid:tenant": "tenant-1",
             "urn:kernoid:project:roles": { "librarian": { "tenant-1": "School" } } })
     }
 
@@ -87,15 +93,26 @@ async fn discovery(State(provider): State<Provider>) -> Json<Value> {
     let issuer = &provider.issuer;
     Json(json!({ "issuer": issuer, "authorization_endpoint": format!("{issuer}/authorize"),
         "token_endpoint": format!("{issuer}/token"), "jwks_uri": format!("{issuer}/keys"),
-        "end_session_endpoint": format!("{issuer}/logout") }))
+        "end_session_endpoint": format!("{issuer}/logout"), "userinfo_endpoint": *provider.userinfo_at.lock().unwrap() }))
 }
 
 async fn keys(State(provider): State<Provider>) -> Json<Value> {
-    provider.fetched.fetch_add(1, Ordering::SeqCst);
+    if provider.fetched.fetch_add(1, Ordering::SeqCst) < provider.keyless.load(Ordering::SeqCst) {
+        return Json(json!({ "keys": [] }));
+    }
     let public = provider.key.public_key();
     Json(json!({ "keys": [{ "kty": "RSA", "kid": "k1", "use": "sig", "alg": "RS256",
         "n": URL_SAFE_NO_PAD.encode(public.modulus().big_endian_without_leading_zero()),
         "e": URL_SAFE_NO_PAD.encode(public.exponent().big_endian_without_leading_zero()) }] }))
+}
+
+async fn userinfo(State(provider): State<Provider>, headers: axum::http::HeaderMap) -> (StatusCode, Json<Value>) {
+    let known =
+        headers.get(header::AUTHORIZATION).is_some_and(|value| value.to_str().unwrap().starts_with("Bearer ey"));
+    match provider.userinfo.lock().unwrap().clone().filter(|_| known) {
+        Some(claims) => (StatusCode::OK, Json(claims)),
+        None => (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid_token" }))),
+    }
 }
 
 async fn token(
@@ -121,15 +138,19 @@ async fn provider() -> Provider {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let issuer = format!("http://{}", listener.local_addr().unwrap());
     let provider = Provider {
+        userinfo_at: Arc::new(Mutex::new(format!("{issuer}/userinfo"))),
         issuer,
         key: Arc::new(KeyPair::generate(KeySize::Rsa2048).unwrap()),
         codes: Default::default(),
         fetched: Default::default(),
+        keyless: Default::default(),
+        userinfo: Arc::new(Mutex::new(Some(json!({ "sub": "account-1", "name": "Ada" })))),
     };
     let app = Router::new()
         .route("/.well-known/openid-configuration", get(discovery))
         .route("/keys", get(keys))
         .route("/token", post(token))
+        .route("/userinfo", get(userinfo))
         .with_state(provider.clone());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     provider
@@ -163,6 +184,7 @@ fn program_with(auth: Auth) -> Router {
             })
             .post(|Authenticated(who): Authenticated| async move { who.subject }),
         )
+        .route("/name", get(|Authenticated(who): Authenticated| async move { who.name.unwrap_or_default() }))
         .merge(Auth::routes())
         .with_state(auth)
 }
@@ -322,6 +344,45 @@ async fn after_the_login_nobody_is_sent_elsewhere() {
     }
 }
 
+/// kernoid keeps the name out of the ID token: it comes from userinfo.
+#[tokio::test]
+async fn a_program_knows_the_name_of_who_logged_in() {
+    let provider = provider().await;
+    let app = program(&provider);
+    let someone_else = json!({ "sub": "account-2", "name": "Eve" });
+    for (said, name) in [
+        (Some(json!({ "sub": "account-1", "name": "Ada" })), "Ada"),
+        // Not about the person, or no answer at all: logged in, without a name.
+        (Some(someone_else), ""),
+        (Some(json!({ "name": "Eve" })), ""),
+        (None, ""),
+    ] {
+        *provider.userinfo.lock().unwrap() = said.clone();
+        let (status, headers) = log_in(&app, &provider, "/", "").await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{said:?}");
+        let session = cookie(&headers, "kernoid-auth");
+        let request = Request::get("/name").header(header::COOKIE, session).body(Body::empty()).unwrap();
+        assert_eq!(send(&app, request).await.2, name, "{said:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_useless_userinfo_address_ends_no_login() {
+    let provider = provider().await;
+    *provider.userinfo_at.lock().unwrap() = "ftp://elsewhere.test/userinfo".into();
+    assert_eq!(log_in(&program(&provider), &provider, "/", "").await.0, StatusCode::SEE_OTHER);
+}
+
+/// A provider that makes its key with its first token: the login that fetched the keys before goes through.
+#[tokio::test]
+async fn a_key_made_during_the_first_login_is_fetched() {
+    let provider = provider().await;
+    provider.keyless.store(1, Ordering::SeqCst);
+    let (status, _) = log_in(&program(&provider), &provider, "/", "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(provider.fetched.load(Ordering::SeqCst), 2);
+}
+
 #[tokio::test]
 async fn unknown_keys_do_not_have_the_provider_asked_each_time() {
     let provider = provider().await;
@@ -337,7 +398,8 @@ async fn unknown_keys_do_not_have_the_provider_asked_each_time() {
     for request in requests.collect::<Vec<_>>() {
         assert_eq!(request.await.unwrap(), StatusCode::UNAUTHORIZED);
     }
-    assert_eq!(provider.fetched.load(Ordering::SeqCst), 1);
+    // Once to know the provider, and once more for all the unknown keys.
+    assert_eq!(provider.fetched.load(Ordering::SeqCst), 2);
     assert_eq!(send(&app, bearer(provider.access_token())).await.0, StatusCode::OK);
 }
 

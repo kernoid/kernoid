@@ -349,6 +349,32 @@ async fn applications_serve_their_own_tenant(pool: PgPool) {
     ));
 }
 
+/// Whoever fetches the keys before anyone has logged in finds the one the first token is signed with – with many
+/// asking at once, in two processes, too: programs keep what they fetched.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn the_published_keys_have_the_one_that_signs_from_the_start(pool: PgPool) {
+    let main = Key::random().unwrap();
+    let setup = setup(&pool, main.clone()).await;
+    let other = Oidc::new(EventStore::new(pool.clone()), MainKeys::new(main, Vec::new()), "https");
+    let asked = (0..12).map(|n| {
+        let (oidc, instance) = (if n % 2 == 0 { setup.oidc.clone() } else { other.clone() }, setup.instance.id);
+        tokio::spawn(async move { oidc.jwks(instance).await.unwrap() })
+    });
+    let mut answers = Vec::new();
+    for answer in asked.collect::<Vec<_>>() {
+        answers.push(answer.await.unwrap());
+    }
+    let tokens = setup.oidc.token(&setup.instance, &token_request(&setup, &code(&setup, "openid").await)).await;
+    let (header, _) = verify(&setup, tokens.unwrap().id_token.as_deref().unwrap()).await;
+    for keys in answers {
+        assert!(keys["keys"].as_array().unwrap().iter().any(|key| key["kid"] == header["kid"]), "{keys}");
+    }
+    // One of each process at most, and one that signs.
+    let keys = setup.oidc.signing_keys(setup.instance.id).await.unwrap();
+    assert!(keys.len() <= 2, "{keys:?}");
+    assert_eq!(keys.iter().filter(|key| key.state == KeyState::Active).count(), 1);
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn signing_keys_rotate(pool: PgPool) {
     let setup = setup(&pool, Key::random().unwrap()).await;

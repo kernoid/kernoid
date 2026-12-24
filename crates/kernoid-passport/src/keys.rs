@@ -5,7 +5,8 @@
 //!
 //! All keys of an instance form one aggregate (`signing_keys`, owned by the instance), so that activating one key and
 //! deactivating the previous one is a single event. The private key (RSA 2048, PKCS#8) is sealed with the main key and
-//! bound to instance and key id; it is never in an event. An instance without a key gets one at its first login.
+//! bound to instance and key id; it is never in an event. An instance without an active key gets one
+//! when its keys are first asked for or a token is first signed: who fetches the JWKS finds the key that signs.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -142,9 +143,10 @@ fn public_jwk(kid: &str, key: &SigningKey) -> Value {
     Value::Object(jwk)
 }
 
-/// Unsealed private keys, by key id.
+/// Unsealed private keys, by key id; and the lock under which this process makes an instance's first key, so that many
+/// requests at once make one.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct KeyCache(Arc<Mutex<HashMap<String, Arc<SigningKey>>>>);
+pub(crate) struct KeyCache(Arc<Mutex<HashMap<String, Arc<SigningKey>>>>, Arc<tokio::sync::Mutex<()>>);
 
 fn context(instance: Uuid, kid: &str) -> Vec<u8> {
     format!("kernoid/signing-key/v1/{instance}/{kid}").into_bytes()
@@ -168,6 +170,12 @@ pub struct KeyInfo {
     pub state: KeyState,
     pub created_at: Timestamp,
     pub state_since: Timestamp,
+}
+
+impl KeyInfo {
+    fn signs(&self) -> bool {
+        self.state == KeyState::Active
+    }
 }
 
 impl Oidc {
@@ -314,8 +322,10 @@ impl Oidc {
         Ok(done)
     }
 
-    /// The published keys of an instance, as a JWK set.
+    /// The published keys of an instance, as a JWK set – with the one that signs, made now if there is none: programs
+    /// keep the set, and would refuse the first tokens if it came without the key.
     pub async fn jwks(&self, instance: Uuid) -> Result<Value> {
+        self.first_key(instance).await?;
         let keys = sqlx::query_scalar!(
             "SELECT public_jwk FROM signing_keys WHERE instance_id = $1 ORDER BY created_at",
             instance,
@@ -324,6 +334,26 @@ impl Oidc {
         .await
         .map_err(internal)?;
         Ok(json!({ "keys": keys }))
+    }
+
+    /// Makes a key and activates it, unless the instance has an active one.
+    async fn first_key(&self, instance: Uuid) -> Result<()> {
+        let signs = async || Ok::<_, OidcError>(self.signing_keys(instance).await?.iter().any(KeyInfo::signs));
+        if signs().await? {
+            return Ok(());
+        }
+        let _one = self.keys.1.lock().await;
+        if signs().await? {
+            return Ok(());
+        }
+        let kid = self.add_signing_key(instance, "system").await?;
+        // Another process may have been first: its key stays the one that signs – programs may know it already – and
+        // this one waits, published, for the next rotation.
+        self.key_command(instance, "system", |keys| {
+            let first = !keys.keys.values().any(|state| *state == KeyState::Active);
+            Ok(if first { vec![SigningKeyEvent::Activated { kid: kid.clone() }] } else { Vec::new() })
+        })
+        .await
     }
 
     /// The key that signs for `instance` – created and activated if there is none.
@@ -337,11 +367,7 @@ impl Oidc {
             .await
             .map_err(internal)?;
             let Some(row) = row else {
-                // Another process may do the same; activating twice is refused, then both read the winner's key.
-                let kid = self.add_signing_key(instance, "system").await?;
-                if let Err(error) = self.activate_signing_key(instance, &kid, "system").await {
-                    tracing::debug!(%error, "another process activated a key first");
-                }
+                self.first_key(instance).await?;
                 continue;
             };
             if let Some(key) = self.keys.0.lock().expect("lock").get(&row.kid) {

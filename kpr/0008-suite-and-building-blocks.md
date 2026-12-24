@@ -174,11 +174,12 @@ and works with any provider; kernoid's claims are optional extras. It provides:
 
 - discovery, the authorization code flow with PKCE, `state` and `nonce`, the callback, refresh;
 - checking ID tokens and JWT access tokens against the provider's keys (JWKS, cached, fetched again for an unknown key
-  id, at most every 30 seconds);
-- `Principal { subject, tenant, roles, name, email, session }` from the claims: the address only if the provider says it
-  is verified, the tenant from
-  `urn:kernoid:tenant` (present in every ID token, JWT access token and userinfo response kernoid issues), the roles
-  from `urn:kernoid:project:roles` (KPR 0001), or from a claim the program names for another provider;
+  id, at once and then at most every 30 seconds);
+- `Principal { subject, tenant, roles, name, email, session }` from the claims: after a login, a name and an address the
+  ID token does not have come from userinfo, which MUST name the same `sub` and whose failure ends no login; the address
+  only if the provider says it is verified, the tenant from `urn:kernoid:tenant` (present in every ID token, JWT
+  access token and userinfo response kernoid issues), the roles from `urn:kernoid:project:roles` (KPR 0001), or from a
+  claim the program names for another provider;
 - the program's own **sessions** after login: an HttpOnly cookie for its web app, protected against cross-site requests
   as kernoid's are (header `kernoid-csrf` and the origin), and bearer tokens for its apps; stored behind the trait
   `Sessions` – in the process (`MemorySessions`), in the program's database (`DbSessions` on

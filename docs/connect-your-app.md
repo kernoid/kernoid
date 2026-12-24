@@ -64,7 +64,7 @@ and again if the app asks for more. If they withdraw it, renewing the tokens fai
 | Scope | Gives |
 |---|---|
 | `openid` | the account's id, `sub` – the SDK always asks for it |
-| `profile`, `email` | name, login name, address – from userinfo, not in the ID token |
+| `profile`, `email` | name, login name, address – from userinfo, not in the ID token (`kernoid-auth` fetches them at the login) |
 | `urn:kernoid:data` | all the account's data over JMAP, CalDAV, CardDAV and WebDAV, and its everyday settings |
 | `urn:kernoid:data:tasks` | its tasks over JMAP, and nothing else ([KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 13.6) |
 | `offline_access` | a login that outlives the person's session at kernoid; the application has to be allowed to |
