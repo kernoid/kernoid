@@ -103,8 +103,10 @@ BEGIN
     EXECUTE format('GRANT SELECT, INSERT, DELETE ON file_changes TO %I', runtime);
     -- Registrations wait for their code, then become accounts (events); the rest expire.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON registrations TO %I', runtime);
-    -- One-time links are made, used once and removed.
+    -- One-time links are made, used once and removed; a new one takes the place of the earlier one of its kind
+    -- (INSERT … ON CONFLICT … DO UPDATE needs UPDATE).
     EXECUTE format('GRANT SELECT, INSERT, DELETE ON password_links TO %I', runtime);
+    EXECUTE format('GRANT UPDATE (token_hash, expires_at, created_at) ON password_links TO %I', runtime);
     -- So are codes for contact addresses, whose attempts are counted.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON contact_codes TO %I', runtime);
     -- An account's vacation response is made and changed by its owner, and goes with them.
