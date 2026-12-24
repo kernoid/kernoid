@@ -873,3 +873,91 @@ async fn a_trash_lets_go_of_very_large_directories(pool: PgPool) {
         sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_nodes WHERE id = $1 OR parent_id = $1"#, big.id);
     assert_eq!(left.fetch_one(&setup.pool).await.unwrap(), 0);
 }
+
+/// Runs the trash retention while another change of alice's store is under way: it has found what is due, and waits for
+/// the store when `other` is committed.
+async fn retention_overtaken(setup: &Setup, other: sqlx::Transaction<'static, sqlx::Postgres>) -> u64 {
+    let commit = async {
+        let waits = async || {
+            sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                                  WHERE datname = current_database() AND wait_event_type = 'Lock') AS "waits!""#
+            )
+            .fetch_one(&setup.pool)
+            .await
+            .unwrap()
+        };
+        while !waits().await {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        other.commit().await.unwrap();
+    };
+    let both = async { tokio::join!(setup.files.apply_trash_retention(10), commit).0.unwrap() };
+    tokio::time::timeout(std::time::Duration::from_secs(30), both).await.expect("it waits for the other change")
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_is_taken_out_of_the_trash_meanwhile_is_not_destroyed(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let (files, me) = (&setup.files, own(alice));
+    sqlx::query!("UPDATE tenants SET files_trash_retention_days = 30").execute(&setup.pool).await.unwrap();
+    // One that goes at once, and one that goes in parts.
+    for children in [1, kernoid_files::MAX_DESTROY as i32 + 1] {
+        let folder =
+            files.create(&me, NewNode::directory(None, format!("F{children}")), &options()).await.unwrap().node;
+        sqlx::query!(
+            "INSERT INTO file_nodes (id, account_id, parent_id, name, node_type, created, modified, accessed)
+             SELECT gen_random_uuid(), $1, $2, 'd' || n, 'directory', now(), now(), now() FROM generate_series(1, $3) n",
+            alice,
+            folder.id,
+            children,
+        )
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+        files.trash(&me, folder.id).await.unwrap();
+        let old = async || {
+            sqlx::query!("UPDATE file_nodes SET changed = now() - interval '1 year' WHERE id = $1", folder.id)
+                .execute(&setup.pool)
+                .await
+                .unwrap();
+        };
+        let lock = async || {
+            let mut other = setup.pool.begin().await.unwrap();
+            sqlx::query!("UPDATE file_accounts SET modseq = modseq + 1 WHERE account_id = $1", alice)
+                .execute(&mut *other)
+                .await
+                .unwrap();
+            other
+        };
+        let left = async || {
+            sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_nodes WHERE parent_id = $1"#, folder.id)
+                .fetch_one(&setup.pool)
+                .await
+                .unwrap()
+        };
+
+        old().await;
+        let mut other = lock().await;
+        sqlx::query!("UPDATE file_nodes SET parent_id = NULL WHERE id = $1", folder.id)
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        assert_eq!(retention_overtaken(&setup, other).await, 0);
+        assert_eq!(left().await, i64::from(children), "taken out");
+
+        // Put there anew, its days begin anew.
+        files.trash(&me, folder.id).await.unwrap();
+        old().await;
+        let mut other = lock().await;
+        sqlx::query!("UPDATE file_nodes SET changed = now() WHERE id = $1", folder.id)
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        assert_eq!(retention_overtaken(&setup, other).await, 0);
+        assert_eq!(left().await, i64::from(children), "put there again");
+        old().await;
+        assert!(files.apply_trash_retention(10).await.unwrap() > 0);
+    }
+}

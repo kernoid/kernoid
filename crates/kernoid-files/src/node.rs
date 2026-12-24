@@ -624,6 +624,16 @@ async fn kept(tx: &mut PgConnection, held: &Held, top: Uuid, ids: &[Uuid]) -> Re
     Ok(found.contents && held.all_of(KIND) || spaces.iter().any(|space| held.space(space)))
 }
 
+/// Whether a hold keeps something of a node or of what lies below it, however much that is.
+pub(crate) async fn kept_below(tx: &mut PgConnection, locked: &Locked, id: Uuid) -> Result<bool> {
+    let held = locked.held(tx).await?;
+    if held.is_empty() {
+        return Ok(false);
+    }
+    let below = subtree(tx, id).await?;
+    kept(tx, &held, id, &below).await
+}
+
 /// Whether something of a vault is among these nodes.
 async fn holds_vault(connection: &mut PgConnection, ids: &[Uuid]) -> Result<bool> {
     Ok(sqlx::query_scalar!(
