@@ -236,6 +236,69 @@ async fn names_are_unique_among_siblings(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_a_replaced_file_held_is_in_the_trash(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let (files, me) = (&setup.files, own(alice));
+    let replace = SetOptions { on_exists: OnExists::Replace, ..options() };
+    let folder = files.create(&me, NewNode::directory(None, "Work"), &options()).await.unwrap().node;
+    let file = async |name: &str, bytes: &'static [u8], options: &SetOptions| {
+        let content = setup.content(alice, bytes).await;
+        files.create(&me, NewNode::file(Some(folder.id), name, content, None), options).await.unwrap()
+    };
+    let in_trash = async || {
+        let nodes = files.nodes(alice).await.unwrap();
+        let trash = nodes.iter().find(|node| node.role == Some(Role::Trash)).unwrap().id;
+        nodes.into_iter().filter(|node| node.parent == Some(trash)).collect::<Vec<_>>()
+    };
+    let first = file("a.txt", b"one", &options()).await.node;
+    let content = setup.content(alice, b"two").await;
+    files.write(&me, first.id, content, None).await.unwrap();
+    let used = files.usage(alice).await.unwrap();
+    let state = files.state(alice).await.unwrap();
+
+    // A new file of the name: the id is gone, and what it held – with its version – is a new file in the trash.
+    let second = file("a.txt", b"three", &replace).await;
+    assert_eq!(second.destroyed, vec![first.id]);
+    let gone = in_trash().await.pop().unwrap();
+    assert!(gone.id != first.id && gone.id != second.node.id);
+    assert_eq!((gone.name.as_str(), gone.trashed_from), ("a.txt", Some(folder.id)));
+    let held = files.versions(&me, gone.id).await.unwrap();
+    assert_eq!(held.len(), 2);
+    assert_eq!(setup.read(&files.readable(&me, held[0].id).await.unwrap().content).await, b"two");
+    assert_eq!(setup.read(&files.readable(&me, held[1].id).await.unwrap().content).await, b"one");
+    assert_eq!(files.usage(alice).await.unwrap().0, used.0 + 5);
+    let changes = files.changes(alice, state, None).await.unwrap();
+    assert!(changes.destroyed.contains(&first.id) && changes.created.contains(&gone.id), "{changes:?}");
+
+    // The same for one moved and one copied onto it; the names in the trash get a number.
+    let third = file("b.txt", b"four", &options()).await.node;
+    let onto = NodeUpdate { name: Some("a.txt".into()), ..NodeUpdate::default() };
+    let moved = files.update(&me, third.id, onto, &replace).await.unwrap();
+    assert_eq!((moved.node.id, moved.destroyed), (third.id, vec![second.node.id]));
+    let source = file("c.txt", b"five", &options()).await.node;
+    let copying = Copying {
+        from: &me,
+        node: source.id,
+        to: &me,
+        parent: Some(folder.id),
+        name: "a.txt".into(),
+        options: replace,
+        alone: false,
+    };
+    assert_eq!(files.copy(copying).await.unwrap().destroyed, vec![third.id]);
+    let mut names: Vec<_> = in_trash().await.into_iter().map(|node| node.name).collect();
+    names.sort();
+    assert_eq!(names, ["a (2).txt", "a (3).txt", "a.txt"]);
+
+    // In the trash there is no other place: what is replaced there is destroyed.
+    let content = setup.content(alice, b"six").await;
+    let again = files.create(&me, NewNode::file(gone.parent, "a.txt", content, None), &replace).await.unwrap();
+    assert_eq!(again.destroyed, vec![gone.id]);
+    assert_eq!(in_trash().await.len(), 3);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn the_tree_has_no_cycles_and_a_limited_depth(pool: PgPool) {
     let setup = setup(pool, Limits::default()).await;
     let alice = setup.account("alice").await;

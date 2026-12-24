@@ -41,16 +41,21 @@ fn on_exists(args: &Object) -> Result<OnExists, MethodError> {
     }
 }
 
+/// The arguments `FileNode/set` and `FileNode/copy` have besides those of every such method.
+fn set_options(args: &Object) -> Result<SetOptions, MethodError> {
+    let flag = |name: &str| args.get(name).and_then(Value::as_bool).unwrap_or(false);
+    Ok(SetOptions {
+        on_exists: on_exists(args)?,
+        case_insensitive: flag("compareCaseInsensitively"),
+        remove_children: flag("onDestroyRemoveChildren"),
+    })
+}
+
 impl Context<'_> {
     pub async fn file_set(&mut self, args: Object) -> MethodResult {
         let (owner, files, access) = self.file_store(&args).await?;
         let (mut set, files) = Set::of_files(&args, owner, &files).await?;
-        let flag = |name: &str| args.get(name).and_then(Value::as_bool).unwrap_or(false);
-        let options = SetOptions {
-            on_exists: on_exists(&args)?,
-            case_insensitive: flag("compareCaseInsensitively"),
-            remove_children: flag("onDestroyRemoveChildren"),
-        };
+        let options = set_options(&args)?;
         // Destroys first, so that a node of the same name can be created in the same call (KPR 0005, 8).
         for id in set.destroys() {
             // Gone with a directory destroyed before.
@@ -181,12 +186,13 @@ impl Context<'_> {
         let expected = wanted_from.map(|_| Expected::new(from, from_state));
         let files = expected.iter().fold(files, |files, expected| files.expecting(expected.clone()));
         let move_them = args.get("onSuccessDestroyOriginal").and_then(Value::as_bool).unwrap_or(false);
-        let options = SetOptions { on_exists: on_exists(&args)?, ..SetOptions::default() };
+        let options = set_options(&args)?;
         let view = files.view(from_access.clone()).await?;
         let mut originals = Vec::new();
         for (creation, object) in parents_first(set.creates()) {
             let result = self.copy_node(&files, &access, &view, &object, move_them, &options).await;
-            let result = result.map(|(original, copy)| {
+            let result = result.map(|(original, copy, replaced)| {
+                set.also_destroyed(replaced.iter().map(Uuid::to_string));
                 originals.push(original);
                 copy
             });
@@ -197,7 +203,7 @@ impl Context<'_> {
         }
         let mut responses = set.finish("FileNode/copy", files.state(owner).await?)?;
         if let Some(response) = responses[0].1.as_object_mut() {
-            response.retain(|key, _| !matches!(key.as_str(), "updated" | "notUpdated" | "destroyed" | "notDestroyed"));
+            response.retain(|key, _| !matches!(key.as_str(), "updated" | "notUpdated" | "notDestroyed"));
             response.insert("fromAccountId".into(), json!(from.to_string()));
         }
         if move_them {
@@ -235,7 +241,7 @@ impl Context<'_> {
         set.finish("FileNode/set", files.state(access.owner).await?)
     }
 
-    /// Copies one node of the store `view` shows; what it was and the copy.
+    /// Copies one node of the store `view` shows; what it was, the copy and the nodes it replaced.
     async fn copy_node(
         &self,
         files: &Files,
@@ -244,7 +250,7 @@ impl Context<'_> {
         object: &Object,
         move_it: bool,
         options: &SetOptions,
-    ) -> Result<(Original, Value), SetError> {
+    ) -> Result<(Original, Value, Vec<Uuid>), SetError> {
         let id = object.get("id").and_then(Value::as_str).ok_or_else(|| SetError::invalid("id"))?;
         let node = Uuid::parse_str(id)
             .ok()
@@ -264,7 +270,7 @@ impl Context<'_> {
         let copied = files.copy(copying).await?;
         let target = files.view(access.clone()).await?;
         let shares = self.jmap.file_shares(access.owner).await;
-        Ok((copied.original, node_object(&copied.node, &target, &shares, None)))
+        Ok((copied.original, node_object(&copied.node, &target, &shares, None), copied.destroyed))
     }
 
     /// The parent a create or update names: `null`, an id or `#creationId`.
