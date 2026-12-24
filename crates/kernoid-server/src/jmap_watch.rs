@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What the event stream (`jmap`) and the WebSocket (`jmap_ws`) tell a client (RFC 8620, 7.1; KPR 0019, 10.4): first
 //! the states of all it reaches, then whatever moved. What is shared with the caller is read again with every change it
-//! may hear of and once a minute, so that a new share is heard of and a withdrawn one is not; an account that is
-//! deactivated or loses JMAP's services ends the stream.
+//! may hear of and once a minute, so that a new share is heard of and a withdrawn one is not; a login that
+//! ended – logged out, revoked, run out – and an account that is deactivated or loses JMAP's services end the stream.
 
 use std::{collections::BTreeSet, time::Duration};
 
@@ -50,7 +50,7 @@ pub(crate) struct Watcher {
 enum Look {
     Moved(Value),
     Same,
-    /// The account is not active any more, or without JMAP's services.
+    /// The login ended, or the account is not active any more or without JMAP's services.
     Gone,
 }
 

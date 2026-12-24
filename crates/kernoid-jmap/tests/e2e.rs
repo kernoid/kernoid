@@ -104,6 +104,7 @@ async fn mail_arrives_encrypted_to_the_key_the_client_made(pool: PgPool) {
         relay: false,
         tasks_only: false,
         program: None,
+        login: None,
     };
     let id = account.to_string();
 
@@ -298,6 +299,7 @@ async fn encrypted_calendars_hold_only_what_the_apps_encrypted(pool: PgPool) {
         relay: false,
         tasks_only: false,
         program: None,
+        login: None,
     };
     let id = account.to_string();
     let using = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:calendars", "https://kernoid.dev/jmap/openpgp"];

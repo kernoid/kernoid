@@ -27,14 +27,13 @@ export function deviceName(): string {
   return t("Passkey on {platform}", { platform });
 }
 
-/** Some things need a recent login: log in again and come back here – to the account page, or to `hash`. With `factor`,
- * the login asks for the account's second factor, too, if it has one. */
-export async function relogin(hash = "#/account", factor = false): Promise<void> {
+/** Some things need a recent login: log in again and come back here – to the account page, or to `hash`. */
+export async function relogin(hash = "#/account"): Promise<void> {
   await client.logout().catch(() => undefined);
-  window.location.assign(`/login/account?${factor ? "factor=1&" : ""}next=${encodeURIComponent(`/app/${hash}`)}`);
+  window.location.assign(`/login/account?next=${encodeURIComponent(`/app/${hash}`)}`);
 }
 
-/** Changing how an account with a second factor logs in needs one: the login UI asks for it, and sends the browser back
+/** The account has a second factor, or needs one: the login UI asks for it or has one set up, and sends the browser back
  * here. */
 export function askForFactor(hash = "#/account"): void {
   window.location.assign(`/login/account?factor=1&next=${encodeURIComponent(`/app/${hash}`)}`);

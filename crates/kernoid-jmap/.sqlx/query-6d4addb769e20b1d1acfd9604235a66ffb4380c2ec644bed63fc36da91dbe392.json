@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO push_subscriptions\n                 (id, account_id, device_client_id, url, p256dh, auth, verification_code, expires, types,\n                  session_id, token_family, app_password_id, password_set)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Bytea",
+        "Bytea",
+        "Text",
+        "Timestamptz",
+        "TextArray",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6d4addb769e20b1d1acfd9604235a66ffb4380c2ec644bed63fc36da91dbe392"
+}

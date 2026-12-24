@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Logging in and second factors – the steps the login flow, registering and the account page share.
 
-import { type KernoidError, passkeyAutofillAvailable } from "@kernoid/sdk";
+import { KernoidError, passkeyAutofillAvailable } from "@kernoid/sdk";
 
 import { describe } from "./describe.js";
 import { t } from "./i18n.js";
@@ -29,7 +29,9 @@ export function showLogin(done: () => Promise<void>, options: LoginOptions = {})
 /** The passkey request waiting in the address field's autofill, if any. */
 let autofill: AbortController | undefined;
 
-/** Offers the person's passkeys in the autofill of the address field, where the browser can; picking one logs in. */
+/** Offers the person's passkeys in the autofill of the address field, where the browser can; picking one logs in. Nobody
+ * asked for it: whatever keeps the browser from offering them goes unsaid, only a passkey that was picked and that
+ * kernoid refused is told. */
 export async function offerPasskeys(done: () => Promise<void>, report: (text: string) => void): Promise<void> {
   if (!(await passkeyAutofillAvailable())) return;
   const controller = new AbortController();
@@ -40,9 +42,7 @@ export async function offerPasskeys(done: () => Promise<void>, report: (text: st
     autofill = undefined;
     await done();
   } catch (error) {
-    // Aborted because the person went another way, or the browser gave up: nothing to say.
-    if (controller.signal.aborted || (error instanceof DOMException && ["AbortError", "NotAllowedError"].includes(error.name))) return;
-    report(describe(error));
+    if (!controller.signal.aborted && error instanceof KernoidError && error.kind !== "unavailable") report(describe(error));
   }
 }
 
@@ -74,36 +74,18 @@ export function showSetup(done: () => Promise<void>, relogin: () => void): void 
   };
   show(Choice, {
     title: t("Set up a second factor"),
-    notice: { text: t("Your organisation requires a second factor. Set one up to continue."), kind: "info" },
+    notice: { text: t("You need a second factor to continue. Set one up now."), kind: "info" },
     actions: [
       {
         label: t("Create a passkey"),
         kind: "primary",
         run: guard(async () => {
           await client.registerPasskey(deviceName());
-          showConfirmPasskey(done, guard);
-        }),
-      },
-      { label: t("Use an authenticator app"), run: guard(async () => showTotpSetup(async () => showRecoveryCodes(done))) },
-    ],
-  });
-}
-
-/** The new passkey confirms this login – asked for on a click of its own: browsers allow a passkey request only right
- * after something the person did, not after the request that created it. */
-function showConfirmPasskey(done: () => Promise<void>, guard: (run: () => Promise<void>) => () => Promise<void>): void {
-  show(Choice, {
-    title: t("Passkey created"),
-    notice: { text: t("Now confirm this login with it once."), kind: "info" },
-    actions: [
-      {
-        label: t("Confirm with the passkey"),
-        kind: "primary",
-        run: guard(async () => {
-          await client.checkPasskey();
+          // Made with user verification, it counts for this login, too.
           await showRecoveryCodes(done);
         }),
       },
+      { label: t("Use an authenticator app"), run: guard(async () => showTotpSetup(async () => showRecoveryCodes(done))) },
     ],
   });
 }

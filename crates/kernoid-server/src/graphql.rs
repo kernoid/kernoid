@@ -274,6 +274,11 @@ pub struct SecondFactors {
     required: bool,
     /// The account has none yet and may log in without one until then.
     setup_due: Option<DateTime>,
+    /// This login has to pass a second factor before it reaches the account's data, its administration or an application.
+    needed: bool,
+    /// A second factor would add something to this login: it did not pass the account's own, which changes to how one
+    /// logs in need, or there is none and it passed one check alone.
+    can_add: bool,
 }
 
 #[derive(Debug, SimpleObject)]
@@ -366,6 +371,8 @@ impl Query {
             recovery_codes_left: factors.recovery_codes_left,
             required: factors.required,
             setup_due: factors.setup_due.map(Into::into),
+            needed: factors.needed,
+            can_add: factors.can_add,
         })
     }
 
@@ -405,7 +412,7 @@ impl Query {
     /// The applications the bearer token's account agreed to.
     async fn my_consents(&self, context: &Context<'_>) -> async_graphql::Result<Vec<crate::consents::ConsentView>> {
         let identity = context.data::<Identity>()?;
-        let session = identity.session(instance(context)?.id, token(context)?).await.map_err(error)?;
+        let session = identity.own_session(instance(context)?.id, token(context)?).await.map_err(error)?;
         Ok(identity.consents(session.account.id).await.map_err(error)?.into_iter().map(Into::into).collect())
     }
 

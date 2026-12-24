@@ -75,7 +75,7 @@ impl CredentialsQuery {
     /// The credentials linked to the bearer token's own account as logins.
     async fn my_credential_links(&self, context: &Context<'_>) -> async_graphql::Result<Vec<CredentialLinkView>> {
         let session =
-            context.data::<Identity>()?.session(instance(context)?.id, token(context)?).await.map_err(error)?;
+            context.data::<Identity>()?.own_session(instance(context)?.id, token(context)?).await.map_err(error)?;
         let links = context.data::<Oidc>()?.credential_links(session.account.id).await.map_err(oidc_error)?;
         Ok(links.into_iter().map(Into::into).collect())
     }
@@ -289,7 +289,7 @@ impl CredentialsMutation {
         request: String,
     ) -> async_graphql::Result<String> {
         let instance = instance(context)?;
-        let session = context.data::<Identity>()?.session(instance.id, token(context)?).await.map_err(error)?;
+        let session = context.data::<Identity>()?.data_session(instance.id, token(context)?).await.map_err(error)?;
         let oidc = context.data::<Oidc>()?;
         oidc.decide_credential_authorization(&instance, &request, Some(session.account.id)).await.map_err(oidc_error)
     }

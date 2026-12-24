@@ -930,7 +930,7 @@ pub(crate) async fn approve_authorization(
     SessionToken(token): SessionToken,
     Json(body): Json<AuthorizationHandle>,
 ) -> Answer<Response> {
-    let session = state.identity.session(instance.id, &token).await?;
+    let session = state.identity.data_session(instance.id, &token).await?;
     let decided = state.oidc.decide_credential_authorization(&instance, &body.request, Some(session.account.id)).await;
     Ok(respond_oidc(decided, |redirect| ok(WalletRedirect { redirect })))
 }
@@ -1036,7 +1036,7 @@ pub(crate) async fn own_links(
     CurrentInstance(instance): CurrentInstance,
     SessionToken(token): SessionToken,
 ) -> Answer<Response> {
-    let session = state.identity.session(instance.id, &token).await?;
+    let session = state.identity.own_session(instance.id, &token).await?;
     Ok(respond_oidc(state.oidc.credential_links(session.account.id).await, |list| {
         ok(list.into_iter().map(CredentialLinkView::from).collect::<Vec<_>>())
     }))

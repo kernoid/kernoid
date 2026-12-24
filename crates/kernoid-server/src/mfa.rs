@@ -339,6 +339,11 @@ pub(crate) struct FactorsView {
     required: bool,
     /// The account has none yet and may log in without one until then (the tenant's grace period).
     setup_due: Option<jiff::Timestamp>,
+    /// This login has to pass a second factor before it reaches the account's data, its administration or an application.
+    needed: bool,
+    /// A second factor would add something to this login: it did not pass the account's own, which changes to how one
+    /// logs in need, or there is none and it passed one check alone.
+    can_add: bool,
 }
 
 /// The second factors of one's own account – for the login UI to ask for one, or to have one set up.
@@ -356,6 +361,8 @@ pub(crate) async fn factors(
             recovery_codes_left: f.recovery_codes_left,
             required: f.required,
             setup_due: f.setup_due,
+            needed: f.needed,
+            can_add: f.can_add,
         })
         .into_response()
     })

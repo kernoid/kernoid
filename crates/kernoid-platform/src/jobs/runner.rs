@@ -6,7 +6,7 @@
 //! | Request | Does |
 //! |---|---|
 //! | `POST /runners/register` | name, capabilities, kinds, version – the runner's id |
-//! | `POST /runners/{id}/claim` | long poll (up to 50 s): a job whose `requires` ⊆ the runner's capabilities |
+//! | `POST /runners/{id}/claim` | long poll (up to 50 s, or until the program stops): a job whose `requires` ⊆ the runner's capabilities |
 //! | `POST /jobs/{job}/heartbeat` | moves the lease; `cancel: true` when the job was cancelled |
 //! | `POST /jobs/{job}/logs` | lines with sequence numbers – resent safely |
 //! | `PUT /jobs/{job}/results/{name}` | a result's bytes, to the program's storage; its SHA-256 in `queue_results` |
@@ -28,13 +28,14 @@ use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{post, put};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use jiff::Timestamp;
 use kernoid_crypt::secret;
 use kernoid_db::op::{above, all, any, at_least, empty, holds, is, now, within};
 use kernoid_db::{Changes, Isolation, Object, Row, Tx};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::jobs::tables::{self, jobs, results, runners};
@@ -695,7 +696,13 @@ async fn take_back(shared: &Shared) {
     }
 }
 
-async fn claim(State(shared): Api, headers: HeaderMap, Path(runner): Path<Uuid>) -> Result<Response, Refused> {
+async fn claim(
+    State(shared): Api,
+    headers: HeaderMap,
+    Path(runner): Path<Uuid>,
+    stopping: Option<Extension<CancellationToken>>,
+) -> Result<Response, Refused> {
+    let stopping = stopping.unwrap_or_default().0;
     let to = Recipient { runner, account: account(&shared, &headers).await? };
     let deadline = tokio::time::Instant::now() + shared.options.long_poll;
     let mut listener = shared.queue.listen().await.ok();
@@ -722,19 +729,26 @@ async fn claim(State(shared): Api, headers: HeaderMap, Path(runner): Path<Uuid>)
             }
         }
         let now = tokio::time::Instant::now();
-        if now >= deadline {
+        // Nor longer than the process serves: the runner asks the next one.
+        if now >= deadline || stopping.is_cancelled() {
             return Ok(StatusCode::NO_CONTENT.into_response());
         }
         just_checked = false;
         // Woken by a new job, or again in a few seconds (a job may come due without anyone telling).
         let wait = (deadline - now).min(Duration::from_secs(5));
-        let woken = match listener.as_mut() {
-            Some(listener) => listener.wait(wait).await.is_ok(),
-            None => false,
+        let waiting = async {
+            let woken = match listener.as_mut() {
+                Some(listener) => listener.wait(wait).await.is_ok(),
+                None => false,
+            };
+            if !woken {
+                listener = None;
+                tokio::time::sleep(wait).await;
+            }
         };
-        if !woken {
-            listener = None;
-            tokio::time::sleep(wait).await;
+        tokio::select! {
+            () = waiting => {}
+            () = stopping.cancelled() => {}
         }
     }
 }

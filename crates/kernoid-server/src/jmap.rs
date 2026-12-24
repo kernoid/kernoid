@@ -7,7 +7,7 @@
 use std::{convert::Infallible, time::Duration};
 
 use axum::{
-    Json,
+    Extension, Json,
     body::Bytes,
     extract::{FromRef, FromRequest, FromRequestParts, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
@@ -17,11 +17,14 @@ use axum::{
     },
 };
 use futures_util::stream::{self, Stream, StreamExt};
-use kernoid_accounts::{Identity, IdentityError, app_password::AppLogin, services::Service};
+use kernoid_accounts::{
+    Identity, IdentityError, account::AccountInfo, app_password::AppLogin, logged_in::LoggedIn, services::Service,
+};
 use kernoid_config::Services;
 use kernoid_jmap::{Caller, Jmap};
 use kernoid_mail::SessionError;
 use serde::Deserialize;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{AppState, Client, Problem, instance::of_request, jmap_watch::Watcher};
@@ -77,12 +80,12 @@ async fn log_in(parts: &Parts, state: &AppState) -> Result<(AppLogin, String), R
         .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("basic"))
         .and_then(|(_, token)| kernoid_codec::base64::STANDARD.decode(token.trim()).ok())
         .and_then(|decoded| String::from_utf8(decoded).ok());
-    let whole = |account| AppLogin { account, tasks_only: false, project: None };
+    let whole = |account, with| AppLogin { account, tasks_only: false, project: None, with };
     let login = if let Some(basic) = basic {
         let (user, password) = basic.split_once(':').ok_or_else(|| unauthorized(&parts.headers))?;
         let address = client.as_ref().map(|client| client.address);
-        match state.identity.program_login(user, password, address, &Service::ALL, Some(instance.id)).await {
-            Ok(account) => whole(account),
+        match state.identity.log_program_in(user, password, address, &Service::ALL, Some(instance.id)).await {
+            Ok((account, with)) => whole(account, with),
             Err(IdentityError::InvalidCredentials) => return Err(unauthorized(&parts.headers)),
             Err(error) => return Err(crate::sessions::problem(error)),
         }
@@ -92,7 +95,8 @@ async fn log_in(parts: &Parts, state: &AppState) -> Result<(AppLogin, String), R
         // A kernoid session (`ks1.…`), or an app's OpenID Connect access token with the scope `urn:kernoid:data`
         // or `urn:kernoid:data:tasks`.
         let login = if token.starts_with("ks1.") {
-            state.identity.data_session(instance.id, &token).await.map(|session| whole(session.account))
+            let session = state.identity.data_session(instance.id, &token).await;
+            session.map(|session| whole(session.account, LoggedIn::Session(session.id)))
         } else {
             state.identity.app_token_login(&token).await
         };
@@ -154,12 +158,17 @@ impl Callers {
 
     /// `account` now, with a login for all it has; none when it is not active or has none of JMAP's services.
     pub(crate) async fn by_id(&self, account: Uuid) -> Result<Option<Caller>, IdentityError> {
-        self.now(account, false, None).await
+        self.now(account, false, None, None).await
     }
 
-    /// `caller` now: its account as it is, its login no wider than it was.
+    /// `caller` now: its account as it is, its login no wider than it was; none when that login ended, too.
     pub(crate) async fn again(&self, caller: &Caller) -> Result<Option<Caller>, IdentityError> {
-        self.now(caller.account, caller.tasks_only, caller.program).await
+        if let Some(login) = &caller.login
+            && !login.stands(self.identity.events().pool(), caller.account).await?
+        {
+            return Ok(None);
+        }
+        self.now(caller.account, caller.tasks_only, caller.program, caller.login.clone()).await
     }
 
     async fn now(
@@ -167,11 +176,10 @@ impl Callers {
         account: Uuid,
         tasks_only: bool,
         project: Option<Uuid>,
+        login: Option<LoggedIn>,
     ) -> Result<Option<Caller>, IdentityError> {
         match self.identity.account(account).await {
-            Ok(account) if account.active && !account.removed => {
-                self.of(AppLogin { account, tasks_only, project }).await
-            }
+            Ok(account) if account.active && !account.removed => self.of(account, tasks_only, project, login).await,
             Ok(_) | Err(IdentityError::NotFound(_)) => Ok(None),
             Err(error) => Err(error),
         }
@@ -179,8 +187,13 @@ impl Callers {
 
     /// What the account has, as far as the installation runs it and gives the tenant (KPR 0008, 4), and – with a login
     /// for tasks alone (KPR 0004, 13.6) – of that only the calendars' store, where tasks live.
-    async fn of(&self, login: AppLogin) -> Result<Option<Caller>, IdentityError> {
-        let AppLogin { account, tasks_only, project } = login;
+    async fn of(
+        &self,
+        account: AccountInfo,
+        tasks_only: bool,
+        project: Option<Uuid>,
+        login: Option<LoggedIn>,
+    ) -> Result<Option<Caller>, IdentityError> {
         let mail = self.identity.has_service(account.id, Service::Mail).await?;
         let calendars = self.identity.has_service(account.id, Service::Calendars).await?;
         let files = self.identity.has_service(account.id, Service::Files).await?;
@@ -198,6 +211,7 @@ impl Callers {
             relay: !tasks_only && services.relay && on("relay"),
             tasks_only,
             program: project,
+            login,
         };
         Ok((caller.mail || caller.calendars || caller.files).then_some(caller))
     }
@@ -217,9 +231,15 @@ where
         let state = AppState::from_ref(state);
         let (login, base) = log_in(parts, &state).await?;
         let callers = Callers::new(state.identity.clone(), state.services);
-        let caller = callers.of(login).await.map_err(crate::sessions::problem)?.ok_or_else(|| {
-            Problem::new(StatusCode::FORBIDDEN).detail("this account has no mail, calendars or files").into_response()
-        })?;
+        let AppLogin { account, tasks_only, project, with } = login;
+        let caller =
+            callers.of(account, tasks_only, project, Some(with)).await.map_err(crate::sessions::problem)?.ok_or_else(
+                || {
+                    Problem::new(StatusCode::FORBIDDEN)
+                        .detail("this account has no mail, calendars or files")
+                        .into_response()
+                },
+            )?;
         Ok(Self(caller, base))
     }
 }
@@ -596,6 +616,7 @@ pub(crate) async fn event_source(
     State(state): State<AppState>,
     JmapCaller(caller, _): JmapCaller,
     Query(query): Query<EventSourceQuery>,
+    stopping: Option<Extension<CancellationToken>>,
 ) -> Response {
     let jmap = match jmap(&state) {
         Ok(jmap) => jmap.clone(),
@@ -609,6 +630,8 @@ pub(crate) async fn event_source(
     let types = types.map(|types| types.split(',').map(|kind| kind.trim().to_owned()).collect());
     let watcher = Watcher::new(jmap, Callers::new(state.identity.clone(), state.services), caller, events, types);
     let changes = stream::unfold(watcher, |mut watcher| async move { Some((watcher.next().await?, watcher)) });
+    // With the process: the client comes back to the next one.
+    let changes = changes.take_until(stopping.unwrap_or_default().0.cancelled_owned());
     let stream: std::pin::Pin<Box<dyn Stream<Item = serde_json::Value> + Send>> = Box::pin(changes);
     let stream = if close_after_state { Box::pin(stream.take(1)) } else { stream };
     let events = stream.map(|told| {

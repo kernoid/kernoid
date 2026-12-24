@@ -379,14 +379,17 @@ async fn refresh_revoke_and_logout_over_http(pool: PgPool) {
     .await;
     assert_eq!(after.body["error"], "invalid_grant");
 
-    // Without a redirect, a browser gets a page to read, a program JSON.
-    let bare = format!("/oidc/v1/end_session?client_id={}", setup.client_id);
-    let page =
-        send(&setup.app, get(&bare).header(header::ACCEPT, "text/html,*/*;q=0.8").body(Body::empty()).unwrap()).await;
-    assert_eq!(page.status, StatusCode::OK);
-    assert!(page.headers[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/html"));
-    let json = send(&setup.app, get(&bare).body(Body::empty()).unwrap()).await;
-    assert_eq!(json.body["logged_out"], true);
+    // Without one, a browser gets a page to read, a program what it can parse.
+    let hint = kernoid_codec::percent::form::encode([("id_token_hint", id_token)]);
+    let path = format!("/oidc/v1/end_session?{hint}");
+    let page = get(&path).header(header::ACCEPT, "text/html,application/xhtml+xml,*/*;q=0.8");
+    let page = send(&setup.app, page.body(Body::empty()).unwrap()).await;
+    assert_eq!(
+        (page.status, &page.headers[header::LOCATION]),
+        (StatusCode::SEE_OTHER, &"/login/logged-out".parse().unwrap())
+    );
+    let program = send(&setup.app, get(&path).body(Body::empty()).unwrap()).await;
+    assert_eq!((program.status, program.body), (StatusCode::OK, json!({ "logged_out": true })));
 
     // An unregistered redirect is not followed.
     let evil = kernoid_codec::percent::form::encode([

@@ -97,7 +97,14 @@
             }
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -365,7 +372,14 @@
             }
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -424,7 +438,14 @@
             }
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1590,6 +1611,16 @@
               }
             }
           },
+          "403": {
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
@@ -1653,7 +1684,14 @@
             }
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1711,6 +1749,16 @@
           },
           "401": {
             "description": "no valid session or app token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1789,7 +1837,14 @@
             }
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "404": {
             "description": "the account has no mail",
@@ -1884,7 +1939,14 @@
             }
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "404": {
             "description": "not a mailbox the account reaches",
@@ -2211,6 +2273,16 @@
               }
             }
           },
+          "403": {
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
@@ -2267,7 +2339,7 @@
             }
           },
           "403": {
-            "description": "the tenant made the kind mandatory",
+            "description": "the tenant made the kind mandatory, or the app token lacks the scope",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2379,6 +2451,16 @@
               }
             }
           },
+          "403": {
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
@@ -2448,7 +2530,14 @@
             }
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -2517,7 +2606,14 @@
             }
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -9278,6 +9374,16 @@
               }
             }
           },
+          "403": {
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
@@ -9348,6 +9454,16 @@
           },
           "401": {
             "description": "no valid session or app token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -31074,9 +31190,19 @@
           "totp",
           "passkeys",
           "recovery_codes_left",
-          "required"
+          "required",
+          "needed",
+          "can_add"
         ],
         "properties": {
+          "can_add": {
+            "type": "boolean",
+            "description": "A second factor would add something to this login: it did not pass the account's own, which changes to how one\nlogs in need, or there is none and it passed one check alone."
+          },
+          "needed": {
+            "type": "boolean",
+            "description": "This login has to pass a second factor before it reaches the account's data, its administration or an application."
+          },
           "passkeys": {
             "type": "integer",
             "format": "int64"

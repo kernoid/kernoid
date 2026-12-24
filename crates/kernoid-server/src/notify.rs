@@ -565,6 +565,7 @@ pub(crate) struct InboxView {
 #[utoipa::path(get, path = "/v1/account/notifications", tag = "account", params(InboxParams), responses(
     (status = 200, body = InboxView),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
 ))]
 pub(crate) async fn inbox(
     State(state): State<AppState>,
@@ -618,6 +619,7 @@ pub(crate) struct MarkChange {
     params(("id" = String, Path, description = "the notice")), request_body = MarkChange, responses(
     (status = 204),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
     (status = 404, body = Problem),
 ))]
 pub(crate) async fn mark(
@@ -647,6 +649,7 @@ pub(crate) async fn mark(
     params(("id" = String, Path, description = "the notice")), responses(
     (status = 204),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
     (status = 404, body = Problem),
 ))]
 pub(crate) async fn destroy(
@@ -727,6 +730,7 @@ fn setting_of(value: Option<Value>) -> Result<Option<Setting>, NotifyError> {
 #[utoipa::path(get, path = "/v1/account/notification-preferences", tag = "account", responses(
     (status = 200, body = PreferencesView),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
 ))]
 pub(crate) async fn preferences(
     State(state): State<AppState>,
@@ -769,7 +773,7 @@ pub(crate) async fn preferences(
         (status = 204),
         (status = 400, body = Problem),
         (status = 401, description = "no valid session or app token", body = Problem),
-        (status = 403, description = "the tenant made the kind mandatory", body = Problem),
+        (status = 403, description = "the tenant made the kind mandatory, or the app token lacks the scope", body = Problem),
 ))]
 pub(crate) async fn set_preference(
     State(state): State<AppState>,

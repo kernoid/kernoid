@@ -245,6 +245,14 @@ operator: what a device registers, kernoid sends to.
 
 - `PushSubscription/get` and `/set` belong to the logged-in account, not to a JMAP account. `url` and `keys` are never
   returned; `verificationCode` only once it is set.
+- **It belongs to the login it was made with** (RFC 8620, 7.2): a session, an application's login – all access tokens of
+  one refresh token count as one –, an app password, or the account's password. `get` and `set` reach only the
+  subscriptions of the same login; the others do not exist for it. It ends with that login: at a logout or when the
+  session runs out, when the consent is withdrawn or the token revoked or not refreshed any more, when the app password
+  is removed or the password is set anew, and when the login no longer is enough because a second factor is asked for
+  (KPR 0003, 12). An access token of no login that lasts is refused (`forbidden`).
+- A device that logs in anew registers again: a subscription of the account with the same `deviceClientId` and `url`
+  takes the place of the one before, whatever login that was of.
 - A subscription lives at most 7 days (`expires`; also the value given when none is asked for); setting it again
   renews it. An account has at most 50.
 - The URL MUST be HTTPS to a public address and kernoid reaches it as KPR 0024, 9 says.
@@ -282,7 +290,9 @@ operator: what a device registers, kernoid sends to.
   told before, and the account's subscriptions are looked at again after 5 seconds, doubling to at most ten minutes, up to
   ten times; what is still not told then goes out with the next change or start of the worker. A push of `Notification`
   that fails so is a failed delivery (section 2, 6).
-- A push service answering 404 or 410 removes the subscription. Expired subscriptions are removed hourly.
+- A push service answering 404 or 410 removes the subscription. Expired subscriptions are removed hourly,
+  those whose login ended before anything else is sent to the account; whoever ends a login announces its account in the
+  same transaction, so that this is at once.
 
 **OPEN:** a store that changes all the time wakes a device every few seconds; whether changes other than new mail wait
 longer is not decided.
@@ -308,6 +318,12 @@ The event stream (`/jmap/eventsource`, RFC 8620, 7.3) and the WebSocket (`/jmap/
   that takes the alert.
 - What is shared with the caller is read again with each change and once a minute. An account that is deactivated or
   loses the services is hung up on.
+- **A stream ends with the login it was opened with**: the session, the access token – also when it runs out: the app
+  opens another with its next token – or the app password. A login that is ended is announced and its streams end at
+  once; one that runs out is found within a minute. The WebSocket also looks before each request, and closes with the
+  code 1008.
+- When the server stops, streams end at once (the WebSocket with the code 1001), so that a restart waits for nobody and
+  clients connect again.
 - **Browser apps of another origin** cannot send `Authorization` with `EventSource` or `WebSocket`. They read the event
   stream with `fetch`, which can: the endpoint answers any origin, without cookies. A login in the URL – where logs and
   histories keep it – is not offered, nor a ticket for the WebSocket: it would carry nothing that `fetch` does not.

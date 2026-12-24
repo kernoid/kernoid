@@ -267,7 +267,7 @@ impl Oidc {
     /// The providers the token's account may link (KPR 0003, 3): the active ones of its tenant and of the whole
     /// instance.
     pub async fn linkable_providers(&self, instance: Uuid, token: &str) -> Result<Vec<IdpSummary>> {
-        let session = self.identity.session(instance, token).await?;
+        let session = self.identity.own_session(instance, token).await?;
         Ok(sqlx::query!(
             "SELECT id, name FROM identity_providers
              WHERE instance_id = $1 AND active AND (tenant_id IS NULL OR tenant_id = $2) ORDER BY name",
@@ -284,7 +284,7 @@ impl Oidc {
 
     /// The external identities linked to the token's account, with their providers' names.
     pub async fn own_links(&self, instance: Uuid, token: &str) -> Result<Vec<(LinkInfo, String)>> {
-        let session = self.identity.session(instance, token).await?;
+        let session = self.identity.own_session(instance, token).await?;
         Ok(sqlx::query!(
             "SELECT l.idp_id, l.subject, l.created_at, p.name FROM account_links l
              JOIN identity_providers p ON p.id = l.idp_id

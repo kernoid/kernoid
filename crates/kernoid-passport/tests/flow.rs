@@ -927,6 +927,108 @@ async fn a_second_factor_can_be_required(pool: PgPool) {
     ));
 }
 
+/// The code an authenticator app shows now.
+fn totp(secret: &str) -> String {
+    const ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let bits: String = secret.chars().map(|c| format!("{:05b}", ALPHABET.find(c).unwrap())).collect();
+    let key: Vec<u8> = bits
+        .as_bytes()
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|b| u8::from_str_radix(std::str::from_utf8(b).unwrap(), 2).unwrap())
+        .collect();
+    let now = u64::try_from(jiff::Timestamp::now().as_second()).unwrap();
+    let totp = kernoid_crypt::otp::Totp::DEFAULT;
+    totp.code(&key, totp.step_at(now))
+}
+
+/// An account with a second factor of its own accord is asked for it by every application, though nobody requires one.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_second_factor_the_account_has_is_asked_for(pool: PgPool) {
+    let setup = setup(&pool, Key::random().unwrap()).await;
+    let main = kernoid_store::MainKeys::new(Key::random().unwrap(), Vec::new());
+    let identity = Identity::with_secrets(setup.identity.events().clone(), main);
+    let instance = setup.instance.id;
+    let started = || async {
+        let request = authorize_request(setup.app, "openid");
+        let Authorized::Login { auth_request, .. } = setup.oidc.authorize(&setup.instance, &request).await.unwrap()
+        else {
+            panic!()
+        };
+        auth_request
+    };
+    // A login from before it had one cannot be refreshed after.
+    let tokens =
+        setup.oidc.token(&setup.instance, &token_request(&setup, &code(&setup, "openid").await)).await.unwrap();
+    let client = kernoid_accounts::session::ClientMeta::default();
+    let strong = identity.create_session(instance, "alice@firma.de", PASSWORD, None, &client).await.unwrap();
+    let proposal = identity.start_totp(instance, &strong.token, "kernoid").await.unwrap();
+    identity.confirm_totp(instance, &strong.token, &totp(&proposal.secret)).await.unwrap();
+
+    let request = started().await;
+    let weak = setup.oidc.finish(&setup.instance, &request, &setup.session, false).await;
+    assert!(matches!(weak, Err(OidcError::MfaRequired)), "{weak:?}");
+    setup.oidc.finish(&setup.instance, &request, &strong.token, false).await.unwrap();
+    let refreshed = refresh_request(&setup, tokens.refresh_token.as_ref().unwrap());
+    let refreshed = setup.oidc.token(&setup.instance, &refreshed).await;
+    assert!(matches!(refreshed, Err(OidcError::InvalidGrant(_))));
+}
+
+/// A login at an identity provider goes on without the account's own second factor, until the tenant or the application
+/// requires one.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_provider_login_is_asked_only_where_a_factor_is_required(pool: PgPool) {
+    let setup = setup(&pool, Key::random().unwrap()).await;
+    let main = kernoid_store::MainKeys::new(Key::random().unwrap(), Vec::new());
+    let identity = Identity::with_secrets(setup.identity.events().clone(), main);
+    let instance = setup.instance.id;
+    let client = kernoid_accounts::session::ClientMeta::default();
+    let own = identity.create_session(instance, "alice@firma.de", PASSWORD, None, &client).await.unwrap();
+    let account = identity.session(instance, &own.token).await.unwrap().account.id;
+    let proposal = identity.start_totp(instance, &own.token, "kernoid").await.unwrap();
+    identity.confirm_totp(instance, &own.token, &totp(&proposal.secret)).await.unwrap();
+
+    let provider = async |multi_factor| {
+        identity.create_external_session(instance, account, multi_factor, None, None, &client).await.unwrap().token
+    };
+    let (alone, strong) = (provider(false).await, provider(true).await);
+    let finish = async |session: &str| {
+        let request = authorize_request(setup.app, "openid");
+        let Authorized::Login { auth_request, .. } = setup.oidc.authorize(&setup.instance, &request).await.unwrap()
+        else {
+            panic!()
+        };
+        setup.oidc.finish(&setup.instance, &auth_request, session, false).await
+    };
+    let tokens = async |session: &str| {
+        let location = finish(session).await.unwrap();
+        let code = query(&location)["code"].clone();
+        setup.oidc.token(&setup.instance, &token_request(&setup, &code)).await.unwrap()
+    };
+    let refresh = async |token: &Option<String>| {
+        setup.oidc.token(&setup.instance, &refresh_request(&setup, token.as_ref().unwrap())).await
+    };
+
+    let weak = tokens(&alone).await;
+    assert_eq!(verify(&setup, weak.id_token.as_deref().unwrap()).await.1["amr"], json!([]));
+    let weak = refresh(&weak.refresh_token).await.unwrap();
+    let asked = tokens(&strong).await;
+    assert_eq!(verify(&setup, asked.id_token.as_deref().unwrap()).await.1["amr"], json!(["mfa"]));
+
+    let mut latest = asked.refresh_token;
+    for (tenant, application) in [(true, false), (false, true)] {
+        setup.identity.set_tenant_mfa_required(instance, setup.tenant, tenant, "test").await.unwrap();
+        let policy = ApplicationUpdate { mfa_required: Some(application), ..Default::default() };
+        setup.oidc.update_application(setup.app, &policy, "test").await.unwrap();
+        let refused = finish(&alone).await;
+        assert!(matches!(refused, Err(OidcError::MfaRequired)), "{refused:?}");
+        assert!(matches!(refresh(&weak.refresh_token).await, Err(OidcError::InvalidGrant(_))));
+        finish(&strong).await.unwrap();
+        latest = refresh(&latest).await.unwrap().refresh_token;
+    }
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_requirement_switched_on_later_stops_refreshing(pool: PgPool) {
     let setup = setup(&pool, Key::random().unwrap()).await;

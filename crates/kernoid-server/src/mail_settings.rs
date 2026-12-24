@@ -46,6 +46,7 @@ pub(crate) struct MailSettingsChange {
 #[utoipa::path(get, path = "/v1/account/mail-settings", tag = "account", responses(
     (status = 200, body = MailSettingsView),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
     (status = 404, description = "the account has no mail", body = Problem),
 ))]
 pub(crate) async fn get(
@@ -76,6 +77,7 @@ pub(crate) async fn get(
     (status = 204),
     (status = 400, description = "days out of range, or an address the account may not send from", body = Problem),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
     (status = 404, description = "the account has no mail", body = Problem),
 ))]
 pub(crate) async fn set(
@@ -112,6 +114,7 @@ pub(crate) struct MailboxName {
     (status = 204),
     (status = 400, description = "too long", body = Problem),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
     (status = 404, description = "not a mailbox the account reaches", body = Problem),
 ))]
 pub(crate) async fn name_mailbox(

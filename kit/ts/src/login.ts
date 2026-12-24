@@ -139,6 +139,11 @@ export interface SecondFactors {
   required: boolean;
   /** Without one yet: until when the account may still log in without one (the tenant's grace period). */
   setup_due: string | null;
+  /** This login has to pass a second factor before it reaches the account's data or an application. */
+  needed: boolean;
+  /** A second factor would add something to this login: it did not pass the account's own, which changes to how one logs
+   * in need, or there is none and it passed one check alone. */
+  can_add: boolean;
 }
 
 export interface TotpSetup {
@@ -404,10 +409,6 @@ export class LoginClient {
   }
 
   /**
-   * Finishes an auth request with the session; returns where to send the browser. If it fails with
-   * `consent-required`, show what the application asks for and finish again with `{ consent: true }`.
-   */
-  /**
    * The auth request of a device's user code (RFC 8628), entered by the person this client is logged in as; answer it
    * as any other. Fails with `not-found` for a code that is not pending.
    */
@@ -415,6 +416,11 @@ export class LoginClient {
     return (await this.http.request<{ auth_request: string }>("POST", "/v1/device-requests", { user_code: userCode })).auth_request;
   }
 
+  /**
+   * Finishes an auth request with the session; returns where to send the browser. If it fails with `consent-required`,
+   * show what the application asks for and finish again with `{ consent: true }`; with `mfa-required` – also where the
+   * account has a second factor of its own accord –, have it passed (`checkTotp`, `checkPasskey`) or set one up first.
+   */
   async finishAuthRequest(id: string, options: { consent?: boolean } = {}): Promise<string> {
     const path = `/v1/auth-requests/${encodeURIComponent(id)}`;
     const body = options.consent ? { consent: true } : undefined;

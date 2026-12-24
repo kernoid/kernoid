@@ -309,6 +309,7 @@ pub(crate) struct LanguageChoice {
 #[utoipa::path(get, path = "/v1/account/language", tag = "account", responses(
     (status = 200, body = LanguageView),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
 ))]
 pub(crate) async fn language(
     State(state): State<AppState>,
@@ -331,6 +332,7 @@ pub(crate) async fn language(
     (status = 204),
     (status = 400, description = "a language kernoid does not write", body = Problem),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
 ))]
 pub(crate) async fn set_language(
     State(state): State<AppState>,
@@ -354,6 +356,7 @@ pub(crate) struct Profile {
 #[utoipa::path(patch, path = "/v1/account", tag = "account", request_body = Profile, responses(
     (status = 204),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
 ))]
 pub(crate) async fn change_profile(
     State(state): State<AppState>,

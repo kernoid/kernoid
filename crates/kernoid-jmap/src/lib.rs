@@ -33,6 +33,7 @@ mod vacation;
 pub use notifications::NOTIFICATIONS;
 pub use tasks::{TASK_ALERT, TASK_TYPES, TASKS, TASKS_PARSE};
 
+use kernoid_accounts::logged_in::LoggedIn;
 use kernoid_mail::Mail;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -118,6 +119,8 @@ pub struct Caller {
     pub tasks_only: bool,
     /// The project of the application an access token was given to: the program it speaks for (KPR 0004, 20).
     pub program: Option<Uuid>,
+    /// What it is logged in with; none: the caller is known otherwise, or is nobody's login (the server's own work).
+    pub login: Option<LoggedIn>,
 }
 
 /// JMAP for one installation.

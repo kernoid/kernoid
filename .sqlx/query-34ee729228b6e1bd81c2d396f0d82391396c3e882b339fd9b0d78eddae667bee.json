@@ -1,0 +1,92 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, device_client_id, verification_code, verified, expires, types FROM push_subscriptions\n             WHERE account_id = $1 AND session_id IS NOT DISTINCT FROM $2 AND token_family IS NOT DISTINCT FROM $3\n               AND app_password_id IS NOT DISTINCT FROM $4 AND password_set IS NOT DISTINCT FROM $5\n             ORDER BY created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "push_subscriptions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "device_client_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_subscriptions",
+            "name": "device_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "verification_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_subscriptions",
+            "name": "verification_code"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "verified",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "push_subscriptions",
+            "name": "verified"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "expires",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "push_subscriptions",
+            "name": "expires"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "types",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "push_subscriptions",
+            "name": "types"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "34ee729228b6e1bd81c2d396f0d82391396c3e882b339fd9b0d78eddae667bee"
+}

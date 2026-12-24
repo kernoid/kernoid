@@ -76,6 +76,7 @@ impl Setup {
             relay: false,
             tasks_only: false,
             program: None,
+            login: None,
         }
     }
 

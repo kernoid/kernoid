@@ -69,6 +69,8 @@ logins find it by that link alone – even if their address at the provider chan
 
 A login at a provider counts as one factor; if the provider says it used more than one (`amr` contains `mfa`, or a
 multi-factor SAML authentication context), it counts as two – and satisfies a tenant that requires a second factor.
+If it does not say so, kernoid asks for a second factor of its own only where the tenant or the application requires one:
+an account that has set one up here is not asked for it besides.
 
 ### Security
 

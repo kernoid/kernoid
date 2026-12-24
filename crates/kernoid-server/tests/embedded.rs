@@ -72,6 +72,7 @@ async fn config(pool: &PgPool, more: &str) -> (Config, String) {
 }
 
 #[sqlx::test(migrations = false)]
+#[allow(clippy::disallowed_methods)] // a second factor, in kernoid's schema
 async fn a_program_builds_in_identity_in_a_schema_of_its_own(pool: PgPool) {
     // The program's own table, and kernoid's schema beside it.
     sqlx::query!("CREATE TABLE scores (id int PRIMARY KEY)").execute(&pool).await.unwrap();
@@ -129,6 +130,15 @@ async fn a_program_builds_in_identity_in_a_schema_of_its_own(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     let me = request("GET", "/music/me").header(header::AUTHORIZATION, format!("Bearer {token}")).body(Body::empty());
     assert_eq!(send(&app, me.unwrap()).await, (StatusCode::OK, "Ada".to_owned()));
+
+    // Once Ada has a second factor, the password alone is no login for the program either.
+    let factor = "INSERT INTO kernoid.account_totp (account_id, secret_sealed, confirmed_at) VALUES ($1, '', now())";
+    sqlx::query(factor).bind(ada).execute(&pool).await.unwrap();
+    let me = request("GET", "/music/me").header(header::AUTHORIZATION, format!("Bearer {token}")).body(Body::empty());
+    let (status, body) = send(&app, me.unwrap()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body.contains("mfa-required"), "{body}");
+    sqlx::query("DELETE FROM kernoid.account_totp").execute(&pool).await.unwrap();
 
     // Its transfers: up to the program's bound with a login; without one, up to that of every request.
     let upload = |path: &str, login: Option<&str>, size: usize| {

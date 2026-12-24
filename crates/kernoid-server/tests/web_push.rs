@@ -405,6 +405,7 @@ async fn a_device_of_a_login_for_tasks_is_woken_for_tasks_alone(pool: PgPool) {
         relay: false,
         tasks_only: true,
         program: None,
+        login: None,
     };
     let api = |calls: Value| {
         let (jmap, caller) = (jmap.clone(), caller.clone());
@@ -467,5 +468,134 @@ async fn a_device_of_a_login_for_tasks_is_woken_for_tasks_alone(pool: PgPool) {
     api(json!([["PushSubscription/set", { "update": { &id: { "types": [] } } }, "0"]])).await;
     api(task("Clean")).await;
     assert!(quiet(&mut received).await);
+    stop.cancel();
+}
+
+/// A subscription belongs to the login it was made with: no other sees or changes it, and it ends with it (RFC 8620,
+/// 7.2). A device that logs in anew has one, not one more.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+#[allow(clippy::disallowed_methods)] // an application's login, as the token endpoint leaves it
+async fn a_subscription_ends_with_its_login(pool: PgPool) {
+    use kernoid_accounts::logged_in::LoggedIn;
+
+    let main = MainKeys::new(Key::random().unwrap(), Vec::new());
+    let identity = Identity::with_secrets(EventStore::new(pool.clone()), main.clone());
+    let domain = |name: &str| DomainName::parse(name).unwrap();
+    let instance = identity.add_instance("Firma", &domain(HOST), "test").await.unwrap();
+    let tenant = identity.add_tenant(instance, "Firma", "test").await.unwrap();
+    identity.add_tenant_domain(instance, tenant, &domain("firma.de"), "test").await.unwrap();
+    identity.trust_tenant_domain(instance, tenant, &domain("firma.de"), "test").await.unwrap();
+    let address = Address::parse("alice@firma.de").unwrap();
+    let alice = identity.add_account(tenant, &address, "Alice", "test").await.unwrap();
+    let password = "correct horse battery staple";
+    identity.set_password(alice, password, "test").await.unwrap();
+    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
+    let blobs = BlobStore::from_config(&Blob::Memory, keys).unwrap();
+    let mail = kernoid_mail::Mail::new(pool.clone(), blobs, kernoid_mail::Limits::default());
+    let pusher = WebPush::new(pool.clone(), main.clone(), Reach { allow_private: true, trust_proxy: false });
+    let jmap = kernoid_jmap::Jmap::new(mail, 1_000_000, jiff::SignedDuration::from_hours(24))
+        .with_identity(identity.clone())
+        .with_pusher(Arc::new(pusher.clone()), true);
+    let events = kernoid_store::feed::Feed::default();
+    let stop = CancellationToken::new();
+    tokio::spawn(events.clone().listen(pool.clone(), stop.clone()));
+    let callers = Callers::new(identity.clone(), kernoid_config::Services::default());
+    tokio::spawn(pusher.run(events, jmap.clone(), callers, stop.clone()));
+
+    // An application with offline access, whose login outlives every session; its access token is of that login.
+    let oidc = kernoid_passport::Oidc::new(EventStore::new(pool.clone()), main, "https");
+    let project = identity.add_project(tenant, "Mail", "test").await.unwrap();
+    let kind = kernoid_passport::application::Kind::Public;
+    let redirect = ["https://app.firma.de/callback".to_owned()];
+    let (application, _) = oidc.add_application(tenant, project, "App", kind, &redirect, &[], "test").await.unwrap();
+    for statement in [
+        "INSERT INTO auth_requests (id, instance_id, application_id, redirect_uri, scopes, code_challenge, expires_at)
+         VALUES ('login', $1, $2, '', '{}', '', now() + interval '1 hour')",
+        "INSERT INTO refresh_tokens
+             (token_hash, family, instance_id, application_id, account_id, offline, scopes, checks, expires_at)
+         SELECT sha256('refresh'), 'login', $1, $2, id, true, '{}', '{password}', now() + interval '1 day' FROM accounts",
+    ] {
+        sqlx::query(statement).bind(instance).bind(application).execute(&pool).await.unwrap();
+    }
+
+    identity.grant_consent(alice, application, &["offline_access".to_owned()], "test").await.unwrap();
+
+    let client = kernoid_accounts::session::ClientMeta::default();
+    let first = identity.create_session(instance, "alice@firma.de", password, None, &client).await.unwrap();
+    let second = identity.create_session(instance, "alice@firma.de", password, None, &client).await.unwrap();
+    let (app_password, _) = identity.add_app_password(alice, "Mail", "test").await.unwrap();
+    let api = |login: &LoggedIn, calls: Value| {
+        let caller = kernoid_jmap::Caller {
+            account: alice,
+            tenant,
+            username: "alice@firma.de".into(),
+            mail: true,
+            calendars: false,
+            files: false,
+            shared_files: false,
+            relay: false,
+            tasks_only: false,
+            program: None,
+            login: Some(login.clone()),
+        };
+        let jmap = jmap.clone();
+        async move {
+            let request = json!({ "using": ["urn:ietf:params:jmap:core"], "methodCalls": calls }).to_string();
+            jmap.api(&caller, request.as_bytes()).await.unwrap()["methodResponses"][0][1].clone()
+        }
+    };
+    let make = async |login: &LoggedIn, device: &str| {
+        let create = json!({ "s": { "deviceClientId": device, "url": format!("http://127.0.0.1:9/{device}") } });
+        let made = api(login, json!([["PushSubscription/set", { "create": create }, "0"]])).await;
+        made["created"]["s"]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned()
+    };
+    let seen = async |login: &LoggedIn| -> Vec<String> {
+        let got = api(login, json!([["PushSubscription/get", {}, "0"]])).await;
+        got["list"].as_array().unwrap().iter().map(|one| one["id"].as_str().unwrap().to_owned()).collect()
+    };
+    let hash = |token: &str| kernoid_crypt::secret::lookup_hash(token).to_vec();
+    let browser = LoggedIn::Session(first.id);
+    let app = LoggedIn::Token { hash: hash("one"), family: Some("login".into()) };
+    let program = LoggedIn::AppPassword(app_password);
+    let (of_browser, of_app, of_program) =
+        (make(&browser, "browser").await, make(&app, "app").await, make(&program, "program").await);
+    // Verified, so that the worker looks after them.
+    sqlx::query("UPDATE push_subscriptions SET verified = true").execute(&pool).await.unwrap();
+
+    assert_eq!(seen(&browser).await, std::slice::from_ref(&of_browser));
+    // The app's next access token is of the same login.
+    assert_eq!(
+        seen(&LoggedIn::Token { hash: hash("two"), family: Some("login".into()) }).await,
+        std::slice::from_ref(&of_app)
+    );
+    let foreign = api(&program, json!([["PushSubscription/set", { "destroy": [of_app] }, "0"]])).await;
+    assert_eq!(foreign["notDestroyed"][&of_app]["type"], "notFound", "{foreign}");
+    // The browser logs in again: its subscription moves on to the new session.
+    let again = make(&LoggedIn::Session(second.id), "browser").await;
+    assert!(seen(&browser).await.is_empty());
+    sqlx::query("UPDATE push_subscriptions SET verified = true").execute(&pool).await.unwrap();
+
+    let left = async |expected: &[&String]| {
+        let mut ids = Vec::new();
+        for _ in 0..100 {
+            ids = sqlx::query_scalar::<_, String>("SELECT id::text FROM push_subscriptions ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            if ids.len() == expected.len() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert_eq!(ids.iter().collect::<Vec<_>>(), expected);
+    };
+    left(&[&of_app, &of_program, &again]).await;
+    // The worker is told, and removes what ended.
+    identity.terminate_session(instance, &second.token).await.unwrap();
+    left(&[&of_app, &of_program]).await;
+    oidc.revoke_consent(alice, application, "test").await.unwrap();
+    left(&[&of_program]).await;
+    identity.remove_app_password(alice, app_password, "test").await.unwrap();
+    left(&[]).await;
     stop.cancel();
 }

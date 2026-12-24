@@ -15,7 +15,7 @@ import { client, currentSession } from "./session.js";
  * written – `//host`, `/\host`, or a tab in between, which browsers leave out.
  */
 const NEXT = "kernoid.next";
-/** `?factor=1`: what one is about to change needs the account's second factor, whether or not the tenant requires one. */
+/** `?factor=1`: what one is about to do needs a second factor – of an account that has none, one that is set up now. */
 const FACTOR = "kernoid.factor";
 
 export function rememberNext(): void {
@@ -58,28 +58,21 @@ export async function account(notice?: string): Promise<void> {
   document.title = t("Your account – kernoid");
   const session = await currentSession();
   if (!session) return showLogin(() => account(), notice ? { notice } : {});
-  // The tenant may require a second factor: a session without one gets it asked for – or set up – first; the app
-  // and the administration would refuse it.
-  const factors = await client.secondFactors().catch(() => undefined);
-  const multiFactor = session.checks.length > 1 || session.checks.includes("passkey");
+  // kernoid says whether this login needs a second factor, and whether one would add anything to it: the app and the
+  // administration would refuse it otherwise, and send the browser back here.
+  const factors = await client.secondFactors();
   const relogin = () => showLogin(() => account(), { notice: t("Log in again to set up a second factor.") });
-  if (factors && (factors.totp || factors.passkeys > 0) && !multiFactor && factorWanted()) {
-    return showSecondFactor(() => account(), relogin);
-  }
-  if (factors?.required && !multiFactor) {
-    const due = factors.setup_due && new Date(factors.setup_due) > new Date() ? factors.setup_due : null;
-    if (!due) return showSecondFactor(() => account(), relogin);
-    if (!offered) {
-      offered = true;
-      return show(Choice, {
-        title: t("Set up a second factor"),
-        notice: { text: t("Your organisation requires a second factor. Until {date} you can log in without one.", { date: when(due, false) }), kind: "info" },
-        actions: [
-          { label: t("Set it up now"), run: async () => showSetup(() => account(), relogin), kind: "primary" },
-          { label: t("Later"), run: () => account(), kind: "link" },
-        ],
-      });
-    }
+  if (factors.needed || (factorWanted() && factors.can_add)) return showSecondFactor(() => account(), relogin);
+  if (factors.setup_due && factors.can_add && !offered) {
+    offered = true;
+    return show(Choice, {
+      title: t("Set up a second factor"),
+      notice: { text: t("Your organisation requires a second factor. Until {date} you can log in without one.", { date: when(factors.setup_due, false) }), kind: "info" },
+      actions: [
+        { label: t("Set it up now"), run: async () => showSetup(() => account(), relogin), kind: "primary" },
+        { label: t("Later"), run: () => account(), kind: "link" },
+      ],
+    });
   }
   // The account itself is a section of the web app (web/app, #/account).
   window.location.assign(takeNext() ?? "/app/#/account");

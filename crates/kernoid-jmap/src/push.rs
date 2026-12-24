@@ -3,7 +3,8 @@
 //! for the web app's service worker, a UnifiedPush distributor on Android – while it holds no connection. A
 //! subscription belongs to the account that made it and is not in any JMAP account. kernoid first sends a
 //! `PushVerification` to its URL; only once the device set the code it received does kernoid send it state changes
-//! (the server's worker: [`due`], [`claim`]). The URL and the keys are never given back.
+//! (the server's worker: [`due`], [`claim`]). It ends with the login it was made with – session, application, app
+//! password –, and only that login sees and changes it. The URL and the keys are never given back.
 //!
 //! What is sent is the server's ([`Pusher`]): encrypted for the device (RFC 8291) and signed with the instance's VAPID
 //! key (RFC 8292): the states (`states`) of every type, of the own stores and those shared with the account, that moved
@@ -13,6 +14,7 @@ use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
+use kernoid_accounts::logged_in::LoggedIn;
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -72,8 +74,75 @@ pub struct Due {
     pub sent: States,
 }
 
-/// The verified subscriptions of `account` that have not expired.
+/// The columns of what a subscription was made with ([`LoggedIn::lasting`]).
+#[derive(Debug, Default, PartialEq)]
+struct Made {
+    session: Option<Uuid>,
+    family: Option<String>,
+    app_password: Option<Uuid>,
+    password_set: Option<Timestamp>,
+}
+
+impl Made {
+    fn with(login: Option<&LoggedIn>) -> Self {
+        match login.map(LoggedIn::lasting) {
+            Some(LoggedIn::Session(id)) => Self { session: Some(id), ..Self::default() },
+            Some(LoggedIn::Family(family)) => Self { family: Some(family), ..Self::default() },
+            Some(LoggedIn::AppPassword(id)) => Self { app_password: Some(id), ..Self::default() },
+            Some(LoggedIn::Password(set)) => Self { password_set: Some(set), ..Self::default() },
+            // A token of no login that lasts is refused before ([`Context::subscribe`]).
+            Some(LoggedIn::Token { .. }) | None => Self::default(),
+        }
+    }
+
+    fn login(self) -> Option<LoggedIn> {
+        (self.session.map(LoggedIn::Session))
+            .or(self.family.map(LoggedIn::Family))
+            .or(self.app_password.map(LoggedIn::AppPassword))
+            .or(self.password_set.map(LoggedIn::Password))
+    }
+}
+
+/// Removes the subscriptions of `account` whose login ended.
+async fn remove_ended(pool: &PgPool, account: Uuid) -> sqlx::Result<()> {
+    let rows = sqlx::query!(
+        "SELECT DISTINCT session_id, token_family, app_password_id, password_set FROM push_subscriptions
+         WHERE account_id = $1",
+        account,
+    )
+    .fetch_all(pool)
+    .await?;
+    for row in rows {
+        let made = || Made {
+            session: row.session_id,
+            family: row.token_family.clone(),
+            app_password: row.app_password_id,
+            password_set: row.password_set.map(|set| set.to_jiff()),
+        };
+        let Some(login) = made().login() else { continue };
+        if !login.stands(pool, account).await? {
+            let made = made();
+            sqlx::query!(
+                "DELETE FROM push_subscriptions
+                 WHERE account_id = $1 AND session_id IS NOT DISTINCT FROM $2 AND token_family IS NOT DISTINCT FROM $3
+                   AND app_password_id IS NOT DISTINCT FROM $4 AND password_set IS NOT DISTINCT FROM $5",
+                account,
+                made.session,
+                made.family,
+                made.app_password,
+                made.password_set.map(|set| set.to_sqlx()),
+            )
+            .execute(pool)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// The verified subscriptions of `account` that have not expired and whose login stands; those of one that ended are
+/// removed.
 pub async fn due(pool: &PgPool, account: Uuid) -> sqlx::Result<Vec<Due>> {
+    remove_ended(pool, account).await?;
     let rows = sqlx::query!(
         r#"SELECT id, url, p256dh, auth, types, sent AS "sent: sqlx::types::Json<States>" FROM push_subscriptions
          WHERE account_id = $1 AND verified AND expires > now()"#,
@@ -221,10 +290,18 @@ impl Context<'_> {
     pub async fn push_get(&self, args: Object) -> MethodResult {
         self.pusher()?;
         let get = self.get(&args)?;
+        // Those made with the same login, no others (RFC 8620, 7.2.1).
+        let made = Made::with(self.caller.login.as_ref());
         let rows = sqlx::query!(
             "SELECT id, device_client_id, verification_code, verified, expires, types FROM push_subscriptions
-             WHERE account_id = $1 ORDER BY created_at",
+             WHERE account_id = $1 AND session_id IS NOT DISTINCT FROM $2 AND token_family IS NOT DISTINCT FROM $3
+               AND app_password_id IS NOT DISTINCT FROM $4 AND password_set IS NOT DISTINCT FROM $5
+             ORDER BY created_at",
             self.caller.account,
+            made.session,
+            made.family,
+            made.app_password,
+            made.password_set.map(|set| set.to_sqlx()),
         )
         .fetch_all(self.pool())
         .await
@@ -269,6 +346,11 @@ impl Context<'_> {
         let pusher = self.pusher().map_err(|_| SetError::forbidden("this server sends no pushes"))?;
         SetError::only(object, &["deviceClientId", "url", "keys", "verificationCode", "expires", "types"])?;
         let account = self.caller.account;
+        if let Some(LoggedIn::Token { .. }) = self.caller.login.as_ref().map(LoggedIn::lasting) {
+            return Err(SetError::forbidden("this access token ends too soon to be woken for"));
+        }
+        let made = Made::with(self.caller.login.as_ref());
+        remove_ended(self.pool(), account).await?;
         let count: i64 = sqlx::query_scalar!(
             r#"SELECT count(*) AS "count!" FROM push_subscriptions WHERE account_id = $1"#,
             account,
@@ -309,10 +391,21 @@ impl Context<'_> {
         let id = Uuid::now_v7();
         let code = URL_SAFE_NO_PAD.encode(Uuid::new_v4().as_bytes());
         let (p256dh, auth) = keys.clone().unzip();
+        let mut tx = self.pool().begin().await?;
+        // The device logged in anew: it is woken once for a change, not once for every login.
+        sqlx::query!(
+            "DELETE FROM push_subscriptions WHERE account_id = $1 AND device_client_id = $2 AND url = $3",
+            account,
+            device,
+            url,
+        )
+        .execute(&mut *tx)
+        .await?;
         sqlx::query!(
             "INSERT INTO push_subscriptions
-                 (id, account_id, device_client_id, url, p256dh, auth, verification_code, expires, types)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                 (id, account_id, device_client_id, url, p256dh, auth, verification_code, expires, types,
+                  session_id, token_family, app_password_id, password_set)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
             id,
             account,
             device,
@@ -322,9 +415,14 @@ impl Context<'_> {
             code,
             expires.to_sqlx(),
             types.as_deref(),
+            made.session,
+            made.family,
+            made.app_password,
+            made.password_set.map(|set| set.to_sqlx()),
         )
-        .execute(self.pool())
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         pusher.0.verify(
             Target { id, account, url: url.to_owned(), keys },
             json!({ "@type": "PushVerification", "pushSubscriptionId": id.to_string(), "verificationCode": code }),
@@ -335,10 +433,18 @@ impl Context<'_> {
     /// The properties the server set otherwise than asked: a later expiry than it allows (RFC 8620, 7.2.2).
     async fn update_subscription(&self, id: &str, patch: &Object) -> Result<Value, SetError> {
         let account = self.caller.account;
+        let made = Made::with(self.caller.login.as_ref());
         let found = sqlx::query!(
-            "SELECT id, verification_code, types FROM push_subscriptions WHERE id = $1 AND account_id = $2",
+            "SELECT id, verification_code, types FROM push_subscriptions
+             WHERE id = $1 AND account_id = $2 AND session_id IS NOT DISTINCT FROM $3
+               AND token_family IS NOT DISTINCT FROM $4 AND app_password_id IS NOT DISTINCT FROM $5
+               AND password_set IS NOT DISTINCT FROM $6",
             self.id(id).ok_or_else(SetError::not_found)?,
             account,
+            made.session,
+            made.family,
+            made.app_password,
+            made.password_set.map(|set| set.to_sqlx()),
         )
         .fetch_optional(self.pool())
         .await?
@@ -386,12 +492,20 @@ impl Context<'_> {
     }
 
     async fn unsubscribe(&self, id: &str) -> Result<(), SetError> {
+        let made = Made::with(self.caller.login.as_ref());
         let removed = sqlx::query!(
-            "DELETE FROM push_subscriptions WHERE id = $1 AND account_id = $2 AND (NOT $3 OR types <@ $4)",
+            "DELETE FROM push_subscriptions
+             WHERE id = $1 AND account_id = $2 AND (NOT $3 OR types <@ $4) AND session_id IS NOT DISTINCT FROM $5
+               AND token_family IS NOT DISTINCT FROM $6 AND app_password_id IS NOT DISTINCT FROM $7
+               AND password_set IS NOT DISTINCT FROM $8",
             self.id(id).ok_or_else(SetError::not_found)?,
             self.caller.account,
             self.caller.tasks_only,
             &task_types(),
+            made.session,
+            made.family,
+            made.app_password,
+            made.password_set.map(|set| set.to_sqlx()),
         )
         .execute(self.pool())
         .await?;

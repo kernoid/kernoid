@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.checks, p.mfa_required FROM refresh_tokens r\n                     JOIN applications p ON p.id = r.application_id\n                     LEFT JOIN sessions s ON s.id = r.session_id\n                     WHERE r.family = $1 AND r.account_id = $2 AND r.used_at IS NULL AND r.expires_at > now()\n                       AND p.active\n                       AND (r.offline OR (s.terminated_at IS NULL AND s.expires_at > now()))\n                     LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "checks",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "refresh_tokens",
+            "name": "checks"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "mfa_required",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "mfa_required"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "1c361c626e50e13c5f84e9caa7858b403b696a9dfbe22de17a67c16e18860c46"
+}

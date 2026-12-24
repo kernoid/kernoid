@@ -222,6 +222,9 @@ connecting names all current states, the later ones only what moved – so after
 mail, calendars, contacts, files and notifications, your user's own and what others share with them. Then ask `<Type>/changes` with the last state you
 have; it may answer in pages (`hasMoreChanges`) or say `cannotCalculateChanges`, which means: fetch everything again.
 
+The stream ends with the login: when the access token it was opened with runs out or is revoked, when your user logs
+out or withdraws the consent – and when the server restarts. Open it again with a fresh token; the SDKs do.
+
 ### Wake a closed app
 
 The stream works while the page or the app is open. A closed one is woken with Web Push, for the same types; the SDKs do
@@ -247,7 +250,7 @@ whole of it:
    `PushSubscription/set` with `update` –; before that nothing else is sent.
 4. Then a `StateChange` arrives whenever something moved: ids and states, no content. Ask `/changes` for the rest.
 
-A subscription lasts 7 days: renew it at each start. An Android app does the same with the endpoint it has from
+A subscription is seen by the login of your app that made it, and ends with it; it lasts 7 days: renew it at each start. An Android app does the same with the endpoint it has from
 UnifiedPush. Push through Apple or Google goes through the operator's own set-up.
 
 ## Without a person: service accounts

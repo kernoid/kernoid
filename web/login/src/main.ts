@@ -3,7 +3,8 @@
 // page; /login/register registers; /login/password sets a password with a one-time link; /login/idp is where kernoid
 // sends the browser back from an identity provider; /login/device logs in a device without a browser by the code it
 // shows (RFC 8628); /login/credential is where a wallet on this device sends the browser back, /login/wallet where a
-// wallet's request for a credential is answered; /login alone logs in and goes to the account page.
+// wallet's request for a credential is answered; /login/logged-out says one is logged out;
+// /login alone logs in and goes to the account page.
 
 import "../../fonts/ibm-plex-sans.css";
 import "./style.css";
@@ -114,6 +115,11 @@ async function start(): Promise<void> {
   document.title = t("Log in – kernoid");
   if (window.location.pathname.replace(/\/+$/, "").endsWith("/idp")) return returned();
   if (window.location.pathname.replace(/\/+$/, "").endsWith("/device")) return device();
+  // Where an application's logout ends that names no page of its own (kernoid-server, oidc.rs).
+  if (window.location.pathname.replace(/\/+$/, "").endsWith("/logged-out")) {
+    document.title = t("Logged out – kernoid");
+    return show(Choice, { title: t("You are logged out"), notice: { text: t("You can close this page now."), kind: "info" } });
+  }
   if (window.location.pathname.replace(/\/+$/, "").endsWith("/wallet")) return walletAuthorization();
   if (window.location.pathname.replace(/\/+$/, "").endsWith("/credential")) {
     return returnedFromWallet(async (authRequest) => {

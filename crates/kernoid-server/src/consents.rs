@@ -52,7 +52,7 @@ pub(crate) async fn own(
     sessions::SessionToken(token): sessions::SessionToken,
 ) -> Response {
     let result = async {
-        let session = state.identity.session(instance.id, &token).await?;
+        let session = state.identity.own_session(instance.id, &token).await?;
         state.identity.consents(session.account.id).await
     }
     .await;

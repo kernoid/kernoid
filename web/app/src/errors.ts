@@ -3,6 +3,8 @@
 // (RFC 8620, 3.6 and 5.3; RFC 8621; kernoid's own) that someone at this app can meet. The server's own words, in
 // English, stay beside it where they say more. A type that is not here is told in the server's words alone.
 
+import { KernoidError } from "@kernoid/sdk";
+
 import { t } from "./i18n.js";
 
 /** How kernoid's words begin where a hold refuses a deletion (KPR 0020, 5.2): not a matter of permissions. */
@@ -15,6 +17,18 @@ const ATTACHED: [RegExp, string][] = [
   [/^media: .* is not a picture/, "This is not a picture a contact can have: take a PNG, JPEG, GIF, WebP, AVIF or HEIC."],
   [/^the content contains malware/, "The virus scan found something in the file: it is not kept."],
   [/^the content could not be checked for malware/, "The virus scan cannot be reached right now, and without it no file is taken. Try again later."],
+];
+
+/** What the account page's calls are refused with, by the server's words: their types are those of anything else. */
+const ACCOUNT: [RegExp, string][] = [
+  [/^the code is not valid or was used already/, "The code is not valid, or was used already."],
+  [/^the address or the password is wrong/, "The password is wrong."],
+  [/^the passkey was not accepted/, "The passkey was not accepted."],
+  [/^the passkey exists already/, "This passkey is set up already."],
+  [/^passkeys are not available here/, "Passkeys cannot be used here."],
+  [/^a password has at least/, "The password is too short or too long: it needs at least 12 characters."],
+  [/^an account has at most \d+ app passwords/, "You have as many app passwords as an account can have. Remove one first."],
+  [/^the account has no address to confirm/, "There is no address to confirm."],
 ];
 
 /** An error of a JMAP call, or one of this app in the same form. */
@@ -58,6 +72,9 @@ export class ProblemError extends Error {
   }
 }
 
+/** How the browser ends a passkey's request (WebAuthn). */
+const PASSKEY = ["NotAllowedError", "InvalidStateError", "SecurityError"];
+
 const PREFIX = "urn:kernoid:problem:";
 
 /** A meaning, and whether the server's words say more: which value, which rule, which permission. */
@@ -77,6 +94,7 @@ const PROBLEMS: Record<string, Meaning> = {
   refused: ["This is not possible as things are.", "more"],
   "verification-failed": ["The proof was not found.", "more"],
   malformed: NOT_VALID,
+  unauthenticated: ["You are not logged in any more. Log in again."],
   "login-required": ["Log in again first."],
   "mfa-required": ["This needs a second factor."],
   forbidden: NOT_ALLOWED,
@@ -147,6 +165,15 @@ const REFUSALS: Record<string, Meaning> = {
 export function explain(failure: unknown): { text: string; detail?: string } {
   if (failure instanceof JmapError) return said(REFUSALS[failure.type], failure.description, failure.message);
   if (failure instanceof ProblemError) return said(PROBLEMS[failure.type ?? ""] ?? STATUSES[failure.status], failure.detail, failure.message);
+  if (failure instanceof KernoidError) {
+    const { type, detail } = failure.problem;
+    const known = ACCOUNT.find(([words]) => words.test(failure.message));
+    return known ? { text: t(known[1]) } : said(PROBLEMS[type.startsWith(PREFIX) ? type.slice(PREFIX.length) : ""] ?? STATUSES[failure.status], detail, failure.message);
+  }
+  // The browser's, about a passkey: its words are English, and about its API.
+  if (failure instanceof DOMException && PASSKEY.includes(failure.name)) {
+    return { text: failure.name === "InvalidStateError" ? t("This device has a passkey for the account already.") : t("The passkey was not used.") };
+  }
   // Of this app, or its OpenPGP: those someone can meet have a text.
   return { text: t(failure instanceof Error ? failure.message : String(failure)) };
 }

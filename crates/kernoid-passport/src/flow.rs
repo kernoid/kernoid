@@ -586,9 +586,7 @@ impl Oidc {
         {
             return Err(OidcError::LoginRequired);
         }
-        if !kernoid_accounts::session::is_multi_factor(&session.checks)
-            && (application.mfa_required || self.identity.mfa_required_now(session.account.id).await?)
-        {
+        if self.identity.asks_factor(session.account.id, &session.checks, application.mfa_required).await? {
             return Err(OidcError::MfaRequired);
         }
         // A device's login is confirmed every time: the person may have been given a user code by someone else
@@ -878,9 +876,7 @@ impl Oidc {
             return Err(OidcError::InvalidGrant("offline access is no longer granted".into()));
         }
         // A requirement switched on after the login applies to refreshing, too.
-        if !kernoid_accounts::session::is_multi_factor(&found.checks)
-            && (client.mfa_required || self.identity.mfa_required_now(found.account_id).await?)
-        {
+        if self.identity.asks_factor(found.account_id, &found.checks, client.mfa_required).await? {
             return Err(OidcError::InvalidGrant("a login with a second factor is required".into()));
         }
         // So does a project role taken away after the login.
@@ -1059,15 +1055,17 @@ impl Oidc {
         match family {
             Some(family) => revoke_family(&mut tx, &family).await?,
             None => {
-                sqlx::query!(
-                    "DELETE FROM access_tokens WHERE token_hash = $1 AND instance_id = $2 AND application_id = $3",
+                let account = sqlx::query_scalar!(
+                    "DELETE FROM access_tokens WHERE token_hash = $1 AND instance_id = $2 AND application_id = $3
+                     RETURNING account_id",
                     &lookup_hash(token)[..],
                     instance.id,
                     client.id,
                 )
-                .execute(&mut *tx)
+                .fetch_optional(&mut *tx)
                 .await
                 .map_err(store)?;
+                announce(&mut tx, account).await?;
             }
         }
         tx.commit().await.map_err(store)
@@ -1320,12 +1318,13 @@ impl Oidc {
             .execute(&mut *tx)
             .await
             .map_err(store)?;
+        announce(&mut tx, Some(account)).await?;
         tx.commit().await.map_err(store)
     }
 
     /// Withdraws a consent of the session token's own account.
     pub async fn revoke_own_consent(&self, instance: Uuid, token: &str, application: Uuid) -> Result<()> {
-        let session = self.identity.session(instance, token).await?;
+        let session = self.identity.own_session(instance, token).await?;
         self.revoke_consent(session.account.id, application, &format!("account:{}", session.account.id)).await
     }
 
@@ -1383,8 +1382,10 @@ impl Oidc {
 
 /// The `amr` claim (RFC 8176) for the checks a session passed: `pwd` for a password, `otp` for TOTP or a recovery
 /// code, `pop` for a
-/// passkey (proof of possession of a key, with user verification); `mfa` when more than one factor was used – a
-/// passkey with user verification counts as two.
+/// passkey (proof of possession of a key, with user verification), `vc` for a digital credential; `mfa` when more than
+/// one factor was used – a passkey with user verification counts as two. What an identity provider checked is not
+/// known: a login through one adds nothing of its own, and `mfa` if the provider says it asked for a second factor
+/// (KPR 0003, 12) or kernoid did.
 fn amr(checks: &[String]) -> Vec<&'static str> {
     let mut methods: Vec<&'static str> = checks
         .iter()
@@ -1398,7 +1399,7 @@ fn amr(checks: &[String]) -> Vec<&'static str> {
             _ => None,
         })
         .collect();
-    if methods.len() > 1 || methods.contains(&"pop") {
+    if kernoid_accounts::session::is_multi_factor(checks) {
         methods.push("mfa");
     }
     methods
@@ -1406,15 +1407,25 @@ fn amr(checks: &[String]) -> Vec<&'static str> {
 
 /// Revokes every token of one login.
 pub(crate) async fn revoke_family(connection: &mut sqlx::PgConnection, family: &str) -> Result<()> {
-    sqlx::query!("DELETE FROM refresh_tokens WHERE family = $1", family)
-        .execute(&mut *connection)
+    let mut accounts = sqlx::query_scalar!("DELETE FROM refresh_tokens WHERE family = $1 RETURNING account_id", family)
+        .fetch_all(&mut *connection)
         .await
         .map_err(store)?;
-    sqlx::query!("DELETE FROM access_tokens WHERE auth_request_id = $1", family)
-        .execute(&mut *connection)
-        .await
-        .map_err(store)?;
-    Ok(())
+    accounts.extend(
+        sqlx::query_scalar!("DELETE FROM access_tokens WHERE auth_request_id = $1 RETURNING account_id", family)
+            .fetch_all(&mut *connection)
+            .await
+            .map_err(store)?,
+    );
+    announce(connection, accounts.first().copied()).await
+}
+
+/// Tells what is open with an account's tokens – event streams, push subscriptions – that some are gone.
+async fn announce(connection: &mut sqlx::PgConnection, account: Option<Uuid>) -> Result<()> {
+    match account {
+        Some(account) => kernoid_store::feed::publish(connection, account).await.map_err(store),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -1440,6 +1451,10 @@ mod tests {
         assert_eq!(amr(&checks(&["password", "totp"])), ["pwd", "otp", "mfa"]);
         assert_eq!(amr(&checks(&["passkey"])), ["pop", "mfa"]);
         assert_eq!(amr(&checks(&["password", "passkey"])), ["pwd", "pop", "mfa"]);
+        // Through a provider: whether it asked for a second factor is all that is known.
+        assert!(amr(&checks(&["idp"])).is_empty());
+        assert_eq!(amr(&checks(&["idp", "idp_mfa"])), ["mfa"]);
+        assert_eq!(amr(&checks(&["idp", "totp"])), ["otp", "mfa"]);
     }
 
     #[test]

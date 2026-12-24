@@ -74,6 +74,12 @@
     return stop;
   }
 
+  // A second factor set up elsewhere since this session began: the login asks for it.
+  $effect(() => {
+    const failed = [contact, emailLanguage, passkeys, idpLinks, providers, consents, sessions, appPasswords].map((part) => part.error as KernoidError | undefined);
+    if (failed.some((failure) => failure?.kind === "mfa-required")) askForFactor();
+  });
+
   /** Runs a change; a request for a recent login or for the second factor sends one to the login and back. */
   async function run(work: () => Promise<string | undefined>): Promise<void> {
     busy = true;
@@ -84,7 +90,7 @@
       if (text) notice = text;
     } catch (failure) {
       const { kind } = failure as KernoidError;
-      if (kind === "login-required") return relogin("#/account", true);
+      if (kind === "login-required") return relogin();
       if (kind === "mfa-required") return askForFactor();
       error = failure;
     } finally {

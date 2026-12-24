@@ -190,6 +190,23 @@ async fn cancelling_retrying_and_failing_through_a_runner(db: Db) {
     assert_eq!(failed.len(), 1);
 }
 
+on_both!(a_waiting_claim_ends_when_the_program_stops);
+async fn a_waiting_claim_ends_when_the_program_stops(db: Db) {
+    let options = RunnerOptions { long_poll: Duration::from_secs(20), ..RunnerOptions::default() };
+    let tokens = StaticTokens::new().with(TOKEN, "service:ci");
+    let router = runner::router(Queue::new(db), Arc::new(tokens), Arc::new(MemoryResults::default()), options);
+    let stopping = tokio_util::sync::CancellationToken::new();
+    let router = router.layer(axum::Extension(stopping.clone()));
+    let id = register(&router, &[]).await;
+    let waiting =
+        tokio::spawn(async move { call(&router, "POST", &format!("/runners/{id}/claim"), TOKEN, json!({})).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished());
+    stopping.cancel();
+    let (status, _) = tokio::time::timeout(Duration::from_millis(500), waiting).await.expect("at once").unwrap();
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
 on_both!(a_waiting_claim_is_woken_by_a_new_job);
 async fn a_waiting_claim_is_woken_by_a_new_job(db: Db) {
     let queue = Queue::new(db.clone());

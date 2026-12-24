@@ -241,6 +241,7 @@ takes them from `Embedded::certificates`:
 kernoid's tables go into a schema of their own in the program's database (`database.schema = "kernoid"`; create the
 schema, owned by the role of `migrate_url`, before the first start). kernoid's paths – `/login`, `/app`, `/v1`,
 `/graphql`, `/oauth/v2`, `/oidc/v1`, `/idp`, `/scim/v2`, `/.well-known/…` – are kernoid's; the program's are others.
+`Session` refuses a login that still has to pass a second factor (`401`, `mfa-required`).
 `Session::has_project_role` checks the program's roles. A program that builds kernoid in is AGPL-3.0 as a whole
 ([KPR 0008](https://github.com/kernoid/kernoid/blob/main/kpr/0008-suite-and-building-blocks.md), 11).
 

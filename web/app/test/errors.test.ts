@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { KernoidError } from "@kernoid/sdk";
 import { describe, expect, it } from "vitest";
 
 import source from "../src/errors.ts?raw";
@@ -25,6 +26,14 @@ describe("what the server refused", () => {
       "Your organisation has to keep this for now: a hold is in force. It cannot be deleted for good.",
     );
     expect(message(new JmapError("forbidden", "another reason"))).toBe("You are not allowed to do this. (another reason)");
+  });
+
+  it("is told of the account page's calls, too, and of the browser's passkeys", () => {
+    const refused = (type: string, status: number, detail: string) => new KernoidError({ type: `urn:kernoid:problem:${type}`, title: "Title", status, detail });
+    expect(explain(refused("unauthenticated", 401, "the code is not valid or was used already"))).toEqual({ text: "The code is not valid, or was used already." });
+    expect(explain(refused("unauthenticated", 401, "the session is not valid"))).toEqual({ text: "You are not logged in any more. Log in again." });
+    expect(explain(refused("refused", 400, "something new"))).toEqual({ text: "This is not possible as things are.", detail: "something new" });
+    expect(message(new DOMException("The operation either timed out or was not allowed.", "NotAllowedError"))).toBe("The passkey was not used.");
   });
 
   it("is told in the server's words if nothing is known of it", () => {

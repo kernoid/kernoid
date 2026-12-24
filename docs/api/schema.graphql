@@ -3690,6 +3690,15 @@ type SecondFactors {
 	The account has none yet and may log in without one until then.
 	"""
 	setupDue: DateTime
+	"""
+	This login has to pass a second factor before it reaches the account's data, its administration or an application.
+	"""
+	needed: Boolean!
+	"""
+	A second factor would add something to this login: it did not pass the account's own, which changes to how one
+	logs in need, or there is none and it passed one check alone.
+	"""
+	canAdd: Boolean!
 }
 
 """
