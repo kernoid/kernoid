@@ -320,12 +320,16 @@ async fn an_account_asks_for_itself(owner: PgPool) {
 async fn erasing_oneself_needs_the_accounts_own_factor(owner: PgPool) {
     let w = world(&owner).await;
     let alice = w.login("alice@firma.de").await;
-    let factor = "INSERT INTO account_totp (account_id, secret_sealed, confirmed_at) VALUES ($1, '', now())";
-    sqlx::query(factor).bind(w.alice).execute(&owner).await.unwrap();
+    sqlx::query!("INSERT INTO account_totp (account_id, secret_sealed, confirmed_at) VALUES ($1, '', now())", w.alice)
+        .execute(&owner)
+        .await
+        .unwrap();
     let passed = async |checks: &[&str]| {
         let checks: Vec<String> = checks.iter().map(|check| (*check).to_owned()).collect();
-        let set = "UPDATE sessions SET checks = $1 WHERE account_id = $2";
-        sqlx::query(set).bind(checks).bind(w.alice).execute(&owner).await.unwrap();
+        sqlx::query!("UPDATE sessions SET checks = $1 WHERE account_id = $2", &checks, w.alice)
+            .execute(&owner)
+            .await
+            .unwrap();
     };
     let ask = async |kind: &str| {
         let (status, answer) = w.call(&alice, "POST", "/v1/account/privacy/requests", json!({ "kind": kind })).await;

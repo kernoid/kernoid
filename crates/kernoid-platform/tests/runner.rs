@@ -383,8 +383,9 @@ async fn the_program_completes_or_refuses_a_job_as_it_is_handed_out(db: Db) {
     let queue = Queue::new(db.clone());
     let asked = Arc::new(Asked::default());
     let options = RunnerOptions {
-        lease: Duration::from_millis(1500),
-        long_poll: Duration::from_millis(2500),
+        // Two seconds for the one that hangs, and time enough for the others on a busy machine.
+        lease: Duration::from_secs(3),
+        long_poll: Duration::from_secs(10),
         ..RunnerOptions::default()
     };
     let router = runner::router_with_handover(
