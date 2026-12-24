@@ -9,8 +9,7 @@
   import People, { type Shared } from "../ui/People.svelte";
   import { type FileNode, LEVELS, type Principal, level, rightsAt, share, sharedWith } from "./model.js";
   import { share as shareSpace } from "./spaces.js";
-  import { giveKeys } from "./vault.js";
-
+  
   let { account, node, onclose }: { account: string; node: FileNode; onclose: (saved: boolean) => void } = $props();
 
   const jmap = useJmap();
@@ -39,12 +38,9 @@
     error = undefined;
     try {
       await share(jmap, account, node, rightsAt(entries, before));
-      // A vault's key goes to everyone it is shared with, wrapped for their key (KPR 0006, 6).
-      // A vault on a space makes them members, each with a code of the space sealed to their key (KPR 0006, 10).
-      if (node["kernoid:vaultKey"] || node["kernoid:space"]) {
-        waiting = node["kernoid:space"]
-          ? await shareSpace(jmap, account, node, entries)
-          : await giveKeys(jmap, account, node.id, entries.map((entry) => entry.principal));
+      // A vault makes them members, each with a code of the space sealed to their key (KPR 0006, 10).
+      if (node["kernoid:space"]) {
+        waiting = await shareSpace(jmap, account, node, entries);
         if (waiting.length > 0) return;
       }
       onclose(true);

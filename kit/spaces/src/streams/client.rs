@@ -26,18 +26,8 @@ pub(super) fn refused_status(error: &SyncError) -> Option<u16> {
 /// Whether a refusal says that the relay does not know the device in the space (any more). One whose account is
 /// deactivated is still a device of it, and may be served again; one whose clock is wrong signs what no relay takes.
 pub(super) fn says_removed(error: &SyncError) -> bool {
-    match error {
-        SyncError::Refused { status: 401, code: Some(code), .. } => *code == RefusalCode::Removed,
-        // A relay up to 0.10.0 says it in words alone. Any other 401 is of something else: of what stands before the
-        // relay, or of a request changed on its way.
-        SyncError::Refused { status: 401, code: None, message } => message.contains("not signed by a device"),
-        _ => false,
-    }
+    matches!(error, SyncError::Refused { code: Some(RefusalCode::Removed), .. })
 }
-
-/// How far a device's clock may be from the relay's, in seconds – a little less than the relay allows, as its answer
-/// was on its way.
-const MAX_SKEW: u64 = 290;
 
 /// Whether sending may go well later: the relay could not be reached, was busy, took too long, or answered with what is not an answer;
 /// or this device is not known to it (removed – the synchronisation says so).
@@ -123,20 +113,9 @@ impl<'a> Client<'a> {
         if body.is_some() {
             headers.push(("Content-Type", "application/json"));
         }
-        let (status, answer, date) = self
-            .transport
-            .send_dated(method, &url, &headers, body)
-            .map_err(|e| SyncError::Unreachable(format!("{}: {e}", self.base)))?;
-        // The relay takes a request signed within five minutes of its own time. One up to 0.10.0 refuses any other like
-        // one of a device it does not know: then the time of its answer tells.
-        if status == 401
-            && let Some(date) = date
-            && now_s().abs_diff(date) > MAX_SKEW
-            && serde_json::from_slice(&answer).ok().and_then(|answer: Value| RefusalCode::of(&answer)).is_none()
-        {
-            return Ok((status, serde_json::to_vec(&json!({ "code": "clock", "now": date })).expect("JSON")));
-        }
-        Ok((status, answer))
+        self.transport
+            .send(method, &url, &headers, body)
+            .map_err(|e| SyncError::Unreachable(format!("{}: {e}", self.base)))
     }
 
     pub(super) fn refused(status: u16, body: &[u8]) -> SyncError {

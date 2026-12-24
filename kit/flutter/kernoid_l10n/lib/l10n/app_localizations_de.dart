@@ -410,16 +410,4 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get noticeSecurity => 'Betrifft deine Sicherheit: Die E-Mail kommt immer.';
-
-  @override
-  String get noticeTaskAlert => 'Erinnerungen an Aufgaben';
-
-  @override
-  String get noticePasswordSet => 'Dein Passwort wurde neu gesetzt';
-
-  @override
-  String get noticeLinkArrivals => 'Dateien, die über einen deiner Links hinzukamen';
-
-  @override
-  String get noticeWebhookPaused => 'Ein Webhook erhält nichts mehr';
 }

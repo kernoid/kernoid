@@ -408,16 +408,4 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noticeSecurity => 'It concerns your security: the email always comes.';
-
-  @override
-  String get noticeTaskAlert => 'Reminders of tasks';
-
-  @override
-  String get noticePasswordSet => 'Your password was set anew';
-
-  @override
-  String get noticeLinkArrivals => 'Files added through a link of yours';
-
-  @override
-  String get noticeWebhookPaused => 'A webhook gets nothing any more';
 }

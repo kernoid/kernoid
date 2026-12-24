@@ -30,11 +30,20 @@ pub enum RecordKind {
 }
 
 /// What a link carries: a stream's key of a generation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkBody {
     pub stream: StreamId,
     pub generation: u32,
     pub key: Bytes,
+}
+
+impl std::fmt::Debug for LinkBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LinkBody")
+            .field("stream", &self.stream)
+            .field("generation", &self.generation)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Object for LinkBody {

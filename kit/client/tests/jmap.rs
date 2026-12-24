@@ -238,8 +238,8 @@ fn method(name: &str, arguments: &Value) -> Value {
         "FileLink/get" => json!({ "accountId": account, "list": [
             { "id": "l1", "nodeId": "n2", "expires": null, "hasPassword": false, "mayRead": false, "mayAdd": true,
               "created": "2026-10-29T10:00:00Z" },
-            // From before links could add: no mayRead, no mayAdd.
-            { "id": "l2", "nodeId": "n2", "expires": "2099-01-01T00:00:00Z", "hasPassword": true },
+            { "id": "l2", "nodeId": "n2", "expires": "2099-01-01T00:00:00Z", "hasPassword": true,
+              "mayRead": true, "mayAdd": false },
         ] }),
         "FileLink/set" if arguments.get("create").is_some() => json!({ "accountId": account,
             "created": { "l": { "id": "l3", "token": "T0K3N" } } }),

@@ -30,13 +30,19 @@ pub const MAX_SUBSCRIPTIONS: i64 = 50;
 pub const MAX_LIFETIME: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// Where a push goes: the URL, and the device's keys to encrypt for (none: the payload goes as it is).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Target {
     pub id: Uuid,
     pub account: Uuid,
     pub url: String,
     /// The device's P-256 public key (65 bytes) and its authentication secret (16 bytes), RFC 8291.
     pub keys: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target").field("id", &self.id).field("account", &self.account).finish_non_exhaustive()
+    }
 }
 
 /// Sends what JMAP asks to send: the server's, with its keys and its outbound client.

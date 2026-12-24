@@ -1183,7 +1183,7 @@ pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send 
 }
 
 /// What [`Identity::update_account`] changes, all at once or nothing; what is `None` stays.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct AccountUpdate {
     pub display_name: Option<String>,
     /// The new login name: one of the account's aliases.
@@ -1200,6 +1200,21 @@ pub struct AccountUpdate {
     pub username: Option<String>,
 }
 
+impl std::fmt::Debug for AccountUpdate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountUpdate")
+            .field("display_name", &self.display_name)
+            .field("primary_address", &self.primary_address)
+            .field("new_address", &self.new_address)
+            .field("external_id", &self.external_id)
+            .field("active", &self.active)
+            .field("files_quota", &self.files_quota)
+            .field("add_aliases", &self.add_aliases)
+            .field("username", &self.username)
+            .finish_non_exhaustive()
+    }
+}
+
 impl AccountUpdate {
     /// Whether it changes how someone gets into the account, or keeps them out.
     pub fn touches_access(&self) -> bool {
@@ -1212,7 +1227,7 @@ impl AccountUpdate {
 }
 
 /// An account to create in one command ([`Identity::create_account`]): with everything, or not at all.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct NewAccount<'a> {
     pub display_name: &'a str,
     /// The primary address; without one, the account is external (KPR 0003, 1).
@@ -1225,6 +1240,20 @@ pub struct NewAccount<'a> {
     pub external_id: Option<&'a str>,
     /// Created, but not to be used until someone activates it.
     pub inactive: bool,
+}
+
+impl std::fmt::Debug for NewAccount<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewAccount")
+            .field("display_name", &self.display_name)
+            .field("address", &self.address)
+            .field("aliases", &self.aliases)
+            .field("email", &self.email)
+            .field("username", &self.username)
+            .field("external_id", &self.external_id)
+            .field("inactive", &self.inactive)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The sessions a change of an account ends, in its transaction.

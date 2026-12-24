@@ -101,7 +101,7 @@ pub struct AuthRequestInfo {
 }
 
 /// The form of a token request, with the client as authenticated by the caller (Basic header or form).
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct TokenRequest {
     pub grant_type: Option<String>,
     pub code: Option<String>,
@@ -116,13 +116,34 @@ pub struct TokenRequest {
     pub device_code: Option<String>,
 }
 
+impl std::fmt::Debug for TokenRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenRequest")
+            .field("grant_type", &self.grant_type)
+            .field("redirect_uri", &self.redirect_uri)
+            .field("scope", &self.scope)
+            .field("client_id", &self.client_id)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The query of a logout request (OpenID Connect RP-Initiated Logout 1.0, 2).
-#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[derive(Clone, Default, serde::Deserialize)]
 pub struct EndSessionRequest {
     pub id_token_hint: Option<String>,
     pub client_id: Option<String>,
     pub post_logout_redirect_uri: Option<String>,
     pub state: Option<String>,
+}
+
+impl std::fmt::Debug for EndSessionRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EndSessionRequest")
+            .field("client_id", &self.client_id)
+            .field("post_logout_redirect_uri", &self.post_logout_redirect_uri)
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What an RP-initiated logout leads to.
@@ -135,7 +156,7 @@ pub struct EndSession {
     pub frontchannel: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct TokenResponse {
     pub access_token: String,
     pub token_type: &'static str,
@@ -147,6 +168,16 @@ pub struct TokenResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
     pub scope: String,
+}
+
+impl std::fmt::Debug for TokenResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenResponse")
+            .field("token_type", &self.token_type)
+            .field("expires_in", &self.expires_in)
+            .field("scope", &self.scope)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What one login granted, for issuing tokens.
@@ -1389,6 +1420,18 @@ pub(crate) async fn revoke_family(connection: &mut sqlx::PgConnection, family: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_shows_no_secrets() {
+        let request = TokenRequest {
+            client_id: Some("app".into()),
+            client_secret: Some("cs-secret".into()),
+            refresh_token: Some("rt-secret".into()),
+            ..TokenRequest::default()
+        };
+        let shown = format!("{request:?}");
+        assert!(shown.contains("app") && !shown.contains("-secret"), "{shown}");
+    }
 
     #[test]
     fn authentication_methods() {

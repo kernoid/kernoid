@@ -173,7 +173,7 @@ impl<B: StreamBackend> Streams<B> {
             return Ok(());
         }
         self.store.set_purging(space, stream, true)?;
-        let seq = self.queue(space, stream, &Pending::Purge { generation: None, key: None })?;
+        let seq = self.queue(space, stream, &Pending::Purge)?;
         self.send_now(space, &[seq])
     }
 }

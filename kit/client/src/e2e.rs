@@ -27,7 +27,6 @@ use serde_json::{Value, json};
 
 mod sealed;
 mod spaces;
-mod vault;
 
 pub use sealed::{Collection, Object, SealedEntry, Shut};
 pub use spaces::{Entry, Level, SPACE_VAULTS, Vaults, relay_url};
@@ -148,9 +147,8 @@ pub struct E2e {
     unlocked: Vec<SecretKey>,
     /// Public keys by address (lower case); an address without any has none.
     known: BTreeMap<String, Vec<PublicKey>>,
-    /// The keys of vaults and encrypted collections opened so far, by their ids (KPR 0006, 6 and 7; `vault.rs`,
-    /// `sealed.rs`).
-    vaults: BTreeMap<String, SecretKey>,
+    /// The keys of encrypted collections opened so far, by their ids (KPR 0006, 7; `sealed.rs`).
+    collections: BTreeMap<String, SecretKey>,
 }
 
 impl std::fmt::Debug for E2e {
@@ -173,6 +171,15 @@ fn list<T: serde::de::DeserializeOwned>(result: &Value) -> Result<Vec<T>> {
 }
 
 impl E2e {
+    /// Whether vaults can be made here: the server has them and the tenant does not forbid them.
+    pub fn vaults_allowed(&self) -> bool {
+        self.available && self.settings.policy.vaults != "forbidden"
+    }
+
+    fn need_unlocked(&self) -> Result<&SecretKey> {
+        self.current.as_ref().ok_or_else(|| Error::E2e("unlock your key first".into()))
+    }
+
     /// Reads the account's keys and settings – nothing if the server has no end-to-end extension.
     pub async fn load(client: &Client) -> Result<E2e> {
         if !client.session.capabilities.contains_key(OPENPGP) {
@@ -291,7 +298,7 @@ impl E2e {
     pub fn lock(&mut self) {
         self.current = None;
         self.unlocked.clear();
-        self.vaults.clear();
+        self.collections.clear();
     }
 
     /// The public keys of `addresses` (asked once per run).

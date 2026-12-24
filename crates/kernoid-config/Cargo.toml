@@ -18,6 +18,9 @@ log = ["dep:log", "dep:tracing-core"]
 # Serving HTTP, plain or over TLS (`serve`): the listener, clients behind proxies, certificates from files.
 serve = ["dep:axum", "dep:http-body-util", "dep:hyper-util", "dep:rustls", "dep:rustls-pki-types", "dep:tokio", "dep:tokio-rustls", "dep:tokio-util", "dep:tower-http", "dep:tracing"]
 
+[package.metadata.docs.rs]
+all-features = true
+
 [dependencies]
 ipnet = { version = "2.12.2", features = ["serde"] }
 serde = { version = "1.0.228", features = ["derive"] }

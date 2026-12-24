@@ -2,8 +2,6 @@
 // What is deleted goes into the trash of its store, seen or not; for good only where the page asks first.
 import { expect, it, vi } from "vitest";
 
-vi.mock("../src/files/vault.js", () => ({}));
-
 import { JmapError } from "../src/errors.js";
 import { type FileNode, deletesForGood, toTrash } from "../src/files/model.js";
 import type { Jmap } from "../src/jmap.js";

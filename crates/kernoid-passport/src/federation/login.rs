@@ -66,13 +66,19 @@ pub struct IdpLoginResult {
 
 /// The browser that finishes a login at a provider: the login belongs to the one that started it (KPR 0023, 2).
 /// Without that, whoever starts a login – or a link – could have someone else finish it.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Browser {
     /// What its cookie holds ([`Oidc::idp_start`]).
     pub secret: Option<String>,
     /// A browser that would have sent the cookie: the page is on one of the instance's domains. Without the cookie, a
     /// login UI elsewhere – or its server – is taken at its word; the provider's answer itself always needs it.
     pub own_page: bool,
+}
+
+impl std::fmt::Debug for Browser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Browser").field("own_page", &self.own_page).finish_non_exhaustive()
+    }
 }
 
 impl Browser {
@@ -82,10 +88,16 @@ impl Browser {
 }
 
 /// Where to send a browser that starts a login at a provider, and what its cookie holds from then on.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct IdpStart {
     pub url: String,
     pub secret: String,
+}
+
+impl std::fmt::Debug for IdpStart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IdpStart").field("url", &self.url).finish_non_exhaustive()
+    }
 }
 
 /// A cookie's value kernoid may have made: what [`random_secret`] returns.

@@ -8,8 +8,7 @@
 import { base64, e2e, lookup, OPENPGP, unlockedRing } from "../e2e/e2e.svelte.js";
 import { FILENODE, type Jmap, JmapError } from "../jmap.js";
 import { saveFile } from "../ui/save.js";
-import { children, type FileNode, level as levelOf, type Principal, principals } from "./model.js";
-import { openContent, openNames } from "./vault.js";
+import { type FileNode, level as levelOf, type Principal, principals } from "./model.js";
 
 const USING = [FILENODE, OPENPGP];
 export const SPACE_VAULTS = "https://kernoid.dev/jmap/space-vaults";
@@ -288,38 +287,4 @@ export async function removeMember(jmap: Jmap, accountId: string, node: FileNode
   await enter(jmap, accountId, node);
   await call("removeMember", spaceOf(node), member);
   await jmap.call(USING, "VaultKey/set", { accountId, update: { [node.id]: { [`members/${member}`]: null } } });
-}
-
-/** Copies an OpenPGP vault (KPR 0006, 6) into a new vault on a space beside it – name, directories, files, members –;
- * returns the new vault's id. The old one stays until it is removed. */
-export async function moveVault(jmap: Jmap, accountId: string, old: FileNode): Promise<string> {
-  if (old.locked || !old["kernoid:vault"]) throw new JmapError("locked");
-  const id = await create(jmap, accountId, old.parentId, old.name);
-  const got = await jmap.call<{ list: FileNode[] }>([FILENODE], "FileNode/get", { accountId, ids: [id], properties: ["kernoid:space"] });
-  const target: FileNode = { ...old, id, "kernoid:space": got.list[0]?.["kernoid:space"] ?? null };
-  const pending: { from: string; into: string | null }[] = [{ from: old.id, into: null }];
-  while (pending.length > 0) {
-    const { from, into } = pending.pop()!;
-    const nodes = await openNames(jmap, accountId, await children(jmap, accountId, from));
-    for (const child of nodes) {
-      if (child["@type"] === "Directory") {
-        pending.push({ from: child.id, into: await makeDirectory(jmap, target, into, child.name) });
-      } else {
-        const data = await openContent(jmap, accountId, child);
-        await call("putFile", spaceOf(target), into, child.name, data, child.mediaType ?? null, child.modified ?? null, null);
-      }
-    }
-  }
-  const keys = await jmap.call<{ list: { members: string[] }[] }>(USING, "VaultKey/get", { accountId, ids: [old.id] });
-  const me = jmap.account(FILENODE);
-  const others = (keys.list[0]?.members ?? []).filter((m) => m !== me);
-  if (others.length > 0) {
-    const people = await jmap.call<{ list: Principal[] }>(["urn:ietf:params:jmap:principals"], "Principal/get", {
-      accountId: jmap.session.primaryAccounts["urn:ietf:params:jmap:principals"],
-      ids: others,
-    });
-    // The OpenPGP vault knew no levels: whoever had its key may edit.
-    await share(jmap, accountId, target, people.list.map((principal) => ({ principal, level: "edit" as Level })));
-  }
-  return id;
 }

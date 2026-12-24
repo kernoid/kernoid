@@ -434,24 +434,6 @@ abstract class FilesLocalizations {
   /// **'Locked vault'**
   String get lockedVault;
 
-  /// No description provided for @lockedFolder.
-  ///
-  /// In en, this message translates to:
-  /// **'Encrypted folder'**
-  String get lockedFolder;
-
-  /// No description provided for @lockedFile.
-  ///
-  /// In en, this message translates to:
-  /// **'Encrypted file'**
-  String get lockedFile;
-
-  /// No description provided for @vaultMoveNo.
-  ///
-  /// In en, this message translates to:
-  /// **'Nothing moves into or out of a vault – only into the trash.'**
-  String get vaultMoveNo;
-
   /// No description provided for @vaultKeysWaiting.
   ///
   /// In en, this message translates to:
@@ -683,7 +665,7 @@ abstract class FilesLocalizations {
   /// No description provided for @fileProviderHint.
   ///
   /// In en, this message translates to:
-  /// **'Your stores as places of the system\'s file manager: files appear before they are downloaded and open when you need them. It has a login of its own – you sign in once more in the browser. Vaults stay locked there.'**
+  /// **'Your stores as places of the system\'s file manager: files appear before they are downloaded and open when you need them. It has a login of its own – you sign in once more in the browser. A vault opens there once you have opened it in the app.'**
   String get fileProviderHint;
 
   /// No description provided for @fileProviderOn.
@@ -715,24 +697,6 @@ abstract class FilesLocalizations {
   /// In en, this message translates to:
   /// **'No member has given you access to this vault yet. Once one shares it with you again, it opens here.'**
   String get vaultWaiting;
-
-  /// No description provided for @vaultMoveOnto.
-  ///
-  /// In en, this message translates to:
-  /// **'Move onto a space'**
-  String get vaultMoveOnto;
-
-  /// No description provided for @vaultMoveOntoConfirm.
-  ///
-  /// In en, this message translates to:
-  /// **'Copy this vault into a new one beside it, kept end to end with post-quantum keys? The old vault stays until you remove it.'**
-  String get vaultMoveOntoConfirm;
-
-  /// No description provided for @vaultMoved.
-  ///
-  /// In en, this message translates to:
-  /// **'Copied into a new vault. Check it, then remove the old one.'**
-  String get vaultMoved;
 
   /// No description provided for @vaultTrash.
   ///

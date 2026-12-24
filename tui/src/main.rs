@@ -313,13 +313,13 @@ fn edit(text: &str) -> Result<String, String> {
 mod tests {
     use super::Args;
 
-    /// Every option, default and variable of 0.9.0 is there and read the same.
+    /// Every option, default and variable that scripts rely on is there and read the same.
     #[test]
-    fn reads_what_0_9_0_did() {
+    fn the_arguments_stay() {
         let differences = kernoid_base::cli::differences::<Args>(
             "kernoid-tui",
             include_str!("testdata/outline.txt"),
-            include_str!("testdata/cases-0.9.0.txt"),
+            include_str!("testdata/cases.txt"),
         );
         assert!(differences.is_empty(), "{}", differences.join("\n"));
     }

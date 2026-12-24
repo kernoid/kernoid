@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS streams (
     position INTEGER NOT NULL DEFAULT 0, -- the relay's position read up to
     due INTEGER NOT NULL DEFAULT 0,      -- 1: a new generation before the next write
     inbox INTEGER NOT NULL DEFAULT 0,    -- a person's stream
+    purging INTEGER NOT NULL DEFAULT 0,  -- 1: asked to be purged, kept hidden with its keys until the relay did it
     PRIMARY KEY (space, stream)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS stream_keys (
@@ -73,11 +74,7 @@ CREATE TABLE IF NOT EXISTS stream_events (
     canonical BLOB NOT NULL,
     PRIMARY KEY (space, stream, hash)
 ) STRICT;
-";
-
-/// Version 3: what waits for the relay, in the order it was written.
-#[cfg(feature = "sqlite")]
-pub(crate) const OUTBOX: &str = "
+-- What waits for the relay.
 CREATE TABLE IF NOT EXISTS stream_outbox (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
@@ -88,10 +85,6 @@ CREATE TABLE IF NOT EXISTS stream_outbox (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS stream_outbox_space ON stream_outbox (space, seq);
 ";
-
-/// Version 4: a stream asked to be purged, kept hidden with its keys until the relay did it.
-#[cfg(feature = "sqlite")]
-pub(crate) const PURGING: &str = "ALTER TABLE streams ADD COLUMN purging INTEGER NOT NULL DEFAULT 0;";
 
 /// Where a stream's key came from: a link in a stream above, or one sealed to a person.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]

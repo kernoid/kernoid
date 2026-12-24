@@ -74,6 +74,24 @@ webhook = ["secret"]
 # the Secret Service. A program that wants nothing else takes the crate with `default-features = false`.
 keystore = ["kernoid-codec/percent", "dep:security-framework", "dep:windows-sys"]
 
+[package.metadata.docs.rs]
+# All but the bindings for a web page, which build for WebAssembly alone.
+features = [
+    "cose",
+    "ece",
+    "jose",
+    "keystore",
+    "openpgp",
+    "otp",
+    "password",
+    "pkce",
+    "pki",
+    "seal",
+    "secret",
+    "spaces",
+    "webhook",
+]
+
 # The kit's lints, but `unsafe_code` denied instead of forbidden: the Credential Manager of the key store
 # (`src/keystore/mod.rs`, Windows only) is a C interface, and that module alone allows it. Without the feature `keystore`
 # `src/lib.rs` forbids it.

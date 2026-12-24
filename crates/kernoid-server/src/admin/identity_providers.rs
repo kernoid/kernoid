@@ -118,7 +118,7 @@ pub(crate) fn view(state: &AppState, instance: &InstanceInfo, info: IdpInfo) -> 
     }
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewProvider {
     name: String,
     /// OpenID Connect: the issuer. SAML: the provider's entity ID.
@@ -165,7 +165,7 @@ pub(crate) struct ProviderChange {
     pub active: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct Secret {
     client_secret: String,
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! X.509 against what x509-cert 0.2.5 wrote and read (the certificates and requests in `data/x509`, made by kernoid
-//! before 2026-12-20, and what x509-cert read from them in `x509-cert.txt`), and what the reader refuses.
+//! X.509 against what x509-cert 0.2.5 wrote and read (the certificates and requests in `data/x509`, made with
+//! it, and what x509-cert read from them in `x509-cert.txt`), and what the reader refuses.
 
 use kernoid_codec::{
     der::{self, DerError, Oid, tag, write},

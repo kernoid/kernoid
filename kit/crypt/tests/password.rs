@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: MIT
-//! Password hashing (`kernoid_crypt::password`): hashes stored before keep verifying – PHC strings of the reference
-//! implementation and of the crate argon2 0.6.0, which kernoid's identity used until 0.8.6 – and what is refused.
+//! Password hashing (`kernoid_crypt::password`): PHC strings of others verify – of the reference
+//! implementation and of the crate argon2 0.6.0 –, and what is refused.
 
 use kernoid_crypt::password::{self, Cost};
 
 const PASSWORD: &[u8] = b"correct horse battery staple";
 
-/// Written by kernoid 0.8.6's identity (argon2 0.6.0) with the cost of a login: what `account_passwords` holds.
+/// Written by the crate argon2 0.6.0 with the cost of a login.
 const STORED_LOGIN: [&str; 2] = [
     "$argon2id$v=19$m=19456,t=2,p=1$AQqcPGgZFDBbPBFmp0Bpzw$vaDF0m22d/JkEdol8wICS5OsmE81FS1qLtDiRRY1fbg",
     "$argon2id$v=19$m=19456,t=2,p=1$OMd87/g1cYavt6OTYvql/g$fukzoKfU4/VrKLcsI2dLbI7/a6PbFeeGQllN0riVxxc",
 ];
-/// Written by the same with an older, smaller cost.
+/// Written by the same with a smaller cost.
 const STORED_WEAK: &str =
     "$argon2id$v=19$m=8192,t=1,p=1$bgXGE4e6ykqI4f/UEeF9ew$4NzBEnNHdDMf9UEhzUqeVrPrLigC5Db2JTnZGHr/X/E";
 
 #[test]
-fn hashes_stored_before_keep_verifying() {
+fn hashes_of_another_implementation_verify() {
     for stored in STORED_LOGIN {
         assert!(password::verify(stored, PASSWORD), "{stored}");
         assert!(!password::verify(stored, b"correct horse battery stapl"));

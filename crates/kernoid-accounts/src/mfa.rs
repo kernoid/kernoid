@@ -32,7 +32,7 @@ const WINDOW: u64 = 1;
 const SECRET_BYTES: usize = 20;
 
 /// What the app needs to set TOTP up.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TotpSetup {
     /// The secret in base32, for typing it in.
     pub secret: String,
@@ -40,6 +40,12 @@ pub struct TotpSetup {
     pub uri: String,
     /// That URI as a QR code: an SVG image as a `data:` URL, for an `<img>`.
     pub qr_code: String,
+}
+
+impl std::fmt::Debug for TotpSetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TotpSetup").finish_non_exhaustive()
+    }
 }
 
 /// `uri` as a QR code (error correction M), drawn as SVG, in a `data:` URL – drawn by the server, so that a login UI
@@ -371,6 +377,15 @@ pub fn under_main_key(pool: &PgPool) -> Place {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_shows_no_secrets() {
+        let setup = TotpSetup { secret: "secret".into(), uri: "secret".into(), qr_code: "secret".into() };
+        assert!(!format!("{setup:?}").contains("secret"));
+        let token =
+            crate::admin_token::NewAdminToken { token: "secret".into(), expires_in: std::time::Duration::from_secs(1) };
+        assert!(!format!("{token:?}").contains("secret"));
+    }
 
     #[test]
     fn recovery_codes() {

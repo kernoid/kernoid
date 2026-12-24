@@ -16,12 +16,21 @@ use crate::relying::{Login, Principal};
 pub const SESSION_LIFETIME: SignedDuration = SignedDuration::from_hours(8);
 
 /// A session of the program.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub principal: Principal,
     /// For logging out at the provider (`id_token_hint`).
     pub id_token: String,
     pub expires_at: Timestamp,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("principal", &self.principal)
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Session {
@@ -245,6 +254,16 @@ mod kept {
 
 #[cfg(all(test, any(feature = "postgres", feature = "sqlite")))]
 mod tests {
+    #[test]
+    fn debug_shows_no_secrets() {
+        let session = super::Session {
+            principal: serde_json::from_value(serde_json::json!({ "subject": "s", "roles": [] })).unwrap(),
+            id_token: "secret".into(),
+            expires_at: jiff::Timestamp::now(),
+        };
+        assert!(!format!("{session:?}").contains("secret"));
+    }
+
     /// Sessions stored before are found by the same hash: SHA-256 of the session id.
     #[test]
     fn id_hashes_stay_as_they_were() {

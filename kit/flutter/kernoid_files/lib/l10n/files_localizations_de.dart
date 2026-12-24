@@ -198,16 +198,6 @@ class FilesLocalizationsDe extends FilesLocalizations {
   String get lockedVault => 'Gesperrter Tresor';
 
   @override
-  String get lockedFolder => 'Verschlüsselter Ordner';
-
-  @override
-  String get lockedFile => 'Verschlüsselte Datei';
-
-  @override
-  String get vaultMoveNo =>
-      'Nichts wird in einen Tresor hinein oder aus ihm heraus verschoben – nur in den Papierkorb.';
-
-  @override
   String vaultKeysWaiting(String names) {
     return 'Diese können den Tresor öffnen, sobald sie einen eigenen Schlüssel haben und du ihn erneut teilst: $names';
   }
@@ -345,7 +335,7 @@ class FilesLocalizationsDe extends FilesLocalizations {
 
   @override
   String get fileProviderHint =>
-      'Deine Speicher als Orte im Dateimanager des Systems: Dateien erscheinen, bevor sie geladen sind, und öffnen sich, wenn du sie brauchst. Er hat eine eigene Anmeldung – du meldest dich dafür noch einmal im Browser an. Tresore bleiben dort gesperrt.';
+      'Deine Speicher als Orte im Dateimanager des Systems: Dateien erscheinen, bevor sie geladen sind, und öffnen sich, wenn du sie brauchst. Er hat eine eigene Anmeldung – du meldest dich dafür noch einmal im Browser an. Ein Tresor öffnet sich dort, sobald du ihn einmal in der App geöffnet hast.';
 
   @override
   String get fileProviderOn => 'Einschalten';
@@ -364,16 +354,6 @@ class FilesLocalizationsDe extends FilesLocalizations {
   @override
   String get vaultWaiting =>
       'Noch hat dir kein Mitglied Zugang zu diesem Tresor gegeben. Sobald es ihn erneut mit dir teilt, öffnet er sich hier.';
-
-  @override
-  String get vaultMoveOnto => 'Auf einen Space umziehen';
-
-  @override
-  String get vaultMoveOntoConfirm =>
-      'Diesen Tresor in einen neuen daneben kopieren, Ende zu Ende mit Post-Quanten-Schlüsseln? Der alte bleibt, bis du ihn entfernst.';
-
-  @override
-  String get vaultMoved => 'In einen neuen Tresor kopiert. Prüfe ihn und entferne dann den alten.';
 
   @override
   String get vaultTrash => 'Papierkorb des Tresors';

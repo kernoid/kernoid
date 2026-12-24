@@ -68,7 +68,7 @@ pub use sync::StreamsReport;
 pub const AUDIENCE: &str = "kernoid_audience";
 
 /// The state of a space of streams on this device.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct State {
     /// The relay the space is kept at; none for a space on this device alone, until [`Streams::publish`].
     #[serde(default)]
@@ -105,9 +105,20 @@ struct State {
     codes: Vec<joining::Code>,
 }
 
+impl std::fmt::Debug for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("State")
+            .field("relay", &self.relay)
+            .field("person", &self.person)
+            .field("joined", &self.joined)
+            .field("founding", &self.founding)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What a device notes of a space among peers. Kept by a build without the feature `peer` too, which changes nothing
 /// of it.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Among {
     /// Where the keeper is reached and the secret of the invitation (hexadecimal), until this device is added.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -385,5 +396,21 @@ impl<B: StreamBackend> Streams<B> {
             return Err(state_error(format!("this device may not {permission:?}")));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_shows_no_secrets() {
+        let state = State {
+            seed: "seed-secret".into(),
+            person_seed: Some("person-secret".into()),
+            asking: Some("asking-secret".into()),
+            ..State::default()
+        };
+        assert!(!format!("{state:?}").contains("secret"));
     }
 }

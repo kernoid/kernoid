@@ -882,10 +882,7 @@ const de: Record<string, string> = {
   "New vault": "Neuer Tresor",
   "Only those it is shared with can read what is in it": "Was darin liegt, können nur die lesen, mit denen er geteilt ist",
   "Unlock your key on the account page first": "Entsperren Sie zuerst Ihren Schlüssel auf der Konto-Seite",
-  "Encrypted folder": "Verschlüsselter Ordner",
   "Vaults open – and new ones can be made – once your key is unlocked on this page.": "Tresore öffnen sich – und neue lassen sich anlegen –, sobald Ihr Schlüssel auf dieser Seite entsperrt ist.",
-  "Encrypted file": "Verschlüsselte Datei",
-  "Decrypted here and saved": "Hier entschlüsselt und gespeichert",
   "Shared – some still wait for the key": "Geteilt – einige warten noch auf den Schlüssel",
   "These can read it once they have a key of their own and you share it again:": "Diese können es lesen, sobald sie einen eigenen Schlüssel haben und Sie es erneut teilen:",
   "End-to-end encrypted, and nobody has given you the key yet: whoever shared it does so by sharing it again.": "Ende-zu-Ende verschlüsselt, und Sie haben den Schlüssel noch nicht: Wer es geteilt hat, gibt ihn beim erneuten Teilen.",
@@ -905,9 +902,6 @@ const de: Record<string, string> = {
     "Aus diesem Kalender kann niemand eingeladen oder benachrichtigt werden: Sein Konto hat keine Mail",  Vault: "Tresor",
   "Opening the vault …": "Tresor wird geöffnet …",
   "No member has given you access to this vault yet. Once one shares it with you again, it opens here.": "Noch hat Ihnen kein Mitglied Zugang zu diesem Tresor gegeben. Sobald es ihn erneut mit Ihnen teilt, öffnet er sich hier.",
-  "Move onto a space": "Auf einen Space umziehen",
-  "Copy this vault into a new one beside it, kept end to end with post-quantum keys? The old vault stays until you remove it.": "Diesen Tresor in einen neuen daneben kopieren, Ende zu Ende mit Post-Quanten-Schlüsseln? Der alte bleibt, bis Sie ihn entfernen.",
-  "Copied into a new vault. Check it, then remove the old one.": "In einen neuen Tresor kopiert. Prüfen Sie ihn und entfernen Sie dann den alten.",
   "Trash of the vault": "Papierkorb des Tresors",
   "Back to the vault": "Zurück zum Tresor",
   "Move to …": "Verschieben nach …",
@@ -1178,7 +1172,6 @@ const de: Record<string, string> = {
 
   // Questions before something is done.
   "Type {text} to go on": "Zum Fortfahren {text} eingeben",
-  "Copy into a new vault": "In neuen Tresor kopieren",
 
   // One's own data, and requests about it.
   "Copy of the data": "Kopie der Daten",

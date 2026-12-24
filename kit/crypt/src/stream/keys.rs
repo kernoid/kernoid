@@ -161,7 +161,7 @@ pub fn proves_recovery(roster: &Roster, seed: &[u8; 32]) -> bool {
 mod tests {
     use super::*;
 
-    /// A key before, sealed with a stream's key, stays as kernoid-crypt 0.8.6 wrote it.
+    /// The form of a key before, sealed with a stream's key, stays.
     #[test]
     fn chained_keys_stay_as_they_were() {
         let chained = Bytes(

@@ -246,9 +246,9 @@ mod tests {
         assert!(!is_erased(&json!({"erased": false})));
     }
 
-    /// A payload sealed before the sealing moved into kernoid-crypt (by kernoid-privacy 0.8.6): it keeps opening.
+    /// The form of a sealed payload stays: one written once, never again, keeps opening.
     #[test]
-    fn payloads_sealed_before_keep_opening() {
+    fn the_form_of_a_payload_stays() {
         let key = SubjectKey::from_bytes(std::array::from_fn(|i| i as u8));
         let sealed = kernoid_codec::hex::decode(concat!(
             "e1744023a3f60bebbd12759cc96d93a6a47f35af419a8281eac7414a4f20616d739a55c64c83fa60e2fc168be6d3f6b8d311",

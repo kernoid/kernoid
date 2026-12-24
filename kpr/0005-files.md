@@ -262,8 +262,7 @@ shared with it (`isPersonal` false), and the tenant's drives it has rights on (`
   `FileNode/set`). What a **file** held is not lost: its content and its versions are a new file in the store's trash, of
   the same name, with `trashed_from` where it lay, and `FileNode/changes` has it as created. Its links and what it was shared
   with by itself are gone with its id. It counts against the quota until the trash is emptied. A directory
-  is destroyed with what it holds (`onDestroyRemoveChildren`), and so are a file in a vault, whose content can be read only
-  there, and what lies in the trash already. It needs `mayDelete`, and what a hold covers is not replaced.
+  is destroyed with what it holds (`onDestroyRemoveChildren`), and so is what lies in the trash already. It needs `mayDelete`, and what a hold covers is not replaced.
 - **`FileNode/copy`** copies nodes – a directory with what it holds – from another store the caller reads; a file's
   copy shares its content. With `onSuccessDestroyOriginal` it moves them, which needs `mayDelete` there; the
   store it moves them from has to have the state `destroyFromIfInState`, if that is given.
@@ -340,8 +339,8 @@ The draft's rights (section 5): `mayRead`, `mayAddChildren`, `mayRename`, `mayDe
 - A node is **discoverable** if the user may read it, or if it or a node below it is granted to them; discoverable
   nodes above what is granted show their name only, and their role.
 - Creating at the top of a store needs `mayAddChildren` on the whole store (`mayCreateTopLevelFileNode`). Moving needs
-  `mayRename`, and `mayAddChildren` where it goes; changing the encrypted name of a node in a vault is a rename; destroying a directory with what it holds needs `mayDelete` and
-  `mayRead` on it.
+  `mayRename`, and `mayAddChildren` where it goes; destroying a directory with what it holds
+  needs `mayDelete` and `mayRead` on it.
 
 ### 11.2 Who grants
 

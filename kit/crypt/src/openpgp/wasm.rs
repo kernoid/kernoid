@@ -13,10 +13,16 @@ fn js(error: Error) -> JsError {
 }
 
 #[wasm_bindgen]
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Keyring {
     secrets: HashMap<String, SecretKey>,
     publics: HashMap<String, PublicKey>,
+}
+
+impl std::fmt::Debug for Keyring {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Keyring").finish_non_exhaustive()
+    }
 }
 
 #[wasm_bindgen]

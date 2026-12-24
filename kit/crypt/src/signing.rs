@@ -655,7 +655,7 @@ mod tests {
         assert!(SigningKey::from_pkcs8(b"not a key").is_err());
     }
 
-    /// The hand-written reader `rsa_public_key` had until 0.8.6, to compare with.
+    /// A second reader, written by hand, to compare `rsa_public_key` with.
     fn hand_written_rsa_public_key(der: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         fn element(input: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
             let (&first, rest) = input.split_first()?;

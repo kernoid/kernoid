@@ -29,6 +29,9 @@ postgres = ["dep:kernoid-db", "kernoid-db/postgres", "dep:sqlx", "sqlx/postgres"
 # program that also uses kernoid-spaces (rusqlite 0.42), sqlx has to be 0.9.1 or later: only one crate may link SQLite.
 sqlite = ["dep:kernoid-db", "kernoid-db/sqlite", "dep:sqlx", "sqlx/sqlite-bundled"]
 
+[package.metadata.docs.rs]
+all-features = true
+
 [dependencies]
 axum = { version = "0.8.9", optional = true }
 jiff = { version = "1.0.1", features = ["serde"] }

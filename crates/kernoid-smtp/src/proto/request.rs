@@ -65,6 +65,16 @@ pub struct RcptTo {
     pub orcpt: Option<String>,
 }
 
+/// What the client sent with `AUTH`, in base64: it may be its password, so `Debug` does not show it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct InitialResponse(pub String);
+
+impl std::fmt::Debug for InitialResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InitialResponse(…)")
+    }
+}
+
 /// A command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -75,7 +85,7 @@ pub enum Request {
     Rcpt { to: RcptTo },
     Data,
     Bdat { chunk_size: usize, is_last: bool },
-    Auth { mechanism: u64, initial_response: String },
+    Auth { mechanism: u64, initial_response: InitialResponse },
     StartTls,
     Rset,
     Noop,
@@ -402,7 +412,7 @@ fn auth(rest: &str) -> Result<Request, Error> {
         return Err(Error::SyntaxError { syntax: SYNTAX });
     }
     let initial_response = if initial == "=" { String::new() } else { initial.to_owned() };
-    Ok(Request::Auth { mechanism: mechanism(name), initial_response })
+    Ok(Request::Auth { mechanism: mechanism(name), initial_response: InitialResponse(initial_response) })
 }
 
 #[cfg(test)]
@@ -488,15 +498,15 @@ mod tests {
         assert!(one("BDAT 1 FIRST\r\n").is_err());
         assert_eq!(
             one("AUTH plain AGEAYg==\r\n"),
-            Ok(Request::Auth { mechanism: AUTH_PLAIN, initial_response: "AGEAYg==".into() })
+            Ok(Request::Auth { mechanism: AUTH_PLAIN, initial_response: InitialResponse("AGEAYg==".into()) })
         );
         assert_eq!(
             one("AUTH LOGIN =\r\n"),
-            Ok(Request::Auth { mechanism: AUTH_LOGIN, initial_response: String::new() })
+            Ok(Request::Auth { mechanism: AUTH_LOGIN, initial_response: InitialResponse(String::new()) })
         );
         assert_eq!(
             one("AUTH CRAM-MD5\r\n"),
-            Ok(Request::Auth { mechanism: AUTH_OTHER, initial_response: String::new() })
+            Ok(Request::Auth { mechanism: AUTH_OTHER, initial_response: InitialResponse(String::new()) })
         );
     }
 

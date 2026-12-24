@@ -160,7 +160,7 @@ async fn login(State(auth): State<Auth>, Query(query): Query<LoginQuery>) -> Res
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct CallbackQuery {
     #[serde(default)]
     code: Option<String>,
@@ -221,7 +221,7 @@ async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> Response {
     response
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct LogoutForm {
     logout_token: String,
 }

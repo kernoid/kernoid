@@ -7,8 +7,8 @@
 //! PKCS #8.
 //!
 //! This builds certificates; it does not check them – [`super::x509`] does, TLS through rustls. What it writes stays
-//! byte for byte the same for the same key, serial and input (until 0.8.6 `kernoid_accounts::certificate`; the
-//! certificates of x509-cert 0.2.5 before that are pinned in `tests/data/certificate`).
+//! byte for byte the same for the same key, serial and input (pinned in
+//! `tests/data/certificate`).
 
 use aws_lc_rs::{
     encoding::AsDer,
@@ -466,7 +466,7 @@ mod tests {
     const SERIAL: [u8; 16] =
         [0x41, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10];
 
-    /// The certificates and requests of `tests/data/certificate` were made by `kernoid_accounts::certificate` with
+    /// The certificates and requests of `tests/data/certificate` were made with
     /// x509-cert 0.2.5 (keys, serials and times fixed); kernoid's own encoding gives the same bytes, but for the times.
     #[test]
     fn what_x509_cert_made_is_made_again() {

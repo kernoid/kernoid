@@ -73,7 +73,7 @@ pub struct BindRequest {
     pub auth: BindAuth,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BindAuth {
     /// A password; empty for an anonymous or unauthenticated bind.
     Simple(String),
@@ -81,6 +81,17 @@ pub enum BindAuth {
         mechanism: String,
         credentials: Option<Vec<u8>>,
     },
+}
+
+impl std::fmt::Debug for BindAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BindAuth::Simple(_) => f.write_str("Simple(…)"),
+            BindAuth::Sasl { mechanism, .. } => {
+                f.debug_struct("Sasl").field("mechanism", mechanism).finish_non_exhaustive()
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

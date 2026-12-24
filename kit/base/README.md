@@ -5,7 +5,7 @@ The base of kernoid's foundation: the canonical encoding of JSON (RFC 8785, rest
 
 With the feature `log`, the event log of a space: device names, hybrid logical clocks, events of any kind, merging by
 union, the agreed order, the state, chains per device; checkpoints of a log – a Merkle tree over its events with
-inclusion proofs, and the ends of the devices' chains ([KPR 0013](https://github.com/kernoid/kernoid/blob/main/kpr/0013-signed-events.md)). Until 0.8.6 the crate `kernoid-log`.
+inclusion proofs, and the ends of the devices' chains ([KPR 0013](https://github.com/kernoid/kernoid/blob/main/kpr/0013-signed-events.md)).
 
 With the feature `cli`, the command line of a program: `kernoid_base::commands! {}` around enums and structs makes them
 readable from arguments and environment variables, with help, suggestions for mistyped names and exit codes – no

@@ -52,6 +52,12 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[cfg(test)]
 mod tests {
     #[test]
+    fn debug_of_a_key_shows_nothing() {
+        let key = super::SecretKey::generate(super::Kind::Compatible, &["anna@example.org"]).unwrap();
+        assert_eq!(format!("{key:?}"), "SecretKey(…)");
+    }
+
+    #[test]
     fn the_wkd_hash_is_the_drafts() {
         // The example of draft-koch-openpgp-webkey-service, 3.1: Joe.Doe@Example.ORG.
         assert_eq!(super::wkd_hash("Joe.Doe"), "iy9q119eutrkn8s1mk4r39qejnbu3n5q");

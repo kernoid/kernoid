@@ -293,16 +293,6 @@ impl<B: StreamBackend> Streams<B> {
             return Err(state_error("the space is kept at a relay (KPR 0012, 16)"));
         }
         let roster = self.roster(space)?;
-        for stream in self.store.streams(space)?.into_iter().filter(|stream| !stream.inbox) {
-            let named = self
-                .store
-                .stream_keys(space, &stream.stream)?
-                .get(&0)
-                .is_some_and(|root| root.identity(self.domain, space) == stream.stream);
-            if !named && roster.space_stream() != Some(&stream.stream) {
-                return Err(state_error("this space was begun with a version before 0.10: make a new one"));
-            }
-        }
         let store = self.peers()?;
         for record in roster.records() {
             store.add_peer_roster(record)?;
@@ -465,7 +455,7 @@ impl<B: StreamBackend> Streams<B> {
                     self.peers()?.add_peer_original(space, stream, &hash, None)?;
                 }
             }
-            Pending::Purge { .. } => self.purge_among_peers(space, stream)?,
+            Pending::Purge => self.purge_among_peers(space, stream)?,
         }
         Ok(())
     }

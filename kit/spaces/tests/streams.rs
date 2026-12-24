@@ -867,9 +867,7 @@ enum Do {
     LoseAnswer,
     /// The relay cannot be reached.
     Fail,
-    /// A refusal in words alone, as of a relay up to 0.10.0, at the time given.
-    Answer(u16, &'static str, Option<u64>),
-    /// A refusal with a code, without the time a browser does not show either.
+    /// A refusal.
     Say(u16, serde_json::Value),
     /// The relay's answer to `follow`, with at most so many records of a stream; it has `more` then.
     Shorten(usize),
@@ -905,16 +903,6 @@ impl Transport for Wire {
         headers: &[(&str, &str)],
         body: Option<Vec<u8>>,
     ) -> Result<(u16, Vec<u8>), String> {
-        self.send_dated(method, url, headers, body).map(|(status, body, _)| (status, body))
-    }
-
-    fn send_dated(
-        &self,
-        method: &str,
-        url: &str,
-        headers: &[(&str, &str)],
-        body: Option<Vec<u8>>,
-    ) -> Result<(u16, Vec<u8>, Option<u64>), String> {
         let rule = self
             .rule
             .lock()
@@ -922,24 +910,23 @@ impl Transport for Wire {
             .as_mut()
             .map_or(Do::Pass, |rule| rule(method, url, body.as_deref().unwrap_or_default()));
         match rule {
-            Do::Pass => self.inner.send_dated(method, url, headers, body),
+            Do::Pass => self.inner.send(method, url, headers, body),
             Do::LoseAnswer => {
                 self.inner.send(method, url, headers, body)?;
                 Err("the answer was lost".into())
             }
             Do::Fail => Err("offline".into()),
             Do::Shorten(most) => {
-                let (status, bytes, date) = self.inner.send_dated(method, url, headers, body)?;
+                let (status, bytes) = self.inner.send(method, url, headers, body)?;
                 let mut answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
                 for stream in answer["streams"].as_object_mut().unwrap().values_mut() {
                     let Some(records) = stream["records"].as_array_mut().filter(|r| r.len() > most) else { continue };
                     records.truncate(most);
                     stream["more"] = json!(true);
                 }
-                Ok((status, serde_json::to_vec(&answer).unwrap(), date))
+                Ok((status, serde_json::to_vec(&answer).unwrap()))
             }
-            Do::Say(status, answer) => Ok((status, answer.to_string().into_bytes(), None)),
-            Do::Answer(status, text, date) => Ok((status, json!({ "error": text }).to_string().into_bytes(), date)),
+            Do::Say(status, answer) => Ok((status, answer.to_string().into_bytes())),
         }
     }
 }
@@ -1042,6 +1029,39 @@ fn a_new_generation_that_breaks_off_goes_on() {
             }
         }
     }
+}
+
+#[test]
+fn what_was_sealed_again_leaves_no_gap() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    // The relay takes the phone's second record, but the phone never learns; then the stream gets a new generation.
+    house.phone.write(&space, &folder, &note("two")).unwrap();
+    house.phone_wire.does(|_, target, _| if target.ends_with("/records") { Do::LoseAnswer } else { Do::Pass });
+    let _ = house.phone.write(&space, &folder, &note("three"));
+    house.phone_wire.passes();
+    house.laptop.renew(&space, &folder).unwrap();
+    house.phone.sync(&space).unwrap();
+    house.phone.write(&space, &folder, &note("four")).unwrap();
+    for streams in [&mut house.laptop, &mut house.bob] {
+        let report = streams.sync(&space).unwrap();
+        assert_eq!((report.refused, report.missing), (0, 0), "{report:?}");
+        assert_eq!(titles(streams, &space, &folder), ["one", "two", "three", "four"]);
+    }
+}
+
+#[test]
+fn what_was_written_before_a_generation_of_ones_own_is_read() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    // The laptop makes a generation without having read what the phone wrote before it.
+    house.phone.write(&space, &folder, &note("two")).unwrap();
+    house.laptop.renew(&space, &folder).unwrap();
+    let report = house.laptop.sync(&space).unwrap();
+    assert_eq!((report.received, report.refused, report.missing), (1, 0, 0), "{report:?}");
+    assert_eq!(titles(&house.laptop, &space, &folder), ["one", "two"]);
 }
 
 #[test]
@@ -1151,7 +1171,7 @@ fn what_waits_for_another_device_does_not_wait_for_ever() {
     let (space, folder) = (house.space.clone(), house.folder.clone());
     house.phone_wire.does(|method, target, _| match method {
         "POST" if target.ends_with("/records") => {
-            Do::Answer(403, "the write token of the latest generation is needed", None)
+            Do::Say(403, json!({ "code": "generation", "error": "not the newest" }))
         }
         _ => Do::Pass,
     });
@@ -1179,12 +1199,7 @@ fn a_refusal_that_may_pass_is_not_final() {
         (503, "busy", true),
         (408, "too slow", true),
         (429, "slow down", true),
-        (413, "the space holds as much as it may on this relay", true),
-        (413, "the storage this relay has for spaces is used up", true),
-        (413, "the relay quota of the space's tenant is used up", true),
         (413, "request entity too large", true),
-        (409, "the space changed: ask again", true),
-        (413, "Failed to buffer the request body: length limit exceeded", false),
         (403, "not allowed", false),
         (400, "not a record", false),
     ]
@@ -1192,7 +1207,7 @@ fn a_refusal_that_may_pass_is_not_final() {
     .enumerate()
     {
         house.phone_wire.does(move |method, target, _| match method {
-            "POST" if target.ends_with("/records") => Do::Answer(status, text, None),
+            "POST" if target.ends_with("/records") => Do::Say(status, json!({ "error": text })),
             _ => Do::Pass,
         });
         let title = format!("note {n}");
@@ -1218,8 +1233,8 @@ fn a_refusal_is_told_by_its_code() {
         (403, json!({ "code": "generation", "latest": 1, "error": "zu alt" }), true),
         (413, json!({ "code": "too_large", "error": "the storage" }), false),
         (403, json!({ "code": "not_allowed", "error": "not with this token" }), false),
-        // A code of a later version: the words count.
-        (413, json!({ "code": "unheard_of", "error": "the storage this relay has for spaces is used up" }), true),
+        // A code this version does not know is as none.
+        (413, json!({ "code": "unheard_of", "error": "zu viel" }), true),
     ]
     .into_iter()
     .enumerate()
@@ -1343,25 +1358,6 @@ fn a_long_log_is_read_to_its_end() {
 }
 
 #[test]
-fn a_wrong_clock_is_not_a_removal() {
-    let Some(url) = relay() else { return };
-    let mut house = House::new(&url);
-    let space = house.space.clone();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    for (date, removed) in [(now + 3600, false), (now - 3600, false), (now + 20, true)] {
-        house.phone_wire.does(move |_, _, _| Do::Answer(401, "not signed by a device of this space", Some(date)));
-        let error = house.phone.sync(&space).unwrap_err();
-        assert_eq!(kernoid_spaces::streams::is_removed(&error), removed, "{error}");
-        assert_eq!(error.to_string().contains("clock"), !removed, "{error}");
-    }
-    house.phone_wire.passes();
-    house.phone.sync(&space).unwrap();
-    // The relay as it is answers with its time.
-    house.remove_bob();
-    assert!(kernoid_spaces::streams::is_removed(&house.bob.sync(&space).unwrap_err()));
-}
-
-#[test]
 fn an_invitation_is_good_for_a_day() {
     let Some(url) = relay() else { return };
     let mut house = House::new(&url);
@@ -1482,7 +1478,7 @@ fn a_code_is_kept_until_someone_came_in_with_it() {
     assert!(!state.contains("codes"), "not kept any longer than needed");
     // One the relay refused was never of use.
     house.laptop_wire.does(|method, _, _| match method {
-        "POST" => Do::Answer(403, "not allowed", None),
+        "POST" => Do::Say(403, json!({ "code": "not_allowed", "error": "not allowed" })),
         _ => Do::Pass,
     });
     assert!(house.laptop.add_person(&space, Some("Dora"), &[]).is_err());

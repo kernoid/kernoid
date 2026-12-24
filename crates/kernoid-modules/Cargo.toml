@@ -24,6 +24,9 @@ clamav = ["dep:bytes", "dep:tracing", "tokio/net", "tokio/io-util", "tokio/time"
 # Video conferences on a Jitsi server: rooms and the tokens kernoid issues for them.
 jitsi = ["dep:kernoid-codec", "dep:kernoid-crypt", "dep:getrandom", "dep:serde_json", "dep:sqlx", "dep:tracing", "dep:url"]
 
+[package.metadata.docs.rs]
+all-features = true
+
 [dependencies]
 axum = "0.8.9"
 futures-util = { version = "0.3.34", default-features = false }

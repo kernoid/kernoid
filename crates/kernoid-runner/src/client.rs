@@ -89,10 +89,16 @@ impl std::fmt::Debug for Credentials {
 }
 
 /// A token fetched with the client credentials grant, and until when to use it.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Fetched {
     endpoint: Option<String>,
     token: Option<(String, Instant)>,
+}
+
+impl std::fmt::Debug for Fetched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Fetched").field("endpoint", &self.endpoint).finish_non_exhaustive()
+    }
 }
 
 /// The largest answer read; a job's payload is most of it.
@@ -278,5 +284,16 @@ impl Client {
             response.error_for_status()?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_shows_no_secrets() {
+        let fetched = Fetched { endpoint: None, token: Some(("secret".into(), Instant::now())) };
+        assert!(!format!("{fetched:?}").contains("secret"));
     }
 }

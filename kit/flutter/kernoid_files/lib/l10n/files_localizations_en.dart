@@ -197,15 +197,6 @@ class FilesLocalizationsEn extends FilesLocalizations {
   String get lockedVault => 'Locked vault';
 
   @override
-  String get lockedFolder => 'Encrypted folder';
-
-  @override
-  String get lockedFile => 'Encrypted file';
-
-  @override
-  String get vaultMoveNo => 'Nothing moves into or out of a vault – only into the trash.';
-
-  @override
   String vaultKeysWaiting(String names) {
     return 'These can open the vault once they have a key of their own and you share it again: $names';
   }
@@ -341,7 +332,7 @@ class FilesLocalizationsEn extends FilesLocalizations {
 
   @override
   String get fileProviderHint =>
-      'Your stores as places of the system\'s file manager: files appear before they are downloaded and open when you need them. It has a login of its own – you sign in once more in the browser. Vaults stay locked there.';
+      'Your stores as places of the system\'s file manager: files appear before they are downloaded and open when you need them. It has a login of its own – you sign in once more in the browser. A vault opens there once you have opened it in the app.';
 
   @override
   String get fileProviderOn => 'Turn on';
@@ -360,16 +351,6 @@ class FilesLocalizationsEn extends FilesLocalizations {
   @override
   String get vaultWaiting =>
       'No member has given you access to this vault yet. Once one shares it with you again, it opens here.';
-
-  @override
-  String get vaultMoveOnto => 'Move onto a space';
-
-  @override
-  String get vaultMoveOntoConfirm =>
-      'Copy this vault into a new one beside it, kept end to end with post-quantum keys? The old vault stays until you remove it.';
-
-  @override
-  String get vaultMoved => 'Copied into a new vault. Check it, then remove the old one.';
 
   @override
   String get vaultTrash => 'Trash of the vault';

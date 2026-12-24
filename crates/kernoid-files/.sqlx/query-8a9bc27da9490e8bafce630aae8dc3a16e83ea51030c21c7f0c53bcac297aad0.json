@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE file_nodes SET parent_id = $3, name = $4, content_id = coalesce($5, content_id),\n                    size = coalesce($6, size), media_type = coalesce($7, media_type),\n                    executable = coalesce($8, executable), modified = coalesce($9, modified),\n                    accessed = coalesce($10, accessed), is_subscribed = coalesce($11, is_subscribed),\n                    changed = now()\n             WHERE id = $1 AND account_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Int8",
+        "Text",
+        "Bool",
+        "Timestamptz",
+        "Timestamptz",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8a9bc27da9490e8bafce630aae8dc3a16e83ea51030c21c7f0c53bcac297aad0"
+}

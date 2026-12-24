@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, parent_id, node_type, name, role, content_id, size, media_type, executable,\n                    created, modified, accessed, changed, is_subscribed, vault_id, vault_key, encrypted_name, space_id,\n                    trashed_from\n             FROM file_nodes WHERE account_id = $1 ORDER BY id",
+  "query": "SELECT id, parent_id, node_type, name, role, content_id, size, media_type, executable,\n                    created, modified, accessed, changed, is_subscribed, space_id,\n                    trashed_from\n             FROM file_nodes WHERE account_id = $1 ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -159,39 +159,6 @@
       },
       {
         "ordinal": 14,
-        "name": "vault_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "file_nodes",
-            "name": "vault_id"
-          }
-        }
-      },
-      {
-        "ordinal": 15,
-        "name": "vault_key",
-        "type_info": "Bytea",
-        "origin": {
-          "Table": {
-            "table": "file_nodes",
-            "name": "vault_key"
-          }
-        }
-      },
-      {
-        "ordinal": 16,
-        "name": "encrypted_name",
-        "type_info": "Bytea",
-        "origin": {
-          "Table": {
-            "table": "file_nodes",
-            "name": "encrypted_name"
-          }
-        }
-      },
-      {
-        "ordinal": 17,
         "name": "space_id",
         "type_info": "Text",
         "origin": {
@@ -202,7 +169,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 15,
         "name": "trashed_from",
         "type_info": "Uuid",
         "origin": {
@@ -234,11 +201,8 @@
       false,
       false,
       true,
-      true,
-      true,
-      true,
       true
     ]
   },
-  "hash": "0de8db0588a3f5c3cbd3cc869121406209c48ae3f2237d10f6a372bfee374c3d"
+  "hash": "c64eb51f10458899ec81eece83f94af052180c5946b07acb97381a99c9a6e860"
 }

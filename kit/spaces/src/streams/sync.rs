@@ -59,8 +59,21 @@ pub struct StreamsReport {
 struct Seen {
     /// The newest generation whose generation record was taken.
     begun: u32,
-    /// The identity of the last record of each device.
-    heads: BTreeMap<DeviceKeyId, Sha256Hash>,
+    /// The identities of each device's records.
+    records: BTreeMap<DeviceKeyId, BTreeSet<Sha256Hash>>,
+}
+
+impl Seen {
+    /// Whether a record shows that one before it was not handed out: it names one that was not, or none although its
+    /// author wrote here before. That another names the same one leaves no gap – a device whose record was taken without its
+    /// learning of it seals what it said again when the stream got a new generation meanwhile (KPR 0012, 11).
+    fn lacks_one_before(&self, record: &StreamRecord) -> bool {
+        let known = self.records.get(&record.author);
+        match &record.previous {
+            Some(previous) => !known.is_some_and(|known| known.contains(previous)),
+            None => known.is_some(),
+        }
+    }
 }
 
 enum Taken {
@@ -172,15 +185,8 @@ impl<B: StreamBackend> Streams<B> {
         let client = Client::new(&self.transport, &relay, self.domain, &keys);
         let mut report = StreamsReport::default();
         let before = self.store.roster(self.domain, space)?;
-        // A device that came to the space before 0.7.0 knows it by the roster it holds.
         if state.founding.is_none() {
-            let Some(founding) = before.founding() else {
-                return Err(state_error(
-                    "asked to join with an invitation that does not name the roster: ask for a new one",
-                ));
-            };
-            state.founding = Some(founding.hex());
-            self.save_state(space, &state)?;
+            return Err(state_error("this device does not know what the space's roster begins with"));
         }
         let mut roster = match self.fetch_roster(&client, space, &before, state.founding.as_deref()) {
             // The relay hands the roster to the space's devices alone: one it no longer knows was removed.
@@ -393,14 +399,13 @@ impl<B: StreamBackend> Streams<B> {
                         self.store.set_position(space, &stream, position)?;
                         continue;
                     };
-                    let seen = self.seen(space, &stream, &mut seen)?;
+                    let seen = self.seen(space, &stream, position, &mut seen)?;
                     // A generation that has ended in the relay's order: what is of it after that is written with a key
                     // someone was to lose, and not taken.
                     let ended = record.kind != RecordKind::Sealed
                         && record.kind != RecordKind::Generation
                         && seen.begun > record.generation;
-                    // The record its author wrote here before is the one this device saw last of it – or one is missing.
-                    let missing = author.id != me && seen.heads.get(&author.id) != record.previous.as_ref();
+                    let missing = author.id != me && seen.lacks_one_before(&record);
                     let taken = if ended {
                         Taken::Refused
                     } else {
@@ -430,7 +435,7 @@ impl<B: StreamBackend> Streams<B> {
                     if missing {
                         report.missing += 1;
                     }
-                    seen.heads.insert(author.id, record.id);
+                    seen.records.entry(author.id).or_default().insert(record.id);
                     if record.kind == RecordKind::Generation && !refused {
                         seen.begun = seen.begun.max(record.generation);
                     }
@@ -470,21 +475,26 @@ impl<B: StreamBackend> Streams<B> {
         )
     }
 
-    /// What the records this node keeps of a stream say – read once a round.
+    /// What the records this node keeps of a stream before a position say – read once a round. What it wrote itself may
+    /// lie beyond what it has read: a generation of its own ends nothing that the relay had before it.
     fn seen<'s>(
         &self,
         space: &SpaceId,
         stream: &StreamId,
+        before: i64,
         seen: &'s mut Option<Seen>,
     ) -> Result<&'s mut Seen, SyncError> {
         if seen.is_none() {
             let mut known = Seen::default();
-            for (_, canonical) in self.store.stream_records(space, stream)? {
+            for (position, canonical) in self.store.stream_records(space, stream)? {
+                if position >= before {
+                    break;
+                }
                 let Ok(record) = from_root::<StreamRecord>(&canonical) else { continue };
                 if record.kind == RecordKind::Generation {
                     known.begun = known.begun.max(record.generation);
                 }
-                known.heads.insert(record.author, record.id);
+                known.records.entry(record.author).or_default().insert(record.id);
             }
             *seen = Some(known);
         }

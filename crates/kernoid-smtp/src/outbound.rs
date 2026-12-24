@@ -108,13 +108,24 @@ enum Tls {
     Dane { tlsa: crate::dane::Tlsa, names: Vec<String> },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct Hop {
     host: String,
     addresses: Vec<SocketAddr>,
     implicit_tls: bool,
     tls: Tls,
     credentials: Option<(String, String)>,
+}
+
+impl std::fmt::Debug for Hop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hop")
+            .field("host", &self.host)
+            .field("addresses", &self.addresses)
+            .field("implicit_tls", &self.implicit_tls)
+            .field("tls", &self.tls)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]

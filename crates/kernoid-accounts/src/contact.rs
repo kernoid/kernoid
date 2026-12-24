@@ -32,13 +32,23 @@ pub struct Contact {
 }
 
 /// A code to send to the address it confirms; it is never stored.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CodeToSend {
     pub tenant: Uuid,
     pub email: String,
     /// What to write in.
     pub language: String,
     pub code: String,
+}
+
+impl std::fmt::Debug for CodeToSend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CodeToSend")
+            .field("tenant", &self.tenant)
+            .field("email", &self.email)
+            .field("language", &self.language)
+            .finish_non_exhaustive()
+    }
 }
 
 fn code_hash(code: &str) -> Vec<u8> {

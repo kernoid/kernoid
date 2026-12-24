@@ -62,7 +62,7 @@ For an app of your own, change `org.example.todo` everywhere: in `lib/main.dart`
 | nothing but an error at kernoid | the redirect URI is not registered exactly so |
 | “kernoid cannot be reached” | the address is wrong, or not `https://` (`http` goes for `localhost` only) |
 | “this login has no account with urn:ietf:params:jmap:tasks” | this kernoid has no tasks yet, or its calendars are off |
-| “log in (401)” after the login | this kernoid does not know the scope `urn:kernoid:data:tasks`: it is older than 0.10.0 |
+| “log in (401)” after the login | this kernoid does not know the scope `urn:kernoid:data:tasks` |
 
 ## What it leaves out
 

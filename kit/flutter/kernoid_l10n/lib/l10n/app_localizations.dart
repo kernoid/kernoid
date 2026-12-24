@@ -853,30 +853,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'It concerns your security: the email always comes.'**
   String get noticeSecurity;
-
-  /// No description provided for @noticeTaskAlert.
-  ///
-  /// In en, this message translates to:
-  /// **'Reminders of tasks'**
-  String get noticeTaskAlert;
-
-  /// No description provided for @noticePasswordSet.
-  ///
-  /// In en, this message translates to:
-  /// **'Your password was set anew'**
-  String get noticePasswordSet;
-
-  /// No description provided for @noticeLinkArrivals.
-  ///
-  /// In en, this message translates to:
-  /// **'Files added through a link of yours'**
-  String get noticeLinkArrivals;
-
-  /// No description provided for @noticeWebhookPaused.
-  ///
-  /// In en, this message translates to:
-  /// **'A webhook gets nothing any more'**
-  String get noticeWebhookPaused;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

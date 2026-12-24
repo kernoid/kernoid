@@ -515,8 +515,8 @@ async fn a_deactivated_account_gets_nothing_from_a_vault(pool: PgPool) {
         .await
         .unwrap();
     sqlx::query!(
-        "INSERT INTO file_nodes (id, account_id, node_type, name, created, modified, accessed, vault_id, space_id)
-         VALUES ($1, $2, 'directory', 'k-vault', now(), now(), now(), $1, $3)",
+        "INSERT INTO file_nodes (id, account_id, node_type, name, created, modified, accessed, space_id)
+         VALUES ($1, $2, 'directory', 'k-vault', now(), now(), now(), $3)",
         vault,
         account,
         space.as_str(),

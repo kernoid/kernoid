@@ -102,14 +102,8 @@ done
 curl -fsS "http://127.0.0.1:$port/readyz" >/dev/null || { tail -n 30 "$work/server.log"; fail "kernoid did not get ready"; }
 
 export KERNOID_TEST_SERVER="http://$host:$port" KERNOID_TEST_ADDRESS=alice@firma.test KERNOID_TEST_PASSWORD="$password"
-# OpenPGP vaults (KPR 0006, 6), which nothing makes any more, are put into the database by the tests.
-if [ -n "${PSQL:-}" ]; then
-    export KERNOID_TEST_PSQL="$PSQL -d $name -v ON_ERROR_STOP=1 -q"
-else
-    export KERNOID_TEST_PSQL="psql '$url' -v ON_ERROR_STOP=1 -q"
-fi
 export KERNOID_TEST_VAULT_ADDRESS=bob@firma.test KERNOID_TEST_VAULT_PASSWORD="$password"
-# Vaults on spaces (KPR 0006, 10): Carol is made a member of Alice's vault.
+# Vaults (KPR 0006, 6): Carol is made a member of Alice's vault.
 export KERNOID_TEST_SPACE_ADDRESS=carol@firma.test KERNOID_TEST_GROUP_ADDRESS=dave@firma.test
 # The system's file manager on a vault on a space: Erin's.
 export KERNOID_TEST_SHELL_ADDRESS=erin@firma.test

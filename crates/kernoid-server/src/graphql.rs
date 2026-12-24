@@ -254,7 +254,7 @@ impl From<kernoid_accounts::passkey::Challenge> for PasskeyChallenge {
     }
 }
 
-#[derive(Debug, SimpleObject)]
+#[derive(SimpleObject)]
 pub struct TotpSetup {
     /// The secret in base32.
     secret: String,
@@ -307,14 +307,14 @@ pub struct IdentityProviderSummary {
     name: String,
 }
 
-#[derive(Debug, SimpleObject)]
+#[derive(SimpleObject)]
 pub struct ExchangedIdpLogin {
     session: CreatedSession,
     /// The auth request the login was for – finish it next.
     auth_request: Option<String>,
 }
 
-#[derive(Debug, SimpleObject)]
+#[derive(SimpleObject)]
 pub struct CreatedSession {
     id: String,
     /// The session token: shown this once, sent as `Authorization: Bearer <token>`.

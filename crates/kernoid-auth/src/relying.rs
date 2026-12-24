@@ -161,13 +161,19 @@ impl Principal {
 }
 
 /// A login this browser started: kept by the program until the provider sends the browser back (in a cookie).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pending {
     pub state: String,
     pub nonce: String,
     pub verifier: String,
     /// Where to go after the login – a path of the program.
     pub next: String,
+}
+
+impl std::fmt::Debug for Pending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pending").field("next", &self.next).finish_non_exhaustive()
+    }
 }
 
 impl Pending {
@@ -189,13 +195,19 @@ pub struct Start {
 }
 
 /// A finished login.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Login {
     pub principal: Principal,
     /// For logging out at the provider (`id_token_hint`).
     pub id_token: String,
     pub access_token: Option<String>,
     pub refresh_token: Option<String>,
+}
+
+impl std::fmt::Debug for Login {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Login").field("principal", &self.principal).finish_non_exhaustive()
+    }
 }
 
 /// Whom a logout token ends: every session of `subject`, or the one login `session`.

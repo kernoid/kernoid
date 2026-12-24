@@ -29,8 +29,7 @@ import 'l10n/files_text.dart';
 /// list), and for each node what the user may do with it: view, share, link, versions, copy or move (on desktops also
 /// by dragging it onto a directory or a step of the trail), rename, delete into the trash. In the system's file
 /// manager they come through the native shells (docs/plan.md, 5). Vaults (KPR 0006, 6) are folders only their
-/// members read: names and contents are encrypted here, with the account's key unlocked; links, versions and copies
-/// of what is in one are not offered, as in the web app. **OPEN**: uploading whole directories.
+/// members read, shown by [SpaceVaultView]; links and copies of one are not offered, as in the web app.
 class FilesPage extends StatefulWidget {
   const FilesPage({super.key, required this.account});
 
@@ -80,9 +79,6 @@ class _FilesPageState extends State<FilesPage> {
   /// Vaults can be made here, each on a space: the server names a relay for them and the login is by token.
   bool _spaceVaults = false;
 
-  /// The vault the directory shown lies in, if any.
-  String? get _vaultHere => _path.lastOrNull?.vault;
-
   /// Nodes are dragged with a mouse; on phones a touch scrolls, and moving goes through the menu.
   static bool get _dragging => switch (defaultTargetPlatform) {
     TargetPlatform.iOS || TargetPlatform.android => false,
@@ -110,7 +106,7 @@ class _FilesPageState extends State<FilesPage> {
       await openVaults(widget.account);
       if (mounted) setState(() => _spaceVaults = widget.account.spaceVaults());
     } catch (_) {
-      // Without the vaults' store no vault is made here; OpenPGP vaults open as before.
+      // Without the vaults' store no vault is made or opened here.
     }
   }
 
@@ -268,17 +264,8 @@ class _FilesPageState extends State<FilesPage> {
     final name = await askText(context, title: l.newFolder, confirm: l.create, label: l.filesText.newFolderName);
     if (name == null) return;
     final store = _store!;
-    final (vault, parent) = (_vaultHere, _path.lastOrNull?.id);
-    await _run(
-      () => vault != null && parent != null
-          ? widget.account.createDirectoryInVault(
-              accountId: store.accountId,
-              vaultId: vault,
-              parentId: parent,
-              name: name,
-            )
-          : widget.account.createDirectory(accountId: store.accountId, parentId: parent, name: name),
-    );
+    final parent = _path.lastOrNull?.id;
+    await _run(() => widget.account.createDirectory(accountId: store.accountId, parentId: parent, name: name));
   }
 
   Future<void> _newVault() async {
@@ -317,23 +304,6 @@ class _FilesPageState extends State<FilesPage> {
     });
   }
 
-  /// Copies an OpenPGP vault into a new vault on a space beside it; the old one stays until it is removed.
-  Future<void> _moveOnto(FileNode node) async {
-    final l = AppLocalizations.of(context);
-    final messenger = KToast.of(context);
-    final sure = await confirmAction(
-      context,
-      text: l.filesText.vaultMoveOntoConfirm,
-      confirm: l.filesText.vaultMoveOnto,
-    );
-    if (!sure) return;
-    final store = _store!;
-    await _run(() async {
-      await widget.account.moveVault(accountId: store.accountId, vaultId: node.id);
-      messenger.show(l.filesText.vaultMoved);
-    });
-  }
-
   Future<void> _upload() async {
     final picked = await openFiles();
     if (picked.isEmpty || !mounted) return;
@@ -362,7 +332,7 @@ class _FilesPageState extends State<FilesPage> {
     setState(() => _uploads = []);
     final done = Completer<void>();
     widget.account
-        .uploadFiles(accountId: store.accountId, parentId: parent, vaultId: _vaultHere, paths: paths)
+        .uploadFiles(accountId: store.accountId, parentId: parent, paths: paths)
         .listen(
           (p) {
             if (!mounted || p.index > _uploads.length) return;
@@ -391,12 +361,7 @@ class _FilesPageState extends State<FilesPage> {
     );
     if (name == null || name == node.name) return;
     final store = _store!;
-    final vault = node.vault;
-    await _run(
-      () => vault != null
-          ? widget.account.renameInVault(accountId: store.accountId, vaultId: vault, id: node.id, name: name)
-          : widget.account.renameFile(accountId: store.accountId, id: node.id, name: name),
-    );
+    await _run(() => widget.account.renameFile(accountId: store.accountId, id: node.id, name: name));
   }
 
   Future<void> _delete(FileNode node) async {
@@ -445,12 +410,6 @@ class _FilesPageState extends State<FilesPage> {
   Future<void> _moveInto(FileNode node, FileNode? directory) async {
     final target = directory?.id;
     if (node.id == target || node.parentId == target) return;
-    // Nothing moves into, out of or between vaults – but into the trash, which deleting needs.
-    if (node.vault != directory?.vault && directory?.id != _trash?.id) {
-      final l = AppLocalizations.of(context);
-      KToast.of(context).show(l.filesText.vaultMoveNo);
-      return;
-    }
     final store = _store!;
     await _run(
       () => widget.account.copyFile(
@@ -474,20 +433,9 @@ class _FilesPageState extends State<FilesPage> {
     );
   }
 
-  /// A file into `directory` – from a vault decrypted here.
+  /// A file into `directory`.
   Future<String> _fetch(FileNode node, String directory) {
     final store = _store!;
-    final vault = node.vault;
-    if (vault != null) {
-      return widget.account.downloadFromVault(
-        accountId: store.accountId,
-        vaultId: vault,
-        id: node.id,
-        blobId: node.blobId!,
-        name: node.name,
-        directory: directory,
-      );
-    }
     return widget.account.download(
       accountId: store.accountId,
       blobId: node.blobId!,
@@ -497,28 +445,14 @@ class _FilesPageState extends State<FilesPage> {
     );
   }
 
-  void _save(FileNode node) => node.vault != null
-      ? _saveFromVault(node)
-      : saveBlob(
-          context,
-          widget.account,
-          accountId: _store!.accountId,
-          blobId: node.blobId!,
-          name: node.name,
-          mediaType: node.mediaType ?? 'application/octet-stream',
-        );
-
-  Future<void> _saveFromVault(FileNode node) async {
-    final messenger = KToast.of(context);
-    final l = AppLocalizations.of(context);
-    try {
-      final directory = await saveDirectory();
-      final path = await _fetch(node, directory);
-      messenger.show(l.savedTo(path));
-    } catch (error) {
-      messenger.show(failureText(l, error));
-    }
-  }
+  void _save(FileNode node) => saveBlob(
+    context,
+    widget.account,
+    accountId: _store!.accountId,
+    blobId: node.blobId!,
+    name: node.name,
+    mediaType: node.mediaType ?? 'application/octet-stream',
+  );
 
   /// What can be done with a node, at the point of a right click, a long press or its button.
   Future<void> _menu(FileNode node, Offset position, [List<FileNode>? path]) async {
@@ -526,26 +460,20 @@ class _FilesPageState extends State<FilesPage> {
     final rights = _rightsOf(node, path);
     final store = _store!;
     final deleteForGood = _deletesForGood(node);
-    // In a vault: no links, versions or copies (KPR 0006, 6); a vault is shared as a whole; locked, only deleting.
-    final plain = node.vault == null;
-    final open = !node.locked;
-    final onSpace = node.space != null;
+    // A vault: no links or copies (KPR 0006, 6); its name lives in its space.
+    final vault = node.space != null;
     final choice = await showPointMenu<String>(
       context,
       position: position,
       items: [
-        if (!node.isDirectory && open) ('open', KIcons.eye, l.open, false),
-        if (!node.isDirectory && open) ('save', KIcons.download, l.save, false),
-        if (node.isDirectory && rights.share && node.role == null && (plain || node.isVault) && open)
-          ('share', KIcons.share2, l.filesText.share, false),
-        if (_links && rights.share && node.role == null && plain) ('link', KIcons.link, l.filesText.link, false),
-        if (!node.isDirectory && plain) ('versions', KIcons.history, l.filesText.versions, false),
-        if (node.role == null && plain) ('copy', KIcons.copy, l.filesText.copyOrMove, false),
-        if (node.isVault && !onSpace && _spaceVaults && open && (_e2e?.unlocked ?? false))
-          ('moveOnto', KIcons.folderSync, l.filesText.vaultMoveOnto, false),
-        if (rights.rename && node.role == null && open && !onSpace) ('rename', KIcons.pencil, l.rename, false),
-        if (rights.rename && onSpace && _spaceNames.containsKey(node.id))
-          ('renameVault', KIcons.pencil, l.rename, false),
+        if (!node.isDirectory) ('open', KIcons.eye, l.open, false),
+        if (!node.isDirectory) ('save', KIcons.download, l.save, false),
+        if (node.isDirectory && rights.share && node.role == null) ('share', KIcons.share2, l.filesText.share, false),
+        if (_links && rights.share && node.role == null && !vault) ('link', KIcons.link, l.filesText.link, false),
+        if (!node.isDirectory) ('versions', KIcons.history, l.filesText.versions, false),
+        if (node.role == null && !vault) ('copy', KIcons.copy, l.filesText.copyOrMove, false),
+        if (rights.rename && node.role == null && !vault) ('rename', KIcons.pencil, l.rename, false),
+        if (rights.rename && vault && _spaceNames.containsKey(node.id)) ('renameVault', KIcons.pencil, l.rename, false),
         if (rights.delete && node.role == null)
           ('delete', KIcons.trash2, deleteForGood ? l.filesText.deleteFileForGood : l.delete, true),
       ],
@@ -564,8 +492,6 @@ class _FilesPageState extends State<FilesPage> {
         if (await versionsDialog(context, widget.account, store.accountId, node)) await _load();
       case 'copy':
         await _copy(node);
-      case 'moveOnto':
-        await _moveOnto(node);
       case 'renameVault':
         await _renameVault(node);
       case 'rename':
@@ -591,7 +517,7 @@ class _FilesPageState extends State<FilesPage> {
           tooltip: l.newFolder,
           onPressed: _busy ? null : _newFolder,
         ),
-        if (_vaultHere == null && _spaceVaults && (_e2e?.vaultsAllowed ?? false))
+        if (_spaceVaults && (_e2e?.vaultsAllowed ?? false))
           KIconButton(
             key: const ValueKey('new-vault'),
             icon: KIcons.folderLock,
@@ -645,7 +571,8 @@ class _FilesPageState extends State<FilesPage> {
                 hint: l.filesText.searchFiles,
               ),
               if (_uploads.isNotEmpty) _Uploads(uploads: _uploads),
-              if (!(_e2e?.unlocked ?? false) && (_vaultHere != null || (_nodes ?? const []).any((n) => n.locked)))
+              if (_e2e?.unlocked == false &&
+                  (_nodes ?? const []).any((n) => n.space != null && !_spaceNames.containsKey(n.id)))
                 LockedNote(name: 'vault', text: l.filesText.vaultLocked, onUnlock: _unlock),
               Expanded(
                 child: DropTarget(
@@ -747,17 +674,7 @@ class _FilesPageState extends State<FilesPage> {
       onRefresh: _load,
       child: ListView(
         children: [
-          for (final n in nodes)
-            _row(
-              l,
-              k,
-              n,
-              onOpen: () => n.locked && !n.isDirectory
-                  ? _unlock()
-                  : n.isDirectory
-                  ? _open(_store!, [..._path, n])
-                  : _view(n),
-            ),
+          for (final n in nodes) _row(l, k, n, onOpen: () => n.isDirectory ? _open(_store!, [..._path, n]) : _view(n)),
         ],
       ),
     );
@@ -773,11 +690,7 @@ class _FilesPageState extends State<FilesPage> {
   }) {
     final details =
         subtitle ??
-        [
-          // In a vault the server only knows the size of the encrypted content, which is not the file's.
-          if (!n.isDirectory && n.vault == null) bytes(n.size),
-          if (n.modified != null) shortDate(context, n.modified!),
-        ].join(' · ');
+        [if (!n.isDirectory) bytes(n.size), if (n.modified != null) shortDate(context, n.modified!)].join(' · ');
     final row = GestureDetector(
       onSecondaryTapUp: (d) => _menu(n, d.globalPosition, path),
       onLongPressEnd: (d) => _menu(n, d.globalPosition, path),
@@ -787,10 +700,8 @@ class _FilesPageState extends State<FilesPage> {
         leading: Icon(
           n.role == 'trash'
               ? KIcons.trash2
-              : n.isVault
+              : n.space != null
               ? KIcons.folderLock
-              : n.locked
-              ? KIcons.lock
               : n.isDirectory
               ? KIcons.folder
               : fileIcon(n.mediaType),
@@ -805,10 +716,6 @@ class _FilesPageState extends State<FilesPage> {
                     ? l.trash
                     : n.space != null
                     ? (_spaceNames[n.id] ?? l.filesText.lockedVault)
-                    : n.locked
-                    ? (n.isVault
-                          ? l.filesText.lockedVault
-                          : (n.isDirectory ? l.filesText.lockedFolder : l.filesText.lockedFile))
                     : n.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -841,12 +748,7 @@ class _FilesPageState extends State<FilesPage> {
     Widget target = row;
     if (n.isDirectory) {
       target = DragTarget<FileNode>(
-        onWillAcceptWithDetails: (d) =>
-            d.data.id != n.id &&
-            n.mayAddChildren &&
-            !n.locked &&
-            n.space == null &&
-            (d.data.vault == n.vault || n.role == 'trash'),
+        onWillAcceptWithDetails: (d) => d.data.id != n.id && n.mayAddChildren && n.space == null,
         onAcceptWithDetails: (d) => _moveInto(d.data, n),
         builder: (context, candidates, _) => candidates.isEmpty
             ? row
@@ -859,7 +761,7 @@ class _FilesPageState extends State<FilesPage> {
               ),
       );
     }
-    if (!rights.rename || _busy || n.locked) return target;
+    if (!rights.rename || _busy) return target;
     return Draggable<FileNode>(
       data: n,
       feedback: _DragFeedback(name: n.name, directory: n.isDirectory),

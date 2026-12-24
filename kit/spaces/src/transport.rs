@@ -24,50 +24,6 @@ pub trait Transport: Threads {
         headers: &[(&str, &str)],
         body: Option<Vec<u8>>,
     ) -> Result<(u16, Vec<u8>), String>;
-
-    /// The same, with the relay's time – the answer's header `Date` ([`read_date`]), in seconds since 1970 – where the
-    /// transport sees it. From it a device tells that its clock is wrong from that it was removed.
-    #[allow(clippy::type_complexity)]
-    fn send_dated(
-        &self,
-        method: &str,
-        url: &str,
-        headers: &[(&str, &str)],
-        body: Option<Vec<u8>>,
-    ) -> Result<(u16, Vec<u8>, Option<u64>), String> {
-        self.send(method, url, headers, body).map(|(status, body)| (status, body, None))
-    }
-}
-
-/// Reads a header `Date` as servers write it today (RFC 9110, 5.6.7: `Sun, 06 Nov 1994 08:49:37 GMT`), in seconds since
-/// 1970; none for anything else.
-pub fn read_date(text: &str) -> Option<u64> {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let mut parts = text.trim().split(' ');
-    let (_, day, month) = (parts.next()?, parts.next()?, parts.next()?);
-    let (year, time, zone) = (parts.next()?, parts.next()?, parts.next()?);
-    if zone != "GMT" || parts.next().is_some() {
-        return None;
-    }
-    let number = |text: &str, below: u64| -> Option<u64> {
-        let digits = !text.is_empty() && text.len() <= 4 && text.bytes().all(|byte| byte.is_ascii_digit());
-        text.parse().ok().filter(|number| digits && *number < below)
-    };
-    let mut clock = time.split(':');
-    // 60: a leap second.
-    let (hour, minute, second) = (number(clock.next()?, 24)?, number(clock.next()?, 60)?, number(clock.next()?, 61)?);
-    if clock.next().is_some() {
-        return None;
-    }
-    let (day, year) = (number(day, 32)?, number(year, 10_000)?);
-    let month = MONTHS.iter().position(|name| *name == month)? as u64;
-    if day == 0 || year < 1970 {
-        return None;
-    }
-    // Days since 1970, in years that begin in March, so that the leap day is a year's last.
-    let (year, month) = if month < 2 { (year - 1, month + 10) } else { (year, month - 2) };
-    let days = year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + day - 1 - 719_468;
-    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
 }
 
 /// The transport of this platform: kernoid-http natively, none without the feature `native`.
@@ -149,16 +105,6 @@ impl Transport for Https {
         headers: &[(&str, &str)],
         body: Option<Vec<u8>>,
     ) -> Result<(u16, Vec<u8>), String> {
-        self.send_dated(method, url, headers, body).map(|(status, body, _)| (status, body))
-    }
-
-    fn send_dated(
-        &self,
-        method: &str,
-        url: &str,
-        headers: &[(&str, &str)],
-        body: Option<Vec<u8>>,
-    ) -> Result<(u16, Vec<u8>, Option<u64>), String> {
         let method = kernoid_http::Method::new(method).ok_or_else(|| format!("{method} is not a method"))?;
         let mut request = self.client.as_ref().map_err(Clone::clone)?.request(method, url);
         for (name, value) in headers {
@@ -170,9 +116,8 @@ impl Transport for Https {
         let exchange = async move {
             let response = request.send().await.map_err(|e| e.to_string())?;
             let status = response.status().as_u16();
-            let date = response.headers().get("date").and_then(read_date);
             let body = response.bytes(Self::MAX_RESPONSE).await.map_err(|e| format!("its answer: {e}"))?;
-            Ok((status, body.into(), date))
+            Ok((status, body.into()))
         };
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         self.runtime()?.spawn(async move {
@@ -217,31 +162,6 @@ mod tests {
         assert_eq!((status, body.as_slice()), (409, b"pong".as_slice()));
         let seen = String::from_utf8(server.join().unwrap()).unwrap().to_ascii_lowercase();
         assert!(seen.starts_with("put /v1/x http/1.1") && seen.contains("x-kernoid: 1"), "{seen}");
-    }
-
-    #[test]
-    fn an_answer_says_its_time() {
-        let answer = b"HTTP/1.1 401 Unauthorized\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
-        let (url, server) = serve_once(answer);
-        let https = Https::new(std::time::Duration::from_secs(10));
-        let answer = https.send_dated("PUT", &url, &[], Some(b"ping".to_vec())).unwrap();
-        assert_eq!(answer, (401, Vec::new(), Some(784_111_777)));
-        server.join().unwrap();
-        for (date, seconds) in [
-            ("Thu, 01 Jan 1970 00:00:00 GMT", Some(0)),
-            ("Tue, 29 Feb 2000 23:59:59 GMT", Some(951_868_799)),
-            ("Wed, 01 Mar 2000 00:00:00 GMT", Some(951_868_800)),
-            ("Wed, 23 Dec 2026 12:00:00 GMT", Some(1_798_027_200)),
-            ("Sunday, 06-Nov-94 08:49:37 GMT", None),
-            ("Sun, 06 Nov 1994 08:49:37 CET", None),
-            ("Sun, 00 Nov 1994 08:49:37 GMT", None),
-            ("Sun, 06 Nov 1994 24:49:37 GMT", None),
-            ("Sun, 06 Nov +994 08:49:37 GMT", None),
-            ("Sun, 01 Jan 1969 08:49:37 GMT", None),
-            ("", None),
-        ] {
-            assert_eq!(read_date(date), seconds, "{date}");
-        }
     }
 
     #[test]

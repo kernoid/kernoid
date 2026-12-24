@@ -9,7 +9,7 @@
 //! relay, being the account's kernoid, knows anyway. Making a
 //! vault and sharing it hand each account a **recovery code** of its person, encrypted to the account's OpenPGP key and
 //! kept by the server (`VaultKey/set`); any device of the account opens it with the account's key and comes in with it
-//! ([`Vaults::enter`]). Whoever added a person knew its code – as whoever wrapped an OpenPGP vault's key knew it.
+//! ([`Vaults::enter`]). Whoever added a person knew its code.
 //!
 //! A [`Vaults`] keeps its spaces in a store of its own on the device, sealed under a key the program keeps in the
 //! system's key store: as a whole ([`Vaults::open_sealed`]), or the secrets in it ([`Vaults::open`]).
@@ -51,17 +51,14 @@ fn stream(id: Option<&str>) -> Result<Option<kernoid_crypt::stream::StreamId>> {
 fn space_id(node: &FileNode) -> Result<kernoid_base::SpaceId> {
     node.space
         .as_deref()
-        .ok_or_else(|| Error::E2e("not a vault on a space".into()))?
+        .ok_or_else(|| Error::E2e("not a vault".into()))?
         .parse()
         .map_err(|_| Error::Protocol("a space's id that is not one".into()))
 }
 
 /// Whom something is shared with, person by person: a group's members in place of the group, each at its highest level.
 /// A group whose members cannot be seen stays, so that the caller can say it waits.
-pub(super) async fn with_members<L: Copy + Ord>(
-    client: &Client,
-    people: &[(Principal, L)],
-) -> Result<Vec<(Principal, L)>> {
+async fn with_members<L: Copy + Ord>(client: &Client, people: &[(Principal, L)]) -> Result<Vec<(Principal, L)>> {
     let (groups, mut people): (Vec<_>, Vec<_>) = people.iter().cloned().partition(|(p, _)| p.kind == "group");
     for (group, level) in groups {
         let Some(ids) = group.members.clone() else {
@@ -177,7 +174,7 @@ impl Vaults {
         name: &str,
     ) -> Result<String> {
         let own = e2e.need_unlocked()?.public();
-        let relay = relay_url(client).ok_or_else(|| Error::E2e("this server keeps no vaults on spaces".into()))?;
+        let relay = relay_url(client).ok_or_else(|| Error::E2e("this server keeps no vaults".into()))?;
         let founder =
             client.bearer().ok_or_else(|| Error::E2e("making a vault needs a login, not an app password".into()))?;
         let device = client.session.username.clone();
@@ -239,7 +236,7 @@ impl Vaults {
     /// Brings this device into the vault with a recovery code of the account's person – no key of the account needed.
     pub async fn enter_with_code(&self, client: &Client, node: &FileNode, code: [u8; 32]) -> Result<()> {
         let space = space_id(node)?;
-        let relay = relay_url(client).ok_or_else(|| Error::E2e("this server keeps no vaults on spaces".into()))?;
+        let relay = relay_url(client).ok_or_else(|| Error::E2e("this server keeps no vaults".into()))?;
         let name = client.session.username.clone();
         self.run(move |streams| streams.recover(&relay, &space, &RecoveryCode(code), Some(&name)).map(drop)).await
     }
@@ -449,64 +446,6 @@ impl Vaults {
         client.set(&USING, "VaultKey", account, change, json!({})).await?;
         Ok(())
     }
-
-    /// Copies an OpenPGP vault (KPR 0006, 6) into a new vault on a space beside it, with its name, directories, files
-    /// and members; returns the new vault's id. The OpenPGP vault stays until whoever moved it has checked the copy
-    /// and removes it (KPR 0006, 10).
-    pub async fn move_vault(&self, client: &Client, e2e: &mut E2e, account: &str, old: &FileNode) -> Result<String> {
-        let vault = old.vault.clone().filter(|vault| *vault == old.id && old.space.is_none());
-        let vault = vault.ok_or_else(|| Error::E2e("not an OpenPGP vault".into()))?;
-        let name = match &old.encrypted_name {
-            Some(sealed) => e2e.open_name(client, account, &vault, sealed).await,
-            None => None,
-        }
-        .ok_or_else(|| Error::E2e("the vault's key is not at hand".into()))?;
-        let id = self.create(client, e2e, account, old.parent_id.as_deref(), &name).await?;
-        let space = created_space(client, account, &id).await?;
-        let new = FileNode { id: id.clone(), space, ..old.clone() };
-        let mut pending: Vec<(String, Option<String>)> = vec![(vault.clone(), None)];
-        while let Some((directory, into)) = pending.pop() {
-            let mut children = crate::files::children(client, account, Some(&directory)).await?;
-            e2e.open_names(client, account, &mut children).await;
-            for child in children {
-                if child.is_directory() {
-                    let made = self.make_directory(&new, into.as_deref(), &child.name).await?;
-                    pending.push((child.id.clone(), Some(made)));
-                } else {
-                    let data = e2e.download_from(client, account, &child).await?;
-                    let media_type = child.media_type.as_deref();
-                    self.put_file(
-                        &new,
-                        into.as_deref(),
-                        &child.name,
-                        data,
-                        media_type,
-                        child.modified.as_deref(),
-                        None,
-                    )
-                    .await?;
-                }
-            }
-        }
-        let members = wrapped(client, account, &vault).await?.members;
-        let own = client.primary(FILENODE)?;
-        let others: Vec<&str> = members.iter().map(String::as_str).filter(|m| *m != own).collect();
-        if !others.is_empty() {
-            // The OpenPGP vault knew no levels: whoever had its key may edit.
-            let people: Vec<(Principal, Level)> =
-                crate::files::principals(client, &others).await?.into_iter().map(|p| (p, Level::Edit)).collect();
-            self.share(client, e2e, account, &new, &people).await?;
-        }
-        Ok(id)
-    }
-}
-
-/// The space a vault's directory names, as the server has it.
-async fn created_space(client: &Client, account: &str, id: &str) -> Result<Option<String>> {
-    let result = client
-        .call(&USING, "FileNode/get", json!({ "accountId": account, "ids": [id], "properties": ["kernoid:space"] }))
-        .await?;
-    Ok(result.pointer("/list/0/kernoid:space").and_then(Value::as_str).map(str::to_owned))
 }
 
 /// A recovery code encrypted to OpenPGP keys, base64.
@@ -518,8 +457,6 @@ fn seal_code(code: &RecoveryCode, to: &[&PublicKey]) -> Result<String> {
 struct Wrapped {
     #[serde(default)]
     sealed: Option<String>,
-    #[serde(default)]
-    members: Vec<String>,
 }
 
 async fn wrapped(client: &Client, account: &str, vault: &str) -> Result<Wrapped> {

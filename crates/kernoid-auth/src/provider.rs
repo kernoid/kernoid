@@ -94,7 +94,7 @@ pub async fn keys(client: &Client, metadata: &ProviderMetadata, allow_private: b
 }
 
 /// What the code exchange gives.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct TokenSet {
     pub id_token: String,
     #[serde(default)]
@@ -104,6 +104,12 @@ pub struct TokenSet {
     /// Seconds the access token lasts.
     #[serde(default)]
     pub expires_in: Option<u64>,
+}
+
+impl std::fmt::Debug for TokenSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenSet").field("expires_in", &self.expires_in).finish_non_exhaustive()
+    }
 }
 
 /// Exchanges an authorization code (with the PKCE verifier) at the provider's token endpoint; kernoid authenticates

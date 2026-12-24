@@ -120,8 +120,9 @@ class NoticeKind {
   final String programName;
   final String name;
 
-  /// What people choose it by, in the language asked for or another; none from a server older than 0.10.
-  final String? title;
+  /// What people choose it by, in the language asked for or another; without a title the program's name with
+  /// the kind's own.
+  final String title;
 
   /// The account chose for itself; otherwise the kind's default shows, which the tenant may have set differently.
   final bool own;
@@ -134,7 +135,7 @@ class NoticeKind {
     required this.program,
     required this.programName,
     required this.name,
-    this.title,
+    required this.title,
     required this.own,
     required this.choice,
     required this.security,

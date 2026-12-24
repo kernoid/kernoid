@@ -255,8 +255,7 @@ fn outlook() {
     assert!(text.starts_with("Hallo Anna,\r\n\r\nanbei das Angebot für März.\r\n\r\nGrüße Jürgen"), "{text:?}");
     let html = root.body_html(0).unwrap();
     assert!(html.contains("<p>anbei das Angebot für März.</p><img src=\"cid:image001.png@01DB0000.00000000\">"));
-    // What previews and search text read of the HTML part: kernoid-markup's text, paragraphs apart, lines not wrapped
-    // (until 0.8.6 kernoid-mime's own: "Hallo Anna,\nanbei das Angebot für März.\n").
+    // What previews and search text read of the HTML part: kernoid-markup's text, paragraphs apart, lines not wrapped.
     assert_eq!(root.html_body()[0].plain_text().as_deref(), Some("Hallo Anna,\n\nanbei das Angebot für März."));
     let attachments = root.attachments();
     assert_eq!(names(&attachments), ["image001.png", "Angebot März.pdf"]);

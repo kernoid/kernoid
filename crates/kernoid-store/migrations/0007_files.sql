@@ -38,31 +38,20 @@ CREATE TABLE file_nodes (
     -- Where a node lay before it went into a trash (KPR 0005, 4): while it is there it keeps the rights it had.
     trashed_from   uuid        REFERENCES file_nodes (id) ON DELETE SET NULL,
 
-    -- Vaults (KPR 0006, 6): directories whose content only their members can read. A vault's root holds the vault's
-    -- public key, which every writer encrypts to; each node inside names its vault, so that moves and copies across a
-    -- vault's boundary can be refused and WebDAV and the content search leave vaults out. Inside a vault the name is an
-    -- id the client chose, the real name an OpenPGP message of its own.
-    vault_key      bytea       CHECK (length(vault_key) <= 65536),
-    vault_id       uuid        REFERENCES file_nodes (id),
-    encrypted_name bytea       CHECK (length(encrypted_name) <= 16384),
-    -- A vault on a space (KPR 0006, 10): the account's apps keep it end to end on the relay. The store keeps only its
-    -- directory, naming the space; nothing lies in it, and its name is an id (the real one is in the space).
+    -- A vault (KPR 0006, 6): the space of the relay that holds it, on its directory. Nothing lies in the directory here,
+    -- and its name is an id (the real one is in the space).
     space_id       text        CHECK (space_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
 
     CHECK ((node_type = 'file') = (content_id IS NOT NULL AND size IS NOT NULL AND media_type IS NOT NULL
                                    AND executable IS NOT NULL)),
     CHECK (role IS NULL OR node_type = 'directory'),
-    CONSTRAINT file_nodes_vault_root
-        CHECK ((vault_key IS NULL AND space_id IS NULL) OR (node_type = 'directory' AND vault_id = id)),
-    CONSTRAINT file_nodes_vault_kind CHECK (vault_key IS NULL OR space_id IS NULL),
-    CONSTRAINT file_nodes_vault_names CHECK (vault_id IS NULL OR encrypted_name IS NOT NULL OR space_id IS NOT NULL)
+    CONSTRAINT file_nodes_vault CHECK (space_id IS NULL OR node_type = 'directory')
 );
 CREATE UNIQUE INDEX file_nodes_one_role ON file_nodes (account_id, role) WHERE role IS NOT NULL;
 -- Names are unique among siblings; NULLS NOT DISTINCT makes it hold at the top as well.
 CREATE UNIQUE INDEX file_nodes_unique_name ON file_nodes (account_id, parent_id, name) NULLS NOT DISTINCT;
 CREATE INDEX file_nodes_by_parent ON file_nodes (parent_id);
 CREATE INDEX file_nodes_by_origin ON file_nodes (trashed_from) WHERE trashed_from IS NOT NULL;
-CREATE INDEX file_nodes_by_vault ON file_nodes (vault_id) WHERE vault_id IS NOT NULL;
 CREATE UNIQUE INDEX file_nodes_by_space ON file_nodes (space_id) WHERE space_id IS NOT NULL;
 
 -- The contents of a file: the current one and earlier versions (KPR 0005, 5 and 6). The parts lie below prefix in
@@ -129,8 +118,8 @@ CREATE TABLE file_locks (
 CREATE INDEX file_locks_by_node ON file_locks (node_id);
 CREATE INDEX file_locks_by_expiry ON file_locks (expires_at);
 
--- The secret of a vault, sealed to the OpenPGP key of each account that may read it – by members' apps, never readable
--- by kernoid: the vault's secret key, or for a vault on a space the member's recovery code (KPR 0006, 6 and 10).
+-- Each member's recovery code of a vault's space, sealed to their account's OpenPGP key by a member's app – never
+-- readable by kernoid (KPR 0006, 6 and 10).
 CREATE TABLE file_vault_keys (
     vault_id   uuid        NOT NULL REFERENCES file_nodes (id) ON DELETE CASCADE,
     account_id uuid        NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,

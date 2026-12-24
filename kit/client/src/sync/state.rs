@@ -25,10 +25,9 @@ pub struct Node {
     pub blob: Option<String>,
     pub size: u64,
     pub role: Option<String>,
-    /// The vault the node lies in (its own id on a vault's root), and its name there encrypted.
+    /// The vault the node lies in (its own id on a vault's directory).
     pub vault: Option<String>,
-    pub sealed_name: Option<String>,
-    /// In a vault whose key was not at hand: `name` is only the node's id there.
+    /// A vault whose key was not at hand: `name` is only an id.
     pub locked: bool,
     /// A vault on a space (KPR 0006, 10): its space – on its directory, and on what lies in the space (whose nodes
     /// are its streams, not the store's).
@@ -67,49 +66,17 @@ impl State {
              CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS remote (
                  id TEXT PRIMARY KEY, parent TEXT, name TEXT NOT NULL, directory INTEGER NOT NULL, blob TEXT,
-                 size INTEGER NOT NULL, role TEXT);
+                 size INTEGER NOT NULL, role TEXT, vault TEXT, locked INTEGER NOT NULL, space TEXT);
              CREATE TABLE IF NOT EXISTS base (
                  path TEXT PRIMARY KEY, id TEXT NOT NULL, directory INTEGER NOT NULL, blob TEXT, size INTEGER NOT NULL,
-                 local_directory INTEGER NOT NULL, local_size INTEGER NOT NULL, local_modified TEXT NOT NULL);
+                 vault TEXT, local_directory INTEGER NOT NULL, local_size INTEGER NOT NULL,
+                 local_modified TEXT NOT NULL, local_file TEXT NOT NULL, local_made TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS downloads (path TEXT PRIMARY KEY, blob TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS uploads (
+                 path TEXT PRIMARY KEY, size INTEGER NOT NULL, modified TEXT NOT NULL, blobs TEXT NOT NULL,
+                 started INTEGER NOT NULL, session TEXT);
              CREATE TABLE IF NOT EXISTS unused (name TEXT PRIMARY KEY, age INTEGER NOT NULL);",
         )?;
-        // 1 (0.3.0): vaults, file ids, transfers.
-        let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version < 1 {
-            db.execute_batch(
-                "BEGIN;
-                 ALTER TABLE remote ADD COLUMN vault TEXT;
-                 ALTER TABLE remote ADD COLUMN sealed_name TEXT;
-                 ALTER TABLE remote ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;
-                 ALTER TABLE base ADD COLUMN vault TEXT;
-                 ALTER TABLE base ADD COLUMN local_file TEXT NOT NULL DEFAULT '0';
-                 CREATE TABLE downloads (path TEXT PRIMARY KEY, blob TEXT NOT NULL);
-                 CREATE TABLE uploads (
-                     path TEXT PRIMARY KEY, size INTEGER NOT NULL, modified TEXT NOT NULL, blobs TEXT NOT NULL,
-                     started INTEGER NOT NULL);
-                 PRAGMA user_version = 1;
-                 COMMIT;",
-            )?;
-        }
-        // 2 (0.5.1): vaults on spaces – the store is read whole once, so that their directories say their space.
-        let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version < 2 {
-            db.execute_batch(
-                "BEGIN;
-                 ALTER TABLE remote ADD COLUMN space TEXT;
-                 DELETE FROM meta WHERE key = 'state';
-                 PRAGMA user_version = 2;
-                 COMMIT;",
-            )?;
-        }
-        if version < 3 {
-            db.execute_batch(
-                "BEGIN;
-                 ALTER TABLE uploads ADD COLUMN session TEXT;
-                 PRAGMA user_version = 3;
-                 COMMIT;",
-            )?;
-        }
         Ok(State { db: Mutex::new(db) })
     }
 
@@ -127,17 +94,10 @@ impl State {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(super) fn forget_meta(&self, key: &str) -> Result<()> {
-        self.db().execute("DELETE FROM meta WHERE key = ?1", [key])?;
-        Ok(())
-    }
-
     pub fn remote(&self) -> Result<BTreeMap<String, Node>> {
         let db = self.db();
-        let mut query = db.prepare(
-            "SELECT id, parent, name, directory, blob, size, role, vault, sealed_name, locked, space FROM remote",
-        )?;
+        let mut query =
+            db.prepare("SELECT id, parent, name, directory, blob, size, role, vault, locked, space FROM remote")?;
         let rows = query.query_map([], |row| {
             Ok(Node {
                 id: row.get(0)?,
@@ -148,9 +108,8 @@ impl State {
                 size: row.get::<_, i64>(5)? as u64,
                 role: row.get(6)?,
                 vault: row.get(7)?,
-                sealed_name: row.get(8)?,
-                locked: row.get(9)?,
-                space: row.get(10)?,
+                locked: row.get(8)?,
+                space: row.get(9)?,
             })
         })?;
         let mut out = BTreeMap::new();
@@ -168,8 +127,8 @@ impl State {
         tx.execute("DELETE FROM remote", [])?;
         {
             let mut insert = tx.prepare(
-                "INSERT INTO remote (id, parent, name, directory, blob, size, role, vault, sealed_name, locked, space)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                "INSERT INTO remote (id, parent, name, directory, blob, size, role, vault, locked, space)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )?;
             for node in nodes.values() {
                 insert.execute(params![
@@ -181,7 +140,6 @@ impl State {
                     node.size as i64,
                     node.role,
                     node.vault,
-                    node.sealed_name,
                     node.locked,
                     node.space
                 ])?;
@@ -195,12 +153,14 @@ impl State {
     pub fn base(&self) -> Result<BTreeMap<RelPath, Base>> {
         let db = self.db();
         let mut query = db.prepare(
-            "SELECT path, id, directory, blob, size, local_directory, local_size, local_modified, vault, local_file
+            "SELECT path, id, directory, blob, size, local_directory, local_size, local_modified, vault, local_file,
+                    local_made
                  FROM base",
         )?;
         let rows = query.query_map([], |row| {
             let modified: String = row.get(7)?;
             let file: String = row.get(9)?;
+            let made: String = row.get(10)?;
             Ok((
                 row.get::<_, String>(0)?,
                 Base {
@@ -216,6 +176,7 @@ impl State {
                         size: row.get::<_, i64>(6)? as u64,
                         modified: modified.parse().unwrap_or_default(),
                         file: file.parse().unwrap_or_default(),
+                        made: made.parse().unwrap_or_default(),
                     },
                 },
             ))
@@ -236,8 +197,9 @@ impl State {
         {
             let mut insert = tx.prepare(
                 "INSERT INTO base
-                   (path, id, directory, blob, size, local_directory, local_size, local_modified, vault, local_file)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                   (path, id, directory, blob, size, local_directory, local_size, local_modified, vault, local_file,
+                    local_made)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )?;
             for (path, base) in base {
                 insert.execute(params![
@@ -250,7 +212,8 @@ impl State {
                     base.local.size as i64,
                     base.local.modified.to_string(),
                     base.remote.vault,
-                    base.local.file.to_string()
+                    base.local.file.to_string(),
+                    base.local.made.to_string()
                 ])?;
             }
         }
@@ -365,7 +328,6 @@ mod tests {
             size: 3,
             role: None,
             vault: Some("v".into()),
-            sealed_name: Some("c2VhbGVk".into()),
             locked: false,
             space: None,
         };
@@ -378,7 +340,7 @@ mod tests {
                 size: 3,
                 vault: Some("v".into()),
             },
-            local: Local { directory: false, size: 3, modified: 1_761_000_000_123_456_789, file: u64::MAX },
+            local: Local { directory: false, size: 3, modified: 1_761_000_000_123_456_789, file: u64::MAX, made: 5 },
         };
         state.set_base(&BTreeMap::from([("a.txt".to_owned(), base.clone())])).unwrap();
         drop(state);

@@ -8,7 +8,7 @@ use kernoid_base::{Bytes, Sha256Hash, SpaceId, from_root, to_root};
 use kernoid_crypt::pq::HybridKeys;
 use kernoid_crypt::signed;
 use kernoid_crypt::signed::Signed;
-use kernoid_crypt::stream::{Permission, PersonId, StreamId, StreamKey, StreamRecord, Token};
+use kernoid_crypt::stream::{Permission, PersonId, StreamId, StreamRecord, Token};
 use serde::{Deserialize, Serialize};
 
 use super::Streams;
@@ -91,13 +91,8 @@ pub(super) enum Pending {
     /// Parts of an original, sealed when they were kept and held in the store of originals.
     Original { parts: Vec<String> },
     /// A stream to remove at the relay: kept here, hidden, until that is done, so that it goes with the stream's newest
-    /// key then. Up to 0.9 the stream was forgotten at once and the entry carried the key of that moment.
-    Purge {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        generation: Option<u32>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        key: Option<Bytes>,
-    },
+    /// key then.
+    Purge,
 }
 
 impl Pending {
@@ -107,7 +102,7 @@ impl Pending {
             Pending::Event { .. } => "event",
             Pending::Link { .. } => "link",
             Pending::Original { .. } => "original",
-            Pending::Purge { .. } => "purge",
+            Pending::Purge => "purge",
         }
     }
 
@@ -312,8 +307,7 @@ impl<B: StreamBackend> Streams<B> {
         if changed { self.save_state(space, &state) } else { Ok(()) }
     }
 
-    /// Whether an entry the relay refused – after this device read what is new – may still be taken later. A relay
-    /// up to 0.10.0 says why in words alone, which are told apart here; what it says otherwise is meant for good.
+    /// Whether an entry the relay refused – after this device read what is new – may still be taken later.
     fn refusal(
         &self,
         space: &SpaceId,
@@ -321,46 +315,33 @@ impl<B: StreamBackend> Streams<B> {
         entry: &Outgoing,
         error: &SyncError,
     ) -> Result<Refusal, SyncError> {
-        let SyncError::Refused { status, code, message: text } = error else { return Ok(Refusal::Final) };
-        let latest = match code {
-            Some(RefusalCode::Full) => return Ok(Refusal::NoRoom),
-            Some(RefusalCode::Again) => return Ok(Refusal::ForNow),
-            Some(RefusalCode::Generation { latest }) => Some(*latest),
-            Some(_) => return Ok(Refusal::Final),
-            None => None,
-        };
-        Ok(match status {
-            // One request larger than the relay takes any is as large the next time.
-            413 if text.contains("length limit") => Refusal::Final,
-            413 if ["the space holds", "the storage", "quota"].iter().any(|full| text.contains(full)) => {
-                Refusal::NoRoom
-            }
+        let latest = match error {
+            SyncError::Refused { code: Some(RefusalCode::Full), .. } => return Ok(Refusal::NoRoom),
+            SyncError::Refused { code: Some(RefusalCode::Again), .. } => return Ok(Refusal::ForNow),
+            SyncError::Refused { code: Some(RefusalCode::Generation { latest }), .. } => *latest,
             // Whatever stands before the relay has limits of its own.
-            413 => Refusal::ForNow,
-            409 if text.contains("ask again") => Refusal::ForNow,
-            // The newest generation is one this device cannot open yet: whoever makes it links it last – unless this
-            // device may no longer write, or the stream is gone.
-            403 if latest.is_some() || text.contains("token") || text.contains("latest generation") => {
-                let permission = if entry.kind == "purge" { Permission::Purge } else { Permission::Write };
-                let stream = above(entry).unwrap_or_else(|| entry.stream.clone());
-                if self.may(space, permission).is_err()
-                    || !self.store.has_stream(space, &stream)?
-                    || !self.is_shown(space, &stream, &mut BTreeSet::new())?
-                {
-                    return Ok(Refusal::Final);
-                }
-                let (generation, key) = self.current(space, &stream)?;
-                // The relay says so, or the stream still opens with the key this device has.
-                if latest.flatten().is_some_and(|latest| latest > generation)
-                    || self.is_open_with(space, client, &stream, &key, generation)?
-                {
-                    Refusal::ForNow
-                } else {
-                    Refusal::Final
-                }
-            }
-            _ => Refusal::Final,
-        })
+            SyncError::Refused { code: None, status: 413, .. } => return Ok(Refusal::ForNow),
+            _ => return Ok(Refusal::Final),
+        };
+        // The newest generation is one this device cannot open yet: whoever makes it links it last – unless this
+        // device may no longer write, or the stream is gone.
+        let permission = if entry.kind == "purge" { Permission::Purge } else { Permission::Write };
+        let stream = above(entry).unwrap_or_else(|| entry.stream.clone());
+        if self.may(space, permission).is_err()
+            || !self.store.has_stream(space, &stream)?
+            || !self.is_shown(space, &stream, &mut BTreeSet::new())?
+        {
+            return Ok(Refusal::Final);
+        }
+        let (generation, key) = self.current(space, &stream)?;
+        // The relay says so, or the stream still opens with the key this device has.
+        if latest.is_some_and(|latest| latest > generation)
+            || self.is_open_with(space, client, &stream, &key, generation)?
+        {
+            Ok(Refusal::ForNow)
+        } else {
+            Ok(Refusal::Final)
+        }
     }
 
     /// Whether a stream is still shown to this device's person, as far as this device knows: whoever was taken out of the
@@ -498,16 +479,12 @@ impl<B: StreamBackend> Streams<B> {
                     )?;
                 }
             }
-            Pending::Purge { generation, key } => {
-                let (generation, key) = match (generation, key) {
-                    (Some(generation), Some(key)) => {
-                        let key = key.0.try_into().map_err(|_| state_error("not a key of a stream"))?;
-                        (generation, StreamKey(key))
-                    }
-                    _ if self.store.has_stream(space, stream)? => self.current(space, stream)?,
-                    // Done before: only the entry was left.
-                    _ => return Ok(()),
-                };
+            Pending::Purge => {
+                // Done before: only the entry was left.
+                if !self.store.has_stream(space, stream)? {
+                    return Ok(());
+                }
+                let (generation, key) = self.current(space, stream)?;
                 client.expect(
                     "DELETE",
                     &format!("/v2/spaces/{space}/streams/{stream}"),

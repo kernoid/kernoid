@@ -72,7 +72,7 @@ pub(crate) struct NewServiceSecret {
     pub(crate) secret: Option<Secret>,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[derive(Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "ServiceSecretCreated")]
 pub(crate) struct ServiceSecretCreated {
     #[serde(flatten)]

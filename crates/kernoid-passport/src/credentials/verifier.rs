@@ -56,7 +56,7 @@ const MAX_AGE: i64 = 5 * 60;
 const MAX_STATUS_TOKEN: usize = 4 << 20;
 
 /// A transaction started.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Started {
     pub id: Uuid,
     /// What the browser keeps to read the result; never shown to the wallet.
@@ -68,6 +68,17 @@ pub struct Started {
     /// `navigator.credentials.get` (protocol `openid4vp-v1-signed`).
     pub request: Option<String>,
     pub expires_at: Timestamp,
+}
+
+impl std::fmt::Debug for Started {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Started")
+            .field("id", &self.id)
+            .field("uri", &self.uri)
+            .field("request", &self.request)
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where a transaction stands.

@@ -1,28 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Files go where they were dropped, and into a vault only encrypted, whatever the page shows meanwhile.
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-const vault = vi.hoisted(() => ({ uploads: [] as unknown[][], directories: [] as unknown[][] }));
-vi.mock("../src/files/vault.js", () => ({
-  openNames: async (_jmap: unknown, _account: string, nodes: object[]) => nodes,
-  uploadInto: async (_jmap: unknown, account: string, id: string, parent: string, file: File, _progress: unknown, existing?: { id: string }) =>
-    void vault.uploads.push([account, id, parent, file.name, existing?.id]),
-  createDirectoryIn: async (_jmap: unknown, ...how: unknown[]) => void vault.directories.push(how),
-}));
+// Files go where they were dropped, whatever the page shows meanwhile.
+import { describe, expect, it } from "vitest";
 
 import { type Place, newDirectoryIn, uploadAll } from "../src/files/into.js";
 import type { Jmap } from "../src/jmap.js";
 
-beforeEach(() => Object.assign(vault, { uploads: [], directories: [] }));
-
 const nodes = [
   { id: "plans", "@type": "Directory", parentId: null, name: "Plans" },
-  { id: "safe", "@type": "Directory", parentId: null, name: "Safe", "kernoid:vault": "safe" },
-  { id: "inner", "@type": "Directory", parentId: "safe", name: "Inner", "kernoid:vault": "safe" },
   { id: "f1", "@type": "File", parentId: "plans", name: "a.txt" },
   { id: "f2", "@type": "File", parentId: null, name: "a.txt" },
   { id: "d1", "@type": "Directory", parentId: "plans", name: "b.txt" },
-  { id: "f3", "@type": "File", parentId: "inner", name: "b.txt" },
 ];
 
 function server(meanwhile: () => void = () => undefined) {
@@ -56,16 +43,6 @@ describe("files that are uploaded", () => {
       ["a", { create: { f: { parentId: "plans", name: "b.txt" } } }],
       ["a", { create: { f: { parentId: "plans", name: "c.txt" } } }],
     ]);
-    expect(vault.uploads).toEqual([]);
-  });
-
-  it("go into a vault encrypted, which the server says it is", async () => {
-    const { jmap, written } = server();
-    await uploadAll(jmap, { account: "a", directory: "inner" }, files, nothing);
-    expect(vault.uploads).toEqual([["a", "safe", "inner", "a.txt", undefined], ["a", "safe", "inner", "b.txt", "f3"], ["a", "safe", "inner", "c.txt", undefined]]);
-    await newDirectoryIn(jmap, { account: "a", directory: "safe" }, "New");
-    expect(vault.directories).toEqual([["a", "safe", "safe", "New"]]);
-    expect(written).toEqual([]);
   });
 
   it("go nowhere if the directory is gone", async () => {

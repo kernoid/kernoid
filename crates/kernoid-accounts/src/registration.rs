@@ -35,7 +35,7 @@ fn code_hash(code: &str) -> Vec<u8> {
 }
 
 /// What a person registers with.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct NewRegistration<'a> {
     /// Where the code goes; becomes the verified contact address.
     pub email: &'a str,
@@ -47,13 +47,34 @@ pub struct NewRegistration<'a> {
     pub username: Option<&'a str>,
 }
 
+impl std::fmt::Debug for NewRegistration<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewRegistration")
+            .field("email", &self.email)
+            .field("display_name", &self.display_name)
+            .field("native_address", &self.native_address)
+            .field("username", &self.username)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A registration waiting for its code; the code goes to `email` and is never stored.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Started {
     pub id: Uuid,
     pub tenant: Uuid,
     pub email: String,
     pub code: String,
+}
+
+impl std::fmt::Debug for Started {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Started")
+            .field("id", &self.id)
+            .field("tenant", &self.tenant)
+            .field("email", &self.email)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the login UI offers for registering at an instance.

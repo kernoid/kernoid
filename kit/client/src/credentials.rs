@@ -39,7 +39,6 @@ pub struct Wallet {
 }
 
 /// What an issuer gave for one configuration.
-#[derive(Debug)]
 pub struct Received {
     pub configuration_id: String,
     pub format: String,
@@ -48,6 +47,16 @@ pub struct Received {
     pub credentials: Vec<(String, SigningKey)>,
     /// For the notification endpoint, if the issuer wants one.
     pub notification_id: Option<String>,
+}
+
+impl std::fmt::Debug for Received {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Received")
+            .field("configuration_id", &self.configuration_id)
+            .field("format", &self.format)
+            .field("notification_id", &self.notification_id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// An issuer's endpoints, from its metadata and its authorization server's.

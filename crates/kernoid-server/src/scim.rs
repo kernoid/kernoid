@@ -426,7 +426,7 @@ fn emails(value: &Value) -> Vec<Address> {
 }
 
 /// What a PUT or PATCH changes of a user.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct UserChange {
     user_name: Option<String>,
     display_name: Option<String>,

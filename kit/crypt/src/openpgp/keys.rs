@@ -39,8 +39,14 @@ impl Kind {
 }
 
 /// An account's secret key, unlocked.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SecretKey(pub(crate) SignedSecretKey);
+
+impl std::fmt::Debug for SecretKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SecretKey(…)")
+    }
+}
 
 /// A public key – one's own or someone else's.
 #[derive(Debug, Clone)]

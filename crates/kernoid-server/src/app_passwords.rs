@@ -29,7 +29,7 @@ pub(crate) struct AppPasswordName {
     name: String,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct AppPasswordCreated {
     id: String,
     /// The app password – shown this once.

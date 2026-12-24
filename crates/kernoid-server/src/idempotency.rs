@@ -33,7 +33,7 @@ const REPLAYED: HeaderName = HeaderName::from_static("idempotent-replayed");
 const MAX_KEY: usize = 128;
 
 /// What the handlers said about the request being answered.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Said {
     administrative: Cell<bool>,
     personal: Cell<bool>,

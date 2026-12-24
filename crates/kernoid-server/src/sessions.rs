@@ -60,7 +60,7 @@ where
     }
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct CreateSession {
     /// The login name: an address of the account.
     address: String,
@@ -94,7 +94,7 @@ impl From<AccountInfo> for AccountView {
     }
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct SessionCreated {
     id: String,
     /// The session token: shown this once, sent as `Authorization: Bearer <token>`. Left out when the session is kept
@@ -259,7 +259,7 @@ pub(crate) async fn terminate_other(
     }
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct PasswordChange {
     current_password: String,
     new_password: String,

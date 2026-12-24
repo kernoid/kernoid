@@ -100,7 +100,6 @@ impl App {
                         size: (!e.directory).then_some(e.size),
                         media_type: e.media_type,
                         modified: e.modified,
-                        vault: Some(vault.id.clone()),
                         space: vault.space.clone(),
                         ..FileNode::default()
                     })
@@ -129,7 +128,7 @@ impl App {
         let parent = self.files.path.last().map(|n| n.id.clone());
         if let Some(mut nodes) = self.attempt(|app| block(files::children(&app.client, &store, parent.as_deref()))) {
             // A vault on a space is named in its space: known once this computer has it.
-            if nodes.iter().any(|n| n.space.is_some() && n.vault.as_deref() == Some(n.id.as_str()))
+            if nodes.iter().any(|n| n.space.is_some())
                 && let Some(vaults) = self.vaults()
             {
                 for node in nodes.iter_mut().filter(|n| n.space.is_some()) {

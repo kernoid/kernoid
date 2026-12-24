@@ -12,9 +12,6 @@ use kernoid_client::sync::{
 };
 use kernoid_client::{Client, FILENODE, Options, files};
 
-#[path = "support/old_vault.rs"]
-mod old_vault;
-
 async fn client() -> Option<Client> {
     login("KERNOID_TEST_ADDRESS", "KERNOID_TEST_PASSWORD").await
 }
@@ -471,57 +468,20 @@ async fn large_files_go_in_pieces_and_transfers_go_on() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_vault_is_kept_in_step_with_the_key() {
+async fn a_vault_is_kept_in_step() {
     use kernoid_client::e2e::E2e;
     let Some(client) = login("KERNOID_TEST_VAULT_ADDRESS", "KERNOID_TEST_VAULT_PASSWORD").await else { return };
     let mut e2e = E2e::load(&client).await.unwrap();
     if !e2e.vaults_allowed() || e2e.has_key() {
         return;
     }
-    let code = e2e.setup(&client, kernoid_crypt::openpgp::Kind::Pqc).await.unwrap();
+    e2e.setup(&client, kernoid_crypt::openpgp::Kind::Pqc).await.unwrap();
     let store = client.primary(FILENODE).unwrap();
-    let address = std::env::var("KERNOID_TEST_VAULT_ADDRESS").unwrap();
-    let Some(vault) = old_vault::openpgp_vault(&client, &mut e2e, &address, "Tresor").await else { return };
     let work: PathBuf = std::env::temp_dir().join(format!("kernoid-sync-vault-{}", std::process::id()));
     let (a, b) = (work.join("a"), work.join("b"));
     let mut one = Folder::open(&a, &store, &work.join("a.db")).unwrap();
     let mut two = Folder::open(&b, &store, &work.join("b.db")).unwrap();
-    one.sync_with(&client, Some(&mut e2e)).await.unwrap();
-    assert!(a.join("Tresor").is_dir(), "the vault by its real name");
-
-    // Made here, encrypted on the server: ids and ciphertext only.
-    std::fs::create_dir_all(a.join("Tresor/Akten")).unwrap();
-    std::fs::write(a.join("Tresor/Akten/brief.txt"), "nur für Mitglieder").unwrap();
-    let report = one.sync_with(&client, Some(&mut e2e)).await.unwrap();
-    assert_eq!((report.uploaded, report.directories, report.failed.len()), (1, 1, 0), "{report:?}");
-    let snapshot = files::snapshot(&client, &store).await.unwrap();
-    assert!(snapshot.nodes.iter().all(|n| n.name != "Akten" && n.name != "brief.txt"));
-    let blob = snapshot.nodes.iter().find(|n| n.in_vault() && !n.is_directory()).unwrap().blob_id.clone().unwrap();
-    let mut raw = Vec::new();
-    client.download(&store, &blob, "x", "application/octet-stream", &mut raw, &mut |_, _| {}).await.unwrap();
-    assert!(!String::from_utf8_lossy(&raw).contains("Mitglieder"));
-
-    // Without the key: a folder that knows the names already keeps them, and nothing is deleted on either side…
-    nothing(one.sync(&client).await.unwrap());
-    assert!(a.join("Tresor/Akten/brief.txt").exists());
-    // …and one that never had the key leaves the vault out.
-    let report = two.sync(&client).await.unwrap();
-    assert!(!b.join("Tresor").exists() && report.locked == [vault.clone()], "{report:?}");
-
-    // With it, the other folder gets the real names and the content; a move stays within the vault.
-    e2e.lock();
-    e2e.unlock(&code).unwrap();
-    let report = two.sync_with(&client, Some(&mut e2e)).await.unwrap();
-    assert_eq!((report.downloaded, report.failed.len()), (1, 0), "{report:?}");
-    assert_eq!(read(&b.join("Tresor/Akten/brief.txt")), "nur für Mitglieder");
-    std::fs::rename(b.join("Tresor/Akten/brief.txt"), b.join("Tresor/brief.txt")).unwrap();
-    let report = two.sync_with(&client, Some(&mut e2e)).await.unwrap();
-    assert_eq!((report.moved, report.uploaded, report.failed.len()), (1, 0, 0), "{report:?}");
-    let report = one.sync_with(&client, Some(&mut e2e)).await.unwrap();
-    assert_eq!((report.moved, report.downloaded), (1, 0), "{report:?}");
-    assert_eq!(read(&a.join("Tresor/brief.txt")), "nur für Mitglieder");
-
-    space_vault_in_step(&store, &mut e2e, &client, &mut one, &mut two, &a, &b).await;
+    vault_in_step(&store, &mut e2e, &client, &mut one, &mut two, &a, &b).await;
     std::fs::remove_dir_all(&work).unwrap();
 }
 
@@ -548,10 +508,10 @@ async fn by_token(address: &str, password: &str) -> Client {
     Client::connect_with_token(&url, token, &Options::default()).await.unwrap()
 }
 
-/// A vault on a space (KPR 0006, 10) in two folders: made in one, it reaches the other through the account's code;
+/// A vault (KPR 0006, 6) in two folders: made in one, it reaches the other through the account's code;
 /// changes, moves and deletions carry over – a deletion into the vault's trash.
 #[allow(clippy::too_many_arguments)]
-async fn space_vault_in_step(
+async fn vault_in_step(
     store: &str,
     e2e: &mut kernoid_client::e2e::E2e,
     client: &Client,
@@ -573,6 +533,13 @@ async fn space_vault_in_step(
     assert_eq!((report.uploaded, report.directories, report.failed.len()), (1, 1, 0), "{report:?}");
     // The store sees nothing in it.
     assert!(files::children(client, store, Some(&vault)).await.unwrap().is_empty());
+
+    // Without the vaults: a folder that knows it already keeps it, and nothing is deleted on either side…
+    nothing(one.sync(client).await.unwrap());
+    assert!(a.join("Raum/Plan/plan.txt").exists());
+    // …and one that never had it leaves it out.
+    let report = two.sync(client).await.unwrap();
+    assert!(!b.join("Raum").exists() && report.locked == [vault.clone()], "{report:?}");
 
     let report = two.sync_all(client, Some(e2e), Some(&there)).await.unwrap();
     assert_eq!((report.downloaded, report.failed.len()), (1, 0), "{report:?}");

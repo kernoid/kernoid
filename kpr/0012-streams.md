@@ -86,8 +86,9 @@ record = {
   `HKDF(key, "kernoid stream seal v1")`; the two tokens (section 4) are derived separately.
 - The payload of an `event` record is the program's event (section 12: clock, position in the device's chain, hash of
   the event before). Merging is union.
-- **Chains.** A reader that receives a record whose `previous` is not the last record it saw of that author in that
-  stream counts it (`StreamsReport::missing`): the relay omitted or reordered records.
+- **Chains.** A reader that receives a record whose `previous` it was not handed before, or one without `previous` of an
+  author it has records of in that stream, counts it (`StreamsReport::missing`): the relay omitted or reordered records.
+  Two records that name the same one are no gap: a record sealed again (section 11) names the one before the first.
 - **Generations.** A stream's first generation is made with the stream. A new generation is a record of kind
   `generation` in the stream, written under the **new** key, holding the previous key sealed with the new one; whoever
   has the newest key reads back to the beginning.
@@ -192,8 +193,8 @@ Below `/relay/<scheme>/v2/spaces/{space}/`:
   | `too_large` | 413 | more than the relay takes in one request, ever |
   | `again` | 409, 503 | the same request may be taken if it is sent again |
 
-  Only `removed` says that a device was removed. Where an answer has no code, a device goes by
-  status and text, and by the answer's `Date` for its clock.
+  Only `removed` says that a device was removed. An answer without a code, or with one
+  the device does not know – of something between the two, say – is taken by its status alone, and never for a removal.
 - Storage, quotas and limits are as in section 14, in the tables `relay_roster`, `relay_streams`,
   `relay_stream_tokens`, `relay_stream_records` and `relay_stream_originals`.
 - The relay learns identities, sizes and times of streams and which streams a device follows together, not their
@@ -346,9 +347,7 @@ The protocol is unchanged; what changes is when a device sends.
 - **Not sendable now** – the relay unreachable (`SyncError::Unreachable`), busy, too slow or failing – the entry waits
   (`StreamsReport::queued`, `Streams::queued`); the operation does not fail.
 - **A wrong clock.** The relay refuses a request signed more than five minutes off its own time as such (`clock`,
-  section 5), and the device says that its clock is wrong, and by how much. A relay without codes refuses it like one of a
-  device it does not know: there the device compares its clock with the `Date` of the answer before it takes the refusal
-  for its removal. A vault a device was removed from is forgotten there only when nothing waits in its outbox; what waits
+  section 5), and the device says that its clock is wrong, and by how much. A vault a device was removed from is forgotten there only when nothing waits in its outbox; what waits
   is sent once the device came in again.
 - **Online only:** everything that writes the roster – inviting, joining, adding and removing devices and persons,
   recovering – and making a new generation (`renew`, `remove_from_group`), which first sends the outbox and fails while

@@ -22,6 +22,9 @@ log = []
 # The arguments of a program: subcommands, options, help and errors (`cli`). Standard library only.
 cli = []
 
+[package.metadata.docs.rs]
+all-features = true
+
 [dependencies]
 getrandom = "0.4.3"
 kernoid-codec = { version = "0.10.0", path = "../codec", features = ["base64"] }

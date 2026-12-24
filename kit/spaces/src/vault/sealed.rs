@@ -129,9 +129,9 @@ mod tests {
         assert!(open(&key, &forged).is_err());
     }
 
-    /// A store sealed before the sealing moved into kernoid-crypt (by kernoid-spaces 0.8.6): it keeps opening.
+    /// The format of a sealed store, by one kept here.
     #[test]
-    fn stores_sealed_before_keep_opening() {
+    fn the_format_stays() {
         let key: [u8; 32] = std::array::from_fn(|i| (i * 3) as u8);
         let sealed = kernoid_codec::hex::decode(concat!(
             "4b56533114efcaf8867274e876e010cf3863e349dc808ea558f76e718f21b0c73c9e9da1b371f6a14638078a0d6eee1ff12b",

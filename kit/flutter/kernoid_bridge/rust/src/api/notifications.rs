@@ -52,8 +52,9 @@ pub struct NoticeKind {
     /// The program's name as people read it.
     pub program_name: String,
     pub name: String,
-    /// What people choose it by, in the language asked for or another; none from a server older than 0.10.
-    pub title: Option<String>,
+    /// What people choose it by, in the language asked for or another; without a title the program's name with
+    /// the kind's own.
+    pub title: String,
     /// The account chose for itself; otherwise the kind's default shows, which the tenant may have set differently.
     pub own: bool,
     pub choice: NoticeChoice,
@@ -202,7 +203,7 @@ impl Kernoid {
                         own: setting.is_some(),
                         choice,
                         security: kind.security,
-                        title: (!kind.titles.is_empty()).then(|| kind.title(&language)),
+                        title: kind.title(&language),
                         program: kind.program,
                         program_name: kind.program_name,
                         name: kind.name,

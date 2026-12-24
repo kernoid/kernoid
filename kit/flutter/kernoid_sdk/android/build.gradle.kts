@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The plugin's platform code for Android: Java, so that it brings no version of Kotlin along.
 group = "dev.kernoid.sdk"
-version = "1.0"
+version = "0.10.0"
 
 buildscript {
     repositories {

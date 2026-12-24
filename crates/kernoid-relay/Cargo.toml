@@ -70,6 +70,9 @@ node = ["kernoid-base/log", "kernoid-crypt/seal", "dep:kernoid-spaces", "dep:tok
 # The relay alone (`Relay::alone`) and the node in SQLite, for a server on one machine.
 sqlite = ["kernoid-db/sqlite"]
 
+[package.metadata.docs.rs]
+all-features = true
+
 [[bin]]
 name = "kernoid-relay"
 path = "src/main.rs"

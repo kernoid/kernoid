@@ -97,13 +97,23 @@ pub enum Prompt {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Input {
     pub prompt: Prompt,
     pub label: String,
     pub text: String,
     /// Shown as dots: a password.
     pub secret: bool,
+}
+
+impl std::fmt::Debug for Input {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Input")
+            .field("prompt", &self.prompt)
+            .field("label", &self.label)
+            .field("secret", &self.secret)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -774,5 +784,17 @@ impl App {
                 _ => self.popup = Some(Popup::Confirm { what, text }),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_shows_no_secrets() {
+        let input =
+            Input { prompt: Prompt::Upload, label: "Password".into(), text: "secret-text".into(), secret: true };
+        assert!(!format!("{input:?}").contains("secret-text"));
     }
 }

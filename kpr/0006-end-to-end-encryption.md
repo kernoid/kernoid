@@ -171,34 +171,25 @@ This is one function for every client, `kernoid_crypt::openpgp::mime::sender`.
 A **vault** is a directory whose content only its members can read. It is chosen when the directory is made and
 cannot be switched later.
 
-Every new vault is a space of the relay (section 10), kept end to end by the apps through streams (section 10); their
-directory in the file store only names the space (`kernoid:space`), and `VaultKey/*` carries each member's recovery
-code of the space, encrypted to the member account's OpenPGP key. The rest of this section defines **OpenPGP
-vaults**. None is made any more: no app offers it, and `kernoid:newVault` without a `space` is refused
-(`invalidProperties`). Those there are stay readable and writable, are shared as before, and can be moved onto a space
-(section 10).
+A vault is a space of the relay, kept end to end by the apps through streams (section 10). In the file store:
 
-- A vault has its own OpenPGP key (kind `pqc`), made by the client. Its secret key is stored encrypted to the key of
-  each account that may read the vault (`file_vault_keys`). Sharing a vault (KPR 0005) with an account means a
-  member's app encrypts the vault key to that account's key; until one does, the grant has no effect. For a group,
-  each member gets a copy, made by a member's app.
-- **Content** is an OpenPGP message encrypted to the vault key, stored in parts like any content and sealed with the
-  tenant's key as well. Versions are encrypted the same way.
-- **Names** are encrypted: the node's `name` is an id the client chooses (`k-<uuid>`, unique among siblings), the real
-  name an OpenPGP message in `kernoid:encryptedName` – also for the vault itself.
-- A vault does not lie in another. Nothing is moved or copied into, out of or between vaults, except into the Trash
-  and back. A copy within a vault keeps the encrypted name.
+- **The vault's directory** only names the space (`kernoid:space`); it holds nothing, and its `name` is an id. The name
+  people see, and all that lies in the vault, are in the space.
+- **Making one** is `FileNode/set` with `kernoid:newVault` on a new directory: `space`, and `sealed` – the maker's
+  recovery code of the space, encrypted to their account's OpenPGP key. Both are required (`invalidProperties`).
+- **Each member's code** is kept the same way (`file_vault_keys`): `VaultKey/get` (`ids`: the caller's own code or null,
+  and the accounts that have one) and `VaultKey/set` (`update` with `members/<account id>`: an encrypted code, or null).
+  Giving a code to another account needs the right to share. A grant (KPR 0005) has no effect on what is in the vault
+  until a member's app has given that account its code.
+- Nothing is made, moved or copied into the vault's directory by the file store, and a vault is not copied. The
+  directory itself moves, goes into the Trash and is removed like any other.
 - The policy `required` (8.1) for vaults means nothing new may be stored outside one.
-- JMAP: `kernoid:vault` (the vault a node lies in; its own id on the root), `kernoid:vaultKey` (the public key, on the
-  root), `kernoid:encryptedName`; `VaultKey/get` (`ids`: the caller's wrapped key or null, and the accounts that have one) and
-  `VaultKey/set` (`update` with `members/<account id>`: a wrapped key, or null). Giving a key to another account needs
-  the right to share.
 - WebDAV does not show vaults; content search and the malware scan do not see inside.
 
 ## 7. Encrypted calendars and address books
 
 A calendar or address book can be made **encrypted** when it is made: its entries are OpenPGP messages encrypted to
-the collection's key, which is shared like a vault's key.
+the collection's key, whose secret is stored encrypted to the key of each account that may read it.
 
 - Entries are the apps' JSCalendar or JSContact JSON, encrypted and signed, stored apart from plain entries
   (`sealed_items`), counted against the quota, and reported through the store's state. Plain iCalendar and vCard are
@@ -265,7 +256,7 @@ read or kept, backups made before, or the times and sizes the server sees.
 
 **To be reviewed:**
 
-- *Whose key it is.* A wrapped key is not signed today (section 6 likewise): a server that lies could hand members a
+- *Whose key it is.* A wrapped key is not signed today (a member's code of a vault likewise, section 10): a server that lies could hand members a
   key of its own making, and with keys that change nobody would wonder. A new key's wrapped copies SHOULD carry a
   statement signed with the maker's account key – collection, generation, fingerprints of the new key and the one
   before, those it is for –, which apps check before they write under it. Whether the maker may administer the
@@ -327,18 +318,15 @@ used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal
 6. **Reconciling.** Grants changed elsewhere (administration API, another app) reach the members the next time a device
    that may add members opens the vault (`Vaults::reconcile`). A device that may only read is offered no action that
    changes the vault.
-7. **OpenPGP vaults** (section 6) are no longer made: the server takes `kernoid:newVault` with a space alone. Existing
-   ones stay readable and are copied into a new vault by a member's app (`Vaults::move_vault`: name, directories, files,
-   members). The OpenPGP vault stays until whoever moved it removes it.
-8. **In the browser** the same code runs as WebAssembly in a worker: SQLite in memory, saved whole to IndexedDB after
+7. **In the browser** the same code runs as WebAssembly in a worker: SQLite in memory, saved whole to IndexedDB after
    each change; the relay is reached by synchronous requests (`kernoid_spaces::transport::Transport`). The page founds
    with its session cookie, which the relay accepts with the CSRF header and an `Origin` of the instance.
-9. **Sealed at rest.** A device keeps its vaults' store – keys of streams and persons, names, what was read – sealed:
+8. **Sealed at rest.** A device keeps its vaults' store – keys of streams and persons, names, what was read – sealed:
    in a file under XChaCha20-Poly1305 with a key from the system's key store (`kernoid_spaces::vault::sealed`), in the
    browser under AES-GCM with a non-extractable `CryptoKey`.
-10. **File sync.** A vault's entries are paths of the synced folder, a file's version its blob; deleting moves the
+9. **File sync.** A vault's entries are paths of the synced folder, a file's version its blob; deleting moves the
     entry into the vault's trash.
-11. **Among peers.** A vault can be a space without a server (KPR 0012, 16), and with it a folder on each device
+10. **Among peers.** A vault can be a space without a server (KPR 0012, 16), and with it a folder on each device
     (`kernoid_spaces::vault::tree`, `kernoid_client::sync::space`). Every device comes to the same tree from the same
     events:
     - An entry named in several directories lies where it was named last. Directories moved into each other are untied:
@@ -357,7 +345,7 @@ used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal
 
     **OPEN:** clearing old versions of a vault behind a relay; permissions and links of files; a directory `emptied` in this way is still
     shown in the trash by `vault::list`, which looks at one directory only.
-12. **System file managers.** Each file-manager integration is a device of its own: the app hands it a sealed store,
+11. **System file managers.** Each file-manager integration is a device of its own: the app hands it a sealed store,
     the login kept for it and a sealed file of codes, into which it writes the code of each vault it enters. An item
     is identified as `s|<vault's directory>|<stream>`; a change in the vaults makes the integration read everything
     again (the anchor carries a digest).
@@ -378,7 +366,7 @@ used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal
   of kernoid's audit before 1.0. The ML-DSA implementation used signs in variable time; signing happens only in the
   user's own client, so nobody can time it on request. Secret keys of other algorithms are refused because their
   arithmetic in the implementation's dependencies is not constant-time.
-- A member who leaves a vault keeps what they had; there is no new vault key.
+- A member who leaves a vault keeps what they had; what is written afterwards is out of their reach (section 10).
 - Whoever added a person to a vault knew its recovery code.
 - Creating a vault requires a login by token or the web app's session; the relay accepts no app passwords.
 

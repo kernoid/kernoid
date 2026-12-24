@@ -270,7 +270,7 @@ fn list_from_bytes(bytes: &[u8]) -> Result<StatusList> {
 }
 
 /// An offer made.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct MadeOffer {
     pub id: Uuid,
     /// `openid-credential-offer://?credential_offer=…`, for a QR code or a link.
@@ -278,6 +278,12 @@ pub struct MadeOffer {
     /// The transaction code the person enters in the wallet – to be told apart from the offer, once.
     pub tx_code: Option<String>,
     pub expires_at: Timestamp,
+}
+
+impl std::fmt::Debug for MadeOffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MadeOffer").field("id", &self.id).field("expires_at", &self.expires_at).finish_non_exhaustive()
+    }
 }
 
 /// An offer as administrators see it.

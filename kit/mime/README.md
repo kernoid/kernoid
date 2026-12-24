@@ -42,6 +42,6 @@ counted as one part – are part of what kernoid stores and answers (JMAP part b
 
 Its dependencies are [encoding_rs](https://crates.io/crates/encoding_rs), kernoid-markup (`html`) and kernoid-codec
 (quoted-printable and the `Q` encoding). uuencode and `format=flowed` (RFC 3676) are
-not decoded: no part of kernoid needs them so far (`OPEN`).
+not decoded: no part of kernoid needs them.
 
 MIT – see [LICENSE](LICENSE).

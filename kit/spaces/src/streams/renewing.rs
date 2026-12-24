@@ -19,7 +19,7 @@ use crate::store::streams::{Parent, StreamBackend};
 use crate::{SyncError, state_error};
 
 /// A new generation of a stream on its way.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Renewal {
     generation: u32,
     /// The generation's key.

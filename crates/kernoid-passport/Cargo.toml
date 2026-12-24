@@ -23,6 +23,9 @@ ldap = ["dep:bytes", "kernoid-codec/ber", "dep:futures-util", "dep:kernoid-confi
 # and mdocs, on the kit's kernoid-credentials.
 eudi = ["dep:kernoid-credentials", "kernoid-credentials/mdoc", "kernoid-crypt/pki", "kernoid-codec/x509", "dep:kernoid-markup"]
 
+[package.metadata.docs.rs]
+all-features = true
+
 [dependencies]
 aws-lc-rs = { version = "1.18.2", features = ["ring-io"] }
 jiff = { version = "1.0.1", features = ["serde"] }

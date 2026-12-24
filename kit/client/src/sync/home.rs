@@ -6,9 +6,8 @@
 //! The folder is known by two things, either of which is enough: its id on the file system with the time it was made,
 //! which stay when it is moved, and a mark in it (the file [`MARK`]), which stays where ids do not – a file system
 //! that makes them up at every mount, a copy, a backup restored. Known by its mark alone, it can lack what the folder
-//! before had (an older backup): what is not in it is then fetched again, never deleted.
-//!
-//! A state of an earlier version knows neither: its folder is taken as known when something it held is still there.
+//! before had (an older backup): what is not in it is then fetched again, never deleted, and what differs is kept beside
+//! what the store has, never put over it.
 
 use std::{
     collections::BTreeMap,
@@ -20,7 +19,7 @@ use std::{
 
 use crate::sync::{
     Error, Result,
-    plan::{Base, Local, RelPath},
+    plan::{self, Base, Local, RelPath},
     scan,
     state::State,
 };
@@ -128,9 +127,10 @@ pub(super) fn look(
     };
     if again {
         base.retain(|path, entry| {
-            let Some(here) = local.get(path) else { return false };
+            // An older content must not go over what the store has: as if never seen, both are kept.
+            let Some(here) = local.get(path).filter(|here| plan::unchanged(here, &entry.local)) else { return false };
             // Ids of another file system would show moves that were none.
-            entry.local.file = here.file;
+            entry.local = *here;
             true
         });
         // Kept before the folder is known by its new id: a break in between leaves nothing to be taken for deleted.
@@ -160,10 +160,9 @@ fn known(
     base: &BTreeMap<RelPath, Base>,
     local: &BTreeMap<RelPath, Local>,
 ) -> Result<Known> {
-    let shares = || base.keys().any(|path| local.contains_key(path));
     let Some(mark) = state.meta("folder_mark")? else {
-        // Of an earlier version. An empty one is told apart by the caller.
-        return Ok(if base.is_empty() || local.is_empty() || shares() { Known::Same } else { Known::Other });
+        // Looked at for the first time.
+        return Ok(Known::Same);
     };
     let before = state.meta("folder_place")?.unwrap_or_default();
     if !before.is_empty() && before == found {
@@ -173,6 +172,7 @@ fn known(
         return Ok(Known::Marked);
     }
     // Neither told by the file system nor to be marked: by what is in it.
+    let shares = || base.keys().any(|path| local.contains_key(path));
     Ok(if before.is_empty() && found.is_empty() && shares() { Known::Marked } else { Known::Other })
 }
 
@@ -220,7 +220,7 @@ mod tests {
     use super::*;
     use crate::sync::{
         Folder,
-        plan::{self, Action, Remote},
+        plan::{Action, Remote},
         stat,
     };
 
@@ -277,14 +277,6 @@ mod tests {
                 Err(error) => panic!("{error}"),
             }
         }
-
-        /// As a state of an earlier version is: without the folder's id and mark.
-        fn forget(&self) {
-            let state = State::open(&self.work.join("state.db")).unwrap();
-            state.forget_meta("folder_mark").unwrap();
-            state.forget_meta("folder_place").unwrap();
-            let _ = fs::remove_file(self.root().join(MARK));
-        }
     }
 
     impl Drop for Case {
@@ -322,40 +314,25 @@ mod tests {
         // A disk that is back: as if nothing had been.
         fs::rename(case.work.join("elsewhere"), case.root()).unwrap();
         assert_eq!(case.round(&mut folder), Ok(vec![]));
-        // An earlier version's state is as careful.
-        case.forget();
-        fs::rename(case.root(), case.work.join("elsewhere")).unwrap();
-        assert_eq!(case.round(&mut case.open()), Err(Why::Missing));
     }
 
     #[test]
     fn an_empty_place_where_the_folder_was_deletes_nothing() {
-        for earlier in [false, true] {
-            let case = Case::new(if earlier { "place-earlier" } else { "place" });
-            if earlier {
-                case.forget();
-            }
-            fs::rename(case.root(), case.work.join("elsewhere")).unwrap();
-            fs::create_dir(case.root()).unwrap();
-            let why = if earlier { Why::Empty } else { Why::Other };
-            assert_eq!(case.round(&mut case.open()), Err(why));
-            // Asked again, the answer is the same.
-            assert_eq!(case.round(&mut case.open()), Err(why));
-        }
+        let case = Case::new("place");
+        fs::rename(case.root(), case.work.join("elsewhere")).unwrap();
+        fs::create_dir(case.root()).unwrap();
+        assert_eq!(case.round(&mut case.open()), Err(Why::Other));
+        // Asked again, the answer is the same.
+        assert_eq!(case.round(&mut case.open()), Err(Why::Other));
     }
 
     #[test]
     fn another_folder_in_its_place_deletes_nothing() {
-        for earlier in [false, true] {
-            let case = Case::new(if earlier { "other-earlier" } else { "other" });
-            if earlier {
-                case.forget();
-            }
-            fs::rename(case.root(), case.work.join("elsewhere")).unwrap();
-            fs::create_dir(case.root()).unwrap();
-            fs::write(case.root().join("something.txt"), "else").unwrap();
-            assert_eq!(case.round(&mut case.open()), Err(Why::Other));
-        }
+        let case = Case::new("other");
+        fs::rename(case.root(), case.work.join("elsewhere")).unwrap();
+        fs::create_dir(case.root()).unwrap();
+        fs::write(case.root().join("something.txt"), "else").unwrap();
+        assert_eq!(case.round(&mut case.open()), Err(Why::Other));
     }
 
     #[test]
@@ -393,20 +370,15 @@ mod tests {
 
     #[test]
     fn a_healthy_folder_goes_on_deletions_and_all() {
-        for earlier in [false, true] {
-            let case = Case::new(if earlier { "healthy-earlier" } else { "healthy" });
-            if earlier {
-                case.forget();
-            }
-            assert_eq!(case.round(&mut case.open()), Ok(vec![]));
-            fs::remove_file(case.root().join("c.txt")).unwrap();
-            let gone = Action::DeleteRemote { path: "c.txt".into(), id: "4".into() };
-            assert_eq!(case.round(&mut case.open()), Ok(vec![gone.clone()]));
-            // Its mark deleted, it is still known, and marked again.
-            fs::remove_file(case.root().join(MARK)).unwrap();
-            assert_eq!(case.round(&mut case.open()), Ok(vec![gone]));
-            assert!(case.root().join(MARK).exists());
-        }
+        let case = Case::new("healthy");
+        assert_eq!(case.round(&mut case.open()), Ok(vec![]));
+        fs::remove_file(case.root().join("c.txt")).unwrap();
+        let gone = Action::DeleteRemote { path: "c.txt".into(), id: "4".into() };
+        assert_eq!(case.round(&mut case.open()), Ok(vec![gone.clone()]));
+        // Its mark deleted, it is still known, and marked again.
+        fs::remove_file(case.root().join(MARK)).unwrap();
+        assert_eq!(case.round(&mut case.open()), Ok(vec![gone]));
+        assert!(case.root().join(MARK).exists());
     }
 
     #[test]
@@ -420,6 +392,31 @@ mod tests {
         assert_eq!(case.round(&mut case.open()), Ok(vec![fetched.clone()]));
         // The round broke off: the next one, which knows the folder, does not take it for deleted either.
         assert_eq!(case.round(&mut case.open()), Ok(vec![fetched]));
+    }
+
+    #[test]
+    fn what_a_backup_has_of_old_goes_over_nothing() {
+        let mut case = Case::new("backup-old");
+        fs::write(case.root().join("c.txt"), "of old").unwrap();
+        // In step again before the disk broke: the state knows newer contents than the backup has.
+        copy(&case.root(), &case.work.join("backup"));
+        fs::write(case.root().join("c.txt"), "of today").unwrap();
+        let mut folder = case.open();
+        folder.look().unwrap();
+        case.remote.get_mut("c.txt").unwrap().blob = Some("b5".into());
+        let mut base = folder.state.base().unwrap();
+        let local = stat(&case.root().join("c.txt")).unwrap();
+        base.insert("c.txt".into(), Base { remote: case.remote["c.txt"].clone(), local });
+        folder.state.set_base(&base).unwrap();
+        drop(folder);
+        fs::remove_dir_all(case.root()).unwrap();
+        copy(&case.work.join("backup"), &case.root());
+        let both = vec![
+            Action::KeepLocalCopy("c.txt".into()),
+            Action::Download { path: "c.txt".into(), id: "4".into(), blob: "b5".into() },
+        ];
+        assert_eq!(case.round(&mut case.open()), Ok(both.clone()));
+        assert_eq!(case.round(&mut case.open()), Ok(both), "after a break, too");
     }
 
     #[test]

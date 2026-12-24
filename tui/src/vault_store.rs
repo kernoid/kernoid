@@ -48,9 +48,6 @@ pub fn open(
 ) -> Result<(Vaults, Option<String>), String> {
     let account = format!("{} {username}", origin.to_ascii_lowercase());
     let path = directory.join(file_name(&account));
-    if !exists(&path)? {
-        take_over(&directory.join(old_file_name(username)), username, &path, &account, keys)?;
-    }
     let key = match keys.get(&account)? {
         Some(kept) => from_hex(&kept)?,
         None => {
@@ -78,25 +75,6 @@ pub fn open(
 /// The file of an account: named by a hash, so that no two accounts share one and the name says nothing.
 fn file_name(account: &str) -> String {
     format!("vaults-{}.sealed", &to_hex(&kernoid_crypt::secret::lookup_hash(account))[..32])
-}
-
-/// What the file was called up to 0.10.0: by the username alone, everything but letters and digits as `_`. Its key was
-/// kept under the username.
-fn old_file_name(username: &str) -> String {
-    let name: String = username.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-    format!("vaults-{name}.sealed")
-}
-
-/// Moves a store of the old name to its new one, its key first – so that a crash in between is made good at the next
-/// start. A file this username's key does not open is another account's of the same old name: it stays for that one.
-fn take_over(old: &Path, username: &str, path: &Path, account: &str, keys: &dyn Keys) -> Result<(), String> {
-    let Some(bytes) = read(old)? else { return Ok(()) };
-    let Some(kept) = keys.get(username)? else { return Ok(()) };
-    if !opens(old, &from_hex(&kept)?, &bytes)? {
-        return Ok(());
-    }
-    keys.set(account, &kept)?;
-    std::fs::rename(old, path).map_err(|error| format!("{}: {error}", old.display()))
 }
 
 /// Whether `key` opens the store in `bytes`; an error if a later version wrote it.
@@ -172,16 +150,6 @@ mod tests {
         directory
     }
 
-    /// A store as 0.10.0 left it.
-    fn old_store(directory: &Path, username: &str, key: [u8; 32], keys: &Memory) -> (PathBuf, Vec<u8>) {
-        let path = directory.join(old_file_name(username));
-        let (mut streams, mut sealed) = sealed::Sealed::open(&path, key, DEVICE, None).unwrap();
-        sealed.save(&mut streams).unwrap();
-        keys.set(username, to_hex(&key).as_bytes()).unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        (path, bytes)
-    }
-
     fn files(directory: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(directory)
             .unwrap()
@@ -196,39 +164,19 @@ mod tests {
     }
 
     #[test]
-    fn a_store_of_the_old_name_moves_with_its_key() {
-        let directory = directory("moves");
-        let keys = Memory::default();
-        let (old, bytes) = old_store(&directory, "a.b@x.example", [7; 32], &keys);
-        let (_, note) = open(&directory, SERVER, "a.b@x.example", &keys).unwrap();
-        assert_eq!(note, None);
-        assert!(!old.exists());
-        assert_eq!(std::fs::read(new_path(&directory, SERVER, "a.b@x.example")).unwrap(), bytes, "the same store");
-        // And stays the store from then on.
-        assert_eq!(open(&directory, SERVER, "a.b@x.example", &keys).unwrap().1, None);
-        assert_eq!(files(&directory).len(), 1);
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn accounts_of_one_old_name_do_not_take_each_others_store() {
+    fn every_account_has_a_store_and_a_key_of_its_own() {
         let directory = directory("apart");
         let keys = Memory::default();
-        keys.set("a-b@x.example", to_hex(&[8; 32]).as_bytes()).unwrap();
-        let (old, bytes) = old_store(&directory, "a.b@x.example", [7; 32], &keys);
-        assert_eq!(old, directory.join(old_file_name("a-b@x.example")));
-        assert_eq!(open(&directory, SERVER, "a-b@x.example", &keys).unwrap().1, None);
-        assert_eq!(std::fs::read(&old).unwrap(), bytes, "it is the other's, and untouched");
-        open(&directory, SERVER, "a.b@x.example", &keys).unwrap();
-        assert_eq!(std::fs::read(new_path(&directory, SERVER, "a.b@x.example")).unwrap(), bytes);
-        // The same address at another server has a file and a key of its own.
-        open(&directory, "https://other.example", "a.b@x.example", &keys).unwrap();
-        assert_ne!(
-            new_path(&directory, SERVER, "a.b@x.example"),
-            new_path(&directory, "https://other.example", "a.b@x.example")
-        );
-        let kept = |origin: &str| keys.get(&format!("{origin} a.b@x.example")).unwrap().unwrap();
-        assert_ne!(kept(SERVER), kept("https://other.example"));
+        let accounts =
+            [(SERVER, "a.b@x.example"), (SERVER, "a-b@x.example"), ("https://other.example", "a.b@x.example")];
+        for (origin, username) in accounts {
+            assert_eq!(open(&directory, origin, username, &keys).unwrap().1, None);
+        }
+        assert_eq!(keys.0.borrow().values().collect::<std::collections::BTreeSet<_>>().len(), 3);
+        // Each opens again with its own.
+        for (origin, username) in accounts {
+            assert_eq!(open(&directory, origin, username, &keys).unwrap().1, None);
+        }
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -259,14 +207,11 @@ mod tests {
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
             assert_eq!(files(&directory).len(), 1);
         }
-        // Not readable at all (a directory in its place), under the new name and under the old one.
+        // Not readable at all (a directory in its place).
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         assert!(open(&directory, SERVER, "a@x.example", &keys).is_err());
         assert!(path.is_dir());
-        std::fs::rename(&path, directory.join(old_file_name("a@x.example"))).unwrap();
-        assert!(open(&directory, SERVER, "a@x.example", &keys).is_err(), "no new store beside an unread old one");
-        assert_eq!(files(&directory).len(), 1);
         std::fs::remove_dir_all(directory).unwrap();
     }
 

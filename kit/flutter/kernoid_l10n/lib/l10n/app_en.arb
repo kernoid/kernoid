@@ -148,9 +148,5 @@
   "noticeHourly": "Hourly, in one email",
   "noticeDaily": "Daily, in one email",
   "noticeWeekly": "Weekly, in one email",
-  "noticeSecurity": "It concerns your security: the email always comes.",
-  "noticeTaskAlert": "Reminders of tasks",
-  "noticePasswordSet": "Your password was set anew",
-  "noticeLinkArrivals": "Files added through a link of yours",
-  "noticeWebhookPaused": "A webhook gets nothing any more"
+  "noticeSecurity": "It concerns your security: the email always comes."
 }

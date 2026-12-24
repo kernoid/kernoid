@@ -21,8 +21,6 @@ FileNode _node(String name) => FileNode(
   mayModifyContent: true,
   mayShare: true,
   shares: const [],
-  isVault: false,
-  locked: false,
 );
 
 /// A server in memory: what it has, whether it refuses.

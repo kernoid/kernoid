@@ -2,8 +2,6 @@
 // Files dropped while a vault is open never go into the directory around it, which is not encrypted.
 import { expect, it, vi } from "vitest";
 
-vi.mock("../src/files/vault.js", () => ({}));
-
 import { type OpenVault, drop } from "../src/files/into.js";
 
 const files = [new File(["x"], "secret.txt")];

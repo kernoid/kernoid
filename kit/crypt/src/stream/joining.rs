@@ -50,7 +50,7 @@ impl Joining {
 }
 
 /// What founding a space gives the founding device.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Founding {
     /// Record 0 of the roster.
     pub record: RosterRecord,
@@ -58,6 +58,17 @@ pub struct Founding {
     pub person_seed: [u8; 32],
     pub space_stream: StreamId,
     pub space_key: StreamKey,
+}
+
+impl std::fmt::Debug for Founding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Founding")
+            .field("record", &self.record)
+            .field("person", &self.person)
+            .field("space_stream", &self.space_stream)
+            .field("space_key", &self.space_key)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Record 0 of a new space: a person, its device with every permission, the person's key and the space stream linked

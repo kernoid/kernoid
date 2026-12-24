@@ -19,7 +19,7 @@ use crate::{
 use kernoid_crypt::jose::SigningKey;
 
 /// A credential as an app keeps it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Held {
     /// The app's id for it.
     pub id: String,
@@ -36,6 +36,18 @@ pub struct Held {
     pub key: Vec<u8>,
     /// Display metadata of the issuer, as given.
     pub display: Value,
+}
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Held")
+            .field("id", &self.id)
+            .field("format", &self.format)
+            .field("credential_type", &self.credential_type)
+            .field("issuer", &self.issuer)
+            .field("display", &self.display)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Held {

@@ -9,7 +9,7 @@ The Rust SDK of [kernoid](https://kernoid.dev): its protocols for clients, async
   notifications; the account's everyday settings (`account`).
 - **End-to-end encryption** ([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md))
   on `kernoid-crypt`'s OpenPGP: unlocking the account's key, reading and sending encrypted mail, finding the keys of recipients,
-  vaults – and vaults on spaces (`e2e::Vaults`) through `kernoid-spaces`.
+  and vaults (`e2e::Vaults`) through `kernoid-spaces`.
 - **Attachments** of events and tasks, and the photos of contacts (`attachments`).
 - **Logging in** with an app password, or with OpenID Connect (`oidc`): PKCE, the built-in client of kernoid's apps,
   the scope `urn:kernoid:data`, renewing the access token with the refresh token, the device flow (RFC 8628).
@@ -68,8 +68,7 @@ conflicts is decided here.
 ```rust
 let mut folder = kernoid_client::sync::Folder::open("/home/alice/kernoid", &store, &data_dir.join("files.db"))?;
 let report = folder.sync(&client).await?;                                   // again after every push of `FileNode`
-let report = folder.sync_with(&client, Some(&mut e2e)).await?;               // vaults too, with the account's key
-let report = folder.sync_all(&client, Some(&mut e2e), Some(&vaults)).await?; // and vaults on spaces
+let report = folder.sync_all(&client, Some(&mut e2e), Some(&vaults)).await?; // vaults too
 if let Err(Error::Refused(why)) = folder.sync(&client).await {               // ask, then for the next round:
     folder.confirm(Confirm::FetchAgain);                                     // or Confirm::Deleted
 }
@@ -95,13 +94,14 @@ if let Err(Error::Refused(why)) = folder.sync(&client).await {               // 
   of a vault, and not on Windows yet.
 - **Transfers** go on after a break: a download from where it stopped (an HTTP range), a file over 8 MiB up in pieces
   joined on the server (`Blob/upload`, RFC 9404).
-- **Vaults** with the account's key: names and contents decrypted here, encrypted before they go. While a vault's key
-  is not at hand, the vault is left as it is on both sides.
+- **Vaults**, with the account's key: names and contents decrypted here, encrypted before they go. A vault this device
+  cannot open is left as it is on both sides.
 - **Names** a file system cannot hold are left out (`Report::skipped`): on Windows its reserved names and characters,
   and where the file system takes two names for one – upper and lower case, composed and decomposed letters, found out
   in the folder itself – the second of them.
 - **State** in SQLite (built in), outside the folder.
 
-OPEN: vault contents in pieces (a file there is encrypted in memory); file ids on Windows.
+Limits: a file in a vault is encrypted and decrypted in memory as a whole. On Windows files have no ids here, so one
+moved or renamed goes as a new file and a deletion.
 
 MIT – see [LICENSE](LICENSE).
