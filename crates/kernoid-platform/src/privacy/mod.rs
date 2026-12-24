@@ -180,8 +180,7 @@ pub struct RequestView {
 pub struct HoldView {
     pub id: Uuid,
     pub hold: Hold,
-    /// Of a hold on an object: the kind of data it is of. None if no holder knew the object when the hold was set, and for
-    /// holds set before 0.10.
+    /// Of a hold on an object: the kind of data it is of. None if no holder knew the object when the hold was set.
     pub object_kind: Option<String>,
     pub set_by: String,
     pub set_at: Timestamp,
