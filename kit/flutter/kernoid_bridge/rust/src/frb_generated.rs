@@ -8149,7 +8149,7 @@ impl SseDecode for crate::api::notifications::NoticeKind {
         let mut var_program = <String>::sse_decode(deserializer);
         let mut var_programName = <String>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
-        let mut var_title = <Option<String>>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
         let mut var_own = <bool>::sse_decode(deserializer);
         let mut var_choice = <crate::api::notifications::NoticeChoice>::sse_decode(deserializer);
         let mut var_security = <bool>::sse_decode(deserializer);
@@ -10827,7 +10827,7 @@ impl SseEncode for crate::api::notifications::NoticeKind {
         <String>::sse_encode(self.program, serializer);
         <String>::sse_encode(self.program_name, serializer);
         <String>::sse_encode(self.name, serializer);
-        <Option<String>>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.title, serializer);
         <bool>::sse_encode(self.own, serializer);
         <crate::api::notifications::NoticeChoice>::sse_encode(self.choice, serializer);
         <bool>::sse_encode(self.security, serializer);

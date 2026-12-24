@@ -5532,7 +5532,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       program: dco_decode_String(arr[0]),
       programName: dco_decode_String(arr[1]),
       name: dco_decode_String(arr[2]),
-      title: dco_decode_opt_String(arr[3]),
+      title: dco_decode_String(arr[3]),
       own: dco_decode_bool(arr[4]),
       choice: dco_decode_notice_choice(arr[5]),
       security: dco_decode_bool(arr[6]),
@@ -7147,7 +7147,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_program = sse_decode_String(deserializer);
     var var_programName = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
-    var var_title = sse_decode_opt_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
     var var_own = sse_decode_bool(deserializer);
     var var_choice = sse_decode_notice_choice(deserializer);
     var var_security = sse_decode_bool(deserializer);
@@ -8577,7 +8577,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.program, serializer);
     sse_encode_String(self.programName, serializer);
     sse_encode_String(self.name, serializer);
-    sse_encode_opt_String(self.title, serializer);
+    sse_encode_String(self.title, serializer);
     sse_encode_bool(self.own, serializer);
     sse_encode_notice_choice(self.choice, serializer);
     sse_encode_bool(self.security, serializer);

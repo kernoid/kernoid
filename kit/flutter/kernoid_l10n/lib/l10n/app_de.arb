@@ -126,9 +126,5 @@
   "noticeHourly": "Stündlich, in einer E-Mail",
   "noticeDaily": "Täglich, in einer E-Mail",
   "noticeWeekly": "Wöchentlich, in einer E-Mail",
-  "noticeSecurity": "Betrifft deine Sicherheit: Die E-Mail kommt immer.",
-  "noticeTaskAlert": "Erinnerungen an Aufgaben",
-  "noticePasswordSet": "Dein Passwort wurde neu gesetzt",
-  "noticeLinkArrivals": "Dateien, die über einen deiner Links hinzukamen",
-  "noticeWebhookPaused": "Ein Webhook erhält nichts mehr"
+  "noticeSecurity": "Betrifft deine Sicherheit: Die E-Mail kommt immer."
 }

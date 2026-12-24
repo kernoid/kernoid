@@ -228,16 +228,6 @@ class _NoticeSettingsState extends KSettingsState<NoticeSettings> {
     }
   });
 
-  /// What the kind is called, as the server says – one older than 0.10 does not.
-  static String _name(AppLocalizations l, NoticeKind kind) => switch ((kind.program, kind.name)) {
-    _ when kind.title != null => kind.title!,
-    ('kernoid', 'task.alert') => l.noticeTaskAlert,
-    ('kernoid', 'account.password_set') => l.noticePasswordSet,
-    ('kernoid', 'link.arrivals') => l.noticeLinkArrivals,
-    ('kernoid', 'webhook.paused') => l.noticeWebhookPaused,
-    _ => '${kind.programName}: ${kind.name}',
-  };
-
   Widget _kind(AppLocalizations l, NoticeKind kind) {
     final id = '${kind.program}-${kind.name}';
     final now = kind.choice;
@@ -251,7 +241,7 @@ class _NoticeSettingsState extends KSettingsState<NoticeSettings> {
         children: [
           KSelect<bool>(
             key: ValueKey('own-$id'),
-            label: _name(l, kind),
+            label: kind.title,
             value: kind.own,
             options: [(false, l.noticeAsTenant), (true, l.noticeOwn)],
             onChanged: busy ? null : (own) => _choose(kind, own ? now : null),

@@ -247,7 +247,7 @@ void main() {
   });
 
   testWidgets('each kind is as the organisation sets it, or as chosen; mail about security stays', (tester) async {
-    NoticeKind kind(String name, {bool security = false, String? title}) => NoticeKind(
+    NoticeKind kind(String name, String title, {bool security = false}) => NoticeKind(
       program: 'kernoid',
       programName: 'kernoid',
       name: name,
@@ -258,9 +258,8 @@ void main() {
     );
     final account = _Fake(const [])
       ..kinds = [
-        // Without a title, as an older server tells it.
-        kind('task.alert'),
-        kind('account.password_set', security: true, title: 'Password changes'),
+        kind('task.alert', 'Reminders of tasks'),
+        kind('account.password_set', 'Password changes', security: true),
       ];
     await _pump(
       tester,
