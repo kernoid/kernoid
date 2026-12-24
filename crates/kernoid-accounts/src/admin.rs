@@ -25,7 +25,7 @@ use crate::{
     page::{Page, Paged},
     project::{ProjectAccess, ProjectAuthorization, ProjectGrant, ProjectInfo, ProjectRole, ProjectUpdate},
     role::{Actor, Admin, Assignment, InstanceRoleInfo, Permission, Principal, Role, RoleInfo},
-    session::{SessionSummary, is_multi_factor},
+    session::SessionSummary,
     tenant::TenantDomain,
 };
 
@@ -235,13 +235,12 @@ impl Identity {
         self.weaker_account(admin, account).await?;
         if account == admin.account()
             && let Actor::Session(session) = admin.actor()
-            && self.has_second_factor(account).await?
         {
             let checks = sqlx::query_scalar!("SELECT checks FROM sessions WHERE id = $1", session)
                 .fetch_optional(self.pool())
                 .await?
                 .unwrap_or_default();
-            if !is_multi_factor(&checks) {
+            if self.mfa_status(account).await?.asks_own(&checks) {
                 return Err(IdentityError::MfaRequired);
             }
         }

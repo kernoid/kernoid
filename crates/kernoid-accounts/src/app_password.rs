@@ -9,6 +9,7 @@ use std::net::IpAddr;
 use jiff::Timestamp;
 use kernoid_crypt::secret;
 use kernoid_store::events::{InlineFuture, inline};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
@@ -96,6 +97,11 @@ fn generate() -> Result<String> {
         .join("-"))
 }
 
+/// Whether the account's own password may log a mail program in: it has no second factor and needs none.
+pub(crate) async fn password_suffices(pool: &PgPool, account: Uuid) -> sqlx::Result<bool> {
+    Ok(crate::mfa_status(pool, account).await?.is_some_and(|status| !status.required && !status.has_factor))
+}
+
 impl Identity {
     /// Makes an app password named `name` for `account`; returns its id and the password – shown this once.
     pub async fn add_app_password(&self, account: Uuid, name: &str, creator: &str) -> Result<(Uuid, String)> {
@@ -181,12 +187,12 @@ impl Identity {
     }
 
     pub async fn own_app_passwords(&self, instance: Uuid, token: &str) -> Result<Vec<AppPasswordInfo>> {
-        let session = self.session(instance, token).await?;
+        let session = self.own_session(instance, token).await?;
         self.app_passwords(session.account.id).await
     }
 
     pub async fn remove_own_app_password(&self, instance: Uuid, token: &str, id: Uuid) -> Result<()> {
-        let session = self.session(instance, token).await?;
+        let session = self.own_session(instance, token).await?;
         let account = session.account.id;
         self.remove_app_password(account, id, &format!("account:{account}")).await
     }
@@ -288,7 +294,7 @@ impl Identity {
         }
         // The password of an account that has to use an app password is not even looked at.
         let own = match account {
-            Some(account) if self.password_suffices(account).await? => Some(account),
+            Some(account) if password_suffices(self.pool(), account).await? => Some(account),
             _ => None,
         };
         Ok(self.check_password(own, secret).await?.0)
@@ -367,20 +373,6 @@ impl Identity {
             }
         }
         self.account_info(account).await
-    }
-
-    /// Whether the account's own password may log a mail program in: it has no second factor and needs none.
-    async fn password_suffices(&self, account: Uuid) -> Result<bool> {
-        let row = sqlx::query!(
-            r#"SELECT t.mfa_required,
-                      (EXISTS (SELECT 1 FROM account_totp WHERE account_id = a.id AND confirmed_at IS NOT NULL)
-                       OR EXISTS (SELECT 1 FROM account_passkeys WHERE account_id = a.id)) AS "has_factor!"
-               FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1"#,
-            account,
-        )
-        .fetch_one(self.pool())
-        .await?;
-        Ok(!row.mfa_required && !row.has_factor)
     }
 
     async fn account_info(&self, account: Uuid) -> Result<AccountInfo> {

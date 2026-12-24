@@ -319,13 +319,34 @@ pub struct InstanceInfo {
 pub struct MfaStatus {
     /// The tenant requires a second factor.
     pub required: bool,
+    /// The account has one: TOTP that was confirmed, or a passkey. Recovery codes stand in for one and are none by
+    /// themselves.
+    pub has_factor: bool,
     /// The account has none yet and may log in without one until then.
     pub grace_until: Option<Timestamp>,
 }
 
 impl MfaStatus {
-    pub fn enforced(self) -> bool {
-        self.required && self.grace_until.is_none()
+    /// Whether a login that passed `checks` has to pass a second factor before it reaches anything (KPR 0003, 12): where
+    /// the tenant requires one and the grace period is over, or `besides` something else does – an application, another
+    /// tenant that is administered –, and where the account has set one up. The last does not go for a login at an
+    /// identity provider, which asks for what it holds necessary.
+    pub fn asks(self, checks: &[String], besides: bool) -> bool {
+        let provider = checks.iter().any(|check| check == session::CHECK_IDP);
+        !session::is_multi_factor(checks)
+            && (besides || (self.required && self.grace_until.is_none()) || (self.has_factor && !provider))
+    }
+
+    /// Whether a login that passed `checks` has to pass the account's own second factor before it changes what lets
+    /// somebody in: always if the account has one. What a provider asked for does not count here.
+    pub fn asks_own(self, checks: &[String]) -> bool {
+        self.has_factor && !session::has_own_factor(checks)
+    }
+
+    /// Whether a second factor – one the account has, or one set up now – would add anything to a login that passed
+    /// `checks`.
+    pub fn can_add(self, checks: &[String]) -> bool {
+        self.asks_own(checks) || !session::is_multi_factor(checks)
     }
 }
 
@@ -917,31 +938,15 @@ impl Identity {
         .await
     }
 
-    /// What the tenant's second-factor requirement means for an account now: whether it applies, and – for an account
-    /// without a second factor, within the tenant's grace period – until when it may still log in without one.
+    /// What is asked of an account's logins now: whether it has a second factor, whether its tenant requires one, and – for an
+    /// account without a second factor, within the tenant's grace period – until when it may still log in without one.
     pub async fn mfa_status(&self, account: Uuid) -> Result<MfaStatus> {
-        let row = sqlx::query!(
-            r#"SELECT t.mfa_required, t.mfa_grace_days,
-                      greatest(t.mfa_required_since, a.created_at) + make_interval(days => t.mfa_grace_days)
-                          AS "grace_until?",
-                      (EXISTS (SELECT 1 FROM account_totp WHERE account_id = a.id AND confirmed_at IS NOT NULL)
-                       OR EXISTS (SELECT 1 FROM account_passkeys WHERE account_id = a.id)) AS "has_factor!"
-               FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1"#,
-            account,
-        )
-        .fetch_optional(self.pool())
-        .await?
-        .ok_or(IdentityError::NotFound("the account"))?;
-        let grace_until = row
-            .grace_until
-            .map(|until| until.to_jiff())
-            .filter(|until| row.mfa_required && row.mfa_grace_days > 0 && !row.has_factor && *until > Timestamp::now());
-        Ok(MfaStatus { required: row.mfa_required, grace_until })
+        mfa_status(self.pool(), account).await?.ok_or(IdentityError::NotFound("the account"))
     }
 
-    /// Whether a login of the account needs a second factor now by its tenant's policy (grace period considered).
-    pub async fn mfa_required_now(&self, account: Uuid) -> Result<bool> {
-        Ok(self.mfa_status(account).await?.enforced())
+    /// Whether a login of the account that passed `checks` needs a second factor now ([`MfaStatus::asks`]).
+    pub async fn asks_factor(&self, account: Uuid, checks: &[String], besides: bool) -> Result<bool> {
+        Ok(self.mfa_status(account).await?.asks(checks, besides))
     }
 
     /// Whether the tenant requires a second factor.
@@ -963,6 +968,27 @@ impl Identity {
         .await
         .map_err(IdentityError::from)
     }
+}
+
+/// See [`Identity::mfa_status`].
+pub(crate) async fn mfa_status(pool: &PgPool, account: Uuid) -> sqlx::Result<Option<MfaStatus>> {
+    let row = sqlx::query!(
+        r#"SELECT t.mfa_required, t.mfa_grace_days,
+                  greatest(t.mfa_required_since, a.created_at) + make_interval(days => t.mfa_grace_days)
+                      AS "grace_until?",
+                  (EXISTS (SELECT 1 FROM account_totp WHERE account_id = a.id AND confirmed_at IS NOT NULL)
+                   OR EXISTS (SELECT 1 FROM account_passkeys WHERE account_id = a.id)) AS "has_factor!"
+           FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1"#,
+        account,
+    )
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let grace_until = row
+        .grace_until
+        .map(|until| until.to_jiff())
+        .filter(|until| row.mfa_required && row.mfa_grace_days > 0 && !row.has_factor && *until > Timestamp::now());
+    Ok(Some(MfaStatus { required: row.mfa_required, has_factor: row.has_factor, grace_until }))
 }
 
 fn existing_instance(instance: &Instance) -> Result<()> {

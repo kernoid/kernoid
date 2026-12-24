@@ -91,7 +91,7 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **Offline access:** `offline_access` is dropped from requests of applications that may not ask for it (OpenID
   Connect Core, 11). Refresh tokens of an offline grant carry `offline`, `auth_time` and the checks themselves, outlive
   the session and last 30 days from their last use; their access tokens are not bound to the session. Refreshing still
-  checks the account, the tenant, a second factor required since, the project roles, the consent and the
+  checks the account, the tenant, a second factor required or set up since, the project roles, the consent and the
   application's option.
 - **Introspection** (RFC 7662, `/oauth/v2/introspect`): a confidential client asks about access and refresh tokens of
   its own project; any other token is reported inactive. A confidential application may have no redirect URIs at all.
@@ -141,7 +141,8 @@ RFC 8174) when, and only when, they appear in all capitals.
   (`POST /v1/idp-logins/link`), as with a proposal (KPR 0003, 3) – not by the provider's answer: whoever logged in there
   need not be who started it.
 - **Factors:** the session's checks are `idp`, and `idp_mfa` when the provider's `amr` contains `mfa`; a tenant that
-  requires a second factor accepts such logins.
+  requires a second factor accepts such logins. With `idp` alone, kernoid asks for a second factor only where the tenant
+  or the application requires one, not because the account has one (KPR 0003, 12).
 - **Outbound requests** to providers follow KPR 0024, 9.
 - **Providers for the whole instance** (owner the instance; `instance.manage`): the verified domains of any tenant of
   the instance may be routed to them – one provider per domain – and accounts are found, linked or created in the

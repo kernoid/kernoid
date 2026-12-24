@@ -56,6 +56,12 @@ pub const CHECK_CREDENTIAL: &str = "credential";
 pub fn is_multi_factor(checks: &[String]) -> bool {
     checks.len() > 1 || checks.iter().any(|check| check == CHECK_PASSKEY)
 }
+
+/// Whether checks include a second factor of the account's own: TOTP, a passkey, or a recovery code in their place.
+pub(crate) fn has_own_factor(checks: &[String]) -> bool {
+    checks.iter().any(|check| [CHECK_TOTP, CHECK_PASSKEY, CHECK_RECOVERY].contains(&check.as_str()))
+}
+
 /// How fresh a session must be to change how its account logs in.
 pub const RECENT: Duration = Duration::from_secs(15 * 60);
 
@@ -467,12 +473,23 @@ impl Identity {
     }
 
     /// Like [`Identity::session`], for a session that reaches the account's data – mail, files, calendars and
-    /// contacts, whatever is shared with it: if its tenant requires a second factor (after the grace period), the
-    /// session must have been logged in with one. The account page takes plain sessions, so that the factor can be
-    /// asked for or set up there.
+    /// contacts, whatever is shared with it: it must have passed a second factor if one is asked for
+    /// ([`MfaStatus::asks`](crate::MfaStatus::asks)).
     pub async fn data_session(&self, instance: Uuid, token: &str) -> Result<SessionInfo> {
         let session = self.session(instance, token).await?;
-        if !is_multi_factor(&session.checks) && self.mfa_required_now(session.account.id).await? {
+        if self.asks_factor(session.account.id, &session.checks, false).await? {
+            return Err(IdentityError::MfaRequired);
+        }
+        Ok(session)
+    }
+
+    /// Like [`Identity::session`], for what an account does with itself – see and change its names, logins, consents and
+    /// sessions: one that has a second factor does it with a session that passed it where it is asked for. One that has
+    /// none does it with the password, also where the tenant requires a factor: it is set up there.
+    pub async fn own_session(&self, instance: Uuid, token: &str) -> Result<SessionInfo> {
+        let session = self.session(instance, token).await?;
+        let status = self.mfa_status(session.account.id).await?;
+        if status.has_factor && status.asks(&session.checks, false) {
             return Err(IdentityError::MfaRequired);
         }
         Ok(session)
@@ -584,13 +601,13 @@ impl Identity {
 
     /// The sessions of the token's own account.
     pub async fn own_sessions(&self, instance: Uuid, token: &str) -> Result<Vec<SessionSummary>> {
-        let session = self.session(instance, token).await?;
+        let session = self.own_session(instance, token).await?;
         self.account_sessions(session.account.id).await
     }
 
     /// Ends another session of the token's own account (or this one).
     pub async fn terminate_own_session(&self, instance: Uuid, token: &str, id: Uuid) -> Result<()> {
-        let session = self.session(instance, token).await?;
+        let session = self.own_session(instance, token).await?;
         let creator = format!("account:{}", session.account.id);
         self.terminate_account_session(session.account.id, id, &creator).await
     }
@@ -659,27 +676,15 @@ impl Identity {
     }
 
     /// The token's session, if it may change how its account logs in – its password, second factors, recovery codes,
-    /// linked logins and app passwords: a recent one, and if the account has a second factor, one that passed more than
-    /// one check. Otherwise whoever knows the password alone could make a factor of their own and pass as the person.
+    /// linked logins and app passwords: a recent one, and if the account has a second factor, one that passed it
+    /// ([`MfaStatus::asks_own`](crate::MfaStatus::asks_own)). Otherwise whoever knows the password alone could make a factor of their own and pass as the person.
     /// The first factor is set up with the password; who lost every factor has them reset (KPR 0003, 12).
     pub async fn factor_session(&self, instance: Uuid, token: &str) -> Result<SessionInfo> {
         let session = self.recent_session(instance, token).await?;
-        if !is_multi_factor(&session.checks) && self.has_second_factor(session.account.id).await? {
+        if self.mfa_status(session.account.id).await?.asks_own(&session.checks) {
             return Err(IdentityError::MfaRequired);
         }
         Ok(session)
-    }
-
-    /// Whether the account has a second factor: TOTP that was confirmed, or a passkey. Recovery codes stand in for one
-    /// and are none by themselves.
-    pub(crate) async fn has_second_factor(&self, account: Uuid) -> Result<bool> {
-        Ok(sqlx::query_scalar!(
-            r#"SELECT (EXISTS (SELECT 1 FROM account_totp WHERE account_id = $1 AND confirmed_at IS NOT NULL)
-                       OR EXISTS (SELECT 1 FROM account_passkeys WHERE account_id = $1)) AS "has_factor!""#,
-            account,
-        )
-        .fetch_one(self.pool())
-        .await?)
     }
 
     /// Removes sessions that ended or expired more than a day ago and failure counts of past windows. Run

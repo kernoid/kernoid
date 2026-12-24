@@ -101,8 +101,14 @@ async fn totp_over_http(pool: PgPool) {
         call(&app, "POST", "/v1/account/totp/confirm", Some(&token), Some(json!({ "code": totp(secret, 0) }))).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    // A new login checks the second factor.
+    // A new login checks the second factor: before that it reaches nothing of the account's.
     let second = login(&app).await;
+    for path in ["/v1/account/consents", "/v1/account/app-passwords", "/v1/sessions"] {
+        let (status, problem) = call(&app, "GET", path, Some(&second), None).await;
+        let asked = (StatusCode::UNAUTHORIZED, Some("urn:kernoid:problem:mfa-required"));
+        assert_eq!((status, problem["type"].as_str()), asked, "{path}");
+    }
+    assert_eq!(call(&app, "GET", "/v1/sessions/current", Some(&second), None).await.0, StatusCode::OK);
     let (status, session) =
         call(&app, "POST", "/v1/sessions/current/totp", Some(&second), Some(json!({ "code": totp(secret, 1) }))).await;
     assert_eq!(status, StatusCode::OK);
@@ -152,7 +158,8 @@ async fn passkeys_over_http(pool: PgPool) {
 
     // The password alone does not remove what is asked for beside it.
     let passkey = format!("/v1/account/passkeys/{}", created["id"].as_str().unwrap());
-    let (status, problem) = call(&app, "DELETE", &passkey, Some(&token), None).await;
+    let weak = login(&app).await;
+    let (status, problem) = call(&app, "DELETE", &passkey, Some(&weak), None).await;
     assert_eq!(
         (status, problem["type"].as_str()),
         (StatusCode::UNAUTHORIZED, Some("urn:kernoid:problem:mfa-required"))

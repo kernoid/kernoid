@@ -78,7 +78,7 @@ pub(crate) async fn send_code(
 async fn send(state: &AppState, instance: &InstanceInfo, token: &str) -> Result<(), IdentityError> {
     if !state.sends_mail() {
         // Who may not ask is told that first.
-        state.identity.session(instance.id, token).await?;
+        state.identity.own_session(instance.id, token).await?;
         return Err(IdentityError::Refused("this kernoid sends no mail".into()));
     }
     let to = state.identity.start_own_contact(instance.id, token).await?;

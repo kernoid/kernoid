@@ -64,7 +64,7 @@ pub(crate) async fn remove(connection: &mut PgConnection, account: Uuid) -> sqlx
 impl Identity {
     /// The contact address of the session's account.
     pub async fn own_contact(&self, instance: Uuid, token: &str) -> Result<Contact> {
-        let account = self.session(instance, token).await?.account.id;
+        let account = self.own_session(instance, token).await?.account.id;
         let row = sqlx::query!("SELECT email, email_verified FROM accounts WHERE id = $1", account)
             .fetch_one(self.pool())
             .await?;
@@ -74,7 +74,7 @@ impl Identity {
     /// Makes a code for the unconfirmed contact address of the session's account, which the caller sends there. That
     /// another account has the address is said once the code came back: until then nobody has shown that it is theirs.
     pub async fn start_own_contact(&self, instance: Uuid, token: &str) -> Result<CodeToSend> {
-        let account = self.session(instance, token).await?.account;
+        let account = self.own_session(instance, token).await?.account;
         let contact = self.own_contact(instance, token).await?;
         let Some(email) = contact.email.filter(|_| !contact.verified) else {
             return Err(IdentityError::Refused("the account has no address to confirm".into()));
@@ -101,7 +101,7 @@ impl Identity {
     /// Confirms the contact address of the session's account with the code sent to it: from now on it is verified – a
     /// login where the tenant has them, and where kernoid writes to. Refused if another account has it.
     pub async fn confirm_own_contact(&self, instance: Uuid, token: &str, code: &str) -> Result<()> {
-        let account = self.session(instance, token).await?.account;
+        let account = self.own_session(instance, token).await?.account;
         // The attempt counts before the code is compared: many at once get no more tries than one after another.
         let row = sqlx::query!(
             "UPDATE contact_codes SET attempts = attempts + 1

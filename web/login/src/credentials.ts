@@ -6,7 +6,7 @@
 
 import { digitalCredentialsAvailable, type KernoidError, type StartedPresentation } from "@kernoid/sdk";
 
-import { showLogin } from "./factors.js";
+import { showLogin, showSecondFactor } from "./factors.js";
 import { t } from "./i18n.js";
 import { show } from "./screen.svelte.js";
 import Choice from "./screens/Choice.svelte";
@@ -111,6 +111,14 @@ export async function walletAuthorization(): Promise<void> {
     return show(Choice, { title: t("This request has expired"), notice: { text: t("Go back to your wallet and start again."), kind: "info" } });
   }
   const authorization = found;
+  const approve = async (): Promise<void> => {
+    try {
+      window.location.assign(await client.approveWalletAuthorization(request));
+    } catch (error) {
+      if ((error as KernoidError).kind !== "mfa-required") throw error;
+      return showSecondFactor(approve, () => showLogin(ask, { notice: t("Log in again to set up a second factor.") }));
+    }
+  };
   const ask = async (): Promise<void> => {
     const session = await currentSession();
     show(Choice, {
@@ -127,7 +135,7 @@ export async function walletAuthorization(): Promise<void> {
       },
       ...(session ? { note: t("Logged in as {address}.", { address: session.account.address }) } : {}),
       actions: [
-        { label: t("Add to wallet"), run: async () => window.location.assign(await client.approveWalletAuthorization(request)), kind: "primary" },
+        { label: t("Add to wallet"), run: approve, kind: "primary" },
         { label: t("Decline"), run: async () => window.location.assign(await client.declineWalletAuthorization(request)), kind: "link" },
       ],
     });

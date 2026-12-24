@@ -291,7 +291,7 @@ where
             CurrentInstance::from_request_parts(parts, state).await.map_err(IntoResponse::into_response)?;
         let SessionToken(token) =
             SessionToken::from_request_parts(parts, state).await.map_err(IntoResponse::into_response)?;
-        let session = app.identity.session(instance.id, &token).await.map_err(crate::sessions::problem)?;
+        let session = app.identity.data_session(instance.id, &token).await.map_err(crate::sessions::problem)?;
         Ok(Self { id: session.id, account: session.account, instance, identity: app.identity.clone() })
     }
 }

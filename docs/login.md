@@ -13,10 +13,10 @@ kernoid brings its own login UI, served at `https://<instance domain>/login`:
 - **Coming back:** `/login/account?next=<path>` returns to a path of the same origin once logged in – the web app
   (`/app/`) sends people there.
 - **Logging in to an application:** an OpenID Connect auth request sends the browser to `/login?authRequest=<id>`.
-  Someone already logged in at the instance continues without logging in again (single sign-on). Otherwise the page
-  asks for the address or username – and sends addresses of domains routed to an [identity provider]({{ '/federation/' | relative_url }})
-  there – then for the password; or it offers "Continue with …" for the providers open to everyone; or it logs in with a passkey alone; then for a second factor if one is required – and has one set up, a
-  passkey or an authenticator app with recovery codes, if the account has none yet. It honours `prompt=none`,
+  Someone already logged in at the instance continues without logging in again (single sign-on). Otherwise the page asks
+  for the address or username – and sends addresses of domains routed to an [identity provider]({{ '/federation/' | relative_url }}) there – then for the password; or it offers "Continue with …" for the providers open to everyone; or
+  it logs in with a passkey alone; then for a second factor if the account has one – or has one set up, a passkey or an
+  authenticator app with recovery codes, if one is required and the account has none yet. It honours `prompt=none`,
   `login`, `consent`, `select_account` and `max_age`, and the person can choose another account or cancel. An
   application that needs consent shows what it asks for, once (see [Consent](#consent-and-offline-access)).
 - **The account page** is a section of the [web app]({{ '/app/' | relative_url }}) (`/app/#/account`): display name,
@@ -121,6 +121,25 @@ is good for 24 hours. The operator prints one with `kernoid account password-lin
 
 ## Second factors
 
+**An account that has a second factor is asked for it at every login**, whether or not its tenant requires one: a
+session with the password alone reaches neither the account's data nor its settings nor an application – kernoid answers
+`401` with the problem type `urn:kernoid:problem:mfa-required` until the session has a second check. A passkey alone is
+enough, and mail programs use app passwords. Logins from before the factor was set up are asked for it, too;
+applications logged in with the password alone have to log in again.
+
+**A login at an identity provider** is not asked for the account's own factor besides: the provider asks for what it
+holds necessary ([Identity providers]({{ '/federation/' | relative_url }})). Where the tenant or the application
+requires a second factor, such a login counts only if the provider says that it asked for one, or if the account's own
+is given here.
+
+**What lets somebody in** – the password, second factors, recovery codes, app passwords and linked providers – changes
+only in a login that gave the account's own second factor, if it has one: after a login at a provider, too, whatever the
+provider asked for. The account page asks for it when it is needed. Removing an app password and ending a login only
+take access away and do not need it after a provider's login.
+
+`GET /v1/account/factors` tells a login UI what to do with a session: `needed` – ask for a second factor, or have one
+set up, before going on –, and `can_add` – a second factor would add something, as for the changes above.
+
 A session passes **checks**: `password`, then `totp`, `passkey` or `recovery`. A session counts as multi-factor with
 two different checks, or with a passkey (possession plus PIN or biometrics).
 
@@ -132,7 +151,7 @@ two different checks, or with a passkey (possession plus PIN or biometrics).
 
 Setting up or removing a factor needs a session from the last 15 minutes – otherwise `401` with the problem type
 `urn:kernoid:problem:login-required`. Administrators with `accounts.manage` reset the factors of someone who lost
-their devices.
+their devices. A factor that was just set up counts for the session it was set up in.
 
 **Passkeys** belong to the instance's RP ID – its first domain unless an administrator with `instance.manage` sets
 another (`PUT /v1/instance/passkey-rp-id`: a domain of the instance or a parent domain of one). Changing the primary
@@ -140,15 +159,15 @@ domain leaves it alone; changing the RP ID makes earlier passkeys stop working. 
 instance and on its own login UI; kernoid lists these origins at `/.well-known/webauthn` for browsers that support
 related origins. Any authenticator with user verification is accepted (no attestation).
 
-**Requiring a second factor:** a tenant (`PUT /v1/tenant/policy`) or an application (`PUT
-/v1/applications/<id>/policy`) can require one. Finishing a login to an application then answers `401` with the
-problem type `urn:kernoid:problem:mfa-required` until the session has a second check; refreshing tokens stops too.
-If the tenant requires a second factor, its administration does as well.
+**Requiring a second factor:** a tenant (`PUT /v1/tenant/policy`) or an application (`PUT /v1/applications/<id>/policy`)
+can require one of accounts that have none. Finishing a login to an application then answers `401` with the problem type
+`urn:kernoid:problem:mfa-required` until the session has a second check; refreshing tokens stops too. If the tenant
+requires a second factor, its administration does as well.
 
 **Grace period:** with `mfa_grace_days` in the tenant policy (0 to 365), an account without a second factor may still
 log in without one for that many days after the requirement – or the account – began. `GET /v1/account/factors`
 answers until when (`setup_due`); the login UI offers to set one up, and the person may do it later. Once the
-account has a factor, it is asked for it. An application's own requirement allows no grace period.
+account has a factor, it is asked for it, in that time, too. An application's own requirement allows no grace period.
 
 ## OpenID Connect
 
@@ -293,7 +312,14 @@ offline grants – withdraw those on the account page, too.
 | `urn:kernoid:data:tasks` | none; with consent, the access token reaches the account's tasks over JMAP and nothing else |
 | `urn:kernoid:tenant:id:<tenant id>` | none; restricts the login to accounts of that tenant |
 
-`amr` follows RFC 8176: `pwd`, `otp` (TOTP or a recovery code), `pop` (passkey), and `mfa` for more than one factor.
+`amr` follows RFC 8176: `pwd`, `otp` (TOTP or a recovery code), `pop` (passkey), `vc` (a digital credential), and
+`mfa` for more than one factor. After a login at an identity provider it says no more than kernoid knows:
+
+| Login | `amr` |
+|---|---|
+| provider alone | `[]` |
+| provider that says it asked for a second factor | `["mfa"]` |
+| provider, then kernoid's own second factor | `["otp", "mfa"]` or `["pop", "mfa"]` |
 
 The project roles claim has the shape of ZITADEL's `urn:zitadel:iam:org:project:roles` – role key, then tenant id
 and tenant name:
@@ -320,4 +346,4 @@ an application of their own and may ask for `urn:kernoid:data` as well, with con
 An account may log in to applications of its own tenant, to those of projects granted to its tenant, and to the
 client of kernoid's own apps, while it and its tenant are active. If the
 application's project has `role_check` on, the account needs a role in the project. A second factor is needed if the
-tenant or the application requires one.
+account has one and the login was not at an identity provider, or if the tenant or the application requires one.

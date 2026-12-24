@@ -236,12 +236,14 @@ impl Identity {
                 }
                 other => IdentityError::from(other),
             })?;
+        // As for a first TOTP code: whoever just made it, with user verification, has it.
+        self.add_session_check(instance, &session, CHECK_PASSKEY).await?;
         Ok(id)
     }
 
     /// The passkeys of the session's account.
     pub async fn passkeys(&self, instance: Uuid, token: &str) -> Result<Vec<PasskeyInfo>> {
-        let session = self.session(instance, token).await?;
+        let session = self.own_session(instance, token).await?;
         let rows = sqlx::query!(
             "SELECT id, name, created_at, last_used_at FROM account_passkeys WHERE account_id = $1 ORDER BY created_at",
             session.account.id,

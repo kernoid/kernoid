@@ -181,19 +181,34 @@ tasks, contacts, files and spaces (KPR 0020, 3.1) – and keeps the id.
 ## 12. Second factors
 
 - **Further checks of a session:** TOTP (`POST /v1/sessions/current/totp`) and a passkey
-  (`/v1/sessions/current/passkey/start|finish`) add `totp` or `passkey` to the session's checks (`session.checked`).
-  The ID token's `amr` follows RFC 8176: `pwd`, `otp`, `pop`, and `mfa` with more than one factor – a passkey with
-  user verification counts as two.
+  (`/v1/sessions/current/passkey/start|finish`) add `totp` or `passkey` to the session's checks (`session.checked`). The
+  ID token's `amr` follows RFC 8176: `pwd`, `otp`, `pop`, and `mfa` with more than one factor – a passkey with user
+  verification counts as two. A login at an identity provider is a factor `amr` has no name for: it adds `mfa` if the
+  provider says that it asked for a second one (KPR 0023) or kernoid asked for its own, else `amr` is empty.
+- **Who has a second factor is asked for it.** An account with TOTP or a passkey logs in with it everywhere, whether or
+  not anybody requires it: a session that passed one check alone, and not at an identity provider, reaches neither the
+  account's data, nor its administration, nor an application (`401` with `urn:kernoid:problem:mfa-required`), nor what
+  the account does with itself – its names, logins, consents, app passwords and sessions. It can say who it is, pass a
+  second check, and log out. A passkey alone passes; app passwords stand for a login with the factor, which made them.
+- **A login at an identity provider is not asked for the account's own factor besides:** the provider asks for what it
+  holds necessary. Where the tenant, the application or a tenant administered requires a second factor, the login counts
+  only with the provider's word that it asked for one, or with a factor given here. A login with a digital credential is
+  one check of kernoid's own (KPR 0022) and asked like a password.
+- One rule decides this for every entrance from the checks the session passed, the account and what is required
+  (`MfaStatus::asks`); the login UI is told its answer (`needed` of `GET /v1/account/factors`).
 - **Logging in with a passkey alone** (`/v1/sessions/passkey/start|finish`): a discoverable passkey, no name, no
   password; the answer tells nothing about which accounts exist. Failed attempts count against the client address.
 - **Changing how an account logs in** needs a session from the last 15 minutes – otherwise `401` with
-  `urn:kernoid:problem:login-required` – and, once the account has TOTP or a passkey, one that passed a second factor –
-  otherwise `401` with `urn:kernoid:problem:mfa-required`, whatever the tenant requires. This holds for setting up and
-  removing TOTP and passkeys (`/v1/account/totp`, `/v1/account/passkeys`), making recovery codes, linking and unlinking
-  providers and digital credentials, adding an app password and changing the password; and for administrators who change
-  their own account through the administration. Whoever knows the password alone would otherwise make a factor of
-  their own and pass as the person. Removing an app password or ending a session only takes access away: any valid
-  session may.
+  `urn:kernoid:problem:login-required` – and, once the account has TOTP or a passkey, one that passed that second
+  factor, also after a login at an identity provider, whatever that asked for (`MfaStatus::asks_own`; the login UI reads
+  it from `can_add`) – otherwise `401` with `urn:kernoid:problem:mfa-required`, whatever the tenant requires. This holds
+  for setting up and removing TOTP and passkeys (`/v1/account/totp`, `/v1/account/passkeys`), making recovery codes,
+  linking and unlinking providers and digital credentials, adding an app password and changing the password; and for
+  administrators who change their own account through the administration. Whoever knows the password alone would
+  otherwise make a factor of their own and pass as the person. Removing an app password or ending a session only takes
+  access away: it needs no recent login.
+- **Setting up a factor passes it:** the first correct TOTP code, and a passkey that was registered – with user
+  verification –, count as a check of the session they were set up in. Sessions from before have to pass it.
 - **The first factor** is set up with the password alone, also where the tenant requires one; recovery codes by
   themselves are no factor an account has. Someone who lost every factor and code cannot get back in alone: an
   administrator (`DELETE /v1/accounts/{id}/second-factors`) or an operator (`kernoid account reset-second-factors`)
@@ -213,22 +228,23 @@ tasks, contacts, files and spaces (KPR 0020, 3.1) – and keeps the id.
   and its own login UI; kernoid answers `/.well-known/webauthn` with them (related origins).
 - **Requiring a second factor** per tenant (`tenant.mfa_requirement_set`) or per application
   (`application.mfa_requirement_set`). A session passes with two different checks, or a passkey. Finishing an auth
-  request is refused with `urn:kernoid:problem:mfa-required` – the login UI asks for a factor or has one set up – and
-  so is refreshing, so a requirement switched on later reaches existing logins. Managing one's own account stays
-  possible with a password session.
+  request is refused with `urn:kernoid:problem:mfa-required` – the login UI asks for a factor or has one set up – and so
+  is refreshing, so a requirement switched on later – or a factor set up later – reaches existing logins of one check.
+  Where the tenant requires a factor of an account that has none, managing one's own account stays possible with a
+  password session.
 - **Sessions and data:** a session reaches the account's data – JMAP, CalDAV, CardDAV, WebDAV, the routes of modules,
-  one's own mail settings, pictures and shares – only with the second factor its tenant requires (after the grace
-  period); otherwise `401` with `urn:kernoid:problem:mfa-required`. So does adding an app password. Logins with a
-  password over HTTP Basic and the mail protocols need an app password when the account needs a second factor
-  (KPR 0002).
+  one's own mail settings, pictures and shares – only with the second factor the account has, or its tenant requires
+  (after the grace period); otherwise `401` with `urn:kernoid:problem:mfa-required`. So does adding an app password.
+  Logins with a password over HTTP Basic and the mail protocols need an app password when the account needs a second
+  factor (KPR 0002).
 - **Recovery codes:** ten at a time (`xxxx-xxxx-xxxx-xxxx` from 31 unambiguous characters, about 79 bits), shown once,
   stored only as SHA-256 bound to the account; each works once as a further check (`recovery`, `amr` `otp`). New ones
   replace all earlier ones; guesses are limited. `GET /v1/account/factors` tells the login UI
   which factors an account has and how many codes are left.
 - **Grace period** (`tenant.mfa_grace_set`, 0 to 365 days): an account without a second factor may log in without one
-  until that many days after the requirement or the account began (`tenants.mfa_required_since`,
-  `accounts.created_at`). `GET /v1/account/factors` says until when (`setup_due`). An account that has a factor uses
-  it; an application's own requirement and a tenant administered by someone of another tenant know no grace period.
+  until that many days after the requirement or the account began (`tenants.mfa_required_since`, `accounts.created_at`).
+  `GET /v1/account/factors` says until when (`setup_due`). An account that has a factor uses it, in the grace period,
+  too; an application's own requirement and a tenant administered by someone of another tenant know no grace period.
 
 ## 13. Login UI, account area and SDK
 

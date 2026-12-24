@@ -101,14 +101,10 @@ const de = {
   "Code from your authenticator app": "Code aus Ihrer Authenticator-App",
   "Use a passkey": "Passkey verwenden",
   "Set up a second factor": "Zweiten Faktor einrichten",
-  "Your organisation requires a second factor. Set one up to continue.":
-    "Ihre Organisation verlangt einen zweiten Faktor. Richten Sie einen ein, um fortzufahren.",
+  "You need a second factor to continue. Set one up now.": "Zum Fortfahren brauchen Sie einen zweiten Faktor. Richten Sie jetzt einen ein.",
   "Your organisation requires a second factor. Until {date} you can log in without one.":
     "Ihre Organisation verlangt einen zweiten Faktor. Bis zum {date} können Sie sich noch ohne anmelden.",
   "Set it up now": "Jetzt einrichten",
-  "Passkey created": "Passkey erstellt",
-  "Now confirm this login with it once.": "Bestätigen Sie diese Anmeldung jetzt einmal damit.",
-  "Confirm with the passkey": "Mit dem Passkey bestätigen",
   "Later": "Später",
   "Create a passkey": "Passkey erstellen",
   "Use an authenticator app": "Authenticator-App verwenden",

@@ -244,6 +244,11 @@ pub struct SecondFactors {
     pub required: bool,
     /// Without one yet: the end of the tenant's grace period – set one up before.
     pub setup_due: Option<jiff::Timestamp>,
+    /// This login has to pass a second factor before it reaches anything.
+    pub needed: bool,
+    /// A second factor would add something to this login: it did not pass the account's own, which changes to how one
+    /// logs in need, or there is none and it passed one check alone.
+    pub can_add: bool,
 }
 
 /// A code as typed: lower case, without dashes and spaces.
@@ -344,6 +349,8 @@ impl Identity {
             recovery_codes_left: row.recovery,
             required: status.required,
             setup_due: status.grace_until,
+            needed: status.asks(&session.checks, false),
+            can_add: status.can_add(&session.checks),
         })
     }
 }

@@ -28,8 +28,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    AtMember, Identity, IdentityError, Result, guard::RoleScope, instance::InstanceEvent, session::is_multi_factor,
-    tenant::TenantEvent,
+    AtMember, Identity, IdentityError, Result, guard::RoleScope, instance::InstanceEvent, tenant::TenantEvent,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -640,8 +639,8 @@ impl Identity {
     }
 
     /// The account behind a session token, administering its own tenant or – with `tenant`, for instance
-    /// administrators – another tenant of the instance. The session must be valid at `instance` and have a second
-    /// factor if the account's tenant or the tenant administered requires one. Each operation then checks its own
+    /// administrators – another tenant of the instance. The session must be valid at `instance` and have passed a
+    /// second factor if one is asked for, by the tenant administered, too. Each operation then checks its own
     /// permission.
     ///
     /// A token of a service account with the scope `urn:kernoid:admin` is accepted in the same place (KPR 0024, 6):
@@ -660,9 +659,8 @@ impl Identity {
             return Err(IdentityError::NotFound("the tenant"));
         }
         // The account's own tenant may grant a grace period; another tenant administered requires without one.
-        let mfa = self.mfa_required_now(session.account.id).await?
-            || (target != own && self.tenant_requires_mfa(target).await?);
-        if mfa && !is_multi_factor(&session.checks) {
+        let besides = target != own && self.tenant_requires_mfa(target).await?;
+        if self.asks_factor(session.account.id, &session.checks, besides).await? {
             return Err(IdentityError::MfaRequired);
         }
         Ok(Admin {

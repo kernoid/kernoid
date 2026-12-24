@@ -62,7 +62,7 @@ tokio-util = { version = "0.7.20", features = ["codec"], optional = true }
 
 [dev-dependencies]
 # Certificates of the tests (`pki::issue`).
-kernoid-crypt = { path = "../../kit/crypt", default-features = false, features = ["pki"] }
+kernoid-crypt = { path = "../../kit/crypt", default-features = false, features = ["otp", "pki"] }
 kernoid-credentials = { version = "0.10.0", path = "../../kit/credentials", features = ["testing", "mdoc"] }
 axum = "0.8.9"
 aws-lc-rs = { version = "1.18.2", features = ["ring-io"] }

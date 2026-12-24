@@ -127,10 +127,10 @@ does with `x-zitadel-orgid`. For anyone without an instance role, another tenant
   assignment of an instance cannot be revoked. Only active people of active tenants count, not service accounts – directly or through a
   group –, so kernoid also refuses to deactivate an account, remove a group member or deactivate a tenant if that
   would leave nobody active in charge. An instance administrator cannot deactivate their own tenant.
-- **Second factor.** If a tenant requires a second factor, administration does too – for its own administrators and
-  for instance administrators acting on it – and so do mail, calendars, contacts and files of its accounts: a session
-  from a password alone opens only the account page, which asks for the factor (or has one set up). App passwords
-  can only be added with the factor.
+- **Second factor.** Administration asks for a second factor as every login does ([Logging in]({{ '/login/' | relative_url }})): where the administrator has one, or the tenant requires one – for its own administrators and for
+  instance administrators acting on it – and so do mail, calendars, contacts and files of its accounts: a session from a
+  password alone opens only the account page, which asks for the factor (or has one set up). App passwords can only be
+  added with the factor.
 - **Checked when it counts.** Permissions, the last administrator and versions are checked in the transaction that makes
   the change, so that two changes at the same moment do not get around them.
 - **Everything is recorded.** Every change is an event naming the administrator (`account:<id>`).
