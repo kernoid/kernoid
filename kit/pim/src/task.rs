@@ -375,6 +375,13 @@ fn number_text(number: f64) -> String {
 // ---------------------------------------------------------------------------------------------------------------
 // What has no property of its own
 
+/// `JSPROP` lines for the properties of an Event or a Card that have no other line, those of vendors (RFC 8984, 3.3)
+/// and unknown ones among them. What is in its maps goes with their entries.
+pub(crate) fn lost_whole(object: &Object, read: &Object) -> Vec<Property> {
+    let whole = object.iter().filter(|(key, _)| !read.contains_key(*key) && *key != "duration");
+    lost(&whole.map(|(key, value)| (key.clone(), value.clone())).collect(), &Object::new())
+}
+
 /// `JSPROP` lines for what `object` says and `read` – the object read back from what was written – does not.
 pub(crate) fn lost(object: &Object, read: &Object) -> Vec<Property> {
     let mut out = Vec::new();

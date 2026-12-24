@@ -265,10 +265,11 @@ async fn requests_and_push_over_a_websocket(pool: PgPool) {
     let (a, b) = (read(&mut socket).await, read(&mut socket).await);
     let types: Vec<&str> = [&a, &b].iter().map(|message| message["@type"].as_str().unwrap()).collect();
     assert!(types.contains(&"Response") && types.contains(&"StateChange"), "{a} {b}");
-    // Only what moved: mail did, files did not.
+    // Only what moved: the mailboxes did, no email, event or file. Submissions have no journal and go with any mail.
     let change = if a["@type"] == "StateChange" { &a } else { &b };
-    assert!(
-        change["changed"][&account].get("Email").is_some() && change["changed"][&account].get("FileNode").is_none()
+    assert_eq!(
+        change["changed"][&account].as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["EmailSubmission", "Mailbox"]
     );
 
     // Of named types only: another mailbox says nothing, a folder does.

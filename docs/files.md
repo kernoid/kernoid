@@ -196,6 +196,9 @@ factor):
 
 The web app shows these settings, per system, under "Connect a file manager" in Files and on the account page.
 
+Properties a program sets on a file are not kept: those Windows sets on its own are accepted, all others refused, so that
+the program knows.
+
 `/webdav/` holds one folder per store: the account's own (by its address), each drive (by its name) and what others
 share. Downloads – over JMAP and WebDAV, mail attachments too – carry `X-Content-Type-Options: nosniff` and a
 sandboxing Content-Security-Policy, so an HTML or SVG file opened in the browser cannot run scripts on the instance's

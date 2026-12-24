@@ -1,163 +1,53 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `Email/set` and `Email/import` (RFC 8621, 4.6 and 4.8): new emails – built with kernoid-mime from JSON, or
-//! imported from a blob – keywords and mailboxes changed, emails destroyed.
+//! `Email/set` and `Email/import` (RFC 8621, 4.6 and 4.8): new emails – composed from JSON, or imported from a blob –,
+//! keywords and mailboxes changed, emails destroyed.
 
 use std::collections::BTreeSet;
 
 use bytes::Bytes;
 use jiff::Timestamp;
 use kernoid_mail::{Access, EmailInfo, Imported, Keyword, Mail, MailError, NewEmail, Rights};
-use kernoid_mime::{DateTime, MessageBuilder, build::Address};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
     blob::{BlobError, BlobId},
-    method::{Object, Set, SetError},
+    method::{Object, Set, SetError, bad},
     request::{Context, MethodError, MethodResult},
 };
 
 /// A keyword a client sets or removes: `$deleted` is none (RFC 8621, 4.1.1: JMAP has no delete and expunge).
-fn keyword(name: &str) -> Result<Keyword, String> {
-    let keyword = Keyword::parse(name).map_err(|error| error.to_string())?;
+fn keyword(name: &str) -> Result<Keyword, SetError> {
+    let keyword = Keyword::parse(name).map_err(|error| bad("keywords", format!("cannot have {name:?}: {error}")))?;
     if keyword.as_str() == Keyword::DELETED {
-        return Err("$deleted is IMAP's; destroy the email, or take it out of a mailbox".into());
+        return Err(bad(
+            "keywords",
+            "cannot have $deleted, which is IMAP's; destroy the email, or take it out of a mailbox",
+        ));
     }
     Ok(keyword)
 }
 
-fn keyword_list(value: &Value) -> Result<Vec<Keyword>, String> {
-    let map = value.as_object().ok_or("keywords is an object")?;
-    map.iter().filter(|(_, set)| set.as_bool() == Some(true)).map(|(name, _)| keyword(name)).collect()
+/// The keys of a set: an object whose values are all `true` (RFC 8621, 4.1.1).
+fn members<'v>(property: &str, value: &'v Value) -> Result<impl Iterator<Item = &'v String>, SetError> {
+    let map = value.as_object().filter(|map| map.values().all(|set| *set == true));
+    map.map(Object::keys).ok_or_else(|| bad(property, "is an object whose values are true"))
 }
 
-fn received_at(value: Option<&Value>) -> Result<Option<Timestamp>, String> {
-    match value {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(date)) => {
-            date.parse::<jiff::Timestamp>().map(Some).map_err(|_| "receivedAt is a UTCDate".into())
-        }
-        Some(_) => Err("receivedAt is a UTCDate".into()),
-    }
+fn keyword_list(value: &Value) -> Result<Vec<Keyword>, SetError> {
+    members("keywords", value)?.map(|name| keyword(name)).collect()
 }
 
-fn addresses(value: Option<&Value>) -> Result<Option<Vec<Address>>, String> {
-    let Some(Value::Array(list)) = value else { return Ok(None) };
-    let mut out = Vec::new();
-    for entry in list {
-        let email = entry.get("email").and_then(Value::as_str).ok_or("an address needs email")?.to_owned();
-        let name = entry.get("name").and_then(Value::as_str).map(str::to_owned);
-        out.push(Address::new(name, email));
-    }
-    Ok(if out.is_empty() { None } else { Some(out) })
+fn received_at(value: Option<&Value>) -> Result<Option<Timestamp>, SetError> {
+    let Some(value) = value.filter(|value| !value.is_null()) else { return Ok(None) };
+    let date = value.as_str().and_then(|date| date.parse().ok());
+    date.map(Some).ok_or_else(|| bad("receivedAt", "is a UTCDate"))
 }
 
 impl Context<'_> {
-    fn mailbox_set_of(&self, value: Option<&Value>) -> Result<Vec<Uuid>, String> {
-        let map = value.and_then(Value::as_object).ok_or("mailboxIds is required")?;
-        map.iter()
-            .filter(|(_, set)| set.as_bool() == Some(true))
-            .map(|(id, _)| self.id(id).ok_or_else(|| format!("no mailbox {id}")))
-            .collect()
-    }
-
-    /// The raw message for an `Email/set` create (RFC 8621, 4.6).
-    async fn build(&self, access: &Access, object: &Object) -> Result<Vec<u8>, SetError> {
-        let mut builder = MessageBuilder::new();
-        if let Some(from) = addresses(object.get("from")).map_err(SetError::invalid)? {
-            builder = builder.from_list(from);
-        }
-        if let Some(to) = addresses(object.get("to")).map_err(SetError::invalid)? {
-            builder = builder.to(to);
-        }
-        if let Some(cc) = addresses(object.get("cc")).map_err(SetError::invalid)? {
-            builder = builder.cc(cc);
-        }
-        if let Some(bcc) = addresses(object.get("bcc")).map_err(SetError::invalid)? {
-            builder = builder.bcc(bcc);
-        }
-        if let Some(reply_to) = addresses(object.get("replyTo")).map_err(SetError::invalid)? {
-            builder = builder.reply_to(reply_to);
-        }
-        if let Some(sender) = addresses(object.get("sender")).map_err(SetError::invalid)? {
-            builder = builder.sender(sender);
-        }
-        if let Some(subject) = object.get("subject").and_then(Value::as_str) {
-            builder = builder.subject(subject);
-        }
-        let sent = match object.get("sentAt").and_then(Value::as_str) {
-            Some(date) => {
-                date.parse::<jiff::Timestamp>().map_err(|_| SetError::invalid("sentAt is a date"))?.as_second()
-            }
-            None => Timestamp::now().as_second(),
-        };
-        builder = builder.date(DateTime::from_timestamp(sent));
-        let ids = |key: &str| -> Vec<String> {
-            object
-                .get(key)
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        };
-        match ids("messageId").first() {
-            Some(id) => builder = builder.message_id(id.clone()),
-            None => builder = builder.message_id(format!("{}@kernoid", Uuid::now_v7())),
-        }
-        if let Some(id) = ids("inReplyTo").first() {
-            builder = builder.in_reply_to([id.clone()]);
-        }
-        let references = ids("references");
-        if !references.is_empty() {
-            builder = builder.references(references);
-        }
-        let values = object.get("bodyValues").and_then(Value::as_object);
-        let value_of = |part: &Value| -> Result<String, String> {
-            let id = part.get("partId").and_then(Value::as_str).ok_or("a body part needs partId")?;
-            values
-                .and_then(|values| values.get(id))
-                .and_then(|value| value.get("value"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .ok_or_else(|| format!("no bodyValue {id}"))
-        };
-        if let Some(part) = object.get("textBody").and_then(Value::as_array).and_then(|list| list.first()) {
-            builder = builder.text_body(value_of(part).map_err(SetError::invalid)?);
-        }
-        if let Some(part) = object.get("htmlBody").and_then(Value::as_array).and_then(|list| list.first()) {
-            builder = builder.html_body(value_of(part).map_err(SetError::invalid)?);
-        }
-        // RFC 8621, 4.6: `maxSizeAttachmentsPerEmail`, counted with every copy of the same blob.
-        let limit = self.jmap.mail().max_message_size();
-        let mut attached = 0u64;
-        for attachment in object.get("attachments").and_then(Value::as_array).into_iter().flatten() {
-            let blob = attachment.get("blobId").and_then(Value::as_str);
-            let blob = blob.ok_or_else(|| SetError::invalid("an attachment needs blobId"))?;
-            let content = self.jmap.blob_bytes(access, &self.created_or(blob)).await.map_err(|error| match error {
-                BlobError::TooLarge(why) => SetError::new("tooLarge", format!("{blob}: {why}")),
-                _ => SetError::invalid(format!("no blob {blob}")),
-            })?;
-            attached += content.len() as u64;
-            if attached > limit {
-                return Err(SetError::new(
-                    "tooLarge",
-                    format!("the attachments of an email have at most {limit} bytes"),
-                ));
-            }
-            self.budget.hold(content.len())?;
-            let kind = attachment.get("type").and_then(Value::as_str).unwrap_or("application/octet-stream").to_owned();
-            let name = attachment.get("name").and_then(Value::as_str).unwrap_or("attachment").to_owned();
-            match attachment.get("cid").and_then(Value::as_str) {
-                Some(cid) if attachment.get("disposition").and_then(Value::as_str) == Some("inline") => {
-                    builder = builder.inline(kind, cid.to_owned(), content.to_vec());
-                }
-                _ => builder = builder.attachment(kind, name, content.to_vec()),
-            }
-        }
-        // Without text, HTML or attachments the body is empty text.
-        Ok(builder.write())
+    fn mailbox_set_of(&self, value: Option<&Value>) -> Result<Vec<Uuid>, SetError> {
+        let mailboxes = members("mailboxIds", value.unwrap_or(&Value::Null))?;
+        mailboxes.map(|id| self.id(id).ok_or_else(|| bad("mailboxIds", format!("has {id}, which is none")))).collect()
     }
 
     pub async fn email_set(&mut self, args: Object) -> MethodResult {
@@ -191,25 +81,28 @@ impl Context<'_> {
     }
 
     async fn create_email(&self, mail: &Mail, access: &Access, object: &Object) -> Result<Value, SetError> {
-        let mut new = self.new_email(object).map_err(SetError::invalid)?;
+        let mut new = self.new_email(object)?;
         if let Some(mailbox) = new.mailbox_ids.iter().find(|m| !access.mailbox(**m).contains(Rights::INSERT)) {
-            return Err(SetError::invalid(format!("no right to add emails to mailbox {mailbox}")));
+            return Err(bad("mailboxIds", format!("has {mailbox}, where you may not add emails")));
         }
-        new.keywords = allowed_keywords(new.keywords, &new.mailbox_ids, access);
+        let kept = keep_allowed(&mut new, access);
         let before = self.budget.held();
-        let raw = self.build(access, object).await;
+        let raw = self.compose(access, object).await;
         // The attachments are in the message now.
         self.budget.back_to(before);
         let raw = raw?;
         let imported = mail.import_email(access.owner, Bytes::from(raw), new).await?;
-        Ok(made(&imported))
+        Ok(made(&imported, kept))
     }
 
     /// Where a new email goes, and with which keywords and date: the same for `Email/set` and `Email/import`.
-    fn new_email(&self, object: &Object) -> Result<NewEmail, String> {
+    fn new_email(&self, object: &Object) -> Result<NewEmail, SetError> {
         Ok(NewEmail {
             mailbox_ids: self.mailbox_set_of(object.get("mailboxIds"))?,
-            keywords: object.get("keywords").map_or_else(|| Ok(Vec::new()), keyword_list)?,
+            keywords: match object.get("keywords") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(keywords) => keyword_list(keywords)?,
+            },
             received_at: received_at(object.get("receivedAt"))?,
         })
     }
@@ -232,22 +125,32 @@ impl Context<'_> {
         let mut mailbox_patch: Vec<(Uuid, bool)> = Vec::new();
         for (key, value) in patch {
             if key == "keywords" {
-                keywords = Some(keyword_list(value).map_err(SetError::invalid)?);
+                keywords = Some(keyword_list(value)?);
             } else if let Some(keyword) = key.strip_prefix("keywords/") {
-                let keyword = self::keyword(keyword).map_err(SetError::invalid)?;
+                let keyword = self::keyword(keyword)?;
                 match value {
                     Value::Bool(true) => add.push(keyword),
                     Value::Null | Value::Bool(false) => remove.push(keyword),
                     _ => return Err(SetError::of("invalidPatch")),
                 }
             } else if key == "mailboxIds" {
-                mailboxes = Some(self.mailbox_set_of(Some(value)).map_err(SetError::invalid)?.into_iter().collect());
+                mailboxes = Some(self.mailbox_set_of(Some(value))?.into_iter().collect());
             } else if let Some(mailbox) = key.strip_prefix("mailboxIds/") {
-                let mailbox = self.id(mailbox).ok_or_else(|| SetError::invalid(format!("no mailbox {mailbox}")))?;
-                mailbox_patch.push((mailbox, value.as_bool() == Some(true)));
+                let mailbox = self.id(mailbox).ok_or_else(|| bad(key, "is no mailbox"))?;
+                match value {
+                    Value::Bool(keep) => mailbox_patch.push((mailbox, *keep)),
+                    Value::Null => mailbox_patch.push((mailbox, false)),
+                    _ => return Err(SetError::of("invalidPatch")),
+                }
             } else {
-                return Err(SetError::invalid(format!("{key} cannot be changed")));
+                return Err(bad(key, "cannot be changed"));
             }
+        }
+        // A property and a part of it cannot change in one patch (RFC 8620, 5.3).
+        if keywords.is_some() && !(add.is_empty() && remove.is_empty())
+            || mailboxes.is_some() && !mailbox_patch.is_empty()
+        {
+            return Err(SetError::of("invalidPatch"));
         }
         if let Some(info) = &current {
             let rights = email_rights(info, access);
@@ -332,17 +235,19 @@ impl Context<'_> {
     }
 
     async fn import_email(&self, mail: &Mail, access: &Access, object: &Object) -> Result<Value, SetError> {
+        let known = ["blobId", "mailboxIds", "keywords", "receivedAt", "kernoid:encryptedSummary"];
+        SetError::only(object, &known)?;
         let blob = object.get("blobId").and_then(Value::as_str).unwrap_or_default();
         let blob = self.created_or(blob);
         let raw = self.jmap.blob_bytes(access, &blob).await.map_err(|error| match error {
             BlobError::TooLarge(why) => SetError::new("tooLarge", why),
             _ => SetError::of("blobNotFound").with("notFound", json!([blob])),
         })?;
-        let mut new = self.new_email(object).map_err(SetError::invalid)?;
+        let mut new = self.new_email(object)?;
         if new.mailbox_ids.iter().any(|mailbox| !access.mailbox(*mailbox).contains(Rights::INSERT)) {
             return Err(SetError::forbidden("no right to add emails to these mailboxes"));
         }
-        new.keywords = allowed_keywords(new.keywords, &new.mailbox_ids, access);
+        let kept = keep_allowed(&mut new, access);
         // An app that stores mail it encrypted itself brings its summary encrypted too (KPR 0006, 5.2).
         let summary = match object.get("kernoid:encryptedSummary") {
             None | Some(Value::Null) => None,
@@ -350,21 +255,25 @@ impl Context<'_> {
                 value
                     .as_str()
                     .and_then(|value| kernoid_codec::base64::STANDARD.decode(value).ok())
-                    .ok_or_else(|| SetError::invalid("kernoid:encryptedSummary is base64"))?,
+                    .ok_or_else(|| bad("kernoid:encryptedSummary", "is base64"))?,
             ),
         };
-        Ok(made(&mail.import_email_with(access.owner, raw, new, summary).await?))
+        Ok(made(&mail.import_email_with(access.owner, raw, new, summary).await?, kept))
     }
 }
 
-/// What is told of a new email.
-fn made(imported: &Imported) -> Value {
-    json!({
+/// What is told of a new email: also its keywords, where they are not those asked for.
+fn made(imported: &Imported, kept: Option<Value>) -> Value {
+    let mut made = json!({
         "id": imported.id.to_string(),
         "blobId": BlobId::Email(imported.id).to_string(),
         "threadId": imported.thread_id.to_string(),
         "size": imported.size,
-    })
+    });
+    if let Some(kept) = kept {
+        made["keywords"] = kept;
+    }
+    made
 }
 
 /// The right a keyword needs (RFC 4314, 4): `s` for `$seen`, `t` for `$deleted`, `w` for the others.
@@ -381,8 +290,11 @@ fn email_rights(email: &EmailInfo, access: &Access) -> Rights {
     email.mailboxes.iter().fold(Rights::NONE, |rights, (mailbox, _)| rights | access.mailbox(*mailbox))
 }
 
-/// The keywords a new email keeps: those the caller may set in its mailboxes (IMAP `APPEND` drops the others).
-fn allowed_keywords(keywords: Vec<Keyword>, mailboxes: &[Uuid], access: &Access) -> Vec<Keyword> {
-    let rights = mailboxes.iter().fold(Rights::NONE, |rights, mailbox| rights | access.mailbox(*mailbox));
-    keywords.into_iter().filter(|keyword| rights.contains(keyword_right(keyword.as_str()))).collect()
+/// Leaves a new email the keywords the caller may set in its mailboxes (IMAP `APPEND` drops the others), and tells them
+/// if some went.
+fn keep_allowed(new: &mut NewEmail, access: &Access) -> Option<Value> {
+    let rights = new.mailbox_ids.iter().fold(Rights::NONE, |rights, mailbox| rights | access.mailbox(*mailbox));
+    let asked = new.keywords.len();
+    new.keywords.retain(|keyword| rights.contains(keyword_right(keyword.as_str())));
+    (new.keywords.len() < asked).then(|| new.keywords.iter().map(|k| (k.as_str().to_owned(), json!(true))).collect())
 }

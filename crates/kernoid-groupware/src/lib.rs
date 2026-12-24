@@ -36,7 +36,7 @@ pub use addressbook::{AddressBookInfo, AddressBookUpdate, NewAddressBook};
 pub use alerts::{AlertText, DueAlerts, TaskAlert};
 pub use attachments::Contents;
 pub use calendar::{CalendarInfo, CalendarUpdate, NewCalendar, Side};
-pub use changes::{ObjectType, Sync, prune_changes, tasks_changed};
+pub use changes::{ObjectType, Sync, changed_types, prune_changes};
 pub use contact::ContactInfo;
 pub use event::{EventChange, EventInfo, Written};
 pub use itip::{ScheduleRefusal, Scheduled};

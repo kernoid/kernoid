@@ -22,7 +22,7 @@ use crate::{
     instances,
     instances::Named,
     js,
-    method::{self, Found, Object, SetError, Since, account_id, account_not_found, all_ids, respond},
+    method::{self, Found, Object, SetError, Since, account_id, account_not_found, all_ids, respond, zone_argument},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -193,17 +193,6 @@ fn difference(before: &Object, after: &Object) -> Object {
         .collect();
     patch.extend(before.keys().filter(|key| !after.contains_key(*key)).map(|key| (key.clone(), Value::Null)));
     patch
-}
-
-/// The argument `timeZone`, UTC without one.
-fn zone_argument(args: &Object) -> Result<TimeZone, MethodError> {
-    match args.get("timeZone") {
-        None | Some(Value::Null) => Ok(TimeZone::UTC),
-        Some(zone) => zone
-            .as_str()
-            .and_then(tz::iana)
-            .ok_or_else(|| MethodError::invalid("timeZone is a time zone of the IANA database")),
-    }
 }
 
 /// A `UTCDateTime` argument.

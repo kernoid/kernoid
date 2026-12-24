@@ -259,7 +259,8 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
     let changed = change["changed"].as_object().unwrap();
     assert_eq!(changed.keys().collect::<Vec<_>>(), [&account]);
     assert!(
-        changed[&account].get("CalendarEvent").is_some() && changed[&account].get("FileNode").is_none(),
+        ["CalendarEvent", "Email", "FileNode"].iter().all(|kind| changed[&account].get(*kind).is_none())
+            && changed[&account].get("Calendar").is_some(),
         "{change}"
     );
     // … and of what others share with it, as far as it is shared: Bob's calendar through a group, his files directly.
@@ -275,11 +276,15 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
     let kinds = |change: &Value| -> Vec<String> {
         change["changed"][bob.to_string()].as_object().unwrap().keys().cloned().collect()
     };
-    // The calendar takes tasks, too (KPR 0004, 11): it is a task list as well.
+    // All of a calendar that comes into sight. It takes tasks, too (KPR 0004, 11): it is a task list as well.
     assert_eq!(
         kinds(&change),
         ["Calendar", "CalendarEvent", "CalendarEventNotification", "Task", "TaskList", "TaskNotification"]
     );
+    // Known now: only what moves.
+    groupware.create_calendar(bob, NewCalendar { name: "Other".into(), ..Default::default() }).await.unwrap();
+    let change = next_change(&mut received).await;
+    assert_eq!(kinds(&change), ["Calendar", "TaskList"]);
     identity.set_file_access(bob, None, Principal::Account(alice), "r", "test").await.unwrap();
     let folder = NewNode::directory(None, "Plans");
     files.create(&FileAccess::own(bob), folder, &SetOptions::default()).await.unwrap();
@@ -427,7 +432,7 @@ async fn a_device_of_a_login_for_tasks_is_woken_for_tasks_alone(pool: PgPool) {
     // Heard before the first change that is to be waited for.
     api(task("Paint")).await;
     let change = next_change(&mut received).await;
-    assert_eq!(kinds(&change), ["Task", "TaskList", "TaskNotification"], "{change}");
+    assert_eq!(kinds(&change), ["Task"], "{change}");
     // Mail and calendars are not told, not even that something happened.
     let inbox =
         mail.mailboxes(alice).await.unwrap().into_iter().find(|m| m.role == Some(kernoid_mail::Role::Inbox)).unwrap();
@@ -438,11 +443,11 @@ async fn a_device_of_a_login_for_tasks_is_woken_for_tasks_alone(pool: PgPool) {
     groupware.create_calendar(alice, events).await.unwrap();
     assert!(quiet(&mut received).await);
     api(task("Sand")).await;
-    assert_eq!(kinds(&next_change(&mut received).await), ["Task", "TaskList", "TaskNotification"]);
+    assert_eq!(kinds(&next_change(&mut received).await), ["Task"]);
     // While the push service is down for a moment, a change is not forgotten: the device hears of it a little later.
     down.store(1, Ordering::SeqCst);
     api(task("Varnish")).await;
-    assert_eq!(kinds(&next_change(&mut received).await), ["Task", "TaskList", "TaskNotification"]);
+    assert_eq!(kinds(&next_change(&mut received).await), ["Task"]);
     assert_eq!(down.load(Ordering::SeqCst), 0);
     assert!(quiet(&mut received).await, "told once");
     // An alert is pushed to it as well (KPR 0004, 15), until it wants something else only.

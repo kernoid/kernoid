@@ -6,8 +6,8 @@
 //! # A new data type
 //!
 //! 1. **Store:** the type keeps its changes in a journal of its store and answers `kernoid_store::journal::Changes`.
-//! 2. **Names:** a line per method in [`Jmap::call`](crate::Jmap), the capability in the list of `Jmap::api` and in the
-//!    session (`lib.rs`), the type's name among those pushed (`push.rs`, `changed_types`).
+//! 2. **Names:** a line per method in [`Jmap::call`](crate::Jmap), the capability in `CAPABILITIES` and what
+//!    the session says of it (`Jmap::capability`, `lib.rs`), the type's name among those pushed (`states.rs`).
 //! 3. **Access:** one function on [`Context`] that takes the arguments and answers whose data it is and what the caller
 //!    may do with it (as `groupware_access` does); every method begins with it.
 //! 4. **`*/get`:** [`Context::get`] reads `ids` and `properties`; [`Get::choose`] picks from what the store gave, or the
@@ -26,9 +26,11 @@
 
 use std::collections::{HashMap, HashSet};
 
+use jiff::tz::TimeZone;
 use kernoid_files::Files;
 use kernoid_groupware::Groupware;
 use kernoid_mail::Mail;
+use kernoid_pim::{time, tz};
 use kernoid_store::{expected::Expected, journal::Changes};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -86,10 +88,87 @@ impl SetError {
         Self::new("invalidProperties", description)
     }
 
+    /// `invalidProperties`, naming them, if `object` has others than `known`: a property the server does not know is
+    /// not left out silently (RFC 8620, 5.3).
+    pub fn only(object: &Object, known: &[&str]) -> Result<(), Self> {
+        let unknown: Vec<&String> = object.keys().filter(|key| !known.contains(&key.as_str())).collect();
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        let names = unknown.iter().map(|key| key.as_str()).collect::<Vec<_>>().join(", ");
+        Err(Self::invalid(format!("cannot be set: {names}")).with("properties", json!(unknown)))
+    }
+
     /// A failure of the database or the object storage: logged, never shown to the client.
     pub fn internal(error: &dyn std::fmt::Display) -> Self {
         tracing::warn!(%error, "a JMAP change failed");
         Self::forbidden("the server could not make the change")
+    }
+}
+
+/// A property that cannot be as it was given: `at` is its name, or the path to a part of it.
+pub(crate) fn bad(at: &str, why: impl std::fmt::Display) -> SetError {
+    let property = if at.starts_with("header:") { at } else { at.split('/').next().unwrap_or(at) };
+    SetError::invalid(format!("{at} {why}")).with("properties", json!([property]))
+}
+
+/// The argument `timeZone`, UTC without one.
+pub(crate) fn zone_argument(args: &Object) -> Result<TimeZone, MethodError> {
+    match args.get("timeZone") {
+        None | Some(Value::Null) => Ok(TimeZone::UTC),
+        Some(zone) => zone
+            .as_str()
+            .and_then(tz::iana)
+            .ok_or_else(|| MethodError::invalid("timeZone is a time zone of the IANA database")),
+    }
+}
+
+/// A date in a filter, seconds since 1970: a `LocalDateTime` in the argument `timeZone`, or an instant in UTC.
+pub(crate) fn date_in(zone: &TimeZone, value: &Value) -> Option<i64> {
+    let text = value.as_str()?;
+    let instant = time::parse_local(text).map(|local| time::to_timestamp(zone, local));
+    Some(instant.or_else(|| time::parse_utc(text))?.as_second())
+}
+
+/// Properties as a client gives them, each of its type: `None` for one it does not give.
+pub(crate) struct Given<'o>(pub &'o Object);
+
+impl Given<'_> {
+    /// A text, or `null` for none.
+    pub fn text(&self, key: &str) -> Result<Option<Option<String>>, SetError> {
+        match self.0.get(key) {
+            None => Ok(None),
+            Some(Value::Null) => Ok(Some(None)),
+            Some(Value::String(text)) => Ok(Some(Some(text.clone()))),
+            Some(_) => Err(bad(key, "is a string or null")),
+        }
+    }
+
+    /// The name of something, which is never `null`.
+    pub fn name(&self) -> Result<Option<String>, SetError> {
+        self.text("name")?.map(|name| name.ok_or_else(|| bad("name", "is a string"))).transpose()
+    }
+
+    /// A place in an order; `null` is the default, 0.
+    pub fn sort_order(&self) -> Result<Option<i64>, SetError> {
+        match self.0.get("sortOrder") {
+            None => Ok(None),
+            Some(Value::Null) => Ok(Some(0)),
+            Some(value) => match value.as_u64().and_then(|order| u32::try_from(order).ok()) {
+                Some(order) => Ok(Some(order.into())),
+                None => Err(bad("sortOrder", "is a number from 0 to 4294967295")),
+            },
+        }
+    }
+
+    /// A switch; `null` is its default.
+    pub fn flag(&self, key: &str, default: bool) -> Result<Option<bool>, SetError> {
+        match self.0.get(key) {
+            None => Ok(None),
+            Some(Value::Null) => Ok(Some(default)),
+            Some(Value::Bool(set)) => Ok(Some(*set)),
+            Some(_) => Err(bad(key, "is true or false")),
+        }
     }
 }
 

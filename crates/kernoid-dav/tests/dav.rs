@@ -498,6 +498,44 @@ async fn protected_properties_are_refused_with_all_others(pool: PgPool) {
     }
 }
 
+/// What is answered as set is set: a zone that says nothing is refused, and a new address book keeps what it is given.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn nothing_is_said_to_be_set_that_is_not(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.account("alice").await;
+    let calendar = format!("/dav/calendars/{alice}/work/");
+    setup.request(alice, "MKCALENDAR", &calendar, &[], "").await;
+    let set = |zone: &str| {
+        format!(
+            "<D:propertyupdate xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\"><D:set><D:prop>\
+             <D:displayname>Renamed</D:displayname><C:calendar-timezone>{zone}</C:calendar-timezone></D:prop></D:set>\
+             </D:propertyupdate>"
+        )
+    };
+    let zone = |name: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\nBEGIN:VTIMEZONE\r\nTZID:{name}\r\nBEGIN:STANDARD\r\n\
+             DTSTART:20200101T000000\r\nTZOFFSETFROM:+0137\r\nTZOFFSETTO:+0137\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n\
+             END:VCALENDAR\r\n"
+        )
+    };
+    for bad in ["nonsense".to_owned(), zone("Nowhere")] {
+        let body = text(&setup.request(alice, "PROPPATCH", &calendar, &[], &set(&bad)).await);
+        assert!(body.contains("valid-calendar-data") && body.contains("403") && body.contains("424"), "{body}");
+        assert!(!body.contains("200 OK"), "{body}");
+    }
+    let body = text(&setup.request(alice, "PROPPATCH", &calendar, &[], &set(&zone("Europe/Berlin"))).await);
+    assert!(body.contains("200 OK") && !body.contains("403"), "{body}");
+
+    let book = format!("/dav/addressbooks/{alice}/people/");
+    let made = r#"<D:mkcol xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav" xmlns:X="urn:example:x"><D:set><D:prop>
+        <D:resourcetype><D:collection/><C:addressbook/></D:resourcetype><X:note>kept</X:note></D:prop></D:set></D:mkcol>"#;
+    assert_eq!(setup.request(alice, "MKCOL", &book, &[], made).await.status(), StatusCode::CREATED);
+    let get = r#"<D:propfind xmlns:D="DAV:" xmlns:X="urn:example:x"><D:prop><X:note/></D:prop></D:propfind>"#;
+    let body = text(&setup.request(alice, "PROPFIND", &book, &[("depth", "0")], get).await);
+    assert!(body.contains("kept"), "{body}");
+}
+
 /// An event with details in every place one can hide them, of the given `CLASS`.
 fn classified(uid: &str, start: &str, class: &str, summary: &str) -> String {
     event(uid, start, "", summary).replace(

@@ -134,7 +134,12 @@ pub(crate) async fn run(config: &Arc<Config>, command: MailCommand) -> error::Re
             identity.remove_mail_access(account, grantee, mailbox, OPERATOR).await?;
         }
         MailCommand::Export { account, directory } => {
-            std::fs::create_dir_all(&directory).with_context(|| format!("creating {}", directory.display()))?;
+            // Only for whoever exports: it is somebody's mail.
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder.create(&directory).with_context(|| format!("creating {}", directory.display()))?;
             let mailboxes = mail.mailboxes(account).await?;
             for mailbox in &mailboxes {
                 // The path in the tree, `.`-separated, as the file name.
@@ -150,7 +155,7 @@ pub(crate) async fn run(config: &Arc<Config>, command: MailCommand) -> error::Re
                     path.join(".").chars().map(|c| if c == '/' || c.is_control() { '_' } else { c }).collect();
                 let file = directory.join(format!("{name}.mbox"));
                 let mut out = std::io::BufWriter::new(
-                    std::fs::File::create(&file).with_context(|| format!("creating {}", file.display()))?,
+                    create_private(&file).with_context(|| format!("creating {}", file.display()))?,
                 );
                 let entries = mail.mailbox_entries(account, mailbox.id).await?;
                 for entry in &entries {
@@ -220,4 +225,32 @@ pub(crate) async fn run(config: &Arc<Config>, command: MailCommand) -> error::Re
         },
     }
     Ok(())
+}
+
+/// A file only its owner reads, also where one was before.
+fn create_private(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    Ok(file)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn exports_are_for_their_owner_only() {
+        let path = std::env::temp_dir().join(format!("kernoid-export-{}", uuid::Uuid::now_v7()));
+        std::fs::write(&path, "before").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        super::create_private(&path).unwrap();
+        let found = std::fs::metadata(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!((found.permissions().mode() & 0o777, found.len()), (0o600, 0));
+    }
 }

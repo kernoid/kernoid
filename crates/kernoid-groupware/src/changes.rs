@@ -29,6 +29,17 @@ pub enum ObjectType {
 }
 
 impl ObjectType {
+    const ALL: [Self; 8] = [
+        Self::Calendar,
+        Self::Event,
+        Self::Notification,
+        Self::TaskList,
+        Self::Task,
+        Self::TaskNotification,
+        Self::AddressBook,
+        Self::Contact,
+    ];
+
     /// What an object of a calendar is journaled as.
     pub(crate) fn of_component(component: &str) -> Self {
         if component == "VTODO" { Self::Task } else { Self::Event }
@@ -131,20 +142,29 @@ pub struct Sync {
     pub removed: Vec<String>,
 }
 
-/// Whether a task, a task list or a notification of one changed in `account` after `since`, as far as `person` is told
-/// (KPR 0004, 14 and 16); also when the journal does not reach back that far.
-pub async fn tasks_changed(pool: &PgPool, account: Uuid, person: Uuid, since: i64) -> Result<bool> {
-    Ok(sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM groupware_changes
-                          WHERE account_id = $1 AND object_type IN ('tasklist', 'task', 'tasknotification')
-                            AND modseq > $2 AND (only_for IS NULL OR only_for = $3))
-               OR EXISTS (SELECT 1 FROM mail_accounts WHERE account_id = $1 AND changes_floor > $2) AS "changed!""#,
+/// The types of which something changed in `account` after `since`, as far as `person` is told – the account itself or a
+/// guest (KPR 0004, 9.1, 14 and 16); `None` if the journal does not reach back that far.
+pub async fn changed_types(pool: &PgPool, account: Uuid, person: Uuid, since: i64) -> Result<Option<Vec<ObjectType>>> {
+    let kinds: Vec<String> = ObjectType::ALL.iter().map(|kind| kind.as_str().to_owned()).collect();
+    let changed = sqlx::query_scalar!(
+        r#"SELECT kind AS "kind!" FROM unnest($4::text[]) AS kind
+           WHERE EXISTS (SELECT 1 FROM groupware_changes
+                         WHERE account_id = $1 AND object_type = kind AND modseq > $2
+                           AND (only_for IS NULL OR only_for = $3)
+                           AND ($1 = $3 OR guest_change IS DISTINCT FROM 'none'))"#,
         account,
         since,
         person,
+        &kinds,
     )
-    .fetch_one(pool)
-    .await?)
+    .fetch_all(pool)
+    .await?;
+    // Read after the journal: had it been cut before, rows would be missing.
+    let floor = sqlx::query_scalar!("SELECT changes_floor FROM mail_accounts WHERE account_id = $1", account)
+        .fetch_optional(pool)
+        .await?;
+    let reaches = floor.is_none_or(|floor| floor <= since);
+    Ok(reaches.then(|| ObjectType::ALL.into_iter().filter(|kind| changed.iter().any(|c| c == kind.as_str())).collect()))
 }
 
 impl Groupware {

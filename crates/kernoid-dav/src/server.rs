@@ -650,8 +650,10 @@ impl Dav {
                     name: segment.clone(),
                     ..Default::default()
                 };
+                let mut dead = DeadProperties::default();
                 for prop in &props {
                     match (&prop.property, &prop.value) {
+                        (DavProperty::Dead(name), DavValue::Xml(xml)) => dead.set(&name.ns, &name.name, xml.clone()),
                         (DavProperty::WebDav(WebDavProperty::DisplayName), DavValue::String(name)) => {
                             new.name = name.clone();
                         }
@@ -664,7 +666,11 @@ impl Dav {
                         _ => {}
                     }
                 }
-                self.groupware.create_addressbook(user.id, new).await?;
+                let id = self.groupware.create_addressbook(user.id, new).await?;
+                if !dead.is_empty() {
+                    let update = AddressBookUpdate { dead_properties: Some(dead.to_stored()), ..Default::default() };
+                    self.groupware.update_addressbook(user.id, id, update).await?;
+                }
             }
             Target::Calendar(..) | Target::Addressbook(..) => return Err(Error::Forbidden),
             _ => return Err(Error::Status(StatusCode::METHOD_NOT_ALLOWED)),
@@ -689,14 +695,24 @@ impl Dav {
                 properties.into_iter().map(|(property, _)| DavPropertyValue::empty((*property).clone())).collect(),
             )
         };
-        if !kept.is_empty() {
+        let refuse = |kept, others: Vec<_>, condition| {
             let mut refused = list(kept).with_status(StatusCode::FORBIDDEN);
-            refused.error = Some(Condition::CannotModifyProtectedProperty);
+            refused.error = Some(condition);
             let mut stats = vec![refused];
             if !others.is_empty() {
                 stats.push(list(others).with_status(StatusCode::FAILED_DEPENDENCY));
             }
-            return Ok(xml(StatusCode::MULTI_STATUS, MultiStatus::new(vec![Response::new_propstat(href, stats)])));
+            Ok(xml(StatusCode::MULTI_STATUS, MultiStatus::new(vec![Response::new_propstat(href.clone(), stats)])))
+        };
+        if !kept.is_empty() {
+            return refuse(kept, others, Condition::CannotModifyProtectedProperty);
+        }
+        // A zone kernoid cannot tell is not set (RFC 4791, 5.2.2), and neither is anything else.
+        let (kept, others): (Vec<_>, Vec<_>) = named.iter().partition(|(property, is_set)| {
+            *is_set && update.set.iter().any(|prop| prop.property == **property && is_unknown_zone(prop))
+        });
+        if !kept.is_empty() {
+            return refuse(kept, others, Condition::ValidCalendarData);
         }
         match node {
             Node::Collection(Collection::Calendar { owner, info, level, .. }) => {
@@ -1133,8 +1149,6 @@ fn timestamp(value: i64) -> Option<jiff::Timestamp> {
     if value == i64::MIN || value == i64::MAX { None } else { jiff::Timestamp::from_second(value).ok() }
 }
 
-/// A property of `MKCALENDAR` or `PROPPATCH` on a calendar: the known ones change the calendar, the rest are kept
-/// as dead properties. Apple's colour and order also set the calendar's own.
 /// Whether `PROPPATCH` may set (or else remove) a property of what `node` is: what kernoid does not know, and of a
 /// collection what belongs to its owner.
 fn changeable(node: &Node, property: &DavProperty, is_set: bool) -> bool {
@@ -1155,6 +1169,21 @@ fn changeable(node: &Node, property: &DavProperty, is_set: bool) -> bool {
     }
 }
 
+/// The IANA name of the zone an iCalendar object describes.
+fn zone_of(text: &str) -> Option<String> {
+    let calendar = kernoid_pim::ical::parse(text).ok()?;
+    let name = calendar.components("VTIMEZONE").find_map(|zone| zone.text("TZID"))?;
+    kernoid_pim::tz::Zones::of(&calendar).iana_name(&name)
+}
+
+/// Whether this is a calendar's `calendar-timezone` without a zone kernoid can tell.
+fn is_unknown_zone(prop: &DavPropertyValue) -> bool {
+    matches!(prop.property, DavProperty::CalDav(CalDavProperty::Named(CalDavName::CalendarTimezone)))
+        && !matches!(&prop.value, DavValue::Data(text) if zone_of(text).is_some())
+}
+
+/// A property of `MKCALENDAR` or `PROPPATCH` on a calendar: the known ones change the calendar, the rest are kept
+/// as dead properties. Apple's colour and order also set the calendar's own.
 fn apply_calendar_prop(prop: &DavPropertyValue, new: &mut NewCalendar, dead: &mut DeadProperties) {
     match (&prop.property, &prop.value) {
         (DavProperty::WebDav(WebDavProperty::DisplayName), DavValue::String(name)) => new.name = name.clone(),
@@ -1164,12 +1193,7 @@ fn apply_calendar_prop(prop: &DavPropertyValue, new: &mut NewCalendar, dead: &mu
             }
             (CalDavName::TimezoneId, DavValue::String(tz)) => new.timezone = Some(tz.trim().to_owned()),
             (CalDavName::CalendarTimezone, DavValue::Data(text)) => {
-                let Ok(ical) = kernoid_pim::ical::parse(text) else { return };
-                if let Some(tz) = ical
-                    .components("VTIMEZONE")
-                    .find_map(|comp| comp.text("TZID"))
-                    .and_then(|name| kernoid_pim::tz::iana_name(&name))
-                {
+                if let Some(tz) = zone_of(text) {
                     new.timezone = Some(tz);
                 }
             }

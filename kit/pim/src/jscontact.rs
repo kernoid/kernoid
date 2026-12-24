@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
 //! JSContact (RFC 9553) as JSON objects, converted from and to vCard after RFC 9555. A vCard of 3.0 or 2.1 is read as
 //! its 4.0 form. What has no JSContact property stays in `vCardProps` (`[name, params, "unknown", value]`, the value
-//! as written); the group of a property (`item1.EMAIL`, Apple's labels) is kept in the item's `vCardParams`.
+//! as written); the group of a property (`item1.EMAIL`, Apple's labels) is kept in the item's `vCardParams`. A
+//! property of the card that has no vCard property goes into `JSPROP` (RFC 9555, 3.2.1).
 
 use serde_json::{Map, Value, json};
 
 use crate::{
     content::{Error, Param, Property, escape},
     jscalendar::new_uid,
-    time,
+    task, time,
     vcard::{self, VCard, Version},
 };
 
@@ -166,6 +167,7 @@ pub fn from_vcard(card: &VCard) -> Object {
     let mut members = Object::new();
     let mut related = Object::new();
     let mut extra = Vec::new();
+    let mut js_props = Vec::new();
     for property in &properties {
         match property.name.as_str() {
             "UID" => {
@@ -374,6 +376,7 @@ pub fn from_vcard(card: &VCard) -> Object {
                 }
                 add(slot(&mut groups, key), prefix, value);
             }
+            "JSPROP" => js_props.push(property),
             "LANG" => {
                 let mut value = item("LanguagePref", property);
                 value.insert("language".into(), json!(property.as_text().trim()));
@@ -399,6 +402,7 @@ pub fn from_vcard(card: &VCard) -> Object {
     if !extra.is_empty() {
         out.insert("vCardProps".into(), Value::Array(extra));
     }
+    task::restore(&mut out, &js_props);
     out
 }
 
@@ -710,7 +714,10 @@ pub fn to_vcard(object: &Object) -> Result<VCard, Error> {
     if let Some(Value::Array(extra)) = object.get("vCardProps") {
         props.extend(extra.iter().filter_map(prop_from_json));
     }
-    Ok(VCard { version: Version::V4_0, properties: props })
+    let mut card = VCard { version: Version::V4_0, properties: props };
+    let lost = task::lost_whole(object, &from_vcard(&card));
+    card.properties.extend(lost);
+    Ok(card)
 }
 
 #[cfg(test)]

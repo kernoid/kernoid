@@ -232,12 +232,64 @@ impl<'m> Headers<'m> {
     }
 }
 
+/// A message without the header fields `drop` names: it gets each field whole, with the lines that continue it. The body
+/// and every other field stay byte by byte.
+pub fn without_fields(raw: &[u8], drop: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+    let (header, body) = raw.split_at(header_end(raw));
+    let mut kept = Vec::with_capacity(raw.len());
+    let mut field = 0;
+    let mut position = 0;
+    let mut keep = |field: &[u8]| {
+        if !drop(field) {
+            kept.extend_from_slice(field);
+        }
+    };
+    for line in header.split_inclusive(|byte| *byte == b'\n') {
+        if !matches!(line.first(), Some(b' ' | b'\t')) {
+            keep(&header[field..position]);
+            field = position;
+        }
+        position += line.len();
+    }
+    keep(&header[field..]);
+    kept.extend_from_slice(body);
+    kept
+}
+
+/// Where the header section ends: before its empty line, or at the end of a message without a body.
+pub fn header_end(raw: &[u8]) -> usize {
+    let mut position = 0;
+    for line in raw.split_inclusive(|byte| *byte == b'\n') {
+        if line == b"\r\n" || line == b"\n" {
+            return position;
+        }
+        position += line.len();
+    }
+    raw.len()
+}
+
+/// Whether a field, all its lines, is called `name`.
+pub fn is_called(field: &[u8], name: &str) -> bool {
+    let colon = field.iter().position(|byte| *byte == b':');
+    colon.is_some_and(|colon| field[..colon].trim_ascii().eq_ignore_ascii_case(name.as_bytes()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn headers(raw: &[u8]) -> (Vec<Span>, usize) {
         read(raw, 0, raw.len())
+    }
+
+    #[test]
+    fn fields_are_left_out_whole() {
+        let raw =
+            b"Return-Path: <a@b>\r\nSubject: x\r\nreturn-path :\r\n <c@d>\r\nTo: e@f\r\n\r\nReturn-Path: body\r\n";
+        let kept = without_fields(raw, |field| is_called(field, "Return-Path"));
+        assert_eq!(kept, b"Subject: x\r\nTo: e@f\r\n\r\nReturn-Path: body\r\n");
+        assert_eq!(without_fields(raw, |_| false), raw);
+        assert_eq!(without_fields(b"Return-Path: <a@b>", |field| is_called(field, "Return-Path")), b"");
     }
 
     #[test]

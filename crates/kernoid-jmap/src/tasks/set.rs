@@ -319,6 +319,7 @@ impl Context<'_> {
             return Ok(Value::Null);
         }
         check(&after, Some(before))?;
+        js::keeps_its_times(&stored.calendar)?;
         if !tasks.owned() && to.is_none() && only_personal(before, &after) {
             self.attach(groupware, viewer, Within::Links, &mut after, &stored.known).await?;
             let text = js::json_to_event(&after).map_err(SetError::invalid)?;

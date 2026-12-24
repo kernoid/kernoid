@@ -516,6 +516,8 @@ async fn tasks_are_found_and_sorted(pool: PgPool) {
     // The instants count, not the local times: 12:00 in Berlin is before 11:30 UTC.
     assert_eq!(find(json!({ "after": "2026-11-05T11:15:00" })).await, ids(&[&floor]));
     assert_eq!(find(json!({ "before": "2026-11-05T11:15:00" })).await, ids(&[&wall]));
+    // In UTC it is that instant, whatever `timeZone` says.
+    assert_eq!(find(json!({ "after": "2026-11-05T11:15:00Z" })).await, ids(&[&floor]));
     let either = json!({ "operator": "OR", "conditions": [{ "uid": "wall" }, { "text": "some" }] });
     assert_eq!(find(either).await, ids(&[&wall, &some]));
     let not = json!({ "operator": "NOT", "conditions": [{ "progress": ["completed"] }, { "uid": "some" }] });
@@ -538,7 +540,7 @@ async fn tasks_are_found_and_sorted(pool: PgPool) {
 
     for (args, error) in [
         (json!({ "filter": { "colour": "red" } }), "unsupportedFilter"),
-        (json!({ "filter": { "after": "2026-11-05T11:15:00Z" } }), "invalidArguments"),
+        (json!({ "filter": { "after": "yesterday" } }), "invalidArguments"),
         (json!({ "filter": { "relatedTo": { "relation": "parent" } } }), "invalidArguments"),
         (json!({ "filter": { "external": { "program": "p", "status": "x" } } }), "invalidArguments"),
         (json!({ "filter": { "progress": "completed" } }), "invalidArguments"),

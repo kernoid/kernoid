@@ -21,7 +21,7 @@ use kernoid_groupware::{GroupwareError, Level};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    method::{Found, Object, SINGLETON, Set, SetError, account_id, respond, strings},
+    method::{Found, Object, SINGLETON, Set, SetError, account_id, bad, respond, strings},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -52,8 +52,8 @@ pub(crate) async fn seal_new(
     id: uuid::Uuid,
     object: &Object,
 ) -> Result<uuid::Uuid, kernoid_groupware::GroupwareError> {
-    let Some(encrypted) = object.get("kernoid:newEncrypted").and_then(Value::as_object) else { return Ok(id) };
-    let field = |key: &str| encrypted.get(key).and_then(Value::as_str).and_then(|text| STANDARD.decode(text).ok());
+    let Some(encrypted) = object.get("kernoid:newEncrypted").filter(|value| !value.is_null()) else { return Ok(id) };
+    let field = |key: &str| encrypted[key].as_str().and_then(|text| STANDARD.decode(text).ok());
     let outcome = match (field("publicKey"), field("sealed")) {
         (Some(public), Some(sealed)) => groupware.seal_collection(owner, id, &public, creator, &sealed).await,
         _ => Err(kernoid_groupware::GroupwareError::Invalid("kernoid:newEncrypted has publicKey and sealed".into())),
@@ -91,6 +91,9 @@ fn key_object(key: &OpenPgpKeyInfo) -> Value {
 
 fn copy_from(label: &str, value: &Value) -> Result<KeyCopy, SetError> {
     let object = value.as_object().ok_or_else(|| SetError::invalid("a copy is an object"))?;
+    if object.keys().any(|key| key != "protected" && key != "salt") {
+        return Err(bad("copies", "have protected and salt"));
+    }
     let protected = bytes(object.get("protected").unwrap_or(&Value::Null), "protected")?;
     let salt = match object.get("salt") {
         None | Some(Value::Null) => None,
@@ -193,6 +196,7 @@ impl Context<'_> {
         let mut set = Set::new(&args, account, self.keys_state(&identity).await?.1)?;
         for (creation, object) in set.creates() {
             let result = async {
+                SetError::only(&object, &["publicKey", "copies"])?;
                 let public = bytes(object.get("publicKey").unwrap_or(&Value::Null), "publicKey")?;
                 let copies = object
                     .get("copies")
@@ -359,7 +363,10 @@ impl Context<'_> {
     pub async fn sealed_item_set(&mut self, args: Object) -> MethodResult {
         let (owner, collection) = self.sealed_collection(&args, Level::Write).await?;
         let (mut set, groupware) = Set::of_groupware(&args, owner, self.groupware()?).await?;
-        let data = |object: &Object| bytes(object.get("data").unwrap_or(&Value::Null), "data");
+        let data = |object: &Object| {
+            SetError::only(object, &["data"])?;
+            bytes(object.get("data").unwrap_or(&Value::Null), "data")
+        };
         for (creation, object) in set.creates() {
             let result = async {
                 let id = groupware.put_sealed_item(owner, collection, None, &data(&object)?).await?;

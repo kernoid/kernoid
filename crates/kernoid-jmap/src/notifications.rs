@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    method::{self, Get, Object, Set, SetError, Since, comparators, filter, unsupported_filter},
+    method::{self, Get, Object, Set, SetError, Since, bad, comparators, filter, unsupported_filter},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -164,22 +164,23 @@ impl Context<'_> {
         let notify = notify.clone();
         let (_, state) = self.preference_objects(&notify, &account).await?;
         let mut set = Set::new(&args, &account, state)?;
-        let setting_of = |object: &Object| {
-            serde_json::from_value::<Setting>(object.get("setting").cloned().unwrap_or_else(|| json!({})))
-                .map_err(|error| SetError::invalid(error.to_string()))
+        let setting_of = |object: &Object, known: &[&str]| {
+            SetError::only(object, known)?;
+            let setting = object.get("setting").cloned().unwrap_or_else(|| json!({}));
+            serde_json::from_value::<Setting>(setting).map_err(|error| bad("setting", format!("is wrong: {error}")))
         };
         let refusal = |error: NotifyError| SetError::invalid(error.to_string());
         for (creation, object) in set.creates() {
             let name = |key: &str| object.get(key).and_then(Value::as_str).unwrap_or_default();
             let (program, kind) = (name("program"), name("kind"));
-            let result = match setting_of(&object) {
+            let result = match setting_of(&object, &["program", "kind", "setting"]) {
                 Ok(setting) => notify.set_preference(&account, program, kind, Some(setting)).await.map_err(refusal),
                 Err(error) => Err(error),
             };
             set.created(&mut self.created, creation, result.map(|()| json!({ "id": preference_id(program, kind) })));
         }
         for (id, patch) in set.updates() {
-            let result = match (id.split_once('/'), setting_of(&patch)) {
+            let result = match (id.split_once('/'), setting_of(&patch, &["setting"])) {
                 (None, _) => Err(SetError::not_found()),
                 (_, Err(error)) => Err(error),
                 (Some((program, kind)), Ok(setting)) => {

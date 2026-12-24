@@ -15,7 +15,10 @@ use uuid::Uuid;
 use crate::{
     attached::{Known, Within, show},
     js,
-    method::{self, Found, Object, Page, Set, SetError, Since, all_ids, comparators, filter, filter_texts, matches},
+    method::{
+        self, Found, Given, Object, Page, Set, SetError, Since, all_ids, bad, comparators, filter, filter_texts,
+        matches,
+    },
     request::{Context, MethodResult},
     sharing::{Shares, Sharing},
 };
@@ -117,6 +120,19 @@ fn contact_object(contact: &ContactInfo, text: &str, selected: Option<&[String]>
     Some(Value::Object(card))
 }
 
+/// What a client gives for an address book; `more` are properties it may give besides.
+fn book_update(object: &Object, more: &[&str]) -> Result<AddressBookUpdate, SetError> {
+    SetError::only(object, &[&["name", "description", "sortOrder", "isSubscribed"], more].concat())?;
+    let given = Given(object);
+    Ok(AddressBookUpdate {
+        name: given.name()?,
+        description: given.text("description")?,
+        sort_order: given.sort_order()?,
+        is_subscribed: given.flag("isSubscribed", true)?,
+        ..AddressBookUpdate::default()
+    })
+}
+
 impl Context<'_> {
     pub async fn addressbook_get(&self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
@@ -180,16 +196,20 @@ impl Context<'_> {
             Some(sharing) => Some(self.collection_levels(sharing, owner, &[], book_rights, &BOOK_LEVELS).await?),
             None => None,
         };
-        let name = object.get("name").and_then(Value::as_str).ok_or_else(|| SetError::invalid("name is required"))?;
+        let given = book_update(&object, &["kernoid:newEncrypted"])?;
         let new = NewAddressBook {
             resource_name: None,
-            name: name.to_owned(),
-            description: object.get("description").and_then(Value::as_str).map(str::to_owned),
-            sort_order: object.get("sortOrder").and_then(Value::as_i64).unwrap_or(0),
+            name: given.name.ok_or_else(|| bad("name", "is required"))?,
+            description: given.description.flatten(),
+            sort_order: given.sort_order.unwrap_or(0),
             is_default: false,
         };
         let id = groupware.create_addressbook(owner, new).await?;
         let id = crate::openpgp::seal_new(groupware, owner, self.caller.account, id, &object).await?;
+        if given.is_subscribed.is_some() {
+            let shown = AddressBookUpdate { is_subscribed: given.is_subscribed, ..AddressBookUpdate::default() };
+            groupware.update_addressbook(owner, id, shown).await?;
+        }
         if let Some(levels) = levels {
             self.write_collection_levels(groupware, owner, id, levels).await?;
         }
@@ -217,14 +237,11 @@ impl Context<'_> {
                 return Ok(());
             }
         }
-        let update = AddressBookUpdate {
-            name: patch.get("name").and_then(Value::as_str).map(str::to_owned),
-            description: patch.get("description").map(|value| value.as_str().map(str::to_owned)),
-            sort_order: patch.get("sortOrder").and_then(Value::as_i64),
-            is_default: patch.get("isDefault").and_then(Value::as_bool).filter(|_| access.owned),
-            is_subscribed: patch.get("isSubscribed").and_then(Value::as_bool),
-            ..AddressBookUpdate::default()
-        };
+        let mut update = book_update(&patch, &["isDefault"])?;
+        update.is_default = Given(&patch).flag("isDefault", false)?;
+        if update.is_default.is_some() && !access.owned {
+            return Err(SetError::forbidden("only the owner says which address book is the default"));
+        }
         Ok(groupware.update_addressbook(owner, book, update).await?)
     }
 

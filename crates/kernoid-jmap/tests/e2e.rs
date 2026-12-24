@@ -212,7 +212,7 @@ async fn mail_arrives_encrypted_to_the_key_the_client_made(pool: PgPool) {
     assert!(all.iter().all(|email| email.encrypted));
     assert!(all.iter().any(|email| email.keywords == ["$flagged"]));
 
-    // Mail that came encrypted already is stored as it came.
+    // Mail that came encrypted already is stored as it came, below its return path.
     let other = String::from_utf8_lossy(MAIL).replace("<plan@", "<plan-2@");
     let sealed = mime::encrypt_message(other.as_bytes(), &[&secret.public()], None).unwrap();
     let Delivered::Stored(again) = mail
@@ -226,7 +226,8 @@ async fn mail_arrives_encrypted_to_the_key_the_client_made(pool: PgPool) {
     else {
         panic!("not stored");
     };
-    assert_eq!(mail.raw_email(account, again.id).await.unwrap(), Bytes::from(sealed));
+    let expected = [b"Return-Path: <eve@elsewhere.example>\r\n", &sealed[..]].concat();
+    assert_eq!(mail.raw_email(account, again.id).await.unwrap(), expected);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

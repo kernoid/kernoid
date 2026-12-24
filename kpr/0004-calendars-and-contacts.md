@@ -239,7 +239,7 @@ HTTP Basic over HTTPS.
 ### 8.2 JMAP
 
 The capabilities `urn:ietf:params:jmap:calendars` and `urn:ietf:params:jmap:contacts` join mail's (KPR 0002), with the
-same state (one `modseq` per account) and push.
+same state (one `modseq` per account) and push, which names only the types that changed (KPR 0019, 10.2).
 
 - **Contacts (RFC 9610):** `AddressBook/get`, `/changes`, `/set`; `ContactCard/get`, `/changes`, `/query`,
   `/queryChanges` (answers `cannotCalculateChanges`), `/set`, `/copy`. Contacts are stored as vCard and converted.
@@ -251,7 +251,13 @@ same state (one `modseq` per account) and push.
   - Objects are JSCalendar 2.0: a recurrence is `recurrenceRule` (one rule; `recurrenceRules` is also read), the
     organizer `organizerCalendarAddress`, a participant's address `calendarAddress`. What has no JSCalendar property
     is kept in `iCalProps` (properties as written) and `iCalComponents` (their text), so that it goes back unchanged.
-    A time zone only the calendar's `VTIMEZONE` defines is shown in UTC.
+    What iCalendar and vCard have no property for – an unknown or a vendor's property of an event or a contact – is kept
+    in `JSPROP` (RFC 9555, 3.2.1). OPEN: such a property inside an entry of a map, a location for example, is not.
+  - A time zone only the calendar's `VTIMEZONE` defines is the IANA zone whose clocks change at the same moments, from
+    the first start on. Without one, it is shown in UTC, and an event or task that repeats in it is read-only over
+    JMAP (`forbidden`): in UTC the series would be another one.
+  - `after` and `before` of `CalendarEvent/query` are `LocalDateTime`s in the argument `timeZone` (without it UTC), as
+    the draft has them, or instants (`2026-10-05T09:00:00Z`); so are those of `Task/query`.
   - With `expandRecurrences`, each instance has the id `<event id>_<recurrence id>`, the recurrence id written
     `YYYYMMDDThhmmss` in the event's time zone – only characters an `Id` may have (RFC 8620, 1.2).
     `CalendarEvent/get` answers it with the event's properties, its override applied, `recurrenceId`, `baseEventId`, `utcStart` and `utcEnd`. Instances are
@@ -431,7 +437,7 @@ State is the account's `modseq`, as for calendars and contacts. `StateChange` na
 `/copy`, `/query`, `/queryChanges` (answers `cannotCalculateChanges`), `/parse`; `TaskNotification/get`, `/changes`,
 `/set` (destroy only), `/query`, `/queryChanges` – as the draft defines them, with these rules:
 
-- **Dates in filters** are `LocalDateTime`s in the argument `timeZone`. `after` compares the due instant, or without
+- **Dates in filters** are `LocalDateTime`s in the argument `timeZone`, or instants in UTC. `after` compares the due instant, or without
   one the start; `before` the start instant, or without one the due. Tasks without either match neither.
 - **`progress`** is compared after opening the candidates. If the filter's values are all among `needs-action` and
   `in-process`, only rows with `open` are opened.

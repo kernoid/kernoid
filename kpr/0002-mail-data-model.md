@@ -235,6 +235,9 @@ DNS is resolved with caches; signatures are verified with AWS-LC.
   and the sender gets a bounce for the others; that only for a sender SPF confirms and mail that is not junk, so that
   nobody is sent bounces of mail they never wrote. Otherwise, and when nobody could have it, the refusal is the answer
   (`452`, `552`, `550`).
+- **`Return-Path`** (RFC 5321, 4.4): each email stored by a delivery begins with one, the envelope's sender (`<>` for a
+  bounce). One brought along is left out after the checks – a DKIM signature may cover it – and before the script runs, so
+  that neither a script nor what goes on through the queue carries it.
 - **Sieve** (RFC 5228): the account's active script decides – `keep`, `fileinto` (with `:create`), `discard`, flags
   (`imap4flags`), and `redirect` and `vacation` through the queue (10.6). Scripts are stored per account
   (`sieve_scripts`), checked when saved (errors name line and column); at most one is active.
@@ -377,6 +380,9 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   a `*/set` `tooLarge`; so does every call after answers that used it up. A client asks for less at once.
 - **Attachments** of an email together have at most `maxSizeAttachmentsPerEmail` bytes, the size of the largest message; a
   blob attached twice counts twice.
+- **What a client gives** is kept or refused, never left out: a property that is unknown, contradicts another one or has
+  the wrong type answers `invalidProperties` and is named there (RFC 8620, 5.3). `Email/set` writes the `bodyStructure`
+  as given, up to 16 levels deep and 1000 parts, and header fields in each form of RFC 8621, 4.1.2.
 - **`onSuccessUpdateEmail`** and `onSuccessDestroyEmail` name submissions (RFC 8621, 7.5): those this call created or
   took back; others are ignored. To take one back needs the right to send as the account, as seeing it does.
 - **States** are the account's `modseq` (section 6), one for all types. `*/queryChanges` and `Identity/changes` answer

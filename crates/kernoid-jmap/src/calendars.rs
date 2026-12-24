@@ -22,7 +22,10 @@ use crate::{
     contacts::only_one,
     instances::{self, Named},
     js,
-    method::{Found, Object, Page, Set, SetError, all_ids, comparators, filter, unsupported_filter},
+    method::{
+        Found, Given, Object, Page, Set, SetError, all_ids, bad, comparators, date_in, filter, unsupported_filter,
+        zone_argument,
+    },
     request::{Context, MethodError, MethodResult},
     sharing::{Shares, Sharing},
 };
@@ -97,14 +100,13 @@ fn utc(timestamp: i64) -> Value {
         .map_or(Value::Null, |time| json!(time.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()))
 }
 
-fn parse_utc(value: Option<&Value>) -> Result<Option<i64>, MethodError> {
+/// A date of the filter (draft-ietf-jmap-calendars, `CalendarEvent/query`).
+fn parse_date(zone: &TimeZone, value: Option<&Value>) -> Result<Option<i64>, MethodError> {
     match value {
         None | Some(Value::Null) => Ok(None),
-        Some(value) => value
-            .as_str()
-            .and_then(|text| text.parse::<jiff::Timestamp>().ok())
-            .map(|time| Some(time.as_second()))
-            .ok_or_else(|| MethodError::invalid(format!("{value} is not a UTCDateTime"))),
+        Some(value) => date_in(zone, value)
+            .map(Some)
+            .ok_or_else(|| MethodError::invalid(format!("{value} is neither a LocalDateTime nor a UTCDateTime"))),
     }
 }
 
@@ -182,6 +184,23 @@ fn changeable(access: &CollectionAccess, event: &EventInfo) -> Result<(), SetErr
     writable(access, event.calendar).map(drop)
 }
 
+/// What a client gives for a calendar; `more` are properties it may give besides.
+fn calendar_update(object: &Object, more: &[&str]) -> Result<CalendarUpdate, SetError> {
+    let known = ["name", "description", "color", "sortOrder", "timeZone", "isSubscribed", "isVisible"];
+    SetError::only(object, &[&known, more].concat())?;
+    let given = Given(object);
+    Ok(CalendarUpdate {
+        name: given.name()?,
+        description: given.text("description")?,
+        color: given.text("color")?,
+        sort_order: given.sort_order()?,
+        timezone: given.text("timeZone")?,
+        is_subscribed: given.flag("isSubscribed", true)?,
+        is_visible: given.flag("isVisible", true)?,
+        ..CalendarUpdate::default()
+    })
+}
+
 impl Context<'_> {
     pub async fn calendar_get(&self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
@@ -252,19 +271,27 @@ impl Context<'_> {
             }
             None => None,
         };
-        let text = |key: &str| object.get(key).and_then(Value::as_str).map(str::to_owned);
+        let given = calendar_update(&object, &["kernoid:newEncrypted"])?;
+        let shown = CalendarUpdate {
+            is_subscribed: given.is_subscribed,
+            is_visible: given.is_visible,
+            ..CalendarUpdate::default()
+        };
         let new = NewCalendar {
             resource_name: None,
-            name: text("name").ok_or_else(|| SetError::invalid("name is required"))?,
-            description: text("description"),
-            color: text("color"),
-            sort_order: object.get("sortOrder").and_then(Value::as_i64).unwrap_or(0),
-            timezone: text("timeZone"),
+            name: given.name.ok_or_else(|| bad("name", "is required"))?,
+            description: given.description.flatten(),
+            color: given.color.flatten(),
+            sort_order: given.sort_order.unwrap_or(0),
+            timezone: given.timezone.flatten(),
             components: vec![Side::Events.component().into()],
             ..NewCalendar::default()
         };
         let id = groupware.create_calendar(owner, new).await?;
         let id = crate::openpgp::seal_new(groupware, owner, self.caller.account, id, &object).await?;
+        if shown.is_subscribed.is_some() || shown.is_visible.is_some() {
+            groupware.update_calendar(owner, id, shown).await?;
+        }
         if let Some(levels) = levels {
             self.write_collection_levels(groupware, owner, id, levels).await?;
         }
@@ -294,18 +321,11 @@ impl Context<'_> {
                 return Ok(());
             }
         }
-        let text = |key: &str| patch.get(key).map(|value| value.as_str().map(str::to_owned));
-        let update = CalendarUpdate {
-            name: text("name").flatten(),
-            description: text("description"),
-            color: text("color"),
-            sort_order: patch.get("sortOrder").and_then(Value::as_i64),
-            timezone: text("timeZone"),
-            is_default: patch.get("isDefault").and_then(Value::as_bool).filter(|_| access.owned),
-            is_subscribed: patch.get("isSubscribed").and_then(Value::as_bool),
-            is_visible: patch.get("isVisible").and_then(Value::as_bool),
-            ..CalendarUpdate::default()
-        };
+        let mut update = calendar_update(&patch, &["isDefault"])?;
+        update.is_default = Given(&patch).flag("isDefault", false)?;
+        if update.is_default.is_some() && !access.owned {
+            return Err(SetError::forbidden("only the owner says which calendar is the default"));
+        }
         Ok(groupware.update_calendar(owner, calendar, update).await?)
     }
 
@@ -372,8 +392,9 @@ impl Context<'_> {
         let sort = comparators(&args, &["start"])?;
         // A calendar that is none has no events.
         let in_calendar = filter.get("inCalendar").and_then(Value::as_str).map(|id| self.id(id).unwrap_or(Uuid::nil()));
-        let after = parse_utc(filter.get("after"))?;
-        let before = parse_utc(filter.get("before"))?;
+        let zone = zone_argument(&args)?;
+        let after = parse_date(&zone, filter.get("after"))?;
+        let before = parse_date(&zone, filter.get("before"))?;
         let texts: Vec<String> = ["text", "title"]
             .iter()
             .filter_map(|key| filter.get(*key).and_then(Value::as_str))
@@ -541,6 +562,8 @@ impl Context<'_> {
         }
         let mut changed = None;
         if !patch.is_empty() {
+            let calendar = kernoid_pim::ical::parse(&text).map_err(|_| SetError::invalid("unreadable"))?;
+            js::keeps_its_times(&calendar)?;
             let mut object = js::event_to_json(&text).ok_or_else(|| SetError::invalid("unreadable"))?;
             let known = show(&mut object, Within::Links, Some(id));
             js::patch(&mut object, &patch).map_err(SetError::invalid)?;
@@ -703,8 +726,17 @@ mod tests {
     #[test]
     fn times_are_utc_date_times() {
         assert_eq!(utc(1_791_190_800), json!("2026-10-05T09:00:00Z"));
-        assert_eq!(parse_utc(Some(&json!("2026-10-05T09:00:00Z"))), Ok(Some(1_791_190_800)));
-        assert_eq!(parse_utc(None), Ok(None));
-        assert!(parse_utc(Some(&json!("yesterday"))).is_err() && parse_utc(Some(&json!(5))).is_err());
+    }
+
+    #[test]
+    fn dates_of_a_filter_are_local_or_utc() {
+        let berlin = TimeZone::get("Europe/Berlin").unwrap();
+        assert_eq!(parse_date(&berlin, Some(&json!("2026-10-05T11:00:00"))), Ok(Some(1_791_190_800)));
+        assert_eq!(parse_date(&TimeZone::UTC, Some(&json!("2026-10-05T09:00:00"))), Ok(Some(1_791_190_800)));
+        assert_eq!(parse_date(&berlin, Some(&json!("2026-10-05T09:00:00Z"))), Ok(Some(1_791_190_800)));
+        assert_eq!(parse_date(&berlin, None), Ok(None));
+        for wrong in [json!("yesterday"), json!("2026-10-05"), json!(5)] {
+            assert!(parse_date(&berlin, Some(&wrong)).is_err(), "{wrong}");
+        }
     }
 }

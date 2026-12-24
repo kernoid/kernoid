@@ -6,7 +6,7 @@ use bytes::Bytes;
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{Keyword, Mail, MailboxEntry, NewEmail, Result};
+use crate::{Keyword, Mail, MailError, MailboxEntry, NewEmail, Result};
 
 /// The headers kernoid writes for keywords, and removes again when it reads them.
 const FLAG_HEADERS: [&str; 3] = ["status", "x-status", "x-keywords"];
@@ -171,16 +171,21 @@ impl Mail {
     }
 
     /// Stores the messages of an mbox in a mailbox of the account, with their keywords and received times.
+    /// A file that is no mbox – not empty, and without a `From ` line – is refused.
     pub async fn import_mbox(&self, account: Uuid, mailbox: Uuid, data: &[u8]) -> Result<MboxImport> {
         let mut result = MboxImport::default();
-        for message in read_mbox(data) {
+        let messages = read_mbox(data);
+        if messages.is_empty() && !data.trim_ascii().is_empty() {
+            return Err(MailError::Invalid(
+                "the file is no mbox: no line begins with \"From \", as each message of one does".into(),
+            ));
+        }
+        for message in messages {
             let new =
                 NewEmail { mailbox_ids: vec![mailbox], keywords: message.keywords, received_at: message.received_at };
             match self.import_email(account, Bytes::from(message.raw), new).await {
                 Ok(_) => result.imported += 1,
-                Err(
-                    error @ (crate::MailError::Store(_) | crate::MailError::Blob(_) | crate::MailError::NotFound(_)),
-                ) => {
+                Err(error @ (MailError::Store(_) | MailError::Blob(_) | MailError::NotFound(_))) => {
                     return Err(error);
                 }
                 Err(error) => {

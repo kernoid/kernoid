@@ -1391,3 +1391,27 @@ async fn a_stronger_accounts_files_stay_closed(pool: PgPool) {
         assert_eq!(answer["errors"].is_null(), open, "{answer}");
     }
 }
+
+/// RFC 4918, 9.2: what is not kept is not said to be – but for what Windows sets on each file it writes.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn properties_that_are_not_kept_are_refused(pool: PgPool) {
+    let (app, _, _) = setup(&pool).await;
+    assert_eq!(bobs(&app, "PUT", "f", &[], "1").await.0, StatusCode::CREATED);
+    let windows = "<Z:Win32LastModifiedTime>Thu, 05 Nov 2026 10:00:00 GMT</Z:Win32LastModifiedTime>\
+                   <Z:Win32FileAttributes>00000020</Z:Win32FileAttributes>";
+    let update = |properties: &str| {
+        format!(
+            r#"<D:propertyupdate xmlns:D="DAV:" xmlns:Z="urn:schemas-microsoft-com:" xmlns:X="http://example.com/"><D:set>
+               <D:prop>{properties}</D:prop></D:set></D:propertyupdate>"#
+        )
+    };
+    let (status, body) = bobs(&app, "PROPPATCH", "f", &[], &update(windows)).await;
+    assert_eq!(status, StatusCode::MULTI_STATUS);
+    assert!(body.contains("200 OK") && !body.contains("403"), "{body}");
+    for other in ["<X:color>red</X:color>", "<D:displayname>g</D:displayname>"] {
+        let (status, body) = bobs(&app, "PROPPATCH", "f", &[], &update(&format!("{other}{windows}"))).await;
+        assert_eq!(status, StatusCode::MULTI_STATUS);
+        assert!(body.contains("403 Forbidden") && body.contains("424 Failed Dependency"), "{body}");
+        assert!(!body.contains("200 OK"), "{body}");
+    }
+}

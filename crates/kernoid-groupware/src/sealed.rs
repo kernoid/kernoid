@@ -88,7 +88,7 @@ pub(crate) async fn remove_collection(connection: &mut PgConnection, collection:
 }
 
 /// Tells of a change in an encrypted collection: by the store's state, and of a task list by the journal too, which
-/// says whether tasks moved (`changes::tasks_changed`).
+/// says whether tasks moved (`changes::changed_types`).
 async fn changed(change: &mut StoreChange, collection: Uuid) -> Result<()> {
     let modseq = change.next_modseq().await?;
     let account = change.account();
