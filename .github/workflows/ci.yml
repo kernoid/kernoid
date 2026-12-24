@@ -2,10 +2,10 @@
 # Format, lints, the sqlx query cache, tests against PostgreSQL and the API files of the documentation – on Linux and
 # on macOS; the kit (kit/, MIT); the web SDK, login UI and web app (types, tests, build); the terminal app (its own
 # Cargo workspace: format, lints, tests); the operator and its Helm chart; no Stalwart Enterprise License material; known
-# vulnerabilities and licences of the dependencies; the container images build, start and are used once, and are
-# pushed to ghcr.io from main. Releases are release.yml's: a version tag checks nothing again, and this workflow holds
-# no permission to publish crates (no `id-token`). The licence check (REUSE) and the sign-off (DCO) come from
-# falkoss/starterpack, pinned by commit. Actions are pinned by commit, with the version as a comment.
+# vulnerabilities and licences of the dependencies; the Nix flake; the container images build, start and are used
+# once, and are pushed to ghcr.io from main. Releases are release.yml's: a version tag checks nothing again, and this
+# workflow holds no permission to publish crates (no `id-token`). The licence check (REUSE) and the sign-off (DCO) come
+# from falkoss/starterpack, pinned by commit. Actions are pinned by commit, with the version as a comment.
 name: CI
 
 on:
@@ -74,6 +74,8 @@ jobs:
       - name: No names of crates that are gone
         run: python3 scripts/crate-names.py
       - run: cargo test --locked
+      - name: The S3 client against Garage, as deploy/compose runs it
+        run: scripts/s3-check.sh
       - name: The building blocks in SQLite, too – kernoid-platform's feature sqlite (KPR 0025)
         run: |
           cargo clippy --locked -p kernoid-platform --all-features --all-targets
@@ -443,6 +445,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: ./scripts/check-sel.sh
 
+  # The flake (docs/nixos.md): its packages, systems with its modules (nix/eval.nix) and the NixOS test are evaluated – that
+  # finds what the modules do not know –, and the web build's packages are fetched, whose hash in nix/packages.nix changes
+  # with web/pnpm-lock.yaml. kernoid itself is not built here: `image` builds it.
+  nix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: The flake evaluates
+        run: nix flake check --no-build --all-systems
+      - name: The web build's packages are those of web/pnpm-lock.yaml
+        run: nix build --no-link --print-build-logs .#kernoid-web.pnpmDeps
+
   # The licence check (REUSE) and a sign-off (DCO) on every commit of a pull request, from falkoss/starterpack, pinned
   # by commit.
   licences:
@@ -457,7 +472,7 @@ jobs:
   # Two images: kernoid's, and the relay's by itself (deploy/relay/Dockerfile). Each is started and used once before its
   # digest goes to `manifest` (scripts/image-check.sh).
   image:
-    needs: [rust, kit, flutter, flutter-sdk, macos, tui, operator, web, sdk, deps, stalwart, licences]
+    needs: [rust, kit, flutter, flutter-sdk, macos, tui, operator, web, sdk, deps, nix, stalwart, licences]
     strategy:
       matrix:
         image: [kernoid, kernoid-relay]

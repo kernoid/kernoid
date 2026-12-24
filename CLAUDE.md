@@ -610,7 +610,8 @@ scripts/restore-check.sh  # a backup from before an erasure restored: erased aga
 scripts/semver-check.sh      # breaks in the kit's public interfaces since the last release (cargo-semver-checks 0.51.0)
 scripts/fuzz.sh 60           # libFuzzer on kernoid's own parsers, a minute each
 scripts/image-check.sh kernoid kernoid:local    # the image's first start, with deploy/compose: bootstrap, mail, a file; kernoid-relay too
-scripts/upgrade-check.sh v0.1.0 kernoid:local   # after `docker build -t kernoid:local .`; not in CI before 1.0: no upgrades are promised
+scripts/s3-check.sh          # the S3 client's ignored tests against Garage, as deploy/compose runs it (DATABASE_URL, Docker)
+nix flake check --no-build --all-systems && nix build --no-link .#kernoid-web.pnpmDeps   # the flake, and the hash of the web build's packages
 ./scripts/check-sel.sh
 cargo deny check && (cd kit && cargo deny check) && (cd tui && cargo deny check) && (cd operator && cargo deny check)    # cargo-deny 0.20.2
 docker run --rm -v "$PWD":/data fsfe/reuse:6.2.0 lint
