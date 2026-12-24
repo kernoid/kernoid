@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM push_subscriptions\n                 WHERE account_id = $1 AND session_id IS NOT DISTINCT FROM $2 AND token_family IS NOT DISTINCT FROM $3\n                   AND app_password_id IS NOT DISTINCT FROM $4 AND password_set IS NOT DISTINCT FROM $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6ffa033b3457478e95cca4b2d0b94b01e04b9f31683250dd68c653aade295d4e"
+}

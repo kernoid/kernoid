@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM push_subscriptions WHERE account_id = $1 AND device_client_id = $2 AND url = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1b52cf074e0255c3acec51b685bf4afc8e9c1062c34df2b7eb96338537a902b6"
+}

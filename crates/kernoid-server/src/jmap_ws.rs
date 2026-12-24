@@ -9,15 +9,16 @@ use std::time::Duration;
 use axum::{
     extract::{
         State,
-        ws::{Message, WebSocket, WebSocketUpgrade},
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code},
     },
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{SinkExt, StreamExt, stream::SplitSink};
 use kernoid_jmap::{Caller, Jmap};
 use kernoid_store::feed::Feed;
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     AppState, Client, Problem,
@@ -65,6 +66,7 @@ pub(crate) async fn upgrade(
     JmapCaller(caller, _): JmapCaller,
     headers: HeaderMap,
     client: Option<axum::Extension<Client>>,
+    stopping: Option<axum::Extension<CancellationToken>>,
     socket: WebSocketUpgrade,
 ) -> Response {
     let Some(jmap) = state.jmap.clone() else {
@@ -79,15 +81,30 @@ pub(crate) async fn upgrade(
         }
     }
     let callers = Callers::new(state.identity.clone(), state.services);
-    socket.protocols(["jmap"]).on_upgrade(move |socket| serve(socket, jmap, callers, caller, state.mail_events))
+    let stopping = stopping.unwrap_or_default().0;
+    socket
+        .protocols(["jmap"])
+        .on_upgrade(move |socket| serve(socket, jmap, callers, caller, state.mail_events, stopping))
 }
 
-async fn serve(socket: WebSocket, jmap: Jmap, callers: Callers, caller: Caller, events: Option<Feed>) {
+async fn serve(
+    socket: WebSocket,
+    jmap: Jmap,
+    callers: Callers,
+    mut caller: Caller,
+    events: Option<Feed>,
+    stopping: CancellationToken,
+) {
     let (mut sender, mut receiver) = socket.split();
     let mut watcher: Option<Watcher> = None;
     let mut ping = tokio::time::interval(Duration::from_secs(60));
     loop {
         tokio::select! {
+            () = stopping.cancelled() => {
+                let going = CloseFrame { code: close_code::AWAY, reason: Default::default() };
+                let _ = sender.send(Message::Close(Some(going))).await;
+                return;
+            }
             message = receiver.next() => {
                 let text = match message {
                     Some(Ok(Message::Text(text))) => text,
@@ -96,6 +113,15 @@ async fn serve(socket: WebSocket, jmap: Jmap, callers: Callers, caller: Caller, 
                 };
                 let answer = match incoming(text.as_str()) {
                     Incoming::Request { id, body } if body.len() <= kernoid_jmap::MAX_SIZE_REQUEST => {
+                        // Every request is one of its own: with the account and the login as they are now.
+                        caller = match callers.again(&caller).await {
+                            Ok(Some(caller)) => caller,
+                            Ok(None) => return hang_up(&mut sender).await,
+                            Err(error) => {
+                                tracing::warn!(%error, "JMAP over WebSocket: who is calling");
+                                return;
+                            }
+                        };
                         match jmap.api(&caller, &body).await {
                             Ok(response) => {
                                 let mut response = serde_json::to_value(response).unwrap_or_default();
@@ -154,15 +180,24 @@ async fn serve(socket: WebSocket, jmap: Jmap, callers: Callers, caller: Caller, 
                             return;
                         }
                     }
-                    // The account may no longer use JMAP, or the process stops.
-                    None => return,
+                    // The login ended, or the account may no longer use JMAP.
+                    None => return hang_up(&mut sender).await,
                 }
             }
             _ = ping.tick() => {
+                if watcher.is_none() && matches!(callers.again(&caller).await, Ok(None)) {
+                    return hang_up(&mut sender).await;
+                }
                 if sender.send(Message::Ping(Default::default())).await.is_err() {
                     return;
                 }
             }
         }
     }
+}
+
+/// The caller is not logged in any more.
+async fn hang_up(sender: &mut SplitSink<WebSocket, Message>) {
+    let reason = CloseFrame { code: close_code::POLICY, reason: "the login ended".into() };
+    let _ = sender.send(Message::Close(Some(reason))).await;
 }

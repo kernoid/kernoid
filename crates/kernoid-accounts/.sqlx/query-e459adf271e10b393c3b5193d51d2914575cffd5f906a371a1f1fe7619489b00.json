@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM access_tokens\n                                      WHERE token_hash = $1 AND instance_id = $2 AND expires_at > now()\n                                        AND $3 <> ALL(scopes)) AS \"known!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "known!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e459adf271e10b393c3b5193d51d2914575cffd5f906a371a1f1fe7619489b00"
+}

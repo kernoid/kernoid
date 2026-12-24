@@ -203,6 +203,10 @@ pub(crate) async fn end_sessions(
     )
     .fetch_all(&mut *connection)
     .await?;
+    // What is open in them hears that they ended.
+    if !sessions.is_empty() {
+        kernoid_store::feed::publish(&mut *connection, account).await?;
+    }
     for id in sessions {
         // The event's lock before the row's, as when a session ends by itself.
         kernoid_store::events::lock(&mut *connection, &AggregateId::new(instance, Session::TYPE, id.to_string()))
@@ -559,9 +563,16 @@ impl Identity {
     async fn end_session(&self, instance: Uuid, id: Uuid, tenant: Uuid, creator: &str) -> Result<()> {
         let end = inline(move |connection, _| {
             Box::pin(async move {
-                sqlx::query!("UPDATE sessions SET terminated_at = now() WHERE id = $1", id)
-                    .execute(&mut *connection)
-                    .await?;
+                let account = sqlx::query_scalar!(
+                    "UPDATE sessions SET terminated_at = now() WHERE id = $1 RETURNING account_id",
+                    id,
+                )
+                .fetch_optional(&mut *connection)
+                .await?;
+                // What is open in it hears that it ended.
+                if let Some(account) = account {
+                    kernoid_store::feed::publish(connection, account).await?;
+                }
                 Ok(())
             }) as InlineFuture<'_>
         });

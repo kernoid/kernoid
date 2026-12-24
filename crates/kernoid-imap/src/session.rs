@@ -4,9 +4,9 @@
 //! the selected mailbox – except during `FETCH`, `STORE`, `SEARCH`, `SORT` and `THREAD` by sequence number, which
 //! must not see sequence numbers move (RFC 9051, 7.5.1).
 
-use std::{net::IpAddr, sync::Arc};
+use std::{net::IpAddr, sync::Arc, time::Duration};
 
-use kernoid_accounts::{IdentityError, account::AccountInfo};
+use kernoid_accounts::{IdentityError, account::AccountInfo, logged_in::LoggedIn};
 use kernoid_mail::{MailError, Rights};
 use kernoid_store::feed::EVERY_ACCOUNT;
 use tokio::{
@@ -43,6 +43,18 @@ pub(crate) enum Flow {
     Close,
 }
 
+/// How often a session that idles looks whether its login still stands.
+const AGAIN: Duration = Duration::from_secs(60);
+
+/// What an idling session heard.
+enum News {
+    None,
+    /// Something of its account: perhaps the end of its login.
+    Login,
+    /// Something in the mailbox it watches.
+    Mailbox,
+}
+
 pub(crate) struct Session {
     pub inner: Arc<Inner>,
     stream: Box<dyn Io>,
@@ -51,6 +63,8 @@ pub(crate) struct Session {
     framer: Framer,
     pub account: Option<Uuid>,
     pub tenant: Option<Uuid>,
+    /// What the account is logged in with.
+    login: Option<LoggedIn>,
     /// `ENABLE IMAP4rev2`.
     pub rev2: bool,
     /// Mailbox names and strings in UTF-8: `ENABLE UTF8=ACCEPT` or IMAP4rev2.
@@ -96,6 +110,7 @@ impl Session {
             framer,
             account: None,
             tenant: None,
+            login: None,
             rev2: false,
             utf8: false,
             condstore: false,
@@ -240,6 +255,11 @@ impl Session {
     async fn still_allowed(&mut self) -> Result<bool, MailError> {
         let Some(account) = self.account else { return Ok(true) };
         let mail = &self.inner.mail;
+        if let Some(login) = &self.login
+            && !login.stands(mail.pool(), account).await?
+        {
+            return Ok(false);
+        }
         if !mail.may_use_mail(account).await? {
             return Ok(false);
         }
@@ -315,7 +335,7 @@ impl Session {
                 Status::no("Log in over TLS only").with_code(Code::PrivacyRequired)
             }
             Command::Login { user, password } => {
-                let result = self.inner.identity.mail_login(&user, &password, Some(self.remote)).await;
+                let result = self.inner.identity.log_mail_in(&user, &password, Some(self.remote)).await;
                 self.logged_in(result).await
             }
             Command::Authenticate { mechanism, initial } => match self.authenticate(&mechanism, initial).await {
@@ -441,21 +461,21 @@ impl Session {
         };
         let result = if mechanism == "PLAIN" {
             match crate::sasl_plain(&decoded) {
-                Some((user, password)) => self.inner.identity.mail_login(&user, &password, Some(self.remote)).await,
+                Some((user, password)) => self.inner.identity.log_mail_in(&user, &password, Some(self.remote)).await,
                 None => return Some(Status::bad("Invalid AUTHENTICATE response")),
             }
         } else {
             match kernoid_accounts::app_password::sasl_bearer(&decoded) {
-                Some((user, token)) => self.inner.identity.token_login(&token, user.as_deref()).await,
+                Some((user, token)) => self.inner.identity.log_token_in(&token, user.as_deref()).await,
                 None => return Some(Status::bad("Invalid AUTHENTICATE response")),
             }
         };
         Some(self.logged_in(result).await)
     }
 
-    async fn logged_in(&mut self, result: Result<AccountInfo, IdentityError>) -> Status {
-        let account = match result {
-            Ok(account) => account,
+    async fn logged_in(&mut self, result: Result<(AccountInfo, LoggedIn), IdentityError>) -> Status {
+        let (account, login) = match result {
+            Ok(logged_in) => logged_in,
             Err(IdentityError::TooManyAttempts { .. }) => {
                 return Status::no("Too many attempts; try again later").with_code(Code::Unavailable);
             }
@@ -472,6 +492,7 @@ impl Session {
         }
         self.account = Some(account.id);
         self.tenant = Some(account.tenant);
+        self.login = Some(login);
         self.framer.logged_in();
         Status::ok("Logged in").with_code(Code::Capability(self.capabilities()))
     }
@@ -479,6 +500,10 @@ impl Session {
     /// `IDLE` (RFC 2177): updates as they happen until `DONE`; `None` if the session must end.
     async fn idle(&mut self) -> Option<Status> {
         let mut events = self.inner.events.subscribe();
+        let timeout = self.inner.settings.timeout;
+        let mut quiet_until = tokio::time::Instant::now() + timeout;
+        let mut again = tokio::time::interval(AGAIN);
+        again.reset();
         self.write(b"+ idling\r\n");
         // What changed since the last command was announced before anybody listened here.
         if self.selected.is_some() {
@@ -498,38 +523,49 @@ impl Session {
                 return None;
             }
             let mut buffer = [0u8; 4096];
-            let timeout = self.inner.settings.timeout;
-            tokio::select! {
-                read = tokio::time::timeout(timeout, self.stream.read(&mut buffer)) => match read {
+            let news = tokio::select! {
+                read = tokio::time::timeout_at(quiet_until, self.stream.read(&mut buffer)) => match read {
                     Ok(Ok(0) | Err(_)) => return None,
-                    Ok(Ok(read)) => self.framer.push(&buffer[..read]),
+                    Ok(Ok(read)) => {
+                        quiet_until = tokio::time::Instant::now() + timeout;
+                        self.framer.push(&buffer[..read]);
+                        News::None
+                    }
                     Err(_) => {
                         self.write(Status::bye("Autologout; idle for too long").line(None));
                         return None;
                     }
                 },
                 event = events.recv() => {
+                    quiet_until = tokio::time::Instant::now() + timeout;
                     let watched = self.selected.as_ref().map(|selected| selected.owner);
-                    let news = match event {
-                        Ok(account) => account == EVERY_ACCOUNT || Some(account) == watched,
-                        Err(RecvError::Lagged(_)) => true,
+                    match event {
+                        Ok(account) if account == EVERY_ACCOUNT || Some(account) == watched => News::Mailbox,
+                        // Its login may have ended, too.
+                        Ok(account) if Some(account) == self.account => News::Login,
+                        Ok(_) => News::None,
+                        Err(RecvError::Lagged(_)) => News::Mailbox,
                         // No more events: only the client ends the wait.
                         Err(RecvError::Closed) => {
                             events = self.inner.events.subscribe();
-                            false
-                        }
-                    };
-                    if news {
-                        match self.still_allowed().await {
-                            Ok(true) => self.sync().await,
-                            Ok(false) => {
-                                self.write(Status::bye("Access has been withdrawn").line(None));
-                                return None;
-                            }
-                            Err(error) => tracing::warn!(%error, "checking the rights of an IMAP session"),
+                            News::None
                         }
                     }
                 }
+                // A login that runs out is announced by nobody.
+                _ = again.tick() => News::Login,
+            };
+            if matches!(news, News::None) {
+                continue;
+            }
+            match self.still_allowed().await {
+                Ok(true) if matches!(news, News::Mailbox) => self.sync().await,
+                Ok(true) => {}
+                Ok(false) => {
+                    self.write(Status::bye("Access has been withdrawn").line(None));
+                    return None;
+                }
+                Err(error) => tracing::warn!(%error, "checking the rights of an IMAP session"),
             }
         }
     }

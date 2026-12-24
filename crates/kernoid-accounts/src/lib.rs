@@ -37,6 +37,7 @@ pub mod instance;
 pub mod language;
 pub mod limits;
 pub mod link;
+pub mod logged_in;
 pub mod login;
 pub mod mfa;
 pub mod notify;

@@ -811,3 +811,22 @@ async fn a_flag_is_stored_only_if_unchanged_when_it_is_written(pool: PgPool) {
     assert!(entry.modseq > before);
     assert!(mail.update_flags(setup.alice, inbox, email, &seen, &[], Some(entry.modseq)).await.unwrap());
 }
+
+/// An idling session ends with the login it was opened with, at once: here an app password that is removed.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn idle_ends_with_its_login(pool: PgPool) {
+    let setup = setup(pool).await;
+    let (id, other) = setup.identity.add_app_password(setup.alice, "Phone", WHO).await.unwrap();
+    let mut stays = setup.logged_in(Protocol::Imap).await;
+    let mut ends = setup.logged_in_as(Protocol::Imap, "alice@firma.example", &other).await;
+    for client in [&mut stays, &mut ends] {
+        client.run("a SELECT INBOX").await;
+        client.send("b IDLE\r\n").await;
+        assert_eq!(client.line().await, "+ idling\r\n");
+    }
+    setup.identity.remove_app_password(setup.alice, id, WHO).await.unwrap();
+    setup.events.announce(setup.alice);
+    assert_eq!(ends.line().await, "* BYE Access has been withdrawn\r\n");
+    stays.send("DONE\r\n").await;
+    assert!(stays.until("b").await.starts_with("b OK"));
+}

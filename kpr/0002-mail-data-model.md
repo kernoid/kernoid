@@ -459,7 +459,8 @@ certificates there is no IMAP.
   once. POP3 and submission check the account the same way.
 - `STORE` with `UNCHANGEDSINCE` compares in the transaction that changes the flags, so that of two sessions one is told
   `MODIFIED`.
-- `IDLE` waits for the same notifications as JMAP push. A session silent for `imap.timeout_seconds` (30 minutes) is
+- `IDLE` waits for the same notifications as JMAP push, and ends with the login it was opened with, as a stream does (KPR
+  0019, 10.4). A session silent for `imap.timeout_seconds` (30 minutes) is
   logged out.
 - `SEARCH` evaluates its criteria in kernoid on the selected mailbox, text through the index of 13.1; only `HEADER`
   reads the messages.

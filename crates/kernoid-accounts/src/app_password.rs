@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::{
     Address, Identity, IdentityError, Result,
     account::{Account, AccountEvent, AccountInfo, project},
+    logged_in::LoggedIn,
     services::Service,
     throttle::{FAILURES_PER_ADDRESS, FAILURES_PER_NAME, address_key, name_key},
 };
@@ -57,6 +58,7 @@ pub struct AppLogin {
     pub tasks_only: bool,
     /// The project of the application the token was given to; `None` for kernoid's own apps.
     pub project: Option<Uuid>,
+    pub with: LoggedIn,
 }
 
 /// The bearer token of an `OAUTHBEARER` (RFC 7628, 3.1: `n,a=<user>,` then `auth=Bearer <token>` between ^A) or an
@@ -201,7 +203,17 @@ impl Identity {
     /// service `mail` (KPR 0003, 4) and an app password – or the account's own password, if it needs no second
     /// factor. Failed attempts count like failed logins; every failure is the same `InvalidCredentials`.
     pub async fn mail_login(&self, login: &str, secret: &str, client: Option<IpAddr>) -> Result<AccountInfo> {
-        self.program_login(login, secret, client, &[Service::Mail], None).await
+        Ok(self.log_mail_in(login, secret, client).await?.0)
+    }
+
+    /// The same, with what the program is logged in with from then on.
+    pub async fn log_mail_in(
+        &self,
+        login: &str,
+        secret: &str,
+        client: Option<IpAddr>,
+    ) -> Result<(AccountInfo, LoggedIn)> {
+        self.log_program_in(login, secret, client, &[Service::Mail], None).await
     }
 
     /// A login of a program like [`Identity::mail_login`], for an account with any of `services` – JMAP takes
@@ -217,6 +229,18 @@ impl Identity {
         services: &[Service],
         instance: Option<Uuid>,
     ) -> Result<AccountInfo> {
+        Ok(self.log_program_in(login, secret, client, services, instance).await?.0)
+    }
+
+    /// The same, with what the program is logged in with from then on.
+    pub async fn log_program_in(
+        &self,
+        login: &str,
+        secret: &str,
+        client: Option<IpAddr>,
+        services: &[Service],
+        instance: Option<Uuid>,
+    ) -> Result<(AccountInfo, LoggedIn)> {
         // Counted before anything is looked up, under the name as given: whether there is such an account must show in
         // neither the answer nor the count. Without an instance, it is the one the address's domain belongs to; an
         // address of no domain here counts for the whole installation.
@@ -233,7 +257,7 @@ impl Identity {
             keys.push((address_key(client), FAILURES_PER_ADDRESS));
         }
         let wrong = |error: &IdentityError| matches!(error, IdentityError::InvalidCredentials);
-        let account = self
+        let (account, with) = self
             .attempt(counted, &keys, wrong, async {
                 let account = match (instance, &address) {
                     (Some(instance), _) => self.find_login(instance, login).await?,
@@ -246,7 +270,7 @@ impl Identity {
         if !account.active || !self.tenant_active(account.tenant).await? {
             return Err(IdentityError::AccountDeactivated);
         }
-        Ok(account)
+        Ok((account, with))
     }
 
     async fn account_of_address(&self, address: &Address) -> Result<Option<Uuid>> {
@@ -260,7 +284,12 @@ impl Identity {
 
     /// Checks a program's secret for the account found, if one was: an app password, or the account's own password
     /// where that suffices. Every refusal takes as long as one wrong password.
-    async fn check_program(&self, account: Option<Uuid>, secret: &str, services: &[Service]) -> Result<AccountInfo> {
+    async fn check_program(
+        &self,
+        account: Option<Uuid>,
+        secret: &str,
+        services: &[Service],
+    ) -> Result<(AccountInfo, LoggedIn)> {
         let services: Vec<String> = services.iter().map(|service| service.as_str().to_owned()).collect();
         let account = match account {
             Some(account) => {
@@ -288,8 +317,8 @@ impl Identity {
             )
             .fetch_optional(self.pool())
             .await?;
-            if app_password.is_some() {
-                return self.account_info(account).await;
+            if let Some(id) = app_password {
+                return Ok((self.account_info(account).await?, LoggedIn::AppPassword(id)));
             }
         }
         // The password of an account that has to use an app password is not even looked at.
@@ -297,7 +326,8 @@ impl Identity {
             Some(account) if password_suffices(self.pool(), account).await? => Some(account),
             _ => None,
         };
-        Ok(self.check_password(own, secret).await?.0)
+        let (account, set) = self.check_password(own, secret).await?;
+        Ok((account, LoggedIn::Password(set)))
     }
 
     /// An app's login to the account's data (JMAP, CalDAV, CardDAV, WebDAV) with an OpenID Connect access token of
@@ -312,8 +342,9 @@ impl Identity {
     /// The same for an access token that reaches all of the account's data or only its tasks. Whoever takes it has to
     /// look at [`AppLogin::tasks_only`]; everything but JMAP uses [`Identity::data_token_login`].
     pub async fn app_token_login(&self, token: &str) -> Result<AppLogin> {
+        let hash = secret::lookup_hash(token).to_vec();
         let row = sqlx::query!(
-            r#"SELECT k.account_id, p.project_id AS "project?", $2 = ANY(k.scopes) AS "data!"
+            r#"SELECT k.account_id, k.auth_request_id, p.project_id AS "project?", $2 = ANY(k.scopes) AS "data!"
                FROM access_tokens k
                JOIN applications p ON p.id = k.application_id
                JOIN accounts a ON a.id = k.account_id
@@ -322,7 +353,7 @@ impl Identity {
                WHERE k.token_hash = $1 AND k.expires_at > now() AND k.scopes && ARRAY[$2, $3]
                  AND p.active AND a.active AND t.active
                  AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))"#,
-            &secret::lookup_hash(token)[..],
+            &hash,
             DATA_SCOPE,
             TASKS_SCOPE,
         )
@@ -330,15 +361,26 @@ impl Identity {
         .await?
         .ok_or(IdentityError::InvalidCredentials)?;
         crate::recognised::mark();
-        Ok(AppLogin { account: self.account_info(row.account_id).await?, tasks_only: !row.data, project: row.project })
+        Ok(AppLogin {
+            account: self.account_info(row.account_id).await?,
+            tasks_only: !row.data,
+            project: row.project,
+            with: LoggedIn::Token { hash, family: row.auth_request_id },
+        })
     }
 
     /// A mail program's login with an OpenID Connect access token of kernoid (`OAUTHBEARER`, `XOAUTH2`): valid, of
     /// an active application and an active account with mail, with the scope [`MAIL_SCOPE`] – and, if the program
     /// names a user, that user's address. The token is too long to guess: there is no counting of failures.
     pub async fn token_login(&self, token: &str, user: Option<&str>) -> Result<AccountInfo> {
-        let account = sqlx::query_scalar!(
-            r#"SELECT k.account_id
+        Ok(self.log_token_in(token, user).await?.0)
+    }
+
+    /// The same, with what the program is logged in with from then on.
+    pub async fn log_token_in(&self, token: &str, user: Option<&str>) -> Result<(AccountInfo, LoggedIn)> {
+        let hash = secret::lookup_hash(token).to_vec();
+        let row = sqlx::query!(
+            r#"SELECT k.account_id, k.auth_request_id
                FROM access_tokens k
                JOIN applications p ON p.id = k.application_id
                JOIN accounts a ON a.id = k.account_id
@@ -350,7 +392,7 @@ impl Identity {
                  AND EXISTS (SELECT 1 FROM account_services v
                              WHERE v.account_id = a.id AND v.service = 'mail' AND v.state = 'on')
                  AND NOT 'mail' = ANY(t.services_off)"#,
-            &secret::lookup_hash(token)[..],
+            &hash,
             MAIL_SCOPE,
         )
         .fetch_optional(self.pool())
@@ -368,11 +410,12 @@ impl Identity {
                 }
                 Err(_) => None,
             };
-            if named != Some(account) {
+            if named != Some(row.account_id) {
                 return Err(IdentityError::InvalidCredentials);
             }
         }
-        self.account_info(account).await
+        let with = LoggedIn::Token { hash, family: row.auth_request_id };
+        Ok((self.account_info(row.account_id).await?, with))
     }
 
     async fn account_info(&self, account: Uuid) -> Result<AccountInfo> {

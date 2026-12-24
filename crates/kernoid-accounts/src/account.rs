@@ -511,7 +511,22 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
             revision: event.revision,
             message: format!("account id: {error}"),
         })?;
-        match AccountEvent::decode(&event.event_type, event.revision, event.payload.clone())? {
+        let happened = AccountEvent::decode(&event.event_type, event.revision, event.payload.clone())?;
+        // A login may end with it: what is open with one – streams, push subscriptions – looks again.
+        if matches!(
+            happened,
+            AccountEvent::PasswordChanged
+                | AccountEvent::AppPasswordRemoved { .. }
+                | AccountEvent::TotpEnabled
+                | AccountEvent::PasskeyAdded { .. }
+                | AccountEvent::Deactivated
+                | AccountEvent::Restricted
+                | AccountEvent::ServiceRevoked { .. }
+                | AccountEvent::Erased
+        ) {
+            kernoid_store::feed::publish(&mut *connection, id).await?;
+        }
+        match happened {
             AccountEvent::Added { address, display_name, services } => {
                 sqlx::query!(
                     "INSERT INTO accounts (id, tenant_id, display_name, primary_address) VALUES ($1, $2, $3, $4)",

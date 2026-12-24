@@ -1,0 +1,61 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT k.account_id, k.auth_request_id, p.project_id AS \"project?\", $2 = ANY(k.scopes) AS \"data!\"\n               FROM access_tokens k\n               JOIN applications p ON p.id = k.application_id\n               JOIN accounts a ON a.id = k.account_id\n               JOIN tenants t ON t.id = a.tenant_id\n               LEFT JOIN sessions s ON s.id = k.session_id\n               WHERE k.token_hash = $1 AND k.expires_at > now() AND k.scopes && ARRAY[$2, $3]\n                 AND p.active AND a.active AND t.active\n                 AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "access_tokens",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "auth_request_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "access_tokens",
+            "name": "auth_request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "data!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "fbc01686cb5b797f283bed25e4167b3d708ef8fdd3be034a4272777034b8adf2"
+}

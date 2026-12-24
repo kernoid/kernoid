@@ -502,14 +502,27 @@ async fn access_token(pool: &PgPool, name: &str, scopes: &[&str]) -> (String, St
     let redirect = ["https://app.firma.de/callback".to_owned()];
     let (application, _) = oidc.add_application(tenant, project, name, kind, &redirect, &[], "test").await.unwrap();
     let token = format!("test-token-{name}");
+    let family = format!("test-login-{name}");
     sqlx::query(
-        "INSERT INTO access_tokens (token_hash, instance_id, application_id, account_id, scopes, expires_at)
-         VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour')",
+        "INSERT INTO auth_requests (id, instance_id, application_id, redirect_uri, scopes, code_challenge, expires_at)
+         VALUES ($1, $2, $3, '', '{}', '', now() + interval '1 hour')",
+    )
+    .bind(&family)
+    .bind(instance)
+    .bind(application)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO access_tokens
+             (token_hash, instance_id, application_id, account_id, auth_request_id, scopes, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now() + interval '1 hour')",
     )
     .bind(&kernoid_crypt::secret::lookup_hash(&token)[..])
     .bind(instance)
     .bind(application)
     .bind(account)
+    .bind(&family)
     .bind(scopes.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>())
     .execute(pool)
     .await
@@ -838,4 +851,164 @@ async fn upload_session(app: &axum::Router, account: &str, auth: &str) {
     let blob = done["finished"][&id]["blobId"].as_str().unwrap_or_else(|| panic!("{done}"));
     let (status, _, body) = send(app, get(&format!("/jmap/download/{account}/{blob}/hello.txt"), Some(auth))).await;
     assert_eq!((status, body.as_str()), (StatusCode::OK, "hello"));
+}
+
+/// A server that stops ends its open streams at once instead of waiting for them, so that clients come back to the next.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn open_streams_do_not_hold_up_a_shutdown(pool: PgPool) {
+    use futures_util::StreamExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+    let (app, app_password) = app(&pool).await;
+    let login = basic("alice@firma.de", &app_password);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let stop = tokio_util::sync::CancellationToken::new();
+    let grace = std::time::Duration::from_secs(30);
+    let stopped = stop.clone().cancelled_owned();
+    let server = tokio::spawn(kernoid_config::serve::listener::serve(listener, None, app, stopped, grace));
+
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let request = format!(
+        "GET /jmap/eventsource?types=*&closeafter=no&ping=0 HTTP/1.1\r\nhost: {HOST}\r\nauthorization: {login}\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut told = Vec::new();
+    while !String::from_utf8_lossy(&told).contains("StateChange") {
+        assert_ne!(stream.read_buf(&mut told).await.unwrap(), 0, "{}", String::from_utf8_lossy(&told));
+    }
+    let mut request = format!("ws://{address}/jmap/ws").into_client_request().unwrap();
+    request.headers_mut().insert("host", HOST.parse().unwrap());
+    request.headers_mut().insert("authorization", login.parse().unwrap());
+    request.headers_mut().insert("sec-websocket-protocol", "jmap".parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+
+    let begun = std::time::Instant::now();
+    stop.cancel();
+    server.await.unwrap().unwrap();
+    assert!(begun.elapsed() < std::time::Duration::from_secs(5), "{:?}", begun.elapsed());
+    // The answer ends as an answer does, not in the middle.
+    stream.read_to_end(&mut told).await.unwrap();
+    assert!(told.ends_with(b"0\r\n\r\n"), "{}", String::from_utf8_lossy(&told));
+    loop {
+        match socket.next().await {
+            Some(Ok(Message::Close(Some(frame)))) => break assert_eq!(u16::from(frame.code), 1001),
+            Some(Ok(_)) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// A stream ends with the login it was opened with – a session that logged out, a token that was revoked or ran out, an
+/// app password that was removed –, and with no other.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+#[allow(clippy::disallowed_methods)] // a token that runs out
+async fn a_stream_ends_with_its_login(pool: PgPool) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+    let (app, app_password) = app(&pool).await;
+    let identity = Identity::new(EventStore::new(pool.clone()));
+    let instance = identity.instance_by_host(HOST).await.unwrap().unwrap();
+    let main = kernoid_store::MainKeys::new(Key::random().unwrap(), Vec::new());
+    let oidc = kernoid_passport::Oidc::new(EventStore::new(pool.clone()), main, "https");
+    let account = identity.program_login("alice@firma.de", &app_password, None, &[], None).await.unwrap().id;
+    let client = kernoid_accounts::session::ClientMeta::default();
+    let session = identity.create_session(instance.id, "alice@firma.de", PASSWORD, None, &client).await.unwrap();
+    let (revoked, _) = access_token(&pool, "revoked", &["urn:kernoid:data"]).await;
+    let (expired, _) = access_token(&pool, "expired", &["urn:kernoid:data"]).await;
+    let (stays, _) = access_token(&pool, "stays", &["urn:kernoid:data"]).await;
+
+    let listen = async |login: &str| {
+        let request = get("/jmap/eventsource?types=*&closeafter=no&ping=0", Some(login));
+        let mut body = app.clone().oneshot(request).await.unwrap().into_body();
+        assert_eq!(next_event(&mut body).await.0, "state");
+        body
+    };
+    let ended = async |mut body: Body| {
+        let end = tokio::time::timeout(std::time::Duration::from_secs(10), body.frame()).await;
+        assert!(end.expect("it ends at once").is_none());
+    };
+    let of_session = listen(&format!("Bearer {}", session.token)).await;
+    let of_revoked = listen(&revoked).await;
+    let of_expired = listen(&expired).await;
+    let of_password = listen(&basic("alice@firma.de", &app_password)).await;
+    let mut of_another = listen(&stays).await;
+
+    // A WebSocket that asked for no push: its next request finds the login gone.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut request = format!("ws://{}/jmap/ws", listener.local_addr().unwrap()).into_client_request().unwrap();
+    let service = app.clone().into_make_service_with_connect_info::<std::net::SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    request.headers_mut().insert("host", HOST.parse().unwrap());
+    request.headers_mut().insert("authorization", revoked.parse().unwrap());
+    request.headers_mut().insert("sec-websocket-protocol", "jmap".parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let echo =
+        json!({ "@type": "Request", "using": ["urn:ietf:params:jmap:core"], "methodCalls": [["Core/echo", {}, "0"]] });
+    socket.send(Message::Text(echo.to_string().into())).await.unwrap();
+    assert_eq!(read(&mut socket).await["@type"], "Response");
+
+    identity.terminate_session(instance.id, &session.token).await.unwrap();
+    ended(of_session).await;
+    let token = revoked.strip_prefix("Bearer ").unwrap();
+    let application: uuid::Uuid = sqlx::query_scalar("SELECT application_id FROM access_tokens WHERE token_hash = $1")
+        .bind(&kernoid_crypt::secret::lookup_hash(token)[..])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    oidc.revoke(&instance, &application.to_string(), None, token).await.unwrap();
+    ended(of_revoked).await;
+    socket.send(Message::Text(echo.to_string().into())).await.unwrap();
+    loop {
+        match socket.next().await {
+            Some(Ok(Message::Close(Some(frame)))) => break assert_eq!(u16::from(frame.code), 1008),
+            Some(Ok(Message::Ping(_))) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    let app_password = identity.app_passwords(account).await.unwrap()[0].id;
+    identity.remove_app_password(account, app_password, "test").await.unwrap();
+    ended(of_password).await;
+    // A token that ran out is found when the stream looks again.
+    sqlx::query("UPDATE access_tokens SET expires_at = now() WHERE token_hash = $1")
+        .bind(&kernoid_crypt::secret::lookup_hash(expired.strip_prefix("Bearer ").unwrap())[..])
+        .execute(&pool)
+        .await
+        .unwrap();
+    kernoid_store::feed::publish(&mut pool.acquire().await.unwrap(), account).await.unwrap();
+    ended(of_expired).await;
+    let still = tokio::time::timeout(std::time::Duration::from_millis(500), of_another.frame()).await;
+    assert!(still.is_err(), "another login's stream stays");
+}
+
+/// The account's settings with a token that is not for them: which it is, not that a password was wrong.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_token_that_may_not_change_settings_is_told_why(pool: PgPool) {
+    let (app, _) = app(&pool).await;
+    let (openid, _) = access_token(&pool, "openid", &["openid"]).await;
+    let (tasks, _) = access_token(&pool, "tasks", &["urn:kernoid:data:tasks"]).await;
+    let (data, _) = access_token(&pool, "data", &["urn:kernoid:data"]).await;
+    let rename = |login: &str| {
+        Request::patch("/v1/account")
+            .header("host", HOST)
+            .header("authorization", login)
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "display_name": "Alice B." }).to_string()))
+            .unwrap()
+    };
+    for login in [&openid, &tasks] {
+        for request in [rename(login), get("/v1/account/language", Some(login))] {
+            let (status, _, body) = send(&app, request).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+            assert!(body.contains("the access token lacks the scope urn:kernoid:data"), "{body}");
+        }
+    }
+    for login in ["Bearer nobodys", "Bearer kat1.nobodys"] {
+        let (status, headers, body) = send(&app, rename(login)).await;
+        assert_eq!((status, &headers["www-authenticate"]), (StatusCode::UNAUTHORIZED, &"Bearer".parse().unwrap()));
+        assert!(body.contains("the session is not valid"), "{body}");
+    }
+    assert_eq!(send(&app, rename(&data)).await.0, StatusCode::NO_CONTENT);
 }

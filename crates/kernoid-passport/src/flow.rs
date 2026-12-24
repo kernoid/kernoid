@@ -1055,15 +1055,17 @@ impl Oidc {
         match family {
             Some(family) => revoke_family(&mut tx, &family).await?,
             None => {
-                sqlx::query!(
-                    "DELETE FROM access_tokens WHERE token_hash = $1 AND instance_id = $2 AND application_id = $3",
+                let account = sqlx::query_scalar!(
+                    "DELETE FROM access_tokens WHERE token_hash = $1 AND instance_id = $2 AND application_id = $3
+                     RETURNING account_id",
                     &lookup_hash(token)[..],
                     instance.id,
                     client.id,
                 )
-                .execute(&mut *tx)
+                .fetch_optional(&mut *tx)
                 .await
                 .map_err(store)?;
+                announce(&mut tx, account).await?;
             }
         }
         tx.commit().await.map_err(store)
@@ -1316,6 +1318,7 @@ impl Oidc {
             .execute(&mut *tx)
             .await
             .map_err(store)?;
+        announce(&mut tx, Some(account)).await?;
         tx.commit().await.map_err(store)
     }
 
@@ -1404,15 +1407,25 @@ fn amr(checks: &[String]) -> Vec<&'static str> {
 
 /// Revokes every token of one login.
 pub(crate) async fn revoke_family(connection: &mut sqlx::PgConnection, family: &str) -> Result<()> {
-    sqlx::query!("DELETE FROM refresh_tokens WHERE family = $1", family)
-        .execute(&mut *connection)
+    let mut accounts = sqlx::query_scalar!("DELETE FROM refresh_tokens WHERE family = $1 RETURNING account_id", family)
+        .fetch_all(&mut *connection)
         .await
         .map_err(store)?;
-    sqlx::query!("DELETE FROM access_tokens WHERE auth_request_id = $1", family)
-        .execute(&mut *connection)
-        .await
-        .map_err(store)?;
-    Ok(())
+    accounts.extend(
+        sqlx::query_scalar!("DELETE FROM access_tokens WHERE auth_request_id = $1 RETURNING account_id", family)
+            .fetch_all(&mut *connection)
+            .await
+            .map_err(store)?,
+    );
+    announce(connection, accounts.first().copied()).await
+}
+
+/// Tells what is open with an account's tokens – event streams, push subscriptions – that some are gone.
+async fn announce(connection: &mut sqlx::PgConnection, account: Option<Uuid>) -> Result<()> {
+    match account {
+        Some(account) => kernoid_store::feed::publish(connection, account).await.map_err(store),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

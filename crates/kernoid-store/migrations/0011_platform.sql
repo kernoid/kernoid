@@ -84,9 +84,19 @@ CREATE TABLE push_subscriptions (
     sent              jsonb       NOT NULL DEFAULT '{}',
     sent_at           timestamptz,
     created_at        timestamptz NOT NULL DEFAULT now(),
-    CHECK ((p256dh IS NULL) = (auth IS NULL))
+    -- The login it was made with, and ends with (RFC 8620, 7.2): a session, an application's (its family of tokens), an
+    -- app password, or the account's own password as set at that time.
+    session_id        uuid        REFERENCES sessions (id) ON DELETE CASCADE,
+    token_family      text        REFERENCES auth_requests (id) ON DELETE CASCADE,
+    app_password_id   uuid        REFERENCES account_app_passwords (id) ON DELETE CASCADE,
+    password_set      timestamptz,
+    CHECK ((p256dh IS NULL) = (auth IS NULL)),
+    CHECK (num_nonnulls(session_id, token_family, app_password_id, password_set) <= 1)
 );
 CREATE INDEX push_subscriptions_by_account ON push_subscriptions (account_id);
+CREATE INDEX push_subscriptions_by_session ON push_subscriptions (session_id);
+CREATE INDEX push_subscriptions_by_family ON push_subscriptions (token_family);
+CREATE INDEX push_subscriptions_by_app_password ON push_subscriptions (app_password_id);
 
 -- The VAPID key of an instance: an ECDSA P-256 key, its private half sealed with the main key.
 CREATE TABLE web_push_keys (

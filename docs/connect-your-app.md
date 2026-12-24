@@ -217,8 +217,12 @@ connecting names all current states, the later ones only what moved – so after
 mail, calendars, contacts, files and notifications, your user's own and what others share with them. Then ask `<Type>/changes` with the last state you
 have; it may answer in pages (`hasMoreChanges`) or say `cannotCalculateChanges`, which means: fetch everything again.
 
+The stream ends with the login: when the access token it was opened with runs out or is revoked, when your user logs
+out or withdraws the consent – and when the server restarts. Open it again with a fresh token; the SDKs do.
+
 The stream works while the page or the app is open. Web Push to a closed page (JMAP `PushSubscription`, RFC 8291) is
-there on the server, for the same types, but the SDKs do not wrap it. Push for phone apps goes through the operator's own set-up.
+there on the server, for the same types, but the SDKs do not wrap it. A subscription is seen by, and lasts as long as,
+the login of your app that made it. Push for phone apps goes through the operator's own set-up.
 
 ## Without a person: service accounts
 
