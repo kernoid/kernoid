@@ -12,7 +12,7 @@
 time the mailbox, the login for single sign-on and the owner of files. Free software in Rust – everything included.
 
 > **Status:** 0.10.0, a pre-release – identity and single sign-on (OpenID Connect, SAML and OIDC federation, SCIM),
-> mail (SMTP, JMAP, IMAP) with end-to-end encryption, calendars and contacts (CalDAV, CardDAV, JMAP), files (JMAP,
+> mail (SMTP, JMAP, IMAP) with end-to-end encryption, calendars, tasks and contacts (CalDAV, CardDAV, JMAP), files (JMAP,
 > WebDAV, drives, public links), LDAP for older software, a Kubernetes operator, virus scanning and Jitsi as the first
 > modules, a web app with administration and a terminal app; an installation runs only the services it wants, down to
 > identity alone or a relay alone; the foundation of end-to-end encrypted spaces and its relay; a kit of crates and
@@ -82,8 +82,8 @@ Programs and other folders:
 |---|---|
 | `tui/` | the terminal app `kernoid-tui` – mail, files, calendars, contacts and tasks on the Rust SDK; AGPL, a Cargo workspace of its own |
 | `operator/` | the Kubernetes operator `kernoid-operator`; AGPL, a Cargo workspace of its own |
-| `web/` | the login UI served at `/login`, the web app at `/app` (mail, calendar, contacts, files, account, administration), and the WebAssembly packages `@kernoid/e2e` and `@kernoid/vault` – AGPL like the server |
-| `kpr/` | kernoid's specifications, KPR 0001–0025 ([index](kpr/README.md)) |
+| `web/` | the login UI served at `/login`, the web app at `/app` (mail, calendar, tasks, contacts, files, account, administration), and the WebAssembly packages `@kernoid/e2e` and `@kernoid/vault` – AGPL like the server |
+| `kpr/` | kernoid's specifications, KPR 0001–0026 ([index](kpr/README.md)) |
 | `docs/` | the documentation site (GitHub Pages, Jekyll); `docs/_data/openapi.json` and `docs/api/schema.graphql` are generated |
 | `deploy/` | Docker Compose (`compose/`: kernoid, PostgreSQL, [Garage](https://garagehq.deuxfleurs.fr) as object storage; `relay.yaml`: a relay alone, `relay-alone.yaml`: one without accounts, in SQLite), the image of `kernoid-relay` (`relay/`), Kubernetes and the operator's Helm chart, devenv, a public test machine |
 | `flake.nix`, `nix/` | packages, a NixOS module and devenv ([NixOS and devenv](https://kernoid.dev/nixos/)) |

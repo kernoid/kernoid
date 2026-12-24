@@ -2,7 +2,7 @@
 # KPR 0020 – Inventory, export, erasure, retention and holds
 
 - **Type:** Standards
-- **Status:** Partly implemented
+- **Status:** Implemented
 
 ## Abstract
 
@@ -87,13 +87,6 @@ The erasable members of account events are: addresses, display names, usernames,
 linked providers, external ids, and names of passkeys and app passwords (`kernoid_accounts::account::ERASABLE`).
 Changing the list raises the event type's revision. The event `account.erased` (no payload) clears the account's read
 models, logins and credentials; its id stays.
-
-**Moving stored events.** Events written before their members became erasable are rewritten once, by the owner role,
-in batches: each batch is one transaction that disables the append-only trigger and enables it again inside the same
-transaction, decodes each event (upcasting it), encodes, seals and writes it back with its new revision, then reads it
-back, opens it and compares it with what was meant. Members of a subject erased before stay erased. A second run
-changes nothing. This is the only change ever made to stored events. It needs the main key, so it runs as code in
-`kernoid migrate` (and when kernoid is embedded), after the schema migrations.
 
 ## 3. Holders
 

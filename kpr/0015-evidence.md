@@ -2,7 +2,7 @@
 # KPR 0015 – Evidence packages and timestamps
 
 - **Type:** Standards
-- **Status:** Partly implemented
+- **Status:** Implemented
 
 ## Abstract
 

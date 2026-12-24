@@ -3158,7 +3158,7 @@
   {
    "number": "0003",
    "title": "Accounts, logins and sessions",
-   "status": "Partly implemented",
+   "status": "Implemented",
    "abstract": "This document separates **who someone is** (the account), **how they log in** (logins) and **what they use** (services). An account is an id; it may be a mailbox, a login and a file owner, but need not be. The document defines the kinds of accounts, the login names that find an account, linking external identities, the services `mail`, `calendars` and `files`, registration, the session API every login runs on, second factors, the login UI with the account area, and recovery. How other software and other providers take part – OpenID Connect, SAML, SCIM, LDAP, service accounts – is KPR 0023.",
    "file": "kpr/0003-accounts-logins-services.md",
    "crates": [
@@ -3230,7 +3230,7 @@
   {
    "number": "0012",
    "title": "Spaces and streams",
-   "status": "Implemented (sections 1 to 15); draft (sections 16 to 22)",
+   "status": "Implemented; sections 16 to 22 are a draft until they are reviewed",
    "abstract": "A **space** is a unit of end-to-end encrypted data shared by a set of members: an event log merged by union, originals stored by hash, and keys only the members hold.",
    "file": "kpr/0012-streams.md",
    "crates": [
@@ -3256,7 +3256,7 @@
   {
    "number": "0015",
    "title": "Evidence packages and timestamps",
-   "status": "Partly implemented",
+   "status": "Implemented",
    "abstract": "This document defines two things. A **timestamp** is a token of a Time-Stamping Authority (RFC 3161) over a signed checkpoint or head of a log (KPR 0013); it dates every event the checkpoint covers. An **evidence package** is one file that carries signed events together with everything needed to check them – keys, checkpoints, inclusion proofs, timestamps, revocation data, attachments – so that a third party can verify them offline, without a server and without the keys of any space. Both are built by the kit crate `kernoid-proof` (MIT), which also ships a program of the same name.",
    "file": "kpr/0015-evidence.md",
    "crates": [
@@ -3278,7 +3278,7 @@
   {
    "number": "0017",
    "title": "Search on the device",
-   "status": "Partly implemented",
+   "status": "Implemented",
    "abstract": "This document defines full-text search over data only a device can read – spaces of streams (KPR 0012), vaults on spaces (KPR 0006, 10) and end-to-end encrypted mail (KPR 0006). It defines the document model, the interfaces of sources and indexers, how text is cut, folded and stemmed, a query language, and the storage of the index inside the device's sealed store. The kit crate `kernoid-search` (MIT) implements it on SQLite FTS5; it is **experimental**: none of kernoid's programs uses it yet. Server-side search of plaintext data (KPR 0002, KPR 0005) is not affected.",
    "file": "kpr/0017-search.md",
    "crates": [
@@ -3288,7 +3288,7 @@
   {
    "number": "0018",
    "title": "Jobs, schedules and runners",
-   "status": "Partly implemented",
+   "status": "Implemented",
    "abstract": "This document defines background work for programs and for kernoid: jobs with retries, keys and leases; schedules given as cron expressions in a time zone; a durable queue in PostgreSQL or SQLite whose jobs and schedule runs happen exactly once however many processes run; a queue on devices; and a protocol for **runners** that execute jobs outside the program's process. The kit crate `kernoid-jobs` (MIT) holds cron, schedules, backoff and the device queue; the feature `jobs` of `kernoid-platform` (AGPL, `kernoid_platform::jobs`) holds the server's queue and the runner protocol – the kit's `kernoid-jobs` on a server; `kernoid-runner` (AGPL) is the runner program. A mail server's outgoing queue ( KPR 0002) is not part of this.",
    "file": "kpr/0018-jobs.md",
    "crates": [
@@ -3312,7 +3312,7 @@
   {
    "number": "0020",
    "title": "Inventory, export, erasure, retention and holds",
-   "status": "Partly implemented",
+   "status": "Implemented",
    "abstract": "This document defines technical functions to know, hand over, erase, keep and stop using data about a person across kernoid's services and the programs built on it: inventory, export, erasure, restriction, retention periods, holds and consents, each with a record. It defines **erasable payloads**, which make personal data in append-only and signed logs erasable by destroying a key, and the flows of requests on a server. It names no law: which rules an operator follows, and how periods and holds are configured to follow them, is the operator's. The kit crate `kernoid-privacy` (MIT) holds the rules, the payload format and the export archive; the feature `privacy` of `kernoid-platform` (AGPL) holds requests, flows, keys and reports.",
    "file": "kpr/0020-privacy.md",
    "crates": [
@@ -3325,7 +3325,7 @@
   {
    "number": "0021",
    "title": "Limits: meters, quotas and rate limits",
-   "status": "Proposed",
+   "status": "Partly implemented",
    "abstract": "This document defines one mechanism for what a program measures and bounds: meters per instance, tenant, account, program or key; hard and soft limits on them resolved from the narrowest scope up; rate limits shared by all processes; and blocks with cool-downs when usage looks like abuse. It defines the algorithms (token bucket, fixed and sliding windows, cool-downs), their atomic update in the database, the answers of the protocols, and the meters kernoid declares. The feature `limits` of `kernoid-platform` (AGPL, `kernoid_platform::limits`) implements it, usable without kernoid's server; what is not built yet is marked `OPEN`.",
    "file": "kpr/0021-limits.md",
    "crates": []
@@ -3345,7 +3345,7 @@
   {
    "number": "0023",
    "title": "Federation and provisioning",
-   "status": "Partly implemented",
+   "status": "Implemented",
    "abstract": "This document defines how kernoid and other software trust each other about people: kernoid as an OpenID Connect provider for applications, external OpenID Connect and SAML 2.0 providers people log in with, provisioning with SCIM 2.0, the read-only LDAP directory, and service accounts for software that acts on its own. Accounts and sessions are KPR 0003; tenants, projects and roles KPR 0001.",
    "file": "kpr/0023-federation-and-provisioning.md",
    "crates": [

@@ -256,8 +256,7 @@ kernoid mail access <ACCOUNT>
 Message text is found through PostgreSQL's full-text search: each email's text parts and attachment names are
 indexed when it arrives. A search matches whole words and word beginnings – `brau` finds *Brauhaus* – and every
 word of the query must occur; it is the same for every language (no stemming). Subject and addresses are searched
-in what PostgreSQL keeps of each email. Emails stored before the index came get theirs from the worker, in
-rounds of up to five minutes every ten minutes.
+in what PostgreSQL keeps of each email.
 
 ## Retention
 

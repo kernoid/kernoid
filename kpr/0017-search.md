@@ -2,7 +2,7 @@
 # KPR 0017 – Search on the device
 
 - **Type:** Standards
-- **Status:** Partly implemented
+- **Status:** Implemented
 
 ## Abstract
 

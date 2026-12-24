@@ -55,13 +55,13 @@ find it over CalDAV; programs that speak JMAP use the capability
   so are a list's name, colour and order as someone sees it. Who subscribes to a list is told what others changed in it.
 - **Alerts** of tasks are set off by kernoid's worker, for everyone who subscribes to the list: as a push to connected
   apps and to devices with a push subscription, and, for an alert that says so (`email`), as a message to one's own
-  address, without a mailbox here to the contact address one confirmed – that needs the service `notifications`. Calendar programs set off the alarms they know themselves, as before.
+  address, without a mailbox here to the contact address one confirmed – that needs the service `notifications`. Calendar programs set off the alarms they know themselves.
 
 The [web app]({{ '/app/' | relative_url }}) shows all lists, [encrypted](#encrypted-calendars-task-lists-and-address-books)
 ones once the account's key is unlocked. So does the
 [terminal app]({{ '/tui/' | relative_url }}).
 
-kernoid's app for phones and computers shows them from 0.10.0: lists of one's own and shared ones, subtasks, tasks that
+kernoid's app for phones and computers shows lists of one's own and shared ones, subtasks, tasks that
 repeat, priorities and reminders – these while the app is open. Tasks of an encrypted list show there once the account's
 key is unlocked; kernoid cannot remind of them, and they do not move to another list.
 
@@ -121,9 +121,9 @@ OpenPGP message it cannot read.
   times, send invitations or remind of a task, and nothing can be attached – the apps hide participants and reminders for them. Of a repeating event,
   the web app and the terminal app find the instances of a rule that says how often, until when or how many times, and
   those changed, removed or added one by one.
-- **In kernoid's app** (from 0.10.0) encrypted calendars and task lists show once the key is unlocked, and the calendar
+- **In kernoid's app** encrypted calendars and task lists show once the key is unlocked, and the calendar
   page says which are locked; encrypted address books too. One event of a series can be changed or deleted there.
-- **In the [terminal app]({{ '/tui/' | relative_url }})** (from 0.10.0) all three are read, written and made. One event of
+- **In the [terminal app]({{ '/tui/' | relative_url }})** all three are read, written and made. One event of
   a series can be changed or deleted there, as in the web app.
 - **JMAP** (`https://kernoid.dev/jmap/openpgp`): `kernoid:collectionKey` on calendars, task lists and address books;
   `kernoid:newEncrypted` (`publicKey`, `sealed`) on a new one; `SealedItem/get` and `SealedItem/set` (`collectionId`,
