@@ -78,7 +78,7 @@ key is unlocked; kernoid cannot remind of them, and they do not move to another 
   same login; over CardDAV pictures are in the contact. What a program attaches itself is kept, too.
 - **Time zones:** a calendar can name one; times without a zone are read in it. A zone that a program defines itself is
   taken for the known one with the same clock changes. Where there is none, what repeats in it is changed over CalDAV
-  only, not over JMAP and in kernoid's apps.
+  only, not over JMAP and in kernoid's apps; the apps do not import it from a file, and say so by its title.
 - **Limits:** 1 MiB per event or contact, and up to 8 MiB with what a program sends in it; at most 3 000 instances of a recurring event per query.
 - **Quota:** events, tasks, contacts and what is attached to them count towards the account's quota, with its mail.
 - **Content** – the events, tasks and contacts themselves – is encrypted with the tenant's key in the database.

@@ -183,19 +183,38 @@ pub fn from_icalendar(calendar: &Component) -> Vec<Object> {
     out
 }
 
+/// The events and tasks of a file that is taken in, for a store that keeps JSCalendar. Like [`from_icalendar`], but what
+/// repeats in a time zone without an IANA name ([`nameless_zone`]) has that zone as its `timeZone`, with a `/` before it
+/// (RFC 8984, 1.4.8), instead of being another series in UTC: [`to_icalendar`] refuses it by name, and so does all that
+/// stores such objects.
+pub fn from_file(calendar: &Component) -> Vec<Object> {
+    let zones = Zones::of(calendar);
+    let mut objects = from_icalendar(calendar);
+    for object in &mut objects {
+        let uid = object.get("uid").and_then(Value::as_str).unwrap_or_default();
+        let mut parts = calendar.schedulable().filter(|part| part.uid().unwrap_or_default() == uid);
+        if let Some(zone) = parts.find_map(|part| repeats_nameless(part, &zones)) {
+            object.insert("timeZone".into(), json!(format!("/{zone}")));
+        }
+    }
+    objects
+}
+
 /// The `TZID` of a time zone without an IANA name that something of `calendar` repeats in. Its object is in UTC, where a
 /// series is another one once the clocks change: such an object is to be read, not to be written back.
 pub fn nameless_zone(calendar: &Component) -> Option<String> {
     let zones = Zones::of(calendar);
-    let repeats = |component: &&Component| {
-        ["RRULE", "RDATE", "RECURRENCE-ID"].iter().any(|name| component.property(name).is_some())
-    };
-    calendar.schedulable().filter(repeats).find_map(|component| {
-        let times = component.properties.iter().filter(|property| {
-            ["DTSTART", "DTEND", "DUE", "RDATE", "EXDATE", "RECURRENCE-ID"].iter().any(|name| property.is(name))
-        });
-        times.filter_map(|time| time.param("TZID")).find(|tzid| zones.iana_name(tzid).is_none()).map(str::to_owned)
-    })
+    calendar.schedulable().find_map(|component| repeats_nameless(component, &zones))
+}
+
+fn repeats_nameless(component: &Component, zones: &Zones) -> Option<String> {
+    if !["RRULE", "RDATE", "RECURRENCE-ID"].iter().any(|name| component.property(name).is_some()) {
+        return None;
+    }
+    let times = component.properties.iter().filter(|property| {
+        ["DTSTART", "DTEND", "DUE", "RDATE", "EXDATE", "RECURRENCE-ID"].iter().any(|name| property.is(name))
+    });
+    times.filter_map(|time| time.param("TZID")).find(|tzid| zones.iana_name(tzid).is_none()).map(str::to_owned)
 }
 
 /// What JSCalendar calls instances of `calendar` ([`crate::expand`]): the recurrence id of each as a `LocalDateTime` in
@@ -1896,6 +1915,12 @@ mod tests {
         once.components.truncate(2);
         once.components[1].remove("RRULE");
         assert_eq!(nameless_zone(&once), None);
+        // From a file, the series is refused by the name of its zone; what happens once is at its instant.
+        let series = from_file(&calendar);
+        assert_eq!(series[0]["timeZone"], "/Home");
+        let error = to_icalendar(&series, "-//test//EN").unwrap_err().to_string();
+        assert!(error.contains("/Home"), "{error}");
+        assert_eq!(from_file(&once), from_icalendar(&once));
     }
 
     #[test]
