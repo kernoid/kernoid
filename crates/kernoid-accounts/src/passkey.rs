@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Passkeys (WebAuthn), verified by kernoid itself (`webauthn`, with kernoid-codec's CBOR; signatures through
-//! aws-lc-rs). Passkeys stored by webauthn-rs, which kernoid used up to 0.5.1, still read and are written in kernoid's
-//! form at their next use (`webauthn::Credential::from_stored`).
+//! aws-lc-rs).
 //!
 //! - **Registering** needs a recent session – with a second factor, if the account has one already
 //!   ([`Identity::factor_session`]). The challenge and its state stay on the server (`webauthn_challenges`,
@@ -145,7 +144,7 @@ impl Identity {
     }
 
     /// Keeps the counter and backup state current after a use (a counter going backwards was refused as a sign of a
-    /// cloned key), and writes a record of webauthn-rs in kernoid's form.
+    /// cloned key).
     async fn note_use(&self, id: Uuid, credential: &Credential, changed: bool) -> Result<()> {
         if changed {
             sqlx::query!("UPDATE account_passkeys SET credential = $2 WHERE id = $1", id, credential.to_stored())

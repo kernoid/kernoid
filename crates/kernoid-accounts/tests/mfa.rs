@@ -8,6 +8,7 @@ mod common;
 /// dev-dependency of the crate on itself, which links it twice. `super::webauthn` in `soft.rs` is the crate's
 /// (imported below).
 #[path = "../src/passkey/soft.rs"]
+#[allow(dead_code, reason = "the crate's own tests use the rest")]
 mod soft;
 
 use aws_lc_rs::hmac;
@@ -17,7 +18,7 @@ use kernoid_accounts::{
     Address, Identity, IdentityError,
     passkey::{
         RelyingParty,
-        webauthn::{EDDSA, ES256, RS256},
+        webauthn::{EDDSA, ES256},
     },
     session::{ClientMeta, FAILURES_PER_NAME},
 };
@@ -265,54 +266,6 @@ async fn passkey_login_without_password_or_address(pool: PgPool) {
     s.identity.reset_second_factors(s.account, "operator").await.unwrap();
     assert!(matches!(s.identity.session(s.instance, &created.token).await, Err(IdentityError::InvalidSession)));
     assert!(s.identity.passkeys(s.instance, &password_session(&s).await).await.unwrap().is_empty());
-}
-
-/// Passkeys stored by webauthn-rs, which kernoid used up to 0.5.1, keep working – and are written in kernoid's form at
-/// their next use.
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn passkeys_stored_by_webauthn_rs_keep_working(pool: PgPool) {
-    use kernoid_accounts::passkey::webauthn::{PublicKey, encode};
-    let s = setup(&pool).await;
-    let mut authenticator = SoftPasskey::new(RS256);
-    let PublicKey::Rs256 { n, e } = authenticator.public_key() else { unreachable!() };
-    // webauthn-rs 0.5's `Passkey` as it serialised it (binary values in base64url, RSA's exponent as three bytes).
-    let stored = serde_json::json!({ "cred": {
-        "cred_id": encode(authenticator.credential_id()),
-        "cred": { "type_": "RS256", "key": { "RSA": { "n": encode(&n), "e": e } } },
-        "counter": 0, "transports": null, "user_verified": true, "backup_eligible": false, "backup_state": false,
-        "registration_policy": "required",
-        "extensions": { "cred_protect": "Ignored", "hmac_create_secret": "NotRequested", "appid": "NotRequested", "cred_props": "Ignored" },
-        "attestation": { "data": "None", "metadata": "None" }, "attestation_format": "none",
-    }});
-    sqlx::query!(
-        "INSERT INTO account_passkeys (id, account_id, name, credential_id, credential) VALUES ($1, $2, 'Old', $3, $4)",
-        Uuid::now_v7(),
-        s.account,
-        authenticator.credential_id(),
-        stored,
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    authenticator.set_user_handle(None);
-
-    let challenge = s.identity.start_passkey_check(&rp(), s.instance, &s.token).await.unwrap();
-    let answer = authenticator.authenticate(ORIGIN, &challenge.options);
-    let session = s.identity.finish_passkey_check(&rp(), s.instance, &s.token, &challenge.id, &answer).await.unwrap();
-    assert_eq!(session.checks, ["password", "passkey"]);
-    let rewritten = sqlx::query_scalar!("SELECT credential FROM account_passkeys").fetch_one(&pool).await.unwrap();
-    assert_eq!((rewritten["kernoid"].as_u64(), rewritten["counter"].as_u64()), (Some(1), Some(1)));
-
-    // And the login with it, now in kernoid's form.
-    let challenge = s.identity.start_passkey_login(&rp(), s.instance, &ClientMeta::default()).await.unwrap();
-    authenticator.set_user_handle(Some(s.account.as_bytes().to_vec()));
-    let answer = authenticator.authenticate(ORIGIN, &challenge.options);
-    let created = s
-        .identity
-        .finish_passkey_login(&rp(), s.instance, &challenge.id, &answer, None, &ClientMeta::default())
-        .await
-        .unwrap();
-    assert_eq!(created.account.id, s.account);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
