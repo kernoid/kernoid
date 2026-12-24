@@ -552,7 +552,8 @@ which checks nothing again (`ci.yml` does not run on tags and cannot publish: it
    the chart. `crates` publishes the kit's crates (`kit/scripts/publish-order.sh`), the server's
    (`scripts/publish-order.sh`; it builds the WebAssembly and `web/` first and copies the builds into kernoid-web,
    `scripts/web-crate.sh`, published with `--allow-dirty`), then `kernoid-tui` and `kernoid-operator`; a version
-   already on crates.io is skipped. A crate new to crates.io the maintainer publishes by hand the first time (or
+   already on crates.io is skipped. `announce` comes last and makes the release on GitHub from the changelog's section
+   (`scripts/release-notes.sh`), a pre-release before 1.0. A crate new to crates.io the maintainer publishes by hand the first time (or
    reserves its name), then sets up trusted publishing for it – repository `kernoid/kernoid`, workflow `release.yml`,
    environment `crates-io`. `npm` stages `@kernoid/sdk` (`kit/ts`) on npm, with provenance; the maintainer makes it
    public on npmjs.com (*Staged Packages*, with 2FA). `pub` publishes `kernoid_sdk` on pub.dev – there is no staging there,

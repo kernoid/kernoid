@@ -5,7 +5,8 @@
 # maintainer, once for everything that follows – the environment `release`, the only one with reviewers. Before it
 # nothing carries the version in public. After it `images` gives the images the version's tags, `chart` pushes the
 # operator's Helm chart, `crates` publishes on crates.io, `npm` stages the TypeScript SDK on npm, where a maintainer's
-# 2FA makes it public, and `pub` publishes the Flutter SDK on pub.dev. The environments `crates-io`, `npm` and `pub-dev`
+# 2FA makes it public, and `pub` publishes the Flutter SDK on pub.dev. Last, `announce` makes the release on GitHub from
+# the changelog. The environments `crates-io`, `npm` and `pub-dev`
 # are what the registries' trusted publishing names; they admit only tags `v*` and ask nobody. Only this workflow may
 # publish packages: the trusted publishers of crates.io and npm name release.yml, pub.dev takes a version from its tag
 # and the environment alone, and ci.yml has no `id-token`. Actions are pinned by commit, with the version as a comment.
@@ -277,3 +278,22 @@ jobs:
           export PUB_TOKEN
           flutter pub token add https://pub.dev --env-var PUB_TOKEN
           tool/check_package.sh --publish
+
+  # The release on GitHub, last: the changelog's section of the version, which whoever watches the repository is told
+  # of. A pre-release before 1.0. One that is there already is left alone, so the job can run again.
+  announce:
+    needs: [images, chart, crates, npm, pub]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The changelog's section as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then echo "$GITHUB_REF_NAME is there already"; exit 0; fi
+          scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
+          case "$GITHUB_REF_NAME" in v0.*|*-*) set -- --prerelease ;; *) set -- ;; esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "kernoid ${GITHUB_REF_NAME#v}" \
+            --notes-file "$RUNNER_TEMP/notes.md" "$@"
