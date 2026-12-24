@@ -217,9 +217,8 @@ CREATE TABLE jmap_uploads (
     tenant_id    uuid        NOT NULL REFERENCES tenants (id),
     content_type text        NOT NULL,
     size         bigint      NOT NULL,
-    -- Null: one object, without parts.
-    parts        integer     CHECK (parts >= 0),
-    sha256       bytea,
+    parts        integer     NOT NULL CHECK (parts >= 0),
+    sha256       bytea       NOT NULL,
     expires_at   timestamptz NOT NULL
 );
 CREATE INDEX jmap_uploads_by_expiry ON jmap_uploads (expires_at);

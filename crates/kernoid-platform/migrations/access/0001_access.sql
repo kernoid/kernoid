@@ -21,7 +21,8 @@ CREATE TABLE access_schema (
 -- Tuples with their history: written at `added_rev`, taken away at `removed_rev`. The subject is an object
 -- (`subject_relation` empty), everyone of a type (`subject_id` '*') or a subject set.
 CREATE TABLE access_tuples (
-    id               bigserial   PRIMARY KEY,
+    -- The revision that added it.
+    id               bigint      PRIMARY KEY,
     object_type      text        NOT NULL,
     object_id        text        NOT NULL,
     relation         text        NOT NULL,
@@ -62,6 +63,5 @@ BEGIN
     EXECUTE format('GRANT UPDATE (revision, pruned_before) ON access_state TO %I', role);
     EXECUTE format('GRANT UPDATE (removed_rev, removed_by) ON access_tuples TO %I', role);
     EXECUTE format('GRANT DELETE ON access_tuples TO %I', role);
-    EXECUTE format('GRANT USAGE ON SEQUENCE access_tuples_id_seq TO %I', role);
 END
 $$;

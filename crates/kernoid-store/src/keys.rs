@@ -81,18 +81,12 @@ impl MainKeys {
             .collect()
     }
 
-    /// The main keys to try for a tenant key wrapped by the key with `fingerprint` (all of them if unknown).
-    fn candidates(&self, fingerprint: Option<&[u8]>) -> Vec<&Key> {
-        let all = std::iter::once(&self.current).chain(&self.previous);
-        match fingerprint {
-            Some(fingerprint) => all.filter(|key| crypto::fingerprint(key) == fingerprint).collect(),
-            None => all.collect(),
-        }
-    }
-
-    fn unwrap(&self, tenant: Uuid, number: u32, wrapped: &[u8], fingerprint: Option<&[u8]>) -> Result<Key, KeyError> {
-        let candidates = self.candidates(fingerprint);
-        let found = candidates.iter().find_map(|main| crypto::unwrap(main, tenant, number, wrapped).ok());
+    /// The tenant key the main key with `fingerprint` wrapped.
+    fn unwrap(&self, tenant: Uuid, number: u32, wrapped: &[u8], fingerprint: &[u8]) -> Result<Key, KeyError> {
+        let found = std::iter::once(&self.current)
+            .chain(&self.previous)
+            .filter(|main| crypto::fingerprint(main) == fingerprint)
+            .find_map(|main| crypto::unwrap(main, tenant, number, wrapped).ok());
         found.ok_or(KeyError::Crypto { tenant, number, source: SealError::Authentication })
     }
 }
@@ -194,7 +188,7 @@ impl TenantKeys {
         .fetch_optional(self.connection().await?.get())
         .await?
         .ok_or(KeyError::Missing { tenant, number })?;
-        let key = Arc::new(self.main.unwrap(tenant, number, &row.wrapped, row.main_key.as_deref())?);
+        let key = Arc::new(self.main.unwrap(tenant, number, &row.wrapped, &row.main_key)?);
         self.keys.write().expect("lock").insert((tenant, number), key.clone());
         Ok(key)
     }

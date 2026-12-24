@@ -1257,7 +1257,7 @@ async fn an_upload_session_becomes_an_upload(pool: PgPool) {
     assert!(mail.upload_sessions(alice, alice).await.unwrap().is_empty());
     assert!(matches!(put(alice, 0, part(0)).await, Err(SessionError::NotFound)));
     let upload = mail.upload_info(alice, alice, id).await.unwrap();
-    let (prefix, stored) = upload.parts.unwrap();
+    let (prefix, stored) = (upload.prefix, upload.stored);
     assert_eq!((stored.parts, stored.size), (3, whole.len() as u64));
     assert_eq!(stored.sha256, <[u8; 32]>::from(<sha2::Sha256 as sha2::Digest>::digest(&whole)));
     // A file takes the parts as they are, and nothing collects them.

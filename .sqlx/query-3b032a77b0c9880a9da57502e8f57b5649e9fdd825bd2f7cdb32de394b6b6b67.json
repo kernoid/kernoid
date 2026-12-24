@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tenant_keys (tenant_id, number, wrapped, main_key) VALUES ($1, 1, '', '\\x0123456789abcdef')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3b032a77b0c9880a9da57502e8f57b5649e9fdd825bd2f7cdb32de394b6b6b67"
+}

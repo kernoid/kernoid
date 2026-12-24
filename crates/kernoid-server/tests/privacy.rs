@@ -905,7 +905,7 @@ async fn holds_on_objects(owner: PgPool) {
     );
     let set = w.graphql(&officer, &query).await["data"]["addPrivacyHold"].clone();
     assert_eq!((&set["object"], &set["objectKind"]), (&json!(hers), &json!("files")), "{set}");
-    // One set before kinds were kept has none.
+    // One set while no store knew the object has none.
     let hold = format!("{holds}/{}", set["id"].as_str().unwrap());
     sqlx::query!("UPDATE privacy_holds SET object_kind = NULL WHERE covers_id = $1", hers.to_string())
         .execute(&owner)

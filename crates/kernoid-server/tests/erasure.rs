@@ -462,7 +462,8 @@ async fn nothing_of_the_person_is_left_and_everything_of_the_others(pool: PgPool
     // An upload of Alice's that became a file on the drive: its bytes lie under her uploads.
     let content = futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from(format!("{KEPT} uploaded")))]);
     let (upload, _) = world.stores.mail().put_upload(alice, alice, "text/plain", content, 1000).await.unwrap();
-    let (prefix, stored) = world.stores.mail().upload_info(alice, alice, upload).await.unwrap().parts.unwrap();
+    let kernoid_mail::Upload { prefix, stored, .. } =
+        world.stores.mail().upload_info(alice, alice, upload).await.unwrap();
     let taken = files
         .create(
             &FileAccess::own(drive),

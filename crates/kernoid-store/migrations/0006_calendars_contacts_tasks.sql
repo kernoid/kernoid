@@ -61,7 +61,6 @@ CREATE TABLE calendar_events (
     UNIQUE (calendar_id, resource_name),
     UNIQUE (calendar_id, uid)
 );
-CREATE INDEX calendar_events_by_account ON calendar_events (account_id);
 CREATE INDEX calendar_events_by_uid ON calendar_events (account_id, uid);
 CREATE INDEX calendar_events_by_span ON calendar_events USING gist (span);
 CREATE INDEX calendar_events_tasks ON calendar_events (account_id, open) WHERE component = 'VTODO';
@@ -185,8 +184,8 @@ CREATE TABLE groupware_changes (
     change        text        NOT NULL CHECK (change IN ('created', 'updated', 'destroyed')),
     -- What the change is to a guest of a shared calendar where that differs (KPR 0004, 9.1): confidential events do not
     -- exist for guests, nor may the journal name them. An event made confidential is `destroyed`, one shown again
-    -- `created`, one that stays hidden `none`; after `unknown` guests read the calendar anew.
-    guest_change  text        CHECK (guest_change IN ('created', 'updated', 'destroyed', 'none', 'unknown')),
+    -- `created`, one that stays hidden `none`.
+    guest_change  text        CHECK (guest_change IN ('created', 'updated', 'destroyed', 'none')),
     -- The one person who is told of the change: their own properties of a shared task or list, a notification for them.
     only_for      uuid,
     changed_at    timestamptz NOT NULL DEFAULT now(),

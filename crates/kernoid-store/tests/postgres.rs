@@ -112,7 +112,7 @@ async fn runtime_role_keeps_cursors_and_keys_but_cannot_remove_them(pool: PgPool
     };
     assert_eq!(as_runtime(&pool, cursor).await, None);
     let key = async |c: &mut sqlx::PgConnection| {
-        sqlx::query!("INSERT INTO tenant_keys (tenant_id, number, wrapped) VALUES (gen_random_uuid(), 1, '')")
+        sqlx::query!("INSERT INTO tenant_keys (tenant_id, number, wrapped, main_key) VALUES (gen_random_uuid(), 1, '', '\\x0123456789abcdef')")
             .execute(&mut *c)
             .await?;
         sqlx::query!("SELECT number FROM tenant_keys").fetch_all(&mut *c).await.map(drop)
@@ -136,7 +136,7 @@ async fn runtime_role_keeps_cursors_and_keys_but_cannot_remove_them(pool: PgPool
             )
             .execute(&mut *c)
             .await?;
-            sqlx::query!("INSERT INTO tenant_keys (tenant_id, number, wrapped) VALUES ($1, 1, '')", tenant)
+            sqlx::query!("INSERT INTO tenant_keys (tenant_id, number, wrapped, main_key) VALUES ($1, 1, '', '\\x0123456789abcdef')", tenant)
                 .execute(&mut *c)
                 .await?;
             sqlx::query!("DELETE FROM tenant_keys WHERE tenant_id = $1", tenant).execute(c).await.map(drop)

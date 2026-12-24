@@ -182,13 +182,7 @@ impl Jmap {
             BlobId::File(content) => Some(files.readable(access, content).await.ok()?.content),
             BlobId::Upload(id) => {
                 let upload = self.mail.upload_info(access.owner, caller.account, id).await.ok()?;
-                match upload.parts {
-                    Some((prefix, stored)) => Some(Content { tenant: upload.tenant, prefix, stored }),
-                    None => {
-                        let (content, _) = self.mail.upload(access.owner, caller.account, id).await.ok()?;
-                        files.store_bytes(access.owner, content).await.ok()
-                    }
-                }
+                Some(Content { tenant: upload.tenant, prefix: upload.prefix, stored: upload.stored })
             }
             BlobId::Email(_) | BlobId::Part(..) if caller.mail && access.owned => {
                 let bytes = self.blob_bytes(&kernoid_mail::Access::own(caller.account), blob).await.ok()?;

@@ -2,8 +2,7 @@
 //! Blobs uploaded for an account (JMAP, KPR 0002, 11.1), kept a day: streamed into parts below
 //! `upload/<account>/<id>` (KPR 0005, 5), each part marked as garbage due when the upload expires, so nothing has
 //! to remember to remove them. They belong to an account, not to its mail store: files take them as well, without
-//! copying – a file that takes an upload takes its parts back from the garbage. Uploads from before parts are one
-//! object at the prefix itself.
+//! copying – a file that takes an upload takes its parts back from the garbage.
 
 use bytes::Bytes;
 use futures_util::Stream;
@@ -33,13 +32,12 @@ pub(crate) fn key(account: Uuid, id: Uuid) -> String {
 /// Where an upload lies, for reading it or handing it to a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Upload {
-    pub id: Uuid,
-    pub account: Uuid,
     pub tenant: Uuid,
     pub content_type: String,
-    pub size: u64,
-    /// The prefix of its parts and their number, and the SHA-256 of the whole; `None` for an upload of one object.
-    pub parts: Option<(String, parts::Stored)>,
+    /// The prefix of its parts.
+    pub prefix: String,
+    /// Their number, and the size and SHA-256 of the whole.
+    pub stored: parts::Stored,
 }
 
 impl From<parts::PartsError> for MailError {
@@ -142,32 +140,22 @@ impl Mail {
         .fetch_optional(&self.pool)
         .await?
         .ok_or(MailError::NotFound("the upload"))?;
-        let parts = match (row.parts, row.sha256) {
-            (Some(count), Some(sha256)) => Some((
-                key(account, id),
-                parts::Stored {
-                    parts: count as u32,
-                    size: row.size as u64,
-                    sha256: sha256.as_slice().try_into().unwrap_or([0; 32]),
-                },
-            )),
-            _ => None,
+        let stored = parts::Stored {
+            parts: row.parts as u32,
+            size: row.size as u64,
+            sha256: row.sha256.as_slice().try_into().unwrap_or([0; 32]),
         };
-        Ok(Upload { id, account, tenant: row.tenant_id, content_type: row.content_type, size: row.size as u64, parts })
+        Ok(Upload { tenant: row.tenant_id, content_type: row.content_type, prefix: key(account, id), stored })
     }
 
     /// An upload's content in memory, and its type – for uploads no larger than a message may be.
     pub async fn upload(&self, account: Uuid, uploader: Uuid, id: Uuid) -> Result<(Bytes, String)> {
         let upload = self.upload_info(account, uploader, id).await?;
-        if upload.size > self.limits.max_message_size {
+        if upload.stored.size > self.limits.max_message_size {
             return Err(MailError::TooLarge { limit: self.limits.max_message_size });
         }
-        let content = match &upload.parts {
-            Some((prefix, stored)) => {
-                parts::read_all(&self.blobs, upload.tenant, prefix, stored.parts, stored.size).await?
-            }
-            None => self.blobs.get(upload.tenant, &key(account, id)).await?,
-        };
+        let Upload { tenant, prefix, stored, .. } = &upload;
+        let content = parts::read_all(&self.blobs, *tenant, prefix, stored.parts, stored.size).await?;
         Ok((content, upload.content_type))
     }
 
@@ -178,20 +166,8 @@ impl Mail {
         start: u64,
         end: u64,
     ) -> std::pin::Pin<Box<dyn Stream<Item = std::result::Result<Bytes, BlobError>> + Send>> {
-        match &upload.parts {
-            Some((prefix, stored)) => {
-                Box::pin(parts::read(&self.blobs, upload.tenant, prefix, stored.parts, start, end.min(stored.size)))
-            }
-            None => {
-                let blobs = self.blobs.clone();
-                let (tenant, key) = (upload.tenant, key(upload.account, upload.id));
-                Box::pin(futures_util::stream::once(async move {
-                    let content = blobs.get(tenant, &key).await?;
-                    let end = (end as usize).min(content.len());
-                    Ok(content.slice((start as usize).min(end)..end))
-                }))
-            }
-        }
+        let Upload { tenant, prefix, stored, .. } = upload;
+        Box::pin(parts::read(&self.blobs, *tenant, prefix, stored.parts, start, end.min(stored.size)))
     }
 
     /// Removes the rows of expired uploads (their objects are garbage already) and upload sessions; for the worker.
