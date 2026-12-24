@@ -269,7 +269,8 @@ offline grants – withdraw those on the account page, too.
 ### Logout
 
 - **RP-initiated:** `/oidc/v1/end_session` with `id_token_hint` ends the session, and the browser goes back to a
-  registered `post_logout_redirect_uri`.
+  registered `post_logout_redirect_uri`. Without one, a browser gets a page that says one is logged out
+  (`/login/logged-out`), and a program – a request that does not accept `text/html` – the JSON `{"logged_out": true}`.
 - **Front-channel** (OpenID Connect Front-Channel Logout 1.0): if applications the session logged in to have a
   `frontchannel_logout_uri`, the end-session endpoint answers with a page that loads each of them in a hidden frame
   (with `iss` and `sid`) and then goes on to the redirect URI.

@@ -212,41 +212,51 @@ pub(crate) async fn revoke(
 }
 
 /// RP-initiated logout: ends the session named in `id_token_hint` and sends the browser back to a registered
-/// `post_logout_redirect_uri` – or, without one, says it is done. Accepts the query (GET) or a form (POST).
+/// `post_logout_redirect_uri` – or, without one, says it is done: a browser gets the login UI's page, a program JSON.
+/// Accepts the query (GET) or a form (POST).
 pub(crate) async fn end_session_get(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
+    headers: HeaderMap,
     Query(request): Query<EndSessionRequest>,
 ) -> Response {
-    end_session(&state, &instance, &request).await
+    end_session(&state, &instance, &headers, &request).await
 }
 
 pub(crate) async fn end_session_post(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
+    headers: HeaderMap,
     Form(request): Form<EndSessionRequest>,
 ) -> Response {
-    end_session(&state, &instance, &request).await
+    end_session(&state, &instance, &headers, &request).await
 }
 
 async fn end_session(
     state: &AppState,
     instance: &kernoid_accounts::InstanceInfo,
+    headers: &HeaderMap,
     request: &EndSessionRequest,
 ) -> Response {
+    let accept = headers.get(header::ACCEPT).and_then(|value| value.to_str().ok()).unwrap_or_default();
+    let browser = accept.contains("text/html");
     match state.oidc.end_session(instance, request).await {
         Ok(EndSession { redirect, frontchannel }) if !frontchannel.is_empty() => {
-            frontchannel_page(redirect.as_deref(), &frontchannel)
+            frontchannel_page(redirect.as_deref().unwrap_or(LOGGED_OUT), &frontchannel)
         }
         Ok(EndSession { redirect: Some(url), .. }) => Redirect::to(&url).into_response(),
+        Ok(EndSession { redirect: None, .. }) if browser => Redirect::to(LOGGED_OUT).into_response(),
         Ok(EndSession { redirect: None, .. }) => Json(json!({ "logged_out": true })).into_response(),
         Err(error) => problem(error),
     }
 }
 
+/// The page of kernoid's login UI that says one is logged out.
+const LOGGED_OUT: &str = "/login/logged-out";
+
 /// Front-channel logout (Front-Channel Logout 1.0, 3): a page that loads each application's logout URI in an
-/// invisible frame, then goes on to the redirect URI. No script: the frames load on their own, a refresh moves on.
-fn frontchannel_page(redirect: Option<&str>, uris: &[String]) -> Response {
+/// invisible frame, then goes on to `next`. No script: the frames load on their own, a refresh moves on.
+fn frontchannel_page(next: &str, uris: &[String]) -> Response {
     let escape =
         |value: &str| value.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
     let origins: Vec<String> =
@@ -255,16 +265,11 @@ fn frontchannel_page(redirect: Option<&str>, uris: &[String]) -> Response {
         .iter()
         .map(|uri| format!("<iframe src=\"{}\" width=\"0\" height=\"0\" hidden></iframe>", escape(uri)))
         .collect();
-    let (refresh, next) = match redirect {
-        Some(url) => (
-            format!("<meta http-equiv=\"refresh\" content=\"2;url={}\">", escape(url)),
-            format!("<p><a href=\"{}\">Continue</a></p>", escape(url)),
-        ),
-        None => (String::new(), String::new()),
-    };
+    let next = escape(next);
     let body = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Logged out</title>{refresh}</head>\
-         <body><p>You are logged out.</p>{next}{frames}</body></html>"
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Logged out</title>\
+         <meta http-equiv=\"refresh\" content=\"2;url={next}\"></head>\
+         <body><p>You are logged out.</p><p><a href=\"{next}\">Continue</a></p>{frames}</body></html>"
     );
     let policy = format!("default-src 'none'; frame-src {}; frame-ancestors 'none'", origins.join(" "));
     let mut response = (no_store(), axum::response::Html(body)).into_response();
