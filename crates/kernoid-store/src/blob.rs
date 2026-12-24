@@ -45,7 +45,7 @@ pub enum BlobError {
 }
 
 /// The largest object kept in PostgreSQL, before sealing: a part of any content (`crate::parts`), and the largest body
-/// the relay takes.
+/// the relay takes. The table (`blob_objects`) takes that much with what [`crypto::seal`] adds, and no more.
 pub const DATABASE_OBJECT_LIMIT: usize = 64 * 1024 * 1024;
 const _: () = assert!(crate::parts::PART_SIZE <= DATABASE_OBJECT_LIMIT);
 

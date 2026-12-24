@@ -334,6 +334,15 @@ async fn a_refusal_says_why_in_a_code(app: Router) {
     let answer = refused("PUT", &original, me(), vec![0; kernoid_relay::MAX_BODY + 1], 413).await;
     assert_eq!(answer["code"], "too_large");
     assert!(answer["error"].as_str().unwrap().contains("length limit"), "{answer}");
+    // A record its table never takes: refused as such, not as a relay that fails.
+    let writer = Writer { domain: D, space: &space(), keys: &phone, at: 0, previous: None };
+    let text = "x".repeat(2 * 1024 * 1024);
+    let mut clock = Clock::new("alice-phone".parse().unwrap());
+    let event = Event::new(clock.now(1_800_000_000_000), 1, None, &json!({"kind": "note", "text": text})).unwrap();
+    let record = to_root(&StreamRecord::event(&writer, &stream, 1, &next, &event)).unwrap();
+    let write = next.token_text(D, Token::Write, &stream, 1);
+    let answer = refused("POST", &format!("{made}/records"), with(write), record, 413).await;
+    assert_eq!(answer["code"], "too_large", "{answer}");
 }
 
 on_each!(a_removed_device_gets_nothing_and_sealed_links_need_no_token);
@@ -1056,7 +1065,11 @@ async fn the_runtime_role_is_enough(pool: PgPool) {
         .unwrap();
     // Its accounts are made by the owner of the database, all else by the role.
     let (app, relay, founder) = relay(&pool, &as_role).await;
-    let remove = async || assert!(relay.remove_space(founder.tenant, space().as_str()).await.unwrap());
+    // The next part founds the space of the same identity: what notes that it was removed goes, which the role may not do.
+    let remove = async || {
+        assert!(relay.remove_space(founder.tenant, space().as_str()).await.unwrap());
+        run("DELETE FROM relay_removed_spaces".into()).await.unwrap();
+    };
     streams_are_read_and_written_with_their_tokens(app.clone()).await;
     remove().await;
     a_removed_device_gets_nothing_and_sealed_links_need_no_token(app.clone()).await;

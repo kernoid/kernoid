@@ -8,9 +8,17 @@ use kernoid_base::SpaceId;
 use kernoid_crypt::stream::StreamId;
 #[cfg(feature = "installation")]
 use kernoid_db::op::{all, any};
-use kernoid_db::{Collection, Db, Error, Field, Find, Index, Migrated, One, Part, Step, op::is};
+use kernoid_db::{
+    Collection, Db, Error, Field, Find, Index, Migrated, Object, One, Part, Step, Tx,
+    op::{self, is},
+};
 #[cfg(feature = "installation")]
 use uuid::Uuid;
+
+/// The largest record of a roster, record of a stream and request to join the tables take, in bytes (KPR 0012, 14).
+pub(crate) const ROSTER_RECORD: usize = 4 * 1024 * 1024;
+pub(crate) const STREAM_RECORD: usize = 2 * 1024 * 1024;
+pub(crate) const JOINING: usize = 64 * 1024;
 
 /// The relay's part: its collections and their versions.
 pub fn part() -> &'static Part {
@@ -117,6 +125,13 @@ pub(crate) fn space(space: &str) -> One {
     of("relay_spaces").at([space])
 }
 
+/// Notes that a space was removed, in the transaction that does it.
+pub(crate) async fn note_removed(tx: &mut Tx<'_>, space: &str) -> Result<(), kernoid_db::Error> {
+    let removed = Object::new().set("space", space).set("removed_at", op::now());
+    tx.insert(of("relay_removed_spaces"), removed).await?;
+    Ok(())
+}
+
 /// A stream of a space.
 pub(crate) fn stream(space: &SpaceId, stream: &StreamId) -> One {
     of("relay_streams").at([space.as_str(), stream.as_str()])
@@ -149,16 +164,18 @@ fn versions() -> Vec<Vec<Step>> {
             .field(Field::time("written_at"))
             .key(&["space"])
             .index(Index::new("by_tenant").up("tenant_id")),
+        // The identities of those that were removed.
+        of_a_space("relay_removed_spaces").field(Field::time("removed_at")).key(&["space"]).append_only(),
         of_a_space("relay_roster")
             .field(Field::int("seq"))
-            .field(Field::bytes("canonical").max(4 * 1024 * 1024))
+            .field(Field::bytes("canonical").max(ROSTER_RECORD))
             .key(&["space", "seq"])
             .belongs_to("relay_spaces", &["space"])
             .append_only(),
         // Requests to join, for a day.
         of_a_space("relay_requests")
             .field(Field::text("member").max(128))
-            .field(Field::bytes("canonical").max(64 * 1024))
+            .field(Field::bytes("canonical").max(JOINING))
             .field(Field::time("received_at"))
             .key(&["space", "member"])
             .belongs_to("relay_spaces", &["space"]),
@@ -184,7 +201,7 @@ fn versions() -> Vec<Vec<Step>> {
             .field(Field::int("generation"))
             // `event`, `generation`, `link` or `sealed`.
             .field(Field::text("kind"))
-            .field(Field::bytes("canonical").max(2 * 1024 * 1024))
+            .field(Field::bytes("canonical").max(STREAM_RECORD))
             .key(&["space", "stream", "position"])
             // The name PostgreSQL gave the constraint in `0008_relay.sql`.
             .index(Index::unique("space_stream_id_key").up("space").up("stream").up("id")),

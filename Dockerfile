@@ -46,11 +46,14 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/operator/target \
     cargo build --release --locked --manifest-path operator/Cargo.toml && cp operator/target/release/kernoid-operator /kernoid-operator
+# Where `relay-alone` keeps its file, if it is told so: a new volume takes the owner of the directory it is mounted on.
+RUN mkdir /data
 
 # distroless publishes no version tags; the digest pins the nonroot image of 2026-10-23.
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:83b9b50586253821cf63ffcec87d3d94265a093ad30da232039af962dd8f4edf
 COPY --from=build /kernoid /usr/local/bin/kernoid
 COPY --from=build /kernoid-operator /usr/local/bin/kernoid-operator
+COPY --from=build --chown=65532:65532 --chmod=700 /data /data
 EXPOSE 8080 2525
 ENTRYPOINT ["/usr/local/bin/kernoid"]
 CMD ["serve"]

@@ -11,7 +11,7 @@ use kernoid_crypt::stream::{
 use serde::{Deserialize, Serialize};
 
 use super::Streams;
-use super::client::{Client, Tokens, published, refused_status, stream_tokens, transient};
+use super::client::{Client, Tokens, failed, published, refused_status, stream_tokens, transient};
 use super::joining::now_s;
 use super::outbox::{HOLD_FOR, Keep};
 use super::sync::StreamsReport;
@@ -179,9 +179,9 @@ impl<B: StreamBackend> Streams<B> {
                 continue;
             }
             match self.finish_renewal(space, &stream) {
-                Err(error) if transient(&error) => return Ok(false),
-                Err(error @ (SyncError::Store(_) | SyncError::Blob(_))) => return Err(error),
-                // Refused: the stream is still due, and whoever writes to it learns why.
+                Err(error) if transient(&error) && !failed(&error) => return Ok(false),
+                Err(error @ (SyncError::Store(_) | SyncError::Blob(_) | SyncError::SpaceRemoved)) => return Err(error),
+                // Refused, or the relay failed at it: the stream is still due, and whoever writes to it learns why.
                 _ => {}
             }
         }

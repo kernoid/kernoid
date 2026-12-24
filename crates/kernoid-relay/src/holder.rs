@@ -82,6 +82,7 @@ impl RelayHolder {
             }
             let objects = v2::objects(tx, of_space("relay_stream_originals", space)).await?;
             self.relay.around.discard(tx, tenant, &objects).await?;
+            tables::note_removed(tx, space).await?;
             tx.remove(one).await
         })?;
         if removed {

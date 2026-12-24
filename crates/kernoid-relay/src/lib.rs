@@ -107,6 +107,8 @@ pub struct Relay {
 enum Code {
     /// The device is none of the space.
     Removed,
+    /// The space was removed here, for good.
+    SpaceRemoved,
     /// The request was signed at another time than the relay's, `now` in seconds since 1970.
     Clock { now: u64 },
     /// The account of the device's person, or its tenant, is deactivated.
@@ -138,6 +140,7 @@ impl IntoResponse for RelayError {
         let code = match self.code {
             None => return (self.status, Json(json!({ "error": self.message }))).into_response(),
             Some(Code::Removed) => json!({ "code": "removed" }),
+            Some(Code::SpaceRemoved) => json!({ "code": "space_removed" }),
             Some(Code::Clock { now }) => json!({ "code": "clock", "now": now }),
             Some(Code::Deactivated) => json!({ "code": "deactivated" }),
             Some(Code::NotAllowed) => json!({ "code": "not_allowed" }),
@@ -230,6 +233,10 @@ fn removed() -> RelayError {
 
 fn not_found() -> RelayError {
     refused(StatusCode::NOT_FOUND, "no such space here")
+}
+
+fn space_removed() -> RelayError {
+    refused(StatusCode::GONE, "the space was removed here").with(Code::SpaceRemoved)
 }
 
 /// Seconds since 1970-01-01 UTC.
@@ -367,7 +374,7 @@ impl Relay {
     }
 
     /// Removes a space of a tenant with all it holds; false if the tenant has no such space. Its objects become
-    /// garbage, removed by the worker.
+    /// garbage, removed by the worker. Its identity stays noted: its devices are told that it was removed.
     pub async fn remove_space(&self, tenant: Uuid, space: &str) -> Result<bool, kernoid_db::Error> {
         let removed = transaction!(self.db, Isolation::Locked, |tx| {
             // The space first, as every writer of it (`v2::lock_space`): nothing is added while it goes.
@@ -377,6 +384,7 @@ impl Relay {
             }
             let objects = v2::objects(tx, tables::of_space("relay_stream_originals", space)).await?;
             self.around.discard(tx, tenant, &objects).await?;
+            tables::note_removed(tx, space).await?;
             tx.remove(one).await
         })?;
         self.forget(space);

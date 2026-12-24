@@ -10,7 +10,7 @@ use kernoid_crypt::stream::{ChannelProof, Device, DeviceKeyId, Permission, Roste
 use serde::{Deserialize, Serialize};
 
 use super::Streams;
-use super::peers::PeerReport;
+use super::peers::{PeerReport, View};
 use crate::store::streams::StreamBackend;
 use crate::{SyncError, state_error};
 
@@ -75,6 +75,11 @@ pub(crate) enum Standing {
     /// It was a device of the space, or is suspended.
     Removed,
     Unknown,
+}
+
+/// Whether every member keeps a stream: the space stream, and persons' streams, sealed to the person.
+fn is_everyones(view: &View, stream: &StreamId) -> bool {
+    stream == view.space_stream() || view.tree.is_inbox(stream)
 }
 
 impl<B: StreamBackend> Streams<B> {
@@ -150,17 +155,22 @@ impl<B: StreamBackend> Streams<B> {
         Ok(offers)
     }
 
-    /// The offer of one stream; none if this device cannot open it (any more).
+    /// The offer of one stream; none if this device cannot open it (any more). The space stream and persons' streams
+    /// are offered without a proof: every member keeps them.
     pub(crate) fn offer(
         &self,
         space: &SpaceId,
         stream: &StreamId,
         exporter: &[u8; 32],
     ) -> Result<Option<Offer>, SyncError> {
-        Ok(self.root(space, stream)?.filter(|_| !self.is_purging(space, stream).unwrap_or(true)).map(|root| Offer {
-            stream: stream.clone(),
-            proof: kernoid_base::Bytes(root.prove_reading(self.domain, stream, exporter).to_vec()),
-        }))
+        let proof = if is_everyones(&*self.peer_view(space)?, stream) {
+            Vec::new()
+        } else {
+            let root = self.root(space, stream)?.filter(|_| !self.is_purging(space, stream).unwrap_or(true));
+            let Some(root) = root else { return Ok(None) };
+            root.prove_reading(self.domain, stream, exporter).to_vec()
+        };
+        Ok(Some(Offer { stream: stream.clone(), proof: kernoid_base::Bytes(proof) }))
     }
 
     fn root(&self, space: &SpaceId, stream: &StreamId) -> Result<Option<StreamKey>, SyncError> {
@@ -273,15 +283,20 @@ impl<B: StreamBackend> Streams<B> {
 
     // Answering
 
-    /// Those of `offers` this device knows and that are proven.
+    /// Those of `offers` this device knows and that are proven, or need no proof.
     pub(crate) fn accept(
         &self,
         space: &SpaceId,
         offers: &[Offer],
         exporter: &[u8; 32],
     ) -> Result<Vec<StreamId>, SyncError> {
+        let view = self.peer_view(space)?;
         let mut accepted = Vec::new();
         for offer in offers {
+            if is_everyones(&view, &offer.stream) {
+                accepted.push(offer.stream.clone());
+                continue;
+            }
             let known = self.root(space, &offer.stream)?;
             if known.is_some_and(|root| root.proves_reading(self.domain, &offer.stream, exporter, &offer.proof.0)) {
                 accepted.push(offer.stream.clone());
@@ -328,9 +343,8 @@ impl<B: StreamBackend> Streams<B> {
         }
         let (end, _) = store.peer_log_end()?;
         if end > from.at {
-            let everyone = |stream: &StreamId| stream == view.space_stream() || view.tree.is_inbox(stream);
-            let (records, read, more) = store
-                .arrived(space, from.at, end, portion.both(), |stream| opened.contains(stream) || everyone(stream))?;
+            let asked = |stream: &StreamId| opened.contains(stream) || is_everyones(&view, stream);
+            let (records, read, more) = store.arrived(space, from.at, end, portion.both(), asked)?;
             pulled.records = records;
             pulled.more = more;
             pulled.cursor.at = read;

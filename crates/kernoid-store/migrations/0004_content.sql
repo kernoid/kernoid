@@ -41,10 +41,10 @@ CREATE INDEX blob_garbage_by_due ON blob_garbage (due_at);
 
 -- Objects in PostgreSQL (KPR 0008, 5): a small installation keeps the few objects it has here instead of in object
 -- storage (`[blob] kind = "database"`). Sealed with the tenant's key like every object; the path is the one object
--- storage would have.
+-- storage would have. An object has at most 64 MiB (`DATABASE_OBJECT_LIMIT`), and sealed as much more as sealing adds.
 CREATE TABLE blob_objects (
     path      text        PRIMARY KEY CHECK (length(path) BETWEEN 1 AND 1024),
-    content   bytea       NOT NULL CHECK (length(content) <= 4325376),
+    content   bytea       NOT NULL CHECK (length(content) <= 67125292),
     stored_at timestamptz NOT NULL DEFAULT now()
 );
 

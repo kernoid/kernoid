@@ -12,7 +12,7 @@ use kernoid_crypt::stream::{Permission, PersonId, StreamId, StreamRecord, Token}
 use serde::{Deserialize, Serialize};
 
 use super::Streams;
-use super::client::{Client, Tokens, refused_status, stream_tokens, transient};
+use super::client::{Client, Tokens, failed, refused_status, stream_tokens, transient};
 use super::joining::now_s;
 use super::sync::StreamsReport;
 use crate::store::streams::{Outgoing, Parent, StreamBackend};
@@ -24,6 +24,9 @@ pub struct Rejected {
     pub stream: StreamId,
     /// `stream`, `event`, `link`, `original` or `purge`.
     pub kind: String,
+    /// The hash of the event, as [`Streams::write`] returned it, or those of the original's parts, as
+    /// [`Streams::put_original`] did. None for the others: the stream says it.
+    pub hashes: Vec<Sha256Hash>,
     /// Why.
     pub reason: String,
 }
@@ -34,11 +37,16 @@ pub struct Delayed {
     pub stream: StreamId,
     /// `stream`, `event`, `link`, `original` or `purge`.
     pub kind: String,
+    /// The hash of the event or those of the original's parts, as in [`Rejected`].
+    pub hashes: Vec<Sha256Hash>,
     /// What the relay said last.
     pub reason: String,
     /// Since when, in seconds since 1970.
     pub since: u64,
 }
+
+/// How many entries the relay may fail at while the outbox is sent: with more, it is not about what is sent.
+const FAILURES: usize = 3;
 
 /// How long an entry that may still be taken is tried, in seconds – long enough for the device that began to renew a
 /// stream to come back – …
@@ -60,8 +68,8 @@ enum Refusal {
     Final,
     /// It may pass later: another device is renewing the stream.
     ForNow,
-    /// There is no room at the relay: it passes when there is, whenever that is.
-    NoRoom,
+    /// There is no room at the relay, or it failed at the entry: it passes when that is mended, whenever that is.
+    Whenever,
 }
 
 /// Where the record made for something is kept until the relay has it, to be sent again as it is.
@@ -122,9 +130,21 @@ fn above(entry: &Outgoing) -> Option<StreamId> {
     }
 }
 
+/// What an entry of the outbox is known by to who wrote it.
+fn hashes(entry: &Outgoing) -> Vec<Sha256Hash> {
+    match serde_json::from_slice(&entry.payload) {
+        Ok(Pending::Event { event }) if signed::is_signed(&event.0) => {
+            Signed::read(&event.0).iter().map(|signed| Sha256Hash::of(signed.event_canonical())).collect()
+        }
+        Ok(Pending::Event { event }) => vec![Sha256Hash::of(&event.0)],
+        Ok(Pending::Original { parts }) => parts.iter().filter_map(|part| part.parse().ok()).collect(),
+        _ => Vec::new(),
+    }
+}
+
 impl<B: StreamBackend> Streams<B> {
-    /// The entries of a space's outbox the relay does not take for now – while another device renews the stream, or
-    /// without room for them –, with what it said. They are tried again with every synchronisation; those that wait
+    /// The entries of a space's outbox the relay does not take for now – while another device renews the stream,
+    /// without room for them, or because it fails at them –, with what it said. They are tried again with every synchronisation; those that wait
     /// for another device for a week at most, then they are refused for good ([`StreamsReport::rejected`]). They count
     /// in [`StreamsReport::queued`].
     pub fn delayed(&self, space: &SpaceId) -> Result<Vec<Delayed>, SyncError> {
@@ -136,7 +156,7 @@ impl<B: StreamBackend> Streams<B> {
             .filter_map(|entry| {
                 let held = held.get(&entry.seq)?;
                 let (reason, since) = (held.reason.clone(), held.since);
-                Some(Delayed { stream: entry.stream, kind: entry.kind, reason, since })
+                Some(Delayed { hashes: hashes(&entry), stream: entry.stream, kind: entry.kind, reason, since })
             })
             .collect())
     }
@@ -177,7 +197,7 @@ impl<B: StreamBackend> Streams<B> {
     }
 
     /// Sends what waits in the outbox of a space, in order, once the renewals that broke off are done. Stops when the relay
-    /// cannot be reached and returns false; what it does not take for now stays, with everything that needs it.
+    /// cannot be reached or fails at everything, and returns false; what it does not take for now stays, with everything that needs it.
     pub(super) fn flush(&mut self, space: &SpaceId, report: &mut StreamsReport) -> Result<bool, SyncError> {
         self.flush_with(space, report, |_| false, &mut None)
     }
@@ -215,6 +235,7 @@ impl<B: StreamBackend> Streams<B> {
         let mut behind: BTreeSet<StreamId> = BTreeSet::new();
         // Reading again brought nothing the last time: another device is not done, no need to ask for every entry.
         let mut read_in_vain = false;
+        let mut failures = 0;
         for entry in self.store.outbox(space)? {
             // A purge makes room, and what waits before it is of the stream it removes.
             if entry.kind != "purge"
@@ -253,13 +274,18 @@ impl<B: StreamBackend> Streams<B> {
                     report.sent += 1;
                     continue;
                 }
-                Err(error) if transient(&error) => return Ok(false),
-                Err(error @ (SyncError::Store(_) | SyncError::Blob(_))) => return Err(error),
+                Err(error) if transient(&error) && !failed(&error) => return Ok(false),
+                Err(error @ (SyncError::Store(_) | SyncError::Blob(_) | SyncError::SpaceRemoved)) => return Err(error),
                 Err(error) => error,
             };
-            let refusal = match self.refusal(space, &client, &entry, &error) {
-                Err(error) if transient(&error) => return Ok(false),
-                refusal => refusal?,
+            let refusal = if failed(&error) {
+                failures += 1;
+                Refusal::Whenever
+            } else {
+                match self.refusal(space, &client, &entry, &error) {
+                    Err(error) if transient(&error) => return Ok(false),
+                    refusal => refusal?,
+                }
             };
             if refusal != Refusal::Final {
                 let mut held = self.state(space)?.held.remove(&entry.seq).unwrap_or_else(|| Held {
@@ -270,9 +296,12 @@ impl<B: StreamBackend> Streams<B> {
                 held.tries = held.tries.saturating_add(1);
                 held.reason = error.to_string();
                 let long = now_s().saturating_sub(held.since) >= HOLD_FOR && held.tries >= HOLD_TRIES;
-                if refusal == Refusal::NoRoom || !long {
+                if refusal == Refusal::Whenever || !long {
                     self.hold(space, entry.seq, Some(held))?;
                     behind.insert(entry.stream.clone());
+                    if failures == FAILURES {
+                        return Ok(false);
+                    }
                     continue;
                 }
             }
@@ -285,6 +314,7 @@ impl<B: StreamBackend> Streams<B> {
             report.rejected.push(Rejected {
                 stream: entry.stream.clone(),
                 kind: entry.kind.clone(),
+                hashes: hashes(&entry),
                 reason: error.to_string(),
             });
             if watched(entry.seq) && refused.is_none() {
@@ -316,7 +346,7 @@ impl<B: StreamBackend> Streams<B> {
         error: &SyncError,
     ) -> Result<Refusal, SyncError> {
         let latest = match error {
-            SyncError::Refused { code: Some(RefusalCode::Full), .. } => return Ok(Refusal::NoRoom),
+            SyncError::Refused { code: Some(RefusalCode::Full), .. } => return Ok(Refusal::Whenever),
             SyncError::Refused { code: Some(RefusalCode::Again), .. } => return Ok(Refusal::ForNow),
             SyncError::Refused { code: Some(RefusalCode::Generation { latest }), .. } => *latest,
             // Whatever stands before the relay has limits of its own.

@@ -180,6 +180,11 @@ impl StreamBackend for Node {
         Ok(())
     }
 
+    fn spaces_with_state(&self) -> Result<Vec<SpaceId>, StoreError> {
+        let rows = self.wait(self.db.find(of("node_spaces").all().when(is("node", &self.node)).read(&["space"])))?;
+        rows.iter().map(|row| identity(row.get("space").map_err(database)?)).collect()
+    }
+
     fn roster_records(&self, space: &SpaceId) -> Result<Vec<RosterRecord>, StoreError> {
         let rows = self.wait(self.db.find(self.all("node_roster", space)))?;
         rows.iter()

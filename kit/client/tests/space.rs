@@ -684,7 +684,8 @@ fn what_is_not_understood_is_not_cleared() {
 #[test]
 fn a_device_from_the_first_step_on() {
     let place = Place::new("device");
-    let dir = |name: &str| place.0.join(format!("{name}-device"));
+    // So deep that no socket's path fits there.
+    let dir = |name: &str| place.0.join("far down ".repeat(12)).join(format!("{name}-device"));
     let keys = Keys::default().keep(Keep::File);
     let ask = |dir: &Path, question: &Question| ask(dir, question, &keys);
     let setup = |name: &str, listen: bool| Setup {

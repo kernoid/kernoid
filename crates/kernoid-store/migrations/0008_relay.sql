@@ -19,6 +19,13 @@ CREATE TABLE relay_spaces (
 );
 CREATE INDEX relay_spaces_by_tenant ON relay_spaces (tenant_id);
 
+-- The identities of spaces that were removed, and nothing else of them: devices that still ask are told so, and nobody
+-- founds one of them again.
+CREATE TABLE relay_removed_spaces (
+    space      text        PRIMARY KEY CHECK (length(space) BETWEEN 1 AND 64),
+    removed_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- Requests to join a space, until they are answered.
 CREATE TABLE relay_requests (
     space       text        NOT NULL REFERENCES relay_spaces (space) ON DELETE CASCADE,

@@ -45,14 +45,14 @@ use kernoid_db::{
     op::{self, all, any, is},
     transaction,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
     Code, MAX_BODY, MAX_REQUESTS, QUOTA_USED_UP, REQUEST_LIFETIME, Relay, RelayError,
     around::Place,
-    bad, forbidden, full, not_found, now, of_tenant, refused, removed, space_id,
+    bad, forbidden, full, not_found, now, of_tenant, refused, removed, space_id, space_removed,
     tables::{self, of, of_space, of_stream},
     wrong_token,
 };
@@ -117,6 +117,16 @@ impl Rosters {
     }
 }
 
+/// The canonical bytes of what is to be stored, unless there are more of them than its table ever takes.
+fn canonical(value: &(impl kernoid_base::Object + Serialize), most: usize) -> Result<Vec<u8>, RelayError> {
+    let canonical = to_root(value).map_err(|e| bad(e.to_string()))?;
+    if canonical.len() > most {
+        let text = format!("{} bytes are more than a relay takes of this: {most}", canonical.len());
+        return Err(refused(StatusCode::PAYLOAD_TOO_LARGE, text).with(Code::TooLarge));
+    }
+    Ok(canonical)
+}
+
 fn stream_id(text: &str) -> Result<StreamId, RelayError> {
     text.parse().map_err(|_| bad("not the identity of a stream"))
 }
@@ -138,11 +148,17 @@ impl Relay {
     async fn held(&self, scheme: &str, space: &SpaceId) -> Result<(Domain, Uuid), RelayError> {
         let domain = self.domain(scheme)?;
         let one = tables::space(space.as_str()).read(&["domain", "tenant_id"]);
-        let row = self.db.get(one).await?.ok_or_else(not_found)?;
+        let Some(row) = self.db.get(one).await? else { return Err(self.absent(space).await?) };
         if row.get::<String>("domain")? != scheme {
             return Err(not_found());
         }
         Ok((domain, row.get("tenant_id")?))
+    }
+
+    /// What is said of a space that is not here.
+    async fn absent(&self, space: &SpaceId) -> Result<RelayError, RelayError> {
+        let removed = self.db.get(of("relay_removed_spaces").at([space.as_str()])).await?.is_some();
+        Ok(if removed { space_removed() } else { not_found() })
     }
 
     /// The roster of a space: the one read last, with the records added since – a roster only grows, and a record
@@ -518,7 +534,7 @@ async fn add_roster_record(
     let record: RosterRecord = from_root(&body).map_err(|e| bad(e.to_string()))?;
     let seq = record.seq;
     let added: Vec<String> = record.add_devices.iter().map(|d| d.id.hex()).collect();
-    let canonical = to_root(&record).map_err(|e| bad(e.to_string()))?;
+    let canonical = canonical(&record, tables::ROSTER_RECORD)?;
     // What needs the pool – the founder's login, the space, the signing device – is asked before the transaction:
     // waiting for a second connection while holding one starves the pool when many write at once.
     let (founder, tenant) = if seq == 0 {
@@ -526,6 +542,9 @@ async fn add_roster_record(
         let held = relay.db.get(tables::space(space.as_str()).read(&["space"])).await?;
         if held.is_some() {
             return Err(refused(StatusCode::CONFLICT, "not the next record"));
+        }
+        if let error @ RelayError { status: StatusCode::GONE, .. } = relay.absent(&space).await? {
+            return Err(error);
         }
         // An account founds a space as its own, also on an open relay (a vault names the space it founded).
         let founder = match (relay.founders.founder(&extensions, &headers).await, relay.open_for) {
@@ -811,7 +830,7 @@ async fn add_record(
         shown = Some(latest);
     }
     let id = record.id.to_string();
-    let canonical = to_root(&record).map_err(|e| bad(e.to_string()))?;
+    let canonical = canonical(&record, tables::STREAM_RECORD)?;
     let size = canonical.len() as i64;
     let allowance = relay.allowance(tenant).await?;
     let kind = match record.kind {
@@ -1052,7 +1071,7 @@ async fn add_request(
     let space = space_id(&space)?;
     relay.held(&scheme, &space).await?;
     let request: Joining = from_root(&body).map_err(|e| bad(e.to_string()))?;
-    let canonical = to_root(&request).map_err(|e| bad(e.to_string()))?;
+    let canonical = canonical(&request, tables::JOINING)?;
     let requests = of("relay_requests");
     relay.remove_expired_requests().await?;
     transaction!(relay.db, Isolation::Locked, |tx| {

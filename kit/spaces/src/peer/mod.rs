@@ -280,9 +280,11 @@ impl PeerNode {
     }
 
     /// Asks for parts of an original that are not here ([`Streams::missing_originals`]): they are fetched from whoever
-    /// has them, now or once such a device is there. [`PeerNode::wait`] tells when one arrived.
+    /// has them, now or once such a device is there. [`PeerNode::wait`] tells when one arrived. Of a stream this device
+    /// cannot open nothing is fetched: [`PeerNode::problems`] says so.
     pub fn want(&self, space: &SpaceId, stream: &StreamId, parts: &[Sha256Hash]) {
         let mut ledger = held(&self.shared.ledger);
+        ledger.problems.remove(stream.as_str());
         for part in parts {
             let want = Want { space: space.clone(), stream: stream.clone(), part: *part };
             if ledger.known.insert(want.clone()) {
@@ -298,6 +300,7 @@ impl PeerNode {
         let mut ledger = held(&self.shared.ledger);
         ledger.wants.retain(|want| want.space != *space || want.stream != *stream);
         ledger.known.retain(|want| want.space != *space || want.stream != *stream);
+        ledger.problems.remove(stream.as_str());
         drop(ledger);
         held(&self.shared.streams).forget_left(space, stream);
     }
@@ -334,7 +337,8 @@ impl PeerNode {
         found
     }
 
-    /// Why an address could not be reached the last time, by address.
+    /// Why an address could not be reached the last time, by address; and why originals asked for are no longer waited
+    /// for, by stream: this device cannot open it, or no longer.
     pub fn problems(&self) -> BTreeMap<String, String> {
         held(&self.shared.ledger).problems.clone()
     }

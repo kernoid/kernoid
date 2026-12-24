@@ -134,6 +134,9 @@ pub trait StreamBackend: Send {
     /// Keeps the state of a space of streams.
     fn set_space_state(&self, space: &SpaceId, state: &str) -> Result<(), StoreError>;
 
+    /// The spaces a state is kept of.
+    fn spaces_with_state(&self) -> Result<Vec<SpaceId>, StoreError>;
+
     /// The roster's records of a space, in order.
     fn roster_records(&self, space: &SpaceId) -> Result<Vec<RosterRecord>, StoreError>;
 
@@ -318,6 +321,11 @@ impl StreamBackend for Store {
     fn set_space_state(&self, space: &SpaceId, state: &str) -> Result<(), StoreError> {
         let state = self.seal_text(&["state", space.as_str()], state)?;
         super::Backend::set_setting(self, Some(space), STATE, &state)
+    }
+    fn spaces_with_state(&self) -> Result<Vec<SpaceId>, StoreError> {
+        let mut statement = self.connection.prepare("SELECT space FROM settings WHERE key = ?1 ORDER BY space")?;
+        let rows = statement.query_map([STATE], |row| row.get::<_, String>(0))?;
+        rows.map(|id| identity(id?)).collect()
     }
     fn roster_records(&self, space: &SpaceId) -> Result<Vec<RosterRecord>, StoreError> {
         Store::roster_records(self, space)

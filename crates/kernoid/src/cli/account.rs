@@ -238,11 +238,13 @@ pub(crate) async fn run(config: &Config, command: AccountCommand) -> error::Resu
             for account in identity.accounts(tenant).await? {
                 let state = if account.active { "active  " } else { "inactive" };
                 let kind = if account.drive {
-                    "drive "
+                    "drive  "
                 } else if account.shared {
-                    "shared"
+                    "shared "
+                } else if account.service {
+                    "service"
                 } else {
-                    "person"
+                    "person "
                 };
                 println!("{}  {state}  {kind}  {}  {}", account.id, account.address, account.display_name);
             }

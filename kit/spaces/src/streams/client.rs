@@ -42,6 +42,12 @@ pub(super) fn transient(error: &SyncError) -> bool {
     }
 }
 
+/// Whether the relay, or what stands before it, answered that it failed or took too long: it may be about this very
+/// request, and others may pass.
+pub(super) fn failed(error: &SyncError) -> bool {
+    matches!(error, SyncError::Refused { status, .. } if *status >= 500 || *status == 408)
+}
+
 /// What a person reads whose device's clock is not the relay's, which says `now`.
 fn wrong_clock(now: u64) -> String {
     let here = now_s();
@@ -120,6 +126,9 @@ impl<'a> Client<'a> {
 
     pub(super) fn refused(status: u16, body: &[u8]) -> SyncError {
         let answer = serde_json::from_slice::<Value>(body).ok();
+        if answer.as_ref().is_some_and(|answer| answer["code"] == "space_removed") {
+            return SyncError::SpaceRemoved;
+        }
         let code = answer.as_ref().and_then(RefusalCode::of);
         let message = match code {
             Some(RefusalCode::Clock { now: Some(now) }) => wrong_clock(now),
