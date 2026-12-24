@@ -995,9 +995,6 @@ async fn set_service(
     service: Service,
     state: Option<ServiceState>,
 ) -> std::result::Result<(), Error> {
-    // Each service is written for itself. A process of 0.9 does not say so, and writes `mail` for both: the trigger
-    // `kernoid_calendars_with_mail` adds the calendars then.
-    sqlx::query!("SELECT set_config('kernoid.services', 'apart', true)").fetch_one(&mut *connection).await?;
     match state {
         Some(state) => {
             sqlx::query!(

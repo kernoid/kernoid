@@ -171,26 +171,6 @@ CREATE TABLE account_services (
     PRIMARY KEY (account_id, service)
 );
 
--- Calendars follow mail, unless the transaction says that it writes each service for itself (`kernoid.services` is
--- `apart`).
-CREATE FUNCTION kernoid_calendars_with_mail() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF TG_OP = 'DELETE' THEN
-        DELETE FROM account_services WHERE account_id = OLD.account_id AND service = 'calendars';
-        RETURN OLD;
-    END IF;
-    INSERT INTO account_services (account_id, service, state) VALUES (NEW.account_id, 'calendars', NEW.state)
-        ON CONFLICT (account_id, service) DO UPDATE SET state = excluded.state;
-    RETURN NEW;
-END
-$$;
-CREATE TRIGGER calendars_with_mail_added AFTER INSERT OR UPDATE ON account_services
-    FOR EACH ROW WHEN (NEW.service = 'mail' AND current_setting('kernoid.services', true) IS DISTINCT FROM 'apart')
-    EXECUTE FUNCTION kernoid_calendars_with_mail();
-CREATE TRIGGER calendars_with_mail_removed AFTER DELETE ON account_services
-    FOR EACH ROW WHEN (OLD.service = 'mail' AND current_setting('kernoid.services', true) IS DISTINCT FROM 'apart')
-    EXECUTE FUNCTION kernoid_calendars_with_mail();
-
 -- An account's picture (KPR 0001, 7.4) is content: sealed with the tenant's key in object storage under
 -- `avatars/<account>/<version>`. This table names the version, so that a new picture gets a new address and caches
 -- never show an old one.

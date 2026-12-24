@@ -322,25 +322,6 @@ async fn calendars_go_with_mail_until_the_tenant_says_otherwise(pool: PgPool) {
     }
 }
 
-/// While an upgrade runs, a process of 0.9 writes `mail` alone and means calendars too.
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-#[allow(clippy::disallowed_methods)] // what another version writes
-async fn a_process_of_the_version_before_brings_calendars_with_mail(pool: PgPool) {
-    let identity = identity(pool.clone());
-    let (_, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
-    let guest = identity.add_external_account(tenant, "Guest", Some(("guest@gmail.com", true)), WHO).await.unwrap();
-    let before = async |sql: &'static str| sqlx::query(sql).bind(guest).execute(&pool).await.unwrap();
-    before("INSERT INTO account_services (account_id, service, state) VALUES ($1, 'mail', 'requested')").await;
-    let waiting = [(Service::Calendars, ServiceState::Requested), (Service::Mail, ServiceState::Requested)];
-    assert_eq!(identity.services(guest).await.unwrap(), waiting);
-    before("UPDATE account_services SET state = 'on' WHERE account_id = $1 AND service = 'mail'").await;
-    assert_eq!(on(&identity, guest).await, ["calendars", "mail"]);
-    before("DELETE FROM account_services WHERE account_id = $1 AND service = 'mail'").await;
-    assert!(on(&identity, guest).await.is_empty());
-    before("INSERT INTO account_services (account_id, service, state) VALUES ($1, 'files', 'on')").await;
-    assert_eq!(on(&identity, guest).await, ["files"]);
-}
-
 /// Two at once who want the same username or contact address: one gets it, the other is told that it is taken.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_name_taken_at_the_same_moment_is_a_conflict(pool: PgPool) {
