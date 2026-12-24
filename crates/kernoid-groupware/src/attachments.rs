@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Groupware, GroupwareError, Level, Result, Viewer, contact_path, event_path, scheduling::ItipMessage};
+use crate::{Groupware, GroupwareError, Level, Result, Viewer, scheduling::ItipMessage};
 
 /// Most attachments one object names.
 pub const MAX_ATTACHMENTS: usize = 20;
@@ -376,7 +376,6 @@ pub(crate) async fn count(
     change: &mut StoreChange,
     viewer: Viewer,
     object: Object,
-    modseq: i64,
     named: &BTreeSet<Uuid>,
     before: Option<&str>,
 ) -> Result<()> {
@@ -448,11 +447,10 @@ pub(crate) async fn count(
         .execute(change.connection())
         .await?;
     sqlx::query!(
-        "INSERT INTO groupware_blob_uses (blob_id, event_id, contact_id, modseq) SELECT b, $2, $3, $4 FROM unnest($1::uuid[]) b",
+        "INSERT INTO groupware_blob_uses (blob_id, event_id, contact_id) SELECT b, $2, $3 FROM unnest($1::uuid[]) b",
         &names,
         event,
         contact,
-        modseq,
     )
     .execute(change.connection())
     .await?;
@@ -910,25 +908,9 @@ impl Groupware {
         }))
     }
 
-    /// Counts again what objects name that a process of an earlier version changed, gives up what no object names, and
-    /// forgets what was stored and never named; for the worker. Returns how many objects and contents it dealt with.
+    /// Gives up what no object names and forgets what was stored and never named; for the worker. Returns how many
+    /// accounts and contents it dealt with.
     pub async fn tidy_attachments(&self, limit: i64) -> Result<u64> {
-        let changed = sqlx::query!(
-            r#"SELECT DISTINCT b.account_id, u.event_id, u.contact_id
-               FROM groupware_blob_uses u JOIN groupware_blobs b ON b.id = u.blob_id
-               LEFT JOIN calendar_events e ON e.id = u.event_id LEFT JOIN contacts c ON c.id = u.contact_id
-               WHERE u.modseq <> coalesce(e.modseq, c.modseq) LIMIT $1"#,
-            limit,
-        )
-        .fetch_all(self.pool())
-        .await?;
-        let mut done = changed.len() as u64;
-        for row in changed {
-            let Some(object) = row.event_id.map(Object::Event).or(row.contact_id.map(Object::Contact)) else {
-                continue;
-            };
-            self.recount(row.account_id, object).await?;
-        }
         let unnamed = sqlx::query_scalar!(
             "SELECT DISTINCT b.account_id FROM groupware_blobs b WHERE b.staged_by IS NULL
                AND NOT EXISTS (SELECT 1 FROM groupware_blob_uses u WHERE u.blob_id = b.id) LIMIT $1",
@@ -936,7 +918,7 @@ impl Groupware {
         )
         .fetch_all(self.pool())
         .await?;
-        done += unnamed.len() as u64;
+        let mut done = unnamed.len() as u64;
         for account in unnamed {
             let mut change = self.change(account).await?;
             release_all(&mut change).await?;
@@ -950,46 +932,6 @@ impl Groupware {
         .await?
         .rows_affected();
         Ok(done)
-    }
-
-    async fn recount(&self, account: Uuid, object: Object) -> Result<()> {
-        let mut change = self.change(account).await?;
-        let tenant = change.tenant();
-        let (event, contact) = object.ids();
-        let row = sqlx::query!(
-            r#"SELECT data AS "data!", modseq AS "modseq!" FROM calendar_events WHERE id = $1
-               UNION ALL SELECT data, modseq FROM contacts WHERE id = $2"#,
-            event,
-            contact,
-        )
-        .fetch_optional(change.connection())
-        .await?;
-        // Gone in the meantime, and what it named with it.
-        let Some(row) = row else { return Ok(()) };
-        let path = match object {
-            Object::Event(id) => event_path(tenant, account, id),
-            Object::Contact(id) => contact_path(tenant, account, id),
-        };
-        match self.open(tenant, &path, &row.data).await {
-            Ok(text) => {
-                let viewer = Viewer::owner(account);
-                count(&mut change, viewer, object, row.modseq, &named(&text), Some(&text)).await?;
-            }
-            // What cannot be read keeps what it named.
-            Err(error) => {
-                tracing::warn!(%error, %account, ?object, "counting attachments");
-                sqlx::query!(
-                    "UPDATE groupware_blob_uses SET modseq = $3 WHERE event_id = $1 OR contact_id = $2",
-                    event,
-                    contact,
-                    row.modseq,
-                )
-                .execute(change.connection())
-                .await?;
-            }
-        }
-        change.commit().await?;
-        Ok(())
     }
 }
 

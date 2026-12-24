@@ -294,24 +294,19 @@ async fn accounts_share_parts_but_not_the_content(pool: PgPool) {
     assert_eq!(setup.kept().await, (0, 0));
 }
 
-/// A process of 0.9 beside this one writes and destroys without counting.
+/// Rows of objects can go by themselves, with what they belong to: the worker gives up what they named.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn what_an_earlier_version_changed_is_counted_again(pool: PgPool) {
+async fn what_no_object_names_is_given_up(pool: PgPool) {
     let setup = Setup::new(pool).await;
     let groupware = &setup.groupware;
     let alice = setup.account("alice").await;
     let me = Viewer::owner(alice);
     let calendar = groupware.default_calendar(alice).await.unwrap().id;
     let (one, two) = (setup.store(alice, alice, DATA).await, setup.store(alice, alice, DATA).await);
-    let first = groupware.create_event(me, calendar, &object("VEVENT", "one", &attach(one))).await.unwrap();
+    groupware.create_event(me, calendar, &object("VEVENT", "one", &attach(one))).await.unwrap();
     let second = groupware.create_event(me, calendar, &object("VEVENT", "two", &attach(two))).await.unwrap();
-    // Changed, still naming it.
-    sqlx::query!("UPDATE calendar_events SET modseq = modseq + 100 WHERE id = $1", first.id)
-        .execute(&setup.pool)
-        .await
-        .unwrap();
     sqlx::query!("DELETE FROM calendar_events WHERE id = $1", second.id).execute(&setup.pool).await.unwrap();
-    assert_eq!(groupware.tidy_attachments(100).await.unwrap(), 2);
+    assert_eq!(groupware.tidy_attachments(100).await.unwrap(), 1);
     assert!(setup.reads(alice, alice, one).await);
     assert_eq!(setup.kept().await, (1, 0));
     assert_eq!(groupware.tidy_attachments(100).await.unwrap(), 0);

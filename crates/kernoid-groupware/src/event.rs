@@ -748,7 +748,7 @@ impl Groupware {
         .fetch_one(change.connection())
         .await?;
         let before = old.as_ref().map(|old| old.text.as_str());
-        attachments::count(change, viewer, Object::Event(id), modseq, &attachments::named(text), before).await?;
+        attachments::count(change, viewer, Object::Event(id), &attachments::named(text), before).await?;
         let created = old.is_none();
         let shown = privacy::shown(text) != Shown::Nothing;
         let what = if created { Change::Created } else { Change::Updated };
