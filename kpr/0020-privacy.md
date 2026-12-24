@@ -234,6 +234,10 @@ brought back is respected. **A deleted tenant** is on the list, too, under its i
 again, with everything the backup brought back, as soon as nothing refuses it – a hold that came back does, until it is
 lifted. A subject erased once is not erased by a second request.
 
+Where an older copy of the object storage is restored as well, the current list has to be kept: `kernoid privacy
+erased-list` prints it, `kernoid privacy put-back-erased-list` adds what it reads to the list there, after the restore and
+before `kernoid migrate`.
+
 Who restores a backup **to have an erased person or a deleted tenant back** takes them off the list, after the restore and before `kernoid migrate`, while nothing else runs:
 `kernoid privacy bring-back <account or tenant>`. A tenant comes with those of its people who were erased since. The
 command needs the role of `kernoid migrate`; it is refused for who is not on the list, whose tenant is on it, or has an

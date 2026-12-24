@@ -572,6 +572,8 @@ privacy hold
 privacy lift
   <tenant> required
   <hold> required
+privacy erased-list
+privacy put-back-erased-list
 privacy bring-back
   <id> required
 privacy retention

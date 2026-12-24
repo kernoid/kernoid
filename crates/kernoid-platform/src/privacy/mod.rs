@@ -1372,8 +1372,13 @@ impl Privacy {
     async fn adopt_list(&self, instance: Uuid) -> Result<Option<BTreeMap<String, Timestamp>>> {
         let Some(stored) = self.outside.read_list(instance).await? else { return Ok(None) };
         let Some((bytes, _)) = stored else { return Ok(Some(BTreeMap::new())) };
+        self.enter_list(instance, &bytes).await.map(Some)
+    }
+
+    /// Enters in the database whom a list knows and it does not.
+    async fn enter_list(&self, instance: Uuid, list: &[u8]) -> Result<BTreeMap<String, Timestamp>> {
         let corrupt = || PrivacyError::Corrupt("the list of erased subjects");
-        let list: ErasedList = serde_json::from_slice(&bytes).map_err(|_| corrupt())?;
+        let list: ErasedList = serde_json::from_slice(list).map_err(|_| corrupt())?;
         let sealed = unhex(&list.secret).ok_or(PrivacyError::Corrupt("the secret of the list"))?;
         if self.keys.adopt_secret(instance, &sealed).await? != self.keys.secret(instance).await? {
             return Err(PrivacyError::Corrupt("the list of erased subjects was made with another secret"));
@@ -1383,7 +1388,25 @@ impl Privacy {
         for (hash, at) in listed.iter().filter(|(hash, _)| !known.contains_key(*hash)) {
             self.db.insert(erased(), erased_row(instance, &unhex(hash).ok_or_else(corrupt)?, *at)).await?;
         }
-        Ok(Some(listed))
+        Ok(listed)
+    }
+
+    /// The list of erased subjects of `instance` as it lies in object storage, to keep it while an older copy of that is
+    /// restored; none if nobody was erased. It has keyed hashes and times, and the secret of the hashes sealed with the main
+    /// key: no personal data.
+    pub async fn erased_list(&self, instance: Uuid) -> Result<Option<serde_json::Value>> {
+        let Some((bytes, _)) = self.outside.read_list(instance).await?.ok_or(PrivacyError::NoObjectStorage)? else {
+            return Ok(None);
+        };
+        serde_json::from_slice(&bytes).map(Some).map_err(|_| PrivacyError::Corrupt("the list of erased subjects"))
+    }
+
+    /// Puts a list kept by [`erased_list`](Self::erased_list) back, after the restore and before anything applies the
+    /// list: whom the one in object storage names stays on it. Returns how many the list kept has.
+    pub async fn put_back_erased_list(&self, instance: Uuid, kept: &serde_json::Value) -> Result<usize> {
+        let kept = self.enter_list(instance, kept.to_string().as_bytes()).await?;
+        self.write_erased_list(instance, false).await?;
+        Ok(kept.len())
     }
 
     /// Sees to it that `instance` has its secret of keyed hashes – that of the list in object storage, if there is one: an

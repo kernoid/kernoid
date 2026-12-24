@@ -413,6 +413,45 @@ async fn a_restored_backup_forgets_again(db: Db) {
     assert_eq!(it.privacy.deleted_tenants(INSTANCE, &[deleted, kept]).await.unwrap(), [deleted]);
 }
 
+on_both!(privacy: a_list_that_was_kept_is_put_back after kernoid_store::MIGRATOR);
+async fn a_list_that_was_kept_is_put_back(db: Db) {
+    let it = program(db).await;
+    it.grace(0).await;
+    assert!(it.privacy.erased_list(INSTANCE).await.unwrap().is_none());
+    it.ask("bob", Kind::Erase).await;
+    it.work(Timestamp::now()).await;
+    let older = it.privacy.erased_list(INSTANCE).await.unwrap().unwrap();
+    it.ask("alice", Kind::Erase).await;
+    it.work(Timestamp::now()).await;
+    let kept = it.privacy.erased_list(INSTANCE).await.unwrap().unwrap();
+
+    // The database of the backup, which knows of nobody, beside object storage whose list does not know of Alice.
+    let forget = async || {
+        for table in ["privacy_erased", "privacy_secrets", "privacy_requests", "privacy_records"] {
+            it.db.remove_all(privacy::part().of(table).all()).await.unwrap();
+        }
+    };
+    let list = async || {
+        let list = it.privacy.erased_list(INSTANCE).await.unwrap().unwrap();
+        list["erased"].as_array().unwrap().len()
+    };
+    forget().await;
+    for key in it.objects.list("").await.unwrap() {
+        it.objects.delete(&key).await.unwrap();
+    }
+    assert_eq!(it.privacy.put_back_erased_list(INSTANCE, &older).await.unwrap(), 1);
+    assert_eq!(list().await, 1);
+    forget().await;
+    assert_eq!(it.privacy.put_back_erased_list(INSTANCE, &kept).await.unwrap(), 2);
+    assert_eq!(list().await, 2);
+    // An older one takes nobody off it.
+    assert_eq!(it.privacy.put_back_erased_list(INSTANCE, &older).await.unwrap(), 1);
+    assert_eq!(list().await, 2);
+    it.consent("alice").await;
+    assert_eq!(it.privacy.apply_erased_list(Timestamp::now()).await.unwrap(), 1);
+    assert!(it.privacy.put_back_erased_list(INSTANCE, &serde_json::json!({ "erased": [] })).await.is_err());
+}
+
 on_both!(privacy: a_restore_brings_back_on_purpose after kernoid_store::MIGRATOR);
 async fn a_restore_brings_back_on_purpose(db: Db) {
     let it = program(db).await;

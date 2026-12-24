@@ -364,13 +364,40 @@ and `.env`, which has the main key, goes to another place than these two files.
 
 **Who was erased since the backup is erased again**, and deleted tenants are deleted again: a sealed list in object storage
 (`tenants/<instance>/privacy/erased-subjects.json`) tells `kernoid migrate` and the worker ([Privacy]({{ '/privacy/' |
-relative_url }})). Keep the current list when an older copy of the bucket is restored. With `[blob] kind = "database"` the
-list is a row of the table `blob_objects`: save it before the restore and put it back before `kernoid migrate`, as
-`scripts/restore-check.sh` does.
+relative_url }})). When an older copy of the object storage is restored, too – or of the database, with
+`[blob] kind = "database"` – that list would be the old one. So keep the current one: `kernoid privacy erased-list` prints it
+before the restore, `kernoid privacy put-back-erased-list` reads it from standard input after the restore and before
+`kernoid migrate`, as the owner. It names nobody.
 
 **To have a person or a tenant back** that was erased or deleted by mistake: restore the backup, and before
 `kernoid migrate`, with no kernoid running on that database, `kernoid privacy bring-back <account or tenant>`. It takes them off the list
 – a tenant with its people – and leaves everybody else on it. It is in the tenant's audit log.
+
+### Restoring with Compose
+
+From the two files of the [backup](#backups) and the `.env` it was made with, in `deploy/compose`. **This replaces what is
+there now**, the database and the object storage.
+
+```sh
+# Who was erased until now – leave this and the line below that reads it out if this server is gone, or new.
+docker compose exec -T kernoid kernoid privacy erased-list > erased.json
+
+docker compose down
+docker run --rm -v kernoid_garage-meta:/meta -v kernoid_garage-data:/data -v "$PWD":/backup:ro \
+  docker.io/library/alpine:3.24.3 sh -c 'find /meta /data -mindepth 1 -delete && tar -xzf /backup/garage.tar.gz -C /'
+docker compose up -d --wait postgres s3
+docker compose exec -T postgres psql -U postgres -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE IF EXISTS kernoid WITH (FORCE)' -c 'CREATE DATABASE kernoid OWNER kernoid_owner' \
+  -c 'REVOKE ALL ON DATABASE kernoid FROM PUBLIC' -c 'GRANT CONNECT ON DATABASE kernoid TO kernoid_app'
+docker compose exec -T postgres pg_restore -U postgres -d kernoid --exit-on-error < kernoid.dump
+
+docker compose run --rm -T migrate privacy put-back-erased-list < erased.json
+docker compose run --rm migrate keys status     # nothing may be under `unknown`
+docker compose up -d                            # migrates, then starts kernoid
+```
+
+On a new server, `docker compose up -d --wait postgres s3` comes first, once, and then `docker compose down`: it makes the
+volumes and the roles, with the passwords of `.env`.
 
 Sessions, codes and tokens in the backup are restored with it – end them if the backup may have fallen into other
 hands: `kernoid signing-key add` and `activate` for each instance (old ID tokens stop verifying once the old key is

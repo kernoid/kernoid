@@ -6,8 +6,9 @@
 # 1. an installation with calendars, in it a tenant with Alice, Bob, Carol, and another tenant;
 # 2. the backup: pg_dump;
 # 3. Alice and Carol are erased, the other tenant is deleted, by the worker of the running kernoid;
-# 4. the backup is restored into an empty database. The list of who was erased is kept, as object storage would be: here
-#    it is a row of `blob_objects` (`[blob] kind = "database"`), saved before and put back;
+# 4. the backup is restored into an empty database, and the object storage with it, which here is a table of that database
+#    (`[blob] kind = "database"`). The list of who was erased is kept and put back (`kernoid privacy erased-list`,
+#    `put-back-erased-list`);
 # 5. Carol is taken off the list; `kernoid migrate`, `kernoid serve`: Alice and the other tenant go again, Bob and Carol
 #    have their calendars;
 # 6. the backup counts as one of another PostgreSQL cluster, which had made far more transactions: a webhook still gets
@@ -169,13 +170,12 @@ until_true open_requests || fail "the erasures are not done"
 stop
 
 step "the backup is restored, the list is kept"
-list="FROM blob_objects WHERE path LIKE '%/erased-subjects.json'"
-echo "SELECT count(*) $list" | sql_in | grep -qx 1 || fail "no list of who was erased"
-echo "COPY (SELECT path, content, stored_at $list) TO STDOUT" | sql_in >"$work/list"
+kernoid privacy erased-list >"$work/list"
+grep -q "$instance" "$work/list" || fail "no list of who was erased"
 sql "DROP DATABASE $name WITH (FORCE)" >/dev/null
 sql "CREATE DATABASE $name" >/dev/null
 sql_in <"$work/backup.sql" >/dev/null
-{ echo "COPY blob_objects (path, content, stored_at) FROM STDIN;"; cat "$work/list"; echo '\.'; } | sql_in
+kernoid privacy put-back-erased-list <"$work/list"
 kernoid account list "$tenant" | grep -q alice || fail "the backup does not have Alice: nothing is checked"
 kernoid tenant list "$instance" | grep -q "$other" || fail "the backup does not have the other tenant"
 

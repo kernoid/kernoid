@@ -72,6 +72,15 @@ one of them is, it refuses.
 | `--json` | JSON: `created`, `instance`, `tenant`, `administrator`, `service_account`, and once `password_link` (`url`, `expires_at`) and `service_secret` (`id`, `secret`, `expires_at`) |
 | `--link-token-file`, `--service-secret-file <FILE>`, `--service-account-id <ID>` | for deployments that store secrets before kernoid knows them: a token `kpl1.` or `kss1.` and 32 random bytes in base64url (43 characters). They are not printed. Run again, a secret or an id that is not the service account's is refused |
 
+In the container `--output` needs a folder that is mounted and writable for kernoid's user
+([Operations]({{ '/operations/' | relative_url }}#files-and-the-containers-user)); with Compose:
+
+```sh
+sudo install -d -o 65532 -g 65532 -m 700 setup
+docker compose run --rm -v "$PWD/setup:/setup" kernoid bootstrap --host login.example.org --domain example.org \
+  --administrator alice@example.org --output /setup/alice.txt
+```
+
 ## Keys
 
 | Command | Effect |
@@ -212,6 +221,7 @@ Requests about what is kept of people, holds, retention and consents ([Privacy](
 | `kernoid privacy export <REQUEST> <FILE>` | writes the archive of a finished export into a new file |
 | `kernoid privacy erasures <TENANT>` | the records of finished erasures |
 | `kernoid privacy holds <TENANT>`, `hold <TENANT> --account <ID>\|--kind <KIND>\|--object <ID> --reason <TEXT> [--end <TIME>]`, `lift <TENANT> <HOLD>` | holds: listed, set, lifted |
+| `kernoid privacy erased-list`, `put-back-erased-list` | the lists of who was erased, printed to be kept before an older copy of the object storage is restored, and put back from standard input before `kernoid migrate` ([Operations]({{ '/operations/' | relative_url }}#restoring-with-compose)) |
 | `kernoid privacy bring-back <ACCOUNT or TENANT>` | after restoring a backup, before `kernoid migrate`: takes an erased person or a deleted tenant off the list, so that they stay ([Operations]({{ '/operations/' | relative_url }})) |
 | `kernoid privacy retention <TENANT> [<KIND> --minimum <DAYS> --maximum <DAYS>]` | how long kinds of data are kept; `none` for no such rule |
 | `kernoid privacy periods <TENANT> [--grace <DAYS> --link <DAYS> --warn <DAYS> --export-due <DAYS> --erase-due <DAYS>]` | the periods of requests |

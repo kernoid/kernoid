@@ -62,6 +62,12 @@ kernoid_base::commands! {
         },
         /// Lift a hold.
         Lift { tenant: Uuid, hold: Uuid },
+        /// Print the lists of erased subjects, to keep them before an older copy of the object storage is restored. They
+        /// name nobody.
+        ErasedList,
+        /// After restoring a backup, before `kernoid migrate`: put the lists `erased-list` printed back, read from standard
+        /// input, so that who was erased since the backup is erased again.
+        PutBackErasedList,
         /// After restoring a backup, before `kernoid migrate`: take an account or a tenant – with its people – off the list of
         /// erased subjects, so that it is not erased again. Nothing else may run meanwhile.
         BringBack { id: Uuid },
@@ -263,6 +269,33 @@ pub(crate) async fn run(config: &Arc<Config>, command: PrivacyCommand) -> error:
             ensure!(holds.iter().any(|held| held.id == hold), "no such hold in this tenant");
             privacy.lift_hold(instance, tenant, hold, OPERATOR).await?;
             kernoid_server::removal::carry_on(&stores.db).await;
+        }
+        PrivacyCommand::ErasedList => {
+            let mut lists = BTreeMap::new();
+            for instance in identity.instances().await? {
+                if let Some(list) = privacy.erased_list(instance.id).await? {
+                    lists.insert(instance.id, list);
+                }
+            }
+            println!("{}", serde_json::to_string(&lists)?);
+        }
+        PrivacyCommand::PutBackErasedList => {
+            // The last line is the list; the log may have written before it.
+            let kept = std::io::read_to_string(std::io::stdin().lock()).context("reading standard input")?;
+            let lists: BTreeMap<Uuid, serde_json::Value> =
+                serde_json::from_str(kept.trim_end().lines().last().unwrap_or_default())
+                    .context("standard input is not what `kernoid privacy erased-list` prints")?;
+            // The backup may have been restored with an older schema.
+            kernoid_store::migrate(&config.database).await.context("migrating the database")?;
+            let known: Vec<Uuid> = identity.instances().await?.into_iter().map(|instance| instance.id).collect();
+            for (instance, list) in &lists {
+                if known.contains(instance) {
+                    let subjects = privacy.put_back_erased_list(*instance, list).await?;
+                    println!("{instance}\t{subjects} erased subjects");
+                } else {
+                    println!("{instance}\tnot in this backup: left out");
+                }
+            }
         }
         PrivacyCommand::BringBack { id } => {
             // The backup may have been restored with an older schema.
