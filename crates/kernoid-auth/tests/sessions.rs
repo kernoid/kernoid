@@ -25,6 +25,7 @@ fn session(subject: &str, sid: &str, lifetime: SignedDuration) -> Session {
             name: Some("Ada".into()),
             email: None,
             session: Some(sid.into()),
+            service: false,
         },
         id_token: "token".into(),
         expires_at: Timestamp::now() + lifetime,
@@ -39,17 +40,17 @@ async fn sessions_come_and_go(sessions: &dyn Sessions) {
     // Stored again: replaced.
     sessions.put("cookie-c", session("bob", "login-3", HOUR)).await.unwrap();
     sessions.put("old", session("bob", "login-4", -HOUR)).await.unwrap();
-    let found = sessions.get("cookie-a").await.unwrap();
+    let found = sessions.get("cookie-a").await.unwrap().unwrap();
     assert_eq!((found.principal, found.id_token), (kept.principal, kept.id_token));
     assert_eq!(found.expires_at.as_millisecond(), kept.expires_at.as_millisecond());
-    assert!(sessions.get("old").await.is_none() && sessions.get("nobody").await.is_none());
+    assert!(sessions.get("old").await.unwrap().is_none() && sessions.get("nobody").await.unwrap().is_none());
     assert_eq!(sessions.remove_logins(None, None).await.unwrap(), 0);
     assert_eq!(sessions.remove_logins(None, Some("login-0")).await.unwrap(), 0);
     assert_eq!(sessions.remove_logins(None, Some("login-1")).await.unwrap(), 1);
-    assert!(sessions.get("cookie-a").await.is_none() && sessions.get("cookie-b").await.is_some());
+    assert!(sessions.get("cookie-a").await.unwrap().is_none() && sessions.get("cookie-b").await.unwrap().is_some());
     assert_eq!(sessions.remove_logins(Some("ada"), None).await.unwrap(), 1);
     sessions.remove("cookie-c").await.unwrap();
-    assert!(sessions.get("cookie-c").await.is_none());
+    assert!(sessions.get("cookie-c").await.unwrap().is_none());
 }
 
 /// Many requests at once: every session is there once, and a logout ends them all.
@@ -61,13 +62,19 @@ async fn many_at_once(sessions: Arc<dyn Sessions>) {
             // Two of each id beside each other.
             let id = format!("many-{}", n / 2);
             sessions.put(&id, session("eve", &format!("many-{n}"), HOUR)).await.unwrap();
-            assert_eq!(sessions.get(&id).await.unwrap().principal.subject, "eve");
+            assert_eq!(sessions.get(&id).await.unwrap().unwrap().principal.subject, "eve");
         });
     }
     while let Some(done) = tasks.join_next().await {
         done.unwrap();
     }
     assert_eq!(sessions.remove_logins(Some("eve"), None).await.unwrap(), 20);
+}
+
+/// Without the table nobody can say whether a session is there.
+#[sqlx::test(migrations = false)]
+async fn a_store_that_fails_says_so(pool: PgPool) {
+    assert!(DbSessions::new(pool).get("cookie-a").await.is_err());
 }
 
 async fn a_database_keeps_them(db: Db) {
@@ -117,7 +124,7 @@ async fn in_sqlite() {
     pool.close().await;
     // Opened again as after a restart.
     let pool = open().await;
-    assert_eq!(DbSessions::new(pool.clone()).get(SECRET).await.unwrap().principal.subject, "ada");
+    assert_eq!(DbSessions::new(pool.clone()).get(SECRET).await.unwrap().unwrap().principal.subject, "ada");
     pool.close().await;
     // The id itself is nowhere in the file.
     let bytes = std::fs::read(&file).unwrap();

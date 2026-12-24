@@ -48,20 +48,25 @@
     <li>
       <fieldset disabled={busy}>
         <legend>{name}</legend>
-        <select aria-label={name} value={setting ? "own" : ""} onchange={(event) => void set(kind, event.currentTarget.value ? { channels: kind.spec.channels } : null)}>
+        <select aria-label={name} value={setting ? "own" : ""} onchange={(event) => void set(kind, event.currentTarget.value ? withChannel({}, kind) : null)}>
           <option value="">{t("As your organisation sets it")}</option>
           <option value="own">{t("My own choice")}</option>
         </select>
         {#if setting}
           <label class="inline">
-            <input type="checkbox" checked={channels.includes("push")} onchange={(event) => void set(kind, withChannel(setting, kind, "push", event.currentTarget.checked))} />
+            <input
+              type="checkbox"
+              checked={channels.includes("push") || kind.required.includes("push")}
+              disabled={kind.required.includes("push")}
+              onchange={(event) => void set(kind, withChannel(setting, kind, "push", event.currentTarget.checked))}
+            />
             <span>{t("On my devices")}</span>
           </label>
           <label class="inline">
             <input
               type="checkbox"
-              checked={kind.spec.security || channels.includes("mail")}
-              disabled={kind.spec.security}
+              checked={kind.spec.security || channels.includes("mail") || kind.required.includes("mail")}
+              disabled={kind.spec.security || kind.required.includes("mail")}
               onchange={(event) => void set(kind, withChannel(setting, kind, "mail", event.currentTarget.checked))}
             />
             <span>{t("By email")}</span>
@@ -78,6 +83,7 @@
             </select>
           {/if}
         {/if}
+        {#if kind.required.length > 0}<small class="muted">{t("Your organisation requires it: what it chose stays on.")}</small>{/if}
         {#if kind.spec.security}<small class="muted">{t("It concerns your security: the email always comes.")}</small>{/if}
       </fieldset>
     </li>

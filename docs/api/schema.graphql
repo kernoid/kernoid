@@ -2109,11 +2109,13 @@ type MutationRoot {
 	"""
 	destroyNotification(id: String!): Boolean!
 	"""
-	Sets one of one's own preferences; without a setting, removes it.
+	Sets one of one's own preferences; without a setting, removes it. One that leaves out a channel the tenant
+	requires for the kind is refused.
 	"""
 	setNotificationPreference(program: String!, kind: String!, setting: JSON): Boolean!
 	"""
-	Sets one of the tenant's defaults (needs `tenant.notify.manage`); without a setting, removes it.
+	Sets one of the tenant's defaults (needs `tenant.notify.manage`); without a setting, removes it. `mandatory` is
+	refused where no kind it is for allows it.
 	"""
 	setTenantNotifyDefault(program: String!, kind: String!, setting: JSON): Boolean!
 	"""
@@ -2407,6 +2409,10 @@ type NotificationKind {
 	program: String!
 	programName: String!
 	spec: JSON!
+	"""
+	The channels the tenant requires for it, as it made it mandatory: they stay on.
+	"""
+	required: [String!]!
 }
 
 """

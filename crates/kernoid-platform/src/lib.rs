@@ -29,3 +29,8 @@ pub mod notify;
 pub mod privacy;
 #[cfg(feature = "webhooks")]
 pub mod webhooks;
+
+/// The README's examples, compiled.
+#[cfg(all(doctest, feature = "access", feature = "jobs"))]
+#[doc = include_str!("../README.md")]
+struct Readme;

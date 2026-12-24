@@ -249,7 +249,17 @@ async fn programs_send_and_accounts_read(pool: PgPool) {
     assert_eq!(call(&s.app, "PUT", "/v1/tenant/notify/defaults", Some(&bob), Some(mandatory.clone())).await.0, 403);
     let zone = json!({ "program": "", "kind": "", "setting": { "timeZone": "Mars/Olympus" } });
     assert_eq!(call(&s.app, "PUT", "/v1/tenant/notify/defaults", Some(&alice), Some(zone)).await.0, 400);
+    let own_kind = json!({ "program": "kernoid", "kind": "link.arrivals", "setting": { "mandatory": true } });
+    let (status, refused) = call(&s.app, "PUT", "/v1/tenant/notify/defaults", Some(&alice), Some(own_kind)).await;
+    assert_eq!(status, 400, "a kind that may not be mandatory: {refused}");
     assert_eq!(call(&s.app, "PUT", "/v1/tenant/notify/defaults", Some(&alice), Some(mandatory)).await.0, 204);
+    let (_, preferences) = call(&s.app, "GET", "/v1/account/notification-preferences", Some(&alice), None).await;
+    let kinds = preferences["kinds"].as_array().unwrap();
+    let assigned = kinds.iter().find(|k| k["spec"]["name"] == "ticket.assigned").unwrap();
+    assert_eq!(assigned["required"], json!(["push"]));
+    let off = json!({ "program": program_id, "kind": "ticket.assigned", "setting": { "channels": [] } });
+    let (status, refused) = call(&s.app, "PUT", "/v1/account/notification-preferences", Some(&alice), Some(off)).await;
+    assert_eq!(status, 403, "what the tenant requires stays: {refused}");
     let (status, defaults) = call(&s.app, "GET", "/v1/tenant/notify/defaults", Some(&alice), None).await;
     assert_eq!(status, 200);
     assert_eq!(defaults["items"][0]["setting"]["mandatory"], true);

@@ -49,7 +49,8 @@ impl Founders for AccountFounders {
     }
 
     fn refusal(&self) -> &'static str {
-        "founding a space needs an account: its session, or an access token with the scope urn:kernoid:data"
+        "founding a space needs an account of a tenant with the relay: a session, or an app's token with the scope \
+         urn:kernoid:data, in kernoid-session"
     }
 }
 

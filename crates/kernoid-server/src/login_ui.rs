@@ -78,7 +78,7 @@ fn not_installed(what: &'static str) -> Router {
 /// finds its way from the URL. An asset that is not there is not found: another version's page asks for it.
 fn embedded(files: Build, what: &'static str, policy: &'static str) -> Router {
     if files.get("index.html").is_none() {
-        tracing::warn!("this build of kernoid has no {what}; it answers 404");
+        tracing::warn!("{what} is not in this build of kernoid: its address answers 404");
         return not_installed(what);
     }
     let serve = move |uri: Uri| async move {

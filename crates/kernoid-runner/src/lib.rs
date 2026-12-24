@@ -33,7 +33,8 @@ pub struct Config {
     pub capabilities: Vec<String>,
     /// `process`, `container`.
     pub kinds: Vec<String>,
-    /// Working directories of jobs are made below it, one per job, and removed after it.
+    /// Working directories of jobs are made below it, one per job, and removed after it – those of a runner that was
+    /// killed when the next one starts. Several runners may share it.
     pub work_dir: PathBuf,
     /// The tool that runs containers: `podman` or `docker`.
     pub container_tool: Option<String>,
@@ -49,6 +50,15 @@ pub async fn run(client: Client, config: Config, shutdown: CancellationToken) ->
         bail!("a runner of containers needs a container tool (--container-tool podman|docker)");
     }
     exec::prepare_work_dir(&config.work_dir).map_err(|error| format_err!("{error}"))?;
+    // Held until the last job ended.
+    let _held = match exec::hold_work_dir(&config.work_dir, config.container_tool.as_deref()).await {
+        Ok(held) => Some(held),
+        Err(error) => {
+            // A file system without locks, say: jobs run all the same.
+            tracing::warn!(%error, "what killed runners left in the working directory is not looked for");
+            None
+        }
+    };
     let id = client.register(&config).await?;
     tracing::info!(%id, name = config.name, "registered");
     let client = Arc::new(client);

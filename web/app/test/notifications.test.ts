@@ -8,7 +8,7 @@ const notice = (more: Partial<Notice>): Notice => ({
   id: "n", program: "kernoid", kind: "k", subject: "x", urgency: "normal", title: "T", text: null, link: null, actions: [], sealed: null,
   created: "2026-11-02T09:00:00Z", isRead: false, ...more,
 });
-const kind: Kind = { program: "p", program_name: "P", spec: { name: "k", channels: ["push", "mail"], delivery: { every: "now" }, security: false } };
+const kind: Kind = { program: "p", program_name: "P", spec: { name: "k", channels: ["push", "mail"], delivery: { every: "now" }, security: false }, required: [] };
 
 describe("where a notice leads", () => {
   it("is its link: in the app, or outside over https", () => {
@@ -47,6 +47,12 @@ describe("preferences by kind", () => {
 
   it("begin with what the kind does by itself", () => {
     expect(withChannel({}, kind, "mail", false)).toEqual({ channels: ["push"] });
+  });
+
+  it("keep what the organisation requires", () => {
+    const required: Kind = { ...kind, spec: { ...kind.spec, channels: [] }, required: ["mail"] };
+    expect(withChannel({}, required)).toEqual({ channels: ["mail"] });
+    expect(withChannel({ channels: ["mail", "push"] }, required, "mail", false)).toEqual({ channels: ["push", "mail"] });
   });
 
   it("are named by the title their program gave", () => {

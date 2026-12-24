@@ -431,20 +431,34 @@ async fn mandatory_kinds_keep_their_channels(db: Db) {
         )
         .await
         .unwrap();
-    s.notify
-        .set_preference(
-            "alice",
-            PROGRAM,
-            "report.ready",
-            Some(Setting { channels: Some([Channel::Push].into()), ..Setting::default() }),
-        )
-        .await
-        .unwrap();
+    let only =
+        |channels: &[Channel]| Setting { channels: Some(channels.iter().copied().collect()), ..Setting::default() };
+    // Its own setting cannot switch mail off, and says so; one for every kind holds for the others.
+    let refused = s.notify.set_preference("alice", PROGRAM, "report.ready", Some(only(&[Channel::Push]))).await;
+    assert!(matches!(refused, Err(NotifyError::Mandatory)));
+    assert!(s.notify.preferences("alice").await.unwrap().is_empty());
+    s.notify.set_preference("alice", PROGRAM, "", Some(only(&[Channel::Push]))).await.unwrap();
+    let prefs = s.notify.effective("alice", PROGRAM, "approval.waiting").await.unwrap();
+    assert_eq!(prefs.channels, [Channel::Push].into());
+    let more = only(&[Channel::Push, Channel::Mail]);
+    s.notify.set_preference("alice", PROGRAM, "report.ready", Some(more)).await.unwrap();
     let prefs = s.notify.effective("alice", PROGRAM, "report.ready").await.unwrap();
     assert_eq!(prefs.channels, [Channel::Push, Channel::Mail].into());
     // The recipient's own layer cannot say it.
     let mine = Setting { mandatory: Some(false), ..Setting::default() };
     assert!(s.notify.set_preference("alice", PROGRAM, "report.ready", Some(mine)).await.is_err());
+
+    // A kind that may not be mandatory is not made so in silence.
+    let free = KindSpec { may_be_mandatory: false, ..kind("hint", &[Channel::Mail]) };
+    s.notify.declare("hints", "Hints", &[free], false).await.unwrap();
+    let mandatory = Setting { mandatory: Some(true), ..Setting::default() };
+    for (program, kind) in [("hints", "hint"), ("hints", ""), (PROGRAM, "unknown")] {
+        let refused = s.notify.set_tenant_default(Uuid::nil(), program, kind, Some(mandatory.clone())).await;
+        assert!(refused.is_err(), "{program}/{kind}");
+    }
+    s.notify.set_tenant_default(Uuid::nil(), "", "", Some(mandatory)).await.unwrap();
+    assert!(!s.notify.effective("alice", "hints", "hint").await.unwrap().mandatory);
+    assert!(s.notify.effective("alice", PROGRAM, "approval.waiting").await.unwrap().mandatory);
 }
 
 on_both!(notify: mail_a_tenant_requires_has_no_unsubscribing after kernoid_store::MIGRATOR);

@@ -212,26 +212,29 @@ pub(crate) async fn revoke(
 }
 
 /// RP-initiated logout: ends the session named in `id_token_hint` and sends the browser back to a registered
-/// `post_logout_redirect_uri` – or, without one, says it is done. Accepts the query (GET) or a form (POST).
+/// `post_logout_redirect_uri` – or, without one, says it is done: to a browser with a page, else in JSON. Accepts the query (GET) or a form (POST).
 pub(crate) async fn end_session_get(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
+    headers: HeaderMap,
     Query(request): Query<EndSessionRequest>,
 ) -> Response {
-    end_session(&state, &instance, &request).await
+    end_session(&state, &instance, &headers, &request).await
 }
 
 pub(crate) async fn end_session_post(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
+    headers: HeaderMap,
     Form(request): Form<EndSessionRequest>,
 ) -> Response {
-    end_session(&state, &instance, &request).await
+    end_session(&state, &instance, &headers, &request).await
 }
 
 async fn end_session(
     state: &AppState,
     instance: &kernoid_accounts::InstanceInfo,
+    headers: &HeaderMap,
     request: &EndSessionRequest,
 ) -> Response {
     match state.oidc.end_session(instance, request).await {
@@ -239,13 +242,22 @@ async fn end_session(
             frontchannel_page(redirect.as_deref(), &frontchannel)
         }
         Ok(EndSession { redirect: Some(url), .. }) => Redirect::to(&url).into_response(),
+        Ok(EndSession { redirect: None, .. }) if wants_page(headers) => frontchannel_page(None, &[]),
         Ok(EndSession { redirect: None, .. }) => Json(json!({ "logged_out": true })).into_response(),
         Err(error) => problem(error),
     }
 }
 
+/// Whether a browser asks, for somebody to read the answer.
+fn wants_page(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ACCEPT)
+        .and_then(|accept| accept.to_str().ok())
+        .is_some_and(|accept| accept.contains("text/html"))
+}
+
 /// Front-channel logout (Front-Channel Logout 1.0, 3): a page that loads each application's logout URI in an
-/// invisible frame, then goes on to the redirect URI. No script: the frames load on their own, a refresh moves on.
+/// invisible frame, then goes on to the redirect URI, if there is one. No script: the frames load on their own, a refresh moves on.
 fn frontchannel_page(redirect: Option<&str>, uris: &[String]) -> Response {
     let escape =
         |value: &str| value.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");

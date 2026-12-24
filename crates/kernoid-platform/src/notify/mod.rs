@@ -67,8 +67,8 @@ pub enum NotifyError {
     TooMany,
     #[error("not found")]
     NotFound,
-    /// The tenant requires mail of this kind.
-    #[error("your organisation requires mail of this kind")]
+    /// The tenant made the kind mandatory: the channels it chose stay on.
+    #[error("your organisation requires notices of this kind; the ways it chose for them cannot be switched off")]
     Mandatory,
     /// A hold keeps the notice (KPR 0020, 5.3).
     #[error("{}", kernoid_store::holds::REFUSAL)]
@@ -1007,7 +1007,9 @@ impl Notify {
     }
 
     /// Sets the recipient's own preference for a program and kind (empty: every one); `None` removes it. A
-    /// recipient's own layer says nothing of `mandatory` or `mailText`, which are the tenant's.
+    /// recipient's own layer says nothing of `mandatory` or `mailText`, which are the tenant's, and one for a kind the
+    /// tenant made mandatory leaves none of its channels out ([`NotifyError::Mandatory`]). One for every kind may: it
+    /// holds for the others.
     pub async fn set_preference(
         &self,
         recipient: &str,
@@ -1021,7 +1023,35 @@ impl Notify {
             return Err(NotifyError::Invalid("mandatory and mailText are the tenant's".into()));
         }
         check_scope(program, kind, setting.as_ref())?;
+        if !kind.is_empty()
+            && let Some(Setting { channels: Some(channels), .. }) = &setting
+        {
+            match self.effective(recipient, program, kind).await {
+                Ok(effective) if !effective.required.is_subset(channels) => return Err(NotifyError::Mandatory),
+                Ok(_) | Err(NotifyError::UnknownKind(_) | NotifyError::UnknownRecipient) => {}
+                Err(error) => return Err(error),
+            }
+        }
         self.set_layer("recipient", recipient, program, kind, setting.as_ref()).await
+    }
+
+    /// Whether a tenant's default can hold: `mandatory` only where a kind it is for may be ([`KindSpec::may_be_mandatory`]).
+    pub async fn check_tenant_default(&self, program: &str, kind: &str, setting: Option<&Setting>) -> Result<()> {
+        check_scope(program, kind, setting)?;
+        if setting.and_then(|setting| setting.mandatory) != Some(true) {
+            return Ok(());
+        }
+        let mut kinds = self.kinds((!program.is_empty()).then_some(program)).await?;
+        kinds.retain(|declared| kind.is_empty() || declared.spec.name == kind);
+        if kinds.iter().any(|declared| declared.spec.may_be_mandatory) {
+            Ok(())
+        } else if kind.is_empty() {
+            Err(NotifyError::Invalid("no kind this is for may be made mandatory (mayBeMandatory)".into()))
+        } else if kinds.is_empty() {
+            Err(NotifyError::UnknownKind(format!("{program}/{kind}")))
+        } else {
+            Err(NotifyError::Invalid(format!("{program}/{kind} may not be made mandatory (mayBeMandatory)")))
+        }
     }
 
     /// Sets a tenant's default (the tenant's administrators; in kernoid through the tenant's events, which write the
@@ -1033,7 +1063,7 @@ impl Notify {
         kind: &str,
         setting: Option<Setting>,
     ) -> Result<()> {
-        check_scope(program, kind, setting.as_ref())?;
+        self.check_tenant_default(program, kind, setting.as_ref()).await?;
         self.set_layer("tenant", &tenant.to_string(), program, kind, setting.as_ref()).await
     }
 

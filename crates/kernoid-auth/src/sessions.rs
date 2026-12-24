@@ -53,8 +53,9 @@ pub struct Unavailable;
 /// Where a program keeps its sessions. Ids are random and secret; implementations should keep only their hash.
 pub trait Sessions: Send + Sync + std::fmt::Debug + 'static {
     fn put<'a>(&'a self, id: &'a str, session: Session) -> BoxFuture<'a, Result<(), Unavailable>>;
-    /// The session, unless it has expired – or cannot be read.
-    fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Option<Session>>;
+    /// The session, unless there is none or it has expired. A store that cannot tell says [`Unavailable`]: the session may
+    /// well be there, and whoever has it is not sent to log in again.
+    fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<Session>, Unavailable>>;
     fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), Unavailable>>;
     /// Ends the sessions a back-channel logout names: those of the provider's login `session`, or all of `subject`.
     fn remove_logins<'a>(
@@ -86,8 +87,8 @@ impl Sessions for MemorySessions {
         })
     }
 
-    fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Option<Session>> {
-        Box::pin(async move { self.sessions.lock().await.get(id).filter(|session| !session.expired()).cloned() })
+    fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<Session>, Unavailable>> {
+        Box::pin(async move { Ok(self.sessions.lock().await.get(id).filter(|session| !session.expired()).cloned()) })
     }
 
     fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), Unavailable>> {
@@ -223,11 +224,11 @@ mod kept {
             })
         }
 
-        fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Option<Session>> {
+        fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<Session>, Unavailable>> {
             Box::pin(async move {
                 let row = self.db.get(kept(id).when(above("expires_at", now()))).await;
-                let row = logged(row, "reading a session").ok()??;
-                logged(read(&row), "reading a session").ok()
+                let row = logged(row, "reading a session")?;
+                row.map(|row| logged(read(&row), "reading a session")).transpose()
             })
         }
 

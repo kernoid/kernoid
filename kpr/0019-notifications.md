@@ -78,7 +78,9 @@ the tenant's default, the account's own setting.
 | quiet hours | a span of local time in the account's time zone |
 
 A tenant MAY make a kind **mandatory**: the account sees it but cannot switch its channels off –
-not through the link in a mail either.
+not through the link in a mail either. A setting of the account for that kind that leaves one of them out MUST be refused,
+not kept without effect; one for every kind is kept and holds for the others. A default that says `mandatory` MUST be
+refused where no kind it is for may be.
 
 **Security notices** – a new login, a changed password, reset factors or keys, a new app password – are always sent
 by mail and cannot be switched off.

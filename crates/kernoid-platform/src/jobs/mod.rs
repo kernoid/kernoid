@@ -520,14 +520,6 @@ impl Queue {
 
     /// [`finish`](Self::finish), if it is this attempt the worker holds the job for.
     async fn end(&self, job: Uuid, worker: &str, attempt: Option<u32>, end: &End) -> Result<bool, QueueError> {
-        let held = |cancelling: bool| {
-            let held = jobs().at([job]).when(is("worker", worker)).when(is("state", "running"));
-            let held = match attempt {
-                Some(attempt) => held.when(is("attempts", attempt)),
-                None => held,
-            };
-            held.when(is("cancelling", cancelling)).read(&["key"])
-        };
         let ended = Changes::new().clear("lease_until");
         let (as_told, cancelled) = match end {
             End::Done => (ended.clone().set("state", "done").set("finished_at", now()), ended),
@@ -539,6 +531,38 @@ impl Queue {
                 let failed = ended.set("last_error", kept_error(error));
                 (failed.clone().set("state", "failed").set("finished_at", now()), failed)
             }
+        };
+        self.leave(job, worker, attempt, as_told, cancelled).await
+    }
+
+    /// Gives a job back that was claimed and handed to nobody, as if it had not been: the attempt does not count.
+    async fn put_back(&self, job: &Claimed, worker: &str) -> Result<bool, QueueError> {
+        let free = Changes::new().clear("lease_until").clear("worker");
+        let ready = free.clone().add("attempts", -1).add("attempts_ever", -1).set("state", "ready");
+        let put_back = self.leave(job.id, worker, Some(job.attempt), ready, free).await?;
+        if put_back {
+            self.db.wake(jobs(), &job.kind).await?;
+        }
+        Ok(put_back)
+    }
+
+    /// Changes a job `worker` holds – for this attempt, if one is named – as told, or, when it was cancelled, to
+    /// `cancelled` with those changes.
+    async fn leave(
+        &self,
+        job: Uuid,
+        worker: &str,
+        attempt: Option<u32>,
+        as_told: Changes,
+        cancelled: Changes,
+    ) -> Result<bool, QueueError> {
+        let held = |cancelling: bool| {
+            let held = jobs().at([job]).when(is("worker", worker)).when(is("state", "running"));
+            let held = match attempt {
+                Some(attempt) => held.when(is("attempts", attempt)),
+                None => held,
+            };
+            held.when(is("cancelling", cancelling)).read(&["key"])
         };
         let cancelled = cancelled.set("state", "cancelled").set("finished_at", now());
         let mut key = match self.db.change(held(false), as_told).await {

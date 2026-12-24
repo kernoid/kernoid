@@ -35,38 +35,90 @@ crates.io). Register the program as an application of a project in kernoid (its 
 `https://<program>/auth/callback`, back-channel logout `https://<program>/auth/backchannel-logout`); the project's
 roles become the program's roles.
 
-```rust
-use std::sync::Arc;
-use axum::{Router, routing::get};
-use kernoid_auth::{relying::{RelyingParty, Settings}, sessions::MemorySessions, web::{Auth, Authenticated}};
-
-let settings: Settings = toml::from_str(r#"
-    issuer = "https://id.example.org"
-    client_id = "…"
-    client_secret = "…"
-    redirect_uri = "https://music.example.org/auth/callback"
-"#)?;
-let auth = Auth::new(RelyingParty::new(settings)?, Arc::new(MemorySessions::new()));
-let app: Router = Router::new()
-    .route("/library", get(|Authenticated(who): Authenticated| async move {
-        if who.has_role("librarian") { "all of it" } else { "your parts" }
-    }))
-    .merge(Auth::routes())
-    .with_state(auth);
+```toml
+[dependencies]
+axum = "0.8"
+kernoid-auth = "0.10.0"          # with the feature sqlite, sessions in SQLite, too
+sqlx = { version = "0.9", features = ["postgres", "runtime-tokio"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+toml = "1"
 ```
 
-A web app sends the browser to `/auth/login?next=/library`; kernoid's login does the rest. Requests with the session
-cookie that change something carry the header `kernoid-csrf`. The program's apps send kernoid's access tokens as
-`Authorization: Bearer` (for an application with JWT access tokens). `MemorySessions` keeps sessions in the process;
-`DbSessions` in the program's PostgreSQL or, with the feature `sqlite`, SQLite (`sessions::migrate(&Db::from(pool))` once at
-start makes its table). A store of your own implements `Sessions`; if it cannot store a login it says `Unavailable`, and the
-login ends with `503`. `Principal::email` is there only if the provider says that the address is verified: know people by
-their subject, not by their address.
+`login.toml` is what kernoid gave the application:
 
-`GET /auth/login?next=…` only leads to paths of the program itself. After `POST /auth/logout` the web app sends the browser
-to the `next` of the answer, which ends the login at the provider too; `Auth::with_after_logout("https://music.example.org/goodbye")`
-says where it goes from there – register that address with the application (`post_logout_redirect_uris`). Without it, people
-stay on the provider's page.
+```toml
+issuer = "https://id.example.org"
+client_id = "…"
+client_secret = "…"
+redirect_uri = "https://music.example.org/auth/callback"
+```
+
+```rust
+use std::sync::Arc;
+
+use axum::{Router, routing::get};
+use kernoid_auth::{
+    relying::{RelyingParty, Settings},
+    sessions::{self, DbSessions, kernoid_db::Db},
+    web::{Auth, Authenticated},
+};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let settings: Settings = toml::from_str(&std::fs::read_to_string("login.toml")?)?;
+    let db = Db::from(sqlx::PgPool::connect(&std::env::var("DATABASE_URL")?).await?);
+    sessions::migrate(&db).await?; // makes the table of the sessions, as its owner
+    let auth = Auth::new(RelyingParty::new(settings)?, Arc::new(DbSessions::new(db)))
+        .with_after_logout("https://music.example.org/goodbye")
+        .with_after_failure("/welcome");
+    let app = Router::new()
+        .route("/library", get(library))
+        .route("/welcome", get(|| async { "Log in at /auth/login?next=/library" }))
+        .merge(Auth::routes())
+        .with_state(auth);
+    axum::serve(tokio::net::TcpListener::bind("127.0.0.1:8112").await?, app).await?;
+    Ok(())
+}
+
+async fn library(Authenticated(who): Authenticated) -> &'static str {
+    if who.has_role("librarian") { "all of it" } else { "your parts" }
+}
+```
+
+A web app sends the browser to `/auth/login?next=/library`; kernoid's login does the rest. `next` only leads to paths of
+the program itself. Requests with the session cookie that change something carry the header `kernoid-csrf`. The
+program's apps send kernoid's access tokens as `Authorization: Bearer` (for an application with JWT access tokens).
+
+**Who it is.** `Principal::email` is there only if the provider says that the address is verified: know people by
+their subject, not by their address. The roles of a session are those of its login. One given or taken away in kernoid
+counts from the next login on – a session lasts 8 hours, `Auth::with_lifetime` makes it shorter –, and in an access
+token until it expires, after an hour. To end it at once, end the account's sessions in kernoid (an administrator, on
+the account's page or with the API): the back-channel logout ends those of the program within seconds.
+
+**Service accounts** – software with a token of its own ([Service accounts]({{ '/login/' | relative_url }}#service-accounts)) –
+get `403` from `Authenticated`: every one of the tenant can have a token for the project, also without a role.
+`Auth::with_service_accounts` lets them in; `Principal::service` then says that it is one, and the roles what it may do.
+
+**Where the sessions are.** `DbSessions` keeps them in the program's PostgreSQL or, with the feature `sqlite`, SQLite;
+`MemorySessions` in the process, gone with it. A store of your own implements `Sessions`; what cannot be read or
+written is `Unavailable`, and the request is answered `503` – nobody is logged out by a database that is down. In the
+same way a request with an access token gets `502` while the provider's keys cannot be fetched, and `401` only if the
+token is not good.
+
+**When a login comes to nothing** – cancelled, not allowed to use the program, too late –, people go to
+`with_after_failure`, a path of the program or a URL, with the reason as `error`: `access_denied`, `invalid_request`,
+`temporarily_unavailable`, or another word of the provider. The page offers the login again, but does not start it by
+itself. Without it, browsers get a plain page that says what happened, other clients JSON.
+
+**Logging out.** After `POST /auth/logout` the web app sends the browser to the `next` of the answer, which ends the login
+at the provider too; `with_after_logout` says where it goes from there – register that address with the application
+(`post_logout_redirect_uris`). Without it, people stay on the provider's page.
+
+**In development** kernoid and the program are on this machine or in its network, without TLS. Both sides refuse that
+until they are told: `allow_private = true` in `login.toml` lets the program use a provider and a `redirect_uri` over plain
+HTTP and at private addresses, and `outbound.allow_private_networks = true` in kernoid's
+[configuration]({{ '/configuration/' | relative_url }}) lets kernoid reach the program's back-channel logout there. Neither belongs on
+the internet.
 
 This is the way for a **suite**: one kernoid, many programs, one login.
 
@@ -76,7 +128,12 @@ A program that runs on its own can build kernoid's identity into its process ins
 its default features compiles nothing of mail, calendars or files. kernoid's crates are on crates.io:
 
 ```toml
+[dependencies]
+axum = "0.8"
+kernoid-config = "0.10.0"
 kernoid-server = { version = "0.10.0", default-features = false }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+tokio-util = "0.7"               # CancellationToken, which ends it
 ```
 
 kernoid's crates carry their checked queries (sqlx's offline data) and read the database of their own build from
@@ -84,20 +141,81 @@ kernoid's crates carry their checked queries (sqlx's offline data) and read the 
 crates from the offline data, untouched.
 
 ```rust
-use kernoid_server::embedded::{Embedded, Program, Session};
+use std::path::Path;
 
-let program = Program::new().holder(Arc::new(lessons));            // what the program keeps about people
-let kernoid = Embedded::start_with(config, program, shutdown.clone()).await?;   // migrates, starts the background work
-let routes = Router::new()
-    .route("/music/me", get(|session: Session| async move { session.account.display_name }))
-    .with_state(kernoid.state().clone());
-let recordings = Router::new()
-    .route("/music/recordings", post(record))                      // takes Session before the body
-    .layer(DefaultBodyLimit::max(256 * MIB))
-    .with_state(kernoid.state().clone());
-let app = kernoid.router_with(routes, recordings);                 // kernoid's routes and the program's, one origin
-kernoid.serve(app, shutdown).await?;                               // or a listener of the program's own
+use axum::{
+    Router,
+    body::Bytes,
+    extract::DefaultBodyLimit,
+    routing::{get, post},
+};
+use kernoid_config::Config;
+use kernoid_server::embedded::{Embedded, Program, Session};
+use tokio_util::sync::CancellationToken;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::load(Some(Path::new("kernoid.toml")))?; // and KERNOID__… variables
+    let shutdown = CancellationToken::new();
+    let program = Program::new().without_personal_data(); // or .holder(…): what it keeps about people
+    let kernoid = Embedded::start_with(config, program, shutdown.clone()).await?; // migrates, starts the worker
+    let routes = Router::new()
+        .route("/music/me", get(|session: Session| async move { session.account.display_name }))
+        .with_state(kernoid.state().clone());
+    let recordings = Router::new()
+        .route("/music/recordings", post(record))
+        .layer(DefaultBodyLimit::max(256 * 1024 * 1024))
+        .with_state(kernoid.state().clone());
+    let app = kernoid.router_with(routes, recordings); // kernoid's routes and the program's, one origin
+    let stop = shutdown.clone();
+    tokio::spawn(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        stop.cancel();
+    });
+    kernoid.serve(app, shutdown).await?; // on http.listen – or a listener of the program's own
+    Ok(())
+}
+
+/// Takes the session before the body: without a login, nothing large is read.
+async fn record(session: Session, recording: Bytes) -> String {
+    format!("{} bytes of {}", recording.len(), session.account.display_name)
+}
 ```
+
+`kernoid.toml` is kernoid's own [configuration]({{ '/configuration/' | relative_url }}); `KERNOID__…` variables override it,
+as they do for `kernoid` itself, and a program with its configuration elsewhere hands its text to `Config::from_sources`:
+
+```toml
+[http]
+listen = "127.0.0.1:8112"
+
+[services]
+mail = false
+calendars = false
+files = false
+
+[database]
+url = "postgres://music@localhost/music"           # the role the program runs with
+migrate_url = "postgres://music_owner@localhost/music"
+schema = "kernoid"                                 # CREATE SCHEMA kernoid AUTHORIZATION music_owner
+
+[blob]
+kind = "database"
+
+[encryption]
+main_key = "…"                                      # openssl rand -hex 32; keep it safe
+```
+
+**The first instance**, its tenant and its administrator are made by the program `kernoid` of the same version, from
+its image or crates.io, with the same file – once the program has started and made the tables:
+
+```sh
+kernoid --config kernoid.toml bootstrap --host music.example.org --domain example.org --administrator ada@example.org
+```
+
+It prints a link with which the administrator sets a password. The same command line does everything else an operator does
+([CLI]({{ '/cli/' | relative_url }})). A program can also make them itself: `kernoid.state().identity` has `add_instance`,
+`add_tenant` and `add_account`.
 
 `Program` is what the program gives kernoid; everything in it is optional:
 
@@ -157,7 +275,53 @@ synchronised through a **relay** that checks signatures and the space's roster b
 kernoid's kit, under MIT, for apps of any licence: `kernoid-base`, `-blob`, `-crypt` and `-spaces` (a device's
 spaces: their store in SQLite and their synchronisation through a relay; with the features `vault` and `collections`, vaults and calendars,
 contacts and tasks on spaces).
-A space of streams ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md)) lives on the device
+
+```toml
+[dependencies]
+kernoid-crypt = "0.10.0"
+kernoid-spaces = "0.10.0"
+serde_json = "1"
+```
+
+```rust
+use kernoid_crypt::Domain;
+use kernoid_spaces::{store::Store, streams::Streams};
+use serde_json::json;
+
+// The program's own: its keys open nothing of another program's, and the relay knows it by its scheme.
+const NOTES: Domain = Domain { label: "notes/crypt", scheme: "notes" };
+
+// Ann's laptop founds a space at `relay`, https://id.example.org/relay/notes, with her account's `token`.
+let mut ann = Streams::open(NOTES, "laptop".parse()?, Store::open(&dir.join("ann.db"))?);
+let (space, code) = ann.found(relay, token, Some("Laptop"), Some("Ann"))?;
+println!("Write this down, it brings you back when every device is lost: {code}");
+let notes = ann.space_stream(&space)?; // the stream every member reads
+ann.write(&space, &notes, &json!({ "kind": "note", "title": "Buy milk" }))?;
+let invitation = ann.invite(&space, true)?; // a link for one new person; how it gets there is the program's matter
+
+// Ben's phone asks to come in, and waits until a device that may let him in is there. Keep the space's id.
+let mut ben = Streams::open(NOTES, "phone".parse()?, Store::open(&dir.join("ben.db"))?);
+let joined = ben.join(&invitation, Some("Phone"), Some("Ben"))?;
+ann.sync(&space)?; // lets him in
+let report = ben.sync(&joined)?; // brings what is there
+assert!(!report.waiting);
+ben.write(&joined, &notes, &json!({ "kind": "note", "title": "Bought" }))?;
+
+// Both read the same, in the same order.
+ann.sync(&space)?;
+let log = ann.log(&space, &notes)?;
+let titles: Vec<String> = log.ordered().iter().map(|(_, event)| event.members["title"].to_string()).collect();
+```
+
+These calls wait for the relay: in an async program they run on a blocking thread (`spawn_blocking`). The program's
+scheme, here `notes`, has to be among the relay's `relay.domains`.
+
+**Which token founds a space.** The relay has to know who founds. kernoid's takes the `token` of an account whose
+tenant has the relay: a session, or an access token with the scope `urn:kernoid:data`. One with `openid` alone or with
+a part of the data (`urn:kernoid:data:tasks`) is answered `401`, and so is an app password. Only founding needs it –
+devices that take part are known by the space's roster –, and on a relay open for a tenant `None` will do.
+
+A space of streams lives on the device
 first – `Streams::found_local` – and goes to a relay later with `Streams::publish`; what is written offline waits in an
 outbox until `sync`.
 
@@ -169,7 +333,7 @@ when they are asked for (`PeerNode::want`). Such a space stays without a relay, 
 
 With `services.relay = true` a kernoid is that relay, below `/relay/<program>/v2/` – `<program>` is the scheme of the
 program's signed requests, allowed by `relay.domains`. Spaces are founded by accounts of the installation
-(`Streams::found` or `Streams::publish` with the account's token), or by anyone on a relay open for a tenant
+(`Streams::found` or `Streams::publish` with the account's token, as above), or by anyone on a relay open for a tenant
 (`relay.open_for_tenant`). A tenant's administrators see its spaces – who founded them, how large they are, never what
 is in them – and remove them: `GET /v1/relay/spaces`, `DELETE /v1/relay/spaces/{space}`, in GraphQL `relaySpaces` and
 `removeRelaySpace`, on the command line `kernoid relay spaces` and `kernoid relay remove`. A relay and nothing else is
@@ -342,10 +506,10 @@ the account and its role are looked up by introspection at each request), or wit
 
 ```sh
 kernoid-runner --url https://ci.example.org/queue --issuer https://id.example.org \
-  --client-id <service account> --project <project> --secret-file runner.secret --kind process,container
+  --client-id <service account> --project <project> --secret-file runner.secret --kind process
 ```
 
-The directory the runner works in (`--work-dir`) must belong to its user or root, and nobody else may write in it.
+[Runners]({{ '/runners/' | relative_url }}) has the whole program, how a runner is set up, and what a job says.
 
 A job is for whoever has its capabilities – which a runner says of itself. One that only a certain party's machines may
 run is bound to their accounts, which the program knows from the login; and what must not lie in the queue, like a secret,

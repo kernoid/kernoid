@@ -24,6 +24,7 @@ use kernoid_access::{
 use kernoid_db::op::{above, any, at_most, empty, is, now};
 use kernoid_db::{Changes, Cond, Db, Find, Isolation, Object as Kept, Row, Tx};
 
+pub use kernoid_access;
 pub use kernoid_db;
 
 mod tables;

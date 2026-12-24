@@ -195,6 +195,79 @@ pub fn prepare_work_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// How long a runner that starts waits for another one to clean up.
+const CLEANING: Duration = Duration::from_secs(60);
+
+/// Says that a runner works in `dir` from now on – by a lock on the directory that all of them share, until the value is
+/// dropped or the process is gone –, and removes what runners that were killed left there: their jobs' directories and,
+/// with a container tool, their containers. Only when no other runner works in it: its jobs' directories look the same.
+pub async fn hold_work_dir(dir: &Path, tool: Option<&str>) -> std::io::Result<std::fs::File> {
+    let held = std::fs::File::open(dir)?;
+    // One shared with others, like `/tmp`: their locks say nothing about this user's runners.
+    if !is_own(&held.metadata()?) {
+        return Err(std::io::Error::other("it belongs to another user"));
+    }
+    match held.try_lock() {
+        Ok(()) => {
+            clean(dir, tool).await?;
+            held.unlock()?;
+        }
+        Err(std::fs::TryLockError::WouldBlock) => {
+            tracing::debug!("another runner works in the same directory; what is left in it stays");
+        }
+        Err(std::fs::TryLockError::Error(error)) => return Err(error),
+    }
+    let until = tokio::time::Instant::now() + CLEANING;
+    loop {
+        match held.try_lock_shared() {
+            Ok(()) => return Ok(held),
+            Err(std::fs::TryLockError::WouldBlock) if tokio::time::Instant::now() < until => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn is_own(found: &std::fs::Metadata) -> bool {
+    std::os::unix::fs::MetadataExt::uid(found) == rustix::process::geteuid().as_raw()
+}
+
+#[cfg(not(unix))]
+fn is_own(_: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// The job and attempt a directory is of, by its name ([`Place::make`]).
+fn left_by(name: &str) -> Option<(uuid::Uuid, u32)> {
+    let (job, attempt) = (name.get(..36)?, name.get(36..)?.strip_prefix('-')?);
+    let left = (uuid::Uuid::try_parse(job).ok()?, attempt.parse().ok()?);
+    (format!("{}-{}", left.0, left.1) == name).then_some(left)
+}
+
+async fn clean(dir: &Path, tool: Option<&str>) -> std::io::Result<()> {
+    // All there is now: what another runner makes meanwhile is none of it.
+    let entries: Vec<_> = std::fs::read_dir(dir)?.collect::<std::io::Result<_>>()?;
+    for entry in entries {
+        let Some((job, attempt)) = entry.file_name().to_str().and_then(left_by) else { continue };
+        // Directories themselves, no links to some.
+        if !entry.metadata().is_ok_and(|found| found.is_dir() && is_own(&found)) {
+            continue;
+        }
+        if let Some(tool) = tool {
+            // It may still run, and write there.
+            remove_container(tool, &container_name(job, attempt)).await;
+        }
+        let place = Place { outer: entry.path() };
+        match tokio::task::spawn_blocking(move || place.remove()).await.map_err(std::io::Error::other)? {
+            Ok(()) => tracing::info!(%job, attempt, "removed what a runner that was killed left of a job"),
+            Err(error) => tracing::warn!(%error, %job, attempt, "removing what a killed runner left"),
+        }
+    }
+    Ok(())
+}
+
 /// The name a job's container has, by which it is removed.
 pub fn container_name(job: uuid::Uuid, attempt: u32) -> String {
     format!("kernoid-runner-{job}-{attempt}")
@@ -840,6 +913,36 @@ mod tests {
         drop(place);
         assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 0);
         assert_eq!(outside.metadata().unwrap().permissions().mode() & 0o777, 0o500, "links are not followed");
+    }
+
+    #[tokio::test]
+    async fn what_a_killed_runner_left_goes_with_the_next_start() {
+        let dir = std::env::temp_dir().join(format!("kernoid-runner-left-{}", uuid::Uuid::now_v7()));
+        prepare_work_dir(&dir).unwrap();
+        let leave = || {
+            let place = Place::make(&dir, uuid::Uuid::now_v7(), 2).unwrap();
+            std::fs::write(place.work().join("secret"), "x").unwrap();
+            let left = place.outer.clone();
+            std::mem::forget(place);
+            left
+        };
+        let left = leave();
+        let others = ["notes", "0193-1", "01a18341-913a-770e-b317-6d0f9a474607-x"].map(|name| dir.join(name));
+        others.iter().for_each(|other| std::fs::create_dir(other).unwrap());
+        // A file of such a name is none of the runner's either.
+        let file = dir.join(format!("{}-1", uuid::Uuid::now_v7()));
+        std::fs::write(&file, "x").unwrap();
+
+        let first = hold_work_dir(&dir, None).await.unwrap();
+        assert!(!left.exists() && file.exists() && others.iter().all(|other| other.exists()));
+        // While one runs, another removes nothing: it may be its job's.
+        let running = leave();
+        let second = hold_work_dir(&dir, None).await.unwrap();
+        assert!(running.exists());
+        drop((first, second));
+        drop(hold_work_dir(&dir, None).await.unwrap());
+        assert!(!running.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn config(work_dir: &Path) -> Config {

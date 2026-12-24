@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -47,6 +47,8 @@ struct Provider {
     fetched: Arc<AtomicUsize>,
     /// How many of these fetches find no key yet.
     keyless: Arc<AtomicUsize>,
+    /// Whether it is out of order: neither discovery nor keys.
+    down: Arc<AtomicBool>,
     /// What userinfo says; nothing: it fails.
     userinfo: Arc<Mutex<Option<Value>>>,
 }
@@ -90,6 +92,9 @@ impl Provider {
 }
 
 async fn discovery(State(provider): State<Provider>) -> Json<Value> {
+    if provider.down.load(Ordering::SeqCst) {
+        return Json(json!({ "error": "out of order" }));
+    }
     let issuer = &provider.issuer;
     Json(json!({ "issuer": issuer, "authorization_endpoint": format!("{issuer}/authorize"),
         "token_endpoint": format!("{issuer}/token"), "jwks_uri": format!("{issuer}/keys"),
@@ -144,6 +149,7 @@ async fn provider() -> Provider {
         codes: Default::default(),
         fetched: Default::default(),
         keyless: Default::default(),
+        down: Default::default(),
         userinfo: Arc::new(Mutex::new(Some(json!({ "sub": "account-1", "name": "Ada" })))),
     };
     let app = Router::new()
@@ -462,8 +468,8 @@ impl Sessions for Broken {
         Box::pin(async { Err(Unavailable) })
     }
 
-    fn get<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Option<Session>> {
-        Box::pin(async { None })
+    fn get<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<Session>, Unavailable>> {
+        Box::pin(async { Err(Unavailable) })
     }
 
     fn remove<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), Unavailable>> {
@@ -486,6 +492,11 @@ async fn a_failing_store_is_said_and_leads_into_no_loop() {
     let (status, headers) = log_in(&app, &provider, "/", "").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(!headers.contains_key(header::SET_COOKIE) && !headers.contains_key(header::LOCATION));
+    // Nor is someone with a session sent to log in: it may be there.
+    assert_eq!(who(&app, "kernoid-auth=some-session").await, StatusCode::SERVICE_UNAVAILABLE);
+    let out =
+        Request::post("/auth/logout").header(header::COOKIE, "kernoid-auth=some-session").header("kernoid-csrf", "1");
+    assert_eq!(send(&app, out.body(Body::empty()).unwrap()).await.0, StatusCode::SERVICE_UNAVAILABLE);
     // The provider is told that nobody was logged out, and its next attempt with the same token is taken.
     for _ in 0..2 {
         let request = Request::post("/auth/backchannel-logout")
@@ -509,4 +520,90 @@ async fn after_logging_out_the_browser_lands_where_the_program_says() {
     let (_, _, body) = send(&app, out.unwrap()).await;
     let answer: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(query(answer["next"].as_str().unwrap(), "post_logout_redirect_uri"), goodbye);
+}
+
+fn bearer(token: &str) -> Request<Body> {
+    Request::get("/me").header(header::AUTHORIZATION, format!("Bearer {token}")).body(Body::empty()).unwrap()
+}
+
+#[tokio::test]
+async fn a_token_that_cannot_be_checked_is_not_called_invalid() {
+    let provider = provider().await;
+    let app = program(&provider);
+    let token = provider.access_token();
+    provider.down.store(true, Ordering::SeqCst);
+    assert_eq!(send(&app, bearer(&token)).await.0, StatusCode::BAD_GATEWAY);
+    // Nor a logout token: the provider tries again.
+    let logout = Request::post("/auth/backchannel-logout")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!("logout_token={}", provider.logout_token("logout+jwt", |_| {}))));
+    assert_eq!(send(&app, logout.unwrap()).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    provider.down.store(false, Ordering::SeqCst);
+    assert_eq!(send(&app, bearer(&token)).await.0, StatusCode::OK);
+    // Once the keys are known an outage disturbs nobody – but for a key that is new, each time.
+    provider.down.store(true, Ordering::SeqCst);
+    assert_eq!(send(&app, bearer(&token)).await.0, StatusCode::OK);
+    let new = provider.sign_as("k2", "at+jwt", &provider.claims());
+    for _ in 0..2 {
+        assert_eq!(send(&app, bearer(&new)).await.0, StatusCode::BAD_GATEWAY);
+    }
+    assert_eq!(send(&app, bearer("not.a.token")).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn service_accounts_come_in_only_where_the_program_lets_them() {
+    let provider = provider().await;
+    let mut claims = provider.claims();
+    claims["client_id"] = claims["sub"].clone();
+    claims["urn:kernoid:project"] = json!("project-1");
+    let robot = provider.sign("at+jwt", &claims);
+    let auth = || Auth::new(relying(&provider), Arc::new(MemorySessions::new()));
+    assert_eq!(send(&program_with(auth()), bearer(&robot)).await.0, StatusCode::FORBIDDEN);
+    let open = program_with(auth().with_service_accounts());
+    assert_eq!(send(&open, bearer(&robot)).await.0, StatusCode::OK);
+    // A person's token names the application.
+    claims["client_id"] = json!(CLIENT);
+    let person = provider.sign("at+jwt", &claims);
+    assert_eq!(send(&program_with(auth()), bearer(&person)).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_login_that_comes_to_nothing_ends_in_something_readable() {
+    let provider = provider().await;
+    let auth = || Auth::new(relying(&provider), Arc::new(MemorySessions::new()));
+    let back = async |app: &Router, accept: &str, query: &str| {
+        let (_, headers, _) =
+            send(app, Request::get("/auth/login?next=/library%22%3E").body(Body::empty()).unwrap()).await;
+        let request = Request::get(format!("/auth/callback?{query}"))
+            .header(header::COOKIE, cookie(&headers, "kernoid-auth-login"))
+            .header(header::ACCEPT, accept);
+        send(app, request.body(Body::empty()).unwrap()).await
+    };
+    let app = program_with(auth());
+    let (status, headers, page) = back(&app, "text/html,*/*;q=0.8", "error=access_denied&state=x").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(headers[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/html"));
+    assert!(page.contains("cancelled") && page.contains("href=\"login?next=%2Flibrary%2522%253E\""), "{page}");
+    // Nothing of the address gets into the page.
+    let (_, _, page) = back(&app, "text/html", "error=%3Cscript%3E").await;
+    assert!(!page.contains("script"), "{page}");
+    let (_, headers, body) = back(&app, "*/*", "error=access_denied").await;
+    assert_eq!(headers[header::CONTENT_TYPE], "application/problem+json");
+    assert!(body.contains("access_denied"));
+
+    // Where the program says, a path or a URL.
+    for (after, url) in [
+        ("/welcome?from=login", "http://music.test/welcome?from=login&error="),
+        ("https://music.example.org/", "https://music.example.org/?error="),
+    ] {
+        let app = program_with(auth().with_after_failure(after));
+        for (query, error) in [("error=access_denied", "access_denied"), ("code=c&state=other", "invalid_request")] {
+            let (status, headers, _) = back(&app, "text/html", query).await;
+            assert_eq!(status, StatusCode::SEE_OTHER);
+            assert_eq!(headers[header::LOCATION], format!("{url}{error}"));
+        }
+    }
+    let app = program_with(Auth::new(relying(&provider), Arc::new(Broken)).with_after_failure("/welcome"));
+    let (_, headers) = log_in(&app, &provider, "/", "").await;
+    assert_eq!(headers[header::LOCATION], "http://music.test/welcome?error=temporarily_unavailable");
 }

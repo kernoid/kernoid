@@ -432,3 +432,64 @@ async fn the_program_completes_or_refuses_a_job_as_it_is_handed_out(db: Db) {
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(asked.0.lock().unwrap().iter().filter(|(id, ..)| *id == refused).count(), 2);
 }
+
+/// Whoever sends the token, until told otherwise.
+struct Door(std::sync::Mutex<Result<Option<String>, runner::Unavailable>>);
+
+impl runner::Runners for Door {
+    fn account<'a>(
+        &'a self,
+        _: &'a axum::http::HeaderMap,
+    ) -> kernoid_platform::jobs::worker::BoxFuture<'a, Result<Option<String>, runner::Unavailable>> {
+        let account = self.0.lock().unwrap().clone();
+        Box::pin(async move { account })
+    }
+}
+
+on_both!(a_runner_that_lost_its_role_while_it_waited_gets_no_job);
+async fn a_runner_that_lost_its_role_while_it_waited_gets_no_job(db: Db) {
+    let queue = Queue::new(db.clone());
+    let door = Arc::new(Door(std::sync::Mutex::new(Ok(Some("service:ci".into())))));
+    let asked = Arc::new(Asked::default());
+    let options = RunnerOptions { long_poll: Duration::from_secs(20), ..RunnerOptions::default() };
+    let results = Arc::new(MemoryResults::default());
+    let router = runner::router_with_handover(queue.clone(), door.clone(), results, asked.clone(), options);
+    let id = register(&router, &["linux"]).await;
+    let claim = format!("/runners/{id}/claim");
+    for (now, status) in
+        [(Ok(None), StatusCode::UNAUTHORIZED), (Err(runner::Unavailable), StatusCode::SERVICE_UNAVAILABLE)]
+    {
+        let waiting = {
+            let (router, claim) = (router.clone(), claim.clone());
+            tokio::spawn(async move { call(&router, "POST", &claim, TOKEN, json!({})).await })
+        };
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        *door.0.lock().unwrap() = now;
+        let job = queue.add_now(NewJob::new("process", json!({ "do": "complete" })).requires(["linux"])).await.unwrap();
+        assert_eq!(waiting.await.unwrap().0, status);
+        // As if it had not been claimed, and the program was not asked for its secret.
+        let view = queue.job(job.id).await.unwrap().unwrap();
+        assert_eq!((view.state, view.attempts, view.worker), (State::Ready, 0, None));
+        assert!(asked.0.lock().unwrap().is_empty());
+        *door.0.lock().unwrap() = Ok(Some("service:ci".into()));
+        assert_eq!(call(&router, "POST", &claim, TOKEN, json!({})).await.1["attempt"], json!(1));
+        asked.0.lock().unwrap().clear();
+    }
+}
+
+on_both!(the_job_of_a_runner_that_is_gone_goes_to_the_next);
+async fn the_job_of_a_runner_that_is_gone_goes_to_the_next(db: Db) {
+    let queue = Queue::new(db.clone());
+    let options =
+        RunnerOptions { lease: Duration::from_secs(1), long_poll: Duration::from_secs(10), ..RunnerOptions::default() };
+    let tokens = Arc::new(StaticTokens::new().with(TOKEN, "service:ci"));
+    let router = runner::router(queue.clone(), tokens, Arc::new(MemoryResults::default()), options);
+    let job = queue.add_now(NewJob::new("process", json!({})).requires(["linux"]).max_attempts(2)).await.unwrap().id;
+    let gone = register(&router, &["linux"]).await;
+    assert_eq!(claim(&router, &gone).await, 1);
+    // No worker runs, and no heartbeat comes: the next runner gets it.
+    let next = register(&router, &["linux"]).await;
+    assert_eq!(claim(&router, &next).await, 2);
+    let view = queue.job(job).await.unwrap().unwrap();
+    assert_eq!((view.state, view.worker), (State::Running, Some(format!("runner:{next}"))));
+}

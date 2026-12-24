@@ -29,3 +29,8 @@ pub mod relying;
 pub mod sessions;
 #[cfg(feature = "axum")]
 pub mod web;
+
+/// The README's example, compiled.
+#[cfg(all(doctest, feature = "axum", feature = "postgres"))]
+#[doc = include_str!("../README.md")]
+struct Readme;
