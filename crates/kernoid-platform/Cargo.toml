@@ -117,3 +117,7 @@ required-features = ["jobs", "sqlite"]
 [[test]]
 name = "webhooks"
 required-features = ["webhooks"]
+
+[[test]]
+name = "declared"
+required-features = ["access", "jobs", "notify", "privacy"]

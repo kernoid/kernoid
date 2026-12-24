@@ -125,7 +125,7 @@ pub use kept::{DbSessions, migrate, part};
 pub use kernoid_db;
 
 /// The migration of [`DbSessions`] for a program's own schema in PostgreSQL, with a history apart from the program's
-/// (`_kernoid_auth_migrations`): the first version of the table, which [`migrate`] takes over.
+/// (`_kernoid_auth_migrations`): the same table as [`migrate`] makes.
 #[cfg(feature = "postgres")]
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
@@ -153,7 +153,7 @@ mod kept {
         &PART
     }
 
-    /// Makes the sessions' table, or takes over the one that is there – once at start, by a role that may create tables.
+    /// Makes the sessions' table or brings it to the newest version – once at start, by a role that may create tables.
     pub async fn migrate(db: &Db) -> Result<Migrated, Error> {
         db.migrate(part()).await
     }

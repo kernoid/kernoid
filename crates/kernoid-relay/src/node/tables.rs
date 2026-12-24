@@ -13,7 +13,7 @@ pub fn part() -> &'static Part {
     &PART
 }
 
-/// Makes the nodes' tables, or takes over those that are there, as their owner. A program that builds kernoid in has them
+/// Makes the nodes' tables or brings them to the newest version, as their owner. A program that builds kernoid in has them
 /// from kernoid's migrations.
 pub async fn migrate(db: &Db) -> Result<Migrated, Error> {
     db.migrate(part()).await

@@ -329,7 +329,7 @@ time zones, schedules with a rule for missed runs, backoff, and a queue on devic
 `jobs` of `kernoid-platform` is a durable queue in the program's PostgreSQL or – with the feature `sqlite` – SQLite: a job added in the caller's transaction
 (`Queue::add`), claimed with leases and heartbeats, retried with backoff, keys (`dedupe`: one waiting job per key; `exclusive`: one at a time),
 schedules whose runs happen exactly once however many processes run, a `Worker` with `Handlers`. The program runs
-`jobs::migrate(&Db::from(pool))` as the owner of its schema; it makes the tables or takes over those `jobs::MIGRATOR` made. If the
+`jobs::migrate(&Db::from(pool))` as the owner of its schema; it makes the tables, the same as the migration in SQL `jobs::MIGRATOR` does. If the
 program serves with another role, that one gets its rights from the owner after each migration: `SELECT jobs_grant_runtime('<role>')`
 where `MIGRATOR` ran, `kernoid_db::postgres::PostgresDb::grant` otherwise. kernoid's own background work runs on it ([CLI]({{ '/cli/' | relative_url }}):
 `kernoid jobs`).

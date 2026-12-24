@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Sessions in PostgreSQL (set `DATABASE_URL` as for kernoid's other crates), in SQLite and in the process, the same tests
 //! for all: gone when expired, ended by a back-channel logout of their provider's login or of their subject. In a
-//! database they are kept by the hash of their id and over a restart, and the table of the version before is taken over.
+//! database they are kept by the hash of their id and over a restart, and the migration in SQL makes the same table.
 
 use std::sync::Arc;
 
@@ -90,24 +90,11 @@ async fn in_postgresql(pool: PgPool) {
     a_database_keeps_them(pool.into()).await;
 }
 
-/// The table and the sessions of the version before go on: nobody has to log in again.
+/// On the table the migration in SQL makes there is nothing left to do.
 #[sqlx::test(migrator = "MIGRATOR")]
-#[allow(clippy::disallowed_methods, reason = "what the version before wrote; the crate has no queries of its own")]
-async fn sessions_that_are_there_are_taken_over(pool: PgPool) {
-    let before = session("ada", "login-1", HOUR);
-    sqlx::query(
-        "INSERT INTO kernoid_auth_sessions (id_hash, principal, id_token, subject, provider_session, expires_at)
-         VALUES (sha256('cookie-before'), $1::jsonb, 'token', 'ada', 'login-1', now() + interval '1 hour')",
-    )
-    .bind(serde_json::to_string(&before.principal).unwrap())
-    .execute(&pool)
-    .await
-    .unwrap();
+async fn in_postgresql_after_the_migration_in_sql(pool: PgPool) {
     let db = Db::from(pool);
-    assert_eq!(migrate(&db).await.unwrap().versions, [1]);
-    let sessions = DbSessions::new(db.clone());
-    assert_eq!(sessions.get("cookie-before").await.unwrap().principal, before.principal);
-    assert_eq!(sessions.remove_logins(None, Some("login-1")).await.unwrap(), 1);
+    db.ready(part()).await.unwrap();
     a_database_keeps_them(db).await;
 }
 

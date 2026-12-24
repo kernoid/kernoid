@@ -82,8 +82,6 @@ CREATE TABLE push_subscriptions (
     -- What it was told last, per JMAP account and type (KPR 0019, 10.2):
     -- {"<account>": {"Email": "42", "EmailDelivery": "7"}}.
     sent              jsonb       NOT NULL DEFAULT '{}',
-    sent_state        text,
-    sent_inbox_uid    bigint,
     sent_at           timestamptz,
     created_at        timestamptz NOT NULL DEFAULT now(),
     CHECK ((p256dh IS NULL) = (auth IS NULL))
@@ -148,9 +146,18 @@ CREATE TABLE notify_notices (
     modseq         bigint      NOT NULL,
     FOREIGN KEY (program, kind) REFERENCES notify_kinds (program, kind)
 );
-CREATE INDEX notify_notices_inbox ON notify_notices (recipient, created DESC);
-CREATE INDEX notify_notices_dedupe ON notify_notices (recipient, program, kind, subject);
+-- Texts are ordered by their bytes, whatever the database was made with (KPR 0025, 3).
 CREATE INDEX notify_notices_by_program ON notify_notices (program, recipient, created);
+-- The inbox, newest first.
+CREATE INDEX notify_notices_newest ON notify_notices (recipient COLLATE "C", created DESC, id DESC);
+CREATE INDEX notify_notices_subject ON notify_notices
+    (recipient COLLATE "C", program COLLATE "C", kind COLLATE "C", subject COLLATE "C", created, id);
+-- What `Notification/changes` tells, in the order it happened.
+CREATE INDEX notify_notices_made ON notify_notices (recipient COLLATE "C", created_modseq, id);
+CREATE INDEX notify_notices_changed ON notify_notices (recipient COLLATE "C", modseq, id);
+-- What is cleaned up.
+CREATE INDEX notify_notices_expiring ON notify_notices (expires) WHERE expires IS NOT NULL;
+CREATE INDEX notify_notices_archived ON notify_notices (archived_at) WHERE archived_at IS NOT NULL;
 
 -- Notices destroyed, for `Notification/changes`; pruned with the journal.
 CREATE TABLE notify_destroyed (
@@ -160,11 +167,15 @@ CREATE TABLE notify_destroyed (
     at        timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (recipient, id)
 );
+CREATE INDEX notify_destroyed_changed ON notify_destroyed (recipient COLLATE "C", modseq, id);
+CREATE INDEX notify_destroyed_old ON notify_destroyed (at);
 
 -- Each channel of a notice (KPR 0019, 2): `waiting` until `due`, `collected` into the next collection, then `sent` – or
 -- `undelivered` once given up, `dropped` when it expired or the channel was switched off before it went.
 CREATE TABLE notify_deliveries (
     notice_id uuid        NOT NULL REFERENCES notify_notices (id) ON DELETE CASCADE,
+    -- Whose the notice is, so that what is due to somebody is found without their notices.
+    recipient text        NOT NULL,
     channel   text        NOT NULL CHECK (channel IN ('push', 'mail')),
     state     text        NOT NULL CHECK (state IN ('waiting', 'collected', 'sent', 'undelivered', 'dropped')),
     due       timestamptz NOT NULL,
@@ -174,6 +185,11 @@ CREATE TABLE notify_deliveries (
     PRIMARY KEY (notice_id, channel)
 );
 CREATE INDEX notify_deliveries_due ON notify_deliveries (due) WHERE state IN ('waiting', 'collected');
+CREATE INDEX notify_deliveries_recipient ON notify_deliveries (recipient COLLATE "C", due)
+    WHERE state IN ('waiting', 'collected');
+-- The mails of the last hour.
+CREATE INDEX notify_deliveries_mailed ON notify_deliveries (recipient COLLATE "C", updated)
+    WHERE channel = 'mail' AND state = 'sent';
 
 -- Preferences (KPR 0019, 1.3) by layer: a tenant's defaults (in kernoid the projection of its events) and a recipient's
 -- own. An empty program or kind is every program or kind.
@@ -252,6 +268,7 @@ CREATE TABLE privacy_records (
     held         jsonb       NOT NULL,
     done_at      timestamptz NOT NULL
 );
+CREATE INDEX privacy_records_by_done ON privacy_records (instance_id, owner, done_at);
 
 -- Read model of the events of requests (aggregate `privacy_request`; KPR 0020, 4.1).
 CREATE TABLE privacy_requests (
@@ -277,7 +294,10 @@ CREATE TABLE privacy_requests (
     attempts          integer     NOT NULL DEFAULT 0,
     last_error        text
 );
-CREATE INDEX privacy_requests_open ON privacy_requests (state, state_since) WHERE state NOT IN ('done', 'withdrawn');
+-- What is to be carried out, and the exports whose links have expired.
+CREATE INDEX privacy_requests_pending ON privacy_requests (state_since, id)
+    WHERE state IN ('requested', 'checked', 'waiting', 'restricted', 'erasing', 'working');
+CREATE INDEX privacy_requests_expiring ON privacy_requests (export_expires_at) WHERE export_object IS NOT NULL;
 CREATE INDEX privacy_requests_by_owner ON privacy_requests (instance_id, owner, requested_at);
 -- Looking for what restricts a subject, and for the exports to remove with them.
 CREATE INDEX privacy_requests_by_subject ON privacy_requests (instance_id, subject, requested_at);
@@ -290,7 +310,7 @@ CREATE TABLE privacy_holds (
     owner       uuid        NOT NULL,
     covers_type text        NOT NULL CHECK (covers_type IN ('object', 'kind', 'subject')),
     covers_id   text        NOT NULL,
-    -- For an object: the kind of data it is of, if that is known.
+    -- For an object: the kind of data it is of; NULL if no store knew it when the hold was set.
     object_kind text,
     reason      text        NOT NULL,
     ends_at     timestamptz,
@@ -298,7 +318,7 @@ CREATE TABLE privacy_holds (
     set_at      timestamptz NOT NULL,
     lifted_at   timestamptz
 );
-CREATE INDEX privacy_holds_by_owner ON privacy_holds (instance_id, owner) WHERE lifted_at IS NULL;
+CREATE INDEX privacy_holds_set ON privacy_holds (instance_id, owner, set_at);
 -- One look per change, of a tenant: next to nothing where there is no hold.
 CREATE INDEX privacy_holds_by_tenant ON privacy_holds (owner) WHERE lifted_at IS NULL;
 

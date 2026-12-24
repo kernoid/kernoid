@@ -147,9 +147,6 @@ pub async fn tasks_changed(pool: &PgPool, account: Uuid, person: Uuid, since: i6
     .await?)
 }
 
-/// The `guest_change` of what was written before kernoid kept it: a guest reads the collection anew.
-const UNKNOWN: &str = "unknown";
-
 impl Groupware {
     /// The objects of `object_type` that changed after `since`, at most `max` of them (RFC 8620, 5.2): a
     /// change of more objects at once is [`GroupwareError::CannotCalculateChanges`]. A guest is told of `within` only – the collections it may read, and what is in them –
@@ -192,9 +189,6 @@ impl Groupware {
             return Err(GroupwareError::CannotCalculateChanges);
         }
         read.finish().await?;
-        if rows.iter().any(|row| row.change == UNKNOWN) {
-            return Err(GroupwareError::CannotCalculateChanges);
-        }
         let rows = rows
             .into_iter()
             .filter_map(|row| Some(Row { modseq: row.modseq, id: row.object_id, change: Change::parse(&row.change)? }))
@@ -254,9 +248,6 @@ impl Groupware {
             return Err(GroupwareError::CannotCalculateChanges);
         }
         read.finish().await?;
-        if rows.iter().any(|row| row.change == UNKNOWN) {
-            return Err(GroupwareError::CannotCalculateChanges);
-        }
         // The last change of each name counts: created then destroyed is removed, destroyed then created is changed.
         let mut last: BTreeMap<String, String> = BTreeMap::new();
         for row in rows {

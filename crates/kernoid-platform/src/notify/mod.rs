@@ -10,7 +10,7 @@
 //! - What happens to a notice is decided by the pure functions of [`policy`] from the kind's defaults, the tenant's
 //!   and the recipient's preferences; the deliveries it plans are stored and sent by jobs ([`Notify::with_jobs`]) or by
 //!   [`Notify::deliver_due`], each at least once.
-//! - It works in PostgreSQL and in SQLite alike (KPR 0025); [`migrate`] makes or takes over its tables.
+//! - It works in PostgreSQL and in SQLite alike (KPR 0025); [`migrate`] makes its tables.
 //! - The inbox has a journal of changes (`modseq`) for JMAP's `Notification/changes`.
 
 mod deliver;

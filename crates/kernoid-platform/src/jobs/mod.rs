@@ -10,8 +10,7 @@
 //! (`queue_*`) live in the database of the program's transactions, behind kernoid-db (KPR 0025, 3): [`migrate`] makes
 //! them and brings them up to date in either database. In PostgreSQL a program may go on running [`MIGRATOR`] in its
 //! schema (history table `_kernoid_jobs_migrations`) and granting its runtime role with
-//! `SELECT jobs_grant_runtime('<role>')` – both again with every new version; [`migrate`] then adds the index that
-//! came later.
+//! `SELECT jobs_grant_runtime('<role>')` – both again with every new version.
 
 use std::time::Duration;
 

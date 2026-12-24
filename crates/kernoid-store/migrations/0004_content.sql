@@ -10,8 +10,8 @@ CREATE TABLE tenant_keys (
     -- Nonce, then the key encrypted and authenticated with the main key, bound to tenant_id and number.
     wrapped    bytea       NOT NULL,
     -- Which main key wrapped it: 8 bytes derived from the main key, not the key itself. Lets `kernoid keys rewrap` find
-    -- what is still wrapped with a previous one. Without it the configured main keys are tried.
-    main_key   bytea       CHECK (main_key IS NULL OR length(main_key) = 8),
+    -- what is still wrapped with a previous one.
+    main_key   bytea       NOT NULL CHECK (length(main_key) = 8),
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, number)
 );
@@ -60,7 +60,6 @@ CREATE TABLE openpgp_keys (
     -- Retired keys decrypt what was encrypted to them; nothing is encrypted to them again.
     retired_at  timestamptz
 );
-CREATE INDEX openpgp_keys_by_account ON openpgp_keys (account_id) WHERE retired_at IS NULL;
 -- One key in use per account.
 CREATE UNIQUE INDEX openpgp_keys_one_current ON openpgp_keys (account_id) WHERE retired_at IS NULL;
 

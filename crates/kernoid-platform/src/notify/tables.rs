@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What notifications keep, declared for every database (KPR 0025, 3). Version 1 is what kernoid's
-//! migrations make in PostgreSQL (`0011_platform.sql`): tables that are there are taken over as they stand.
+//! What notifications keep, declared for every database (KPR 0025, 3). kernoid's migrations make the same
+//! tables in PostgreSQL (`0011_platform.sql`); a test holds the two together.
 
 use std::sync::{Arc, LazyLock};
 
@@ -15,7 +15,7 @@ pub fn part() -> &'static Part {
     &PART
 }
 
-/// Brings the tables to the newest version, as their owner – in kernoid after its own migrations. Processes of the
+/// Makes the tables or brings them to the newest version, as their owner – in kernoid after its own migrations. Processes of the
 /// version before go on meanwhile. A role that does not own the tables gets what it needs with
 /// `kernoid_grant_runtime` or, without kernoid's migrations, `kernoid_db::postgres::PostgresDb::grant`.
 pub async fn migrate(db: &Db) -> Result<Migrated> {
@@ -90,15 +90,37 @@ fn versions() -> Vec<Vec<Step>> {
         .field(Field::int("modseq"))
         .key(&["id"])
         .belongs_to("notify_recipients", &["recipient"])
-        .index(Index::new("by_program").up("program").up("recipient").up("created"));
+        .index(Index::new("by_program").up("program").up("recipient").up("created"))
+        // The inbox, newest first.
+        .index(Index::new("newest").up("recipient").down("created").down("id").bytewise())
+        .index(
+            Index::new("subject")
+                .up("recipient")
+                .up("program")
+                .up("kind")
+                .up("subject")
+                .up("created")
+                .up("id")
+                .bytewise(),
+        )
+        // What `changes` tells, each in the order it happened.
+        .index(Index::new("made").up("recipient").up("created_modseq").up("id").bytewise())
+        .index(Index::new("changed").up("recipient").up("modseq").up("id").bytewise())
+        // What is cleaned up.
+        .index(Index::new("expiring").up("expires").only(Only::present("expires")))
+        .index(Index::new("archived").up("archived_at").only(Only::present("archived_at")));
     let destroyed = Collection::new("notify_destroyed")
         .field(Field::text("recipient"))
         .field(Field::id("id"))
         .field(Field::int("modseq"))
         .field(Field::time("at"))
-        .key(&["recipient", "id"]);
+        .key(&["recipient", "id"])
+        .index(Index::new("changed").up("recipient").up("modseq").up("id").bytewise())
+        .index(Index::new("old").up("at"));
     let deliveries = Collection::new("notify_deliveries")
         .field(Field::id("notice_id"))
+        // Whose the notice is, so that what is due to somebody is found without their notices.
+        .field(Field::text("recipient"))
         // `push` or `mail`.
         .field(Field::text("channel"))
         // `waiting`, `collected`, `sent`, `undelivered` or `dropped`.
@@ -110,7 +132,17 @@ fn versions() -> Vec<Vec<Step>> {
         .field(Field::time("updated"))
         .key(&["notice_id", "channel"])
         .belongs_to("notify_notices", &["notice_id"])
-        .index(Index::new("due").up("due").only(open()));
+        .index(Index::new("due").up("due").only(open()))
+        .index(Index::new("recipient").up("recipient").up("due").only(open()).bytewise())
+        // The mails of the last hour.
+        .index(
+            Index::new("mailed")
+                .up("recipient")
+                .up("updated")
+                .only(Only::is("channel", "mail"))
+                .only(Only::is("state", "sent"))
+                .bytewise(),
+        );
     let preferences = Collection::new("notify_preferences")
         // `tenant` or `recipient`.
         .field(Field::text("scope"))
@@ -128,39 +160,6 @@ fn versions() -> Vec<Vec<Step>> {
         .field(Field::time("created"))
         .key(&["token_hash"])
         .index(Index::new("created").up("created"));
-    let add = |to, index| Step::AddIndex { to, index };
-    vec![
-        [kinds, recipients, notices, destroyed, deliveries, preferences, unsubscribe]
-            .into_iter()
-            .map(Step::Create)
-            .collect(),
-        vec![
-            // Whose it is, so that what is due to somebody is found without their notices.
-            Step::AddField { to: "notify_deliveries", field: Field::text("recipient").optional() },
-            add("notify_deliveries", Index::new("recipient").up("recipient").up("due").only(open())),
-            // The mails of the last hour.
-            add(
-                "notify_deliveries",
-                Index::new("mailed")
-                    .up("recipient")
-                    .up("updated")
-                    .only(Only::is("channel", "mail"))
-                    .only(Only::is("state", "sent")),
-            ),
-            // The inbox, newest first.
-            add("notify_notices", Index::new("newest").up("recipient").down("created").down("id")),
-            add(
-                "notify_notices",
-                Index::new("subject").up("recipient").up("program").up("kind").up("subject").up("created").up("id"),
-            ),
-            // What `changes` tells, each in the order it happened.
-            add("notify_notices", Index::new("made").up("recipient").up("created_modseq").up("id")),
-            add("notify_notices", Index::new("changed").up("recipient").up("modseq").up("id")),
-            add("notify_destroyed", Index::new("changed").up("recipient").up("modseq").up("id")),
-            // What is cleaned up.
-            add("notify_notices", Index::new("expiring").up("expires").only(Only::present("expires"))),
-            add("notify_notices", Index::new("archived").up("archived_at").only(Only::present("archived_at"))),
-            add("notify_destroyed", Index::new("old").up("at")),
-        ],
-    ]
+    let all = [kinds, recipients, notices, destroyed, deliveries, preferences, unsubscribe];
+    vec![all.into_iter().map(Step::Create).collect()]
 }
