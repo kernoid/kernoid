@@ -3,7 +3,7 @@
 #![allow(unused_macros, unused_imports, dead_code, reason = "not every test file uses all of it")]
 
 /// `on_both!(name)` runs the function `name(db: Db)` as a test in PostgreSQL – on the tables the program's migrations
-/// made, taken over by `jobs::migrate` – and, with the feature `sqlite`, on a new file. `on_both!(access: name)` does it
+/// made, looked at by `jobs::migrate` – and, with the feature `sqlite`, on a new file. `on_both!(access: name)` does it
 /// with the tables of another part, `on_both!(notify: name after kernoid_store::MIGRATOR)` after those migrations.
 macro_rules! on_both {
     ($name:ident) => {

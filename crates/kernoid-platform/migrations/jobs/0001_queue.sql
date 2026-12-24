@@ -39,6 +39,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS queue_jobs_exclusive ON queue_jobs (key)
 CREATE UNIQUE INDEX IF NOT EXISTS queue_jobs_runs ON queue_jobs (schedule, scheduled_for) WHERE schedule IS NOT NULL;
 CREATE INDEX IF NOT EXISTS queue_jobs_due ON queue_jobs (priority DESC, run_at) WHERE state = 'ready';
 CREATE INDEX IF NOT EXISTS queue_jobs_leases ON queue_jobs (lease_until) WHERE state = 'running';
+-- Counting the jobs of a state and kind, and paging through them; texts by their bytes (KPR 0025, 3).
+CREATE INDEX IF NOT EXISTS queue_jobs_kinds ON queue_jobs (state COLLATE "C", kind COLLATE "C", id);
 CREATE INDEX IF NOT EXISTS queue_jobs_finished ON queue_jobs (finished_at) WHERE state IN ('done', 'cancelled');
 
 CREATE TABLE IF NOT EXISTS queue_schedules (

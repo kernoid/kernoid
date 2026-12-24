@@ -88,10 +88,10 @@ the collection `kernoid_db_versions`.
   made in PostgreSQL without blocking writers. `Step::Fill` computes a new field from the object, a few hundred at a time.
 - **Programs of the version before keep working meanwhile.** What takes something away (`RemoveField`, `RemoveIndex`,
   `Remove`) therefore belongs in a release after the last one that needs it.
-- **Tables that are there already are taken over as they stand** if they are what the first version declares: `migrate`
-  compares columns, kinds, keys and indexes before it makes anything, and says what differs. Nothing is copied. Checks and
-  defaults the older table has besides stay. On such a table a text index of the database's own collation serves
-  equality, not order; `Step::AddIndex` makes one that serves both.
+- **Tables that are there already are used as they stand** if they are what the first version declares – made by a migration
+  in SQL, say: `migrate` compares columns, kinds, keys and indexes before it makes anything, and says what differs. Nothing
+  is copied. Checks and defaults the table has besides stay. On such a table a text index of the database's own collation
+  serves equality, not order; one declared `bytewise()` (`COLLATE "C"` in SQL) and those of `Step::AddIndex` serve both.
 - The owner of the tables migrates. In PostgreSQL `PostgresDb::grant(&part, role)` gives a role without ownership what it
   needs; `db.ready(&part)` checks at start that everything is there.
 
@@ -129,12 +129,12 @@ The queue of kernoid-platform (`jobs`) was moved first; read it beside this list
    - A join: read by key what the first find names, or keep the field in both collections.
    - `OFFSET`: go on after the last key.
    - A sequence: the next number under the `lock` of the object that owns the list. Programs of the version before go on
-     taking theirs from the sequence: choose numbers that never meet its (access uses negative ones), or move the reading
-     and the writing in two releases.
+     taking theirs from the sequence: choose numbers that never meet its, or move the reading and the writing in two
+     releases.
    - Arithmetic beyond adding a number: `lock`, compute in Rust, `change`.
    - `INSERT … ON CONFLICT DO UPDATE`: `lock`; if nothing is there `insert`, and if that says no, `lock` again.
 2. **Declare version 1 exactly as the released migration made it** – names, kinds, optional or not, indexes with their
-   `only` – so that existing installations are taken over. An index `due` of `queue_jobs` is called `queue_jobs_due` in the
+   `only` – so that the tables of existing installations fit. An index `due` of `queue_jobs` is called `queue_jobs_due` in the
    database. Defaults are literals: what was `DEFAULT now()` is set by the part. New indexes and fields are version 2.
 3. **Change the constructor** to `new(db: impl Into<Db>)` and the functions that took a connection to `transaction: impl
    Into<Tx<'_>>` with `self.db.lend(transaction)?`: callers with a pool, a connection or a transaction of sqlx compile as before.
@@ -142,8 +142,8 @@ The queue of kernoid-platform (`jobs`) was moved first; read it beside this list
 5. **Errors:** `Error::Taken` is a unique index that refused a `change`; `Error::Again` is for `transaction!`, which needs the part's
    error to implement `Retry`.
 6. **Texts from outside** may hold NUL: replace or refuse them before they are stored.
-7. **Run the part's tests on both databases** (`tests/common` of kernoid-platform has `on_both!`), add one that takes over
-   the released tables, and look at the plans of the queries that run often (`PostgresDb::explain`, `SqliteDb::explain`).
+7. **Run the part's tests on both databases** (`tests/common` of kernoid-platform has `on_both!`), add one that finds
+   the released tables to be the ones declared, and look at the plans of the queries that run often (`PostgresDb::explain`, `SqliteDb::explain`).
 
 ## Another database
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The grants, every test in PostgreSQL and in SQLite (set `DATABASE_URL` as for kernoid's other crates): writes admitted
 //! in the caller's transaction, revisions without gaps in the order of commits, questions as of a revision, the history,
-//! pruning, waking – and, in PostgreSQL, tables of a version before and the runtime role's grants.
+//! pruning, waking – and, in PostgreSQL, the tables of the migration in SQL and the runtime role's grants.
 
 mod common;
 

@@ -147,8 +147,8 @@ pub struct Index {
     pub unique: bool,
     pub only: Vec<Only>,
     /// Whether the index itself says that texts are ordered by their bytes, as one that was added ([`Step::AddIndex`])
-    /// does. One made with its table has the order of the columns – in a table older than `kernoid-db` whatever the
-    /// database was made with: such an index is good for equality, not for ranges of texts.
+    /// always does. Otherwise one made with its table has the order of the columns – in a table a migration in SQL made,
+    /// whatever the database was made with: such an index is good for equality, not for ranges of texts.
     pub bytewise: bool,
 }
 
@@ -175,6 +175,11 @@ impl Index {
     pub fn only(mut self, only: Only) -> Index {
         self.only.push(only);
         self
+    }
+
+    /// Orders its texts by their bytes also where the columns do not; see [`Index::bytewise`].
+    pub fn bytewise(self) -> Index {
+        Index { bytewise: true, ..self }
     }
 }
 
@@ -457,7 +462,7 @@ pub type Fill = for<'a> fn(
 /// One thing a version does. Each is safe to do again, so a migration that was cut off goes on where it was.
 #[derive(Clone)]
 pub enum Step {
-    /// A new collection – or one that is there from before `kernoid-db`, taken over if it fits.
+    /// A new collection – or one that is there already, made by a migration in SQL: then it has to fit.
     Create(Collection),
     /// A new field, optional or with a default: programs of the version before go on writing without it.
     AddField {

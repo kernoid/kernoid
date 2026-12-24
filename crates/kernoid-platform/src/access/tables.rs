@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What the grants keep, declared for every database (KPR 0025, 3). Version 1 is what
-//! `migrations/access/0001_access.sql` makes in PostgreSQL: grants that are there are taken over as they stand.
+//! What the grants keep, declared for every database (KPR 0025, 3). `migrations/access/0001_access.sql` makes
+//! the same tables in PostgreSQL; a test holds the two together.
 
 use std::sync::{Arc, LazyLock};
 
@@ -15,8 +15,8 @@ pub fn part() -> &'static Part {
     &PART
 }
 
-/// Brings the grants' tables to the newest version, as their owner – in SQLite all of them, in PostgreSQL also those
-/// [`super::MIGRATOR`] made, which it takes over. A role that does not own the tables gets what it needs with
+/// Makes the grants' tables or brings them to the newest version, as their owner; those [`super::MIGRATOR`] made are
+/// version 1. A role that does not own the tables gets what it needs with
 /// `access_grant_runtime` or, without that migration, `kernoid_db::postgres::PostgresDb::grant`.
 pub async fn migrate(db: &Db) -> Result<Migrated, GrantsError> {
     let migrated = db.migrate(part()).await?;

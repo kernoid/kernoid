@@ -500,7 +500,7 @@ On `kernoid-base` and `kernoid-crypt` only.
 
 On `kernoid-access` and the database interface (KPR 0025, 3), in PostgreSQL or SQLite, without kernoid's event store or
 accounts, so that a program without kernoid's server can use it. `access::migrate`, run by the owner of the program's
-schema, makes the tables.
+schema, makes the tables; in PostgreSQL the migration `access::MIGRATOR` makes the same.
 
 | Table | Holds |
 |---|---|
