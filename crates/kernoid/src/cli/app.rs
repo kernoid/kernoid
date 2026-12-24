@@ -112,7 +112,7 @@ pub(crate) async fn run(config: &Config, command: AppCommand) -> error::Result<(
             let (id, secret) = oidc.register_application(tenant, &new, OPERATOR).await?;
             println!("client_id:     {id}");
             if let Some(secret) = secret {
-                println!("client_secret: {secret}   (shown once)");
+                println!("secret:        {secret}   (shown once)");
             }
         }
         AppCommand::List { tenant } => {
@@ -141,7 +141,7 @@ pub(crate) async fn run(config: &Config, command: AppCommand) -> error::Result<(
         AppCommand::NewSecret { application, secret_stdin } => {
             let chosen = chosen_secret(secret_stdin)?;
             if let Some(secret) = oidc.new_client_secret(application, chosen.as_ref(), OPERATOR).await? {
-                println!("client_secret: {secret}   (shown once)");
+                println!("secret:        {secret}   (shown once)");
             }
         }
         AppCommand::Remove { application } => oidc.remove_application(application, OPERATOR).await?,

@@ -37,6 +37,7 @@ impl From<ServiceAccountInfo> for ServiceAccountView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewServiceAccount {
     name: String,
 }
@@ -62,6 +63,7 @@ impl From<ServiceSecretInfo> for ServiceSecretView {
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewServiceSecret {
     /// When the secret stops working; without, it works until it is removed. An account with an instance role needs one,
     /// at most a year ahead.

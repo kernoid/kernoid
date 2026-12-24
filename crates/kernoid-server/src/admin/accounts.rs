@@ -64,6 +64,7 @@ impl From<AccountInfo> for AccountDetails {
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewAccount {
     /// The login name; on a verified domain of the tenant.
     address: String,
@@ -73,6 +74,7 @@ pub(crate) struct NewAccount {
 }
 
 #[derive(Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct AccountChange {
     display_name: Option<String>,
     /// An alias of the account that becomes its login name; the former one stays as an alias.
@@ -96,6 +98,7 @@ impl AccountChange {
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewPassword {
     password: String,
 }
@@ -231,7 +234,9 @@ pub(crate) async fn recovery_copy(
 /// Changes an account – all of it or nothing: display name, login name, active state, password (needs
 /// `accounts.manage`; for the last three also every permission the account holds).
 #[utoipa::path(patch, path = "/v1/accounts/{id}", tag = "accounts", params(TenantHeader, IfMatchHeader),
-    request_body = AccountChange, responses((status = 200, body = AccountDetails), (status = 403, body = Problem),
+    request_body = AccountChange, responses((status = 200, body = AccountDetails),
+        (status = 204, description = crate::openapi::UNSEEN),
+        (status = 403, body = Problem),
         (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn change(
     State(state): State<AppState>,

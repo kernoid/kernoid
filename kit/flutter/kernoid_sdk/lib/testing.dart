@@ -16,7 +16,9 @@ import 'package:http/http.dart' as http;
 
 import 'kernoid_sdk.dart';
 
-const _rights = {'mayReadItems': true, 'mayWrite': true, 'mayShare': true, 'mayDelete': true};
+const _rights = {
+  'mayReadItems': true, 'mayUpdatePrivate': true, 'mayWrite': true, 'mayShare': true, 'mayDelete': true, //
+};
 
 /// kernoid's sorts and filters of a task query (KPR 0004, 15).
 const _taskSorts = {

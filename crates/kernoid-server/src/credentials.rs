@@ -123,6 +123,7 @@ impl From<(Uuid, String)> for LoginPurposeView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct StartPresentation {
     purpose: String,
     /// The wallet is on this device: it sends the browser back to `redirect` with a response code.
@@ -174,6 +175,7 @@ fn qr_code(uri: &str) -> Option<String> {
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct DcApiResponse {
     secret: String,
     /// The `data` of the credential `navigator.credentials.get` returned (`{"response": "<JWE>"}`).
@@ -186,6 +188,7 @@ pub(crate) struct DcApiResponse {
     Debug, Clone, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject,
 )]
 #[graphql(name = "CredentialIssuerSettings", input_name = "CredentialIssuerSettingsInput")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct IssuerSettingsView {
     /// `off`, `optional` or `required`: whether wallets must attest themselves.
     wallet_attestation: String,
@@ -216,6 +219,7 @@ impl TryFrom<IssuerSettingsView> for IssuerSettings {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct AuthorizationHandle {
     /// The handle the login UI got in its fragment (`#request=…`).
     request: String,
@@ -259,6 +263,7 @@ pub(crate) struct WalletRedirect {
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PresentationSecret {
     secret: String,
     /// On the same device: the `response_code` the wallet's redirect carried in its fragment.
@@ -317,6 +322,7 @@ impl From<CheckResult> for CheckResultView {
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PresentationLogin {
     secret: String,
     response_code: Option<String>,
@@ -326,6 +332,7 @@ pub(crate) struct PresentationLogin {
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct LinkPresentation {
     /// The presentation of a login purpose, done.
     presentation: String,
@@ -387,6 +394,7 @@ impl From<CredentialKeyInfo> for CredentialKeyView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewCredentialKey {
     /// `access` or `issuing`.
     purpose: String,
@@ -399,6 +407,7 @@ pub(crate) struct KeyRequestView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ChainImport {
     /// The certificates in PEM, leaf first; the leaf must certify the key.
     chain: String,
@@ -409,6 +418,7 @@ pub(crate) struct ChainImport {
     Debug, Clone, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject,
 )]
 #[graphql(name = "CredentialTrustSettings", input_name = "CredentialTrustInput")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct TrustBody {
     name: String,
     /// `dc+sd-jwt` or `mso_mdoc`.
@@ -444,6 +454,7 @@ pub(crate) struct TrustView {
     Debug, Clone, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject,
 )]
 #[graphql(name = "CredentialTrustedList", input_name = "CredentialTrustedListInput")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct TrustedListView {
     /// The list's HTTPS address.
     url: String,
@@ -535,6 +546,7 @@ impl From<TrustBody> for TrustSettings {
     Debug, Clone, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject,
 )]
 #[graphql(name = "CredentialPurposeSettings", input_name = "CredentialPurposeInput")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PurposeBody {
     name: String,
     /// `login` or `check`.
@@ -606,6 +618,7 @@ impl TryFrom<PurposeBody> for PurposeSettings {
     Debug, Clone, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject,
 )]
 #[graphql(name = "CredentialTypeSettings", input_name = "CredentialTypeInput")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct TypeBody {
     /// A slug: lower-case letters, digits and `-`; part of `vct` and doctype, never changed.
     name: String,
@@ -661,6 +674,7 @@ impl From<TypeBody> for TypeSettings {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewOffer {
     account: String,
     credential_type: String,
@@ -776,12 +790,14 @@ impl From<DeferredInfo> for DeferredView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct DeferredDecision {
     /// Issue (`true`) or decline (`false`).
     approve: bool,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct StatusChange {
     /// 0 valid, 1 revoked (for good), 2 suspended.
     status: u8,
@@ -852,7 +868,7 @@ pub(crate) async fn new_type(oidc: &Oidc, admin: &Admin, settings: &TypeSettings
 // ---- Presentations in the browser ----
 
 /// The purposes of the instance's tenants that log in with a credential – what the login UI offers.
-#[utoipa::path(get, path = "/v1/credentials/logins", tag = "credentials",
+#[utoipa::path(get, path = "/v1/credentials/logins", tag = "credentials", security(()),
     responses((status = 200, body = [LoginPurposeView])))]
 pub(crate) async fn logins(State(state): State<AppState>, CurrentInstance(instance): CurrentInstance) -> Response {
     respond_oidc(state.oidc.login_purposes(instance.id).await, |list| {
@@ -861,7 +877,7 @@ pub(crate) async fn logins(State(state): State<AppState>, CurrentInstance(instan
 }
 
 /// Starts a presentation for a purpose: open `uri` on this device, or show it as a QR code; keep `secret`.
-#[utoipa::path(post, path = "/v1/credentials/presentations", tag = "credentials", request_body = StartPresentation,
+#[utoipa::path(post, path = "/v1/credentials/presentations", tag = "credentials", security(()), request_body = StartPresentation,
     responses((status = 201, body = StartedView), (status = 404, body = Problem)))]
 pub(crate) async fn start(
     State(state): State<AppState>,
@@ -879,7 +895,7 @@ pub(crate) async fn start(
 }
 
 /// The answer the browser got from the Digital Credentials API, verified against the origins the request named.
-#[utoipa::path(post, path = "/v1/credentials/presentations/{id}/dc-api", tag = "credentials",
+#[utoipa::path(post, path = "/v1/credentials/presentations/{id}/dc-api", tag = "credentials", security(()),
     request_body = DcApiResponse, responses((status = 204), (status = 400, body = Problem), (status = 404, body = Problem)))]
 pub(crate) async fn dc_api(
     State(state): State<AppState>,
@@ -892,7 +908,7 @@ pub(crate) async fn dc_api(
 }
 
 /// A wallet's authorization waiting for the person – what the login UI shows before asking.
-#[utoipa::path(post, path = "/v1/credentials/authorization", tag = "credentials", request_body = AuthorizationHandle,
+#[utoipa::path(post, path = "/v1/credentials/authorization", tag = "credentials", security(()), request_body = AuthorizationHandle,
     responses((status = 200, body = AuthorizationInfoView), (status = 404, body = Problem)))]
 pub(crate) async fn authorization(
     State(state): State<AppState>,
@@ -920,7 +936,7 @@ pub(crate) async fn approve_authorization(
 }
 
 /// The person declines: the wallet gets `access_denied`.
-#[utoipa::path(post, path = "/v1/credentials/authorization/decline", tag = "credentials",
+#[utoipa::path(post, path = "/v1/credentials/authorization/decline", tag = "credentials", security(()),
     request_body = AuthorizationHandle, responses((status = 200, body = WalletRedirect), (status = 404, body = Problem)))]
 pub(crate) async fn decline_authorization(
     State(state): State<AppState>,
@@ -941,7 +957,7 @@ pub(crate) fn state_name(state: TxState) -> &'static str {
 }
 
 /// Where a presentation stands – for the browser waiting for the wallet.
-#[utoipa::path(post, path = "/v1/credentials/presentations/{id}/state", tag = "credentials",
+#[utoipa::path(post, path = "/v1/credentials/presentations/{id}/state", tag = "credentials", security(()),
     request_body = PresentationSecret, responses((status = 200, body = StateView), (status = 404, body = Problem)))]
 pub(crate) async fn state(
     State(state): State<AppState>,
@@ -956,7 +972,7 @@ pub(crate) async fn state(
 }
 
 /// The claims of a check, once.
-#[utoipa::path(post, path = "/v1/credentials/presentations/{id}/result", tag = "credentials",
+#[utoipa::path(post, path = "/v1/credentials/presentations/{id}/result", tag = "credentials", security(()),
     request_body = PresentationSecret, responses((status = 200, body = CheckResultView), (status = 404, body = Problem)))]
 pub(crate) async fn result(
     State(state): State<AppState>,
@@ -972,7 +988,7 @@ pub(crate) async fn result(
 }
 
 /// A session for the account the presented credential is linked to – once.
-#[utoipa::path(post, path = "/v1/credentials/presentations/{id}/session", tag = "credentials",
+#[utoipa::path(post, path = "/v1/credentials/presentations/{id}/session", tag = "credentials", security(()),
     request_body = PresentationLogin, responses(
         (status = 201, body = SessionCreated),
         (status = 401, description = "no account is linked to the credential", body = Problem),

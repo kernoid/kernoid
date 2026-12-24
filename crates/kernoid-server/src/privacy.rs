@@ -153,6 +153,7 @@ impl PrivacyRequestView {
 
 #[derive(Debug, Deserialize, utoipa::ToSchema, async_graphql::InputObject)]
 #[graphql(name = "NewPrivacyRequest")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewPrivacyRequest {
     /// The account it is about: a person's, of the tenant.
     account: String,
@@ -211,6 +212,7 @@ impl PrivacyHoldView {
 
 #[derive(Debug, Deserialize, utoipa::ToSchema, async_graphql::InputObject)]
 #[graphql(name = "NewPrivacyHold")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewPrivacyHold {
     /// Everything kept about this account; one of `account`, `kind` and `object` is given.
     account: Option<String>,
@@ -246,6 +248,7 @@ impl PrivacyRetentionView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PrivacyRetentionDays {
     /// Kept at least this long.
     minimum_days: Option<u32>,
@@ -256,6 +259,7 @@ pub(crate) struct PrivacyRetentionDays {
 /// The periods of requests in a tenant, in days.
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject)]
 #[graphql(name = "PrivacyPeriods", input_name = "PrivacyPeriodsInput")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PrivacyPeriodsView {
     /// By when each kind of request is to be done; null: no due date.
     export_due_days: Option<u32>,
@@ -320,6 +324,7 @@ impl PrivacyPeriodsView {
 /// What the people of a tenant may ask for themselves.
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject)]
 #[graphql(name = "PrivacyOwnRequests", input_name = "PrivacyOwnRequestsInput")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PrivacyOwnRequestsView {
     /// Whether they may ask for their own erasure; they may unless it is switched off. Administrators can erase either
     /// way, and an export of one's own can always be asked for.
@@ -363,6 +368,7 @@ impl ConsentTextView {
 
 #[derive(Debug, Deserialize, utoipa::ToSchema, async_graphql::InputObject)]
 #[graphql(name = "NewConsentText")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewConsentText {
     /// The id of the text: an existing one gets its next version.
     id: String,
@@ -405,6 +411,7 @@ impl From<consent::Decision> for ConsentDecisionView {
 
 #[derive(Debug, Deserialize, utoipa::ToSchema, async_graphql::InputObject)]
 #[graphql(name = "NewConsentDecision")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewConsentDecision {
     text: String,
     version: u32,
@@ -1429,6 +1436,7 @@ pub(crate) async fn list_own(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct OwnPrivacyRequest {
     /// `export` or `erase`.
     kind: String,

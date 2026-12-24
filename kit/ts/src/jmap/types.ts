@@ -48,7 +48,7 @@ export const CALENDARS = "urn:ietf:params:jmap:calendars";
 export const CONTACTS = "urn:ietf:params:jmap:contacts";
 export const TASKS = "urn:ietf:params:jmap:tasks";
 export const TASKS_PARSE = "urn:ietf:params:jmap:tasks:parse";
-export const FILENODE = "urn:ietf:params:jmap:filenode";
+export const FILES = "urn:ietf:params:jmap:filenode";
 export const PRINCIPALS = "urn:ietf:params:jmap:principals";
 export const BLOB = "urn:ietf:params:jmap:blob";
 
@@ -163,6 +163,29 @@ export interface CopyResult<T> {
   newState: State;
   created?: Record<string, Partial<T> & { id: Id }> | null;
   notCreated?: Record<string, SetErrorDetails> | null;
+}
+
+/** A device to be woken, as it is read (RFC 8620, 7.2): never its `url` and `keys`. */
+export interface PushSubscriptionView {
+  id: Id;
+  deviceClientId: string;
+  /** Null until the device has set the one it was sent. */
+  verificationCode: string | null;
+  /** At most 7 days ahead; set it again to go on. */
+  expires: string;
+  /** Null for all. */
+  types: string[] | null;
+}
+
+export interface PushSubscriptionCreate {
+  /** The app on this device, by a name of its own that stays. */
+  deviceClientId: string;
+  /** Where the push service takes messages for it. */
+  url: string;
+  /** `p256dh` and `auth` of the browser's subscription: messages are encrypted to them. */
+  keys?: Record<string, string> | null | undefined;
+  expires?: string | null;
+  types?: readonly string[] | null;
 }
 
 export interface FilterOperator<F> {

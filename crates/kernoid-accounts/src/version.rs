@@ -277,6 +277,11 @@ impl Versioned {
         Self::setting(("tenant", tenant), &["tenant.default_mail_quota_set"], json!({}))
     }
 
+    /// What the tenant's spaces on the relay may take together.
+    pub fn relay_quota(tenant: Uuid) -> Self {
+        Self::setting(("tenant", tenant), &["tenant.relay_quota_set"], json!({}))
+    }
+
     pub fn mail_retention(tenant: Uuid) -> Self {
         Self::setting(("tenant", tenant), &["tenant.mail_retention_set"], json!({}))
     }

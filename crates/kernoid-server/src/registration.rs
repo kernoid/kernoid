@@ -28,7 +28,7 @@ pub(crate) struct RegistrationOptionsView {
 }
 
 /// What registering offers at this instance; the providers to register with are at `/v1/login-providers`.
-#[utoipa::path(get, path = "/v1/registration", tag = "login", responses((status = 200, body = RegistrationOptionsView)))]
+#[utoipa::path(get, path = "/v1/registration", tag = "login", security(()), responses((status = 200, body = RegistrationOptionsView)))]
 pub(crate) async fn options(State(state): State<AppState>, CurrentInstance(instance): CurrentInstance) -> Response {
     match state.identity.registration_options(instance.id).await {
         Ok(options) => Json(RegistrationOptionsView {
@@ -43,6 +43,7 @@ pub(crate) async fn options(State(state): State<AppState>, CurrentInstance(insta
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewRegistrationBody {
     /// The code goes here; it becomes the verified contact address.
     email: String,
@@ -78,7 +79,7 @@ Er gilt einen Tag. Wenn Sie sich nicht \
 
 /// Starts a registration: checks it, refuses what is taken (`409`: log in instead), and sends a code to the email
 /// address. Nothing is stored as an account before the code is confirmed.
-#[utoipa::path(post, path = "/v1/registrations", tag = "login", request_body = NewRegistrationBody, responses(
+#[utoipa::path(post, path = "/v1/registrations", tag = "login", security(()), request_body = NewRegistrationBody, responses(
     (status = 202, body = RegistrationStarted),
     (status = 400, description = "not possible here, or not valid", body = Problem),
     (status = 409, description = "the address, username or email address is taken", body = Problem),
@@ -124,6 +125,7 @@ pub(crate) async fn begin(
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Confirmation {
     code: String,
 }
@@ -135,7 +137,7 @@ pub(crate) struct Registered {
 }
 
 /// Finishes a registration with the code from the message: the account is created.
-#[utoipa::path(post, path = "/v1/registrations/{id}/confirm", tag = "login", request_body = Confirmation, responses(
+#[utoipa::path(post, path = "/v1/registrations/{id}/confirm", tag = "login", security(()), request_body = Confirmation, responses(
     (status = 201, body = Registered),
     (status = 401, description = "wrong, expired or used code", body = Problem),
 ))]

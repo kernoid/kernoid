@@ -108,6 +108,7 @@ impl From<TenantPolicy> for TenantView {
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[schema(as = TenantSettings)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Change {
     /// Needs `tenant.manage`.
     name: Option<String>,
@@ -119,6 +120,7 @@ pub(crate) struct Change {
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[schema(as = TenantPolicy)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Policy {
     mfa_required: bool,
     /// 0 to 365; left out, it stays as it is.
@@ -126,16 +128,19 @@ pub(crate) struct Policy {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Switch {
     pub(crate) enabled: bool,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewDomain {
     domain: String,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Verification {
     /// Mark it verified without asking DNS – instance administrators only (`tenants.manage`).
     #[serde(default)]
@@ -165,7 +170,9 @@ pub(crate) async fn get(State(state): State<AppState>, AdminSession(admin): Admi
 /// Changes the tenant – all of it or nothing: its name (needs `tenant.manage`), whether logins need a second factor
 /// (needs `policies.manage`).
 #[utoipa::path(patch, path = "/v1/tenant", tag = "tenant", params(TenantHeader, IfMatchHeader), request_body = Change,
-    responses((status = 200, body = TenantView), (status = 403, body = Problem),
+    responses((status = 200, body = TenantView),
+        (status = 204, description = crate::openapi::UNSEEN),
+        (status = 403, body = Problem),
         (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn change(
     State(state): State<AppState>,
@@ -188,7 +195,9 @@ pub(crate) async fn change(
 /// Sets whether every login to an application of the tenant needs a second factor, and how long accounts without one
 /// may still log in (needs `policies.manage`).
 #[utoipa::path(put, path = "/v1/tenant/policy", tag = "tenant", params(TenantHeader, IfMatchHeader), request_body = Policy, responses(
-    (status = 200, body = TenantView), (status = 403, body = Problem),
+    (status = 200, body = TenantView),
+        (status = 204, description = crate::openapi::UNSEEN),
+        (status = 403, body = Problem),
 (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn set_policy(
     State(state): State<AppState>,
@@ -327,6 +336,7 @@ pub(crate) async fn set_service(
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct TenantLanguage {
     /// The language of the emails kernoid writes to accounts that chose none – `en` or `de`; null for English.
     language: Option<String>,
@@ -387,6 +397,7 @@ impl From<E2eRuleView> for E2eRule {
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject)]
 #[graphql(name = "EndToEndSettings", input_name = "EndToEndSettingsInput")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct E2ePolicyBody {
     /// Mail encrypted on arrival to the account's key.
     mail: E2eRuleView,
@@ -416,6 +427,7 @@ pub(crate) struct E2ePolicyView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RecoveryKeyBody {
     /// The OpenPGP public key an administrator's app made, base64 of its binary or armored form; its secret key stays
     /// with the administrators.
@@ -598,6 +610,7 @@ pub(crate) async fn verify_domain(
 
 #[cfg(feature = "data")]
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct DkimRotation {
     /// `rsa` (the default) or `ed25519`.
     #[serde(default)]

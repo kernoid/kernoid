@@ -176,6 +176,10 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   for one that is taken and for a reference to something that does not exist. A `404` without `errors` is about the
   object the path addresses first, and `refused` never has them: it is about what the objects are like, not the request.
   Usually one part is named, the first found; a client MUST NOT take the others for good.
+- **What is not known is refused.** A member of a request's body, or a parameter of its query, that the API description does
+  not have is `malformed` and named in `errors`: a misspelt `secret` would otherwise be a secret nobody knows. Answers
+  MAY get further members; a client MUST ignore those it does not know.
+- **The API description** names for every operation who may call it, what it takes and every status it answers with.
 - **GraphQL** says the same in `extensions`: `code`, `type`, `errors` (pointers name the arguments of the field, as
   GraphQL writes them: `#/displayName`), and `permission`, `service` and `retryAfter` where section 10.5 has them.
 - **Who may not, learns nothing.** The permission is checked before anything is looked up: without it the answer is
@@ -198,7 +202,7 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   - *Parts* have versions of their own: a role of one's own, a mail domain, a project's role, its grant to a tenant,
     a grant on files, a webhook, a hold and a rule of retention (KPR 0020, 5), a block of an account's sending an
     administrator set (KPR 0021, 3.1) – one a limit set has none. Removed and made again, a part has a new version.
-  - *Settings* too: the rules for logins, registration, encryption and each service, the language, quotas and retention,
+  - *Settings* too: the rules for logins, registration, encryption and each service, the language, quotas – the relay's too – and retention,
     a username, a contact address, the instance's registration tenant, the periods of requests and what people may ask for
     themselves (KPR 0020, 4.1), each
     limit (KPR 0021, 3.1). The retention of mail's Trash and Junk is one setting. One that was never set is at `"0"`, so
@@ -398,7 +402,7 @@ A secret kernoid gives out begins with a prefix, so that scanners recognise a le
 | `kat1.` | opaque access token |
 | `krt1.` | refresh token |
 | `kdc1.` | device code |
-| `kcs1.` | client secret of an application |
+| `kcs1.` | secret of an application |
 | `kss1.` | secret of a service account (KPR 0023, 5) |
 | `ksa1.` | token of a service account that administers (section 6) |
 | `kpl1.` | one-time link to set a password (KPR 0001, 3.1) |

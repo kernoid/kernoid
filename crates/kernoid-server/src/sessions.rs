@@ -61,6 +61,7 @@ where
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct CreateSession {
     /// The login name: an address of the account.
     address: String,
@@ -143,7 +144,7 @@ impl From<SessionInfo> for SessionView {
 }
 
 /// Logs in: checks address and password at the instance of this host and creates a session.
-#[utoipa::path(post, path = "/v1/sessions", tag = "sessions", request_body = CreateSession, responses(
+#[utoipa::path(post, path = "/v1/sessions", tag = "sessions", security(()), request_body = CreateSession, responses(
     (status = 201, body = SessionCreated),
     (status = 401, description = "address or password wrong", body = Problem),
     (status = 403, description = "the account or its tenant is deactivated", body = Problem),
@@ -260,6 +261,7 @@ pub(crate) async fn terminate_other(
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PasswordChange {
     current_password: String,
     new_password: String,
@@ -297,6 +299,7 @@ pub(crate) struct LanguageView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct LanguageChoice {
     /// `en`, `de`, or null for the tenant's.
     language: Option<String>,
@@ -342,6 +345,7 @@ pub(crate) async fn set_language(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Profile {
     display_name: String,
 }

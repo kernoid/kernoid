@@ -68,13 +68,16 @@ import {
   type CopyArgs,
   type CopyResult,
   CORE,
-  FILENODE,
+  FILES,
   type GetArgs,
   type GetResult,
+  type Id,
   MAIL,
   type ParseArgs,
   type ParseResult,
   PRINCIPALS,
+  type PushSubscriptionCreate,
+  type PushSubscriptionView,
   type QueryArgs,
   type QueryChangesArgs,
   type QueryChangesResult,
@@ -191,6 +194,15 @@ export interface OtherMethods {
   "Core/echo": { args: Record<string, unknown>; result: Record<string, unknown> };
   /** Copies blobs one may read into another account, where they are uploads (RFC 8620, 6.3). */
   "Blob/copy": { args: BlobCopyArgs; result: BlobCopyResult };
+  /** Wakes a closed app with Web Push (KPR 0019, 10). A subscription belongs to the login, not to an account. */
+  "PushSubscription/get": {
+    args: { ids?: readonly Id[] | null; properties?: readonly string[] };
+    result: Omit<GetResult<PushSubscriptionView>, "accountId" | "state">;
+  };
+  "PushSubscription/set": {
+    args: Omit<SetArgs<PushSubscriptionView, PushSubscriptionCreate>, "accountId" | "ifInState">;
+    result: Omit<SetResult<PushSubscriptionView>, "accountId" | "oldState" | "newState">;
+  };
   "Email/import": {
     args: EmailImportArgs;
     result: Pick<SetResult<Email>, "accountId" | "oldState" | "newState" | "created" | "notCreated">;
@@ -248,11 +260,21 @@ export type Selected<O, P extends string> = keyof O & string extends P
     ? Pick<O, Extract<keyof O, P | "id">>
     : Pick<O, Extract<keyof O, P | "id">> & { [K in Extract<P, `header:${string}`>]?: unknown };
 
+/** What `/get` answers of a type, with the properties asked for. */
+export type GetResultOf<T extends TypeName, P extends string = string> = GetResult<
+  string extends P ? ObjectOf<T> : Selected<ObjectOf<T>, P>
+>;
+/** What `get` takes besides the account: `ids` – without them all, where the type allows it –, `properties` and more. */
+export type GetOptionsOf<T extends TypeName> = Omit<GetArgs, "accountId" | "properties"> & Part<T, "getArgs", unknown>;
+/** What `query` takes besides the account: `filter`, `sort`, `position`, `limit` and more. */
+export type QueryOptionsOf<T extends TypeName> = Omit<QueryArgs<FilterOf<T>, SortOf<T>>, "accountId"> &
+  Part<T, "queryArgs", unknown>;
+
 export type ResultOf<M extends MethodName, P extends string = string> = M extends keyof OtherMethods
   ? OtherMethods[M]["result"]
   : Split<M> extends [infer T extends TypeName, infer K]
     ? K extends "get"
-      ? GetResult<string extends P ? ObjectOf<T> : Selected<ObjectOf<T>, P>>
+      ? GetResultOf<T, P>
       : K extends "changes"
         ? ChangesResult
         : K extends "set"
@@ -280,7 +302,7 @@ const CAPABILITY: Record<string, string> = {
   ParticipantIdentity: CALENDARS,
   AddressBook: CONTACTS,
   ContactCard: CONTACTS,
-  FileNode: FILENODE,
+  FileNode: FILES,
   TaskList: TASKS,
   Task: TASKS,
   TaskNotification: TASKS,

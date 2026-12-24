@@ -334,13 +334,13 @@ async fn projects_and_applications(pool: PgPool) {
     });
     let (status, created) = alice.send("POST", "/v1/applications", Some(new)).await;
     assert_eq!(status, StatusCode::CREATED);
-    assert!(created["client_secret"].as_str().unwrap().starts_with("kcs1."));
+    assert!(created["secret"].as_str().unwrap().starts_with("kcs1."));
     let application = created["id"].as_str().unwrap().to_owned();
     let change = json!({ "name": "Portal 2", "post_logout_redirect_uris": ["https://portal.firma.de/"] });
     assert_eq!(alice.status("PATCH", &format!("/v1/applications/{application}"), Some(change)).await, 200);
     let (status, secret) = alice.send("POST", &format!("/v1/applications/{application}/secret"), None).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(secret["client_secret"].as_str().unwrap().starts_with("kcs1."));
+    assert!(secret["secret"].as_str().unwrap().starts_with("kcs1."));
     let policy = Some(json!({ "mfa_required": true }));
     let (_, view) = alice.send("PUT", &format!("/v1/applications/{application}/policy"), policy.clone()).await;
     assert_eq!((view["name"].as_str(), view["mfa_required"].as_bool()), (Some("Portal 2"), Some(true)));
@@ -530,10 +530,10 @@ async fn graphql_administration(pool: PgPool) {
 
     let mutation = format!(
         r#"mutation {{ addApplication(project: "{project}", name: "Portal", kind: "public",
-            redirectUris: ["https://portal.firma.de/callback"]) {{ id clientSecret }} }}"#
+            redirectUris: ["https://portal.firma.de/callback"]) {{ id secret }} }}"#
     );
     let body = alice.graphql(&mutation).await;
-    assert_eq!(body["data"]["addApplication"]["clientSecret"], Value::Null);
+    assert_eq!(body["data"]["addApplication"]["secret"], Value::Null);
     let application = body["data"]["addApplication"]["id"].as_str().unwrap().to_owned();
     let mutation = format!(r#"mutation {{ updateApplication(id: "{application}", active: false) {{ active }} }}"#);
     assert_eq!(alice.graphql(&mutation).await["data"]["updateApplication"]["active"], false);

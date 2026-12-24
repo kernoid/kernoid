@@ -163,7 +163,9 @@ revision 19 – a draft, which may still change – and JMAP Sharing's principal
   2. each part of `partSize` bytes – the last has the rest – with `PUT` to the capability's `uploadUrl`, numbered from 0, in
      any order. A part whose connection broke is sent again; `UploadSession/get` says which are `received`, also to
      go on after a restart.
-  3. `UploadSession/finish` with the session's id: it answers the `blobId`. This takes as long as reading the file.
+  3. `UploadSession/finish` with `ids`, the sessions to finish: `{"accountId": "…", "ids": ["<session>"]}`. In the
+     answer, `finished` has the `blobId` under each session's id, `notFinished` why one could not be. This takes as
+     long as reading the file.
 
   A session is open for a day after the last part. A person has up to 32 of them in an account. The web app, the sync and
   the Rust SDK send files over 16 MiB (the sync over 8) this way.

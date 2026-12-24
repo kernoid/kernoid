@@ -38,7 +38,7 @@ pub(crate) struct LoginOptions {
 
 /// Where an address logs in: at an identity provider its domain is routed to, or with kernoid's own login. Says
 /// nothing about whether the account exists.
-#[utoipa::path(get, path = "/v1/login-options", tag = "login", params(AddressQuery),
+#[utoipa::path(get, path = "/v1/login-options", tag = "login", security(()), params(AddressQuery),
     responses((status = 200, body = LoginOptions)))]
 pub(crate) async fn login_options(
     State(state): State<AppState>,
@@ -55,6 +55,7 @@ pub(crate) async fn login_options(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct StartLogin {
     identity_provider: String,
     /// The OpenID Connect auth request to finish afterwards, if any.
@@ -71,7 +72,7 @@ pub(crate) struct StartedLogin {
 }
 
 /// Starts a login at an identity provider; answers with where to send the browser.
-#[utoipa::path(post, path = "/v1/idp-logins", tag = "login", request_body = StartLogin, responses(
+#[utoipa::path(post, path = "/v1/idp-logins", tag = "login", security(()), request_body = StartLogin, responses(
     (status = 200, body = StartedLogin),
     (status = 400, description = "the provider cannot be reached", body = Problem),
     (status = 404, description = "no such identity provider", body = Problem),
@@ -139,6 +140,7 @@ pub(crate) async fn callback(
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ExchangeLogin {
     /// What the login UI got after the callback: `<login id>.<code>`, usable once.
     login: String,
@@ -157,7 +159,7 @@ pub(crate) struct ExchangedLogin {
 }
 
 /// Exchanges the result of a login at an identity provider for a session – once.
-#[utoipa::path(post, path = "/v1/idp-logins/session", tag = "login", request_body = ExchangeLogin, responses(
+#[utoipa::path(post, path = "/v1/idp-logins/session", tag = "login", security(()), request_body = ExchangeLogin, responses(
     (status = 201, body = ExchangedLogin),
     (status = 401, description = "unknown, expired, used already or started in another browser", body = Problem),
 ))]
@@ -305,6 +307,7 @@ pub(crate) async fn logout(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Handoff {
     /// The one-time code from `/idp#link=…`.
     login: String,
@@ -324,7 +327,7 @@ pub(crate) struct LinkProposalView {
 
 /// What a provider login that found an account with its verified address proposes (KPR 0003, 3): log in to that
 /// account to link it – or, where registration is open, create a separate one. Does not use the code up.
-#[utoipa::path(post, path = "/v1/idp-logins/proposal", tag = "login", request_body = Handoff, responses(
+#[utoipa::path(post, path = "/v1/idp-logins/proposal", tag = "login", security(()), request_body = Handoff, responses(
     (status = 200, body = LinkProposalView),
     (status = 401, description = "unknown, expired, used already or started in another browser", body = Problem),
 ))]
@@ -370,7 +373,7 @@ pub(crate) async fn confirm_link(
 
 /// Creates a separate account for the provider login of a proposal instead of linking it, where registration is
 /// open, and logs it in.
-#[utoipa::path(post, path = "/v1/idp-logins/register", tag = "login", request_body = ExchangeLogin, responses(
+#[utoipa::path(post, path = "/v1/idp-logins/register", tag = "login", security(()), request_body = ExchangeLogin, responses(
     (status = 201, body = ExchangedLogin),
     (status = 400, description = "registering is not possible here", body = Problem),
     (status = 401, description = "unknown, expired, used already or started in another browser", body = Problem),
@@ -405,6 +408,7 @@ pub(crate) async fn register_instead(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct StartLink {
     identity_provider: String,
 }
@@ -511,7 +515,7 @@ pub(crate) async fn linkable_providers(
 }
 
 /// The providers offered to everyone on the login page ("Sign in with …").
-#[utoipa::path(get, path = "/v1/login-providers", tag = "login", responses((status = 200, body = [ProviderSummary])))]
+#[utoipa::path(get, path = "/v1/login-providers", tag = "login", security(()), responses((status = 200, body = [ProviderSummary])))]
 pub(crate) async fn open_providers(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,

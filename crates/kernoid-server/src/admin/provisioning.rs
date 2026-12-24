@@ -34,6 +34,7 @@ impl From<ScimTokenInfo> for ScimTokenView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewScimToken {
     /// E.g. the directory's name.
     name: String,

@@ -39,6 +39,7 @@ fn respond<T>(result: Result<T, MailAdminError>, ok: impl FnOnce(T) -> Response)
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewSharedMailbox {
     /// On a verified domain of the tenant.
     address: String,
@@ -95,6 +96,7 @@ impl From<mail_admin::MailOverview> for MailOverviewView {
 }
 
 #[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Quota {
     /// Bytes; null for none (the tenant's default, or no limit).
     bytes: Option<u64>,
@@ -102,6 +104,7 @@ pub(crate) struct Quota {
 
 #[derive(Debug, Deserialize, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "MailRetention")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Retention {
     /// Days emails stay in the accounts' Trash; null keeps them.
     pub trash_days: Option<u32>,
@@ -169,6 +172,7 @@ fn grants(list: Vec<Grant>) -> Response {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct GrantChange {
     /// `account` or `group`.
     grantee_kind: String,
@@ -206,6 +210,7 @@ impl From<SieveScript> for SieveScriptView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewSieveScript {
     content: String,
     /// Make it the script that runs.
@@ -214,6 +219,7 @@ pub(crate) struct NewSieveScript {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ActiveScript {
     /// The script that runs; null for none.
     name: Option<String>,
@@ -274,6 +280,7 @@ impl From<(SharedStore, Access)> for SharedStoreView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct OwnGrantChange {
     /// An address of an account of the tenant, or `$` and a group's name.
     grantee: String,

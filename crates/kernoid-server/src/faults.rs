@@ -4,9 +4,11 @@
 //! does, and its answer goes into the problem. It also makes problems of what axum itself refuses – a body that is no
 //! JSON or not of the form described –, so that these are told like everything else.
 
+use std::sync::Arc;
+
 use axum::{
     body::Body,
-    extract::{MatchedPath, Request},
+    extract::{MatchedPath, Request, State},
     http::{Method, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -14,7 +16,7 @@ use axum::{
 
 use kernoid_codec::percent::{AsciiSet, NOT_UNRESERVED};
 
-use crate::{Problem, problem::Fault};
+use crate::{Problem, openapi::QueryParameters, problem::Fault};
 
 /// The longest refusal of axum's that is read; they are a sentence each.
 const MAX_REFUSAL: usize = 64 * 1024;
@@ -35,8 +37,15 @@ tokio::task_local! {
     static ROUTE: Route;
 }
 
-pub(crate) async fn layer(request: Request, next: Next) -> Response {
+pub(crate) async fn layer(State(known): State<Arc<QueryParameters>>, request: Request, next: Next) -> Response {
     let path = request.extensions().get::<MatchedPath>().map_or("", MatchedPath::as_str);
+    let query = request.uri().query().unwrap_or_default();
+    if let Some(name) = known.unknown(path, request.method(), query) {
+        let detail = format!("the operation takes no parameter `{name}`");
+        let mut problem = Problem::new(StatusCode::BAD_REQUEST).kind("malformed").detail(detail.clone());
+        problem.errors = vec![Fault { parameter: Some(name), detail, ..Fault::default() }];
+        return problem.into_response();
+    }
     let route = Route { parameters: parameters(path), body: has_body(request.method()) };
     ROUTE.scope(route, async { told(next.run(request).await).await }).await
 }
@@ -105,6 +114,29 @@ async fn told(response: Response) -> Response {
         return Response::from_parts(parts, Body::empty());
     };
     malformed(status, &String::from_utf8_lossy(&text)).into_response()
+}
+
+/// What the bounds of size and time around every route refuse, as problems too.
+pub(crate) async fn bounds(request: Request, next: Next) -> Response {
+    let response = next.run(request).await;
+    let kind = response.headers().get(header::CONTENT_TYPE).and_then(|kind| kind.to_str().ok());
+    let status = response.status();
+    let bare = match status {
+        StatusCode::PAYLOAD_TOO_LARGE => kind.is_none_or(|kind| kind.starts_with("text/plain")),
+        StatusCode::REQUEST_TIMEOUT => kind.is_none(),
+        _ => false,
+    };
+    if !bare {
+        return response;
+    }
+    // What the layers in between said stays, such as who may read the answer (CORS).
+    let mut problem = Problem::new(status).into_response();
+    for (name, value) in response.headers() {
+        if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
+            problem.headers_mut().append(name, value.clone());
+        }
+    }
+    problem
 }
 
 fn is_json(response: &Response) -> bool {

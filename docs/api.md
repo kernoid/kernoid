@@ -30,7 +30,9 @@ current ones.
   an `Origin` of the instance, otherwise `403` with `urn:kernoid:problem:csrf`.
 - **The tenant administered** is the account's own; instance administrators name another one with the header
   `kernoid-tenant: <tenant id>`.
-- **Request bodies** are JSON, at most 2 MiB; a request may take 30 seconds. The files of an import – a calendar, an
+- **What is not known is refused.** A member of the body the description does not have – a typo, say – is a `422`, an unknown
+  parameter in the query a `400`; the problem names it. Answers may get more members: ignore those you do not know.
+- **Request bodies** are JSON (`content-type: application/json`), at most 2 MiB; a request may take 30 seconds. The files of an import – a calendar, an
   address book, a mailbox – may have 128 MiB and take as long as a transfer; over 2 MiB a tenant has one at a time
   (`429`), and none with an `idempotency-key`.
 - **Lists** come in pages: `limit` (100 if left out, at most 500) and `cursor`; the answer is `{"items": […], "next":
@@ -71,13 +73,17 @@ Internal details never appear in a response – they go to the log, findable by 
 
 | Status | Means |
 |---|---|
-| `400` | the request is not acceptable: a malformed value, or a rule refuses it (e.g. revoking the last `tenant_admin`) |
+| `400` | the request is not acceptable: no JSON, a malformed value, an unknown parameter in the query, or a rule refuses it (e.g. revoking the last `tenant_admin`) |
 | `401` | no valid session, or wrong credentials; with type `urn:kernoid:problem:login-required` a fresh login is needed, with `urn:kernoid:problem:mfa-required` a second factor |
 | `403` | the session is valid, but the permission named in `detail` is missing; or the account is deactivated |
 | `404` | it does not exist – or it belongs to a tenant the caller cannot see |
+| `405` | the path is there, but not with this method; `Allow` names those it has |
+| `408` | the request took longer than 30 seconds |
 | `409` | it exists already, or a domain or address is in use; or an idempotency key was used for another request |
 | `412` | the object is no longer at the version named in `If-Match` |
 | `413` | the request is too large |
+| `415` | the body is not of the content type described, mostly `application/json` |
+| `422` | the body is JSON, but not of the form described: a member is missing, unknown or of the wrong type; `errors` names it |
 | `429` | too many failed attempts; see `Retry-After` |
 | `503` | PostgreSQL or object storage is not reachable |
 

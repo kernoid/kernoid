@@ -32,7 +32,7 @@ pub(crate) struct ServicesView {
 }
 
 /// The services this installation runs; anyone may ask.
-#[utoipa::path(get, path = "/v1/services", tag = "meta", responses((status = 200, body = ServicesView)))]
+#[utoipa::path(get, path = "/v1/services", tag = "meta", security(()), responses((status = 200, body = ServicesView)))]
 pub(crate) async fn list(State(state): State<AppState>) -> Json<ServicesView> {
     let services = state.services;
     Json(ServicesView {

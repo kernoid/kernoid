@@ -87,6 +87,7 @@ impl From<(WebhookOwner, Endpoint)> for WebhookView {
 }
 
 #[derive(Deserialize, utoipa::ToSchema, async_graphql::InputObject)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewWebhook {
     #[serde(default)]
     #[graphql(default)]
@@ -105,6 +106,7 @@ pub(crate) struct NewWebhook {
 
 /// What is left out stays.
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema, async_graphql::InputObject)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct WebhookChange {
     name: Option<String>,
     url: Option<String>,
@@ -125,6 +127,7 @@ pub(crate) struct WebhookCreated {
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct WebhookSecretChange {
     /// How many hours the former secret goes on signing beside the new one: 24 if left out, at most 720, 0 for none.
     overlap_hours: Option<u32>,

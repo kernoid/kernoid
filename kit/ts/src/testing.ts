@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-// kernoid in memory, as far as the SDK and its examples look at it: a `fetch` that answers the JMAP session, method
-// calls on objects of any type, result references, `/changes` in pages, uploads, downloads and the event stream.
-// Task lists and tasks follow KPR 0004, 11 to 13.
+// @kernoid/sdk/testing – kernoid in memory, for the tests and demos of apps.
 
-import { CALENDARS, CONTACTS, CORE, FILENODE, MAIL, TASKS } from "../src/index.js";
+import { bearer } from "./auth.js";
+import { JmapClient, type JmapClientOptions } from "./jmap/client.js";
+import { CALENDARS, CONTACTS, CORE, FILES, MAIL, TASKS } from "./jmap/types.js";
 
 type Json = Record<string, unknown>;
 
@@ -14,17 +14,27 @@ const RIGHTS = { mayReadItems: true, mayWrite: true, mayUpdatePrivate: true, may
 const TASK_SORTS = "id uid due start sortOrder priority progress percentComplete created updated".split(" ");
 const TASK_FILTERS = "inTaskList after before progress text title description uid relatedTo external".split(" ");
 
+/**
+ * kernoid as far as an app's tests look at it: a `fetch` that answers the JMAP session, `/get`, `/set`, `/changes` and
+ * `/query` on objects of any type, result references, uploads, downloads and the event stream. Task lists and tasks
+ * follow KPR 0004, 11 to 15; what kernoid checks in other types is not checked. A query filters and sorts tasks only.
+ *
+ *     const kernoid = new FakeKernoid();
+ *     const client = kernoid.connect();
+ */
 export class FakeKernoid {
+  /** The address to give to the client. */
   readonly origin = ORIGIN;
+  /** The account there is. */
   readonly account = ACCOUNT;
   /** What requests must say in `Authorization`. */
   authorization = "Bearer good";
-  /** The network is gone: every request fails, and the open event streams break. */
   private gone = false;
   /** Changes per answer of `/changes`. */
   changesPerPage = 1000;
   /** Ids per answer of `/query`. */
   idsPerPage = 1000;
+  /** The limits the session announces. */
   limits = {
     maxSizeUpload: 1_000_000,
     maxConcurrentUpload: 4,
@@ -55,6 +65,12 @@ export class FakeKernoid {
 
   constructor() {
     this.put("TaskList", { id: "l1", name: "Tasks", isDefault: true });
+  }
+
+  /** A client that is logged in here. */
+  connect(options: Partial<JmapClientOptions> = {}): JmapClient {
+    const auth = bearer(this.authorization.replace(/^Bearer /, ""));
+    return new JmapClient({ server: this.origin, auth, fetch: this.fetch, ...options });
   }
 
   /** The `fetch` to give to the client. */
@@ -91,6 +107,7 @@ export class FakeKernoid {
     }
   };
 
+  /** The network is gone: every request fails, and the open event streams break. */
   get offline(): boolean {
     return this.gone;
   }
@@ -130,6 +147,7 @@ export class FakeKernoid {
     this.push();
   }
 
+  /** The objects of a type as they are now. */
   all(type: string): Json[] {
     return [...this.of(type).values()];
   }
@@ -174,7 +192,7 @@ export class FakeKernoid {
   }
 
   private session(): Json {
-    const capabilities = Object.fromEntries([MAIL, CALENDARS, CONTACTS, FILENODE, TASKS].map((name) => [name, {}]));
+    const capabilities = Object.fromEntries([MAIL, CALENDARS, CONTACTS, FILES, TASKS].map((name) => [name, {}]));
     const tasks = {
       maxTaskListsPerTask: 1,
       minDateTime: "0001-01-01T00:00:00Z",

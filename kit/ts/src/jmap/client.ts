@@ -9,9 +9,12 @@ import {
   type ArgsOf,
   capabilitiesOf,
   type CreateOf,
+  type GetOptionsOf,
+  type GetResultOf,
   type MethodName,
   type ObjectOf,
   type PropertyOf,
+  type QueryOptionsOf,
   type ResultOf,
   type TypesWith,
 } from "./methods.js";
@@ -23,6 +26,7 @@ import {
   type Id,
   type JmapSession,
   type Patch,
+  type QueryResult,
   ResultReference,
   type SetResult,
   type State,
@@ -112,6 +116,24 @@ export class Batch {
     const call = new Call<ResultOf<M, P>>(method, `c${this.calls.length}`);
     this.calls.push({ call: call as Call<unknown>, args: args as Record<string, unknown> });
     return call;
+  }
+
+  /** Adds a `/get`; `ids` may be a reference to an earlier call's: `{ ids: found.ref("/ids") }`. */
+  get<T extends TypesWith<"get">, const P extends PropertyOf<`${T}/get`> = PropertyOf<`${T}/get`>>(
+    type: T,
+    accountId: Id,
+    args?: WithReferences<GetOptionsOf<T>> & { properties?: readonly P[] | ResultReference },
+  ): Call<GetResultOf<T, P>> {
+    return this.call(`${type}/get` as MethodName, { ...args, accountId } as never) as unknown as Call<GetResultOf<T, P>>;
+  }
+
+  /** Adds a `/query`. */
+  query<T extends TypesWith<"query">>(
+    type: T,
+    accountId: Id,
+    args?: WithReferences<QueryOptionsOf<T>>,
+  ): Call<QueryResult> {
+    return this.call(`${type}/query` as MethodName, { ...args, accountId } as never) as unknown as Call<QueryResult>;
   }
 
   /**
@@ -227,6 +249,32 @@ export class JmapClient {
   ): Promise<ResultOf<M, P>> {
     const batch = new Batch(this, options);
     const call = batch.call<M, P>(method, args as never);
+    await batch.send();
+    return call.result;
+  }
+
+  /** The objects with these `ids`; without them all, where the type allows it. */
+  async get<T extends TypesWith<"get">, const P extends PropertyOf<`${T}/get`> = PropertyOf<`${T}/get`>>(
+    type: T,
+    accountId: Id,
+    args?: GetOptionsOf<T> & { properties?: readonly P[] },
+    options?: BatchOptions,
+  ): Promise<GetResultOf<T, P>> {
+    const batch = new Batch(this, options);
+    const call = batch.get<T, P>(type, accountId, args as never);
+    await batch.send();
+    return call.result;
+  }
+
+  /** The ids of the objects that meet the `filter`, in the order of `sort`. */
+  async query<T extends TypesWith<"query">>(
+    type: T,
+    accountId: Id,
+    args?: QueryOptionsOf<T>,
+    options?: BatchOptions,
+  ): Promise<QueryResult> {
+    const batch = new Batch(this, options);
+    const call = batch.query<T>(type, accountId, args as never);
     await batch.send();
     return call.result;
   }

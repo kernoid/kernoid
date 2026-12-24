@@ -53,6 +53,7 @@ mod mfa;
 mod module_sessions;
 pub mod notify;
 mod oidc;
+mod openapi;
 mod password_link;
 pub mod privacy;
 mod problem;
@@ -622,41 +623,18 @@ fn off(services: Services) -> Router {
 /// The OpenAPI description of the REST API, as `/openapi.json` serves it.
 /// Every service's, whatever an installation runs – the description of kernoid's API.
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    let mut openapi = rest_of(Services { relay: true, notifications: true, ..Services::default() })
-        .merge(rest_transfers())
-        .merge(rest_imports(Services::default()))
-        .split_for_parts()
-        .1;
-    unique_operation_ids(&mut openapi);
+    let mut openapi = handlers_openapi();
+    openapi::complete(&mut openapi);
     openapi
 }
 
-/// Names every operation by its method and path – `get_v1_tenant_language` – instead of the handler's name, which
-/// repeats across modules: OpenAPI wants each `operationId` once, and generated clients key on it.
-fn unique_operation_ids(openapi: &mut utoipa::openapi::OpenApi) {
-    for (path, item) in openapi.paths.paths.iter_mut() {
-        let slug: String = path
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .map(|part| part.trim_start_matches('{').trim_end_matches('}').replace(['-', '.'], "_"))
-            .collect::<Vec<_>>()
-            .join("_");
-        let operations = [
-            ("get", &mut item.get),
-            ("put", &mut item.put),
-            ("post", &mut item.post),
-            ("delete", &mut item.delete),
-            ("options", &mut item.options),
-            ("head", &mut item.head),
-            ("patch", &mut item.patch),
-            ("trace", &mut item.trace),
-        ];
-        for (method, operation) in operations {
-            if let Some(operation) = operation {
-                operation.operation_id = Some(format!("{method}_{slug}"));
-            }
-        }
-    }
+/// What the handlers say of themselves, without what all operations have in common.
+fn handlers_openapi() -> utoipa::openapi::OpenApi {
+    rest_of(Services { relay: true, notifications: true, ..Services::default() })
+        .merge(rest_transfers())
+        .merge(rest_imports(Services::default()))
+        .split_for_parts()
+        .1
 }
 
 /// REST routes that take files of any size: their own limits, with the other transfers – all of the service `files`.
@@ -708,16 +686,18 @@ pub fn router_with(state: AppState, modules: Router, transfers: Router, http: &H
     }
     let (imports, imports_openapi) = rest_imports(services).with_state(state.clone()).split_for_parts();
     openapi.merge(imports_openapi);
-    unique_operation_ids(&mut openapi);
+    openapi::complete(&mut openapi);
+    let known = Arc::new(openapi::QueryParameters::of(&mut openapi));
+    let faults = axum::middleware::from_fn_with_state(known, faults::layer);
     let idempotent = axum::middleware::from_fn_with_state(state.clone(), idempotency::layer);
-    let rest = rest.layer(axum::middleware::from_fn(faults::layer)).merge(off(services));
+    let rest = rest.layer(faults.clone()).merge(off(services));
     let rest = rest.layer(idempotent.clone());
     // A login UI of the instance's own, on another origin, calls the API from the browser (cors.rs).
     let login_ui_calls = axum::middleware::from_fn_with_state(state.clone(), cors::login_ui);
     let rest = rest.layer(login_ui_calls.clone());
     // The same for imports, but for their size and their time.
-    let imports =
-        imports.layer(axum::middleware::from_fn(faults::layer)).layer(idempotent.clone()).layer(login_ui_calls);
+    let imports = imports.layer(faults.clone()).layer(idempotent.clone()).layer(login_ui_calls);
+    let rest_transfers = rest_transfers.layer(faults);
     #[cfg(feature = "data")]
     let imports = imports
         .layer(RequestBodyLimitLayer::new(imports::IMPORT_LIMIT))
@@ -810,7 +790,8 @@ pub fn router_with(state: AppState, modules: Router, transfers: Router, http: &H
         .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, REQUEST_TIMEOUT))
         .merge(imports)
         .merge(transfers)
-        .merge(program_transfers);
+        .merge(program_transfers)
+        .layer(axum::middleware::from_fn(faults::bounds));
     // The relay takes envelopes of up to 64 MiB and may take long, like other transfers.
     #[cfg(feature = "relay")]
     let app = match (&state_relay, services.relay) {

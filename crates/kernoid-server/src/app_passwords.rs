@@ -24,6 +24,7 @@ pub(crate) struct AppPasswordView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct AppPasswordName {
     /// Which device or program it is for, e.g. "Thunderbird at home".
     name: String,

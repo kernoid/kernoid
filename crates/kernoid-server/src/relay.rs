@@ -9,12 +9,16 @@ use axum::{
     http::{Extensions, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use kernoid_accounts::{Identity, IdentityError, role::Permission};
+use kernoid_accounts::{Identity, IdentityError, role::Permission, version::Versioned};
 use kernoid_relay::{BoxFuture, FOUNDER_HEADER, Founder, Founders, SpaceInfo};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use crate::{AppState, Client, Problem, admin::AdminSession, admin::tenant::TenantHeader, errors::Failure};
+use crate::{
+    AppState, Client, Problem,
+    admin::{AdminSession, IfMatch, IfMatchHeader, show, tenant::TenantHeader},
+    errors::{Answer, Failure},
+};
 
 /// Accounts of the instance a request is for, by their sessions and app tokens (`Identity::settings_account`).
 #[derive(Debug, Clone)]
@@ -59,41 +63,45 @@ pub(crate) fn rest() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(spaces)).routes(routes!(remove_space)).routes(routes!(quota, set_quota))
 }
 
-#[derive(Debug, serde::Deserialize, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct RelayQuotaView {
     /// What the tenant's spaces may take together, in bytes; null for no limit.
     bytes: Option<u64>,
-    /// What they take now (only in answers).
-    #[serde(default, skip_deserializing)]
+    /// What they take now, in bytes.
     used: i64,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RelayQuota {
+    /// What the tenant's spaces may take together, in bytes; null for no limit.
+    bytes: Option<u64>,
 }
 
 /// The tenant's relay quota and what its spaces take (needs `directory.read`).
 #[utoipa::path(get, path = "/v1/relay/quota", tag = "relay", params(TenantHeader),
     responses((status = 200, body = RelayQuotaView), (status = 403, body = Problem)))]
-pub(crate) async fn quota(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    let bytes = match state.identity.admin_relay_quota(&admin).await {
-        Ok(bytes) => bytes,
-        Err(error) => return crate::sessions::problem(error),
+pub(crate) async fn quota(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
+    let load = async {
+        let bytes = state.identity.admin_relay_quota(&admin).await?;
+        let relay = state.relay.as_ref().ok_or_else(|| Failure::service_off("relay"))?;
+        let used = relay.used(admin.tenant()).await.map_err(unavailable)?;
+        Ok::<_, Failure>(RelayQuotaView { bytes, used })
     };
-    let relay = match relay(&state) {
-        Ok(relay) => relay,
-        Err(response) => return response,
-    };
-    match relay.used(admin.tenant()).await {
-        Ok(used) => Json(RelayQuotaView { bytes, used }).into_response(),
-        Err(error) => store(error),
-    }
+    show::<RelayQuotaView, _, _>(&state, &admin, Versioned::relay_quota(admin.tenant()), StatusCode::OK, load).await
 }
 
 /// Sets the tenant's relay quota (needs `tenant.manage`); what is there stays, what would exceed it is refused.
-#[utoipa::path(put, path = "/v1/relay/quota", tag = "relay", params(TenantHeader), request_body = RelayQuotaView,
-    responses((status = 204), (status = 403, body = Problem)))]
+#[utoipa::path(put, path = "/v1/relay/quota", tag = "relay", params(TenantHeader, IfMatchHeader),
+    request_body = RelayQuota,
+    responses((status = 204), (status = 403, body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn set_quota(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
-    Json(body): Json<RelayQuotaView>,
+    known: IfMatch,
+    Json(body): Json<RelayQuota>,
 ) -> Response {
+    let state = known.on(&state, &admin, Versioned::relay_quota(admin.tenant()));
     match state.identity.admin_set_relay_quota(&admin, body.bytes).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => crate::sessions::problem(error),

@@ -18,7 +18,7 @@ import {
   type JmapSession,
   MAIL,
 } from "../src/index.js";
-import { FakeKernoid } from "./fake.js";
+import { FakeKernoid } from "../src/testing.js";
 
 let server: FakeKernoid;
 let client: JmapClient;
@@ -62,6 +62,29 @@ describe("requests", () => {
     expect(got.result.list).toEqual([{ id: "t1", title: "t1" }]);
     expectTypeOf(got.result.list[0]!).toEqualTypeOf<Pick<Task, "id" | "title" | "due">>();
     expect(server.requests.filter((request) => request.endsWith("/api"))).toHaveLength(1);
+  });
+
+  it("gets and queries by type, alone and in a batch", async () => {
+    server.put("Task", task("t1"));
+    server.put("Task", task("t2", { progress: "completed" }));
+    const { ids } = await client.query("Task", account, { filter: { progress: ["completed"] }, limit: 5 });
+    expect(ids).toEqual(["t2"]);
+    const some = await client.get("Task", account, { ids, properties: ["title"] });
+    expect(some.list).toEqual([{ id: "t2", title: "t2" }]);
+    expectTypeOf(some.list[0]!).toEqualTypeOf<Pick<Task, "id" | "title">>();
+    const all = await client.get("Task", account);
+    expect(all.list).toHaveLength(2);
+    expectTypeOf(all.list[0]!).toEqualTypeOf<Task>();
+    const batch = client.batch();
+    const found = batch.query("Task", account, { filter: { progress: ["needs-action"] } });
+    const got = batch.get("Task", account, { ids: found.ref("/ids"), properties: ["due"] });
+    await batch.send();
+    expect(got.result.list).toEqual([{ id: "t1" }]);
+    expectTypeOf(got.result.list[0]!).toEqualTypeOf<Pick<Task, "id" | "due">>();
+    // @ts-expect-error – a filter there is not.
+    await expect(client.query("Mailbox", account, { filter: { colour: "red" } })).resolves.toBeDefined();
+    // @ts-expect-error – a property there is not.
+    await client.get("Task", account, { properties: ["titel"] });
   });
 
   it("names the capabilities its methods need, and those asked for", async () => {

@@ -183,8 +183,8 @@ is the person's data in plain, so remove it at logout. With a `filter`, say the 
 `keeps`.
 
 `listen` connects again by itself and hears then of what it missed. Phones cut the connections of apps in the
-background: call `listener.reconnect()` when the app comes back (`AppLifecycleState.resumed`). There is no push to a
-closed app; the SDK does not wrap JMAP's `PushSubscription`.
+background: call `listener.reconnect()` when the app comes back (`AppLifecycleState.resumed`). The SDK does not wrap
+JMAP's `PushSubscription`, which wakes a closed app: [how to use it]({{ '/connect-your-app/' | relative_url }}#wake-a-closed-app).
 
 ### Uploads and downloads
 
@@ -224,7 +224,23 @@ kernoid.putObject('Task', {'id': 'x', 'title': 'From the phone', 'taskListIds': 
 kernoid.offline = true;
 ```
 
-In widget tests it answers without a real network. It stands in for the data only, not for the login.
+It answers without a real network, but not in the same turn, and the clock of a widget test stands still: an `await` on
+the client directly in `testWidgets` waits for ever. Let the widgets ask, and move the clock on:
+
+```dart
+testWidgets('shows a task from the phone', (tester) async {
+  final kernoid = FakeKernoid();
+  kernoid.putObject('Task', {'id': 'x', 'title': 'Milk', 'taskListIds': {'l1': true}});
+  await tester.pumpWidget(TasksPage(client: kernoid.connect()));      // asks kernoid when it is built
+  await tester.pumpAndSettle();
+  expect(find.text('Milk'), findsOneWidget);
+});
+```
+
+A test that awaits the client itself does so in `tester.runAsync(() async { … })`, in real time – with a client of its
+own: one that was used on one clock does not answer on the other.
+
+It stands in for the data only, not for the login.
 
 ## What it leaves out
 
