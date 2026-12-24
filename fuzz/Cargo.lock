@@ -2267,6 +2267,7 @@ dependencies = [
  "kernoid-config",
  "kernoid-crypt",
  "kernoid-groupware",
+ "kernoid-http",
  "kernoid-mail",
  "kernoid-mime",
  "kernoid-passport",
@@ -2280,7 +2281,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
- "webpki-roots",
  "zeroize",
 ]
 

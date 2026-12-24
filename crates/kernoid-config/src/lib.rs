@@ -428,6 +428,10 @@ pub struct Outbound {
     /// HTTPS only, no URL that names a private address itself.
     #[serde(default)]
     pub trust_proxy: bool,
+    /// Further root certificates (PEM, one or more) to trust besides the system's – of a private CA: for every HTTPS
+    /// request kernoid makes (identity providers, webhooks, object storage, traces …) and for the SMTP relays of the
+    /// operator. Not for other domains' mail servers. Read once, at the start.
+    pub ca_roots: Option<std::path::PathBuf>,
 }
 
 /// A part of kernoid that a process can run. Roles are added here as the components are built.

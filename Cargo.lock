@@ -2832,6 +2832,7 @@ dependencies = [
  "kernoid-config",
  "kernoid-crypt",
  "kernoid-groupware",
+ "kernoid-http",
  "kernoid-mail",
  "kernoid-mime",
  "kernoid-passport",
@@ -2839,13 +2840,13 @@ dependencies = [
  "rustls",
  "sha2 0.11.1",
  "sqlx",
+ "tempfile",
  "thiserror",
  "tokio",
  "tokio-rustls",
  "tokio-util",
  "tracing",
  "uuid",
- "webpki-roots",
  "zeroize",
 ]
 

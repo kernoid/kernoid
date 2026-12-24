@@ -10,7 +10,11 @@
 //! The message goes with `DATA` and the transparency procedure (RFC 5321, 4.5.2); `SIZE` (RFC 1870) and `SMTPUTF8`
 //! (RFC 6531) are given only to servers that offer them.
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use crate::proto::{EXT_SIZE, EXT_SMTP_UTF8, Ehlo, Reply, reply};
 use rustls::{
@@ -305,15 +309,30 @@ pub(crate) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
-/// TLS that checks the certificate against the web's root certificates (MTA-STS, the relay).
-pub fn verified_tls() -> Arc<ClientConfig> {
-    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    let config = ClientConfig::builder_with_provider(provider())
-        .with_safe_default_protocol_versions()
-        .expect("AWS-LC supports the default protocol versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Arc::new(config)
+/// A TLS configuration made once: the system's store is read once, and sessions are resumed.
+fn kept(
+    kept: &'static OnceLock<Arc<ClientConfig>>,
+    make: impl FnOnce() -> Result<ClientConfig, kernoid_http::Error>,
+) -> ClientResult<Arc<ClientConfig>> {
+    if let Some(config) = kept.get() {
+        return Ok(config.clone());
+    }
+    let config = make().map_err(|error| ClientError::Tls(error.to_string()))?;
+    Ok(kept.get_or_init(|| Arc::new(config)).clone())
+}
+
+/// TLS that checks the certificate against the system's root certificates: of other domains' servers, whose MTA-STS
+/// policy asks for a certificate everyone trusts. The operator's own roots do not count for them.
+pub fn verified_tls() -> ClientResult<Arc<ClientConfig>> {
+    static KEPT: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+    kept(&KEPT, kernoid_http::tls::platform)
+}
+
+/// The same for the operator's relay, whose certificate may be of a private CA the process trusts
+/// ([`kernoid_http::tls::trust`]).
+pub fn relay_tls() -> ClientResult<Arc<ClientConfig>> {
+    static KEPT: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+    kept(&KEPT, kernoid_http::tls::trusted)
 }
 
 /// TLS that takes any certificate: opportunistic TLS (RFC 7435) – better than plain text, and no worse when the
@@ -409,10 +428,10 @@ pub async fn submit(
     message: &[u8],
     timeout: Duration,
 ) -> ClientResult<()> {
-    submit_with(verified_tls(), relay, hostname, from, to, message, timeout).await
+    submit_with(relay_tls()?, relay, hostname, from, to, message, timeout).await
 }
 
-/// [`submit`] with a TLS configuration of one's own – for a relay with a certificate of a private CA, and for tests.
+/// [`submit`] with a TLS configuration of one's own – for a relay whose CA the process does not trust, and for tests.
 #[allow(clippy::too_many_arguments)]
 pub async fn submit_with(
     tls: Arc<ClientConfig>,

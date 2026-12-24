@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
 //! TLS settings: rustls on AWS-LC, TLS 1.2 and 1.3, the post-quantum key exchange X25519MLKEM768 preferred (KPR 0006, 2).
 
-use std::sync::{Arc, OnceLock};
+use std::{
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
-#[cfg(not(target_os = "android"))]
-use rustls::pki_types::CertificateDer;
-use rustls::{ClientConfig, crypto::CryptoProvider};
+use rustls::{
+    ClientConfig,
+    crypto::CryptoProvider,
+    pki_types::{CertificateDer, pem::PemObject},
+};
 use rustls_platform_verifier::Verifier;
 
 use crate::error::{Error, Kind, Result};
@@ -37,13 +42,53 @@ pub fn platform_and(roots: impl IntoIterator<Item = CertificateDer<'static>>) ->
     with_verifier(Verifier::new_with_extra_roots(roots, provider()).map_err(failed)?)
 }
 
-/// [`platform`], made once for all clients of the process: the trust store is read once, sessions are resumed.
+/// The certificates of a PEM file, to trust besides the system's.
+pub fn roots(file: &Path) -> Result<Vec<CertificateDer<'static>>> {
+    let unusable = |error: &dyn std::fmt::Display| {
+        Error::new(Kind::Tls, format!("root certificates of {}: {error}", file.display()))
+    };
+    let pem = std::fs::read(file).map_err(|error| unusable(&error))?;
+    let roots = CertificateDer::pem_slice_iter(&pem).collect::<std::result::Result<Vec<_>, _>>();
+    match roots.map_err(|error| unusable(&error))? {
+        roots if roots.is_empty() => Err(unusable(&"none in there")),
+        roots => Ok(roots),
+    }
+}
+
+/// What [`trust`] was given.
+#[cfg(not(target_os = "android"))]
+static OWN: OnceLock<Vec<CertificateDer<'static>>> = OnceLock::new();
+
+/// Trusts `roots` – those of a private CA – besides the system's, in the whole process: in every [`Client`](crate::Client)
+/// without TLS settings of its own, and in [`trusted`]. To be called at the start, before the first client is built;
+/// afterwards it is refused, as is another set of roots.
+#[cfg(not(target_os = "android"))]
+pub fn trust(roots: Vec<CertificateDer<'static>>) -> Result<()> {
+    // Refuses a certificate that cannot be a root here, not at the first request.
+    platform_and(roots.clone())?;
+    if OWN.get().is_none() && SHARED.get().is_some() {
+        return Err(failed("root certificates have to be named before the first client is built"));
+    }
+    if *OWN.get_or_init(|| roots.clone()) == roots { Ok(()) } else { Err(failed("other root certificates are in use")) }
+}
+
+/// [`platform`], and what the process was told to [`trust`].
+pub fn trusted() -> Result<ClientConfig> {
+    #[cfg(not(target_os = "android"))]
+    if let Some(roots) = OWN.get() {
+        return platform_and(roots.iter().cloned());
+    }
+    platform()
+}
+
+static SHARED: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+
+/// [`trusted`], made once for all clients of the process: the trust store is read once, sessions are resumed.
 pub(crate) fn shared() -> Result<Arc<ClientConfig>> {
-    static SHARED: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     if let Some(config) = SHARED.get() {
         return Ok(config.clone());
     }
-    let config = Arc::new(for_http(platform()?));
+    let config = Arc::new(for_http(trusted()?));
     Ok(SHARED.get_or_init(|| config).clone())
 }
 

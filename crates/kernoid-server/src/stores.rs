@@ -20,6 +20,8 @@ pub enum StartError {
     /// Which key, and what is wrong with it.
     #[error("{0}: {1}")]
     MainKey(String, String),
+    #[error("outbound.ca_roots: {0}")]
+    CaRoots(kernoid_http::Error),
     #[error("migrating kernoid's schema: {0}")]
     Migrate(#[from] kernoid_store::MigrateError),
     #[error("connecting to PostgreSQL: {0}")]

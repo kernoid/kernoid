@@ -322,7 +322,8 @@ replies and bounces are signed too.
   `basicConstraints` and `keyCertSign`, path lengths, name constraints, `serverAuth` where purposes are named – and
   the server's certificate must name the MX host or the domain in a `dNSName` (RFC 6125, RFC 9525). The check runs in
   the TLS handshake.
-- The relay is always reached over TLS with a valid certificate.
+- The relay is always reached over TLS with a valid certificate; it may be of a private CA of the operator
+  (`outbound.ca_roots`), which counts for nobody found through MX records.
 - Every TLS connection prefers a post-quantum key exchange (KPR 0006).
 
 ### 10.5 DNS checks

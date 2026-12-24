@@ -102,8 +102,10 @@ pub fn retry_after(attempts: i32) -> jiff::SignedDuration {
 enum Tls {
     /// `STARTTLS` if offered, the certificate unchecked; plain text otherwise (RFC 7435).
     Opportunistic,
-    /// TLS with a certificate valid for the host – the relay, and MX hosts of an MTA-STS policy in `enforce` mode.
+    /// TLS with a certificate valid for the host – MX hosts of an MTA-STS policy in `enforce` mode.
     Verified,
+    /// The same for the relay, whose CA may be the operator's own.
+    Relay,
     /// TLS with a certificate matching the host's signed TLSA records; `names` for DANE-TA.
     Dane { tlsa: crate::dane::Tlsa, names: Vec<String> },
 }
@@ -434,7 +436,8 @@ impl Outbound {
         let mut client = Client::connect(address, settings.timeout).await?;
         let name = ServerName::try_from(hop.host.clone()).map_err(|error| ClientError::Tls(error.to_string()))?;
         let config = match &hop.tls {
-            Tls::Verified => client::verified_tls(),
+            Tls::Verified => client::verified_tls()?,
+            Tls::Relay => client::relay_tls()?,
             Tls::Opportunistic => client::unverified_tls(),
             // The certificate against the TLSA records, during the handshake.
             Tls::Dane { tlsa, names } => crate::dane::Verifier::new(tlsa.clone(), names.clone()).config(),
@@ -478,7 +481,7 @@ impl Outbound {
                 host: relay.host.clone(),
                 addresses,
                 implicit_tls: relay.implicit_tls,
-                tls: Tls::Verified,
+                tls: Tls::Relay,
                 credentials: relay.credentials.clone(),
             }]);
         }

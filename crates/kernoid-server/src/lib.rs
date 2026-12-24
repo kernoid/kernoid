@@ -126,6 +126,15 @@ const TRANSFER_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
 /// How long running requests may take to finish after shutdown began.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
 
+/// Has the process trust the root certificates of `outbound.ca_roots` besides the system's. To be called before anything
+/// goes out: clients keep what was trusted when they were made.
+pub fn trust_ca_roots(config: &kernoid_config::Config) -> Result<(), kernoid_http::Error> {
+    match &config.outbound.ca_roots {
+        Some(file) => kernoid_http::tls::trust(kernoid_http::tls::roots(file)?),
+        None => Ok(()),
+    }
+}
+
 /// What `services` asks for, as far as this build has it: kernoid-server's Cargo features `mail`, `calendars` and
 /// `files` (all on by default) decide what is compiled in (KPR 0008, 9).
 pub fn compiled_services(services: Services) -> Services {

@@ -117,6 +117,7 @@ impl SpKey {
             ca: false,
             ca_key_usage: false,
             signer: false,
+            tls_server: false,
             not_before: Time::from_unix(now - 24 * 3600),
             not_after: Time::from_unix(now + 24 * 3653 * 3600),
         };

@@ -337,6 +337,10 @@ subscription, a status list, a webhook – goes through one client:
   which are not public. kernoid still sends only HTTPS and still refuses, in redirects too, a URL whose host is
   `localhost` or an address that is not public; hosts listed in `NO_PROXY` are reached directly and checked in full.
 
+Certificates are checked against the system's root certificates and those of `outbound.ca_roots`, a private CA of the
+operator. The same holds for whatever else the operator names in the configuration: object storage, the collector of
+traces, the relays for mail. It does not hold for other domains' mail servers (KPR 0002, 10.4).
+
 Where a document says "outbound requests", it means this section.
 
 ## 10. Registry

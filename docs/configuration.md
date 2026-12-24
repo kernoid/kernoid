@@ -105,12 +105,13 @@ instance administrator). Its accounts then do not see it; what they keep there s
 | `modules.<name>.enabled` | `false` | switches a compiled-in module on for the installation; the rest of the table is the module's own configuration |
 | `outbound.allow_private_networks` | `false` | let kernoid reach identity providers and back-channel logout URIs at private, loopback and link-local addresses and over plain HTTP – for an own Keycloak in the network; only where the tenants are trusted with that. These requests then also use the proxies of the environment |
 | `outbound.trust_proxy` | `false` | for an installation that reaches the internet only through a proxy: send these requests – to identity providers, back-channel logout, status and trusted lists, Web Push, Web Key Directory, MTA-STS – through the proxy the environment names (`HTTPS_PROXY` or `ALL_PROXY`, an HTTP proxy that takes `CONNECT`). **The proxy must then refuse names that resolve to private, loopback and link-local addresses:** it resolves them, kernoid cannot see where they lead. kernoid itself still sends only HTTPS and refuses URLs, redirects too, whose host is `localhost` or an address that is not public. Hosts in `NO_PROXY` are reached directly and checked in full, as without this setting – which without it is how all of them go, never through a proxy |
+| `outbound.ca_roots` | – | a file with further root certificates (PEM, one or more), those of a private CA, to trust besides the system's: for every HTTPS request kernoid makes and for `smtp.relay` and `mail.notification_relay` ([below](#certificates-of-a-private-ca)). Read at the start |
 | `http.acme.contact` | `[]` | contact URIs for the ACME CA, e.g. `mailto:ops@example.org` |
 | `http.acme.terms_agreed` | `false` | must be `true` to use ACME: you agree to the CA's terms of service |
 | `http.acme.directory` | Let's Encrypt | the CA's ACME directory URL |
 | `http.acme.http_listen` | `0.0.0.0:80` | where the CA's HTTP-01 requests arrive; other requests there are redirected to HTTPS |
 | `http.acme.renew_days` | `30` | renew a certificate this many days before it ends |
-| `http.acme.ca_root` | – | a further root certificate (PEM) to trust for the CA – for a test CA |
+| `http.acme.ca_root` | – | a further root certificate (PEM) to trust for the ACME CA alone – for a test CA, or one of your own |
 | `oidc.key_rotation_days` | `90` | a signing key signs this long, then the worker rotates it; `0` turns rotation off |
 | `oidc.key_publish_hours` | `24` | a new signing key is published this long before it signs |
 | `oidc.retired_key_days` | `30` | a key that no longer signs stays published this long (at least an hour) |
@@ -169,6 +170,24 @@ KERNOID__HTTP__TRUSTED_PROXIES='["172.16.0.0/12"]'
 
 The modules compiled in and their settings are listed under [Modules]({{ '/modules/' | relative_url }}). A table `[modules.<name>]` for a
 module that does not exist is an error, and so is a setting a module does not know.
+
+## Certificates of a private CA
+
+Whom kernoid connects to over TLS needs a certificate of an authority the system trusts – in the container image, those of
+Debian's `ca-certificates`. For servers of your own with certificates of your own CA – an identity provider, the target
+of a webhook, S3, an OpenTelemetry collector, a relay for mail – name its root, in the container as a mounted file:
+
+```toml
+[outbound]
+ca_roots = "/etc/kernoid/ca.pem"
+```
+
+- It counts for the whole process and beside the system's roots, not in their place, for the commands of the command line
+  too. (`SSL_CERT_FILE`, which other programs know, *replaces* the system's on Linux.)
+- **Not for other domains' mail servers:** a server found through its MX record is checked by DANE or by its MTA-STS policy
+  against what everyone trusts, whatever is named here.
+- An address in a private network needs `outbound.allow_private_networks` besides.
+- PostgreSQL has a setting of its own: `sslmode=verify-full&sslrootcert=/etc/kernoid/ca.pem` in `database.url`.
 
 ## Objects in a folder
 

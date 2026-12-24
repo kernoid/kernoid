@@ -128,6 +128,7 @@ impl Embedded {
         shutdown: CancellationToken,
     ) -> Result<Self, EmbedError> {
         config.services = crate::compiled_services(config.services);
+        crate::trust_ca_roots(&config).map_err(StartError::CaRoots)?;
         main_keys(&config)?;
         let separated = kernoid_store::migrate(&config.database).await?;
         let stores = Stores::open(Arc::new(config)).await?;

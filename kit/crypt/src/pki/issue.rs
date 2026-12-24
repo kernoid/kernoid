@@ -187,6 +187,8 @@ pub struct Params {
     /// For an end entity that signs: a `basicConstraints` without `cA` and a `keyUsage` of `digitalSignature`, both
     /// critical – as the certificates of issuers and verifiers of digital credentials carry them.
     pub signer: bool,
+    /// For a TLS server: an `extKeyUsage` of `serverAuth`, which the checks of some systems (Apple's) ask for.
+    pub tls_server: bool,
     /// The beginning of its validity, to the second; before 1970 taken as 1970.
     pub not_before: Time,
     /// The end of its validity, to the second; before 1970 taken as 1970.
@@ -203,6 +205,7 @@ impl Params {
             ca: false,
             ca_key_usage: false,
             signer: false,
+            tls_server: false,
             not_before: Time::from_unix(now - 3600),
             not_after: Time::from_unix(now + 365 * 24 * 3600),
         }
@@ -236,6 +239,11 @@ impl Params {
             extensions.push(Extension::new(oid::BASIC_CONSTRAINTS, true, ext::BasicConstraints::write(false, None)));
             // BIT STRING, seven unused bits: digitalSignature (0).
             extensions.push(Extension::new(oid::KEY_USAGE, true, vec![0x03, 0x02, 0x07, 0x80]));
+        }
+        if self.tls_server {
+            // SEQUENCE of the one purpose id-kp-serverAuth (1.3.6.1.5.5.7.3.1).
+            let purposes = vec![0x30, 0x0a, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01];
+            extensions.push(Extension::new(oid::EXT_KEY_USAGE, false, purposes));
         }
         if !self.dns_names.is_empty() {
             extensions.push(alt_names(&self.dns_names)?);
@@ -485,6 +493,7 @@ mod tests {
                 ca: false,
                 ca_key_usage: false,
                 signer: false,
+                tls_server: false,
                 not_before: at("2026-12-20T10:11:12Z"),
                 not_after: at("2027-12-20T10:11:12Z"),
             };
@@ -613,6 +622,7 @@ mod tests {
                         ca: false,
                         ca_key_usage: false,
                         signer: false,
+                        tls_server: false,
                         not_before: at("2026-12-20T10:11:12Z"),
                         not_after: at("2051-12-20T10:11:12Z"),
                     },

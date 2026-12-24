@@ -40,6 +40,7 @@ async fn main() -> error::Result<ExitCode> {
         _ => {}
     }
     let config = Arc::new(Config::load(cli.config.as_deref()).context("loading the configuration")?);
+    kernoid_server::trust_ca_roots(&config).context("outbound.ca_roots")?;
     let traces = init_logging(&config)?;
     let result = cli::run(&config, cli.command).await;
     if let Some(traces) = traces {

@@ -10,7 +10,6 @@ use std::{path::Path, sync::Mutex, time::Duration};
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_crypt::jose::{self, Algorithm, SigningKey};
 use kernoid_http::{Response, Status as Answered};
-use rustls::pki_types::{CertificateDer, pem::PemObject};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -101,10 +100,7 @@ impl Ca {
             .timeout(REQUEST_TIMEOUT)
             .user_agent(concat!("kernoid/", env!("CARGO_PKG_VERSION")));
         if let Some(path) = extra_root {
-            let pem = std::fs::read(path).map_err(|e| protocol(format!("cannot read {}: {e}", path.display())))?;
-            let roots: Result<Vec<_>, _> = CertificateDer::pem_slice_iter(&pem).collect();
-            let roots = roots.map_err(|e| protocol(format!("{} is no PEM file: {e}", path.display())))?;
-            builder = builder.tls(kernoid_http::tls::platform_and(roots)?);
+            builder = builder.tls(kernoid_http::tls::platform_and(kernoid_http::tls::roots(path)?)?);
         }
         let http = builder.build()?;
         let response = http.get(url).send().await?;

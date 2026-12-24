@@ -2696,7 +2696,8 @@
     }
    ],
    "depends": [
-    "kernoid-codec"
+    "kernoid-codec",
+    "kernoid-http"
    ],
    "optional": [
     "kernoid-accounts",
@@ -2764,10 +2765,6 @@
     {
      "name": "uuid",
      "optional": true
-    },
-    {
-     "name": "webpki-roots",
-     "optional": false
     },
     {
      "name": "zeroize",
