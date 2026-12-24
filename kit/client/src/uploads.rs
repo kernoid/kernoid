@@ -64,6 +64,7 @@ pub(crate) fn no_room(error: &Error) -> bool {
 }
 
 /// Whether a session is over with this error, and going on with it is of no use.
+#[cfg(any(feature = "sync", test))]
 pub(crate) fn over(error: &Error) -> bool {
     match error {
         Error::Status(status, _) => matches!(status, 400 | 404 | 409),

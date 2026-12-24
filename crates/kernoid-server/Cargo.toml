@@ -108,6 +108,10 @@ uuid = { version = "1.28.0", features = ["v4"] }
 
 # Tests of mail, calendars and files – built only with the feature `data` (`--no-default-features` is identity alone).
 [[test]]
+name = "administration"
+required-features = ["data"]
+
+[[test]]
 name = "e2e"
 required-features = ["data"]
 
