@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO file_nodes (id, account_id, parent_id, name, node_type, created, modified, accessed)\n             SELECT gen_random_uuid(), $1, $2, 'd' || n, 'directory', now(), now(), now() FROM generate_series(1, $3) n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "67a014c6a52fd70b69feae017a623935712b3acf51b894a74268a8cbf3d2f41d"
+}

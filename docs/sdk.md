@@ -15,7 +15,7 @@ New here? [Connect your app]({{ '/connect-your-app/' | relative_url }}) goes thr
 [to-do app](https://github.com/kernoid/kernoid/tree/main/kit/ts/examples/todo) shows it at work. For apps on phones and desktops there is the
 [Flutter SDK]({{ '/flutter/' | relative_url }}) with the same parts.
 
-The package is on npm since kernoid 0.10.0: `npm install --save-exact @kernoid/sdk`.
+The package is on npm: `npm install --save-exact @kernoid/sdk`.
 
 | Class | For |
 |---|---|
@@ -148,8 +148,8 @@ What a path goes through has to be there: a task without keywords gets its first
 
 #### Tasks
 
-They need kernoid 0.10.0 or later; [KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 10 to 21, is their
-specification.
+[KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 10 to 21, is
+the specification of tasks.
 
 ```ts
 const account = await client.account(TASKS);

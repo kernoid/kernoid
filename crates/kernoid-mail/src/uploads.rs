@@ -32,11 +32,8 @@ pub(crate) fn key(account: Uuid, id: Uuid) -> String {
 /// Where an upload lies, for reading it or handing it to a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Upload {
-    pub id: Uuid,
-    pub account: Uuid,
     pub tenant: Uuid,
     pub content_type: String,
-    pub size: u64,
     /// The prefix of its parts.
     pub prefix: String,
     /// Their number, and the size and SHA-256 of the whole.
@@ -143,29 +140,22 @@ impl Mail {
         .fetch_optional(&self.pool)
         .await?
         .ok_or(MailError::NotFound("the upload"))?;
-        Ok(Upload {
-            id,
-            account,
-            tenant: row.tenant_id,
-            content_type: row.content_type,
+        let stored = parts::Stored {
+            parts: row.parts as u32,
             size: row.size as u64,
-            prefix: key(account, id),
-            stored: parts::Stored {
-                parts: row.parts as u32,
-                size: row.size as u64,
-                sha256: row.sha256.as_slice().try_into().unwrap_or([0; 32]),
-            },
-        })
+            sha256: row.sha256.as_slice().try_into().unwrap_or([0; 32]),
+        };
+        Ok(Upload { tenant: row.tenant_id, content_type: row.content_type, prefix: key(account, id), stored })
     }
 
     /// An upload's content in memory, and its type – for uploads no larger than a message may be.
     pub async fn upload(&self, account: Uuid, uploader: Uuid, id: Uuid) -> Result<(Bytes, String)> {
         let upload = self.upload_info(account, uploader, id).await?;
-        if upload.size > self.limits.max_message_size {
+        if upload.stored.size > self.limits.max_message_size {
             return Err(MailError::TooLarge { limit: self.limits.max_message_size });
         }
-        let stored = &upload.stored;
-        let content = parts::read_all(&self.blobs, upload.tenant, &upload.prefix, stored.parts, stored.size).await?;
+        let Upload { tenant, prefix, stored, .. } = &upload;
+        let content = parts::read_all(&self.blobs, *tenant, prefix, stored.parts, stored.size).await?;
         Ok((content, upload.content_type))
     }
 
@@ -176,8 +166,8 @@ impl Mail {
         start: u64,
         end: u64,
     ) -> std::pin::Pin<Box<dyn Stream<Item = std::result::Result<Bytes, BlobError>> + Send>> {
-        let stored = &upload.stored;
-        Box::pin(parts::read(&self.blobs, upload.tenant, &upload.prefix, stored.parts, start, end.min(stored.size)))
+        let Upload { tenant, prefix, stored, .. } = upload;
+        Box::pin(parts::read(&self.blobs, *tenant, prefix, stored.parts, start, end.min(stored.size)))
     }
 
     /// Removes the rows of expired uploads (their objects are garbage already) and upload sessions; for the worker.

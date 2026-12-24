@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The grants, every test in PostgreSQL and in SQLite (set `DATABASE_URL` as for kernoid's other crates): writes admitted
 //! in the caller's transaction, revisions without gaps in the order of commits, questions as of a revision, the history,
-//! pruning, waking – and, in PostgreSQL, the runtime role's grants.
+//! pruning, waking – and, in PostgreSQL, the tables of the migration in SQL and the runtime role's grants.
 
 mod common;
 
@@ -372,6 +372,16 @@ async fn a_pool_of_one_is_enough(options: sqlx::postgres::PgPoolOptions, connect
     let grants = organisation(&pool.into()).await;
     assert!(grants.check(&s("user:bob"), "read", &o("org:o"), &At::now()).await.unwrap());
     assert_eq!(grants.prune(5).await.unwrap(), 0);
+}
+
+/// The tables the migration in SQL made are the ones declared.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_tables_of_the_migration_are_those_declared(pool: PgPool) {
+    let db = Db::from(pool);
+    assert_eq!(migrate(&db).await.unwrap().versions, [1]);
+    assert_eq!(migrate(&db).await.unwrap().versions, [] as [i64; 0]);
+    db.ready(part()).await.unwrap();
+    assert_eq!(organisation(&db).await.revision().await.unwrap(), 5);
 }
 
 /// A program that never ran the migration in SQL has the same grants from their declaration alone.

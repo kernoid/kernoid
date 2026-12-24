@@ -116,13 +116,13 @@ async fn stop_signal() {
 mod tests {
     use super::Args;
 
-    /// Every option, default and variable of 0.9.0 is there and read the same.
+    /// Every option, default and variable is there and read as it was written down.
     #[test]
-    fn reads_what_0_9_0_did() {
+    fn reads_its_arguments() {
         let differences = kernoid_base::cli::differences::<Args>(
             "kernoid-runner",
             include_str!("testdata/outline.txt"),
-            include_str!("testdata/cases-0.9.0.txt"),
+            include_str!("testdata/cases.txt"),
         );
         assert!(differences.is_empty(), "{}", differences.join("\n"));
     }

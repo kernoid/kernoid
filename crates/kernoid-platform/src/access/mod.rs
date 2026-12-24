@@ -550,7 +550,7 @@ impl Grants {
                     if new {
                         let (ty, id, relation) = subject_columns(&tuple.subject);
                         let object = Kept::new()
-                            .set("id", -next)
+                            .set("id", next)
                             .set("object_type", tuple.object.ty.as_str())
                             .set("object_id", &tuple.object.id)
                             .set("relation", tuple.relation.as_str())

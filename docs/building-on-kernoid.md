@@ -135,13 +135,13 @@ its id, which is the subject (`sub`) the program sees through `kernoid-auth` as 
 
 1. Stop the program. Dump kernoid's schema – nothing of the program's –:
    `pg_dump --schema=kernoid --no-owner --no-privileges <program's database> > kernoid.sql`.
-2. Create the new kernoid's database and its two roles ([Operations](operations.md)), restore the dump as the owner,
+2. Create the new kernoid's database and its two roles ([Operations]({{ '/operations/' | relative_url }})), restore the dump as the owner,
    and configure the kernoid with `database.schema = "kernoid"` and **the program's `encryption.main_key`** (it wraps
    the tenant keys and the signing keys). Keep `[blob] kind = "database"`: the pictures of the accounts are in
    `blob_objects` (OPEN: moving them into object storage).
 3. `kernoid migrate` – it brings the schema to the new kernoid's version and grants the runtime role.
-4. Give the instance its new host: `kernoid instance add-domain <INSTANCE> <HOST>`, then `kernoid instance set-primary
-   <INSTANCE> <HOST>` – the issuer is built from it. Passkeys are bound to the instance's RP ID: set it with
+4. Give the instance its new host: `kernoid instance add-domain <INSTANCE> <HOST>`, then
+   `kernoid instance set-primary <INSTANCE> <HOST>` – the issuer is built from it. Passkeys are bound to the instance's RP ID: set it with
    `kernoid instance set-passkey-rp-id` to the domain they were made for, where the new host is below it; otherwise
    accounts add their passkeys again.
 5. In kernoid, register the program as an application of its project (`kernoid app add`, redirect URI
@@ -329,7 +329,7 @@ time zones, schedules with a rule for missed runs, backoff, and a queue on devic
 `jobs` of `kernoid-platform` is a durable queue in the program's PostgreSQL or – with the feature `sqlite` – SQLite: a job added in the caller's transaction
 (`Queue::add`), claimed with leases and heartbeats, retried with backoff, keys (`dedupe`: one waiting job per key; `exclusive`: one at a time),
 schedules whose runs happen exactly once however many processes run, a `Worker` with `Handlers`. The program runs
-`jobs::migrate(&Db::from(pool))` as the owner of its schema; it makes the tables or takes over those `jobs::MIGRATOR` made. If the
+`jobs::migrate(&Db::from(pool))` as the owner of its schema; it makes the tables, the same as the migration in SQL `jobs::MIGRATOR` does. If the
 program serves with another role, that one gets its rights from the owner after each migration: `SELECT jobs_grant_runtime('<role>')`
 where `MIGRATOR` ran, `kernoid_db::postgres::PostgresDb::grant` otherwise. kernoid's own background work runs on it ([CLI]({{ '/cli/' | relative_url }}):
 `kernoid jobs`).

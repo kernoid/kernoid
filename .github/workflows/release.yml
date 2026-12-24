@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # A release, from a tag `vX.Y.Z` on a commit of main. Nothing is built or checked again: the commit passed main's run
 # of ci.yml, whose images `sha-<commit>` say so. `candidate` finds those images – kernoid, and the relay by itself – and
-# checks the versions. Then `approve` waits for a
+# checks changelogs, versions, READMEs and licences (scripts/release-check.sh). Then `approve` waits for a
 # maintainer, once for everything that follows – the environment `release`, the only one with reviewers. Before it
 # nothing carries the version in public. After it `images` gives the images the version's tags, `chart` pushes the
 # operator's Helm chart, `crates` publishes on crates.io, `npm` stages the TypeScript SDK on npm, where a maintainer's
@@ -40,11 +40,10 @@ jobs:
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
             || { echo "::error::$GITHUB_REF_NAME is not on main: release a commit of main"; exit 1; }
-      - name: The chart's version is the release's
-        run: |
-          chart="$(helm show chart deploy/helm/kernoid-operator | sed -n 's/^version: //p')"
-          app="$(helm show chart deploy/helm/kernoid-operator | sed -n 's/^appVersion: //p' | tr -d '"')"
-          test "v$chart" = "$GITHUB_REF_NAME" && test "v$app" = "$GITHUB_REF_NAME"
+      # The changelogs' dates, the version everywhere, no gaps in the published READMEs and licences: all that is wrong
+      # at once, before main's images are waited for. Runs locally, too.
+      - name: The checkout is this release
+        run: scripts/release-check.sh "${GITHUB_REF_NAME#v}"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: The images main's run checked
         id: images

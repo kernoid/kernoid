@@ -115,6 +115,11 @@ pub use kept::{DbSessions, migrate, part};
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use kernoid_db;
 
+/// The migration of [`DbSessions`] for a program's own schema in PostgreSQL, with a history apart from the program's
+/// (`_kernoid_auth_migrations`): the same table as [`migrate`] makes.
+#[cfg(feature = "postgres")]
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod kept {
     use std::sync::{Arc, LazyLock};
@@ -139,7 +144,7 @@ mod kept {
         &PART
     }
 
-    /// Makes the sessions' table – once at start, by a role that may create tables.
+    /// Makes the sessions' table or brings it to the newest version – once at start, by a role that may create tables.
     pub async fn migrate(db: &Db) -> Result<Migrated, Error> {
         db.migrate(part()).await
     }
@@ -235,5 +240,18 @@ mod kept {
                 logged(self.db.remove_all(named).await, "back-channel logout").map(|ended| ended as usize)
             })
         }
+    }
+}
+
+#[cfg(all(test, any(feature = "postgres", feature = "sqlite")))]
+mod tests {
+    /// Sessions stored before are found by the same hash: SHA-256 of the session id.
+    #[test]
+    fn id_hashes_stay_as_they_were() {
+        let hash = super::kept::id_hash("session-id");
+        assert_eq!(
+            hash.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "4bdf1e15df716f27ff6ebcc119aa4b8863a221cd54e87772d824888f4aeac5c0"
+        );
     }
 }

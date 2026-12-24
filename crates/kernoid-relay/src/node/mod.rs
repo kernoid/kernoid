@@ -14,7 +14,7 @@
 //!
 //! What only the node may read – the state of a space, which holds the node's seed, the keys of streams and the events
 //! read from them – is sealed under the node's key ([`kernoid_crypt::seal::seal`]), bound to its node, space,
-//! stream and kind, so that a value cannot be moved elsewhere – as is what waits in its outbox (migration 0060), which
+//! stream and kind, so that a value cannot be moved elsewhere – as is what waits in its outbox, which
 //! holds events and keys in the clear until they are sent. The key is the program's: a secret of its own, like
 //! kernoid's main key – losing it loses what the node read, which the relay still holds for it.
 
@@ -416,8 +416,8 @@ impl StreamBackend for Node {
 
     fn enqueue(&self, space: &SpaceId, stream: &StreamId, kind: &str, payload: &[u8]) -> Result<i64, StoreError> {
         // The place is the moment in microseconds, and after everything that waits: so no place is given twice, also
-        // not after its entry was sent, and none is one of the sequence of kernoid before 0.10, which began at 1. It is
-        // bound into the seal, so it is known first; if another writer took it meanwhile, the next one is after that.
+        // not after its entry was sent. It is bound into the seal, so it is known first; if another writer took it
+        // meanwhile, the next one is after that.
         loop {
             let (last, now) = self.wait(async {
                 let last = self.db.first(self.all("node_outbox", space).backwards().read(&["seq"])).await?;

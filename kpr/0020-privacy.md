@@ -2,7 +2,7 @@
 # KPR 0020 – Inventory, export, erasure, retention and holds
 
 - **Type:** Standards
-- **Status:** Partly implemented
+- **Status:** Implemented
 
 ## Abstract
 

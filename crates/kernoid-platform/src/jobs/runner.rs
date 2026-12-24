@@ -14,8 +14,8 @@
 //!
 //! Only the runner holding a job's lease writes its logs, results and end; requests without a valid token are refused
 //! before anything is written. The requests of a job say which attempt they are of (`?attempt=2`): what comes late, of
-//! one that ended, is refused with 409 like what comes from a runner that lost the job. One that does not say it
-//! means the running one.
+//! one that ended, is refused with 409 like what comes from a runner that lost the job. One that does not say
+//! it is taken to mean the running one.
 //!
 //! A program may complete a job at the moment it is handed out, or refuse to ([`Handover`],
 //! [`router_with_handover`]) – with a secret that is in no table, say.
@@ -39,7 +39,7 @@ use uuid::Uuid;
 
 use crate::jobs::tables::{self, jobs, results, runners};
 use crate::jobs::worker::BoxFuture;
-use crate::jobs::{BOUND, Claimed, End, Queue, QueueError, count};
+use crate::jobs::{Claimed, End, Queue, QueueError, count};
 
 /// A line of a job's log, at most this many bytes.
 pub const MAX_LINE: usize = 16 * 1024;
@@ -336,9 +336,6 @@ impl Queue {
         if registration.name.is_empty() || registration.name.len() > 200 || registration.kinds.is_empty() {
             return Err(QueueError::Invalid("a runner has a name of 1 to 200 bytes and executes some kind".into()));
         }
-        if registration.capabilities.iter().any(|capability| capability == BOUND) {
-            return Err(QueueError::Invalid(format!("{BOUND} is not a capability to register")));
-        }
         let id = Uuid::now_v7();
         let runner = Object::new()
             .set("id", id)
@@ -365,12 +362,9 @@ impl Queue {
         let known = runners().at([runner]).when(is("account", account)).read(&["capabilities", "kinds"]);
         let known = self.db().change(known, Changes::new().set("last_seen", now())).await?;
         let known = known.ok_or(QueueError::NotFound)?;
-        let (mut capabilities, kinds): (Vec<String>, Vec<String>) = (known.get("capabilities")?, known.get("kinds")?);
-        capabilities.retain(|capability| capability != BOUND);
-        let everyones = all([within("requires", &capabilities), empty("accounts")]);
-        capabilities.push(BOUND.to_owned());
-        let its_own = all([within("requires", &capabilities), holds("accounts", account)]);
-        self.take(any([everyones, its_own]), &kinds, &worker_name(runner), lease).await
+        let (capabilities, kinds): (Vec<String>, Vec<String>) = (known.get("capabilities")?, known.get("kinds")?);
+        let its_own = any([empty("accounts"), holds("accounts", account)]);
+        self.take(all([within("requires", &capabilities), its_own]), &kinds, &worker_name(runner), lease).await
     }
 
     /// The worker name under which a runner of `account` holds the running `job`, if one does.

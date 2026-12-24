@@ -34,7 +34,7 @@ GONE = {
 }
 NAME = re.compile(r"(?<![\w/-])(" + "|".join(GONE) + r")(?![\w-])")
 HISTORY = re.compile(r"\buntil \d+\.\d+", re.IGNORECASE)
-SKIP = re.compile(r"(^|/)(CHANGELOG\.md|CREDITS\.md|migrations/.*|[^/]*lock[^/]*)$|^scripts/crate-names\.py$")
+SKIP = re.compile(r"(^|/)(CHANGELOG\.md|CREDITS\.md|[^/]*lock[^/]*)$|^scripts/crate-names\.py$")
 
 wrong = 0
 for path in subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=True, check=True).stdout.split("\0"):

@@ -35,6 +35,7 @@
   import FileIcon from "../ui/FileIcon.svelte";
   import type { Closed, ComposeStart } from "./Compose.svelte";
   import { toast } from "../ui/toasts.svelte.js";
+  import { deletesForGood, emailsQuestion } from "./deleting.js";
   import Folders, { EMAILS } from "./Folders.svelte";
   import { showHtml } from "./html.js";
   import {
@@ -175,6 +176,7 @@
   const here = $derived(boxes.find((box) => box.id === selected));
   const trash = $derived(boxes.find((box) => box.role === "trash"));
   const inTrash = $derived(here?.role === "trash");
+  const forGood = $derived(deletesForGood(selected, trash));
   const trashDays = $derived(settings.value?.trash_retention_days ?? settings.value?.tenant_trash_retention_days ?? null);
 
   /** The emails acted on: those chosen, else the one open. */
@@ -195,8 +197,9 @@
       // As it is now: the question leaves time for the page to change.
       const [account, from, target] = [store, selected, trash];
       if (!from) return;
+      const question = emailsQuestion(ids.length, from, target);
+      if (question && !(await sure(question, t("Delete for good")))) return;
       if (!target || target.id === from) {
-        if (inTrash && !(await sure(counted(ids.length, "Delete this email for good?", "Delete {count} emails for good?"), t("Delete for good")))) return;
         await destroy(jmap, account, ids, from);
       } else {
         await moveMany(jmap, account, ids, from, target.id);
@@ -470,7 +473,7 @@
               <option value={box.id}>{" ".repeat(depth)}{boxName(box)}</option>
             {/each}
           </select>
-          <button type="button" class="danger" onclick={() => remove(chosen)}><Icon icon={Trash2} size={17} />{inTrash ? t("Delete for good") : t("Delete")}</button>
+          <button type="button" class="danger" onclick={() => remove(chosen)}><Icon icon={Trash2} size={17} />{forGood ? t("Delete for good") : t("Delete")}</button>
           <button type="button" class="quiet" onclick={() => (chosen = [])}><Icon icon={X} size={17} />{t("Cancel")}</button>
         </div>
       </div>
@@ -529,8 +532,8 @@
           <button
             type="button"
             class="icon danger"
-            aria-label={inTrash ? t("Delete for good") : t("Delete")}
-            data-tip={inTrash ? t("Delete for good") : t("Delete")}
+            aria-label={forGood ? t("Delete for good") : t("Delete")}
+            data-tip={forGood ? t("Delete for good") : t("Delete")}
             onclick={() => remove([current.id])}
           >
             <Icon icon={Trash2} size={17} />

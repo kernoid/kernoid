@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What privacy keeps, declared for every database (KPR 0025, 3). Version 1 of `privacy` is what kernoid's migrations
-//! 0100, 0130 and 0151 make in PostgreSQL. The log is only a
+//! What privacy keeps, declared for every database (KPR 0025, 3). Version 1 of `privacy` is what kernoid's
+//! migrations make in PostgreSQL (`0011_platform.sql`): a test holds the two together. The log is only a
 //! program's without kernoid ([`super::Privacy::alone`]) – in kernoid the events are the event store's.
 
 use std::sync::{Arc, LazyLock};
@@ -42,7 +42,7 @@ pub fn log_part() -> &'static Part {
     &PART
 }
 
-/// Brings the tables to the newest version, as their owner – in kernoid after its own migrations. A role that does not
+/// Makes the tables or brings them to the newest version, as their owner – in kernoid after its own migrations. A role that does not
 /// own them gets what it needs with `kernoid_grant_runtime`. A program without kernoid runs [`migrate_alone`].
 pub async fn migrate(db: &Db) -> Result<Migrated> {
     Ok(db.migrate(part()).await?)
@@ -120,7 +120,8 @@ fn versions() -> Vec<Vec<Step>> {
         .field(Field::json("erased"))
         .field(Field::json("held"))
         .field(Field::time("done_at"))
-        .key(&["request_id"]);
+        .key(&["request_id"])
+        .index(Index::new("by_done").up("instance_id").up("owner").up("done_at"));
     let requests = Collection::new("privacy_requests")
         .field(Field::id("id"))
         .field(Field::id("instance_id"))
@@ -144,7 +145,9 @@ fn versions() -> Vec<Vec<Step>> {
         .field(Field::text("last_error").optional())
         .key(&["id"])
         .index(Index::new("by_owner").up("instance_id").up("owner").up("requested_at"))
-        .index(Index::new("by_subject").up("instance_id").up("subject").up("requested_at"));
+        .index(Index::new("by_subject").up("instance_id").up("subject").up("requested_at"))
+        .index(Index::new("pending").up("state_since").up("id").only(Only::one_of("state", OPEN)))
+        .index(Index::new("expiring").up("export_expires_at").only(Only::present("export_object")));
     let holds = Collection::new("privacy_holds")
         .field(Field::id("id"))
         .field(Field::id("instance_id"))
@@ -152,12 +155,15 @@ fn versions() -> Vec<Vec<Step>> {
         // `object`, `kind` or `subject`.
         .field(Field::text("covers_type"))
         .field(Field::text("covers_id"))
+        // The kind of data an object is of; empty if no holder knew it.
+        .field(Field::text("object_kind").optional())
         .field(Field::text("reason"))
         .field(Field::time("ends_at").optional())
         .field(Field::text("set_by"))
         .field(Field::time("set_at"))
         .field(Field::time("lifted_at").optional())
-        .key(&["id"]);
+        .key(&["id"])
+        .index(Index::new("set").up("instance_id").up("owner").up("set_at"));
     let retention = Collection::new("privacy_retention")
         .field(Field::id("instance_id"))
         .field(Field::id("owner"))
@@ -192,7 +198,7 @@ fn versions() -> Vec<Vec<Step>> {
         .field(Field::bool("on_behalf"))
         .field(Field::time("at"))
         .key(&["instance_id", "subject", "sequence"]);
-    let first = [
+    let all = [
         subject_keys,
         payloads,
         secrets,
@@ -205,26 +211,7 @@ fn versions() -> Vec<Vec<Step>> {
         consent_texts,
         consents,
     ];
-    // PostgreSQL has partial indexes of its own for the open requests and the holds, with conditions no other database
-    // needs to know.
-    let second = vec![
-        Step::AddIndex {
-            to: "privacy_requests",
-            index: Index::new("pending").up("state_since").up("id").only(Only::one_of("state", OPEN)),
-        },
-        Step::AddIndex {
-            to: "privacy_requests",
-            index: Index::new("expiring").up("export_expires_at").only(Only::present("export_object")),
-        },
-        Step::AddIndex { to: "privacy_holds", index: Index::new("set").up("instance_id").up("owner").up("set_at") },
-        Step::AddIndex {
-            to: "privacy_records",
-            index: Index::new("by_done").up("instance_id").up("owner").up("done_at"),
-        },
-    ];
-    // None when no holder knew the object.
-    let third = vec![Step::AddField { to: "privacy_holds", field: Field::text("object_kind").optional() }];
-    vec![first.into_iter().map(Step::Create).collect(), second, third]
+    vec![all.into_iter().map(Step::Create).collect()]
 }
 
 /// Holds the policy of `tenant` still until the transaction ends: no hold is set, and whether its people may ask for

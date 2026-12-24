@@ -72,5 +72,5 @@ to object storage encrypted with a key per tenant; the tenant keys are wrapped w
 
 Every TLS connection kernoid makes or takes – HTTPS, SMTP, IMAP, POP3, LDAP, PostgreSQL – prefers the post-quantum
 key exchange X25519MLKEM768 over X25519, so that recorded traffic stays unreadable once quantum computers can break
-X25519; clients without it connect as before. The design, together with end-to-end encryption, is
+X25519; clients without it connect with X25519 alone. The design, together with end-to-end encryption, is
 [KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md).

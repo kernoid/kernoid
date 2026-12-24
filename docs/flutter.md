@@ -14,7 +14,7 @@ the login window and the system's key store – no Rust, no native library, noth
 New here? [Connect your app]({{ '/connect-your-app/' | relative_url }}) goes through it from the start, and the
 [to-do app](https://github.com/kernoid/kernoid/tree/main/kit/flutter/kernoid_sdk/example) shows it at work.
 
-The package is on pub.dev since kernoid 0.10.0: `flutter pub add kernoid_sdk`.
+The package is on pub.dev: `flutter pub add kernoid_sdk`.
 
 It has the parts of the [TypeScript SDK]({{ '/sdk/' | relative_url }}) under the same names, as far as the languages allow:
 
@@ -149,8 +149,8 @@ your own. `patchPath` writes a path into an object whose parts contain a `/`.
 What a path goes through has to be there: a task without keywords gets its first one with `{'keywords': {'home': true}}`,
 the next with `{'keywords/work': true}`. The server refuses the other with `invalidPatch`.
 
-Tasks need kernoid 0.10.0 or later; [KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 10 to
-21, is their specification, and [the TypeScript SDK's page](sdk.md#tasks) shows subtasks, tasks that repeat and sharing:
+[KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 10 to
+21, is the specification of tasks, and [the TypeScript SDK's page]({{ '/sdk/' | relative_url }}#tasks) shows subtasks, tasks that repeat and sharing:
 the properties are the same, given through `more` where a draft has no parameter for them.
 
 When an alert of a task is due, `onAlert` of `listen` is called with ids – the task's, the alert's, and the instance of a

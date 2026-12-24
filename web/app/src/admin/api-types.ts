@@ -6053,7 +6053,7 @@ export interface components {
                 object?: string | null;
                 /**
                  * @description The kind of data the object is of, as the inventory names it; nothing else of the object is told. None if
-                 *     nothing knew the object when the hold was set.
+                 *     nobody knew the object when the hold was set.
                  */
                 object_kind?: string | null;
                 reason: string;
@@ -6939,7 +6939,7 @@ export interface components {
             object?: string | null;
             /**
              * @description The kind of data the object is of, as the inventory names it; nothing else of the object is told. None if
-             *     nothing knew the object when the hold was set.
+             *     nobody knew the object when the hold was set.
              */
             object_kind?: string | null;
             reason: string;

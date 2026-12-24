@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# How the program of 0.9.0 read its arguments.
-	exit 2
-run	Cli { command: Run { namespace: None, log_format: "text" } }
-run --namespace a-namespace	Cli { command: Run { namespace: Some("a-namespace"), log_format: "text" } }
-run --log-format a-log_format	Cli { command: Run { namespace: None, log_format: "a-log_format" } }
-run --namespace a-namespace --log-format a-log_format	Cli { command: Run { namespace: Some("a-namespace"), log_format: "a-log_format" } }
-crd	Cli { command: Crd }

@@ -102,7 +102,7 @@ let
       pnpm = pkgs.pnpm_12;
       fetcherVersion = 5;
       # Changes with web/pnpm-lock.yaml: build, and take the hash the error names.
-      hash = "sha256-0sWt1OdsFnZNQ/REB8WW8VwiQ/Mollp3LXj2Rqr1RLs=";
+      hash = "sha256-1v6Ogt6/n8od4jK3VuPVP7VxveHvB4zaWUKGK/R/ia0=";
     };
     nativeBuildInputs = [
       pkgs.nodejs_26

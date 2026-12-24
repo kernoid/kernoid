@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What the queue keeps, declared for every database (KPR 0025, 3). Version 1 is what `0080_queue.sql` makes in
-//! PostgreSQL.
+//! What the queue keeps, declared for every database (KPR 0025, 3). `migrations/jobs/0001_queue.sql` makes the
+//! same tables in PostgreSQL; a test holds the two together.
 
 use std::sync::{Arc, LazyLock};
 
@@ -15,8 +15,8 @@ pub fn part() -> &'static Part {
     &PART
 }
 
-/// Brings the queue's tables to the newest version, as their owner – in SQLite all of them, in PostgreSQL also what
-/// came after [`super::MIGRATOR`]. A role that does not own the tables
+/// Makes the queue's tables or brings them to the newest version, as their owner; those [`super::MIGRATOR`] made are
+/// version 1. The programs of the version before go on meanwhile. A role that does not own the tables
 /// gets what it needs with `jobs_grant_runtime` or, without that migration, `kernoid_db::postgres::PostgresDb::grant`.
 pub async fn migrate(db: &Db) -> Result<Migrated, QueueError> {
     Ok(db.migrate(part()).await?)
@@ -58,11 +58,15 @@ fn versions() -> Vec<Vec<Step>> {
         .field(Field::time("run_at"))
         .field(Field::int("attempts").default(0))
         .field(Field::int("max_attempts"))
+        // Every attempt there was; `attempts` starts again when an operator retries the job.
+        .field(Field::int("attempts_ever").default(0))
         .field(Field::time("lease_until").optional())
         .field(Field::text("worker").optional())
         .field(Field::bool("cancelling").default(false))
         .field(Field::text("last_error").optional().max(4096))
         .field(Field::texts("requires").optional())
+        // The accounts whose runners may take the job; empty: everyone's.
+        .field(Field::texts("accounts").optional())
         .field(Field::text("schedule").optional())
         .field(Field::time("scheduled_for").optional())
         .field(Field::time("created_at"))
@@ -75,6 +79,8 @@ fn versions() -> Vec<Vec<Step>> {
         .index(Index::new("due").down("priority").up("run_at").only(ready()))
         .index(Index::new("leases").up("lease_until").only(running()))
         .index(Index::new("finished").up("finished_at").only(Only::one_of("state", ["done", "cancelled"])))
+        // Counting the jobs of a state and kind, and paging through them, without reading all.
+        .index(Index::new("kinds").up("state").up("kind").up("id").bytewise())
         .wakes("jobs");
     let schedules = Collection::new("queue_schedules")
         .field(Field::text("name").max(200))
@@ -115,19 +121,10 @@ fn versions() -> Vec<Vec<Step>> {
         .field(Field::text("name").max(200))
         .field(Field::bytes("sha256").max(32))
         .field(Field::int("size"))
+        // The attempt it is of; a result sent again replaces the one before.
+        .field(Field::int("attempt").default(1))
         .field(Field::time("created_at"))
         .key(&["job", "name"])
         .belongs_to("queue_jobs", &["job"]);
-    vec![
-        [jobs, schedules, runners, logs, results].into_iter().map(Step::Create).collect(),
-        // Counting the jobs of a state and kind, and paging through them, without reading all.
-        vec![Step::AddIndex { to: "queue_jobs", index: Index::new("kinds").up("state").up("kind").up("id") }],
-        // Logs and results by attempt, and jobs bound to accounts; `0200_queue_attempts.sql` in PostgreSQL. A result
-        // sent again replaces the one before.
-        vec![
-            Step::AddField { to: "queue_jobs", field: Field::int("attempts_ever").default(0) },
-            Step::AddField { to: "queue_jobs", field: Field::texts("accounts").optional() },
-            Step::AddField { to: "queue_results", field: Field::int("attempt").default(1) },
-        ],
-    ]
+    vec![[jobs, schedules, runners, logs, results].into_iter().map(Step::Create).collect()]
 }

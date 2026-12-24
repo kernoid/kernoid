@@ -61,22 +61,6 @@ fn groupware_with(pool: PgPool, sending: Option<kernoid_mail::sending::Sending>)
     Groupware::new(mail, keys)
 }
 
-/// A tenant with two people in the schema of an earlier release, written as rows: today's identity needs today's schema.
-#[allow(clippy::disallowed_methods)] // the state before a migration, which the checked macros do not know
-async fn people_before(pool: &PgPool) -> [Uuid; 3] {
-    let [instance, tenant, alice, bob] = std::array::from_fn(|_| Uuid::now_v7());
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO instances (id, name) VALUES ('{instance}', 'Instance');
-         INSERT INTO tenants (id, instance_id, name) VALUES ('{tenant}', '{instance}', 'Firma');
-         INSERT INTO accounts (id, tenant_id, display_name, primary_address) VALUES
-             ('{alice}', '{tenant}', 'alice', 'alice@firma.example'), ('{bob}', '{tenant}', 'bob', 'bob@firma.example');"
-    )))
-    .execute(pool)
-    .await
-    .unwrap();
-    [tenant, alice, bob]
-}
-
 impl Setup {
     async fn account(&self, local: &str) -> Uuid {
         let address = Address::parse(&format!("{local}@firma.example")).unwrap();
@@ -748,41 +732,6 @@ async fn answers_at_the_same_moment_are_all_kept(pool: PgPool) {
     let event = groupware.events_by_uid(viewer, "meeting@firma").await.unwrap().remove(0);
     let (_, text) = groupware.event_data(viewer, &[event.id]).await.unwrap().remove(0);
     assert_eq!(text.matches("PARTSTAT=ACCEPTED").count(), 4, "{text}");
-}
-
-/// KPR 0004, 9.1: guests that were given an event whole before kernoid hid it read the calendar anew.
-#[sqlx::test(migrations = false)]
-#[allow(clippy::disallowed_methods)] // the state before a migration, which the checked macros do not know
-async fn guests_read_a_calendar_anew_after_the_upgrade(pool: PgPool) {
-    kernoid_store::MIGRATOR.run_to(112, &pool).await.unwrap();
-    let [tenant, alice, bob] = people_before(&pool).await;
-    let (event, calendar) = (Uuid::now_v7(), Uuid::now_v7());
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO mail_accounts (account_id, tenant_id, modseq) VALUES ('{alice}', '{tenant}', 7), ('{bob}', '{tenant}', 3);
-         INSERT INTO groupware_accounts (account_id) VALUES ('{alice}'), ('{bob}');
-         INSERT INTO calendars (id, account_id, resource_name, name, components, is_default)
-             VALUES ('{calendar}', '{alice}', 'c', 'Calendar', '{{VEVENT}}', true);
-         INSERT INTO groupware_changes (account_id, modseq, object_type, object_id, collection_id, resource_name, change)
-             VALUES ('{alice}', 7, 'event', '{event}', '{calendar}', 'a.ics', 'created');
-         INSERT INTO collection_access (owner_id, collection_type, collection_id, grantee_account, level, granted_at)
-             VALUES ('{alice}', 'calendar', '{calendar}', '{bob}', 'read', now());"
-    )))
-    .execute(&pool)
-    .await
-    .unwrap();
-    kernoid_store::MIGRATOR.run(&pool).await.unwrap();
-    let groupware = groupware_with(pool, None);
-    let state = groupware.state(alice).await.unwrap();
-    assert_eq!((state, groupware.state(bob).await.unwrap()), (8, 3));
-    // A guest that was up to date is sent to read everything again, once; the owner is not.
-    let guest = Viewer::of(bob, alice);
-    for since in [6, 7] {
-        assert!(matches!(groupware.sync(guest, calendar, since).await, Err(GroupwareError::CannotCalculateChanges)));
-        let changes = groupware.changes(guest, ObjectType::Event, &[calendar], since, None).await;
-        assert!(matches!(changes, Err(GroupwareError::CannotCalculateChanges)));
-    }
-    assert_eq!(groupware.sync(guest, calendar, state).await.unwrap().changed, Vec::<String>::new());
-    assert_eq!(groupware.sync(Viewer::owner(alice), calendar, 6).await.unwrap().changed, ["a.ics"]);
 }
 
 /// Past the limit of sending (KPR 0021) no invitation goes out, but the calendar keeps the event.

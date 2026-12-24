@@ -20,9 +20,8 @@ function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB, 2);
     request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
-      if (!db.objectStoreNames.contains(KEYS)) db.createObjectStore(KEYS);
+      request.result.createObjectStore(STORE);
+      request.result.createObjectStore(KEYS);
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -62,8 +61,8 @@ async function sealingKey(name: string): Promise<CryptoKey> {
 /** The store as last kept – unsealed; none, or what the key no longer opens, starts afresh (the vaults come again from
  * the relay with the account's code). */
 async function load(name: string): Promise<Uint8Array | undefined> {
-  const kept = await get<{ iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer } | Uint8Array>(await database(), STORE, name);
-  if (!kept || kept instanceof Uint8Array) return undefined;
+  const kept = await get<{ iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer }>(await database(), STORE, name);
+  if (!kept) return undefined;
   try {
     const key = await sealingKey(name);
     return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: kept.iv }, key, kept.data));

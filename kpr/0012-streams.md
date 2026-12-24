@@ -2,7 +2,7 @@
 # KPR 0012 – Spaces and streams
 
 - **Type:** Standards
-- **Status:** Implemented (sections 1 to 15); draft (sections 16 to 22)
+- **Status:** Implemented; sections 16 to 22 are a draft until they are reviewed
 
 ## Abstract
 
@@ -403,8 +403,7 @@ program's domain as its signed requests name it (`kernoid`, or a program's). `re
 installation keeps (default `["kernoid"]`; names of `a-z`, `0-9` and `-`, at most 32 characters, at least one). A space
 belongs to its scheme and does not exist under another.
 
-The protocol is that of sections 1 to 11, below `/relay/<scheme>/v2/spaces/{space}/…`. (Its predecessor below `/v1/` – member lists and
-envelopes – was served until 0.9; migration 0117 stops while the relay still holds a space of it.)
+The protocol is that of sections 1 to 11, below `/relay/<scheme>/v2/spaces/{space}/…`.
 
 **Storage.** Rosters, streams, records and their order are kept in PostgreSQL (tables `relay_spaces`, `relay_requests`
 and those of section 5), in kernoid's one migration history. Originals larger than 64 KiB go through the blob store,
@@ -597,7 +596,7 @@ stream has one **root**, the 32 random bytes it was made with, and in generation
 - A stream's **identity is derived from its root**: its 128 bits are the first of
   `HKDF-SHA256(input = the root, info = "<label> stream identity <space>")`. A link whose root does not give the stream it names is
   refused. So nobody can lead a device to a wrong key for a stream, whoever brings the link first. Streams made for a relay are
-  named so too since 0.10; a space with streams from before cannot become a peer space.
+  named so too.
 - Originals are sealed with the key of the generation current when they are put, as before.
 - A device that has not read of a removal goes on sealing with the generation before. The removed device could read that if
   someone handed it over; no device that knows of the removal does.

@@ -38,17 +38,15 @@ that source would be marked as derived and be `AGPL-3.0-only`.
 | logins (KPR 0003) | login names, login settings, linking accounts of identity providers by username or verified email |
 | service accounts (KPR 0023, 5) | machine users with client credentials; the audience scope of a project (like `urn:zitadel:iam:org:project:id:{id}:aud`) |
 | custom profile data (planned) | user schemas (v3, still alpha) |
-| webhooks and hooks (planned, KPR 0024, 3) | actions |
+| webhooks (KPR 0024, 3); hooks that decide (planned) | actions |
 
 ## aktujo
 
-kernoid's foundation of end-to-end encrypted spaces – `kernoid-base` (with its `log`, until 0.8.6 the crate `kernoid-log`), `kernoid-blob`, `kernoid-crypt`,
+kernoid's foundation of end-to-end encrypted spaces – `kernoid-base` (with its `log`), `kernoid-blob`, `kernoid-crypt`,
 `kernoid-spaces` and the relay (`kernoid-relay`) in their first form – was taken over from the core of
 [aktujo](https://github.com/falkoss/aktujo) at aktujo 0.4.1 (commit `fdf967f`), whose author holds the rights and
-licensed it to kernoid under MIT (the kit) and AGPL-3.0-or-later (the relay). Its member lists and
-envelopes were
-served until kernoid 0.9. Streams (KPR 0012), signed events
-(KPR 0013) and the building blocks for programs (KPR 0015–0021) were written for kernoid.
+licensed it to kernoid under MIT (the kit) and AGPL-3.0-or-later (the relay). Streams (KPR 0012),
+signed events (KPR 0013) and the building blocks for programs (KPR 0015–0021) were written for kernoid.
 
 ## Others
 
@@ -62,7 +60,7 @@ served until kernoid 0.9. Streams (KPR 0012), signed events
   source was read): the ACME client (RFC 8555, in place of instant-acme), certificates and certificate requests
   (RFC 5280, RFC 2986, in place of rcgen – on x509-cert until 2026-12-20, since on kernoid's own X.509, now kernoid-codec's), the OTLP trace exporter (OpenTelemetry Protocol,
   in place of opentelemetry and tracing-opentelemetry), the Prometheus text format (in place of
-  metrics-exporter-prometheus, on the `metrics` facade), the QR encoder (ISO/IEC 18004, in place of qrcode; in kernoid-codec since 2026-12-20), the
+  metrics-exporter-prometheus and the `metrics` facade), the QR encoder (ISO/IEC 18004, in place of qrcode; in kernoid-codec since 2026-12-20), the
   embedding of the web builds (in place of rust-embed) and reading a password without echo (in place of rpassword).
 - **base16, base32 and base64** (RFC 4648, 2026-12-20): kernoid-codec's `base64`, written from the RFC with its test
   vectors, in place of the crates `hex` and `base64`.

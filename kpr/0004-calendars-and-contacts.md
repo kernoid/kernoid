@@ -253,8 +253,8 @@ same state (one `modseq` per account) and push.
     is kept in `iCalProps` (properties as written) and `iCalComponents` (their text), so that it goes back unchanged.
     A time zone only the calendar's `VTIMEZONE` defines is shown in UTC.
   - With `expandRecurrences`, each instance has the id `<event id>_<recurrence id>`, the recurrence id written
-    `YYYYMMDDThhmmss` in the event's time zone – only characters an `Id` may have (RFC 8620, 1.2). `CalendarEvent/get`
-    answers it with the event's properties, its override applied, `recurrenceId`, `baseEventId`, `utcStart` and `utcEnd`. Instances are
+    `YYYYMMDDThhmmss` in the event's time zone – only characters an `Id` may have (RFC 8620, 1.2).
+    `CalendarEvent/get` answers it with the event's properties, its override applied, `recurrenceId`, `baseEventId`, `utcStart` and `utcEnd`. Instances are
     read-only; one instance is changed through the event's `recurrenceOverrides` (an excluded override deletes it, RFC
     8984, 4.3.5).
   - An instance an override moved keeps the recurrence id it was moved from, not its new start.
@@ -379,8 +379,7 @@ A task list's id is its collection's id; name, description, colour, order and ti
   that side's objects.
 - **Default list:** `is_default_tasks`, at most one per account, a task list. It is separate from `is_default`, the
   calendar invitations land in. An account's first use makes "Calendar" (`{VEVENT}`) and "Tasks" (`{VTODO}`), each a
-  default. Collections of accounts made before keep their `components`; for them, the default calendar becomes the
-  default list if it holds a task, otherwise "Tasks" is made at the first use of tasks.
+  default.
 - **`VJOURNAL`** is neither: a collection that takes only journals is reached through CalDAV alone.
 
 ## 12. Tasks
@@ -402,11 +401,6 @@ sealed. A task with neither `start` nor `due` has no span.
 **Journal.** `groupware_changes` gets the types `tasklist`, `task` and `tasknotification`. An object is journaled as
 `task` or as `event`, a collection as `calendar`, as `tasklist` or – being both – as each. `sync-collection` reads
 `task` and `event` together. Taking `VTODO` in or out of `components` creates or destroys the `tasklist`.
-
-**Migration.** Existing `VTODO` rows were journaled as events and shown as `CalendarEvent`. The migration writes for
-each, at the account's next `modseq`, `event` *destroyed* and `task` *created*, and likewise for collections that
-change sides, so that JMAP clients drop them from their calendars. ETags do not change, so CalDAV clients fetch nothing
-again; a sync reports a resource by whether it exists now.
 
 ## 13. JMAP for tasks
 
@@ -635,8 +629,6 @@ copied, so that what becomes of the upload or the file does not matter to it.
 - **Malware.** A content is scanned when it is stored, like every other (KPR 0005, 5), and not again later.
 - **Encrypted collections** (section 17, KPR 0006) take none: the server sees no text there that could name one, and what
   nothing names is gone. A program puts the content into a sealed file and links that.
-- **Processes until 0.9** beside the new schema count nothing: the worker counts anew what they changed, before anything
-  becomes garbage.
 
 **Attachments in invitations.** Accounts of the installation get a content of their own with the invitation, or the
 invitation without it if their quota has no room. Whoever is elsewhere cannot fetch a blob here, so the message has the

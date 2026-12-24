@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Sessions in PostgreSQL (set `DATABASE_URL` as for kernoid's other crates), in SQLite and in the process, the same tests
 //! for all: gone when expired, ended by a back-channel logout of their provider's login or of their subject. In a
-//! database they are kept by the hash of their id and over a restart.
+//! database they are kept by the hash of their id and over a restart, and the migration in SQL makes the same table.
 
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 use kernoid_auth::{
     relying::Principal,
-    sessions::{DbSessions, MemorySessions, Session, Sessions, kernoid_db::Db, migrate, part},
+    sessions::{DbSessions, MIGRATOR, MemorySessions, Session, Sessions, kernoid_db::Db, migrate, part},
 };
 use sqlx::PgPool;
 
@@ -88,6 +88,14 @@ async fn in_the_process() {
 #[sqlx::test(migrations = false)]
 async fn in_postgresql(pool: PgPool) {
     a_database_keeps_them(pool.into()).await;
+}
+
+/// On the table the migration in SQL makes there is nothing left to do.
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn in_postgresql_after_the_migration_in_sql(pool: PgPool) {
+    let db = Db::from(pool);
+    db.ready(part()).await.unwrap();
+    a_database_keeps_them(db).await;
 }
 
 #[cfg(feature = "sqlite")]

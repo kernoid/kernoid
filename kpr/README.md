@@ -15,10 +15,6 @@ the whole.
 Each rule has one KPR that owns it; the others refer to it. Rust interfaces are in rustdoc, how-tos in
 [`docs/`](../docs/).
 
-Until 2026-12-20 these documents were called RFCs and lay in `rfcs/`; links to `rfcs/…` of older text are `kpr/…` now.
-Text written before – the migrations, the changelog of released versions, the history – says "RFC 0012" for KPR 0012;
-the numbers are the same.
-
 | KPR | Title |
 |---|---|
 | [0001](0001-data-and-event-model.md) | Tenancy, events and rights |
@@ -69,8 +65,9 @@ the context leaves a doubt, the text uses the longer form.
 | **program** | software that builds on kernoid (KPR 0008); as the sender of notices and the owner of `kernoid:external`, its project in a tenant (KPR 0019; KPR 0004, 20); a *mail program* is any client |
 | **service** | a part of kernoid an installation may leave out – `mail`, `calendars`, `files`, `relay`, `notifications` (KPR 0008, 4); an *account's service*, `mail` or `files` (KPR 0003, 4); a *service account* is software with an account (KPR 0023, 5) |
 
-A sentence marked **OPEN** says what the code does not do yet, or what is not proven. What is meant to come later is in
-the [roadmap](../docs/roadmap.md).
+A KPR says at its top how far it is built: *Proposed* (nothing of it), *Partly implemented* (what is missing is marked)
+or *Implemented*. A sentence marked **OPEN** says what the code does not do yet, or what is not proven. What is meant to
+come later is in the [roadmap](../docs/roadmap.md).
 
 ## Changing them
 

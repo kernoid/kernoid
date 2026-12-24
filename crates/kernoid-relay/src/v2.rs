@@ -79,10 +79,43 @@ const GENERATION_SIZE: i64 = 256;
 /// space, and its keys changed, when the storage is used up.
 const SPARE: i64 = 16 * 1024 * 1024;
 
-/// Rosters read last, by space.
-pub(crate) type Rosters = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, Roster>>>;
-/// How many rosters are kept: beyond it, all are read anew.
+/// How many rosters are kept, and how large their records are together, in bytes: beyond either, all are read anew. How
+/// large a roster is, is up to who writes it.
 const ROSTERS: usize = 1024;
+const ROSTERS_SIZE: usize = 64 * 1024 * 1024;
+
+/// Rosters read last, by space, each with the size of its records.
+#[derive(Debug, Default)]
+pub(crate) struct Rosters {
+    known: std::collections::BTreeMap<String, (Roster, usize)>,
+    size: usize,
+}
+
+impl Rosters {
+    fn get(&self, space: &str) -> Option<(Roster, usize)> {
+        self.known.get(space).cloned()
+    }
+
+    /// Keeps a roster whose records are of `size`, unless it alone is too large.
+    fn keep(&mut self, space: &str, roster: Roster, size: usize) {
+        self.forget(space);
+        if size > ROSTERS_SIZE {
+            return;
+        }
+        if self.known.len() >= ROSTERS || self.size + size > ROSTERS_SIZE {
+            self.known.clear();
+            self.size = 0;
+        }
+        self.size += size;
+        self.known.insert(space.to_owned(), (roster, size));
+    }
+
+    pub(crate) fn forget(&mut self, space: &str) {
+        if let Some((_, size)) = self.known.remove(space) {
+            self.size -= size;
+        }
+    }
+}
 
 fn stream_id(text: &str) -> Result<StreamId, RelayError> {
     text.parse().map_err(|_| bad("not the identity of a stream"))
@@ -116,8 +149,8 @@ impl Relay {
     /// checked once stays checked.
     /// `tx` is the transaction the caller holds, if it holds one: then nothing else is asked for.
     async fn roster(&self, tx: Option<&mut Tx<'_>>, domain: Domain, space: &SpaceId) -> Result<Roster, RelayError> {
-        let known = self.rosters.lock().expect("no panic while held").get(space.as_str()).cloned();
-        let mut roster = known.unwrap_or_else(|| Roster::new(domain, space.clone()));
+        let known = self.rosters.lock().expect("no panic while held").get(space.as_str());
+        let (mut roster, mut size) = known.unwrap_or_else(|| (Roster::new(domain, space.clone()), 0));
         let known = roster.records().len() as i64;
         let new = of_space("relay_roster", space.as_str()).when(op::at_least("seq", known - 1)).read(&["canonical"]);
         let rows = match tx {
@@ -138,16 +171,14 @@ impl Relay {
         }
         let mut grown = false;
         for row in rows {
-            let record: RosterRecord = from_root(&row.get::<Vec<u8>>("canonical")?).map_err(|e| bad(e.to_string()))?;
+            let canonical = row.get::<Vec<u8>>("canonical")?;
+            let record: RosterRecord = from_root(&canonical).map_err(|e| bad(e.to_string()))?;
             roster.apply(record).map_err(|e| refused(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            size += canonical.len();
             grown = true;
         }
         if grown {
-            let mut rosters = self.rosters.lock().expect("no panic while held");
-            if rosters.len() >= ROSTERS {
-                rosters.clear();
-            }
-            rosters.insert(space.as_str().to_owned(), roster.clone());
+            self.rosters.lock().expect("no panic while held").keep(space.as_str(), roster.clone(), size);
         }
         Ok(roster)
     }
@@ -608,7 +639,7 @@ async fn still_latest(tx: &mut Tx<'_>, space: &SpaceId, stream: &StreamId, shown
 
 /// Counts bytes added to a stream, in it and in its space; the space is locked.
 async fn count_bytes(tx: &mut Tx<'_>, space: &SpaceId, stream: &StreamId, size: i64) -> Result<(), RelayError> {
-    // Only `bytes`: the runtime role may change nothing else of a stream (migration 0061).
+    // Only `bytes`: the runtime role may change nothing else of a stream.
     tx.change(tables::stream(space, stream).read(&["bytes"]), Changes::new().add("bytes", size)).await?;
     let changes = Changes::new().add("bytes", size).set("written_at", op::now());
     tx.change(tables::space(space.as_str()).read(&["bytes"]), changes).await?;
@@ -1057,4 +1088,30 @@ async fn requests(
     let mut rows = relay.db.find(waiting).await?;
     rows.sort_by_key(|row| row.get::<jiff::Timestamp>("received_at").ok());
     Ok(Json(rows.iter().map(stored).collect::<Result<_, _>>()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rosters_are_kept_up_to_a_number_and_a_size() {
+        let space = SpaceId::generate(1);
+        let roster = || Roster::new(Domain { label: "test", scheme: "test" }, space.clone());
+        let mut rosters = Rosters::default();
+        for number in 0..ROSTERS {
+            rosters.keep(&number.to_string(), roster(), 10);
+        }
+        assert_eq!((rosters.known.len(), rosters.size), (ROSTERS, ROSTERS * 10));
+        rosters.keep("one more", roster(), 10);
+        assert_eq!((rosters.known.len(), rosters.size), (1, 10));
+
+        // One that grew counts once; what goes beyond the size begins anew, and one larger than all of it is not kept.
+        rosters.keep("one more", roster(), ROSTERS_SIZE - 5);
+        assert_eq!((rosters.known.len(), rosters.size), (1, ROSTERS_SIZE - 5));
+        rosters.keep("another", roster(), 10);
+        assert!(rosters.get("one more").is_none() && rosters.get("another").is_some());
+        rosters.keep("another", roster(), ROSTERS_SIZE + 1);
+        assert_eq!((rosters.known.len(), rosters.size), (0, 0));
+    }
 }

@@ -2,7 +2,7 @@
 # KPR 0003 – Accounts, logins and sessions
 
 - **Type:** Standards
-- **Status:** Partly implemented
+- **Status:** Implemented
 
 ## Abstract
 

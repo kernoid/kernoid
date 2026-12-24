@@ -10,8 +10,7 @@
 //! (`queue_*`) live in the database of the program's transactions, behind kernoid-db (KPR 0025, 3): [`migrate`] makes
 //! them and brings them up to date in either database. In PostgreSQL a program may go on running [`MIGRATOR`] in its
 //! schema (history table `_kernoid_jobs_migrations`) and granting its runtime role with
-//! `SELECT jobs_grant_runtime('<role>')` – both again with every new version; [`migrate`] then adds the index that
-//! came later.
+//! `SELECT jobs_grant_runtime('<role>')` – both again with every new version.
 
 use std::time::Duration;
 
@@ -32,7 +31,7 @@ pub mod worker;
 use tables::{jobs, schedules};
 pub use tables::{migrate, part};
 
-/// The queue's migrations for a program's own schema in PostgreSQL; kernoid's history (kernoid-store) names the same files.
+/// The queue's migrations for a program's own schema in PostgreSQL; kernoid's history (kernoid-store) names the same file.
 pub static MIGRATOR: std::sync::LazyLock<sqlx::migrate::Migrator> = std::sync::LazyLock::new(|| {
     let mut migrator = sqlx::migrate!("./migrations/jobs");
     migrator.dangerous_set_table_name("_kernoid_jobs_migrations");
@@ -179,9 +178,7 @@ fn view(row: &Row) -> Result<JobView, kernoid_db::Error> {
         worker: row.get("worker")?,
         lease_until: row.get("lease_until")?,
         last_error: row.get("last_error")?,
-        requires: row
-            .get::<Option<Vec<String>>>("requires")?
-            .map(|requires| requires.into_iter().filter(|capability| capability != BOUND).collect()),
+        requires: row.get("requires")?,
         accounts: row.get("accounts")?,
         schedule: row.get("schedule")?,
         scheduled_for: row.get("scheduled_for")?,
@@ -206,10 +203,6 @@ fn kept_error(error: &str) -> String {
 
 /// Said by a job that ended because one of its deduping key was added while it ran: that one does its work.
 const COVERED: &str = "another job of its key waits already";
-
-/// What a job bound to accounts requires besides: no runner may say it has it, and only the queue
-/// adds it to what a runner has.
-const BOUND: &str = "kernoid:accounts";
 
 /// Jobs that count for a gauge at most, per state and kind.
 const COUNTED: u32 = 100_000;
@@ -247,10 +240,6 @@ impl Queue {
             Some((key, mode)) => (Some(key.as_str()), Some(mode.as_str())),
             None => (None, None),
         };
-        let mut requires = job.requires;
-        if let (Some(requires), Some(_)) = (&mut requires, &job.accounts) {
-            requires.push(BOUND.to_owned());
-        }
         let object = Object::new()
             .set("kind", &job.kind)
             .set("payload", job.payload)
@@ -260,7 +249,7 @@ impl Queue {
             .set("priority", job.priority)
             .set("run_at", now())
             .set("max_attempts", attempts(job.max_attempts))
-            .set("requires", requires)
+            .set("requires", job.requires)
             .set("accounts", job.accounts)
             .set("created_at", now());
         let object = match job.run_at {

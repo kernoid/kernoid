@@ -3,7 +3,7 @@
 //!
 //! What was done is written down after every step, and every step can be done again: a migration that is cut off –
 //! anywhere – goes on when it is started again. [`Step::Create`] on tables that are there already checks them instead
-//! of making them; that is how tables older than `kernoid-db` are taken over, without copying an object.
+//! of making them; that is how tables a migration in SQL made are used, without copying an object.
 
 use std::sync::LazyLock;
 

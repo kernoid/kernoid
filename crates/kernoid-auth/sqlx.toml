@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The sessions' migration keeps its own history, apart from kernoid's: a program runs it in its own database
+# (`kernoid_auth::sessions::MIGRATOR`). The crate has no queries of its own; they are kernoid-db's.
+[migrate]
+table-name = "_kernoid_auth_migrations"

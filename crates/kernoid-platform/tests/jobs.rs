@@ -409,7 +409,7 @@ async fn the_earliest_job_of_every_priority_counts(db: Db) {
 #[sqlx::test(migrations = false)]
 async fn the_declaration_makes_the_tables(pool: sqlx::PgPool) {
     let db = Db::from(pool.clone());
-    assert_eq!(kernoid_platform::jobs::migrate(&db).await.unwrap().versions, [1, 2, 3]);
+    assert_eq!(kernoid_platform::jobs::migrate(&db).await.unwrap().versions, [1]);
     db.ready(kernoid_platform::jobs::part()).await.unwrap();
     let queue = Queue::new(pool);
     let job = queue.add_now(NewJob::new("mail", json!(1)).dedupe("a")).await.unwrap();

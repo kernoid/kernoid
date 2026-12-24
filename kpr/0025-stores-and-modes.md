@@ -115,8 +115,8 @@ spaces, its relationships – stays in its tables, read synchronously, also in a
 - **Time** comes from a clock given to the adapter; an adapter for several servers MAY use the database's clock and says so.
 - **Migrations** are declared with the collections, by version, and each part has its own history (KPR 0008, 15). They MAY
   be run again after a crash at any step, and programs of the version before go on reading and writing meanwhile: what takes
-  something away belongs in a release after the last one that needs it. Tables an earlier release made in another way are
-  taken over as they stand if they are what the first version declares; otherwise nothing is changed and the difference is said.
+  something away belongs in a release after the last one that needs it. A part MAY also have its tables made by a migration
+  in SQL, as kernoid has: they MUST be the ones declared, with the same columns and indexes.
 - **Secrets** are sealed by the part before the adapter sees them (KPR 0001, 6).
 - **Capabilities.** An adapter states what it can do: several writers, waking up, transactions over several objects. A part that needs what
   an adapter lacks refuses at start with a clear message, never later.

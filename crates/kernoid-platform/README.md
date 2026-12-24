@@ -16,7 +16,7 @@ and needs nothing of kernoid's server:
 | – | `metrics` | Counters, gauges and histograms with labels, always there: what the parts record (`kernoid_jobs_*`) goes to the `Recorder` the program installs – kernoid's server renders Prometheus's text format |
 
 Each of them has a `migrate` that makes its tables in the program's own database, or brings those that are there up to
-date – also the ones `access::MIGRATOR` and `jobs::MIGRATOR` made, the first versions as migrations in SQL for PostgreSQL:
+date. `access::MIGRATOR` and `jobs::MIGRATOR` make the same tables as migrations in SQL for PostgreSQL:
 
 ```rust,ignore
 use kernoid_platform::access::kernoid_db::Db;

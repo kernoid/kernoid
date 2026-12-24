@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The parts of the REST API as docs/api.md shows them, in this order: each tag of docs/_data/openapi.json once, with a
+# title and what its operations are for. scripts/api-tags.py checks in CI that none is missing.
+- tag: sessions
+  title: Sessions
+  text: Logging in with a password, a passkey or a second factor; the sessions of one's own account, and ending them.
+- tag: account
+  title: One's own account
+  text: "What people do themselves: profile, password, second factors, app passwords, contact address, sharing, exports."
+- tag: login
+  title: Login UI
+  text: "What a login page needs: pending requests of applications, logins at other providers, registration, forgotten passwords."
+- tag: tenant
+  title: The tenant
+  text: A tenant's name, mail domains, policies, modules and other settings.
+- tag: accounts
+  title: Accounts
+  text: The people, shared mailboxes and service accounts of a tenant, with their addresses, services and logins.
+- tag: groups
+  title: Groups
+  text: Groups, their members and their addresses.
+- tag: roles
+  title: Roles
+  text: Built-in roles and a tenant's own, and who holds them.
+- tag: projects
+  title: Projects
+  text: Projects with their roles, who holds those, and grants to other tenants.
+- tag: applications
+  title: Applications
+  text: The OpenID Connect clients of a project.
+- tag: identity providers
+  title: Identity providers
+  text: Other OpenID Connect and SAML 2.0 providers people log in with.
+- tag: provisioning
+  title: Provisioning (SCIM tokens)
+  text: The tokens with which a directory keeps accounts and groups in step over SCIM 2.0.
+- tag: credentials
+  title: Digital credentials
+  text: Asking wallets for credentials, issuing them, and the keys, trust and purposes behind both.
+- tag: mail
+  title: Mail
+  text: "Administering mail: mailboxes and quotas of an account, who else may use them, import and export."
+- tag: calendars
+  title: Calendars and contacts
+  text: "Administering an account's calendars, task lists and address books: who may use them, import and export."
+- tag: files
+  title: Files
+  text: "Administering file stores: drives and their directories, who may use what, quotas and how long trash is kept."
+- tag: links
+  title: Public links to files
+  text: What a link to a file or folder opens, for whoever has it; no login.
+- tag: relay
+  title: Encrypted spaces
+  text: The tenant's end-to-end encrypted spaces on this relay, and the room they may take.
+- tag: notify
+  title: Notices from programs
+  text: How a program declares its kinds of notices and sends them, with a service account's token.
+- tag: webhooks
+  title: Webhooks
+  text: Services outside that hear of administration events, and what was delivered to them.
+- tag: limits
+  title: Limits
+  text: What a tenant and its accounts may use, and accounts whose sending is stopped.
+- tag: privacy
+  title: Privacy
+  text: Exports and erasures of a person's data, holds, retention, and consents.
+- tag: audit
+  title: Audit log
+  text: What happened in the tenant or the instance, and who did it.
+- tag: instance
+  title: The instance
+  text: The instance's name, hosts, tenants, signing keys and other settings, for its administrators.
+- tag: health
+  title: Health
+  text: Whether the process runs and reaches its stores.
+- tag: meta
+  title: Meta
+  text: The version of this kernoid and the services it runs.

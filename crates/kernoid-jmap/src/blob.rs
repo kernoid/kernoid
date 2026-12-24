@@ -325,9 +325,9 @@ impl Jmap {
             }
             BlobId::Upload(id) => {
                 let upload = self.mail().upload_info(account, caller.account, id).await.map_err(not_found)?;
-                let (start, end) = bounds(upload.size, range);
+                let (start, end) = bounds(upload.stored.size, range);
                 Ok(Download {
-                    size: upload.size,
+                    size: upload.stored.size,
                     start,
                     end,
                     content: self.mail().read_upload(&upload, start, end),

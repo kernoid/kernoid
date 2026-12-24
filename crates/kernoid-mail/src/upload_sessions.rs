@@ -302,7 +302,7 @@ impl Mail {
         max_size: u64,
     ) -> Result<(Uuid, String, u64), SessionError> {
         let finished = async || match self.upload_info(account, uploader, id).await {
-            Ok(upload) => Ok((id, upload.content_type, upload.size)),
+            Ok(upload) => Ok((id, upload.content_type, upload.stored.size)),
             Err(MailError::NotFound(_)) => Err(SessionError::NotFound),
             Err(error) => Err(error.into()),
         };
