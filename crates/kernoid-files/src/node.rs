@@ -1090,9 +1090,8 @@ impl Files {
         let file = new.node_type == NodeType::File;
         sqlx::query!(
             "INSERT INTO file_nodes (id, account_id, parent_id, node_type, name, content_id, size, media_type,
-                                     executable, created, modified, accessed, is_subscribed, vault_id,
-                                     space_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+                                     executable, created, modified, accessed, is_subscribed, space_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
             id,
             account,
             new.parent,
@@ -1106,7 +1105,6 @@ impl Files {
             modified.to_sqlx(),
             new.accessed.unwrap_or(now).to_sqlx(),
             new.is_subscribed,
-            new.vault.as_ref().map(|_| id),
             new.vault.as_ref().map(|vault| vault.space.as_str()),
         )
         .execute(&mut *tx)

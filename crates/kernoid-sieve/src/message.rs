@@ -238,7 +238,7 @@ YmluYXJ5\r\n\
     #[test]
     fn body_transforms() {
         let mail = Mail::new(MESSAGE);
-        // HTML as kernoid-markup reads it (since 0.9.0: no line end after the last paragraph).
+        // HTML as kernoid-markup reads it (no line end after the last paragraph).
         assert_eq!(mail.body(&BodyTransform::Text), ["Schön", "Hello you"]);
         let octets = mail.body(&BodyTransform::Content(vec!["application/octet-stream".into()]));
         assert_eq!(octets, ["binary"]);

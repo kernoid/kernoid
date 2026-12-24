@@ -319,8 +319,8 @@ async fn a_space_with_others_outlives_its_founder(pool: PgPool) {
         .await
         .unwrap();
     sqlx::query!(
-        "INSERT INTO file_nodes (id, account_id, node_type, name, created, modified, accessed, vault_id, space_id)
-         VALUES ($1, $2, 'directory', 'k-vault', now(), now(), now(), $1, $3)",
+        "INSERT INTO file_nodes (id, account_id, node_type, name, created, modified, accessed, space_id)
+         VALUES ($1, $2, 'directory', 'k-vault', now(), now(), now(), $3)",
         vault,
         drive,
         drives.as_str(),
