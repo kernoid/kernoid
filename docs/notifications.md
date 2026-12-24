@@ -34,14 +34,16 @@ Mail and push are sent at least once: if a worker of kernoid stops at the wrong 
 with the same `Message-ID`.
 
 Mail carries a one-click unsubscribe (RFC 8058) for its kind. Security notices always go by mail and cannot be
-switched off.
+switched off. A preference for a kind the organisation made mandatory cannot leave out the channels it requires (`403`);
+`kinds` names them as `required`. One for every kind can: it holds for the others.
 
 ## For tenants
 
 A tenant's administrators set defaults with the same fields, and two of their own: `mandatory` (people cannot switch
 the kind off) and `mailText` (`false`: mail names only the program and links to the inbox). `GET`/`PUT
 /v1/tenant/notify/defaults` reads them with `directory.read` and sets them with `tenant.notify.manage`; each change is
-an event of the tenant.
+an event of the tenant. Only kinds whose program allows it can be mandatory (`mayBeMandatory`): a default that would make
+none is refused, one for a whole program holds for those of its kinds that can.
 
 ## For programs
 

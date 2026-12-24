@@ -21,7 +21,11 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use futures_util::future::BoxFuture;
-use kernoid_accounts::{IdentityError, InstanceInfo, notify::NotifyDefault};
+use kernoid_accounts::{
+    IdentityError, InstanceInfo,
+    notify::NotifyDefault,
+    role::{Admin, Permission},
+};
 use kernoid_platform::notify::{
     MailFailure, Mark, Notify, NotifyError, RecipientInfo,
     policy::{Cadence, Channel, KindSpec, Setting, Urgency},
@@ -401,15 +405,22 @@ pub(crate) async fn kinds_for(
     notify: &Notify,
     instance: Uuid,
     token: &str,
-) -> Result<Vec<kernoid_platform::notify::DeclaredKind>, Failure> {
-    let tenant = state.identity.settings_account(instance, token, true).await?.tenant;
+) -> Result<Vec<(kernoid_platform::notify::DeclaredKind, BTreeSet<Channel>)>, Failure> {
+    let account = state.identity.settings_account(instance, token, true).await?;
+    let tenant = account.tenant;
     let mut projects: BTreeSet<Uuid> =
         state.identity.projects(tenant).await?.into_iter().map(|project| project.id).collect();
     projects.extend(state.identity.granted_projects(tenant).await?.into_iter().map(|grant| grant.project));
     let mut kinds = notify.kinds(None).await?;
     // A program that logs in is its project; other names are the installation's own.
     kinds.retain(|kind| Uuid::parse_str(&kind.program).map_or(true, |project| projects.contains(&project)));
-    Ok(kinds)
+    let recipient = account.id.to_string();
+    let mut found = Vec::with_capacity(kinds.len());
+    for kind in kinds {
+        let required = notify.effective(&recipient, &kind.program, &kind.spec.name).await?.required;
+        found.push((kind, required));
+    }
+    Ok(found)
 }
 
 /// The account of a session or app token, as a recipient.
@@ -665,6 +676,14 @@ pub(crate) struct KindView {
     /// The kind as the program declared it.
     #[schema(value_type = Object)]
     spec: Value,
+    /// The channels the tenant requires for it, as it made it mandatory: they stay on.
+    required: Vec<String>,
+}
+
+/// The channels as settings name them.
+pub(crate) fn channel_names(channels: &BTreeSet<Channel>) -> Vec<String> {
+    let name = |channel| serde_json::to_value(channel).ok()?.as_str().map(str::to_owned);
+    channels.iter().filter_map(name).collect()
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -712,10 +731,11 @@ pub(crate) async fn preferences(
         let kinds = kinds_for(&state, notify, instance.id, &token)
             .await?
             .into_iter()
-            .map(|kind| KindView {
+            .map(|(kind, required)| KindView {
                 program: kind.program,
                 program_name: kind.program_name,
                 spec: serde_json::to_value(kind.spec).unwrap_or(Value::Null),
+                required: channel_names(&required),
             })
             .collect();
         Ok::<_, Failure>(PreferencesView { preferences, kinds })
@@ -727,12 +747,14 @@ pub(crate) async fn preferences(
     }
 }
 
-/// Sets one of one's own preferences; a null setting removes it.
+/// Sets one of one's own preferences; a null setting removes it. One that leaves out a channel the tenant requires for
+/// the kind is refused (`403`).
 #[utoipa::path(put, path = "/v1/account/notification-preferences", tag = "account", request_body = PreferenceView,
     responses(
         (status = 204),
         (status = 400, body = Problem),
         (status = 401, description = "no valid session or app token", body = Problem),
+        (status = 403, description = "the tenant made the kind mandatory", body = Problem),
 ))]
 pub(crate) async fn set_preference(
     State(state): State<AppState>,
@@ -841,20 +863,22 @@ impl From<NotifyDefault> for PreferenceView {
     }
 }
 
-/// Checks a tenant's default before it becomes an event: what `kernoid_platform::notify` reads back.
-pub(crate) fn checked_default(
+/// Checks a tenant's default before it becomes an event: what `kernoid_platform::notify` reads back, and can hold.
+pub(crate) async fn checked_default(
+    notify: &Notify,
+    admin: &Admin,
     program: &str,
     kind: &str,
     setting: Option<Value>,
-) -> Result<Option<Value>, IdentityError> {
-    let parsed = setting_of(setting).map_err(|error| IdentityError::Refused(error.to_string()))?;
-    kernoid_platform::notify::check_scope(program, kind, parsed.as_ref())
-        .map_err(|error| IdentityError::Refused(error.to_string()))?;
+) -> Result<Option<Value>, Failure> {
+    admin.require(Permission::NotifyManage)?;
+    let parsed = setting_of(setting)?;
+    notify.check_tenant_default(program, kind, parsed.as_ref()).await?;
     Ok(parsed.map(|setting| serde_json::to_value(setting).unwrap_or(Value::Null)))
 }
 
 /// Sets one of the tenant's defaults – mandatory kinds and whether mail shows texts too (needs
-/// `tenant.notify.manage`); a null setting removes it.
+/// `tenant.notify.manage`); a null setting removes it. `mandatory` is refused where no kind it is for allows it.
 #[utoipa::path(put, path = "/v1/tenant/notify/defaults", tag = "tenant", params(TenantHeader),
     request_body = PreferenceView,
     responses((status = 204), (status = 400, body = Problem), (status = 403, body = Problem)))]
@@ -863,14 +887,19 @@ pub(crate) async fn set_default(
     AdminSession(admin): AdminSession,
     Json(body): Json<PreferenceView>,
 ) -> Response {
+    let notify = match notify(&state) {
+        Ok(notify) => notify,
+        Err(response) => return response,
+    };
     let result = async {
-        let setting = checked_default(&body.program, &body.kind, body.setting)?;
-        state.identity.admin_set_notify_default(&admin, &body.program, &body.kind, setting).await
+        let setting = checked_default(notify, &admin, &body.program, &body.kind, body.setting).await?;
+        state.identity.admin_set_notify_default(&admin, &body.program, &body.kind, setting).await?;
+        Ok::<_, Failure>(())
     }
     .await;
     match result {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => crate::sessions::problem(error),
+        Err(failure) => failure.into_response(),
     }
 }
 

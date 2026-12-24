@@ -67,6 +67,8 @@ pub struct NotificationKind {
     program: String,
     program_name: String,
     spec: Json<Value>,
+    /// The channels the tenant requires for it, as it made it mandatory: they stay on.
+    required: Vec<String>,
 }
 
 #[derive(Default)]
@@ -117,10 +119,11 @@ impl NotifyQuery {
             .await
             .map_err(Failure::graphql)?
             .into_iter()
-            .map(|kind| NotificationKind {
+            .map(|(kind, required)| NotificationKind {
                 program: kind.program,
                 program_name: kind.program_name,
                 spec: Json(serde_json::to_value(kind.spec).unwrap_or(Value::Null)),
+                required: crate::notify::channel_names(&required),
             })
             .collect())
     }
@@ -168,7 +171,8 @@ impl NotifyMutation {
         Ok(!notify.destroy(&recipient, &[id]).await.map_err(failure)?.is_empty())
     }
 
-    /// Sets one of one's own preferences; without a setting, removes it.
+    /// Sets one of one's own preferences; without a setting, removes it. One that leaves out a channel the tenant
+    /// requires for the kind is refused.
     async fn set_notification_preference(
         &self,
         context: &Context<'_>,
@@ -182,7 +186,8 @@ impl NotifyMutation {
         Ok(true)
     }
 
-    /// Sets one of the tenant's defaults (needs `tenant.notify.manage`); without a setting, removes it.
+    /// Sets one of the tenant's defaults (needs `tenant.notify.manage`); without a setting, removes it. `mandatory` is
+    /// refused where no kind it is for allows it.
     async fn set_tenant_notify_default(
         &self,
         context: &Context<'_>,
@@ -190,10 +195,11 @@ impl NotifyMutation {
         kind: String,
         setting: Option<Json<Value>>,
     ) -> async_graphql::Result<bool> {
-        notify(context)?;
+        let notify = notify(context)?;
         let (identity, admin) = admin(context).await?;
-        let setting =
-            crate::notify::checked_default(&program, &kind, setting.map(|Json(value)| value)).map_err(error)?;
+        let setting = crate::notify::checked_default(notify, &admin, &program, &kind, setting.map(|Json(value)| value))
+            .await
+            .map_err(Failure::graphql)?;
         identity.admin_set_notify_default(&admin, &program, &kind, setting).await.map_err(error)?;
         Ok(true)
     }

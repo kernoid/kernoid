@@ -110,6 +110,8 @@ export interface Kind {
   program_name: string;
   /** `title` by language, at least English, if the program gave one. */
   spec: { name: string; title?: Record<string, string>; channels: Channel[]; delivery: Cadence; security: boolean };
+  /** The channels the organisation requires: they stay on. */
+  required: Channel[];
 }
 
 export interface Preferences {
@@ -123,12 +125,14 @@ export function kindName(kind: Kind, language: string): string {
   return title?.[language] ?? title?.en ?? `${kind.program_name}: ${name}`;
 }
 
-/** The setting with a channel switched, from what the kind does by itself if nothing was chosen. */
-export function withChannel(setting: Setting, kind: Kind, channel: Channel, on: boolean): Setting {
+/** The setting with a channel switched, if one is named, from what the kind does by itself if nothing was chosen – and with
+    what the organisation requires. */
+export function withChannel(setting: Setting, kind: Kind, channel?: Channel, on = false): Setting {
   const channels = new Set(setting.channels ?? kind.spec.channels);
   channels.delete("inbox");
-  if (on) channels.add(channel);
-  else channels.delete(channel);
+  if (channel && on) channels.add(channel);
+  else if (channel) channels.delete(channel);
+  for (const required of kind.required) channels.add(required);
   return { ...setting, channels: [...channels] };
 }
 

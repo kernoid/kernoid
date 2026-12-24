@@ -450,7 +450,10 @@ export interface paths {
         };
         /** One's own preferences, and the kinds there are. */
         get: operations["get_v1_account_notification_preferences"];
-        /** Sets one of one's own preferences; a null setting removes it. */
+        /**
+         * Sets one of one's own preferences; a null setting removes it. One that leaves out a channel the tenant requires for
+         *     the kind is refused (`403`).
+         */
         put: operations["put_v1_account_notification_preferences"];
         post?: never;
         delete?: never;
@@ -4477,7 +4480,7 @@ export interface paths {
         get: operations["get_v1_tenant_notify_defaults"];
         /**
          * Sets one of the tenant's defaults – mandatory kinds and whether mail shows texts too (needs
-         *     `tenant.notify.manage`); a null setting removes it.
+         *     `tenant.notify.manage`); a null setting removes it. `mandatory` is refused where no kind it is for allows it.
          */
         put: operations["put_v1_tenant_notify_defaults"];
         post?: never;
@@ -5479,6 +5482,8 @@ export interface components {
         KindView: {
             program: string;
             program_name: string;
+            /** @description The channels the tenant requires for it, as it made it mandatory: they stay on. */
+            required: string[];
             /** @description The kind as the program declared it. */
             spec: Record<string, never>;
         };
@@ -8942,6 +8947,15 @@ export interface operations {
             };
             /** @description no valid session or app token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description the tenant made the kind mandatory */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

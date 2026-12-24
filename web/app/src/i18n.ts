@@ -1168,6 +1168,7 @@ const de: Record<string, string> = {
   "Hourly, in one email": "Stündlich, in einer E-Mail",
   "Daily at 8:00, in one email": "Täglich um 8:00, in einer E-Mail",
   "Mondays at 8:00, in one email": "Montags um 8:00, in einer E-Mail",
+  "Your organisation requires it: what it chose stays on.": "Ihre Organisation schreibt sie vor: Was sie gewählt hat, bleibt an.",
   "It concerns your security: the email always comes.": "Betrifft Ihre Sicherheit: Die E-Mail kommt immer.",
 
   // Questions before something is done.
