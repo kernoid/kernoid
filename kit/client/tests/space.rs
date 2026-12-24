@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use kernoid_client::sync::device::{Access, Answer, Device, Happening, Limited, Question, Setup, ask};
@@ -723,26 +723,27 @@ fn a_device_from_the_first_step_on() {
     let limit = |most| ask(&dir("two"), &Question::Limit { what: Limited::Contents, most: Some(most) }).unwrap();
     limit(1);
     two = Device::open(&dir("two"), &keys).unwrap();
+    let told = Arc::new(Mutex::new(Vec::new()));
     let running_two = {
-        let stop = stop.clone();
+        let (stop, told) = (stop.clone(), told.clone());
         std::thread::spawn(move || {
-            let mut told = Vec::new();
-            let result = two.run(Duration::from_millis(200), false, &stop, |happening| {
+            two.run(Duration::from_millis(200), false, &stop, |happening| {
                 if matches!(happening, Happening::In) {
-                    told.push("in");
+                    told.lock().unwrap().push("in");
                 }
                 if let Happening::Full(others) = happening {
                     assert!(others.contents_left && others.most_contents == Some(1));
-                    told.push("full");
+                    told.lock().unwrap().push("full");
                 }
-            });
-            (told, result)
+            })
         })
     };
     let hello = place.0.join("two/hello.txt");
     let is_full =
         || matches!(ask(&dir("two"), &Question::Status), Ok(Answer::Status(status)) if status.others.is_full());
     wait("it is full", &is_full);
+    // It looks once a round: with room again before that, there is nothing to tell.
+    wait("it says so", &|| told.lock().unwrap().contains(&"full"));
     assert!(!hello.exists());
     limit(1 << 20);
     wait("the file arrives", &|| hello.exists());
@@ -758,8 +759,8 @@ fn a_device_from_the_first_step_on() {
     // One that may not manage members cannot remove another; the first one can, and the second one ends.
     assert!(ask(&dir("two"), &Question::Remove { device: "one".into() }).is_err());
     ask(&dir("one"), &Question::Remove { device: "two".into() }).unwrap();
-    let (told, result) = running_two.join().unwrap();
-    assert_eq!(told, ["in", "full"]);
+    let result = running_two.join().unwrap();
+    assert_eq!(*told.lock().unwrap(), ["in", "full"]);
     assert!(result.unwrap_err().to_string().contains("removed"));
     assert!(hello.exists(), "its folder stays");
     // What this one kept: cleared on demand, and then not brought back by mistake.
