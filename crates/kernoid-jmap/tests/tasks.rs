@@ -869,6 +869,27 @@ async fn an_encrypted_list_keeps_what_the_apps_encrypted(pool: PgPool) {
     let wrapped = message::encrypt(key.export().unwrap().as_bytes(), &[&own.public()], None, false).unwrap();
     let public = STANDARD.encode(key.public().to_bytes().unwrap());
     let encrypted = json!({ "publicKey": public, "sealed": STANDARD.encode(&wrapped) });
+    // Keys that cannot be read, or something beside them: nothing is made, of any kind.
+    let lists = async |kind: &str| {
+        let got = setup.one(&alice, &format!("{kind}/get"), json!({ "accountId": id })).await;
+        got["list"].as_array().unwrap().len()
+    };
+    for kind in ["TaskList", "Calendar"] {
+        let before = lists(kind).await;
+        for keys in [
+            json!({ "publicKey": public, "sealed": STANDARD.encode(&wrapped), "colour": "red" }),
+            json!({ "publicKey": public, "sealed": 1 }),
+            json!({ "publicKey": public }),
+            json!("yes"),
+        ] {
+            let create = json!({ "l": { "name": "Private", "kernoid:newEncrypted": keys } });
+            let set = setup.one(&alice, &format!("{kind}/set"), json!({ "accountId": id, "create": create })).await;
+            let refused = &set["notCreated"]["l"];
+            assert_eq!(refused["type"], "invalidProperties", "{kind}: {set}");
+            assert_eq!(refused["properties"], json!(["kernoid:newEncrypted"]), "{kind}: {set}");
+        }
+        assert_eq!(lists(kind).await, before);
+    }
     let create = json!({ "l": { "name": "Private", "kernoid:newEncrypted": encrypted } });
     let made = setup.one(&alice, "TaskList/set", json!({ "accountId": id, "create": create })).await;
     let list = made["created"]["l"]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();

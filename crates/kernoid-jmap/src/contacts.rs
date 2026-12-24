@@ -204,8 +204,9 @@ impl Context<'_> {
             sort_order: given.sort_order.unwrap_or(0),
             is_default: false,
         };
+        let keys = crate::openpgp::new_encrypted(&object)?;
         let id = groupware.create_addressbook(owner, new).await?;
-        let id = crate::openpgp::seal_new(groupware, owner, self.caller.account, id, &object).await?;
+        let id = crate::openpgp::seal_new(groupware, owner, self.caller.account, id, keys).await?;
         if given.is_subscribed.is_some() {
             let shown = AddressBookUpdate { is_subscribed: given.is_subscribed, ..AddressBookUpdate::default() };
             groupware.update_addressbook(owner, id, shown).await?;

@@ -176,7 +176,8 @@ A vault is a space of the relay, kept end to end by the apps through streams (se
 - **The vault's directory** only names the space (`kernoid:space`); it holds nothing, and its `name` is an id. The name
   people see, and all that lies in the vault, are in the space.
 - **Making one** is `FileNode/set` with `kernoid:newVault` on a new directory: `space`, and `sealed` – the maker's
-  recovery code of the space, encrypted to their account's OpenPGP key. Both are required (`invalidProperties`).
+  recovery code of the space, encrypted to their account's OpenPGP key. Both are required, and nothing else is taken
+  (`invalidProperties`).
 - **Each member's code** is kept the same way (`file_vault_keys`): `VaultKey/get` (`ids`: the caller's own code or null,
   and the accounts that have one) and `VaultKey/set` (`update` with `members/<account id>`: an encrypted code, or null).
   Giving a code to another account needs the right to share. A grant (KPR 0005) has no effect on what is in the vault
@@ -195,8 +196,8 @@ the collection's key, whose secret is stored encrypted to the key of each accoun
   (`sealed_items`), counted against the quota, and reported through the store's state. Plain iCalendar and vCard are
   refused in such a collection, by every protocol. Only a new, empty collection that is not the default can become
   encrypted.
-- JMAP: `kernoid:collectionKey` on `Calendar` and `AddressBook`; `kernoid:newEncrypted` (`publicKey`, `sealed`) on
-  create; `SealedItem/get`, `SealedItem/set` (`collectionId`; `data`) – reading needs `read`, writing `write`;
+- JMAP: `kernoid:collectionKey` on `Calendar` and `AddressBook`; `kernoid:newEncrypted` (`publicKey`, `sealed`, both
+  required and nothing else) on create; `SealedItem/get`, `SealedItem/set` (`collectionId`; `data`) – reading needs `read`, writing `write`;
   `CollectionKey/get`, `CollectionKey/set` (`members/<account id>`, for who administers the collection).
   The collection is one of the account named, checked in the same transaction as the change; any other is `notFound`.
   All members of one update are written or none, and the store's state moves, so that a new member hears of its key.

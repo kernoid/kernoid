@@ -21,7 +21,7 @@ use kernoid_groupware::{GroupwareError, Level};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    method::{Found, Object, SINGLETON, Set, SetError, account_id, bad, respond, strings},
+    method::{Found, Object, SINGLETON, Set, SetError, account_id, bad, members, respond, strings},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -43,22 +43,35 @@ pub(crate) fn b64_or_null(bytes: Option<&[u8]>) -> Value {
     bytes.map_or(Value::Null, b64)
 }
 
-/// A calendar or address book just made, made encrypted if `kernoid:newEncrypted` (`publicKey`, `sealed`: the secret
-/// key wrapped for the creator) asks for it (KPR 0006, 7). If that fails, the collection goes again.
+/// The keys of a calendar or address book that is to be made encrypted.
+pub(crate) struct NewKeys {
+    public: Vec<u8>,
+    /// The secret key wrapped for the creator.
+    sealed: Vec<u8>,
+}
+
+/// `kernoid:newEncrypted` (`publicKey`, `sealed`) of a collection to be made (KPR 0006, 7).
+pub(crate) fn new_encrypted(object: &Object) -> Result<Option<NewKeys>, SetError> {
+    const NAME: &str = "kernoid:newEncrypted";
+    let Some(encrypted) = object.get(NAME).filter(|value| !value.is_null()) else { return Ok(None) };
+    let encrypted = members(NAME, encrypted, &["publicKey", "sealed"])?;
+    let field = |key: &str| {
+        let decoded = encrypted.get(key).and_then(Value::as_str).and_then(|text| STANDARD.decode(text).ok());
+        decoded.ok_or_else(|| bad(&format!("{NAME}/{key}"), "is base64"))
+    };
+    Ok(Some(NewKeys { public: field("publicKey")?, sealed: field("sealed")? }))
+}
+
+/// Makes a calendar or address book just made encrypted, if it has `keys`. If that fails, the collection goes again.
 pub(crate) async fn seal_new(
     groupware: &kernoid_groupware::Groupware,
     owner: uuid::Uuid,
     creator: uuid::Uuid,
     id: uuid::Uuid,
-    object: &Object,
+    keys: Option<NewKeys>,
 ) -> Result<uuid::Uuid, kernoid_groupware::GroupwareError> {
-    let Some(encrypted) = object.get("kernoid:newEncrypted").filter(|value| !value.is_null()) else { return Ok(id) };
-    let field = |key: &str| encrypted[key].as_str().and_then(|text| STANDARD.decode(text).ok());
-    let outcome = match (field("publicKey"), field("sealed")) {
-        (Some(public), Some(sealed)) => groupware.seal_collection(owner, id, &public, creator, &sealed).await,
-        _ => Err(kernoid_groupware::GroupwareError::Invalid("kernoid:newEncrypted has publicKey and sealed".into())),
-    };
-    if let Err(error) = outcome {
+    let Some(keys) = keys else { return Ok(id) };
+    if let Err(error) = groupware.seal_collection(owner, id, &keys.public, creator, &keys.sealed).await {
         let _ = groupware.destroy_calendar(kernoid_groupware::Viewer::owner(owner), id, true).await;
         let _ = groupware.destroy_addressbook(owner, id, true).await;
         return Err(error);
