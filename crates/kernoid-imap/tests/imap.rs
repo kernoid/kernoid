@@ -328,6 +328,17 @@ async fn idle_condstore_and_qresync(pool: PgPool) {
     assert_eq!(client.line().await, "* 2 EXISTS\r\n");
     client.send("DONE\r\n").await;
     assert!(client.until("c").await.starts_with("c OK"));
+    // What came between the last command and it is told at once: it was announced to nobody.
+    let between = setup.deliver("between", "Three").await;
+    client.send("c2 IDLE\r\n").await;
+    assert_eq!(client.line().await, "+ idling\r\n");
+    assert_eq!(client.line().await, "* 3 EXISTS\r\n");
+    setup.mail.destroy_email(setup.alice, between).await.unwrap();
+    // Nobody knows what was missed: every account counts as changed.
+    setup.events.announce(kernoid_store::feed::EVERY_ACCOUNT);
+    assert_eq!(client.line().await, "* VANISHED 3\r\n");
+    client.send("DONE\r\n").await;
+    assert!(client.until("c2").await.starts_with("c2 OK"));
 
     // A flag changed elsewhere arrives with its MODSEQ; the email destroyed vanishes.
     let seen = kernoid_mail::Keyword::parse("$seen").unwrap();
@@ -347,7 +358,7 @@ async fn idle_condstore_and_qresync(pool: PgPool) {
     let mut again = setup.logged_in(Protocol::Imap).await;
     again.run("a ENABLE QRESYNC").await;
     let select = again.run(&format!("b SELECT INBOX (QRESYNC ({validity} {modseq}))")).await;
-    assert!(select.contains("* VANISHED (EARLIER) 1\r\n"), "{select}");
+    assert!(select.contains("* VANISHED (EARLIER) 1,3\r\n"), "{select}");
     assert!(select.contains("* 1 FETCH (UID 2 FLAGS (\\Seen) MODSEQ ("), "{select}");
     // UNCHANGEDSINCE refuses a STORE on what changed after it.
     let store = again.run(&format!("c UID STORE 2 (UNCHANGEDSINCE {modseq}) +FLAGS (\\Flagged)")).await;

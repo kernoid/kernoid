@@ -2,8 +2,7 @@
 //! Personal data in account events (KPR 0020) against PostgreSQL; set `DATABASE_URL` as for the other tests. What
 //! account events say of a person is sealed under the account's key; erasing destroys the key while the events stay
 //! as they were written; holds restrict instead; an erasure can be withdrawn in its grace period; exports check
-//! against their manifest; a restore is erased again from the list in object storage; and events written before are
-//! rewritten sealed by the migration.
+//! against their manifest; and a restore is erased again from the list in object storage.
 
 mod common;
 
@@ -14,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use kernoid_accounts::{
     Address, Identity,
     account::{Account, AccountEvent, ERASED_ADDRESS},
-    erasable::{AccountHolder, migrate},
+    erasable::AccountHolder,
 };
 use kernoid_platform::privacy::Privacy;
 use kernoid_privacy::{
@@ -321,58 +320,6 @@ async fn a_restore_is_erased_again(pool: PgPool) {
     let requests = setup.privacy.requests(setup.instance, setup.tenant).await.unwrap();
     assert!(requests.iter().all(|request| request.state == State::Done));
     assert_eq!(setup.privacy.apply_erased_list(now).await.unwrap(), 0);
-}
-
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn events_written_before_are_sealed_by_the_migration(pool: PgPool) {
-    // A store without erasure writes as kernoid did before: in the clear.
-    let plain = Identity::new(EventStore::new(pool.clone()));
-    let (instance, tenant) = tenant_with(&plain, "login.firma.de", &["firma.de"]).await;
-    let alice =
-        plain.add_account(tenant, &Address::parse("alice@firma.de").unwrap(), "Alice Liddell", WHO).await.unwrap();
-    plain.rename_account(alice, "Alice Pleasance Liddell", WHO).await.unwrap();
-    // And an event of the first revision of `account.added`, from before services (KPR 0003): inserted as written then.
-    let bob = Uuid::now_v7();
-    sqlx::query!(
-        "INSERT INTO events (instance_id, owner, aggregate_type, aggregate_id, sequence, event_type, revision, payload,
-                             creator)
-         VALUES ($1, $2, 'account', $3, 1, 'account.added', 1, $4, 'operator')",
-        instance,
-        tenant,
-        bob.to_string(),
-        serde_json::json!({ "address": "bob@firma.de", "display_name": "Bob Liddell" }),
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert!(stored(&pool).await.iter().any(|payload| personal(payload)));
-
-    let main = MainKeys::new(Key::random().unwrap(), Vec::new());
-    let erasure = kernoid_platform::privacy::erasure(pool.clone(), main.clone());
-    let done = migrate(&pool, erasure.as_ref()).await.unwrap();
-    assert_eq!(done.rewritten, 3);
-    let after = stored(&pool).await;
-    assert!(after.iter().all(|payload| !personal(payload)), "{after:?}");
-    let revisions = sqlx::query_scalar!(
-        "SELECT revision FROM events WHERE aggregate_type = 'account' AND event_type = 'account.added' ORDER BY position"
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(revisions, [3, 3]);
-
-    // Readers with the keys see what was written, upcast.
-    let identity = Identity::with_secrets(EventStore::new(pool.clone()), main);
-    assert_eq!(identity.account(alice).await.unwrap().display_name, "Alice Pleasance Liddell");
-    let bob = identity.events().load::<Account>(instance, &bob.to_string()).await.unwrap().state;
-    assert_eq!(bob.display_name, "Bob Liddell");
-    assert_eq!(bob.primary.unwrap().as_str(), "bob@firma.de");
-    assert_eq!(bob.services.len(), 2, "revision 1 gets the service mail, and with it calendars");
-
-    // The append-only trigger is back, and a second run changes nothing.
-    assert!(sqlx::query!("UPDATE events SET creator = 'x'").execute(&pool).await.is_err());
-    assert_eq!(migrate(&pool, erasure.as_ref()).await.unwrap().rewritten, 0);
-    assert_eq!(stored(&pool).await, after);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

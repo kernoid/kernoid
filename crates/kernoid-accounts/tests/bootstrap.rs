@@ -277,3 +277,27 @@ async fn a_service_account_with_an_instance_role_has_secrets_that_end(pool: PgPo
     identity.revoke_instance_role(instance, Principal::Account(service), &admin, WHO).await.unwrap();
     identity.add_service_secret(service, None, WHO).await.unwrap();
 }
+
+/// With two database roles the runtime one is enough – also for a link in place of an earlier one.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+#[allow(clippy::disallowed_methods, reason = "a role of the test and its grants")]
+async fn the_runtime_role_is_enough(pool: PgPool) {
+    let _ = sqlx::query("CREATE ROLE kernoid_test_bootstrap NOLOGIN").execute(&pool).await;
+    sqlx::query("SELECT kernoid_grant_runtime('kernoid_test_bootstrap')").execute(&pool).await.unwrap();
+    let as_role = sqlx::postgres::PgPoolOptions::new()
+        .after_connect(|conn, _| {
+            Box::pin(async move { sqlx::query("SET ROLE kernoid_test_bootstrap").execute(conn).await.map(drop) })
+        })
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let identity = identity(as_role.clone());
+    let done = identity.bootstrap(wanted(), WHO).await.unwrap();
+    let account = done.administrator.unwrap();
+    let first = identity.make_password_link(account, WHO).await.unwrap();
+    let second = identity.make_password_link(account, WHO).await.unwrap();
+    let set = async |token: &Token| identity.set_password_by_link(done.instance, token.expose(), PASSWORD, None).await;
+    assert!(matches!(set(&first.token).await, Err(IdentityError::InvalidCode)));
+    assert_eq!(set(&second.token).await.unwrap().id, account);
+    as_role.close().await;
+}

@@ -131,8 +131,8 @@ impl Mail {
     /// What `uploader` uploaded to the account, unless it has expired: nobody else is told of it (RFC 8620, 6.1).
     pub async fn upload_info(&self, account: Uuid, uploader: Uuid, id: Uuid) -> Result<Upload> {
         let row = sqlx::query!(
-            "SELECT tenant_id, content_type, size, parts, sha256 FROM jmap_uploads
-             WHERE id = $1 AND account_id = $2 AND uploader_id = $3 AND expires_at > now()",
+            r#"SELECT tenant_id, content_type, size, parts AS "parts!", sha256 AS "sha256!" FROM jmap_uploads
+               WHERE id = $1 AND account_id = $2 AND uploader_id = $3 AND expires_at > now()"#,
             id,
             account,
             uploader,

@@ -23,11 +23,12 @@ pub const CHANNEL: &str = "kernoid_feed";
 const MESSAGES: &str = "kernoid_messages";
 /// The longest message: PostgreSQL takes less than 8000 bytes.
 const MAX_MESSAGE: usize = 7900;
-/// What processes until 0.9 announce changes on: heard too, so that nothing is missed while they are replaced.
-const UNTIL_0_9: &str = "kernoid_mail";
 
 /// The channel of notices (KPR 0019) before `_` and the schema, as `kernoid-db` names it: whose inbox changed.
 pub const NOTICES: &str = "kernoid_notices";
+
+/// Heard in place of an account's id: every account counts as changed, for nobody knows what was missed.
+pub const EVERY_ACCOUNT: Uuid = Uuid::nil();
 
 /// Notifications not taken yet before the slowest listener misses some (it then reads the state anew).
 const BUFFER: usize = 4096;
@@ -70,7 +71,8 @@ impl Default for Feed {
 }
 
 impl Feed {
-    /// Accounts that changed from now on. A receiver that lags gets `Lagged` and should treat every account as changed.
+    /// Accounts that changed from now on. [`EVERY_ACCOUNT`] stands for all of them, and so does the `Lagged` a receiver
+    /// gets that did not keep up.
     pub fn subscribe(&self) -> broadcast::Receiver<Uuid> {
         self.sender.subscribe()
     }
@@ -102,23 +104,16 @@ impl Feed {
         }
     }
 
-    /// Has every listener take all accounts as changed ([`Feed::subscribe`]): nobody knows what was missed.
-    fn missed(&self) {
-        for _ in 0..=self.sender.receiver_count().min(1) * BUFFER {
-            self.announce(Uuid::nil());
-        }
-    }
-
     async fn hear(&self, pool: &PgPool) -> sqlx::Result<std::convert::Infallible> {
         let mut listener = PgListener::connect_with(pool).await?;
         let schema = sqlx::query_scalar!("SELECT current_schema()::text").fetch_one(pool).await?.unwrap_or_default();
-        listener.listen_all([CHANNEL, MESSAGES, UNTIL_0_9, &format!("{NOTICES}_{schema}")]).await?;
+        listener.listen_all([CHANNEL, MESSAGES, &format!("{NOTICES}_{schema}")]).await?;
         // The first time as well: whoever listens in this process may have begun before the connection was there.
-        self.missed();
+        self.announce(EVERY_ACCOUNT);
         loop {
             // None: the connection was lost and is made again. What was announced in between is told to nobody.
             let Some(notification): Option<PgNotification> = listener.try_recv().await? else {
-                self.missed();
+                self.announce(EVERY_ACCOUNT);
                 continue;
             };
             if notification.channel() == MESSAGES {

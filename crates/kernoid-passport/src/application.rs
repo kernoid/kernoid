@@ -43,12 +43,10 @@ pub enum ApplicationEvent {
         name: String,
         kind: Kind,
         redirect_uris: Vec<String>,
-        /// Where a logout may send the browser back to; added later, hence the default for older events.
-        #[serde(default)]
+        /// Where a logout may send the browser back to.
         post_logout_redirect_uris: Vec<String>,
-        /// The project it belongs to; applications from before projects have none.
-        #[serde(default)]
-        project: Option<Uuid>,
+        /// The project it belongs to.
+        project: Uuid,
     },
     #[serde(rename = "application.renamed")]
     Renamed { name: String },
@@ -144,7 +142,7 @@ impl Aggregate for Application {
                     kind: Some(kind),
                     redirect_uris,
                     post_logout_redirect_uris,
-                    project,
+                    project: Some(project),
                     mfa_required: false,
                     active: true,
                     options: AppOptions::default(),
@@ -498,7 +496,7 @@ impl Oidc {
                         kind,
                         redirect_uris: redirect_uris.clone(),
                         post_logout_redirect_uris: post_logout_redirect_uris.clone(),
-                        project: Some(project),
+                        project,
                     }];
                     if kind == Kind::Confidential {
                         events.push(ApplicationEvent::SecretChanged);

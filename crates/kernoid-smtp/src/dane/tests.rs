@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! DANE's tests: what RFC 6698, 7671 and 7672 ask, and the shapes of chains mail servers on the Internet send – pinned
-//! first against the check through rustls-webpki that came before kernoid's own (2026-12-20), so that what was
-//! delivered then is delivered now. One case is decided otherwise, on purpose: an intermediate whose key usage lacks
+//! DANE's tests: what RFC 6698, 7671 and 7672 ask, and the shapes of chains mail servers on the Internet send,
+//! as rustls-webpki decides them. One case is decided otherwise, on purpose: an intermediate whose key usage lacks
 //! `keyCertSign` (RFC 5280, 4.2.1.3).
 
 use aws_lc_rs::{

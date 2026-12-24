@@ -6,12 +6,15 @@
 //! the limit leaves. What it became – a failure, a success, neither – is settled after. While attempts are under way
 //! and could still use the limit up, a further one waits for them instead of being refused, so that a mail program that
 //! opens many connections with the right password at once gets all of them.
+//!
+//! Whoever hangs up before the answer has made an attempt: one that is dropped unsettled counts as failed.
 
 use std::{
     net::IpAddr,
     time::{Duration, Instant},
 };
 
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{Identity, IdentityError, Result};
@@ -24,7 +27,7 @@ pub const FAILURES_PER_NAME: i32 = 5;
 pub const FAILURES_PER_ADDRESS: i32 = 50;
 /// How long an attempt waits for others under way before it is refused.
 const PATIENCE: Duration = Duration::from_secs(10);
-/// An attempt that was never settled – its process ended, its client went away – no longer counts after this.
+/// An attempt that was never settled – its process ended – no longer counts after this.
 const ABANDONED_SECONDS: f64 = 30.0;
 
 /// The counting key of a login name: as typed, trimmed and lower case, cut to a sane length.
@@ -38,12 +41,61 @@ pub(crate) fn address_key(address: IpAddr) -> String {
     kernoid_platform::limits::address_scope(address)
 }
 
-/// An attempt that is booked and not settled yet.
+/// An attempt that is booked and not settled yet. Dropped – its client went away –, it is settled as failed.
 #[derive(Debug)]
 #[must_use = "an attempt is settled as failed, passed or neither"]
 pub struct Attempt {
+    pool: PgPool,
     instance: Uuid,
     keys: Vec<String>,
+}
+
+impl Attempt {
+    /// Books it under `key` unless that is used up; whether it was. The row's lock makes attempts that come at once take
+    /// their turns.
+    async fn book_once(mut self, key: String, limit: i32) -> (Self, sqlx::Result<bool>) {
+        let booked = sqlx::query!(
+            "INSERT INTO login_failures AS f (instance_id, key, failures, pending, window_start, booked_at)
+             VALUES ($1, $2, 0, 1, now(), now())
+             ON CONFLICT (instance_id, key) DO UPDATE SET
+                 failures = CASE WHEN f.window_start <= now() - make_interval(secs => $4) THEN 0 ELSE f.failures END,
+                 window_start = CASE WHEN f.window_start <= now() - make_interval(secs => $4)
+                                     THEN now() ELSE f.window_start END,
+                 pending = CASE WHEN f.booked_at <= now() - make_interval(secs => $5) THEN 0 ELSE f.pending END + 1,
+                 booked_at = now()
+             WHERE CASE WHEN f.window_start <= now() - make_interval(secs => $4) THEN 0 ELSE f.failures END
+                 + CASE WHEN f.booked_at <= now() - make_interval(secs => $5) THEN 0 ELSE f.pending END < $3",
+            self.instance,
+            key,
+            limit,
+            FAILURE_WINDOW.as_secs_f64(),
+            ABANDONED_SECONDS,
+        )
+        .execute(&self.pool)
+        .await
+        .map(|done| done.rows_affected() == 1);
+        if matches!(booked, Ok(true)) {
+            self.keys.push(key);
+        }
+        (self, booked)
+    }
+}
+
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        let keys = std::mem::take(&mut self.keys);
+        // Without a runtime the process ends: the attempt is forgotten in a while.
+        if !keys.is_empty()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let (pool, instance) = (self.pool.clone(), self.instance);
+            runtime.spawn(async move {
+                if let Err(error) = record(&pool, instance, &keys, Outcome::Failed).await {
+                    tracing::warn!(%error, "counting an attempt whose client went away");
+                }
+            });
+        }
+    }
 }
 
 /// What became of an attempt.
@@ -68,56 +120,72 @@ impl Outcome {
     }
 }
 
+/// Records what became of an attempt under `keys`.
+async fn record(pool: &PgPool, instance: Uuid, keys: &[String], outcome: Outcome) -> sqlx::Result<()> {
+    let Some(first) = keys.first() else { return Ok(()) };
+    sqlx::query!(
+        "UPDATE login_failures SET
+             pending = greatest(pending - 1, 0),
+             failures = CASE WHEN $3 THEN failures + 1 WHEN $4 AND key = $5 THEN 0 ELSE failures END
+         WHERE instance_id = $1 AND key = ANY($2)",
+        instance,
+        keys,
+        outcome == Outcome::Failed,
+        outcome == Outcome::Passed,
+        first,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Runs `step` to its end, even if whoever waits for it goes away.
+async fn to_the_end<T: Send + 'static>(step: impl Future<Output = T> + Send + 'static) -> T {
+    match tokio::spawn(step).await {
+        Ok(done) => done,
+        Err(error) => match error.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            // The runtime ends, and whoever waits here with it.
+            Err(_) => std::future::pending().await,
+        },
+    }
+}
+
 impl Identity {
     /// Books an attempt under `keys`, each with its limit of failures, the most specific first; refuses with
     /// [`IdentityError::TooManyAttempts`] once one of them is used up.
     pub async fn begin_attempt(&self, instance: Uuid, keys: &[(String, i32)]) -> Result<Attempt> {
-        let mut attempt = Attempt { instance, keys: Vec::with_capacity(keys.len()) };
+        let mut attempt = Attempt { pool: self.pool().clone(), instance, keys: Vec::with_capacity(keys.len()) };
         for (key, limit) in keys {
-            if let Err(error) = self.book(instance, key, *limit).await {
+            let booked;
+            (attempt, booked) = self.book(attempt, key, *limit).await;
+            if let Err(error) = booked {
                 self.settle(attempt, Outcome::Undecided).await?;
                 return Err(error);
             }
-            attempt.keys.push(key.clone());
         }
         Ok(attempt)
     }
 
-    async fn book(&self, instance: Uuid, key: &str, limit: i32) -> Result<()> {
-        let window = FAILURE_WINDOW.as_secs_f64();
+    /// Books `attempt` under one more key.
+    async fn book(&self, mut attempt: Attempt, key: &str, limit: i32) -> (Attempt, Result<()>) {
         let begun = Instant::now();
         let mut pause = Duration::from_millis(50);
         loop {
-            // The row's lock makes attempts that come at once take their turns.
-            let booked = sqlx::query!(
-                "INSERT INTO login_failures AS f (instance_id, key, failures, pending, window_start, booked_at)
-                 VALUES ($1, $2, 0, 1, now(), now())
-                 ON CONFLICT (instance_id, key) DO UPDATE SET
-                     failures = CASE WHEN f.window_start <= now() - make_interval(secs => $4) THEN 0 ELSE f.failures END,
-                     window_start = CASE WHEN f.window_start <= now() - make_interval(secs => $4)
-                                         THEN now() ELSE f.window_start END,
-                     pending = CASE WHEN f.booked_at <= now() - make_interval(secs => $5) THEN 0 ELSE f.pending END + 1,
-                     booked_at = now()
-                 WHERE CASE WHEN f.window_start <= now() - make_interval(secs => $4) THEN 0 ELSE f.failures END
-                     + CASE WHEN f.booked_at <= now() - make_interval(secs => $5) THEN 0 ELSE f.pending END < $3",
-                instance,
-                key,
-                limit,
-                window,
-                ABANDONED_SECONDS,
-            )
-            .execute(self.pool())
-            .await?
-            .rows_affected();
-            if booked == 1 {
-                return Ok(());
+            let booked;
+            (attempt, booked) = to_the_end(attempt.book_once(key.to_owned(), limit)).await;
+            match booked {
+                Ok(true) => return (attempt, Ok(())),
+                Ok(false) => {}
+                Err(error) => return (attempt, Err(error.into())),
             }
-            self.refuse_if_throttled(instance, key, limit).await?;
+            if let Err(error) = self.refuse_if_throttled(attempt.instance, key, limit).await {
+                return (attempt, Err(error));
+            }
             // Not used up: others are being checked.
             if begun.elapsed() >= PATIENCE {
-                return Err(IdentityError::TooManyAttempts {
-                    retry_after: Duration::from_secs(ABANDONED_SECONDS as u64),
-                });
+                let retry_after = Duration::from_secs(ABANDONED_SECONDS as u64);
+                return (attempt, Err(IdentityError::TooManyAttempts { retry_after }));
             }
             tokio::time::sleep(pause).await;
             pause = (pause * 2).min(Duration::from_millis(500));
@@ -125,23 +193,9 @@ impl Identity {
     }
 
     /// Settles what [`begin_attempt`](Self::begin_attempt) booked.
-    pub async fn settle(&self, attempt: Attempt, outcome: Outcome) -> Result<()> {
-        let Attempt { instance, keys } = attempt;
-        let Some(first) = keys.first() else { return Ok(()) };
-        sqlx::query!(
-            "UPDATE login_failures SET
-                 pending = greatest(pending - 1, 0),
-                 failures = CASE WHEN $3 THEN failures + 1 WHEN $4 AND key = $5 THEN 0 ELSE failures END
-             WHERE instance_id = $1 AND key = ANY($2)",
-            instance,
-            &keys,
-            outcome == Outcome::Failed,
-            outcome == Outcome::Passed,
-            first,
-        )
-        .execute(self.pool())
-        .await?;
-        Ok(())
+    pub async fn settle(&self, mut attempt: Attempt, outcome: Outcome) -> Result<()> {
+        let (pool, instance, keys) = (attempt.pool.clone(), attempt.instance, std::mem::take(&mut attempt.keys));
+        Ok(to_the_end(async move { record(&pool, instance, &keys, outcome).await }).await?)
     }
 
     /// Runs `check` as an attempt under `keys`; its refusals that are `wrong` count as failures.

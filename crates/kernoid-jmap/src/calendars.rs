@@ -146,8 +146,8 @@ fn event_object(id: &str, named: &Named, event: &EventInfo, text: &str, zones: &
     let zone = zone_of(zones, event.calendar);
     let occurrence = match &named.instance {
         None => instances::occurrences(&calendar, &zone, None, None).into_iter().next(),
-        Some(which) => {
-            let found = instances::find(&calendar, &object, &zone, which)?;
+        Some(key) => {
+            let found = instances::find(&calendar, &object, &zone, key)?;
             instances::apply(&mut object, event.id, &found).ok()?;
             Some(found)
         }

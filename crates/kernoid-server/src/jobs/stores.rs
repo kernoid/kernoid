@@ -3,11 +3,6 @@
 //! own – journals, retention, search indexes –, removed objects go for all of them together, and held emails and
 //! notifications are jobs of their own, added when they are made (KPR 0018, 3.4). [`all`] is what the services of the
 //! configuration need.
-//!
-//! **During an upgrade** a worker of 0.9 may still run: it does the work of every store under the schedule
-//! `kernoid.mail.housekeeping` and an advisory lock, sends held emails and notifications in loops, and ignores kinds
-//! it does not know. All of that may happen twice at once without harm – rows are taken under locks or conditions –,
-//! only mail's housekeeping, the longest, still takes the lock.
 
 use kernoid_platform::jobs::Queue;
 use kernoid_platform::jobs::kernoid_jobs::Outcome;
@@ -196,7 +191,7 @@ mod data {
         jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * i64::from(days))
     }
 
-    /// Mail: the journal, uploads, retention, encryption of stored mail and the search index every ten minutes; held
+    /// Mail: the journal, uploads, retention and encryption of stored mail every ten minutes; held
     /// emails at their time.
     pub fn mail(stores: &Stores) -> Work {
         let (mail, days) = (stores.mail(), stores.config.mail.changes_kept_days);
@@ -208,11 +203,6 @@ mod data {
     }
 
     async fn mail_housekeeping(job: &JobContext, mail: &Mail, days: u32) -> Outcome {
-        let lock = match kernoid_store::lock::Lock::try_take(mail.pool(), "mail housekeeping").await {
-            Ok(Some(lock)) => lock,
-            Ok(None) => return Outcome::Done,
-            Err(error) => return Outcome::error(format!("the mail housekeeping lock: {error}")),
-        };
         let mut round = Round::new(job);
         let before = kept_since(days);
         let pruned = round.drain("pruning the mail journal", None, |limit| mail.prune_changes(before, limit)).await;
@@ -223,19 +213,14 @@ mod data {
         round.drain("forgetting old deliveries", None, |limit| mail.forget_deliveries(limit)).await;
         // Mail stored before its account switched encryption on (KPR 0006, 5.2).
         let encrypted = round.drain("encrypting stored mail", LONG, |limit| mail.encrypt_stored(limit)).await;
-        // Emails stored before the search index (KPR 0002, 13.1).
-        let indexed = round.drain("indexing mail for search", LONG, |limit| mail.index_pending(limit)).await;
-        if pruned + expired + encrypted + indexed > 0 {
-            tracing::info!(journal_rows = pruned, expired, encrypted, indexed, "mail housekeeping");
-        }
-        if let Err(error) = lock.release().await {
-            tracing::warn!(%error, "releasing the mail housekeeping lock");
+        if pruned + expired + encrypted > 0 {
+            tracing::info!(journal_rows = pruned, expired, encrypted, "mail housekeeping");
         }
         round.end()
     }
 
-    /// Sends held emails (RFC 8621, 7) when their time has come: each has a job; every minute those left without one –
-    /// held by a process of 0.9, or given up by their job.
+    /// Sends held emails (RFC 8621, 7) when their time has come: each has a job; every minute those left without one,
+    /// given up by their job.
     fn held(mail: Mail) -> Work {
         let left = mail.clone();
         Work::new()

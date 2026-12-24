@@ -8,6 +8,7 @@ use std::{net::IpAddr, sync::Arc};
 
 use kernoid_accounts::{IdentityError, account::AccountInfo};
 use kernoid_mail::{MailError, Rights};
+use kernoid_store::feed::EVERY_ACCOUNT;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::broadcast::error::RecvError,
@@ -479,6 +480,10 @@ impl Session {
     async fn idle(&mut self) -> Option<Status> {
         let mut events = self.inner.events.subscribe();
         self.write(b"+ idling\r\n");
+        // What changed since the last command was announced before anybody listened here.
+        if self.selected.is_some() {
+            self.sync().await;
+        }
         loop {
             match self.framer.line() {
                 Some(Ok(line)) if line.eq_ignore_ascii_case(b"DONE") => return Some(Status::done()),
@@ -506,7 +511,7 @@ impl Session {
                 event = events.recv() => {
                     let watched = self.selected.as_ref().map(|selected| selected.owner);
                     let news = match event {
-                        Ok(account) => Some(account) == watched,
+                        Ok(account) => account == EVERY_ACCOUNT || Some(account) == watched,
                         Err(RecvError::Lagged(_)) => true,
                         // No more events: only the client ends the wait.
                         Err(RecvError::Closed) => {

@@ -237,9 +237,6 @@ CREATE TABLE groupware_blob_uses (
     blob_id    uuid   NOT NULL REFERENCES groupware_blobs (id) ON DELETE CASCADE,
     event_id   uuid   REFERENCES calendar_events (id) ON DELETE CASCADE,
     contact_id uuid   REFERENCES contacts (id) ON DELETE CASCADE,
-    -- The object's modification sequence when its text was read for this; where it is another one, the worker counts
-    -- again.
-    modseq     bigint NOT NULL,
     CHECK (num_nonnulls(event_id, contact_id) = 1),
     UNIQUE (event_id, blob_id),
     UNIQUE (contact_id, blob_id)

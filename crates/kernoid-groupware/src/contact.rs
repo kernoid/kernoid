@@ -347,7 +347,7 @@ impl Groupware {
         )
         .fetch_one(change.connection())
         .await?;
-        attachments::count(change, viewer, Object::Contact(id), modseq, &named, before.as_deref()).await?;
+        attachments::count(change, viewer, Object::Contact(id), &named, before.as_deref()).await?;
         let entry = Entry {
             object_type: ObjectType::Contact,
             id,

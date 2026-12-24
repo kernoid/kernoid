@@ -240,7 +240,7 @@ impl AccountKey {
 }
 
 /// What kernoid keeps of an account (sealed in `acme_accounts`): its URL, its key as PKCS #8 in base64url, and the
-/// directory – the shape stored since kernoid 0.1, read as it was written.
+/// directory.
 #[derive(Serialize, Deserialize)]
 pub struct Credentials {
     pub id: String,
@@ -542,8 +542,8 @@ mod tests {
     const POST_AS_GET: &str = r#"{"payload":"","protected":"eyJhbGciOiJFUzI1NiIsImtpZCI6Imh0dHBzOi8vY2EuZXhhbXBsZS9hY2N0LzciLCJub25jZSI6Im5vbmNlLTEiLCJ1cmwiOiJodHRwczovL2NhLmV4YW1wbGUvbmV3LWFjY3QifQ""#;
 
     #[test]
-    fn stored_credentials_are_read_as_written_before() {
-        // The shape kernoid stored up to 0.5 (an account at Pebble).
+    fn stored_credentials_keep_their_shape() {
+        // An account at Pebble.
         let stored = r#"{"id":"https://localhost:14000/my-account/2053a2418a50d0cd","key_pkcs8":"MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgSgJTgmSq2slxniTDgvFs4fKoPWNOIoaXyFkv-bcRHiShRANCAATy-mmNnHjB-gkcxXSB-rv_NPI8CjhCwSsD8l_SHlDfxwZKaai1Be3HIc7ttQSkhwVoUFhqs8dcDHc22Jdm2rFn","directory":"https://localhost:14000/dir"}"#;
         let credentials: Credentials = serde_json::from_str(stored).unwrap();
         let der = URL_SAFE_NO_PAD.decode(&credentials.key_pkcs8).unwrap();

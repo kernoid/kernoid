@@ -130,9 +130,8 @@ mod tests {
         }
     }
 
-    /// Content sealed in format version 1 before kernoid had its own STREAM (by aead-stream 0.6.0, `StreamBE32`, in
-    /// the commit "Store: fixtures of sealed content in format 1" – never written again), in `src/crypto/testdata/`:
-    /// what is stored must keep opening, and the same inputs must seal to the same bytes.
+    /// Content sealed in format version 1 by another implementation of STREAM (aead-stream 0.6.0, `StreamBE32`), in
+    /// `src/crypto/testdata/`: the format is pinned – it must open, and the same inputs must seal to the same bytes.
     struct Fixture {
         name: &'static str,
         key: &'static str,
@@ -276,8 +275,7 @@ mod tests {
         assert!(!a.as_bytes().windows(8).any(|window| window == fingerprint(&a)));
     }
 
-    /// Main keys, tenant keys and secrets sealed before the store's sealing moved into kernoid-crypt (written by
-    /// `crypto::wrap` and `crypto::seal_secret` of kernoid-store 0.8.6): they must keep opening.
+    /// A wrapped tenant key and a sealed secret, to pin the format: what is stored must keep opening.
     const SEALED_SECRET: &str =
         "8e880cd3ee8dd0b9c1d202d5237390c2da4321de004be02792177c0614d5438a765bc46aa58358b829e23bbc95ebe01347ea097d91";
     const WRAPPED_KEY: &str = concat!(
@@ -290,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn secrets_and_wrapped_keys_sealed_before_keep_opening() {
+    fn stored_secrets_and_wrapped_keys_keep_opening() {
         let main = Key::from_hex(KEY_A).unwrap();
         let opened = sealing::open(&main, b"kernoid/signing-key/v1/instance/kid", &hex(SEALED_SECRET)).unwrap();
         assert_eq!(opened.as_slice(), b"a private key");

@@ -512,11 +512,6 @@ async fn text_is_found_retention_empties_trash_and_mbox_round_trips(pool: PgPool
     assert_eq!(mail.search_text(alice, "LUNCH brauhaus").await.unwrap(), [lunch.id].into());
     assert!(mail.search_text(alice, "lunch nothing").await.unwrap().is_empty());
     assert!(mail.search_text(alice, "' | !").await.unwrap().is_empty());
-    // An email stored before the index gets it from the worker.
-    sqlx::query!("UPDATE emails SET body_search = NULL WHERE id = $1", lunch.id).execute(&pool).await.unwrap();
-    assert!(mail.search_text(alice, "brauhaus").await.unwrap().is_empty());
-    assert_eq!(mail.index_pending(100).await.unwrap(), 1);
-    assert_eq!(mail.search_text(alice, "brauhaus").await.unwrap(), [lunch.id].into());
 
     // Retention: only what has been in the Trash longer than the tenant keeps it.
     assert_eq!(mail.apply_retention(100).await.unwrap(), 0);
@@ -883,10 +878,14 @@ async fn a_redirect_goes_out_once_or_the_delivery_fails(pool: PgPool) {
     assert_eq!((queued(&pool).await.len(), in_inbox(mail, alice).await), (2, 1));
 }
 
-/// A held submission of `from` that is due.
+/// A held submission of `from` that is due; without an `id` its message has none.
 async fn held(mail: &Mail, pool: &PgPool, account: Uuid, from: &str, to: &[&str], id: &str) -> Uuid {
     let submission = Uuid::now_v7();
-    mail.hold(account, submission, message("Held", id, None, "Later.")).await.unwrap();
+    let mut raw = message("Held", id, None, "Later.");
+    if id.is_empty() {
+        raw = String::from_utf8(raw.to_vec()).unwrap().replace("Message-ID: <>\r\n", "").into();
+    }
+    mail.hold(account, submission, raw).await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     assert!(mail.keep_held(&mut tx, account, submission).await.unwrap());
     let recipients: Vec<String> = to.iter().map(|to| (*to).to_owned()).collect();
@@ -962,6 +961,27 @@ async fn a_held_email_waits_for_the_storage(pool: PgPool) {
     assert_eq!(queued(&pool).await, [("bob@firma.example".to_owned(), "failed".to_owned())]);
 }
 
+/// Whoever sends a held email may stop at any point: what is queued and the record that it was sent come together, and
+/// who has it already skips it.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_held_email_tried_again_goes_out_once(pool: PgPool) {
+    let setup = setup(pool.clone(), Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let bob = setup.account("bob").await;
+    let mail = &setup.mail;
+    let to = ["bob@firma.example", "carol@remote.example"];
+    // Without a Message-ID, by which a delivery is known.
+    let id = held(mail, &pool, alice, "alice@firma.example", &to, "").await;
+    alter(&pool, "email_submissions ADD CONSTRAINT stopped CHECK (undo_status <> 'final')").await;
+    assert!(mail.release(id).await.is_err());
+    assert_eq!((in_inbox(mail, bob).await, queued(&pool).await.len()), (1, 0));
+    alter(&pool, "email_submissions DROP CONSTRAINT stopped").await;
+    assert!(mail.release(id).await.unwrap());
+    assert_eq!((in_inbox(mail, bob).await, queued(&pool).await.len()), (1, 1));
+    assert_eq!(status(&pool, id).await, "final");
+    assert!(!mail.release(id).await.unwrap());
+}
+
 /// A held email that cannot be sent for now keeps those after it from nothing.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_held_email_that_fails_holds_up_no_other(pool: PgPool) {
@@ -1015,12 +1035,6 @@ async fn what_a_message_contains_never_keeps_it_out(pool: PgPool) {
     assert_eq!(mail.search_text(alice, "firstword").await.unwrap().len(), 1, "found by the words that had room");
     let subjects = sqlx::query_scalar!(r#"SELECT subject AS "subject!" FROM emails WHERE subject LIKE 'a%'"#);
     assert_eq!(subjects.fetch_one(&pool).await.unwrap(), "ab c d");
-
-    // The same for what was stored before there was an index.
-    sqlx::query!("UPDATE emails SET body_search = NULL").execute(&pool).await.unwrap();
-    assert_eq!(mail.index_pending(100).await.unwrap(), 4);
-    assert_eq!(mail.search_text(alice, "firstword").await.unwrap().len(), 1);
-    assert_eq!(mail.index_pending(100).await.unwrap(), 0);
 
     // And for whatever else the database refuses for what it is: the message is kept, without what was read of it.
     alter(&pool, "emails ADD COLUMN odd int GENERATED ALWAYS AS (CASE WHEN subject = 'Odd' THEN length(subject) / (length(subject) - 3) END) STORED").await;

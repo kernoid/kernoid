@@ -95,19 +95,23 @@ pub(crate) fn blob_key(message: Uuid) -> String {
     format!("outbound/{message}")
 }
 
+/// What is sent once, however often it is tried: recorded in the transaction that queues it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Once<'a> {
+    /// What an account's script sends of a message: the account and the key of the delivery ([`crate::deliver`]).
+    Delivery(Uuid, &'a [u8]),
+    /// A held submission ([`crate::submission`]).
+    Held(Uuid),
+}
+
 impl Mail {
     /// Puts a message into the queue for its recipients; returns its id.
     pub async fn enqueue(&self, outgoing: Outgoing<'_>) -> Result<Uuid> {
         Ok(self.enqueue_once(outgoing, None).await?.expect("only a delivery done before is left out"))
     }
 
-    /// The same, as what an account's script sends of a message: with the account and the key of the delivery, `None`
-    /// if it was sent before ([`crate::deliver`]).
-    pub(crate) async fn enqueue_once(
-        &self,
-        outgoing: Outgoing<'_>,
-        delivery: Option<(Uuid, &[u8])>,
-    ) -> Result<Option<Uuid>> {
+    /// The same, at most once for what `once` names; `None` if it was sent before.
+    pub(crate) async fn enqueue_once(&self, outgoing: Outgoing<'_>, once: Option<Once<'_>>) -> Result<Option<Uuid>> {
         if outgoing.recipients.is_empty() && outgoing.failed.is_empty() {
             return Err(MailError::Invalid("a message to send needs a recipient".into()));
         }
@@ -172,9 +176,12 @@ impl Mail {
             .execute(&mut *tx)
             .await?;
         }
-        if let Some(delivery) = delivery
-            && !crate::deliver::first(&mut tx, delivery.0, delivery.1).await?
-        {
+        let first = match once {
+            None => true,
+            Some(Once::Delivery(account, key)) => crate::deliver::first(&mut tx, account, key).await?,
+            Some(Once::Held(submission)) => crate::submission::finish(&mut tx, outgoing.tenant, submission).await?,
+        };
+        if !first {
             return Ok(None);
         }
         tx.commit().await?;

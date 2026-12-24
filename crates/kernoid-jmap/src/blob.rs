@@ -90,7 +90,7 @@ pub(crate) fn readable(email: &EmailInfo, access: &Access) -> bool {
 }
 
 /// Part `index` of a message: the parts of the message itself in document order, those of messages nested in it
-/// not counted – as mail-parser 0.11 numbered them before kernoid-mime, so that part blob ids stay as they were.
+/// not counted.
 pub(crate) fn part_at<'x>(message: &'x Message<'_>, index: usize) -> Option<PartRef<'x>> {
     message.root().parts().nth(index)
 }

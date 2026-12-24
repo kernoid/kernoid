@@ -10,7 +10,7 @@ use kernoid_store::{BlobError, garbage};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Failure, Mail, MailError, Outgoing, Recipient, Result};
+use crate::{Failure, Mail, MailError, Outgoing, Recipient, Result, outbox::Once};
 
 /// The kind of the job (KPR 0018) that sends a held submission: added by whoever records the submission, in the same
 /// transaction, for its time; the payload is `{"submission": <id>}` and the handler [`Mail::release`].
@@ -30,6 +30,23 @@ pub enum SendError {
 
 pub(crate) fn held_key(submission: Uuid) -> String {
     format!("submissions/{submission}")
+}
+
+/// Records in `tx` that a held submission is sent, and gives its message up; `false` if it was recorded before.
+pub(crate) async fn finish(tx: &mut PgConnection, tenant: Uuid, submission: Uuid) -> Result<bool> {
+    let first = sqlx::query!(
+        "UPDATE email_submissions SET undo_status = 'final', leased_until = NULL
+         WHERE id = $1 AND undo_status = 'pending'",
+        submission,
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if first {
+        garbage::mark_now(tx, tenant, &held_key(submission)).await?;
+    }
+    Ok(first)
 }
 
 impl Mail {
@@ -58,10 +75,11 @@ impl Mail {
         raw: Bytes,
         lifetime: SignedDuration,
     ) -> std::result::Result<(), SendError> {
-        self.send(account, from, recipients, raw, lifetime, false).await
+        self.send(account, from, recipients, raw, lifetime, None).await
     }
 
     /// The same; what was `held` was accepted before, so that whatever cannot be delivered for good is told by a bounce.
+    /// It is recorded as sent with what is queued of it: sent again after a crash, nobody gets it twice.
     async fn send(
         &self,
         account: Uuid,
@@ -69,7 +87,7 @@ impl Mail {
         recipients: &[String],
         raw: Bytes,
         lifetime: SignedDuration,
-        held: bool,
+        held: Option<Uuid>,
     ) -> std::result::Result<(), SendError> {
         let mut local = Vec::new();
         let mut remote = Vec::new();
@@ -79,7 +97,7 @@ impl Mail {
                 Recipient::Account { account: target, .. } => local.push((recipient.as_str(), vec![target])),
                 Recipient::Group { members, .. } => local.push((recipient.as_str(), members)),
                 Recipient::NotLocal => remote.push(recipient.clone()),
-                Recipient::Disabled | Recipient::Unknown | Recipient::Forwarded { .. } if held => {
+                Recipient::Disabled | Recipient::Unknown | Recipient::Forwarded { .. } if held.is_some() => {
                     failed.push(Failure {
                         recipient: recipient.clone(),
                         remote: None,
@@ -102,15 +120,19 @@ impl Mail {
         if let Some(refusal) = arrival.refusal
             && !arrival.taken
             && remote.is_empty()
-            && !held
+            && held.is_none()
         {
             return Err(refusal.into());
         }
+        let tenant = self.account_tenant(account).await?;
         if !remote.is_empty() || !failed.is_empty() {
-            let tenant = self.account_tenant(account).await?;
             let outgoing =
                 Outgoing { tenant, account: Some(account), from, recipients: &remote, failed: &failed, raw, lifetime };
-            self.enqueue(outgoing).await?;
+            self.enqueue_once(outgoing, held.map(Once::Held)).await?;
+        } else if let Some(submission) = held {
+            let mut tx = self.pool.begin().await.map_err(MailError::from)?;
+            finish(&mut tx, tenant, submission).await?;
+            tx.commit().await.map_err(MailError::from)?;
         }
         Ok(())
     }
@@ -120,6 +142,14 @@ impl Mail {
     pub async fn hold(&self, account: Uuid, submission: Uuid, raw: Bytes) -> Result<()> {
         let tenant = self.account_tenant(account).await?;
         let key = held_key(submission);
+        // By its Message-ID an account that has it already skips it when it is sent again.
+        let named = kernoid_mime::Message::parse_headers(&raw[..])
+            .is_some_and(|message| message.message_id().is_some_and(|id| !id.is_empty()));
+        let raw = if named {
+            raw
+        } else {
+            Bytes::from([format!("Message-ID: <{submission}@kernoid>\r\n").as_bytes(), &raw[..]].concat())
+        };
         garbage::pending(&self.pool, tenant, &key).await?;
         Ok(self.blobs.put(tenant, &key, raw).await?)
     }
@@ -221,10 +251,10 @@ impl Mail {
         let key = held_key(id);
         let lifetime = self.limits.queue_lifetime;
         match self.blobs.get(tenant, &key).await {
-            Ok(raw) => match self.send(account, from, recipients, raw, lifetime, true).await {
-                Ok(()) => {}
-                Err(SendError::Mail(error)) => return Err(error),
-                Err(error @ SendError::InvalidRecipient(_)) => return Err(MailError::Invalid(error.to_string())),
+            Ok(raw) => match self.send(account, from, recipients, raw, lifetime, Some(id)).await {
+                Ok(()) => Ok(()),
+                Err(SendError::Mail(error)) => Err(error),
+                Err(error @ SendError::InvalidRecipient(_)) => Err(MailError::Invalid(error.to_string())),
             },
             // Its content is gone for good: whoever sent it has to know. Any other failure of the storage passes.
             Err(BlobError::NotFound) => {
@@ -240,16 +270,11 @@ impl Mail {
                     .collect();
                 let raw = Bytes::new();
                 let account = Some(account);
-                self.enqueue(Outgoing { tenant, account, from, recipients: &[], failed: &failed, raw, lifetime })
-                    .await?;
+                let bounce = Outgoing { tenant, account, from, recipients: &[], failed: &failed, raw, lifetime };
+                self.enqueue_once(bounce, Some(Once::Held(id))).await?;
+                Ok(())
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => Err(error.into()),
         }
-        let mut tx = self.pool.begin().await?;
-        sqlx::query!("UPDATE email_submissions SET undo_status = 'final', leased_until = NULL WHERE id = $1", id)
-            .execute(&mut *tx)
-            .await?;
-        garbage::mark_now(&mut tx, tenant, &key).await?;
-        Ok(tx.commit().await?)
     }
 }

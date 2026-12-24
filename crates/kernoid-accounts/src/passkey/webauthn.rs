@@ -140,11 +140,6 @@ impl PublicKey {
         }
     }
 
-    /// Whether kernoid takes the key (a stored one, as when it was registered).
-    fn check(&self) -> Result<()> {
-        self.key().map(drop)
-    }
-
     /// Whether `signature` signs `message` with this key – ECDSA signatures DER-encoded, as WebAuthn has them.
     pub fn verify(&self, message: &[u8], signed: &[u8]) -> Result<()> {
         let (key, algorithm) = self.key()?;
@@ -164,73 +159,15 @@ pub struct Credential {
     pub counter: u32,
     pub backup_eligible: bool,
     pub backup_state: bool,
-    /// Whether this record came from webauthn-rs, which kernoid used before (it is written anew at the next use).
-    #[serde(skip)]
-    pub legacy: bool,
 }
 
 impl Credential {
-    /// A stored passkey: kernoid's own record, or – written before kernoid verified passkeys itself – webauthn-rs'
-    /// `Passkey` (0.5: `{"cred": {"cred_id", "cred": {"type_", "key"}, "counter", "backup_eligible", …}}`).
     pub fn from_stored(stored: &Value) -> Result<Self> {
-        if stored.get("kernoid").is_some() {
-            return serde_json::from_value(stored.clone()).map_err(|_| Rejected("a stored passkey that does not read"));
-        }
-        let cred = stored.get("cred").ok_or(Rejected("a stored passkey of no known form"))?;
-        let unknown = Rejected("a stored webauthn-rs passkey that does not read");
-        let id = legacy_bytes(cred.get("cred_id").ok_or(unknown.clone())?)?;
-        let public = cred.get("cred").ok_or(unknown.clone())?;
-        let key = public.get("key").ok_or(unknown.clone())?;
-        let algorithm = public.get("type_").and_then(Value::as_str).ok_or(unknown.clone())?;
-        let field = |object: &Value, name: &str| object.get(name).ok_or(unknown.clone()).and_then(legacy_bytes);
-        let key = if let Some(ec) = key.get("EC_EC2") {
-            if algorithm != "ES256" || ec.get("curve").and_then(Value::as_str) != Some("SECP256R1") {
-                return Err(Rejected("a stored passkey with an algorithm kernoid does not accept"));
-            }
-            PublicKey::Es256 { x: field(ec, "x")?, y: field(ec, "y")? }
-        } else if let Some(okp) = key.get("EC_OKP") {
-            if algorithm != "EDDSA" || okp.get("curve").and_then(Value::as_str) != Some("ED25519") {
-                return Err(Rejected("a stored passkey with an algorithm kernoid does not accept"));
-            }
-            PublicKey::Ed25519 { x: field(okp, "x")? }
-        } else if let Some(rsa) = key.get("RSA") {
-            if algorithm != "RS256" {
-                return Err(Rejected("a stored passkey with an algorithm kernoid does not accept"));
-            }
-            PublicKey::Rs256 { n: field(rsa, "n")?, e: field(rsa, "e")? }
-        } else {
-            return Err(unknown);
-        };
-        key.check()?;
-        let flag = |name: &str| cred.get(name).and_then(Value::as_bool).unwrap_or(false);
-        Ok(Credential {
-            kernoid: 1,
-            id,
-            key,
-            counter: cred.get("counter").and_then(Value::as_u64).and_then(|c| u32::try_from(c).ok()).ok_or(unknown)?,
-            backup_eligible: flag("backup_eligible"),
-            backup_state: flag("backup_state"),
-            legacy: true,
-        })
+        serde_json::from_value(stored.clone()).map_err(|_| Rejected("a stored passkey that does not read"))
     }
 
     pub fn to_stored(&self) -> Value {
         serde_json::to_value(self).expect("a credential serialises")
-    }
-}
-
-/// Binary data as webauthn-rs wrote it: base64url (or standard base64) text, or an array of bytes.
-fn legacy_bytes(value: &Value) -> Result<Vec<u8>> {
-    let invalid = Rejected("a stored webauthn-rs passkey that does not read");
-    match value {
-        Value::String(text) => {
-            decode(text).or_else(|_| kernoid_codec::base64::STANDARD.decode(text)).map_err(|_| invalid)
-        }
-        Value::Array(items) => items
-            .iter()
-            .map(|item| item.as_u64().and_then(|byte| u8::try_from(byte).ok()).ok_or(invalid.clone()))
-            .collect(),
-        _ => Err(invalid),
     }
 }
 
@@ -423,7 +360,6 @@ pub fn finish_registration(rp: &RelyingParty, challenge: &[u8], answer: &Value) 
         counter: data.counter,
         backup_eligible: data.flags & BE != 0,
         backup_state: data.flags & BS != 0,
-        legacy: false,
     })
 }
 
@@ -481,11 +417,9 @@ pub fn verify_assertion(
     if (data.counter != 0 || credential.counter != 0) && data.counter <= credential.counter {
         return Err(Rejected("the signature counter did not grow"));
     }
-    let changed =
-        credential.legacy || data.counter != credential.counter || (data.flags & BS != 0) != credential.backup_state;
+    let changed = data.counter != credential.counter || (data.flags & BS != 0) != credential.backup_state;
     credential.counter = data.counter;
     credential.backup_state = data.flags & BS != 0;
-    credential.legacy = false;
     Ok(changed)
 }
 
@@ -599,49 +533,6 @@ mod tests {
             finish_registration(&rp(), &challenge, &answer),
             Err(Rejected("the authenticator data is for another RP ID"))
         );
-    }
-
-    /// What webauthn-rs 0.5.5 stored for a passkey of its software token (registered in kernoid's tests before the
-    /// change): it reads, with its id and key.
-    #[test]
-    fn passkeys_stored_by_webauthn_rs_still_read() {
-        let stored: Value = serde_json::from_str(
-            r#"{"cred":{"attestation":{"data":"Self_","metadata":"None"},"attestation_format":"packed","backup_eligible":false,"backup_state":false,"counter":1,"cred":{"key":{"EC_EC2":{"curve":"SECP256R1","x":"w2GV2nyztF0CCQLCOQBBUKvrHpFLS50CCk-9-tjK2Po","y":"4FH1tum3PbosXXuK9LNscdgX5RmdGF2KPzZAaEcISWk"}},"type_":"ES256"},"cred_id":"zw-m6qSxkK9JlmAJ2ogtOC7QP4Z_pkPZtZZhP8-c7_8","extensions":{"appid":"NotRequested","cred_props":"Ignored","cred_protect":"Ignored","hmac_create_secret":"NotRequested"},"registration_policy":"required","transports":null,"user_verified":true}}"#,
-        )
-        .unwrap();
-        let credential = Credential::from_stored(&stored).unwrap();
-        assert_eq!(encode(&credential.id), "zw-m6qSxkK9JlmAJ2ogtOC7QP4Z_pkPZtZZhP8-c7_8");
-        assert!(credential.legacy && credential.counter == 1 && !credential.backup_eligible);
-        assert!(
-            matches!(&credential.key, PublicKey::Es256 { x, .. } if encode(x) == "w2GV2nyztF0CCQLCOQBBUKvrHpFLS50CCk-9-tjK2Po")
-        );
-
-        // And one of each algorithm, in that form, still signs in – and is written anew in kernoid's form.
-        for alg in ALGORITHMS {
-            let (mut device, own) = registered(alg);
-            let key = match &own.key {
-                PublicKey::Es256 { x, y } => {
-                    json!({ "EC_EC2": { "curve": "SECP256R1", "x": encode(x), "y": encode(y) } })
-                }
-                PublicKey::Ed25519 { x } => json!({ "EC_OKP": { "curve": "ED25519", "x": encode(x) } }),
-                PublicKey::Rs256 { n, e } => json!({ "RSA": { "n": encode(n), "e": e } }),
-            };
-            let name = match alg {
-                ES256 => "ES256",
-                EDDSA => "EDDSA",
-                _ => "RS256",
-            };
-            let stored = json!({ "cred": {
-                "cred_id": encode(&own.id), "cred": { "type_": name, "key": key }, "counter": 0,
-                "backup_eligible": false, "backup_state": false, "user_verified": true,
-            }});
-            let mut credential = Credential::from_stored(&stored).unwrap();
-            assert!(credential.legacy);
-            assert_eq!(assert_with(&mut device, ORIGIN, &mut credential), Ok(true));
-            let rewritten = credential.to_stored();
-            assert_eq!(rewritten["kernoid"], 1);
-            assert!(!Credential::from_stored(&rewritten).unwrap().legacy);
-        }
     }
 
     #[test]

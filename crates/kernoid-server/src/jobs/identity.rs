@@ -24,7 +24,6 @@ pub const REVOKE_INACTIVE: &str = "kernoid.credentials.revoke_inactive";
 pub struct IdentityWork {
     pub identity: Identity,
     pub oidc: Oidc,
-    pub db: kernoid_store::PgPool,
     pub config: kernoid_config::Oidc,
     /// Certificates from an ACME CA, when `[acme]` is configured.
     pub orderer: Option<crate::acme::Orderer>,
@@ -82,7 +81,7 @@ impl IdentityWork {
             let this = self.clone();
             work = work.every(ROTATE_KEYS, "@hourly", move |_| {
                 let this = this.clone();
-                async move { rotate_keys(&this.oidc, &this.db, &this.config).await }
+                async move { rotate_keys(&this.oidc, &this.config).await }
             });
         }
         if let Some(orderer) = self.orderer.clone() {
@@ -135,19 +134,13 @@ pub async fn logout_notifications(oidc: &Oidc) -> Outcome {
     }
 }
 
-/// Rotates signing keys that are due. The advisory lock stays besides the schedule's key: a worker of an earlier
-/// version, which rotates in a loop of its own, may run at the same time during an upgrade.
-pub async fn rotate_keys(oidc: &Oidc, db: &kernoid_store::PgPool, config: &kernoid_config::Oidc) -> Outcome {
+/// Rotates signing keys that are due.
+pub async fn rotate_keys(oidc: &Oidc, config: &kernoid_config::Oidc) -> Outcome {
     let day = Duration::from_secs(24 * 60 * 60);
     let rotation = day * config.key_rotation_days;
     let publish = Duration::from_secs(60 * 60) * config.key_publish_hours;
     let keep = day * config.retired_key_days;
-    let lock = match kernoid_store::lock::Lock::try_take(db, "signing key rotation").await {
-        Ok(Some(lock)) => lock,
-        Ok(None) => return Outcome::Done,
-        Err(error) => return Outcome::error(format!("the key rotation lock: {error}")),
-    };
-    let outcome = match oidc.rotate_signing_keys(rotation, publish, keep).await {
+    match oidc.rotate_signing_keys(rotation, publish, keep).await {
         Ok(done) => {
             if done.added + done.activated + done.removed > 0 {
                 tracing::info!(added = done.added, activated = done.activated, removed = done.removed, "signing keys");
@@ -155,11 +148,7 @@ pub async fn rotate_keys(oidc: &Oidc, db: &kernoid_store::PgPool, config: &kerno
             Outcome::Done
         }
         Err(error) => Outcome::error(format!("key rotation: {error}")),
-    };
-    if let Err(error) = lock.release().await {
-        tracing::warn!(%error, "releasing the key rotation lock");
     }
-    outcome
 }
 
 pub async fn order_certificates(orderer: &crate::acme::Orderer) -> Outcome {

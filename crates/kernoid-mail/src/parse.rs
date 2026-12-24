@@ -166,13 +166,6 @@ pub(crate) fn search_text(message: kernoid_mime::MessageRef<'_>) -> String {
     text
 }
 
-/// The search text of a raw message (for emails stored before the index).
-pub(crate) fn search_text_of(raw: &[u8]) -> String {
-    let mut text = Message::parse(raw).map(|message| search_text(message.root())).unwrap_or_default();
-    replace_nul(&mut text);
-    text
-}
-
 /// A full-text query (KPR 0002, 13.1): every word of `text`, matched as a word or a word's beginning; `None` if it
 /// has no words. Only letters and digits reach PostgreSQL.
 pub fn search_query(text: &str) -> Option<String> {
@@ -210,9 +203,8 @@ mod tests {
 
     #[test]
     fn html_mail_is_read_as_kernoid_markup_shows_it() {
-        // HTML as text by kernoid-markup (since 0.9.0): in search text links with their target, list items marked,
-        // paragraphs apart; the preview is the readable text only. Previews and search text stored before stay as they
-        // were written.
+        // HTML as text by kernoid-markup: in search text links with their target, list items marked, paragraphs apart; the
+        // preview is the readable text only.
         let raw = b"From: alice@firma.example\r\nSubject: Plan\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
                     <html><head><style>p{}</style></head><body><p>Hallo&nbsp;Bob,</p>\
                     <ul><li>Agenda: <a href=\"https://firma.example/plan\">der Plan</a></li><li>Gr&uuml;&szlig;e</li></ul>\
@@ -230,7 +222,6 @@ mod tests {
         let summary = summarize(raw).expect("a message");
         assert!(!format!("{summary:?}").contains("\\0"), "{summary:?}");
         assert!(summary.search_text.contains("zero\u{FFFD}byte"));
-        assert!(!search_text_of(raw).contains('\0'));
     }
 
     #[test]

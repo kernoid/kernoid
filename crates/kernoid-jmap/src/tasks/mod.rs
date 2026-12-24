@@ -20,7 +20,7 @@ use crate::{
     Caller, Jmap, MAX_SIZE_REQUEST,
     attached::{Known, Within, show},
     instances,
-    instances::{Named, Which},
+    instances::Named,
     js,
     method::{self, Found, Object, SetError, Since, account_id, account_not_found, all_ids, respond},
     request::{Context, MethodError, MethodResult},
@@ -154,10 +154,8 @@ impl Stored {
     }
 
     /// The recurrence id of the instance an id names, if the series has it.
-    fn instance(&self, which: &Which) -> Option<String> {
-        // Ids of tasks never were made of anything but the recurrence id.
-        let Which::Recurrence(key) = which else { return None };
-        instances::find(&self.calendar, &self.object, &TimeZone::UTC, which).map(|_| key.clone())
+    fn instance(&self, key: &str) -> Option<String> {
+        instances::find(&self.calendar, &self.object, &TimeZone::UTC, key).map(|_| key.to_owned())
     }
 
     /// The task as JMAP shows it, or an instance of it.
@@ -338,7 +336,7 @@ impl Context<'_> {
                 let stored = stored.iter().find(|stored| stored.info.id == named.base)?;
                 match &named.instance {
                     None => stored.shown(None),
-                    Some(which) => stored.shown(Some(&stored.instance(which)?)),
+                    Some(key) => stored.shown(Some(&stored.instance(key)?)),
                 }
             });
             let Some(mut object) = object else {
