@@ -25,7 +25,10 @@ use axum::{
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use kernoid_accounts::Identity;
-use kernoid_config::{Acme, serve::certificates::read_certificate};
+use kernoid_config::{
+    Acme,
+    serve::{certificates::read_certificate, forwarded::requested_host},
+};
 use kernoid_crypt::pki::issue::{Algorithm, KeyPair, signing_request};
 use kernoid_platform::jobs::kernoid_jobs::Backoff;
 use kernoid_store::{
@@ -200,9 +203,8 @@ async fn challenge(State(challenges): State<Challenges>, Path(token): Path<Strin
 
 /// Everything else on the HTTP port goes to HTTPS – for the instances' domains only, so it redirects nowhere else.
 async fn to_https(State(challenges): State<Challenges>, headers: HeaderMap, uri: Uri) -> Response {
-    let host = headers.get(header::HOST).and_then(|host| host.to_str().ok()).unwrap_or_default();
-    let host = host.rsplit_once(':').map_or(host, |(name, port)| if port.parse::<u16>().is_ok() { name } else { host });
-    match challenges.identity.instance_by_host(host).await {
+    let Some(host) = requested_host(&uri, &headers) else { return StatusCode::NOT_FOUND.into_response() };
+    match challenges.identity.instance_by_host(&host).await {
         Ok(Some(_)) => {
             let path = uri.path_and_query().map_or("/", |path| path.as_str());
             Redirect::permanent(&format!("https://{host}{path}")).into_response()

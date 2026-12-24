@@ -36,7 +36,8 @@ accounts (7.5). Nothing crosses instances.
 ## 2. Finding instance and tenant
 
 - **Instance – by host.** Each instance has one or more domains. The host a request asked for selects the instance;
-  an unknown host gets `404`; there is no fallback instance. The host is taken from the connection, or from a
+  an unknown host gets `404`; there is no fallback instance. The host is `Host`, or `:authority` in HTTP/2; a request that
+  names two different ones has none. The host is taken from the connection, or from a
   forwarded header **only if the connection comes from a configured trusted proxy** (`http.trusted_proxies`) – and then
   only from the headers the configuration says that proxy sets, `X-Forwarded-*` or `Forwarded` (RFC 7239;
   `http.forwarded_headers`): what else a request carries is the client's. Links kernoid sends (invitations, notices) are built from the instance's configured

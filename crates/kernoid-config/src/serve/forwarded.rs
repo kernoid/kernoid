@@ -14,7 +14,7 @@ use std::{
 
 use axum::{
     extract::{ConnectInfo, Request, State},
-    http::{HeaderMap, header},
+    http::{HeaderMap, Uri, header},
     middleware::Next,
     response::Response,
 };
@@ -42,7 +42,7 @@ pub struct Listener {
 
 pub async fn layer(State(listener): State<Listener>, mut request: Request, next: Next) -> Response {
     let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip());
-    let client = resolve(peer, request.headers(), &listener);
+    let client = resolve(peer, request.uri(), request.headers(), &listener);
     tell_of_other_headers(peer, request.headers(), &listener);
     request.extensions_mut().insert(client);
     next.run(request).await
@@ -70,9 +70,20 @@ fn trusted(address: IpAddr, proxies: &[IpNet]) -> bool {
     proxies.iter().any(|net| net.contains(&address))
 }
 
+/// The host a request names, without port: `Host`, or the request's target – HTTP/2 has it in `:authority` and mostly
+/// sends no `Host` (RFC 9113, 8.3.1). None if several are named that differ: what reads one and what reads the other
+/// would take the request for another's.
+pub fn requested_host(uri: &Uri, headers: &HeaderMap) -> Option<String> {
+    let target = uri.authority().map(|authority| Some(strip_port(authority.as_str())));
+    let named = headers.get_all(header::HOST).iter().map(|value| value.to_str().ok().map(strip_port));
+    let mut hosts = target.into_iter().chain(named);
+    let host = hosts.next()?;
+    hosts.all(|other| other == host).then_some(host)?
+}
+
 /// Without a known peer (in tests) nothing is trusted.
-pub fn resolve(peer: Option<IpAddr>, headers: &HeaderMap, listener: &Listener) -> Client {
-    let own_host = headers.get(header::HOST).and_then(|value| value.to_str().ok()).map(strip_port);
+pub fn resolve(peer: Option<IpAddr>, uri: &Uri, headers: &HeaderMap, listener: &Listener) -> Client {
+    let own_host = requested_host(uri, headers);
     let direct = Client { address: peer.unwrap_or(IpAddr::from([0, 0, 0, 0])), host: own_host, https: listener.tls };
     let Some(peer) = peer.filter(|peer| trusted(*peer, &listener.trusted_proxies)) else {
         return direct;
@@ -181,6 +192,11 @@ mod tests {
 
     use super::*;
 
+    /// As over HTTP/1.1: the host is in the headers alone.
+    fn resolve(peer: Option<IpAddr>, headers: &HeaderMap, listener: &Listener) -> Client {
+        super::resolve(peer, &Uri::from_static("/"), headers, listener)
+    }
+
     fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
         let mut map = HeaderMap::new();
         for (name, value) in pairs {
@@ -284,6 +300,24 @@ mod tests {
         let mut chain = HeaderMap::new();
         chain.append("x-forwarded-for", HeaderValue::from_bytes(b"\xff\xfe, 203.0.113.9").unwrap());
         assert_eq!(resolve(Some(ip("10.0.0.1")), &chain, &listener(&["10.0.0.0/8"])).address, ip("203.0.113.9"));
+    }
+
+    #[test]
+    fn the_host_is_in_the_target_or_in_host() {
+        let host = |uri: &str, named: &[&str]| {
+            let named: Vec<_> = named.iter().map(|host| ("host", *host)).collect();
+            requested_host(&uri.parse().unwrap(), &headers(&named))
+        };
+        let own = Some("mail.example.org".to_owned());
+        assert_eq!(host("/", &["mail.example.org"]), own);
+        assert_eq!(host("https://Mail.example.org:8443/x", &[]), own, "HTTP/2");
+        assert_eq!(host("https://mail.example.org/", &["MAIL.example.org:443"]), own, "the same twice");
+        assert_eq!(host("/", &[]), None);
+        assert_eq!(host("https://mail.example.org/", &["victim.example"]), None);
+        assert_eq!(host("/", &["mail.example.org", "victim.example"]), None);
+        let mut unreadable = HeaderMap::new();
+        unreadable.append("host", HeaderValue::from_bytes(b"\xff").unwrap());
+        assert_eq!(requested_host(&"https://mail.example.org/".parse().unwrap(), &unreadable), None);
     }
 
     #[test]
