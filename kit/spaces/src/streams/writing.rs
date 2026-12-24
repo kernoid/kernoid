@@ -92,7 +92,8 @@ impl<B: StreamBackend> Streams<B> {
     /// Writes an event of `payload` into a stream. It is in the stream's log here at once and goes to the relay when it
     /// can – sealed then with the stream's newest generation, made first when the stream is due since someone was
     /// removed. Offline, or in a space on this device alone, it waits in the outbox ([`Streams::sync`]); an error says
-    /// the relay refused it for good, or that it is larger than [`EVENT`] and was not written.
+    /// the relay refused it for good, or that it is larger than [`EVENT`] and was not written. After
+    /// [`SyncError::SpaceRemoved`] it is written, and waits here: do not write it again.
     pub fn write(
         &mut self,
         space: &SpaceId,

@@ -62,6 +62,22 @@ void main() {
       expect((await client.session()).username, 'ada@example.org');
     });
 
+    test('are refused by the fake as by kernoid', () async {
+      Matcher wrong(String property) =>
+          throwsA(isA<SetException>().having((e) => e.properties, 'properties', [property]));
+      final tasks = {
+        'taskListIds': {'l1': true},
+        'title': 5,
+      };
+      await expectLater(client.create(Task.type, account, Task(tasks)), wrong('title'));
+      TaskList shared(Json rights) => TaskList({
+        'name': 'x',
+        'shareWith': {'p1': rights},
+      });
+      await expectLater(client.create(TaskList.type, account, shared({'mayReadItems': true})), wrong('shareWith'));
+      await client.create(TaskList.type, account, shared({'mayReadItems': true, 'mayUpdatePrivate': true}));
+    });
+
     test('for tasks are filtered and sorted as kernoid does', () async {
       put('t1', {'uid': 'u1', 'description': 'Buy oat milk', 'due': '2026-12-24T18:00:00', 'priority': 10});
       put('t2', {

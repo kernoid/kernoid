@@ -35,6 +35,7 @@ class FakeLogin {
   nonce = "";
   sub = "account-1";
   ended = false;
+  endsWith = "invalid_grant";
   refreshes = 0;
   offline = false;
   revoked: string[] = [];
@@ -67,7 +68,7 @@ class FakeLogin {
       this.refreshes++;
       if (this.ended || form.get("refresh_token") !== this.current) {
         this.ended = true;
-        return Response.json({ error: "invalid_grant" }, { status: 400 });
+        return Response.json({ error: this.endsWith, error_description: "why" }, { status: 400 });
       }
     }
     this.current = `krt1.${++this.counter}`;
@@ -231,8 +232,19 @@ describe("renewing", () => {
     kernoid.ended = true;
     const changes = vi.fn();
     login.onChange(changes);
-    await expect(login.accessToken()).rejects.toBeInstanceOf(LoginRequiredError);
+    await expect(login.accessToken()).rejects.toMatchObject({
+      name: "LoginRequiredError",
+      cause: { error: "invalid_grant" },
+    });
     expect(changes).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it("ends with its application", async () => {
+    const login = await loggedIn();
+    kernoid.ended = true;
+    kernoid.endsWith = "invalid_client";
+    await expect(login.refused("Bearer kat1.1")).rejects.toBeInstanceOf(LoginRequiredError);
+    expect(login.loggedIn).toBe(false);
   });
 
   it("refuses tokens of someone else", async () => {

@@ -185,7 +185,7 @@ impl Runners for ServiceAccounts {
             match self.relying.current_service(token).await {
                 Ok(principal) => Ok(principal.has_role(RUNNER_ROLE).then_some(principal.subject)),
                 Err(error @ kernoid_auth::relying::AuthError::Token(_)) => {
-                    tracing::debug!(%error, "a runner's token is not taken");
+                    tracing::info!(%error, "a runner's token is not taken");
                     Ok(None)
                 }
                 Err(error) => {

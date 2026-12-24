@@ -385,7 +385,9 @@ The device's side is in the kit (KPR 0008, 1): identities, clocks, events and lo
 server crate `kernoid-relay`.
 
 **Domains.** The labels of key derivation and signatures are a parameter (`Domain`). kernoid's own labels are
-`kernoid/…`; a program MUST pass its own, so that its keys open nothing of another program's.
+`kernoid/…`; a program MUST pass its own, so that its keys open nothing of another program's. A domain is named by its
+scheme – what stands before the signature in `Authorization` (section 5) –, and its label MUST be `<scheme>/crypt`: a
+relay knows the scheme alone.
 
 ## 13. Hybrid post-quantum keys (`kernoid_crypt::pq`)
 

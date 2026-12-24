@@ -230,7 +230,10 @@ class AppLogin implements Authorization {
         try {
           renewed = await oidc.refresh(refreshToken);
         } on OidcException catch (error) {
-          if (error.error == 'invalid_grant') return _ended('the login has ended');
+          // The second: the application was switched off or removed.
+          if (const {'invalid_grant', 'invalid_client'}.contains(error.error)) {
+            return _ended('the login has ended', error);
+          }
           rethrow;
         }
         _store.noteUsed(_key, refreshToken);
@@ -260,9 +263,9 @@ class AppLogin implements Authorization {
       })
       .whenComplete(() => _renewing = null);
 
-  Future<Never> _ended(String message) async {
+  Future<Never> _ended(String message, [OidcException? cause]) async {
     await _end();
-    throw LoginRequiredException(message);
+    throw LoginRequiredException(message, cause);
   }
 
   Future<void> _begin(Tokens tokens) async {

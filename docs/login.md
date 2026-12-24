@@ -125,7 +125,8 @@ is good for 24 hours. The operator prints one with `kernoid account password-lin
 session with the password alone reaches neither the account's data nor its settings nor an application – kernoid answers
 `401` with the problem type `urn:kernoid:problem:mfa-required` until the session has a second check. A passkey alone is
 enough, and mail programs use app passwords. Logins from before the factor was set up are asked for it, too;
-applications logged in with the password alone have to log in again.
+applications logged in with the password alone have to log in again when they renew their tokens – within the hour. A
+program that keeps a session of its own ends it by its own rules.
 
 **A login at an identity provider** is not asked for the account's own factor besides: the provider asks for what it
 holds necessary ([Identity providers]({{ '/federation/' | relative_url }})). Where the tenant or the application

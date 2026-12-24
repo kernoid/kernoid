@@ -203,13 +203,25 @@ fn refused(status: StatusCode, message: &'static str) -> Response {
 /// their bodies share the part of one.
 pub async fn layer(State(gate): State<Arc<Gate>>, request: Request, next: Next) -> Response {
     let (method, path) = (request.method().clone(), request.uri().path().to_owned());
-    let response = within(&gate, request, next).await;
+    // HTTP/2 ends a stream alone; before it, what is left of a body ends the connection.
+    let ends = request.version() < axum::http::Version::HTTP_2 && request.body().size_hint().exact() != Some(0);
+    let response = match within(&gate, request, next).await {
+        Ok(response) => response,
+        Err(mut refused) => {
+            if ends {
+                refused.headers_mut().insert(header::CONNECTION, axum::http::HeaderValue::from_static("close"));
+            }
+            refused
+        }
+    };
     // Neither tokens nor signatures: they are in headers.
     tracing::debug!(%method, path, status = response.status().as_u16(), "request");
     response
 }
 
-async fn within(gate: &Gate, request: Request, next: Next) -> Response {
+#[allow(clippy::result_large_err, reason = "the error is the finished answer, built once on the error path")]
+/// The answer; an error is one given without reading the whole body.
+async fn within(gate: &Gate, request: Request, next: Next) -> Result<Response, Response> {
     let forwarded = ["forwarded", "x-forwarded-for"].iter().any(|name| request.headers().contains_key(*name));
     let client = request.extensions().get::<Client>();
     let address = client.map_or(Ipv6Addr::UNSPECIFIED.into(), |client| client.address);
@@ -228,7 +240,7 @@ async fn within(gate: &Gate, request: Request, next: Next) -> Response {
             let seconds = wait.as_secs_f64().ceil().max(1.0) as u64;
             let mut response = refused(StatusCode::TOO_MANY_REQUESTS, "too many requests: try again later");
             response.headers_mut().insert(header::RETRY_AFTER, seconds.into());
-            return response;
+            return Err(response);
         }
     }
     let kind = gate.kind(request.method(), request.uri().path());
@@ -236,7 +248,7 @@ async fn within(gate: &Gate, request: Request, next: Next) -> Response {
     // What it says it has, or as much as it may.
     let bytes = match request.body().size_hint().exact() {
         Some(bytes) if bytes > most as u64 => {
-            return refused(StatusCode::PAYLOAD_TOO_LARGE, "the request is too large");
+            return Err(refused(StatusCode::PAYLOAD_TOO_LARGE, "the request is too large"));
         }
         Some(bytes) => bytes as usize,
         None => most,
@@ -244,7 +256,7 @@ async fn within(gate: &Gate, request: Request, next: Next) -> Response {
     // Held until the answer: a body is in memory until then.
     let _taken = if bytes > 0 {
         let Some(taken) = kind.memory.take(address, bytes, TURN).await else {
-            return refused(StatusCode::SERVICE_UNAVAILABLE, "too many large requests at once: try again");
+            return Err(refused(StatusCode::SERVICE_UNAVAILABLE, "too many large requests at once: try again"));
         };
         Some(taken)
     } else {
@@ -252,8 +264,8 @@ async fn within(gate: &Gate, request: Request, next: Next) -> Response {
     };
     let request = request.map(|body| Body::new(Limited::new(body, most)));
     match tokio::time::timeout(timeout, next.run(request)).await {
-        Ok(response) => response,
-        Err(_) => refused(StatusCode::REQUEST_TIMEOUT, "the request took too long"),
+        Ok(response) => Ok(response),
+        Err(_) => Err(refused(StatusCode::REQUEST_TIMEOUT, "the request took too long")),
     }
 }
 
@@ -319,6 +331,24 @@ mod tests {
         for _ in 0..100 {
             gate.take("192.0.2.1".parse().unwrap(), start).unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn an_answer_before_the_body_was_read_ends_the_connection() {
+        use axum::{Router, http::Version, middleware, routing::post};
+        use tower::ServiceExt as _;
+
+        let app = Router::new()
+            .route("/", post(|| async {}))
+            .layer(middleware::from_fn_with_state(Arc::new(gate(0, 0)), layer));
+        let send = async |version, body: &'static str| {
+            let request = Request::builder().method("POST").version(version).uri("/").body(Body::from(body)).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            (response.status().as_u16(), response.headers().contains_key(header::CONNECTION))
+        };
+        assert_eq!(send(Version::HTTP_11, "12345").await, (413, true));
+        assert_eq!(send(Version::HTTP_2, "12345").await, (413, false), "not a header of HTTP/2");
+        assert_eq!(send(Version::HTTP_11, "1234").await, (200, false));
     }
 
     #[tokio::test]

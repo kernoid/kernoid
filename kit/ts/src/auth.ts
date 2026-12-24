@@ -25,8 +25,9 @@ export function bearer(token: string | (() => string | Promise<string>)): Author
 
 /** Nobody is logged in, or the login has ended: send the person to log in. */
 export class LoginRequiredError extends Error {
-  constructor(message = "nobody is logged in") {
-    super(message);
+  /** @param cause What kernoid said when it ended the login, if it did. */
+  constructor(message = "nobody is logged in", cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
     this.name = "LoginRequiredError";
   }
 }

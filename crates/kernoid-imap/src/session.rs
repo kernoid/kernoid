@@ -13,6 +13,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::broadcast::error::RecvError,
 };
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
@@ -59,6 +60,8 @@ pub(crate) struct Session {
     pub inner: Arc<Inner>,
     stream: Box<dyn Io>,
     remote: IpAddr,
+    /// The server stops.
+    stop: CancellationToken,
     tls: bool,
     framer: Framer,
     pub account: Option<Uuid>,
@@ -100,12 +103,13 @@ pub(crate) fn mail_error(error: MailError) -> Status {
 }
 
 impl Session {
-    pub(crate) fn new(inner: Arc<Inner>, stream: Box<dyn Io>, remote: IpAddr) -> Self {
+    pub(crate) fn new(inner: Arc<Inner>, stream: Box<dyn Io>, remote: IpAddr, stop: CancellationToken) -> Self {
         let framer = Framer::new(inner.settings.max_message_size);
         Self {
             inner,
             stream,
             remote,
+            stop,
             tls: false,
             framer,
             account: None,
@@ -157,7 +161,14 @@ impl Session {
     /// Reads more of what the client sends; `false` if the connection ended or was idle too long.
     async fn read_more(&mut self) -> bool {
         let mut buffer = [0u8; 16 * 1024];
-        match tokio::time::timeout(self.inner.settings.timeout, self.stream.read(&mut buffer)).await {
+        let read = tokio::select! {
+            read = tokio::time::timeout(self.inner.settings.timeout, self.stream.read(&mut buffer)) => read,
+            () = self.stop.cancelled() => {
+                self.stopping().await;
+                return false;
+            }
+        };
+        match read {
             Ok(Ok(0) | Err(_)) => false,
             Ok(Ok(read)) => {
                 self.framer.push(&buffer[..read]);
@@ -169,6 +180,13 @@ impl Session {
                 false
             }
         }
+    }
+
+    /// Tells the client that the server stops, and ends the connection.
+    async fn stopping(&mut self) {
+        self.write(Status::bye("kernoid is shutting down").line(None));
+        let _ = self.flush().await;
+        let _ = self.stream.shutdown().await;
     }
 
     /// A line outside a command (a response to `AUTHENTICATE`'s `+`); `None` if the session must end.
@@ -551,6 +569,10 @@ impl Session {
                             News::None
                         }
                     }
+                }
+                () = self.stop.cancelled() => {
+                    self.stopping().await;
+                    return None;
                 }
                 // A login that runs out is announced by nobody.
                 _ = again.tick() => News::Login,

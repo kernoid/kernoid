@@ -28,6 +28,19 @@ const _taskFilters = {
   'inTaskList', 'after', 'before', 'progress', 'text', 'title', 'description', 'uid', 'relatedTo', 'external', //
 };
 
+/// Whether these rights are one of the levels a task list is shared at: to read, to write, to share (KPR 0004).
+bool _isLevel(Map<Object?, Object?> rights) {
+  final given = {
+    for (final right in rights.entries)
+      if (right.value != false) right.key,
+  };
+  const levels = ['', 'mayReadItems mayUpdatePrivate', 'mayReadItems mayUpdatePrivate mayWrite', _sharer];
+  return rights.values.every((may) => may is bool) &&
+      levels.contains((given.toList()..sort((a, b) => '$a'.compareTo('$b'))).join(' '));
+}
+
+const _sharer = 'mayReadItems mayShare mayUpdatePrivate mayWrite';
+
 const _progress = ['needs-action', 'in-process', 'completed', 'failed', 'cancelled'];
 
 /// A date as it is written, without its zone: enough to compare those of a test.
@@ -541,8 +554,15 @@ class FakeKernoid extends http.BaseClient {
       'type': 'invalidProperties',
       'properties': [property],
     };
-    if (type == 'TaskList') return '${object['name'] ?? ''}'.isEmpty ? invalid('name') : null;
+    if (type == 'TaskList') {
+      if (object['name'] is! String || object['name'] == '') return invalid('name');
+      final shares = (object['shareWith'] as Map? ?? const {}).values;
+      return shares.every((rights) => _isLevel(rights as Map)) ? null : invalid('shareWith');
+    }
     if (type != 'Task') return null;
+    for (final name in ['title', 'description']) {
+      if (object[name] != null && object[name] is! String) return invalid(name);
+    }
     final lists = (object['taskListIds'] as Json? ?? const {}).keys;
     if (lists.length != 1 || !_of('TaskList').containsKey(lists.single)) return invalid('taskListIds');
     if (object['timeZone'] != null && object['start'] == null && object['due'] == null) return invalid('timeZone');

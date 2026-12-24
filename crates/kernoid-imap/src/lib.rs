@@ -65,6 +65,9 @@ pub(crate) struct Inner {
     pub proxies: Proxies,
 }
 
+/// How long sessions have to say goodbye when the server stops.
+const GOODBYE: Duration = Duration::from_secs(1);
+
 /// An IMAP or POP3 listener.
 #[derive(Clone)]
 pub struct Server(Arc<Inner>);
@@ -105,7 +108,8 @@ impl Server {
         self
     }
 
-    /// Accepts connections until `shutdown`, at most `max_connections` sessions at once.
+    /// Accepts connections until `shutdown`, at most `max_connections` sessions at once. IMAP clients are then told
+    /// (RFC 9051, 3.4), and sessions end within a second.
     pub async fn serve(
         &self,
         protocol: Protocol,
@@ -113,17 +117,18 @@ impl Server {
         max_connections: usize,
         shutdown: CancellationToken,
     ) {
-        let slots = Arc::new(Semaphore::new(max_connections.max(1)));
+        let most = u32::try_from(max_connections.max(1)).unwrap_or(u32::MAX);
+        let slots = Arc::new(Semaphore::new(most as usize));
         loop {
             let slot = tokio::select! {
-                () = shutdown.cancelled() => return,
+                () = shutdown.cancelled() => break,
                 slot = slots.clone().acquire_owned() => match slot {
                     Ok(slot) => slot,
                     Err(_) => return,
                 },
             };
             let (mut stream, remote) = tokio::select! {
-                () = shutdown.cancelled() => return,
+                () = shutdown.cancelled() => break,
                 accepted = listener.accept() => match accepted {
                     Ok(accepted) => accepted,
                     Err(error) => {
@@ -138,25 +143,44 @@ impl Server {
             tokio::spawn(async move {
                 let session = async {
                     match server.0.proxies.client(&mut stream, remote.ip()).await {
-                        Ok(client) => server.session(protocol, stream, client).await,
+                        Ok(client) => server.session_until(protocol, stream, client, stop.clone()).await,
                         Err(refused) => refused.log(remote.ip()),
                     }
                 };
                 tokio::select! {
-                    () = stop.cancelled() => {}
                     () = session => {}
+                    () = async {
+                        stop.cancelled().await;
+                        tokio::time::sleep(GOODBYE).await;
+                    } => {}
                 }
                 drop(slot);
             });
         }
+        // All slots are free once every session has ended.
+        let _ = tokio::time::timeout(GOODBYE, slots.acquire_many(most)).await;
     }
 
     /// One session on `stream` from `remote` – for the listener, and for tests over an in-memory stream.
     pub async fn session(&self, protocol: Protocol, stream: impl Io + 'static, remote: IpAddr) {
+        self.session_until(protocol, stream, remote, CancellationToken::new()).await;
+    }
+
+    async fn session_until(
+        &self,
+        protocol: Protocol,
+        stream: impl Io + 'static,
+        remote: IpAddr,
+        stop: CancellationToken,
+    ) {
         let stream: Box<dyn Io> = Box::new(stream);
         match protocol {
-            Protocol::Imap => session::Session::new(self.0.clone(), stream, remote).run().await,
-            Protocol::Pop3 => pop3::Session::new(self.0.clone(), stream, remote).run().await,
+            Protocol::Imap => session::Session::new(self.0.clone(), stream, remote, stop).run().await,
+            // POP3 has no word for it.
+            Protocol::Pop3 => tokio::select! {
+                () = stop.cancelled() => {}
+                () = pop3::Session::new(self.0.clone(), stream, remote).run() => {}
+            },
         }
     }
 }

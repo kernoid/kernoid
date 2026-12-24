@@ -606,7 +606,12 @@ async fn consent_introspection_and_frontchannel_logout_over_http(pool: PgPool) {
     let response = setup
         .app
         .clone()
-        .oneshot(get(&format!("/oidc/v1/end_session?{query}")).body(Body::empty()).unwrap())
+        .oneshot(
+            get(&format!("/oidc/v1/end_session?{query}"))
+                .header(header::ACCEPT_LANGUAGE, "de-DE,de;q=0.9,en;q=0.8")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -615,6 +620,7 @@ async fn consent_introspection_and_frontchannel_logout_over_http(pool: PgPool) {
     let page = String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
     assert!(page.contains("<iframe src=\"https://app.firma.de/fc-logout?iss=https%3A%2F%2Flogin.firma.de&amp;sid="));
     assert!(page.contains("content=\"2;url=https://app.firma.de/bye\""), "{page}");
+    assert!(page.contains("Sie sind abgemeldet."), "{page}");
 
     // Offline access outlives the logout, until the account withdraws its consent.
     let refresh = tokens["refresh_token"].as_str().unwrap();

@@ -13,7 +13,8 @@ use crate::seal;
 /// The labels keys are derived and requests signed with. Keys of one domain never open anything of another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Domain {
-    /// The prefix of the labels of key derivation, wrapping and chaining, e.g. `kernoid/crypt`.
+    /// The prefix of the labels of key derivation, wrapping and chaining: `<scheme>/crypt`, e.g. `kernoid/crypt`. A
+    /// relay is told the scheme alone and makes the label from it (KPR 0012, 12).
     pub label: &'static str,
     /// The scheme of the header `Authorization` of a request to a relay, e.g. `kernoid`.
     pub scheme: &'static str,

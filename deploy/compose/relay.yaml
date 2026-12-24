@@ -8,7 +8,8 @@
 # for them; each command prints an id, and the second takes that of the first:
 #   docker compose -f relay.yaml exec kernoid kernoid instance add --name Relay --domain relay.example.org
 #   docker compose -f relay.yaml exec kernoid kernoid tenant add --name Spaces <INSTANCE>
-# Set KERNOID__RELAY__OPEN_FOR_TENANT below to the tenant's id, and run `docker compose -f relay.yaml up -d` again. A relay without accounts, in one file: relay-alone.yaml. Not for production as it is: no TLS, no backups.
+# Set KERNOID__RELAY__OPEN_FOR_TENANT below to the tenant's id, and run `docker compose -f relay.yaml up -d` again.
+# A relay without accounts, in one file: relay-alone.yaml. Not for production as it is: no TLS, no backups.
 name: kernoid-relay
 
 services:

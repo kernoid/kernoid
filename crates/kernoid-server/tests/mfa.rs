@@ -108,6 +108,9 @@ async fn totp_over_http(pool: PgPool) {
         let asked = (StatusCode::UNAUTHORIZED, Some("urn:kernoid:problem:mfa-required"));
         assert_eq!((status, problem["type"].as_str()), asked, "{path}");
     }
+    let (status, problem) = call(&app, "GET", "/jmap/session", Some(&second), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(problem["type"], "urn:kernoid:problem:mfa-required", "the data say it, too");
     assert_eq!(call(&app, "GET", "/v1/sessions/current", Some(&second), None).await.0, StatusCode::OK);
     let (status, session) =
         call(&app, "POST", "/v1/sessions/current/totp", Some(&second), Some(json!({ "code": totp(secret, 1) }))).await;

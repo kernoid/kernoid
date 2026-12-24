@@ -266,6 +266,16 @@ impl<B: StreamBackend> Streams<B> {
         Ok(waiting)
     }
 
+    /// A relay makes the label from the scheme: with another one it would take no signature. Better said before there
+    /// are keys of it.
+    fn named_as_relays_do(&self) -> Result<(), SyncError> {
+        let Domain { label, scheme } = self.domain;
+        if label.strip_suffix("/crypt") == Some(scheme) {
+            return Ok(());
+        }
+        Err(state_error(format!("the label of the domain {scheme:?} has to be \"{scheme}/crypt\", not {label:?}")))
+    }
+
     fn state(&self, space: &SpaceId) -> Result<State, SyncError> {
         let text = self.store.space_state(space)?.ok_or_else(|| state_error("not a space of streams here"))?;
         serde_json::from_str(&text).map_err(|e| state_error(e.to_string()))

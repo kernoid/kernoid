@@ -120,8 +120,11 @@ class LoginRequiredException implements Exception {
   /// Why.
   final String message;
 
+  /// What kernoid said when it ended the login, if it did.
+  final OidcException? cause;
+
   /// A login is needed.
-  const LoginRequiredException([this.message = 'nobody is logged in']);
+  const LoginRequiredException([this.message = 'nobody is logged in', this.cause]);
 
   @override
   String toString() => 'LoginRequiredException: $message';

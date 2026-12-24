@@ -75,6 +75,7 @@ impl<B: StreamBackend> Streams<B> {
         device_name: Option<&str>,
         person_name: Option<&str>,
     ) -> Result<(SpaceId, HybridKeys, [u8; 32]), SyncError> {
+        self.named_as_relays_do()?;
         let space = SpaceId::generate(now_ms());
         let keys = HybridKeys::generate(self.domain);
         let founding = found_as(

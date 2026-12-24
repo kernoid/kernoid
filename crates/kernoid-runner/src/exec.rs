@@ -58,7 +58,7 @@ impl std::fmt::Debug for Spec {
 
 impl Spec {
     pub fn timeout(&self) -> Duration {
-        self.timeout_seconds.map(Duration::from_secs).unwrap_or(Duration::from_secs(3600)).min(MAX_TIMEOUT)
+        self.timeout_seconds.map(Duration::from_secs).unwrap_or(Duration::from_secs(3600))
     }
 
     /// What is wrong with it for `kind`, if anything.
@@ -77,9 +77,16 @@ impl Spec {
         if self.env.values().any(|value| value.contains('\0')) {
             return Err("an environment variable may not hold a NUL".into());
         }
+        if self.timeout_seconds.is_some_and(|seconds| Duration::from_secs(seconds) > MAX_TIMEOUT) {
+            return Err(format!("a job may take at most {} seconds", MAX_TIMEOUT.as_secs()));
+        }
         match kind {
             "process" if self.command.is_empty() => Err("a process needs a command".into()),
             "process" if self.image.is_some() => Err("a process has no image".into()),
+            // Not to be taken for limits there are none of.
+            "process" if self.network || self.memory.is_some() || self.cpus.is_some() => {
+                Err("network, memory and cpus are for containers".into())
+            }
             "process" => Ok(()),
             "container" => match &self.image {
                 Some(image) if !image.is_empty() && !image.starts_with('-') => Ok(()),
@@ -881,7 +888,13 @@ mod tests {
         assert!(spec(json!({ "command": ["x"] })).check("sandbox").is_err());
         assert!(spec(json!({ "command": ["x"], "env": { "A=B": "c" } })).check("process").is_err());
         assert!(serde_json::from_value::<Spec>(json!({ "command": ["x"], "privileged": true })).is_err());
-        assert_eq!(spec(json!({ "timeout_seconds": 999_999 })).timeout(), MAX_TIMEOUT);
+        assert!(spec(json!({ "command": ["x"], "timeout_seconds": 86_401 })).check("process").is_err());
+        assert_eq!(spec(json!({ "timeout_seconds": 86_400 })).timeout(), MAX_TIMEOUT);
+        for limit in [json!({ "network": true }), json!({ "memory": "512m" }), json!({ "cpus": "1" })] {
+            let mut job = json!({ "command": ["x"] });
+            job.as_object_mut().unwrap().extend(limit.as_object().unwrap().clone());
+            assert!(spec(job).check("process").is_err(), "{limit}: not a limit there is none of");
+        }
     }
 
     #[test]

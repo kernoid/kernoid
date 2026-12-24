@@ -24,6 +24,7 @@ serde_json = "1"
 sqlx = { version = "0.9", features = ["postgres", "runtime-tokio"] }
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread"] }
 toml = "1"
+tracing-subscriber = "0.3"
 uuid = "1"
 ```
 
@@ -56,6 +57,7 @@ impl Results for Files {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt::init(); // the program's log
     let db = Db::from(sqlx::PgPool::connect(&std::env::var("DATABASE_URL")?).await?);
     jobs::migrate(&db).await?; // makes the tables of the queue, as their owner
     let queue = Queue::new(db);
@@ -83,7 +85,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 `login.toml` is the program's login as in [Building on kernoid]({{ '/building-on-kernoid/' | relative_url }}#beside-kernoid-kernoid-auth),
 with its `client_secret`. At every request the program asks kernoid whether the account is active and holds the project
 role `runner` – also after a runner waited for a job, before it gets one. A token that is not good is answered `401`;
-if kernoid cannot be asked, `503` with a warning in the program's log, and the runner comes again. Without kernoid,
+if kernoid cannot be asked, `503` with a warning in the program's log. A runner that is running comes again then; one
+that is just starting ends, for the service manager to start it again. Is it `401` although the account has the role, the
+program's application most likely belongs to another project: its log says why a token was not taken. Without kernoid,
 `runner::StaticTokens` takes tokens the operator hands out.
 
 A job goes to a runner that has every capability it `requires` and runs its kind; `requires([])` is for any runner, a
@@ -163,12 +167,14 @@ The payload of a job is JSON; a field that is not in this table fails the job.
 |---|---|---|
 | `command` | both | the program and its arguments, as a list – no shell unless it names one. A `process` needs it; in a container it follows the image, and without it the image's own runs |
 | `env` | both | variables, by name. A process has these, `PATH` and `HOME` (its directory), nothing else of the runner's; none is on a command line |
-| `timeout_seconds` | both | default 3600, at most 86400; then everything it started is ended |
+| `timeout_seconds` | both | default 3600, at most 86400 – more fails the job; then everything it started is ended |
 | `results` | both | files of the working directory, by relative path, that are sent when the command succeeded; one that is missing fails the job. In the program's storage `/` becomes `_`; at most 256 MiB each |
 | `image` | `container` | the image, best by digest; needed |
 | `network` | `container` | `true` for a network; default none |
 | `memory` | `container` | a limit as the tool takes it, `"512m"` |
 | `cpus` | `container` | a limit as the tool takes it, `"1.5"` |
+
+What is for a `container` alone fails a `process`: it has no limits of its own.
 
 Every attempt begins in an empty directory – in a container it is `/work` –, which is removed with it. The exit status
 0 is success; any other is a failure and is not tried again. A job whose runner stopped or was lost is, up to `max_attempts`.

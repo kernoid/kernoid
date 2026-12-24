@@ -164,6 +164,7 @@ impl<B: StreamBackend> Streams<B> {
         device_name: Option<&str>,
         person_name: Option<&str>,
     ) -> Result<SpaceId, SyncError> {
+        self.named_as_relays_do()?;
         let (relay, space, secret, new_person, founding) = parse_invitation(invitation)?;
         if self.has_space(&space)? {
             let state = self.state(&space)?;

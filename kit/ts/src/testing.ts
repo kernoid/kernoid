@@ -19,6 +19,14 @@ const written = (date: unknown): string | undefined => (typeof date === "string"
 
 const progressOf = (task: Json): string => (task.progress as string | undefined) ?? "needs-action";
 
+/** Whether these rights are one of the levels a task list is shared at: to read, to write, to share (KPR 0004). */
+function isLevel(rights: Json): boolean {
+  const given = Object.keys(rights).filter((name) => rights[name] !== false);
+  const levels = ["mayReadItems mayUpdatePrivate", "mayReadItems mayUpdatePrivate mayWrite"];
+  levels.push("", "mayReadItems mayShare mayUpdatePrivate mayWrite");
+  return given.every((name) => rights[name] === true) && levels.includes(given.sort().join(" "));
+}
+
 const PROGRESS = ["needs-action", "in-process", "completed", "failed", "cancelled"];
 
 function sortKey(task: Json, property: string): string | number | undefined {
@@ -418,8 +426,15 @@ export class FakeKernoid {
   /** What kernoid refuses in a list or task (KPR 0004, 11 to 14). */
   private wrong(type: string, object: Json): Json | undefined {
     const invalid = (...properties: string[]) => ({ type: "invalidProperties", properties });
-    if (type === "TaskList" && !object.name) return invalid("name");
+    if (type === "TaskList") {
+      if (typeof object.name !== "string" || !object.name) return invalid("name");
+      const shares = Object.values((object.shareWith as Record<string, Json> | null | undefined) ?? {});
+      return shares.every(isLevel) ? undefined : invalid("shareWith");
+    }
     if (type !== "Task") return undefined;
+    for (const name of ["title", "description"]) {
+      if (object[name] !== undefined && typeof object[name] !== "string") return invalid(name);
+    }
     const lists = Object.keys((object.taskListIds as Json | undefined) ?? {});
     if (lists.length !== 1 || !this.of("TaskList").has(lists[0] ?? "")) return invalid("taskListIds");
     if (object.timeZone && !object.start && !object.due) return invalid("timeZone");

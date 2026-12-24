@@ -92,6 +92,14 @@ fn the_example_does_what_it_says() {
 }
 
 #[test]
+fn a_domain_is_named_as_relays_name_it() {
+    let odd = kernoid_crypt::Domain { label: "notes/v1", scheme: "notes" };
+    let mut streams = Streams::open(odd, "laptop".parse().unwrap(), Store::in_memory().unwrap());
+    let error = streams.found_local(None, Some("Ann")).unwrap_err().to_string();
+    assert!(error.contains("notes/crypt"), "{error}");
+}
+
+#[test]
 fn the_page_shows_the_example() {
     // Only in the repository: a published crate has no page.
     let page = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/building-on-kernoid.md");

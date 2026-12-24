@@ -173,7 +173,10 @@ export class BrowserLogin implements Authorization {
       try {
         renewed = await this.oidc.refresh(refreshToken);
       } catch (error) {
-        if (error instanceof OidcError && error.error === "invalid_grant") return this.ended("the login has ended");
+        // The second: the application was switched off or removed.
+        if (error instanceof OidcError && ["invalid_grant", "invalid_client"].includes(error.error)) {
+          return this.ended("the login has ended", error);
+        }
         // `fetch` says no more than "failed".
         throw error instanceof TypeError ? KernoidError.unreachable(error) : error;
       }
@@ -199,9 +202,9 @@ export class BrowserLogin implements Authorization {
     return locks ? (locks.request(this.key, work) as Promise<T>) : work();
   }
 
-  private ended(message: string): never {
+  private ended(message: string, cause?: OidcError): never {
     this.clear();
-    throw new LoginRequiredError(message);
+    throw new LoginRequiredError(message, cause);
   }
 
   private read(): Tokens | undefined {

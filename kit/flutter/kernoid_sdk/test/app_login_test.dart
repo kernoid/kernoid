@@ -282,9 +282,21 @@ void main() {
         ..ended = true;
       final heard = <bool>[];
       login.onChange.listen(heard.add);
-      await expectLater(login.accessToken(), throwsA(isA<LoginRequiredException>()));
+      await expectLater(
+        login.accessToken(),
+        throwsA(isA<LoginRequiredException>().having((e) => e.cause?.error, 'cause', 'invalid_grant')),
+      );
       await pumpEventQueue();
       expect(heard, [false]);
+    });
+
+    test('ends with its application', () async {
+      final login = await loggedIn();
+      kernoid
+        ..ended = true
+        ..endsWith = 'invalid_client';
+      await expectLater(login.refused('Bearer kat1.1'), throwsA(isA<LoginRequiredException>()));
+      expect(login.loggedIn, isFalse);
     });
 
     test('goes on when the new tokens cannot be kept', () async {

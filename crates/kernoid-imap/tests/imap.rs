@@ -649,6 +649,38 @@ async fn a_load_balancer_may_stand_in_front(pool: PgPool) {
     }
 }
 
+/// Clients hear that the server stops, in `IDLE` and between commands (RFC 9051, 3.4).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_server_that_stops_says_goodbye(pool: PgPool) {
+    let setup = setup(pool).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (server, stop) = (setup.server(true), tokio_util::sync::CancellationToken::new());
+    let serving = tokio::spawn({
+        let stop = stop.clone();
+        async move { server.serve(Protocol::Imap, listener, 10, stop).await }
+    });
+    let mut clients = Vec::new();
+    for idle in [true, false] {
+        let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let connector = tokio_rustls::TlsConnector::from(setup.client_tls.clone());
+        let tls = connector.connect(HOSTNAME.try_into().unwrap(), stream).await.unwrap();
+        let mut client = Client { stream: BufReader::new(tls) };
+        client.line().await;
+        assert!(client.run(&format!("l LOGIN alice@firma.example \"{}\"", setup.app_password)).await.contains("l OK"));
+        if idle {
+            client.stream.write_all(b"i IDLE\r\n").await.unwrap();
+            assert!(client.line().await.starts_with("+ "));
+        }
+        clients.push(client);
+    }
+    stop.cancel();
+    for mut client in clients {
+        assert!(client.line().await.starts_with("* BYE kernoid is shutting down"));
+    }
+    tokio::time::timeout(Duration::from_secs(1), serving).await.expect("it waits for nobody who is gone").unwrap();
+}
+
 /// A hold in the tenant of `account`, as an administrator sets it (KPR 0020, 5.3).
 async fn hold(pool: &PgPool, account: Uuid, covers: &str, id: &str) {
     let set = sqlx::query!(

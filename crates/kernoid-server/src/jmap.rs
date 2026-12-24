@@ -100,7 +100,11 @@ async fn log_in(parts: &Parts, state: &AppState) -> Result<(AppLogin, String), R
         } else {
             state.identity.app_token_login(&token).await
         };
-        login.map_err(|_| unauthorized(&parts.headers))?
+        login.map_err(|error| match error {
+            // A login of one's own that lacks a second factor: the page can ask for it.
+            IdentityError::MfaRequired => crate::sessions::problem(error),
+            _ => unauthorized(&parts.headers),
+        })?
     };
     // An account of another instance does not use this one.
     if login.account.instance != instance.id {

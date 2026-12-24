@@ -42,6 +42,7 @@ kernoid-auth = "0.10.0"          # with the feature sqlite, sessions in SQLite, 
 sqlx = { version = "0.9", features = ["postgres", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 toml = "1"
+tracing-subscriber = "0.3"
 ```
 
 `login.toml` is what kernoid gave the application:
@@ -65,6 +66,7 @@ use kernoid_auth::{
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt::init(); // the program's log
     let settings: Settings = toml::from_str(&std::fs::read_to_string("login.toml")?)?;
     let db = Db::from(sqlx::PgPool::connect(&std::env::var("DATABASE_URL")?).await?);
     sessions::migrate(&db).await?; // makes the table of the sessions, as its owner
@@ -108,7 +110,7 @@ token is not good.
 **When a login comes to nothing** – cancelled, not allowed to use the program, too late –, people go to
 `with_after_failure`, a path of the program or a URL, with the reason as `error`: `access_denied`, `invalid_request`,
 `temporarily_unavailable`, or another word of the provider. The page offers the login again, but does not start it by
-itself. Without it, browsers get a plain page that says what happened, other clients JSON.
+itself. Without it, browsers get a plain page in English that says what happened, other clients JSON.
 
 **Logging out.** After `POST /auth/logout` the web app sends the browser to the `next` of the answer, which ends the login
 at the provider too; `with_after_logout` says where it goes from there – register that address with the application
@@ -134,6 +136,7 @@ kernoid-config = "0.10.0"
 kernoid-server = { version = "0.10.0", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
 tokio-util = "0.7"               # CancellationToken, which ends it
+tracing-subscriber = "0.3"
 ```
 
 kernoid's crates carry their checked queries (sqlx's offline data) and read the database of their own build from
@@ -155,6 +158,7 @@ use tokio_util::sync::CancellationToken;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt::init(); // the program's log
     let config = Config::load(Some(Path::new("kernoid.toml")))?; // and KERNOID__… variables
     let shutdown = CancellationToken::new();
     let program = Program::new().without_personal_data(); // or .holder(…): what it keeps about people

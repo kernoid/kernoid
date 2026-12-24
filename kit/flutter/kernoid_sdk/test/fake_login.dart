@@ -58,6 +58,7 @@ class FakeLogin {
   Map<String, Object?> claims = {};
   List<Map<String, Object?>> keys = [jwk];
   bool ended = false;
+  String endsWith = 'invalid_grant';
   bool offline = false;
   int refreshes = 0;
   int expiresIn = 3600;
@@ -101,7 +102,7 @@ class FakeLogin {
           refreshes++;
           if (ended || form['refresh_token'] != _current) {
             ended = true;
-            return json({'error': 'invalid_grant'}, 400);
+            return json({'error': endsWith}, 400);
           }
         } else if (pkceChallenge(form['code_verifier']!) != asked!.queryParameters['code_challenge']) {
           return json({'error': 'invalid_grant', 'error_description': 'the code is not valid'}, 400);

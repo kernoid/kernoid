@@ -64,6 +64,21 @@ describe("requests", () => {
     expect(server.requests.filter((request) => request.endsWith("/api"))).toHaveLength(1);
   });
 
+  it("refuses in its fake what kernoid refuses", async () => {
+    const wrong = async (type: "Task" | "TaskList", object: object) =>
+      client.create(type, account, object as never).then(
+        () => undefined,
+        (error: { details?: { properties?: string[] } }) => error,
+      );
+    const list = { "l1": true };
+    expect(await wrong("Task", { taskListIds: list, title: 5 })).toMatchObject({ type: "invalidProperties" });
+    const read = { mayReadItems: true, mayUpdatePrivate: true };
+    expect(await wrong("TaskList", { name: "x", shareWith: { p1: { mayReadItems: true } } })).toMatchObject({
+      type: "invalidProperties",
+    });
+    expect(await wrong("TaskList", { name: "x", shareWith: { p1: { ...read, mayWrite: false } } })).toBeUndefined();
+  });
+
   it("filters and sorts tasks in its fake as kernoid does", async () => {
     const child = { uid: "u2", relatedTo: { u1: { relation: { parent: true } } } };
     server.put("Task", task("t1", { uid: "u1", description: "Buy oat milk", due: "2026-12-24T18:00:00", priority: 10 }));
