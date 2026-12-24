@@ -35,7 +35,7 @@ impl std::fmt::Debug for Session {
 
 impl Session {
     pub fn new(login: Login, lifetime: SignedDuration) -> Self {
-        Self { principal: login.principal, id_token: login.id_token, expires_at: jiff::Timestamp::now() + lifetime }
+        Self { principal: login.principal, id_token: login.id_token, expires_at: Timestamp::now() + lifetime }
     }
 
     pub fn expired(&self) -> bool {
@@ -259,7 +259,7 @@ mod tests {
         let session = super::Session {
             principal: serde_json::from_value(serde_json::json!({ "subject": "s", "roles": [] })).unwrap(),
             id_token: "secret".into(),
-            expires_at: Timestamp::now(),
+            expires_at: jiff::Timestamp::now(),
         };
         assert!(!format!("{session:?}").contains("secret"));
     }
