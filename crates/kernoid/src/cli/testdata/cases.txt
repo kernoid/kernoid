@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# How the program of 0.9.0 read its arguments.
+# How the program reads its arguments.
 	exit 2
 serve	Cli { config: None, command: Serve }
 migrate	Cli { config: None, command: Migrate }

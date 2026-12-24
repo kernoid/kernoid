@@ -265,7 +265,7 @@ pub(crate) async fn run(config: &Arc<Config>, command: PrivacyCommand) -> error:
             kernoid_server::removal::carry_on(&stores.db).await;
         }
         PrivacyCommand::BringBack { id } => {
-            // A backup of an earlier version may know no list yet.
+            // The backup may have been restored with an older schema.
             kernoid_store::migrate(&config.database).await.context("migrating the database")?;
             // The role kernoid runs as adds to the list only.
             let owner = kernoid_store::connect_owner(&config.database).await.context("connecting as the owner")?;
