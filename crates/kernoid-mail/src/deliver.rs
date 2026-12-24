@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     Failure, Imported, Keyword, Mail, MailError, MailboxInfo, NewEmail, NewMailbox, Result, Role,
+    outbox::Once,
     scripts::{self, Target},
 };
 
@@ -513,7 +514,7 @@ impl Mail {
             raw: message,
             lifetime: self.limits.queue_lifetime,
         };
-        self.enqueue_once(outgoing, redirect.as_deref().map(|key| (account, key))).await?;
+        self.enqueue_once(outgoing, redirect.as_deref().map(|key| Once::Delivery(account, key))).await?;
         Ok(())
     }
 

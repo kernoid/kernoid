@@ -949,10 +949,14 @@ async fn a_redirect_goes_out_once_or_the_delivery_fails(pool: PgPool) {
     assert_eq!((queued(&pool).await.len(), in_inbox(mail, alice).await), (2, 1));
 }
 
-/// A held submission of `from` that is due.
+/// A held submission of `from` that is due; without an `id` its message has none.
 async fn held(mail: &Mail, pool: &PgPool, account: Uuid, from: &str, to: &[&str], id: &str) -> Uuid {
     let submission = Uuid::now_v7();
-    mail.hold(account, submission, message("Held", id, None, "Later.")).await.unwrap();
+    let mut raw = message("Held", id, None, "Later.");
+    if id.is_empty() {
+        raw = String::from_utf8(raw.to_vec()).unwrap().replace("Message-ID: <>\r\n", "").into();
+    }
+    mail.hold(account, submission, raw).await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     assert!(mail.keep_held(&mut tx, account, submission).await.unwrap());
     let recipients: Vec<String> = to.iter().map(|to| (*to).to_owned()).collect();
@@ -1026,6 +1030,27 @@ async fn a_held_email_waits_for_the_storage(pool: PgPool) {
     assert!(mail.release(lost).await.unwrap());
     assert_eq!(status(&pool, lost).await, "final");
     assert_eq!(queued(&pool).await, [("bob@firma.example".to_owned(), "failed".to_owned())]);
+}
+
+/// Whoever sends a held email may stop at any point: what is queued and the record that it was sent come together, and
+/// who has it already skips it.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_held_email_tried_again_goes_out_once(pool: PgPool) {
+    let setup = setup(pool.clone(), Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let bob = setup.account("bob").await;
+    let mail = &setup.mail;
+    let to = ["bob@firma.example", "carol@remote.example"];
+    // Without a Message-ID, by which a delivery is known.
+    let id = held(mail, &pool, alice, "alice@firma.example", &to, "").await;
+    alter(&pool, "email_submissions ADD CONSTRAINT stopped CHECK (undo_status <> 'final')").await;
+    assert!(mail.release(id).await.is_err());
+    assert_eq!((in_inbox(mail, bob).await, queued(&pool).await.len()), (1, 0));
+    alter(&pool, "email_submissions DROP CONSTRAINT stopped").await;
+    assert!(mail.release(id).await.unwrap());
+    assert_eq!((in_inbox(mail, bob).await, queued(&pool).await.len()), (1, 1));
+    assert_eq!(status(&pool, id).await, "final");
+    assert!(!mail.release(id).await.unwrap());
 }
 
 /// A held email that cannot be sent for now keeps those after it from nothing.
