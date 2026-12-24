@@ -118,7 +118,9 @@ kernoid's apps copies one into a new vault beside it and keeps the old one until
     content and keeps the old as a version, with its links and whom it is shared with – as when it is saved directly. So
     programs that save by writing a new file and moving it over the old one leave nothing in the trash. If the file moved
     had earlier versions or links of its own, it goes to the trash with them.
-  - A **folder replaced**, or a file replaced by a folder, goes to the trash. What is replaced in the trash is gone.
+  - A **folder replaced** over WebDAV, or a file replaced by a folder, goes to the trash. What is replaced in the trash is gone.
+  - A **file replaced over JMAP** (`onExists` `replace`) goes to the trash with its versions, as a new file: its links and whom
+    it was shared with by itself are gone. A folder replaced over JMAP is gone for good.
 
   A tenant may have it emptied after a number of days – the administration's settings,
   `kernoid tenant files-retention`, `PUT /v1/tenant/files-retention`, GraphQL `setFilesRetention`; the days count from
@@ -210,6 +212,12 @@ origin (PDFs only may be framed by the web app, for its viewer). Uploads and dow
 from writing the same file, and a file written again keeps its earlier content as a version. Files and folders can be
 copied and moved between stores – from one's own files into a drive, say – where the rights allow: reading there,
 adding here, and for moving deleting there.
+
+**Programs that save by renaming** – they write a new file beside the old one and move it over it – change the file as if they
+had written into it: it keeps its links, whom it is shared with and its versions, and what it had becomes a version. This
+needs the right to write the old file, and to add files to the folder and rename the new one. Programs that move the old file
+away first, or delete it, make a new file each time: the old one keeps its links under its other name or in the trash, and the
+new one begins without any.
 
 ## Limits and quota
 

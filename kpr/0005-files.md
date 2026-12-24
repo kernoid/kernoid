@@ -65,7 +65,8 @@ One table, `file_nodes`:
 
 The first use of a store creates one top-level directory **Trash** with the role `trash` (named `Trash (2)` where a
 directory of that name exists). A directory with a role cannot be renamed, moved or destroyed. Clients choose what
-goes into the trash – what WebDAV deletes always does, and directories it replaces (section 9) –; destroying a node is final.
+goes into the trash – what WebDAV deletes always does, and directories it replaces (section 9), and so does what a file
+held that another replaced (section 8) –; destroying a node is final.
 
 - Moving a node into its store's trash needs only `mayDelete` on the node – no right on the trash.
 - The node records where it lay (`trashed_from`, none for the top). While it lies in the trash its rights come from
@@ -257,6 +258,12 @@ shared with it (`isPersonal` false), and the tenant's drives it has rights on (`
 - **Sets** run in the order destroy, create, update, each node in its own transaction, so that a client can destroy a
   node and create one of the same name in one call. Two nodes swapping names in one `FileNode/set` is refused
   (`alreadyExists`). `ifInState` is checked with the first change (KPR 0002, 11.1).
+- **`onExists` `replace`** destroys the node that has the name, and `destroyed` names it, as the draft wants (its section on
+  `FileNode/set`). What a **file** held is not lost: its content and its versions are a new file in the store's trash, of
+  the same name, with `trashed_from` where it lay, and `FileNode/changes` has it as created. Its links and what it was shared
+  with by itself are gone with its id. It counts against the quota until the trash is emptied. A directory
+  is destroyed with what it holds (`onDestroyRemoveChildren`), and so are a file in a vault, whose content can be read only
+  there, and what lies in the trash already. It needs `mayDelete`, and what a hold covers is not replaced.
 - **`FileNode/copy`** copies nodes – a directory with what it holds – from another store the caller reads; a file's
   copy shares its content. With `onSuccessDestroyOriginal` it moves them, which needs `mayDelete` there; the
   store it moves them from has to have the state `destroyFromIfInState`, if that is given.

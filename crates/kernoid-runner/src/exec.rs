@@ -101,8 +101,9 @@ pub fn result_name(path: &str) -> Result<String, String> {
     if plain && valid { Ok(name) } else { Err(format!("a result may not be called {path:?}")) }
 }
 
-/// Where a job runs: a directory of its attempt that only the runner's user reads, and in it the one the job works in.
-#[derive(Debug, Clone)]
+/// Where a job runs: a directory of its attempt that only the runner's user reads, and in it the one the job works in. It
+/// goes with the value, however the run ends.
+#[derive(Debug)]
 pub struct Place {
     outer: PathBuf,
 }
@@ -127,10 +128,36 @@ impl Place {
     }
 
     fn remove(&self) -> std::io::Result<()> {
-        match std::fs::remove_dir_all(&self.outer) {
+        let remove = || match std::fs::remove_dir_all(&self.outer) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
+        };
+        // A job may leave directories nobody writes in, as caches of packages are.
+        #[cfg(unix)]
+        if remove().is_err() {
+            open_up(&self.outer);
         }
+        remove()
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = self.remove();
+    }
+}
+
+/// Lets the runner's user enter and write in a directory and all below it, as far as they are its own; links are not
+/// followed.
+#[cfg(unix)]
+fn open_up(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let mut directories = vec![dir.to_owned()];
+    while let Some(dir) = directories.pop() {
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let below = entries.flatten().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+        directories.extend(below.map(|entry| entry.path()));
     }
 }
 
@@ -792,6 +819,29 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_place_goes_whatever_the_job_left_and_however_it_ends() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Dir::new("place");
+        let outside = dir.0.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let jobs = dir.0.join("jobs");
+        std::fs::create_dir(&jobs).unwrap();
+        let place = Place::make(&jobs, uuid::Uuid::from_u128(1), 1).unwrap();
+        let locked = place.work().join("cache/locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("file"), "x").unwrap();
+        std::os::unix::fs::symlink(&outside, locked.join("link")).unwrap();
+        for locked in [&locked, locked.parent().unwrap()] {
+            std::fs::set_permissions(locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+        }
+        drop(place);
+        assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 0);
+        assert_eq!(outside.metadata().unwrap().permissions().mode() & 0o777, 0o500, "links are not followed");
+    }
+
     fn config(work_dir: &Path) -> Config {
         Config {
             name: "t".into(),
@@ -911,7 +961,7 @@ mod tests {
         let made = dir.0.join("a/b");
         prepare_work_dir(&made).unwrap();
         assert_eq!(mode(&made), 0o700);
-        // One of an earlier version, which its group writes in.
+        // One that was there, which its group writes in.
         std::fs::set_permissions(&made, std::fs::Permissions::from_mode(0o775)).unwrap();
         prepare_work_dir(&made).unwrap();
         assert_eq!(mode(&made), 0o755);

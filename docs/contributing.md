@@ -88,7 +88,8 @@ cargo run -q -- graphql-schema > docs/api/schema.graphql
 ```
 
 CI checks formatting, lints, that the query caches match queries and schema, the tests of every workspace, the SDK
-against a real kernoid, identity alone, that the images start and work (`scripts/image-check.sh`), that the API files on this site are current, [REUSE](https://reuse.software) compliance, that no code under the Stalwart Enterprise License
+against a real kernoid, identity alone, that the images start and work (`scripts/image-check.sh`), the S3 client against Garage (`scripts/s3-check.sh`), that the Nix
+flake evaluates, that the API files on this site are current, [REUSE](https://reuse.software) compliance, that no code under the Stalwart Enterprise License
 enters (`scripts/check-sel.sh`), and the dependencies: known vulnerabilities, licences and sources with
 [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) (`deny.toml`) and `pnpm audit`.
 

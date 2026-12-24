@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use kernoid_db::{BoxFuture, Changes, Collection, Collections, Db, Field, Index, Migrated, Only, Part, Row, Step, Tx};
+use kernoid_db::{Collection, Db, Field, Index, Migrated, Only, Part, Step};
 
 use super::QueueError;
 
@@ -40,18 +40,6 @@ pub(super) fn logs() -> &'static Arc<Collection> {
 
 pub(super) fn results() -> &'static Arc<Collection> {
     part().of("queue_results")
-}
-
-/// Jobs from before attempts were counted on over an operator's retry: those of now.
-fn attempts_so_far<'a>(
-    _: &'a mut Tx<'static>,
-    _: &'a Collections,
-    job: &'a Row,
-) -> BoxFuture<'a, kernoid_db::Result<Option<Changes>>> {
-    Box::pin(async move {
-        let (now, ever): (i64, i64) = (job.get("attempts")?, job.get("attempts_ever")?);
-        Ok((ever < now).then(|| Changes::new().set("attempts_ever", now)))
-    })
 }
 
 fn versions() -> Vec<Vec<Step>> {
@@ -139,7 +127,6 @@ fn versions() -> Vec<Vec<Step>> {
             Step::AddField { to: "queue_jobs", field: Field::int("attempts_ever").default(0) },
             Step::AddField { to: "queue_jobs", field: Field::texts("accounts").optional() },
             Step::AddField { to: "queue_results", field: Field::int("attempt").default(1) },
-            Step::Fill { of: "queue_jobs", fill: attempts_so_far },
         ],
     ]
 }

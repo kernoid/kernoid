@@ -416,8 +416,8 @@ impl StreamBackend for Node {
 
     fn enqueue(&self, space: &SpaceId, stream: &StreamId, kind: &str, payload: &[u8]) -> Result<i64, StoreError> {
         // The place is the moment in microseconds, and after everything that waits: so no place is given twice, also
-        // not after its entry was sent, and none is one of the sequence of kernoid before 0.10, which began at 1. It is
-        // bound into the seal, so it is known first; if another writer took it meanwhile, the next one is after that.
+        // not after its entry was sent. It is bound into the seal, so it is known first; if another writer took it
+        // meanwhile, the next one is after that.
         loop {
             let (last, now) = self.wait(async {
                 let last = self.db.first(self.all("node_outbox", space).backwards().read(&["seq"])).await?;

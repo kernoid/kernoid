@@ -9,8 +9,9 @@
 #   kernoid                 `kernoid serve`
 #   kernoid-bootstrap       `kernoid bootstrap`: the first instance, tenant and administrator (bootstrap.*)
 #
-# PostgreSQL is reached over its socket with peer authentication: the system user kernoid-migrate may log in only as
-# kernoid_owner, kernoid only as kernoid_app – the separation of deploy/compose, without passwords.
+# PostgreSQL is reached over its socket with peer authentication: the system user kernoid may log in only as kernoid_app,
+# kernoid-migrate as kernoid_owner and, for what the migration does to the data, as kernoid_app – the separation of
+# deploy/compose, without passwords.
 # Secrets (encryption.main_key, the S3 keys …) never go into the Nix store: they come from environmentFiles as
 # KERNOID__… variables, passed to the units as systemd credentials, so the files may stay root-only (sops-nix, agenix).
 {
@@ -96,9 +97,9 @@ let
     cfg.settings.http.listen
   ]
   # The CA's requests, with [http.acme].
-  ++ lib.optional (
-    (cfg.settings.http.acme or null) != null
-  ) (cfg.settings.http.acme.http_listen or "0.0.0.0:80")
+  ++ lib.optional ((cfg.settings.http.acme or null) != null) (
+    cfg.settings.http.acme.http_listen or "0.0.0.0:80"
+  )
   ++ listenersOf "smtp" {
     listen = "0.0.0.0:25";
     submission_listen = "0.0.0.0:587";
@@ -114,7 +115,36 @@ let
     listen = "0.0.0.0:389";
     tls_listen = "0.0.0.0:636";
   };
-  privilegedPorts = lib.any (a: portOf a < 1024) listeners;
+  # Metrics are for whoever scrapes them, not for everyone: no port is opened for them.
+  metrics = lib.optional (
+    cfg.settings.http.metrics_listen or null != null
+  ) cfg.settings.http.metrics_listen;
+  privilegedPorts = lib.any (a: portOf a < 1024) (listeners ++ metrics);
+
+  # Settings that are secrets: in `settings` they would be in the Nix store, which everyone on the host reads.
+  secrets = [
+    "encryption.main_key"
+    "encryption.previous_main_keys"
+    "blob.access_key_id"
+    "blob.secret_access_key"
+    "smtp.relay.password"
+    "mail.notification_relay.password"
+    "modules.jitsi.app_secret"
+  ];
+  isSet = key: lib.attrByPath (lib.splitString "." key) null cfg.settings != null;
+  variableOf = key: "KERNOID__${lib.toUpper (lib.replaceStrings [ "." ] [ "__" ] key)}";
+  withPassword = url: url != null && builtins.match "[^/]*://[^/@]*:[^/@]+@.*" url != null;
+
+  # Objects as files: the units may write there. The files are for one user alone, kernoid's – the migration, which logs in
+  # to PostgreSQL as another, reads them all the same and gives away what it wrote: the lists of who was erased.
+  folder = if cfg.settings.blob.kind == "folder" then cfg.settings.blob.path else null;
+  inFolder = lib.optionalAttrs (folder != null) { ReadWritePaths = [ folder ]; };
+  giveBack = pkgs.writeShellScript "kernoid-give-back" ''
+    lists=${lib.escapeShellArg "${toString folder}/privacy"}
+    if [ -e "$lists" ]; then
+      exec ${pkgs.coreutils}/bin/chown -hR --from=kernoid-migrate kernoid:kernoid "$lists"
+    fi
+  '';
 
   hardening = {
     NoNewPrivileges = true;
@@ -210,16 +240,18 @@ in
           blob.region = optional lib.types.str "S3 region; set by `blob.garage.enable`.";
           blob.bucket = optional lib.types.str "S3 bucket; set by `blob.garage.enable`.";
           blob.allow_http = optional lib.types.bool "An endpoint over plain HTTP; set by `blob.garage.enable`.";
+          blob.path = optional lib.types.str "With `blob.kind = \"folder\"`: the directory, an absolute path; `/var/lib/kernoid/objects` unless set.";
           mail.tls.certificate = optional lib.types.str "PEM file; set by `mailCertificate.useACMEHost`.";
           mail.tls.key = optional lib.types.str "PEM file; set by `mailCertificate.useACMEHost`.";
           blob.kind = lib.mkOption {
             type = lib.types.enum [
               "s3"
+              "folder"
               "database"
               "memory"
             ];
             default = "s3";
-            description = "Object storage; `database` (PostgreSQL) only with mail and files off: identity alone, or with the relay.";
+            description = "Object storage; `folder` keeps the objects as files on this host, `database` (PostgreSQL) only with mail and files off: identity alone, or with the relay.";
           };
         };
       };
@@ -325,10 +357,24 @@ in
             message = "services.kernoid.environmentFiles: kernoid needs at least KERNOID__ENCRYPTION__MAIN_KEY.";
           }
           {
-            assertion = !(cfg.settings ? encryption && cfg.settings.encryption ? main_key);
-            message = "services.kernoid.settings.encryption.main_key would land in the Nix store: put it into environmentFiles.";
+            assertion = folder == null || lib.hasPrefix "/" folder;
+            message = "services.kernoid.settings.blob.path: an absolute path.";
           }
-        ];
+        ]
+        ++ map (key: {
+          assertion = !isSet key;
+          message = "services.kernoid.settings.${key} would land in the Nix store: put it into environmentFiles as ${variableOf key}.";
+        }) secrets
+        ++
+          map
+            (key: {
+              assertion = !withPassword cfg.settings.database.${key};
+              message = "services.kernoid.settings.database.${key}: its password would land in the Nix store: put the URL into environmentFiles as ${variableOf "database.${key}"}.";
+            })
+            [
+              "url"
+              "migrate_url"
+            ];
 
         users.users.kernoid = {
           isSystemUser = true;
@@ -347,6 +393,9 @@ in
           blob.region = lib.mkIf cfg.blob.garage.enable "garage";
           blob.bucket = lib.mkIf cfg.blob.garage.enable "kernoid";
           blob.allow_http = lib.mkIf cfg.blob.garage.enable true;
+          blob.path = lib.mkIf (cfg.settings.blob.kind == "folder") (
+            lib.mkDefault "/var/lib/kernoid/objects"
+          );
           mail.tls.certificate = lib.mkIf (certificate != { }) certificate.certificate;
           mail.tls.key = lib.mkIf (certificate != { }) certificate.key;
         };
@@ -366,6 +415,11 @@ in
           (pkgs.writeShellScriptBin "kernoid-owner" ''
             exec ${config.systemd.package}/bin/systemd-run --quiet --pipe --wait --collect \
               --uid=kernoid-migrate --gid=kernoid \
+              ${
+                lib.optionalString (
+                  folder != null
+                ) "-p AmbientCapabilities=CAP_DAC_OVERRIDE -p ExecStopPost=+${giveBack}"
+              } \
               ${lib.concatMapStringsSep " " (c: "-p LoadCredential=${c}") credentials} \
               -E KERNOID_CONFIG=${configFile} \
               ${withSecrets} "$@"
@@ -379,15 +433,31 @@ in
           after = [ "network-online.target" ];
           wants = [ "network-online.target" ];
           environment.KERNOID_CONFIG = configFile;
-          serviceConfig = hardening // {
-            Type = "oneshot";
-            RemainAfterExit = false;
-            User = "kernoid-migrate";
-            Group = "kernoid";
-            LoadCredential = credentials;
-            ExecStart = "${withSecrets} migrate";
-          };
+          unitConfig = lib.optionalAttrs (folder != null) { RequiresMountsFor = folder; };
+          serviceConfig =
+            hardening
+            // inFolder
+            // {
+              Type = "oneshot";
+              RemainAfterExit = false;
+              User = "kernoid-migrate";
+              Group = "kernoid";
+              LoadCredential = credentials;
+              ExecStart = "${withSecrets} migrate";
+            }
+            // lib.optionalAttrs (folder != null) {
+              AmbientCapabilities = [ "CAP_DAC_OVERRIDE" ];
+              CapabilityBoundingSet = [ "CAP_DAC_OVERRIDE" ];
+              ExecStartPost = "+${giveBack}";
+            };
         };
+
+        # There before the migration looks into it, which runs first and as another user.
+        systemd.tmpfiles.rules = lib.optionals (folder != null) [
+          "d /var/lib/kernoid 0755 kernoid kernoid -"
+          "d ${folder} 0700 kernoid kernoid -"
+          "d ${folder}/.unfinished 0700 kernoid kernoid -"
+        ];
 
         systemd.services.kernoid = {
           description = "kernoid";
@@ -396,22 +466,26 @@ in
           wants = [ "network-online.target" ];
           restartTriggers = [ configFile ];
           environment.KERNOID_CONFIG = configFile;
-          serviceConfig = hardening // {
-            Type = "exec";
-            User = "kernoid";
-            Group = "kernoid";
-            LoadCredential = credentials;
-            ExecStart = "${withSecrets} serve";
-            Restart = "on-failure";
-            RestartSec = 5;
-            StateDirectory = "kernoid";
-            AmbientCapabilities = lib.optional privilegedPorts "CAP_NET_BIND_SERVICE";
-            CapabilityBoundingSet = lib.optional privilegedPorts "CAP_NET_BIND_SERVICE";
-            # The certificate of security.acme belongs to its group.
-            SupplementaryGroups = lib.optional (
-              cfg.mailCertificate.useACMEHost != null
-            ) config.security.acme.certs.${cfg.mailCertificate.useACMEHost}.group;
-          };
+          unitConfig = lib.optionalAttrs (folder != null) { RequiresMountsFor = folder; };
+          serviceConfig =
+            hardening
+            // inFolder
+            // {
+              Type = "exec";
+              User = "kernoid";
+              Group = "kernoid";
+              LoadCredential = credentials;
+              ExecStart = "${withSecrets} serve";
+              Restart = "on-failure";
+              RestartSec = 5;
+              StateDirectory = "kernoid";
+              AmbientCapabilities = lib.optional privilegedPorts "CAP_NET_BIND_SERVICE";
+              CapabilityBoundingSet = lib.optional privilegedPorts "CAP_NET_BIND_SERVICE";
+              # The certificate of security.acme belongs to its group.
+              SupplementaryGroups = lib.optional (
+                cfg.mailCertificate.useACMEHost != null
+              ) config.security.acme.certs.${cfg.mailCertificate.useACMEHost}.group;
+            };
         };
 
         networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall (
@@ -430,30 +504,33 @@ in
           after = [ "kernoid-migrate.service" ];
           requires = [ "kernoid-migrate.service" ];
           environment.KERNOID_CONFIG = configFile;
-          serviceConfig = hardening // {
-            Type = "oneshot";
-            User = "kernoid";
-            Group = "kernoid";
-            LoadCredential = credentials;
-            StateDirectory = "kernoid";
-            ExecStart = utils.escapeSystemdExecArgs (
-              [
-                withSecrets
-                "bootstrap"
-                "--output=/var/lib/kernoid/bootstrap"
-              ]
-              # In one argument: a value that begins with a dash stays a value.
-              ++ lib.mapAttrsToList (name: value: "--${name}=${value}") (
-                lib.filterAttrs (_: value: value != null) {
-                  inherit (cfg.bootstrap) host domain administrator;
-                  instance-name = cfg.bootstrap.instanceName;
-                  tenant-name = cfg.bootstrap.tenantName;
-                  administrator-name = cfg.bootstrap.administratorName;
-                  service-account = cfg.bootstrap.serviceAccount;
-                }
-              )
-            );
-          };
+          serviceConfig =
+            hardening
+            // inFolder
+            // {
+              Type = "oneshot";
+              User = "kernoid";
+              Group = "kernoid";
+              LoadCredential = credentials;
+              StateDirectory = "kernoid";
+              ExecStart = utils.escapeSystemdExecArgs (
+                [
+                  withSecrets
+                  "bootstrap"
+                  "--output=/var/lib/kernoid/bootstrap"
+                ]
+                # In one argument: a value that begins with a dash stays a value.
+                ++ lib.mapAttrsToList (name: value: "--${name}=${value}") (
+                  lib.filterAttrs (_: value: value != null) {
+                    inherit (cfg.bootstrap) host domain administrator;
+                    instance-name = cfg.bootstrap.instanceName;
+                    tenant-name = cfg.bootstrap.tenantName;
+                    administrator-name = cfg.bootstrap.administratorName;
+                    service-account = cfg.bootstrap.serviceAccount;
+                  }
+                )
+              );
+            };
         };
       })
 
@@ -464,6 +541,7 @@ in
           identMap = ''
             kernoid kernoid kernoid_app
             kernoid kernoid-migrate kernoid_owner
+            kernoid kernoid-migrate kernoid_app
           '';
           # Before NixOS' own rules (peer for everyone under their own name).
           authentication = lib.mkBefore ''

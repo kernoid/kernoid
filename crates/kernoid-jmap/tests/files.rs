@@ -927,6 +927,16 @@ async fn nodes_are_copied_and_moved_between_stores(pool: PgPool) {
     moving["onExists"] = json!("rename");
     let (_, moved) = setup.one(&two, "FileNode/copy", moving).await;
     assert_eq!(moved["notCreated"]["x"]["type"], "forbidden", "{moved}");
+
+    // What a copy replaces is named (draft, FileNode/copy).
+    assert!(copied["destroyed"].is_null(), "{copied}");
+    let onto = json!({
+        "fromAccountId": one.account.to_string(), "onExists": "replace", "onDestroyRemoveChildren": true,
+        "create": { "x": { "id": board, "parentId": null } },
+    });
+    let (_, replaced) = setup.one(&two, "FileNode/copy", onto).await;
+    let gone = replaced["destroyed"].as_array().unwrap();
+    assert!(gone.contains(&copied["created"]["x"]["id"]) && gone.len() == 2, "with the file in it: {replaced}");
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

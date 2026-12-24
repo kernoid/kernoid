@@ -333,7 +333,7 @@ async fn a_refusal_says_why_in_a_code(app: Router) {
     assert_eq!(answer["code"], "not_allowed");
     let answer = refused("PUT", &original, me(), vec![0; kernoid_relay::MAX_BODY + 1], 413).await;
     assert_eq!(answer["code"], "too_large");
-    assert!(answer["error"].as_str().unwrap().contains("length limit"), "for devices up to 0.10.0: {answer}");
+    assert!(answer["error"].as_str().unwrap().contains("length limit"), "{answer}");
 }
 
 on_each!(a_removed_device_gets_nothing_and_sealed_links_need_no_token);

@@ -596,7 +596,7 @@ stream has one **root**, the 32 random bytes it was made with, and in generation
 - A stream's **identity is derived from its root**: its 128 bits are the first of
   `HKDF-SHA256(input = the root, info = "<label> stream identity <space>")`. A link whose root does not give the stream it names is
   refused. So nobody can lead a device to a wrong key for a stream, whoever brings the link first. Streams made for a relay are
-  named so too since 0.10; a space with streams from before cannot become a peer space.
+  named so too.
 - Originals are sealed with the key of the generation current when they are put, as before.
 - A device that has not read of a removal goes on sealing with the generation before. The removed device could read that if
   someone handed it over; no device that knows of the removal does.

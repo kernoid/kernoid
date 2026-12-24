@@ -236,6 +236,69 @@ async fn names_are_unique_among_siblings(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_a_replaced_file_held_is_in_the_trash(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let (files, me) = (&setup.files, own(alice));
+    let replace = SetOptions { on_exists: OnExists::Replace, ..options() };
+    let folder = files.create(&me, NewNode::directory(None, "Work"), &options()).await.unwrap().node;
+    let file = async |name: &str, bytes: &'static [u8], options: &SetOptions| {
+        let content = setup.content(alice, bytes).await;
+        files.create(&me, NewNode::file(Some(folder.id), name, content, None), options).await.unwrap()
+    };
+    let in_trash = async || {
+        let nodes = files.nodes(alice).await.unwrap();
+        let trash = nodes.iter().find(|node| node.role == Some(Role::Trash)).unwrap().id;
+        nodes.into_iter().filter(|node| node.parent == Some(trash)).collect::<Vec<_>>()
+    };
+    let first = file("a.txt", b"one", &options()).await.node;
+    let content = setup.content(alice, b"two").await;
+    files.write(&me, first.id, content, None).await.unwrap();
+    let used = files.usage(alice).await.unwrap();
+    let state = files.state(alice).await.unwrap();
+
+    // A new file of the name: the id is gone, and what it held – with its version – is a new file in the trash.
+    let second = file("a.txt", b"three", &replace).await;
+    assert_eq!(second.destroyed, vec![first.id]);
+    let gone = in_trash().await.pop().unwrap();
+    assert!(gone.id != first.id && gone.id != second.node.id);
+    assert_eq!((gone.name.as_str(), gone.trashed_from), ("a.txt", Some(folder.id)));
+    let held = files.versions(&me, gone.id).await.unwrap();
+    assert_eq!(held.len(), 2);
+    assert_eq!(setup.read(&files.readable(&me, held[0].id).await.unwrap().content).await, b"two");
+    assert_eq!(setup.read(&files.readable(&me, held[1].id).await.unwrap().content).await, b"one");
+    assert_eq!(files.usage(alice).await.unwrap().0, used.0 + 5);
+    let changes = files.changes(alice, state, None).await.unwrap();
+    assert!(changes.destroyed.contains(&first.id) && changes.created.contains(&gone.id), "{changes:?}");
+
+    // The same for one moved and one copied onto it; the names in the trash get a number.
+    let third = file("b.txt", b"four", &options()).await.node;
+    let onto = NodeUpdate { name: Some("a.txt".into()), ..NodeUpdate::default() };
+    let moved = files.update(&me, third.id, onto, &replace).await.unwrap();
+    assert_eq!((moved.node.id, moved.destroyed), (third.id, vec![second.node.id]));
+    let source = file("c.txt", b"five", &options()).await.node;
+    let copying = Copying {
+        from: &me,
+        node: source.id,
+        to: &me,
+        parent: Some(folder.id),
+        name: "a.txt".into(),
+        options: replace,
+        alone: false,
+    };
+    assert_eq!(files.copy(copying).await.unwrap().destroyed, vec![third.id]);
+    let mut names: Vec<_> = in_trash().await.into_iter().map(|node| node.name).collect();
+    names.sort();
+    assert_eq!(names, ["a (2).txt", "a (3).txt", "a.txt"]);
+
+    // In the trash there is no other place: what is replaced there is destroyed.
+    let content = setup.content(alice, b"six").await;
+    let again = files.create(&me, NewNode::file(gone.parent, "a.txt", content, None), &replace).await.unwrap();
+    assert_eq!(again.destroyed, vec![gone.id]);
+    assert_eq!(in_trash().await.len(), 3);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn the_tree_has_no_cycles_and_a_limited_depth(pool: PgPool) {
     let setup = setup(pool, Limits::default()).await;
     let alice = setup.account("alice").await;
@@ -872,4 +935,92 @@ async fn a_trash_lets_go_of_very_large_directories(pool: PgPool) {
     let left =
         sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_nodes WHERE id = $1 OR parent_id = $1"#, big.id);
     assert_eq!(left.fetch_one(&setup.pool).await.unwrap(), 0);
+}
+
+/// Runs the trash retention while another change of alice's store is under way: it has found what is due, and waits for
+/// the store when `other` is committed.
+async fn retention_overtaken(setup: &Setup, other: sqlx::Transaction<'static, sqlx::Postgres>) -> u64 {
+    let commit = async {
+        let waits = async || {
+            sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                                  WHERE datname = current_database() AND wait_event_type = 'Lock') AS "waits!""#
+            )
+            .fetch_one(&setup.pool)
+            .await
+            .unwrap()
+        };
+        while !waits().await {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        other.commit().await.unwrap();
+    };
+    let both = async { tokio::join!(setup.files.apply_trash_retention(10), commit).0.unwrap() };
+    tokio::time::timeout(std::time::Duration::from_secs(30), both).await.expect("it waits for the other change")
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_is_taken_out_of_the_trash_meanwhile_is_not_destroyed(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let (files, me) = (&setup.files, own(alice));
+    sqlx::query!("UPDATE tenants SET files_trash_retention_days = 30").execute(&setup.pool).await.unwrap();
+    // One that goes at once, and one that goes in parts.
+    for children in [1, kernoid_files::MAX_DESTROY as i32 + 1] {
+        let folder =
+            files.create(&me, NewNode::directory(None, format!("F{children}")), &options()).await.unwrap().node;
+        sqlx::query!(
+            "INSERT INTO file_nodes (id, account_id, parent_id, name, node_type, created, modified, accessed)
+             SELECT gen_random_uuid(), $1, $2, 'd' || n, 'directory', now(), now(), now() FROM generate_series(1, $3) n",
+            alice,
+            folder.id,
+            children,
+        )
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+        files.trash(&me, folder.id).await.unwrap();
+        let old = async || {
+            sqlx::query!("UPDATE file_nodes SET changed = now() - interval '1 year' WHERE id = $1", folder.id)
+                .execute(&setup.pool)
+                .await
+                .unwrap();
+        };
+        let lock = async || {
+            let mut other = setup.pool.begin().await.unwrap();
+            sqlx::query!("UPDATE file_accounts SET modseq = modseq + 1 WHERE account_id = $1", alice)
+                .execute(&mut *other)
+                .await
+                .unwrap();
+            other
+        };
+        let left = async || {
+            sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_nodes WHERE parent_id = $1"#, folder.id)
+                .fetch_one(&setup.pool)
+                .await
+                .unwrap()
+        };
+
+        old().await;
+        let mut other = lock().await;
+        sqlx::query!("UPDATE file_nodes SET parent_id = NULL WHERE id = $1", folder.id)
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        assert_eq!(retention_overtaken(&setup, other).await, 0);
+        assert_eq!(left().await, i64::from(children), "taken out");
+
+        // Put there anew, its days begin anew.
+        files.trash(&me, folder.id).await.unwrap();
+        old().await;
+        let mut other = lock().await;
+        sqlx::query!("UPDATE file_nodes SET changed = now() WHERE id = $1", folder.id)
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        assert_eq!(retention_overtaken(&setup, other).await, 0);
+        assert_eq!(left().await, i64::from(children), "put there again");
+        old().await;
+        assert!(files.apply_trash_retention(10).await.unwrap() > 0);
+    }
 }

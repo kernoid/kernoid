@@ -986,7 +986,8 @@ mod tests {
         assert_eq!(unescape("x &unknown; y &"), "x &unknown; y &");
     }
 
-    /// Against real object storage, e.g. Garage from deploy/compose; ignored unless asked for:
+    /// Against real object storage, e.g. Garage from deploy/compose; ignored unless asked for, as `scripts/s3-check.sh`
+    /// does:
     ///
     /// KERNOID_TEST_S3=http://localhost:3900 KERNOID_TEST_S3_REGION=garage KERNOID_TEST_S3_BUCKET=kernoid \
     /// KERNOID_TEST_S3_KEY=… KERNOID_TEST_S3_SECRET=… cargo test -p kernoid-blob --features s3 -- --ignored
