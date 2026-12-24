@@ -112,7 +112,7 @@ object storage (KPR 0002, KPR 0004, KPR 0005).
 - **Names** are `<aggregate>.<past tense>`: `account.added`, `group.member_added`. An event says what happened, not
   what was requested.
 - **Payloads are versioned** per event type (`revision`). A changed payload gets a new revision; older revisions are
-  read by upcasting. Stored events are not rewritten, except to seal erasable members (KPR 0020).
+  read by upcasting. Stored events are not rewritten.
 - **Creator** is the account, service account, token or `system` that caused the event; with the event's time it is
   the audit log.
 - **Internal and public events are separate.** Integrations (KPR 0024, 3) receive a curated, versioned set of public

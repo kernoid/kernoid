@@ -2,7 +2,7 @@
 # KPR 0021 – Limits: meters, quotas and rate limits
 
 - **Type:** Standards
-- **Status:** Proposed
+- **Status:** Partly implemented
 
 ## Abstract
 
