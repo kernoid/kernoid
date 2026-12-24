@@ -240,3 +240,11 @@ fn records_of_the_log_crate_are_lines_in_the_current_span() {
     });
     assert_eq!(buffer.lines(), [" WARN handshake: rustls::server: no certificate"]);
 }
+
+#[test]
+fn colours_are_for_a_terminal() {
+    let set = |value: &'static str| Some(std::ffi::OsStr::new(value));
+    assert!(coloured(true, None) && coloured(true, set("")));
+    assert!(!coloured(true, set("1")));
+    assert!(!coloured(false, None));
+}

@@ -7,6 +7,9 @@
 //!   `kernoid_smtp::outbound`); the longest matching target decides.
 //! - `target` alone – every level of that target.
 //!
+//! Libraries that report what kernoid reports itself, or what is no fault, stay silent unless a directive names them
+//! ([`Filter::from_setting_or_env`]).
+//!
 //! Without a matching directive nothing is logged. `info,kernoid_smtp=debug,sqlx=warn` logs `info` and above, the
 //! SMTP crate from `debug`, sqlx from `warn`. Directives of spans and fields (`target[span{field}]=level`) are not
 //! supported and refused.
@@ -14,6 +17,11 @@
 use std::fmt;
 
 use tracing_core::{Level, LevelFilter};
+
+/// Targets that only a directive of their own lets log: `hickory_net` writes whole DNS answers as warnings and errors
+/// where a name server does no DNSSEC, `rustls_platform_verifier` an error for each certificate it refuses, without
+/// saying whose. kernoid says both in a line of its own, with what it means and for which host.
+const QUIET: [&str; 2] = ["hickory_net::dnssec", "rustls_platform_verifier"];
 
 /// A parsed filter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,8 +91,23 @@ impl Filter {
                 },
             }
         }
-        filter.targets.sort_by_key(|(target, _)| std::cmp::Reverse(target.len()));
+        filter.sort();
         Ok(filter)
+    }
+
+    fn sort(&mut self) {
+        self.targets.sort_by_key(|(target, _)| std::cmp::Reverse(target.len()));
+    }
+
+    /// The same filter with [`QUIET`] switched off, where no directive is about them.
+    fn quiet(mut self) -> Self {
+        for target in QUIET {
+            if !self.targets.iter().any(|(named, _)| target.starts_with(named) || named.starts_with(target)) {
+                self.set(target, LevelFilter::OFF);
+            }
+        }
+        self.sort();
+        self
     }
 
     fn set(&mut self, target: &str, level: LevelFilter) {
@@ -94,16 +117,18 @@ impl Filter {
         }
     }
 
-    /// `log.filter` if set; otherwise `RUST_LOG`, if it is set and valid; otherwise `info`.
+    /// `log.filter` if set; otherwise `RUST_LOG`, if it is set and valid; otherwise `info` – each without the
+    /// libraries that say nothing kernoid does not say better, unless it names them.
     pub fn from_setting_or_env(setting: Option<&str>) -> Result<Self, FilterError> {
-        match setting {
-            Some(text) => Self::parse(text),
-            None => Ok(std::env::var("RUST_LOG")
+        let filter = match setting {
+            Some(text) => Self::parse(text)?,
+            None => std::env::var("RUST_LOG")
                 .ok()
                 .filter(|text| !text.trim().is_empty())
                 .and_then(|text| Self::parse(&text).ok())
-                .unwrap_or(Self::level(LevelFilter::INFO))),
-        }
+                .unwrap_or(Self::level(LevelFilter::INFO)),
+        };
+        Ok(filter.quiet())
     }
 
     /// Whether something of `target` at `level` is logged.
@@ -162,7 +187,22 @@ mod tests {
 
     #[test]
     fn the_setting_comes_before_the_environment() {
-        assert_eq!(Filter::from_setting_or_env(Some("warn")).unwrap(), Filter::level(LevelFilter::WARN));
+        let filter = Filter::from_setting_or_env(Some("warn")).unwrap();
+        assert!(filter.enabled("kernoid", &Level::WARN) && !filter.enabled("kernoid", &Level::INFO));
         assert!(Filter::from_setting_or_env(Some("kernoid=loud")).is_err());
+    }
+
+    #[test]
+    fn noisy_libraries_log_only_when_named() {
+        let logs = |filter: &str, target: &str| {
+            Filter::from_setting_or_env(Some(filter)).unwrap().enabled(target, &Level::ERROR)
+        };
+        let (dnssec, verifier) = ("hickory_net::dnssec", "rustls_platform_verifier::verification::others");
+        for filter in ["info", "debug,kernoid_smtp=trace"] {
+            assert!(!logs(filter, dnssec) && !logs(filter, verifier), "{filter}");
+            assert!(logs(filter, "hickory_net::udp") && logs(filter, "kernoid_smtp::outbound"), "{filter}");
+        }
+        assert!(logs("info,hickory_net=warn", dnssec) && !logs("info,hickory_net=warn", verifier));
+        assert!(logs("info,rustls_platform_verifier=error", verifier));
     }
 }

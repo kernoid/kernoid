@@ -4,7 +4,7 @@
 //! on standard output as text or JSON, records of the `log` crate taken in, and a [`Hook`] that sees every span and
 //! event the filter lets through (kernoid's OTLP exporter is one).
 //!
-//! Text, with colours unless `NO_COLOR` is set:
+//! Text, on a terminal with colours unless `NO_COLOR` is set:
 //!
 //! ```text
 //! 2026-12-20T10:00:00.123456Z  INFO request{method=GET}: kernoid_server: listening address=[::]:8080
@@ -22,7 +22,7 @@ mod format;
 use std::{
     cell::RefCell,
     collections::HashMap,
-    io::Write,
+    io::{IsTerminal, Write},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -73,7 +73,9 @@ impl Hook for () {
 /// Makes a [`Logger`] the process's subscriber, writing to standard output, and takes in the records of the `log`
 /// crate.
 pub fn init<H: Hook>(filter: Filter, format: LogFormat, hook: Option<H>) -> Result<(), InitError> {
-    let logger = Arc::new(Logger::new(filter, format, std::io::stdout()).with_hook(hook));
+    let out = std::io::stdout();
+    let colours = coloured(out.is_terminal(), std::env::var_os("NO_COLOR").as_deref());
+    let logger = Arc::new(Logger::new(filter, format, out).with_ansi(colours).with_hook(hook));
     let bridge = Box::new(LogBridge(logger.clone()));
     tracing_core::dispatcher::set_global_default(tracing_core::Dispatch::from(logger.clone()))
         .map_err(|_| InitError)?;
@@ -88,6 +90,12 @@ pub fn init<H: Hook>(filter: Filter, format: LogFormat, hook: Option<H>) -> Resu
         });
     }
     Ok(())
+}
+
+/// Whether text has colours: only for someone who looks at it, not in what a collector or a file keeps, and not for
+/// who asks for none (<https://no-color.org>).
+fn coloured(terminal: bool, no_color: Option<&std::ffi::OsStr>) -> bool {
+    terminal && no_color.is_none_or(|value| value.is_empty())
 }
 
 /// A subscriber was set before.
@@ -142,13 +150,13 @@ thread_local! {
 }
 
 impl Logger<()> {
-    /// A logger writing to `out`, with colours unless `NO_COLOR` is set (for text).
+    /// A logger writing to `out`, without colours.
     pub fn new(filter: Filter, format: LogFormat, out: impl Write + Send + 'static) -> Self {
         Logger {
             id: LOGGERS.fetch_add(1, Ordering::Relaxed),
             filter,
             format,
-            ansi: std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty()),
+            ansi: false,
             out: Mutex::new(Box::new(out)),
             spans: Mutex::default(),
             next: AtomicU64::new(1),

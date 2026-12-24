@@ -60,6 +60,7 @@ mod registration;
 #[cfg(feature = "relay")]
 pub mod relay;
 pub mod removal;
+mod request_log;
 pub mod rewrap;
 mod scim;
 mod services;
@@ -816,10 +817,7 @@ pub fn router_with(state: AppState, modules: Router, transfers: Router, http: &H
         .layer(axum::middleware::from_fn_with_state(listener, forwarded::layer))
         .layer(CatchPanicLayer::custom(problem::panicked))
         .layer(PropagateRequestIdLayer::x_request_id())
-        .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
-            let id = request.headers().get("x-request-id").and_then(|v| v.to_str().ok()).unwrap_or("");
-            tracing::info_span!("request", method = %request.method(), path = %request.uri().path(), request_id = id)
-        }))
+        .layer(TraceLayer::new_for_http().make_span_with(request_log::span).on_failure(request_log::failed))
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
 }
 

@@ -270,7 +270,7 @@ quiet hour and hold port 25 closed until then, other servers keep their mail and
 | `GET /healthz` | the process runs – nothing about its dependencies, so an orchestrator does not restart every process when the database is away |
 | `GET /readyz` | PostgreSQL and object storage answer; `503` otherwise |
 | `/metrics` | Prometheus metrics on `http.metrics_listen` – keep that address internal: `kernoid_http_requests_total` (counter) and `kernoid_http_request_duration_seconds` (histogram with Prometheus's default buckets, 5 ms to 10 s), by `method`, `route` (the pattern, not the path) and `status`; `kernoid_limits_total` by `meter` and `result` (`allowed`, `refused`, `failed`) and `kernoid_limit_blocks_total` by `meter` |
-| logs | text or JSON on stdout (`log.format`); traces to OpenTelemetry with `log.otlp_endpoint` |
+| logs | text or JSON on stdout (`log.format`); traces to OpenTelemetry with `log.otlp_endpoint`. A part of a path that lets in whoever knows it – the token of a public link – is logged as `{token}`, queries not at all. `ERROR` is what kernoid did wrong; an answer of `502` to `504` is a warning, `507` (a full quota) nothing special |
 
 **Traces** go to the collector over OTLP/HTTP with binary protobuf, in batches (at most 512 spans, at least every five
 seconds); `log.otlp_endpoint` is the full URL of the traces, `…/v1/traces`. The resource is `service.name = kernoid`
