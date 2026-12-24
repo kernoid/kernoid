@@ -598,7 +598,10 @@ pinned by commit, CI on Linux and macOS. Where kernoid deviates, it has a reason
   `--cfg fuzzing`), which `kit/smoke.rs` also runs on seeded mutations for two seconds in `cargo test`; a new parser
   gets both, and what is found becomes a test of its own. Work and memory grow with the input: nesting, lengths announced
   and repetitions are bounded.
-- **macOS CI** takes PostgreSQL from Homebrew, its major version pinned: macOS runners have no containers.
+- **macOS CI** takes PostgreSQL from Homebrew, its major version pinned: macOS runners have no containers. Its jobs run on
+  the project's own Mac if one is online, else on GitHub's (`scripts/ci-mac.sh`; only for main, never for pull requests).
+  The own Mac stays between jobs and is shared: a job keeps to its own ports and to `$RUNNER_TEMP`, and stops what it
+  started.
 
 ## Checks
 

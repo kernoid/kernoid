@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# rustup where the runner has none on its path (the project's own Mac, the job `mac` of ci.yml): the official installer,
+# by version and checksum, without a toolchain – that is rust-toolchain.toml's. GitHub's runners bring rustup; there
+# this does nothing.
+name: rustup
+description: Installs rustup where it is missing
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: 1.29.3
+        SHA256: 63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f
+      run: |
+        command -v rustup >/dev/null && exit 0
+        bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+        if [ ! -x "$bin/rustup" ]; then
+          [ "$RUNNER_OS-$RUNNER_ARCH" = macOS-ARM64 ] || { echo "::error::no rustup on this runner"; exit 1; }
+          init="$RUNNER_TEMP/rustup-init"
+          curl -fsSL --retry 5 -o "$init" \
+            "https://static.rust-lang.org/rustup/archive/$VERSION/aarch64-apple-darwin/rustup-init"
+          echo "$SHA256  $init" | shasum -a 256 -c -
+          chmod +x "$init"
+          "$init" -y --no-modify-path --profile minimal --default-toolchain none
+        fi
+        echo "$bin" >> "$GITHUB_PATH"

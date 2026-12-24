@@ -22,6 +22,25 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  # Which Mac the jobs `macos` and `flutter-sdk` take: the project's own if it is online, else GitHub's
+  # (scripts/ci-mac.sh). Only main asks, never a pull request: the own Mac stays as a job leaves it. This chooses and
+  # protects nothing – a fork's pull request can name the labels in a workflow of its own; against that, runs of outside
+  # contributors need approval (the repository's settings). "Re-run failed jobs" keeps the first answer; "re-run all
+  # jobs" asks again.
+  mac:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.choose.outputs.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: choose
+        env:
+          TOKEN: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.RUNNERS_TOKEN || '' }}
+        run: |
+          runner=$(scripts/ci-mac.sh)
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+
   rust:
     runs-on: ubuntu-latest
     services:
@@ -227,6 +246,7 @@ jobs:
   # system's key store –, its example built for each of them, and the package as pub.dev would get it. The job `rust` runs
   # it against a real kernoid.
   flutter-sdk:
+    needs: mac
     strategy:
       fail-fast: false
       matrix:
@@ -234,7 +254,7 @@ jobs:
           - { os: ubuntu-latest, builds: "linux --debug;web;apk --debug" }
           - { os: windows-latest, builds: "windows --debug" }
           - { os: macos-latest, builds: "macos --debug;ios --simulator --debug" }
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON(needs.mac.outputs.runner) || matrix.os }}
     timeout-minutes: 60
     env:
       FLUTTER_VERSION: 3.50.0
@@ -254,6 +274,11 @@ jobs:
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-0
+      # Our own Mac has Xcode without the simulator's platform; once there, it stays.
+      - name: The iOS simulator's platform
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        working-directory: .
+        run: xcrun simctl list runtimes | grep -q '^iOS' || xcodebuild -downloadPlatform iOS
       - run: flutter pub get
       # git may give Windows other line ends.
       - if: runner.os != 'Windows'
@@ -405,25 +430,31 @@ jobs:
   # The server, the kit and the terminal app on macOS too, where much of the development happens. macOS runners have no
   # containers: PostgreSQL comes from Homebrew, its major version pinned (the minor one is Homebrew's).
   macos:
-    runs-on: macos-latest
+    needs: mac
+    runs-on: ${{ fromJSON(needs.mac.outputs.runner) }}
     env:
-      DATABASE_URL: postgres://kernoid:kernoid@localhost:5432/kernoid
-      KERNOID_DATABASE_URL: postgres://kernoid:kernoid@localhost:5432/kernoid
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A cluster of the job's own on a free port: our own Mac stays, and other projects' jobs run beside this one.
       - name: PostgreSQL 18
         run: |
           brew install postgresql@18
-          brew services start postgresql@18
           bin="$(brew --prefix postgresql@18)/bin"
-          for _ in $(seq 1 30); do "$bin/pg_isready" -h localhost && break; sleep 1; done
-          "$bin/createuser" -h localhost --superuser kernoid
-          "$bin/psql" -h localhost -d postgres -c "ALTER ROLE kernoid PASSWORD 'kernoid'"
-          "$bin/createdb" -h localhost --owner kernoid kernoid
+          echo "PG_BIN=$bin" >> "$GITHUB_ENV"
+          port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+          "$bin/initdb" -D "$RUNNER_TEMP/pg" -U kernoid -A trust -E UTF8 --locale=en_US.UTF-8 >/dev/null
+          "$bin/pg_ctl" -w -D "$RUNNER_TEMP/pg" -l "$RUNNER_TEMP/pg.log" \
+            -o "-p $port -c listen_addresses=localhost -c unix_socket_directories=''" start
+          "$bin/createdb" -h localhost -p "$port" -U kernoid kernoid
+          url="postgres://kernoid:kernoid@localhost:$port/kernoid"
+          { echo "DATABASE_URL=$url"; echo "KERNOID_DATABASE_URL=$url"; } >> "$GITHUB_ENV"
+      - uses: ./.github/actions/rustup
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        # It also tidies ~/.cargo, which other jobs on our own Mac use.
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: |
             .
@@ -441,6 +472,9 @@ jobs:
         run: |
           cargo clippy --locked --all-targets
           cargo test --locked
+      - name: Stop PostgreSQL
+        if: always()
+        run: if [ -f "$RUNNER_TEMP/pg/postmaster.pid" ]; then "$PG_BIN/pg_ctl" -D "$RUNNER_TEMP/pg" -m immediate stop; fi
 
   # No material under the Stalwart Enterprise License (scripts/check-sel.sh).
   stalwart:
