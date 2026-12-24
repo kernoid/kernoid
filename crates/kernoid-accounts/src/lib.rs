@@ -120,6 +120,9 @@ pub enum IdentityError {
     /// The session is valid, but its account lacks the permission.
     #[error("this needs the permission {0}")]
     Forbidden(role::Permission),
+    /// The access token is valid, but was not given this scope.
+    #[error("the access token lacks the scope {0}")]
+    MissingScope(&'static str),
     /// The session has passed only one factor, and the tenant requires a second – or the account has one, and the change
     /// is about how it logs in.
     #[error("this needs a login with a second factor")]

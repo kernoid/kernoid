@@ -5253,6 +5253,13 @@ export interface components {
             session: components["schemas"]["SessionCreated"];
         };
         FactorsView: {
+            /**
+             * @description A second factor would add something to this login: it did not pass the account's own, which changes to how one
+             *     logs in need, or there is none and it passed one check alone.
+             */
+            can_add: boolean;
+            /** @description This login has to pass a second factor before it reaches the account's data, its administration or an application. */
+            needed: boolean;
             /** Format: int64 */
             passkeys: number;
             /** Format: int64 */
@@ -7805,6 +7812,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description the app token lacks the scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     get_v1_account_app_passwords: {
@@ -7924,6 +7940,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description the app token lacks the scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             /** @description larger than 1 MiB */
             413: {
                 headers: {
@@ -7952,6 +7977,15 @@ export interface operations {
             };
             /** @description no valid session or app token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description the app token lacks the scope */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8575,6 +8609,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description the app token lacks the scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     put_v1_account_language: {
@@ -8614,6 +8657,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description the app token lacks the scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     get_v1_account_mail_settings: {
@@ -8635,6 +8687,15 @@ export interface operations {
             };
             /** @description no valid session or app token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description the app token lacks the scope */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8690,6 +8751,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description the app token lacks the scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             /** @description the account has no mail */
             404: {
                 headers: {
@@ -8734,6 +8804,15 @@ export interface operations {
             };
             /** @description no valid session or app token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description the app token lacks the scope */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8911,6 +8990,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description the app token lacks the scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     put_v1_account_notification_preferences: {
@@ -8942,6 +9030,15 @@ export interface operations {
             };
             /** @description no valid session or app token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description the app token lacks the scope */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8985,6 +9082,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description the app token lacks the scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     put_v1_account_notifications_id: {
@@ -9008,6 +9114,15 @@ export interface operations {
             };
             /** @description no valid session or app token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description the app token lacks the scope */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9042,6 +9157,15 @@ export interface operations {
             };
             /** @description no valid session or app token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description the app token lacks the scope */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12025,6 +12149,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description the app token lacks the scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     get_v1_avatars_account: {
@@ -12047,6 +12180,15 @@ export interface operations {
             };
             /** @description no valid session or app token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description the app token lacks the scope */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

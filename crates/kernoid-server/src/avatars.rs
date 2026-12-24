@@ -50,6 +50,7 @@ pub(crate) struct AvatarView {
 #[utoipa::path(get, path = "/v1/avatars", tag = "account", responses(
     (status = 200, body = Vec<AvatarView>),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
 ))]
 pub(crate) async fn list(
     State(state): State<AppState>,
@@ -94,6 +95,7 @@ pub(crate) async fn list(
 #[utoipa::path(get, path = "/v1/avatars/{account}", tag = "account", params(("account" = String, Path)), responses(
     (status = 200, description = "the picture (PNG, JPEG or WebP)"),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
     (status = 404, description = "no picture", body = Problem),
 ))]
 pub(crate) async fn get(
@@ -150,6 +152,7 @@ pub(crate) async fn get(
     (status = 204),
     (status = 400, description = "not a PNG, JPEG or WebP image", body = Problem),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
     (status = 413, description = "larger than 1 MiB", body = Problem),
 ))]
 pub(crate) async fn set(
@@ -205,6 +208,7 @@ pub(crate) async fn set(
 #[utoipa::path(delete, path = "/v1/account/avatar", tag = "account", responses(
     (status = 204),
     (status = 401, description = "no valid session or app token", body = Problem),
+    (status = 403, description = "the app token lacks the scope", body = Problem),
 ))]
 pub(crate) async fn remove(
     State(state): State<AppState>,

@@ -243,7 +243,7 @@ impl From<IdentityError> for Failure {
             IdentityError::RecentLoginRequired => Code::LoginRequired,
             IdentityError::MfaRequired => Code::MfaRequired,
             IdentityError::AccountDeactivated => Code::Deactivated,
-            IdentityError::Forbidden(_) => Code::Forbidden,
+            IdentityError::Forbidden(_) | IdentityError::MissingScope(_) => Code::Forbidden,
             IdentityError::TooManyAttempts { .. } => Code::TooManyAttempts,
             IdentityError::NotFound(_) => Code::NotFound,
             IdentityError::Exists(_) | IdentityError::DomainTaken(_) | IdentityError::AddressTaken(_) => Code::Conflict,

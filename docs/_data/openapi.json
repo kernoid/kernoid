@@ -90,6 +90,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -233,6 +243,16 @@
               }
             }
           },
+          "403": {
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "413": {
             "description": "larger than 1 MiB",
             "content": {
@@ -255,6 +275,16 @@
           "204": {},
           "401": {
             "description": "no valid session or app token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1000,6 +1030,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -1040,6 +1080,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -1062,6 +1112,16 @@
           },
           "401": {
             "description": "no valid session or app token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1111,6 +1171,16 @@
           },
           "401": {
             "description": "no valid session or app token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1174,6 +1244,16 @@
           },
           "401": {
             "description": "no valid session or app token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1378,6 +1458,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -1410,6 +1500,16 @@
           },
           "401": {
             "description": "no valid session or app token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1486,6 +1586,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -1519,6 +1629,16 @@
               }
             }
           },
+          "403": {
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/json": {
@@ -1540,6 +1660,16 @@
           "204": {},
           "401": {
             "description": "no valid session or app token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -6298,6 +6428,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -6325,6 +6465,16 @@
           },
           "401": {
             "description": "no valid session or app token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the app token lacks the scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -21261,9 +21411,19 @@
           "totp",
           "passkeys",
           "recovery_codes_left",
-          "required"
+          "required",
+          "needed",
+          "can_add"
         ],
         "properties": {
+          "can_add": {
+            "type": "boolean",
+            "description": "A second factor would add something to this login: it did not pass the account's own, which changes to how one\nlogs in need, or there is none and it passed one check alone."
+          },
+          "needed": {
+            "type": "boolean",
+            "description": "This login has to pass a second factor before it reaches the account's data, its administration or an application."
+          },
           "passkeys": {
             "type": "integer",
             "format": "int64"

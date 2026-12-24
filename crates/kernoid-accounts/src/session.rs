@@ -496,20 +496,41 @@ impl Identity {
     }
 
     /// The account of a token that may change the account's own everyday settings – its name, picture, language and
-    /// mail settings, never its password, factors, passkeys, app passwords or sessions: a session (with `data`, as
-    /// [`Identity::data_session`] checks it), or an access token of kernoid's apps with the scope
-    /// [`DATA_SCOPE`](crate::app_password::DATA_SCOPE) for an account of this instance (KPR 0023, 1).
+    /// mail settings, never its password, factors, passkeys, app passwords or sessions: a session (as
+    /// [`Identity::own_session`] checks it, or with `data` [`Identity::data_session`]), or an access token of kernoid's apps with the scope
+    /// [`DATA_SCOPE`](crate::app_password::DATA_SCOPE) for an account of this instance (KPR 0023, 1). Any other token
+    /// is no valid login here, or lacks the scope.
     pub async fn settings_account(&self, instance: Uuid, token: &str, data: bool) -> Result<AccountInfo> {
         if token.starts_with("ks1.") {
-            let session =
-                if data { self.data_session(instance, token).await? } else { self.session(instance, token).await? };
+            let session = if data {
+                self.data_session(instance, token).await?
+            } else {
+                self.own_session(instance, token).await?
+            };
             return Ok(session.account);
         }
-        let account = self.data_token_login(token).await?;
-        if account.instance != instance {
-            return Err(IdentityError::InvalidCredentials);
+        match self.data_token_login(token).await {
+            Ok(account) if account.instance == instance => Ok(account),
+            Ok(_) => Err(IdentityError::InvalidSession),
+            Err(IdentityError::InvalidCredentials) => {
+                let known = sqlx::query_scalar!(
+                    r#"SELECT EXISTS (SELECT 1 FROM access_tokens
+                                      WHERE token_hash = $1 AND instance_id = $2 AND expires_at > now()
+                                        AND $3 <> ALL(scopes)) AS "known!""#,
+                    &secret::lookup_hash(token)[..],
+                    instance,
+                    crate::app_password::DATA_SCOPE,
+                )
+                .fetch_one(self.pool())
+                .await?;
+                Err(if known {
+                    IdentityError::MissingScope(crate::app_password::DATA_SCOPE)
+                } else {
+                    IdentityError::InvalidSession
+                })
+            }
+            Err(error) => Err(error),
         }
-        Ok(account)
     }
 
     /// Ends the session of a valid token (logout).
