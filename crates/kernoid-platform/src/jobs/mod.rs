@@ -32,7 +32,7 @@ pub mod worker;
 use tables::{jobs, schedules};
 pub use tables::{migrate, part};
 
-/// The queue's migrations for a program's own schema in PostgreSQL; kernoid's history (kernoid-store) names the same files.
+/// The queue's migrations for a program's own schema in PostgreSQL; kernoid's history (kernoid-store) names the same file.
 pub static MIGRATOR: std::sync::LazyLock<sqlx::migrate::Migrator> = std::sync::LazyLock::new(|| {
     let mut migrator = sqlx::migrate!("./migrations/jobs");
     migrator.dangerous_set_table_name("_kernoid_jobs_migrations");

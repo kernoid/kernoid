@@ -2,7 +2,7 @@
 # KPR 0012 – Spaces and streams
 
 - **Type:** Standards
-- **Status:** Implemented (sections 1 to 15); draft (sections 16 to 22)
+- **Status:** Implemented; sections 16 to 22 are a draft until they are reviewed
 
 ## Abstract
 
@@ -404,8 +404,7 @@ program's domain as its signed requests name it (`kernoid`, or a program's). `re
 installation keeps (default `["kernoid"]`; names of `a-z`, `0-9` and `-`, at most 32 characters, at least one). A space
 belongs to its scheme and does not exist under another.
 
-The protocol is that of sections 1 to 11, below `/relay/<scheme>/v2/spaces/{space}/…`. (Its predecessor below `/v1/` – member lists and
-envelopes – was served until 0.9; migration 0117 stops while the relay still holds a space of it.)
+The protocol is that of sections 1 to 11, below `/relay/<scheme>/v2/spaces/{space}/…`.
 
 **Storage.** Rosters, streams, records and their order are kept in PostgreSQL (tables `relay_spaces`, `relay_requests`
 and those of section 5), in kernoid's one migration history. Originals larger than 64 KiB go through the blob store,

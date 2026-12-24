@@ -322,31 +322,6 @@ async fn calendars_go_with_mail_until_the_tenant_says_otherwise(pool: PgPool) {
     }
 }
 
-/// Who had mail before `calendars` was a service, or waited for it, has calendars or waits for them.
-#[sqlx::test(migrations = false)]
-#[allow(clippy::disallowed_methods)] // the state before a migration, which the checked macros do not know
-async fn the_upgrade_gives_calendars_to_who_has_mail(pool: PgPool) {
-    kernoid_store::MIGRATOR.run_to(151, &pool).await.unwrap();
-    let [instance, tenant, alice, bob, carol] = std::array::from_fn(|_| uuid::Uuid::now_v7());
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO instances (id, name) VALUES ('{instance}', 'Instance');
-         INSERT INTO tenants (id, instance_id, name) VALUES ('{tenant}', '{instance}', 'Firma');
-         INSERT INTO accounts (id, tenant_id, display_name) VALUES
-             ('{alice}', '{tenant}', 'alice'), ('{bob}', '{tenant}', 'bob'), ('{carol}', '{tenant}', 'carol');
-         INSERT INTO account_services (account_id, service, state) VALUES
-             ('{alice}', 'mail', 'on'), ('{bob}', 'mail', 'requested'), ('{carol}', 'files', 'on');"
-    )))
-    .execute(&pool)
-    .await
-    .unwrap();
-    kernoid_store::MIGRATOR.run(&pool).await.unwrap();
-    let identity = identity(pool);
-    let both = |state| [(Service::Calendars, state), (Service::Mail, state)];
-    assert_eq!(identity.services(alice).await.unwrap(), both(ServiceState::On));
-    assert_eq!(identity.services(bob).await.unwrap(), both(ServiceState::Requested));
-    assert_eq!(identity.services(carol).await.unwrap(), [(Service::Files, ServiceState::On)]);
-}
-
 /// While an upgrade runs, a process of 0.9 writes `mail` alone and means calendars too.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 #[allow(clippy::disallowed_methods)] // what another version writes

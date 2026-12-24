@@ -274,7 +274,6 @@ impl WebhookProjection {
 
 impl Projection for WebhookProjection {
     fn name(&self) -> &'static str {
-        // Migration 0125 sets where it begins.
         "webhooks"
     }
 

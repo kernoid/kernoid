@@ -12,7 +12,7 @@ reached – in your local network, or in a VPN such as WireGuard or one built on
 names travel encrypted, also inside the VPN, and only devices you let in can read them.
 
 {: .warning }
-> New in 0.10. The protocol ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 16 to 22) has not
+> The protocol ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 16 to 22) has not
 > been reviewed independently. Do not open its port to the internet, and keep a backup: a folder in step is not one – what
 > is deleted on one machine is deleted on all.
 

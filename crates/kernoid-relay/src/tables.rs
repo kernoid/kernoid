@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What the relay keeps, declared for every database (KPR 0025, 3). Version 1 is what kernoid's migrations 0054, 0057, 0061
-//! and 0117 made in PostgreSQL.
+//! What the relay keeps, declared for every database (KPR 0025, 3). Version 1 is what kernoid's
+//! migrations make in PostgreSQL (`0008_relay.sql`).
 
 use std::sync::{Arc, LazyLock};
 
@@ -186,7 +186,7 @@ fn versions() -> Vec<Vec<Step>> {
             .field(Field::text("kind"))
             .field(Field::bytes("canonical").max(2 * 1024 * 1024))
             .key(&["space", "stream", "position"])
-            // The name PostgreSQL gave the constraint of migration 0057.
+            // The name PostgreSQL gave the constraint in `0008_relay.sql`.
             .index(Index::unique("space_stream_id_key").up("space").up("stream").up("id")),
         // The bytes here, or – when larger than 64 KiB, where the relay has one – in object storage at `blob`.
         of_a_stream("relay_stream_originals")

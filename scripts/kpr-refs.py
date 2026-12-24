@@ -16,8 +16,8 @@ The KPRs are checked like everything else, and also what they say of themselves:
 "(4.2)". Such a number counts as another document's where the text names one just before it (an RFC, a draft, a
 standard) or says "of RFC …" after it.
 
-Not checked: these scripts (their examples), the tables of retired KPRs, released sections of CHANGELOG.md (they cite
-the numbering of their time) and the migrations (released, never edited).
+Not checked: these scripts (their examples), the tables of retired KPRs, and released sections of
+CHANGELOG.md (they cite the numbering of their time).
 
     python3 scripts/kpr-refs.py
 """

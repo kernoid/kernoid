@@ -13,10 +13,10 @@ it, under the same licence – and **off** unless switched on twice: for the ins
 off opens no ports and runs no jobs. Foreign code cannot be loaded into kernoid; other services will connect from
 outside through [webhooks]({{ '/administration/' | relative_url }}#webhooks) (KPR 0024, 3).
 
-| Module | Connects to | Since |
-|---|---|---|
-| `clamav` | ClamAV's daemon, clamd: content checked for malware | 0.2 |
-| `jitsi` | Jitsi Meet: video meetings in calendar events, joined with kernoid's tokens | 0.2 |
+| Module | Connects to |
+|---|---|
+| `clamav` | ClamAV's daemon, clamd: content checked for malware |
+| `jitsi` | Jitsi Meet: video meetings in calendar events, joined with kernoid's tokens |
 
 ## clamav – checking content for malware
 

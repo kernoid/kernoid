@@ -23851,7 +23851,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "The kind of data the object is of, as the inventory names it; nothing else of the object is told. None for holds\nset before 0.10."
+                  "description": "The kind of data the object is of, as the inventory names it; nothing else of the object is told. None if\nnobody knew the object when the hold was set."
                 },
                 "reason": {
                   "type": "string"
@@ -26768,7 +26768,7 @@
               "string",
               "null"
             ],
-            "description": "The kind of data the object is of, as the inventory names it; nothing else of the object is told. None for holds\nset before 0.10."
+            "description": "The kind of data the object is of, as the inventory names it; nothing else of the object is told. None if\nnobody knew the object when the hold was set."
           },
           "reason": {
             "type": "string"

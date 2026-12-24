@@ -422,8 +422,8 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   account's own stores or of those shared with it (KPR 0019, 10.4) –, as does JMAP over WebSocket (RFC 8887, `/jmap/ws`),
   which also carries requests. Every change to an account's mail,
   files, calendars, contacts or notifications notifies PostgreSQL's channel `kernoid_feed` (`NOTIFY`, the account's id)
-  in its transaction, so that any process serving a stream hears of it (`kernoid_store::feed`; processes until 0.9 use
-  `kernoid_mail`, which is still heard). Push subscriptions are KPR 0019.
+  in its transaction, so that any process serving a stream hears of it (`kernoid_store::feed`). Push subscriptions are
+  KPR 0019.
 - **VacationResponse** (RFC 8621, 8) reads and changes the account's vacation response (9.1).
 - **Original view:** `/jmap/view/{account}/{blob}` serves an HTML email as its sender laid it out, as a page of its
   own in a sandbox: its styles and embedded images, no scripts, no forms, nothing loaded from elsewhere.
@@ -546,8 +546,6 @@ Message text is searched with PostgreSQL's full-text search.
 - Each email has `body_search`, a `tsvector` of its text parts (HTML as text) and the names of its attachments, from
   at most 512 KiB of text, made at import with the configuration `simple`: lower case, no stemming.
 - The vector holds the words of the text; it is protected like the summary (section 1), not sealed by kernoid.
-- Emails without an index get theirs from the worker in batches, one process at a time; until then they are not found
-  by their text.
 - A text search matches whole words and word prefixes, every word of the query. JMAP `body` and IMAP `BODY` use the
   index; JMAP `text` and IMAP `TEXT` also look at subject and addresses; `from`, `to`, `cc`, `bcc` and `subject` look
   at the summary. IMAP `HEADER` reads the messages.

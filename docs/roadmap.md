@@ -20,6 +20,7 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 - DNS records set automatically; with them wildcard certificates (DNS-01), and ACME Renewal Information.
 - Hooks: an outside service that decides – before a login completes, before a message is accepted. Webhooks (KPR 0024,
   3) only tell.
+- A provider for OpenTofu on the administration API.
 - An HTTP interface to access by relationships for programs in other languages.
 
 ## Accounts and federation
@@ -99,7 +100,7 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 - Access: a cache of tuples; conditions beyond time; a check of all tuples after a new assertion.
 - Jobs: the operator's functions in REST and GraphQL; the rest of kernoid's background work on the queue; background
   work on phones.
-- Privacy: export and retention on devices; pages for it in the web app.
+- Privacy: export and retention on devices.
 - Limits: the meters KPR 0021 leaves open, an account's view of its own, a notice to administrators when one blocks an
   account.
 - Moving the pictures of a taken-over identity into object storage.

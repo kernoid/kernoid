@@ -55,7 +55,6 @@
     sortNodes,
     stores,
     toTrash,
-    trash,
   } from "./model.js";
   import ShareDialog from "./ShareDialog.svelte";
   import { current, e2e, refresh as refreshE2e } from "../e2e/e2e.svelte.js";
@@ -111,10 +110,6 @@
   const trail = resource(
     () => ({ account, id: directory, version: changed("FileNode") }),
     ({ account: store, id }) => path(jmap, store, id),
-  );
-  const bin = resource(
-    () => ({ account, version: changed("FileNode") }),
-    ({ account: store }) => trash(jmap, store),
   );
   let busy = $state(false);
   let uploads = $state<Upload[]>([]);
@@ -174,11 +169,8 @@
   /** The vault the directory shown lies in, if any. */
   const vaultHere = $derived(trail.value?.at(-1)?.["kernoid:vault"] ?? null);
 
-  const inTrash = $derived.by(() => {
-    const id = bin.value?.id;
-    // Of somebody else's store only a trash that shows, with what one deleted, has its role.
-    return (trail.value ?? []).some((node) => node.role === "trash" || node.id === id);
-  });
+  // Of somebody else's store only a trash that shows, with what one deleted, has its role.
+  const inTrash = $derived((trail.value ?? []).some((node) => node.role === "trash"));
 
   async function run(work: () => Promise<void>): Promise<void> {
     busy = true;
@@ -252,19 +244,18 @@
   async function remove(node: FileNode): Promise<void> {
     const at = account;
     const from = store;
-    const target = bin.value;
     if (!from || forGood(node)) {
       if (await sure(t("Delete this for good?"), t("Delete for good"))) void run(() => destroy(jmap, at, node));
     } else {
       void run(async () => {
-        await toTrash(jmap, from, node, target);
+        await toTrash(jmap, from.id, node);
         // That trash may be out of this account's sight: who has it can bring the file back.
         if (from.kind !== "own") toast(t("{name} is in the trash of {store}.", { name: label(node), store: storeName(from) }));
       });
     }
   }
 
-  const forGood = (node: FileNode) => deletesForGood(node, store, inTrash, bin.value);
+  const forGood = (node: FileNode) => deletesForGood(node, inTrash);
 
   const label = (node: FileNode) =>
     node.role === "trash" ? t("Trash") : node["kernoid:space"] ? (spaceNames[node.id] ?? t("Vault")) : node.name;

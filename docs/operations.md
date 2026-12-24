@@ -16,7 +16,7 @@ Every process runs the same binary; the configuration key `roles` decides what i
 - `worker` – background work: projections, cleaning up expired sessions, tokens and failure counts (every 10 minutes),
   delivering back-channel logout notifications, rotating signing keys, ordering certificates (ACME), removing objects
   of deleted mail from object storage and old rows of the mail journal, emptying Trash and Junk after the tenants'
-  retention and indexing older emails for search, emptying file trashes after the tenants' retention and indexing
+  retention, emptying file trashes after the tenants' retention and indexing
   the text of files for search (every 10 minutes), making DKIM keys for new
   domains and letting new keys sign once DNS shows them, delivering the queue of outgoing mail, and the jobs of modules.
 
@@ -233,7 +233,7 @@ it says what to do besides migrating. Then:
 
 While the migration runs, processes of the old version keep running against the new schema; a release whose
 migrations the old version cannot work with says so in the changelog, and then the old processes stop first. Before 1.0 upgrades are not
-checked with every release; `scripts/upgrade-check.sh` tries one, with mail and files in it.
+checked with every release.
 
 **Back to the version before.** Migrations go forward only, and `kernoid migrate` of an older version refuses a schema it
 does not know. Processes of the version before may go on with the new schema for a while, as during an upgrade; to stay

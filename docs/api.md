@@ -101,16 +101,16 @@ mutation {
 
 ## REST operations
 
-{% assign tags = "sessions,account,login,tenant,accounts,mail,groups,roles,projects,applications,identity providers,provisioning,instance,health,meta" | split: "," %}
-{% assign titles = "Sessions,One's own account,Login UI,The tenant,Accounts,Mail,Groups,Roles,Projects,Applications,Identity providers,Provisioning (SCIM tokens),The instance,Health,Meta" | split: "," %}
-{% for tag in tags %}
-### {{ titles[forloop.index0] }}
+{% for part in site.data.api_tags %}
+### {{ part.title }}
+
+{{ part.text }}
 
 | Method | Path | What it does |
 |---|---|---|
 {%- for path in site.data.openapi.paths -%}
 {%- for operation in path[1] -%}
-{%- if operation[1].tags[0] == tag %}
+{%- if operation[1].tags[0] == part.tag %}
 | `{{ operation[0] | upcase }}` | `{{ path[0] }}` | {{ operation[1].summary | normalize_whitespace }} |
 {%- endif -%}
 {%- endfor -%}

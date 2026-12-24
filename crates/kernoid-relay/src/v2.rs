@@ -608,7 +608,7 @@ async fn still_latest(tx: &mut Tx<'_>, space: &SpaceId, stream: &StreamId, shown
 
 /// Counts bytes added to a stream, in it and in its space; the space is locked.
 async fn count_bytes(tx: &mut Tx<'_>, space: &SpaceId, stream: &StreamId, size: i64) -> Result<(), RelayError> {
-    // Only `bytes`: the runtime role may change nothing else of a stream (migration 0061).
+    // Only `bytes`: the runtime role may change nothing else of a stream.
     tx.change(tables::stream(space, stream).read(&["bytes"]), Changes::new().add("bytes", size)).await?;
     let changes = Changes::new().add("bytes", size).set("written_at", op::now());
     tx.change(tables::space(space.as_str()).read(&["bytes"]), changes).await?;

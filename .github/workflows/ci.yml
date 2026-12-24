@@ -71,6 +71,8 @@ jobs:
         run: python3 scripts/crate-map.py --check
       - name: References to sections of KPRs name sections that exist
         run: python3 scripts/kpr-refs.py
+      - name: The API's page shows every operation
+        run: python3 scripts/api-tags.py
       - name: No names of crates that are gone
         run: python3 scripts/crate-names.py
       - run: cargo test --locked

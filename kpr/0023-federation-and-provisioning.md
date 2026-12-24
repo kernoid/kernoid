@@ -2,7 +2,7 @@
 # KPR 0023 – Federation and provisioning
 
 - **Type:** Standards
-- **Status:** Partly implemented
+- **Status:** Implemented
 
 ## Abstract
 

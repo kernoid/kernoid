@@ -738,6 +738,10 @@ const de: Record<string, string> = {
   "Delete the folder {name}? Its one email goes to the Trash.":
     "Ordner {name} löschen? Seine eine Nachricht wandert in den Papierkorb.",
   "Delete the folder {name}? Its {count} emails go to the Trash.": "Ordner {name} löschen? Seine {count} Nachrichten wandern in den Papierkorb.",
+  "Delete the folder {name} for good? Its one email is lost with it: this mailbox shows you no Trash.":
+    "Ordner {name} endgültig löschen? Seine eine Nachricht geht mit verloren: Dieses Postfach zeigt Ihnen keinen Papierkorb.",
+  "Delete the folder {name} for good? Its {count} emails are lost with it: this mailbox shows you no Trash.":
+    "Ordner {name} endgültig löschen? Seine {count} Nachrichten gehen mit verloren: Dieses Postfach zeigt Ihnen keinen Papierkorb.",
   "Delete the folder {name}?": "Ordner {name} löschen?",
   "Delete the one email in {name} for good?": "Die eine Nachricht in {name} endgültig löschen?",
   "Delete the {count} emails in {name} for good?": "Die {count} Nachrichten in {name} endgültig löschen?",
@@ -751,6 +755,7 @@ const de: Record<string, string> = {
   "The Trash is empty": "Der Papierkorb ist leer",
   "Delete this email for good?": "Diese Nachricht endgültig löschen?",
   "Delete {count} emails for good?": "{count} Nachrichten endgültig löschen?",
+  "This mailbox shows you no Trash.": "Dieses Postfach zeigt Ihnen keinen Papierkorb.",
   "1 email chosen": "1 Nachricht ausgewählt",
   "{count} emails chosen": "{count} Nachrichten ausgewählt",
   "Drag them onto a folder, or:": "Ziehen Sie sie auf einen Ordner, oder:",
