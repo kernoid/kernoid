@@ -145,7 +145,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 )
                 .execute(&mut *connection)
                 .await?;
-                // The client of kernoid's own apps, built in (KPR 0023, 1; migration 0051).
+                // The client of kernoid's own apps, built in (KPR 0023, 1).
                 sqlx::query!(
                     "INSERT INTO applications (id, tenant_id, instance_id, name, kind, redirect_uris, offline_access, builtin)
                      VALUES (uuidv7(), NULL, $1, 'kernoid', 'public', $2, true, true)",

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- The sessions of a program that logs in with kernoid-auth (RFC 0009, 2), in the program's database. A session is found
+-- The sessions of a program that logs in with kernoid-auth (KPR 0008, 8), in the program's database. A session is found
 -- by the hash of its id – the id itself is only in the browser's cookie.
 CREATE TABLE kernoid_auth_sessions (
     id_hash          bytea       PRIMARY KEY CHECK (length(id_hash) = 32),

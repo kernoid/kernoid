@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What privacy keeps, declared for every database (KPR 0025, 3). Version 1 of `privacy` is what kernoid's migrations
-//! 0100, 0130 and 0151 made in PostgreSQL: tables that are there are taken over as they stand. The log is only a
+//! What privacy keeps, declared for every database (KPR 0025, 3). Version 1 of `privacy` is what kernoid's
+//! migrations make in PostgreSQL (`0011_platform.sql`): tables that are there are taken over as they stand. The log is only a
 //! program's without kernoid ([`super::Privacy::alone`]) – in kernoid the events are the event store's.
 
 use std::sync::{Arc, LazyLock};

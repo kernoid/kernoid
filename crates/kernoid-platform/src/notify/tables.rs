@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What notifications keep, declared for every database (KPR 0025, 3). Version 1 is what kernoid's migration 0090 made in
-//! PostgreSQL: tables that are there are taken over as they stand.
+//! What notifications keep, declared for every database (KPR 0025, 3). Version 1 is what kernoid's
+//! migrations make in PostgreSQL (`0011_platform.sql`): tables that are there are taken over as they stand.
 
 use std::sync::{Arc, LazyLock};
 
@@ -152,7 +152,7 @@ fn versions() -> Vec<Vec<Step>> {
                     .only(Only::is("channel", "mail"))
                     .only(Only::is("state", "sent")),
             ),
-            // The inbox, newest first. Migration 0090's `notify_notices_inbox` and `notify_notices_dedupe` are used by
+            // The inbox, newest first. `notify_notices_inbox` and `notify_notices_dedupe` of the SQL migrations are used by
             // processes of 0.9 alone: they go in a release after 0.10.
             add("notify_notices", Index::new("newest").up("recipient").down("created").down("id")),
             add(

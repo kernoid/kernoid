@@ -321,7 +321,7 @@ pub struct ApplicationInfo {
     pub id: Uuid,
     /// The tenant it belongs to; none for the built-in client of kernoid's own apps.
     pub tenant: Option<Uuid>,
-    /// The built-in client of kernoid's own apps (migration 0051): every account of the instance may use it.
+    /// The built-in client of kernoid's own apps: every account of the instance may use it.
     pub builtin: bool,
     pub instance: Uuid,
     pub name: String,

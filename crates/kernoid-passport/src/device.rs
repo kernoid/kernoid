@@ -4,7 +4,7 @@
 //! other device, logs in there and confirms; meanwhile the device polls the token endpoint with its **device code**
 //! and gets its tokens once the login is finished.
 //!
-//! The request is an auth request of its own kind (migration 0063): entering the user code hands its id to the login
+//! The request is an auth request of its own kind: entering the user code hands its id to the login
 //! UI, which answers it as any other – log in, second factor, consent –, and finishing it records the session
 //! instead of issuing a code. Finishing asks for consent every time (RFC 8628, 5.4: someone may have been given a
 //! user code that is not theirs). Entering user codes needs a session and is throttled per account, so that they
