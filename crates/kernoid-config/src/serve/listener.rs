@@ -6,6 +6,8 @@
 //! - A TLS handshake has [`HANDSHAKE`] to finish; one that fails ends that connection only.
 //! - When `shutdown` completes, no connection is accepted any more, open ones are asked to close after their running
 //!   requests (HTTP/1.1: after the response, HTTP/2: GOAWAY), and those still open after `grace` are dropped.
+//! - An answer that stays open – an event stream, a WebSocket, a long poll – ends by itself when the `CancellationToken`
+//!   in its request's extensions is cancelled, which is when `shutdown` completes; nobody waits out `grace` for it.
 //! - [`serve_within`] keeps no more connections than its [`Connections`] allow, and none that ask for nothing.
 //! - An error of `accept` (too many open files) is waited out, as the listener stays usable.
 
@@ -35,7 +37,7 @@ use ipnet::IpNet;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
-use tower_http::add_extension::AddExtension;
+use tower_http::add_extension::{AddExtension, AddExtensionLayer};
 
 /// Longest a TLS handshake may take.
 pub const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -188,7 +190,7 @@ async fn run_loop(
         let _ = stream.set_nodelay(true);
         // Set by the first request: hyper waits for the first byte as long as it takes.
         let asked = Arc::new(AtomicBool::new(idle.is_none()));
-        let mut router = router.clone();
+        let mut router = router.clone().layer(AddExtensionLayer::new(stopping.clone()));
         if idle.is_some() {
             let asked = asked.clone();
             router = router.layer(map_request(move |request: Request| {
@@ -279,7 +281,7 @@ async fn run<I>(
 mod tests {
     use std::time::Instant;
 
-    use axum::routing::get;
+    use axum::{Extension, routing::get};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
@@ -322,6 +324,29 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_millis(150), "the running request was waited for");
         assert!(slow.await.unwrap().ends_with("done"));
         assert!(TcpStream::connect(address).await.is_err(), "no new connections after shutdown");
+    }
+
+    #[tokio::test]
+    async fn what_stays_open_ends_with_the_shutdown() {
+        let router = Router::new().route(
+            "/listen",
+            get(|Extension(stopping): Extension<CancellationToken>| async move {
+                stopping.cancelled().await;
+                "ended"
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let stop = CancellationToken::new();
+        let server =
+            tokio::spawn(serve(listener, None, router, stop.clone().cancelled_owned(), Duration::from_secs(30)));
+        let listening = tokio::spawn(get_once(address, "/listen"));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let started = Instant::now();
+        stop.cancel();
+        server.await.unwrap().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(listening.await.unwrap().ends_with("ended"));
     }
 
     #[test]
