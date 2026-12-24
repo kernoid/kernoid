@@ -1091,7 +1091,9 @@ async fn deleting_over_webdav_leaves_it_in_ones_own_trash(pool: PgPool) {
     }
     assert_eq!(used().await, 3);
     assert_eq!(bobs(&app, "DELETE", "Trash", &[], "").await.0, StatusCode::FORBIDDEN);
-    let names = sqlx::query_scalar!("SELECT name FROM file_nodes ORDER BY name").fetch_all(&pool).await.unwrap();
+    let mut names = sqlx::query_scalar!("SELECT name FROM file_nodes ORDER BY name").fetch_all(&pool).await.unwrap();
+    // The database sorts by its locale.
+    names.sort();
     assert_eq!(names, ["Trash", "empty", "f"]);
 }
 
