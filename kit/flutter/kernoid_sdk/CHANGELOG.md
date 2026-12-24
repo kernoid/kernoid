@@ -3,7 +3,7 @@
 The version is kernoid's: use the one that goes with the kernoid your app talks to. What changes in kernoid itself is in
 [its changelog](https://github.com/kernoid/kernoid/blob/main/CHANGELOG.md).
 
-## 0.10.0 – DATE
+## 0.10.0 – 2026-12-24
 
 The first release.
 

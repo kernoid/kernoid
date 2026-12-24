@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-## [0.10.0] – DATE
+## [0.10.0] – 2026-12-24
 
 **A fresh start.** Installations of earlier versions are set up anew; an upgrade is not provided for, and `kernoid migrate`
 begins with an empty database. This section says what kernoid 0.10.0 is and can do, not what changed since the version
