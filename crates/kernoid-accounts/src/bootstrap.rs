@@ -128,7 +128,6 @@ impl Identity {
                 address: wanted.administrator.clone(),
                 display_name: administrator_name,
                 services: start.on.clone(),
-                alone: start.alone,
             }];
             events.extend(start.requests());
             events.push(link.event());

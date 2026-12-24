@@ -322,50 +322,6 @@ async fn calendars_go_with_mail_until_the_tenant_says_otherwise(pool: PgPool) {
     }
 }
 
-/// Who had mail before `calendars` was a service, or waited for it, has calendars or waits for them.
-#[sqlx::test(migrations = false)]
-#[allow(clippy::disallowed_methods)] // the state before a migration, which the checked macros do not know
-async fn the_upgrade_gives_calendars_to_who_has_mail(pool: PgPool) {
-    kernoid_store::MIGRATOR.run_to(151, &pool).await.unwrap();
-    let [instance, tenant, alice, bob, carol] = std::array::from_fn(|_| uuid::Uuid::now_v7());
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO instances (id, name) VALUES ('{instance}', 'Instance');
-         INSERT INTO tenants (id, instance_id, name) VALUES ('{tenant}', '{instance}', 'Firma');
-         INSERT INTO accounts (id, tenant_id, display_name) VALUES
-             ('{alice}', '{tenant}', 'alice'), ('{bob}', '{tenant}', 'bob'), ('{carol}', '{tenant}', 'carol');
-         INSERT INTO account_services (account_id, service, state) VALUES
-             ('{alice}', 'mail', 'on'), ('{bob}', 'mail', 'requested'), ('{carol}', 'files', 'on');"
-    )))
-    .execute(&pool)
-    .await
-    .unwrap();
-    kernoid_store::MIGRATOR.run(&pool).await.unwrap();
-    let identity = identity(pool);
-    let both = |state| [(Service::Calendars, state), (Service::Mail, state)];
-    assert_eq!(identity.services(alice).await.unwrap(), both(ServiceState::On));
-    assert_eq!(identity.services(bob).await.unwrap(), both(ServiceState::Requested));
-    assert_eq!(identity.services(carol).await.unwrap(), [(Service::Files, ServiceState::On)]);
-}
-
-/// While an upgrade runs, a process of 0.9 writes `mail` alone and means calendars too.
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-#[allow(clippy::disallowed_methods)] // what another version writes
-async fn a_process_of_the_version_before_brings_calendars_with_mail(pool: PgPool) {
-    let identity = identity(pool.clone());
-    let (_, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
-    let guest = identity.add_external_account(tenant, "Guest", Some(("guest@gmail.com", true)), WHO).await.unwrap();
-    let before = async |sql: &'static str| sqlx::query(sql).bind(guest).execute(&pool).await.unwrap();
-    before("INSERT INTO account_services (account_id, service, state) VALUES ($1, 'mail', 'requested')").await;
-    let waiting = [(Service::Calendars, ServiceState::Requested), (Service::Mail, ServiceState::Requested)];
-    assert_eq!(identity.services(guest).await.unwrap(), waiting);
-    before("UPDATE account_services SET state = 'on' WHERE account_id = $1 AND service = 'mail'").await;
-    assert_eq!(on(&identity, guest).await, ["calendars", "mail"]);
-    before("DELETE FROM account_services WHERE account_id = $1 AND service = 'mail'").await;
-    assert!(on(&identity, guest).await.is_empty());
-    before("INSERT INTO account_services (account_id, service, state) VALUES ($1, 'files', 'on')").await;
-    assert_eq!(on(&identity, guest).await, ["files"]);
-}
-
 /// Two at once who want the same username or contact address: one gets it, the other is told that it is taken.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_name_taken_at_the_same_moment_is_a_conflict(pool: PgPool) {

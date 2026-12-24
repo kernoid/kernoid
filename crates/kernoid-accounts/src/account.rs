@@ -30,14 +30,7 @@ use crate::{
 #[serde(tag = "type", content = "data")]
 pub enum AccountEvent {
     #[serde(rename = "account.added")]
-    /// `services` with `mail` has calendars too, unless `alone` says that it is `mail` without them (KPR 0003, 4).
-    Added {
-        address: Address,
-        display_name: String,
-        services: Vec<Service>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        alone: bool,
-    },
+    Added { address: Address, display_name: String, services: Vec<Service> },
     #[serde(rename = "account.renamed")]
     Renamed { display_name: String },
     /// The language of the emails kernoid writes to the account (`language`); `None` for the tenant's.
@@ -150,10 +143,8 @@ pub enum AccountEvent {
         node: Uuid,
         expires_at: Option<Timestamp>,
         password: bool,
-        /// What the link lets people do; links made before these fields could read only.
-        #[serde(default = "yes")]
+        /// What the link lets people do.
         read: bool,
-        #[serde(default)]
         add: bool,
     },
     #[serde(rename = "account.file_link_removed")]
@@ -167,25 +158,13 @@ pub enum AccountEvent {
     /// The contact address, of any domain; a verified one is a login and unique in the instance.
     #[serde(rename = "account.email_set")]
     EmailSet { email: Option<String>, verified: bool },
-    /// A service waits for an administrator (KPR 0003, 4). `mail` stands for its calendars too, unless `alone`.
+    /// A service waits for an administrator (KPR 0003, 4).
     #[serde(rename = "account.service_requested")]
-    ServiceRequested {
-        service: Service,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        alone: bool,
-    },
+    ServiceRequested { service: Service },
     #[serde(rename = "account.service_granted")]
-    ServiceGranted {
-        service: Service,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        alone: bool,
-    },
+    ServiceGranted { service: Service },
     #[serde(rename = "account.service_revoked")]
-    ServiceRevoked {
-        service: Service,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        alone: bool,
-    },
+    ServiceRevoked { service: Service },
     /// An OpenPGP key made by the account's client (KPR 0006, 4); the public key and the protected copies of its
     /// secret key are in `openpgp_keys` and `openpgp_key_copies`. Any earlier key in use is retired in the same command.
     #[serde(rename = "account.openpgp_key_added")]
@@ -213,8 +192,7 @@ pub enum AccountEvent {
 }
 
 /// The members of account events that name or identify a person (KPR 0020, 2.3): sealed under the account's subject
-/// key, so that erasing the account makes them unreadable while the events stay. Each type's revision was raised when
-/// its members became erasable; older rows are rewritten by [`crate::erasable::migrate`].
+/// key, so that erasing the account makes them unreadable while the events stay.
 pub const ERASABLE: &[(&str, &[&str])] = &[
     ("account.added", &["address", "display_name"]),
     ("account.renamed", &["display_name"]),
@@ -232,20 +210,13 @@ pub const ERASABLE: &[(&str, &[&str])] = &[
     ("account.app_password_added", &["name"]),
 ];
 
+/// What a shared mailbox always has (KPR 0003, 4).
+const SHARED_SERVICES: [Service; 2] = [Service::Mail, Service::Calendars];
+
 /// What an erased address reads as: an address that can never be anyone's (`.invalid`, RFC 2606).
 pub const ERASED_ADDRESS: &str = "erased@erased.invalid";
 
 impl DomainEvent for AccountEvent {
-    fn revision(event_type: &str) -> i16 {
-        match event_type {
-            // 2: the services the account starts with (KPR 0003). 3: address and name erasable (KPR 0020).
-            "account.added" => 3,
-            // 2: erasable members (KPR 0020).
-            t if ERASABLE.iter().any(|(erasable, _)| *erasable == t) => 2,
-            _ => 1,
-        }
-    }
-
     fn erasable(event_type: &str) -> &'static [&'static str] {
         ERASABLE.iter().find(|(t, _)| *t == event_type).map(|(_, members)| *members).unwrap_or(&[])
     }
@@ -255,24 +226,6 @@ impl DomainEvent for AccountEvent {
             "address" => serde_json::Value::String(ERASED_ADDRESS.into()),
             "username" | "email" | "external_id" => serde_json::Value::Null,
             _ => serde_json::Value::String(String::new()),
-        }
-    }
-
-    fn upcast(
-        event_type: &str,
-        revision: i16,
-        mut payload: serde_json::Value,
-    ) -> std::result::Result<serde_json::Value, String> {
-        match (event_type, revision) {
-            // Every account before KPR 0003 had mail.
-            ("account.added", 1) => {
-                payload["services"] = serde_json::json!(["mail"]);
-                Ok(payload)
-            }
-            // The members became erasable; the event store opens them before this, so the form is the same.
-            ("account.added", 2) => Ok(payload),
-            (t, 1) if !Self::erasable(t).is_empty() => Ok(payload),
-            _ => Err(format!("no upcast of {event_type} from revision {revision}")),
         }
     }
 }
@@ -349,13 +302,13 @@ impl Aggregate for Account {
 
     fn apply(&mut self, event: AccountEvent) {
         match event {
-            AccountEvent::Added { address, display_name, services, alone } => {
+            AccountEvent::Added { address, display_name, services } => {
                 *self = Self {
                     exists: true,
                     display_name,
                     primary: Some(address),
                     active: true,
-                    services: Service::all_meant(services, alone).map(|service| (service, ServiceState::On)).collect(),
+                    services: services.into_iter().map(|service| (service, ServiceState::On)).collect(),
                     ..Self::default()
                 };
             }
@@ -370,14 +323,14 @@ impl Aggregate for Account {
             }
             AccountEvent::UsernameSet { username } => self.username = username,
             AccountEvent::EmailSet { email, verified } => self.email = email.map(|email| (email, verified)),
-            AccountEvent::ServiceRequested { service, alone } => {
-                self.services.extend(service.meant(alone).iter().map(|service| (*service, ServiceState::Requested)));
+            AccountEvent::ServiceRequested { service } => {
+                self.services.insert(service, ServiceState::Requested);
             }
-            AccountEvent::ServiceGranted { service, alone } => {
-                self.services.extend(service.meant(alone).iter().map(|service| (*service, ServiceState::On)));
+            AccountEvent::ServiceGranted { service } => {
+                self.services.insert(service, ServiceState::On);
             }
-            AccountEvent::ServiceRevoked { service, alone } => {
-                self.services.retain(|has, _| !service.meant(alone).contains(has));
+            AccountEvent::ServiceRevoked { service } => {
+                self.services.remove(&service);
             }
             AccountEvent::OpenPgpKeyAdded { fingerprint, .. } => {
                 self.openpgp_keys.insert(fingerprint, false);
@@ -497,7 +450,7 @@ impl Aggregate for Account {
                     primary: Some(address),
                     active: true,
                     shared: true,
-                    services: Service::Mail.meant(false).iter().map(|service| (*service, ServiceState::On)).collect(),
+                    services: SHARED_SERVICES.map(|service| (service, ServiceState::On)).into(),
                     ..Self::default()
                 };
             }
@@ -559,7 +512,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
             message: format!("account id: {error}"),
         })?;
         match AccountEvent::decode(&event.event_type, event.revision, event.payload.clone())? {
-            AccountEvent::Added { address, display_name, services, alone } => {
+            AccountEvent::Added { address, display_name, services } => {
                 sqlx::query!(
                     "INSERT INTO accounts (id, tenant_id, display_name, primary_address) VALUES ($1, $2, $3, $4)",
                     id,
@@ -570,7 +523,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 .execute(&mut *connection)
                 .await?;
                 insert_address(connection, tenant, id, &address, true).await?;
-                for service in Service::all_meant(services, alone) {
+                for service in services {
                     set_service(connection, id, service, Some(ServiceState::On)).await?;
                 }
             }
@@ -625,20 +578,14 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                     .await?;
                 }
             }
-            AccountEvent::ServiceRequested { service, alone } => {
-                for service in service.meant(alone) {
-                    set_service(connection, id, *service, Some(ServiceState::Requested)).await?;
-                }
+            AccountEvent::ServiceRequested { service } => {
+                set_service(connection, id, service, Some(ServiceState::Requested)).await?;
             }
-            AccountEvent::ServiceGranted { service, alone } => {
-                for service in service.meant(alone) {
-                    set_service(connection, id, *service, Some(ServiceState::On)).await?;
-                }
+            AccountEvent::ServiceGranted { service } => {
+                set_service(connection, id, service, Some(ServiceState::On)).await?;
             }
-            AccountEvent::ServiceRevoked { service, alone } => {
-                for service in service.meant(alone) {
-                    set_service(connection, id, *service, None).await?;
-                }
+            AccountEvent::ServiceRevoked { service } => {
+                set_service(connection, id, service, None).await?;
             }
             // Keys and copies are written by the command, which holds their bytes.
             AccountEvent::OpenPgpKeyAdded { .. } | AccountEvent::OpenPgpKeyCopySet { .. } => {}
@@ -801,8 +748,8 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 .execute(&mut *connection)
                 .await?;
                 insert_address(connection, tenant, id, &address, true).await?;
-                for service in Service::Mail.meant(false) {
-                    set_service(connection, id, *service, Some(ServiceState::On)).await?;
+                for service in SHARED_SERVICES {
+                    set_service(connection, id, service, Some(ServiceState::On)).await?;
                 }
             }
             AccountEvent::MailAccessSet { grantee, mailbox, rights, send_as } => {
@@ -995,9 +942,6 @@ async fn set_service(
     service: Service,
     state: Option<ServiceState>,
 ) -> std::result::Result<(), Error> {
-    // Each service is written for itself. A process of 0.9 does not say so, and writes `mail` for both: the trigger of
-    // migration 0152 adds the calendars then.
-    sqlx::query!("SELECT set_config('kernoid.services', 'apart', true)").fetch_one(&mut *connection).await?;
     match state {
         Some(state) => {
             sqlx::query!(
@@ -1541,7 +1485,6 @@ impl Identity {
                     address: address.clone(),
                     display_name: display_name.clone(),
                     services: start.on.clone(),
-                    alone: start.alone,
                 },
                 None => AccountEvent::ExternalAdded { display_name: display_name.clone(), services: start.on.clone() },
             }];
@@ -1951,28 +1894,5 @@ pub(crate) fn address_error(
             }
         }
         CommandError::Store(error) => error.into(),
-    }
-}
-
-fn yes() -> bool {
-    true
-}
-
-#[cfg(test)]
-mod tests {
-    use kernoid_store::events::aggregate::DomainEvent;
-
-    use super::*;
-
-    #[test]
-    fn accounts_from_before_services_have_mail() {
-        let stored = serde_json::json!({ "address": "alice@firma.de", "display_name": "Alice" });
-        let event = AccountEvent::decode("account.added", 1, stored).unwrap();
-        let AccountEvent::Added { services, alone, .. } = &event else { panic!("{event:?}") };
-        assert_eq!((services.as_slice(), *alone), ([Service::Mail].as_slice(), false));
-        let mut account = Account::default();
-        account.apply(event);
-        let on = |service| (service, ServiceState::On);
-        assert_eq!(account.services, BTreeMap::from([on(Service::Mail), on(Service::Calendars)]));
     }
 }

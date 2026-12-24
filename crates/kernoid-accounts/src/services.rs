@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What an account uses (KPR 0003, 4): `mail`, `calendars` and `files`, each off, requested or on, by the tenant's rules
 //! or an administrator's hand. `mail` needs a native account – one with an address on a verified domain of its tenant.
-//! `calendars` goes with `mail` until the tenant has a rule of its own for it, as it did before it was a service.
+//! `calendars` goes with `mail` until the tenant has a rule of its own for it.
 
 use std::collections::BTreeMap;
 
@@ -39,22 +39,6 @@ impl Service {
         Self::ALL.into_iter().find(|service| service.as_str() == value).ok_or_else(|| {
             IdentityError::Refused(format!("{value:?} is not a service; mail, calendars or files")).at("service")
         })
-    }
-
-    /// The services an event about this one is about. Before `calendars` was a service, `mail` brought it: an event that
-    /// does not say that it is about `mail` `alone` is about both.
-    pub(crate) fn meant(self, alone: bool) -> &'static [Self] {
-        match self {
-            Self::Mail if alone => &[Self::Mail],
-            Self::Mail => &[Self::Mail, Self::Calendars],
-            Self::Calendars => &[Self::Calendars],
-            Self::Files => &[Self::Files],
-        }
-    }
-
-    /// The same for the services of an event that names several.
-    pub(crate) fn all_meant(named: Vec<Self>, alone: bool) -> impl Iterator<Item = Self> {
-        named.into_iter().flat_map(move |service| service.meant(alone).iter().copied())
     }
 }
 
@@ -118,7 +102,7 @@ pub struct ServicePolicy {
 }
 
 impl ServicePolicy {
-    /// Mail for native accounts without approval – kernoid's behaviour before KPR 0003 –, calendars with it, and no
+    /// Mail for native accounts without approval, calendars with it, and no
     /// files.
     pub fn default_for(service: Service) -> Self {
         match service {
@@ -148,32 +132,17 @@ fn starts_with(policies: &BTreeMap<Service, ServicePolicy>, service: Service, na
     applies.then_some(state)
 }
 
-/// The services a new account starts with, as its events say it.
+/// The services a new account starts with.
 pub(crate) struct Start {
-    /// Those on, and whether `mail` among them is meant alone.
     pub on: Vec<Service>,
-    pub alone: bool,
     requested: Vec<Service>,
 }
 
 impl Start {
     /// The events that ask for those an administrator has to approve.
     pub fn requests(&self) -> impl Iterator<Item = AccountEvent> {
-        let (named, alone) = together(self.requested.clone());
-        named
-            .into_iter()
-            .map(move |service| AccountEvent::ServiceRequested { service, alone: alone && service == Service::Mail })
+        self.requested.iter().map(|service| AccountEvent::ServiceRequested { service: *service })
     }
-}
-
-/// `mail` with `calendars` is written as `mail`, as it always was; `mail` without is marked as meant alone.
-fn together(mut services: Vec<Service>) -> (Vec<Service>, bool) {
-    if !services.contains(&Service::Mail) {
-        return (services, false);
-    }
-    let both = services.contains(&Service::Calendars);
-    services.retain(|service| *service != Service::Calendars);
-    (services, !both)
 }
 
 /// The services a new account gets by the tenant's rules.
@@ -184,28 +153,27 @@ pub(crate) fn initial(policies: &BTreeMap<Service, ServicePolicy>, native: bool)
             .filter(move |service| starts_with(policies, *service, native) == Some(wanted))
             .collect()
     };
-    let (on, alone) = together(in_state(ServiceState::On));
-    Start { on, alone, requested: in_state(ServiceState::Requested) }
+    Start { on: in_state(ServiceState::On), requested: in_state(ServiceState::Requested) }
 }
 
 impl Identity {
-    /// Whether an account's `mail` is granted and revoked without its calendars: the tenant has a rule of its own for
+    /// Whether an account's calendars are granted and revoked with its `mail`: the tenant has no rule of its own for
     /// them.
-    async fn mail_alone(&self, tenant: Uuid) -> Result<bool> {
+    async fn calendars_with_mail(&self, tenant: Uuid) -> Result<bool> {
         let assign = sqlx::query_scalar!(
             "SELECT assign FROM tenant_service_policies WHERE tenant_id = $1 AND service = 'calendars'",
             tenant
         )
         .fetch_optional(self.pool())
         .await?;
-        Ok(assign.is_some_and(|assign| assign != Assign::WithMail.as_str()))
+        Ok(assign.is_none_or(|assign| assign == Assign::WithMail.as_str()))
     }
 
     /// Grants `service` to an account: `mail` only to a native account, and with it `calendars` unless the tenant has a
     /// rule of its own for them; `calendars` to people and shared mailboxes.
     pub async fn grant_service(&self, account: Uuid, service: Service, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
-        let alone = service == Service::Mail && self.mail_alone(tenant).await?;
+        let both = service == Service::Mail && self.calendars_with_mail(tenant).await?;
         self.account_command(instance, tenant, account, creator, None, |state: &Account| {
             crate::account::existing(state)?;
             if service == Service::Mail && state.primary.is_none() {
@@ -219,7 +187,11 @@ impl Identity {
             if state.services.get(&service) == Some(&ServiceState::On) {
                 return Ok(Vec::new());
             }
-            Ok(vec![AccountEvent::ServiceGranted { service, alone }])
+            let mut events = vec![AccountEvent::ServiceGranted { service }];
+            if both && state.services.get(&Service::Calendars) != Some(&ServiceState::On) {
+                events.push(AccountEvent::ServiceGranted { service: Service::Calendars });
+            }
+            Ok(events)
         })
         .await
     }
@@ -228,7 +200,7 @@ impl Identity {
     /// What the account kept there stays.
     pub async fn revoke_service(&self, account: Uuid, service: Service, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
-        let alone = service == Service::Mail && self.mail_alone(tenant).await?;
+        let both = service == Service::Mail && self.calendars_with_mail(tenant).await?;
         self.account_command(instance, tenant, account, creator, None, |state: &Account| {
             crate::account::existing(state)?;
             if state.shared && service != Service::Files {
@@ -241,7 +213,11 @@ impl Identity {
             if !state.services.contains_key(&service) {
                 return Ok(Vec::new());
             }
-            Ok(vec![AccountEvent::ServiceRevoked { service, alone }])
+            let mut events = vec![AccountEvent::ServiceRevoked { service }];
+            if both && state.services.contains_key(&Service::Calendars) {
+                events.push(AccountEvent::ServiceRevoked { service: Service::Calendars });
+            }
+            Ok(events)
         })
         .await
     }
@@ -409,54 +385,39 @@ impl Identity {
 
 #[cfg(test)]
 mod tests {
-    use kernoid_store::events::aggregate::DomainEvent;
-
     use super::*;
 
     #[test]
     fn rules_decide_new_accounts_services() {
         use Service::{Calendars, Files, Mail};
         let rule = |assign, approval| ServicePolicy { assign, approval };
-        // Named in the events, whether mail is meant alone, and what is asked for.
+        // What is on, and what is asked for.
         let start = |rules: &BTreeMap<_, _>, native| {
             let start = initial(rules, native);
             let requests: Vec<_> = start
                 .requests()
                 .map(|event| match event {
-                    AccountEvent::ServiceRequested { service, alone } => (service, alone),
+                    AccountEvent::ServiceRequested { service } => service,
                     other => panic!("{other:?}"),
                 })
                 .collect();
-            (start.on, start.alone, requests)
+            (start.on, requests)
         };
         let mut rules = BTreeMap::new();
-        assert_eq!(start(&rules, true), (vec![Mail], false, vec![]), "written as before: mail and calendars");
-        assert_eq!(start(&rules, false), (vec![], false, vec![]));
+        assert_eq!(start(&rules, true), (vec![Mail, Calendars], vec![]));
+        assert_eq!(start(&rules, false), (vec![], vec![]));
         rules.insert(Mail, rule(Assign::All, true));
         rules.insert(Files, rule(Assign::All, false));
-        assert_eq!(start(&rules, true), (vec![Files], false, vec![(Mail, false)]), "calendars wait with mail");
-        assert_eq!(start(&rules, false), (vec![Files], false, vec![]), "no mail without a native address");
+        assert_eq!(start(&rules, true), (vec![Files], vec![Mail, Calendars]), "calendars wait with mail");
+        assert_eq!(start(&rules, false), (vec![Files], vec![]), "no mail without a native address");
         // A rule of their own: whoever registers has calendars.
         rules.insert(Calendars, rule(Assign::All, false));
-        assert_eq!(start(&rules, true), (vec![Calendars, Files], false, vec![(Mail, true)]));
-        assert_eq!(start(&rules, false), (vec![Calendars, Files], false, vec![]));
+        assert_eq!(start(&rules, true), (vec![Calendars, Files], vec![Mail]));
+        assert_eq!(start(&rules, false), (vec![Calendars, Files], vec![]));
         rules.insert(Calendars, rule(Assign::None, false));
         rules.insert(Mail, rule(Assign::Native, false));
-        assert_eq!(start(&rules, true), (vec![Mail, Files], true, vec![]));
+        assert_eq!(start(&rules, true), (vec![Mail, Files], vec![]));
         rules.insert(Calendars, rule(Assign::Native, true));
-        assert_eq!(start(&rules, true), (vec![Mail, Files], true, vec![(Calendars, false)]));
-    }
-
-    #[test]
-    fn events_about_mail_are_about_calendars_unless_they_say_alone() {
-        use Service::{Calendars, Files, Mail};
-        assert_eq!(Service::all_meant(vec![Mail, Files], false).collect::<Vec<_>>(), [Mail, Calendars, Files]);
-        assert_eq!(Service::all_meant(vec![Mail, Files], true).collect::<Vec<_>>(), [Mail, Files]);
-        assert_eq!(Calendars.meant(false), [Calendars]);
-        // As 0.9 wrote it, and as it can still read it.
-        let old = serde_json::json!({ "service": "mail" });
-        let event = AccountEvent::decode("account.service_granted", 1, old.clone()).unwrap();
-        assert_eq!(event, AccountEvent::ServiceGranted { service: Mail, alone: false });
-        assert_eq!(event.encode().unwrap().1, old);
+        assert_eq!(start(&rules, true), (vec![Mail, Files], vec![Calendars]));
     }
 }

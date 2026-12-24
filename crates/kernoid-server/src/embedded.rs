@@ -131,11 +131,8 @@ impl Embedded {
         main_keys(&config)?;
         let separated = kernoid_store::migrate(&config.database).await?;
         let stores = Stores::open(Arc::new(config)).await?;
-        // Account events written before their personal data was erasable are sealed (KPR 0020, 2.3).
         let owner = kernoid_store::connect_owner(&stores.config.database).await?;
         migrate_parts(&owner, &stores.config, separated).await?;
-        let erasure = kernoid_platform::privacy::erasure(stores.db.clone(), stores.main_keys.clone());
-        kernoid_accounts::erasable::migrate(&owner, erasure.as_ref()).await?;
         owner.close().await;
         let oidc = stores.oidc();
         let config = &stores.config;

@@ -99,8 +99,7 @@ What an account uses: `mail` (a mailbox, KPR 0002), `calendars` (calendars, task
 - Administrators grant and revoke services (`accounts.manage`). Revoking `mail` stops delivery and the mail protocols;
   what a service kept stays until the account is removed, and is there again when it is granted again.
 - Shared mailboxes always have `mail` and `calendars`. Drives and service accounts have neither.
-- **In events**, `mail` stands for both unless the event says `alone`: so events from before `calendars` was a service are
-  read as they were meant. `account.added` of revision 1 is read as granting `mail` this way.
+- **In events** each service is named: what gives or takes both writes one event for each.
 - **Mail without the service:** the MX refuses the account's addresses as unknown (`550 5.1.1`); IMAP, POP3, JMAP mail
   and submission refuse its logins; grants on its store have no effect.
 - **Calendars without the service:** CalDAV and CardDAV refuse the account (403, `service-off`), its JMAP session has no

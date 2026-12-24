@@ -12,11 +12,10 @@ const ROLE: &str = "kernoid_test_grants";
 
 /// The beginnings of what only the owner of the schema runs: migrations, the event store's maintenance and sealing
 /// everything again with another main key.
-const OWNERS: [&str; 7] = [
+const OWNERS: [&str; 6] = [
     "SELECT 1 AS \"granted!\" FROM kernoid_grant_runtime(",
     "SELECT 1 AS \"granted!\" FROM kernoid_grant_schema(",
     "UPDATE events e SET transaction_id = ",
-    "UPDATE events SET revision = ",
     "UPDATE tenant_keys SET wrapped = ",
     "UPDATE dkim_keys SET private_sealed = ",
     "UPDATE web_push_keys SET private_sealed = ",

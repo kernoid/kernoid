@@ -110,12 +110,7 @@ pub enum TenantEvent {
     /// How the tenant's accounts log in (KPR 0003, 2): with usernames, with their verified contact address; and
     /// whether they may set a new password through that address (KPR 0003, 14).
     #[serde(rename = "tenant.login_policy_set")]
-    LoginPolicySet {
-        usernames: bool,
-        email_login: bool,
-        #[serde(default)]
-        password_reset: bool,
-    },
+    LoginPolicySet { usernames: bool, email_login: bool, password_reset: bool },
     /// Whether people may register, and on which verified domains new accounts may take an address (KPR 0003, 5).
     #[serde(rename = "tenant.registration_set")]
     RegistrationSet { allowed: bool, domains: Vec<DomainName> },
