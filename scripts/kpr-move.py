@@ -13,7 +13,7 @@ retired KPR ("KPR 0010, Open questions"), a list across a line break that has to
 worth a look are listed too: the same KPR twice in a row, a retired KPR cited as a whole whose text went to more than
 one KPR, a line that became longer than 120 characters.
 
-Running it again changes nothing. Not touched: the KPRs, released sections of CHANGELOG.md, released migrations, and
+Running it again changes nothing. Not touched: the KPRs, released sections of CHANGELOG.md, and
 docs/_data/crate_map.json (run scripts/crate-map.py).
 
     python3 scripts/kpr-move.py            rewrite

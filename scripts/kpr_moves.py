@@ -141,7 +141,7 @@ def files():
         ["git", "ls-files", "-co", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True, check=True
     ).stdout.splitlines()
     for name in listed:
-        if name in SKIPPED or name.startswith(("kpr/", "crates/kernoid-store/migrations/", "_to_delete/")):
+        if name in SKIPPED or name.startswith(("kpr/", "_to_delete/")):
             continue
         path = ROOT / name
         if not path.is_file():
