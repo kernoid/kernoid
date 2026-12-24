@@ -62,6 +62,7 @@ pub use peers::{PeerReport, PeerStatus};
 #[cfg(feature = "peer")]
 pub use room::{Room, Taken};
 pub use sync::StreamsReport;
+pub use writing::EVENT;
 
 /// The kind of the event that names a stream's audience – the members of a group (KPR 0012, 8): the persons whose
 /// streams its keys are sealed into. Kinds beginning with `kernoid_` are the foundation's.

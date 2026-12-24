@@ -45,7 +45,7 @@ use kernoid_db::{
     op::{self, all, any, is},
     transaction,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -115,6 +115,16 @@ impl Rosters {
             self.size -= size;
         }
     }
+}
+
+/// The canonical bytes of what is to be stored, unless there are more of them than its table ever takes.
+fn canonical(value: &(impl kernoid_base::Object + Serialize), most: usize) -> Result<Vec<u8>, RelayError> {
+    let canonical = to_root(value).map_err(|e| bad(e.to_string()))?;
+    if canonical.len() > most {
+        let text = format!("{} bytes are more than a relay takes of this: {most}", canonical.len());
+        return Err(refused(StatusCode::PAYLOAD_TOO_LARGE, text).with(Code::TooLarge));
+    }
+    Ok(canonical)
 }
 
 fn stream_id(text: &str) -> Result<StreamId, RelayError> {
@@ -518,7 +528,7 @@ async fn add_roster_record(
     let record: RosterRecord = from_root(&body).map_err(|e| bad(e.to_string()))?;
     let seq = record.seq;
     let added: Vec<String> = record.add_devices.iter().map(|d| d.id.hex()).collect();
-    let canonical = to_root(&record).map_err(|e| bad(e.to_string()))?;
+    let canonical = canonical(&record, tables::ROSTER_RECORD)?;
     // What needs the pool – the founder's login, the space, the signing device – is asked before the transaction:
     // waiting for a second connection while holding one starves the pool when many write at once.
     let (founder, tenant) = if seq == 0 {
@@ -811,7 +821,7 @@ async fn add_record(
         shown = Some(latest);
     }
     let id = record.id.to_string();
-    let canonical = to_root(&record).map_err(|e| bad(e.to_string()))?;
+    let canonical = canonical(&record, tables::STREAM_RECORD)?;
     let size = canonical.len() as i64;
     let allowance = relay.allowance(tenant).await?;
     let kind = match record.kind {
@@ -1052,7 +1062,7 @@ async fn add_request(
     let space = space_id(&space)?;
     relay.held(&scheme, &space).await?;
     let request: Joining = from_root(&body).map_err(|e| bad(e.to_string()))?;
-    let canonical = to_root(&request).map_err(|e| bad(e.to_string()))?;
+    let canonical = canonical(&request, tables::JOINING)?;
     let requests = of("relay_requests");
     relay.remove_expired_requests().await?;
     transaction!(relay.db, Isolation::Locked, |tx| {

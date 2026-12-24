@@ -309,6 +309,12 @@ async fn objects_in_postgresql_are_sealed_and_limited(pool: PgPool) {
     assert!(store.get(tenant, "x").await.is_err());
     store.delete(tenant, "x").await.unwrap();
     assert!(matches!(store.get(tenant, "x").await, Err(BlobError::NotFound)));
+    // As much as an object may have fits the table once it is sealed, to the byte.
+    let largest = Bytes::from(vec![7u8; kernoid_store::DATABASE_OBJECT_LIMIT]);
+    store.put(tenant, "big", largest.clone()).await.unwrap();
+    assert!(store.get(tenant, "big").await.unwrap() == largest);
+    let one_more = sqlx::query!("UPDATE blob_objects SET content = content || '\\x00'").execute(&pool).await;
+    assert!(one_more.unwrap_err().to_string().contains("blob_objects_content_check"));
     let large = Bytes::from(vec![0u8; kernoid_store::DATABASE_OBJECT_LIMIT + 1]);
     assert!(matches!(store.put(tenant, "big", large).await, Err(BlobError::TooLarge(_))));
     // The runtime role may keep objects there.

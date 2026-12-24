@@ -20,7 +20,7 @@ use kernoid_relay::node::kernoid_db::{Db, Object};
 use kernoid_relay::node::{InProcess, Node, OnlyInProcess, migrate, part};
 use kernoid_relay::{BoxFuture, Founder, Founders, Relay, router};
 use kernoid_spaces::store::streams::{Parent, StreamBackend as _};
-use kernoid_spaces::streams::Streams;
+use kernoid_spaces::streams::{PART, Streams};
 use kernoid_spaces::transport::{Transport, default_transport};
 use kernoid_store::{BlobStore, TenantKeys, crypto::Key};
 use serde_json::json;
@@ -50,6 +50,11 @@ async fn relay(pool: &PgPool) -> String {
 
 /// The same, with the relay itself and who founds spaces there.
 async fn served(pool: &PgPool) -> (String, Relay, Founder) {
+    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    served_with(pool, BlobStore::in_memory(keys)).await
+}
+
+async fn served_with(pool: &PgPool, blobs: BlobStore) -> (String, Relay, Founder) {
     let (instance, tenant, account) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     sqlx::query!("INSERT INTO instances (id, name) VALUES ($1, 'Test')", instance).execute(pool).await.unwrap();
     sqlx::query!("INSERT INTO tenants (id, instance_id, name) VALUES ($1, $2, 'Firma')", tenant, instance)
@@ -64,7 +69,6 @@ async fn served(pool: &PgPool) -> (String, Relay, Founder) {
     .execute(pool)
     .await
     .unwrap();
-    let blobs = BlobStore::in_memory(Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap())));
     let relay =
         Relay::new(pool.clone(), blobs, &["kernoid".to_owned()], None, Arc::new(Accounts(Founder { tenant, account })));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -176,6 +180,30 @@ async fn a_server_is_one_more_node_of_a_space(pool: PgPool, db: Db) {
             }
         }
     }
+}
+
+/// An installation that keeps its objects in PostgreSQL takes originals of any size: parts as large as devices make them
+/// arrive at another device.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn originals_in_postgresql_reach_another_device(pool: PgPool) {
+    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let (url, ..) = served_with(&pool, BlobStore::in_database(pool.clone(), keys)).await;
+    let (runtime, nodes) = (Handle::current(), Db::from(pool.clone()));
+    tokio::task::spawn_blocking(move || {
+        let mut laptop = node(&nodes, &runtime, "laptop", SERVER_KEY);
+        let (space, _code) = laptop.found(&url, Some(TOKEN), None, None).unwrap();
+        let mut phone = node(&nodes, &runtime, "phone", OTHER_KEY);
+        phone.join(&laptop.invite(&space, false).unwrap(), None, None).unwrap();
+        laptop.sync(&space).unwrap();
+        phone.sync(&space).unwrap();
+        let stream = laptop.space_stream(&space).unwrap();
+        let recording: Vec<u8> = (0..PART + PART / 2).map(|at| (at / 7) as u8).collect();
+        let parts = laptop.put_original(&space, &stream, &recording).unwrap();
+        assert_eq!(parts.len(), 2);
+        assert!(phone.original(&space, &stream, &parts).unwrap() == recording);
+    })
+    .await
+    .unwrap();
 }
 
 /// The network of a node that can go offline.

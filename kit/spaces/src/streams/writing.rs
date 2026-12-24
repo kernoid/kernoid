@@ -19,6 +19,18 @@ use super::outbox::Pending;
 use crate::store::streams::StreamBackend;
 use crate::{SyncError, now_ms, state_error};
 
+/// The largest event of a stream, in its canonical bytes: sealed into a record, it is what a relay still takes (KPR 0012,
+/// 14). What is larger is an original.
+pub const EVENT: usize = 1_500_000;
+
+fn check_size(canonical: &[u8]) -> Result<(), SyncError> {
+    if canonical.len() > EVENT {
+        let size = canonical.len();
+        return Err(state_error(format!("an event of {size} bytes: at most {EVENT}, more goes into an original")));
+    }
+    Ok(())
+}
+
 impl<B: StreamBackend> Streams<B> {
     /// The writer of this node's next record in a stream: its keys, the roster's position it has seen, and the record
     /// it wrote there before.
@@ -80,7 +92,7 @@ impl<B: StreamBackend> Streams<B> {
     /// Writes an event of `payload` into a stream. It is in the stream's log here at once and goes to the relay when it
     /// can – sealed then with the stream's newest generation, made first when the stream is due since someone was
     /// removed. Offline, or in a space on this device alone, it waits in the outbox ([`Streams::sync`]); an error says
-    /// the relay refused it for good.
+    /// the relay refused it for good, or that it is larger than [`EVENT`] and was not written.
     pub fn write(
         &mut self,
         space: &SpaceId,
@@ -111,6 +123,7 @@ impl<B: StreamBackend> Streams<B> {
         }
         let hash = log.append(&mut self.clock, now_ms(), payload)?;
         let canonical = log.get(&hash).expect("just written").to_canonical().expect("canonical");
+        check_size(&canonical)?;
         self.store.add_stream_event(space, stream, &hash.to_string(), &canonical)?;
         Ok((hash, Pending::Event { event: Bytes(canonical) }))
     }
@@ -141,6 +154,7 @@ impl<B: StreamBackend> Streams<B> {
         let event = log.get(&hash).expect("just written").clone();
         let signed = Signed::sign(event, &keys).map_err(|e| state_error(format!("signing an event: {e}")))?;
         let canonical = signed.to_canonical();
+        check_size(&canonical)?;
         self.store.add_stream_event(space, stream, &hash.to_string(), &canonical)?;
         let seq = self.queue(space, stream, &Pending::Event { event: Bytes(canonical) })?;
         self.send_now(space, &[seq])?;

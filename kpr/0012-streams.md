@@ -433,7 +433,9 @@ holds a key of a space. A vault's persons are accounts of the installation (KPR 
 device whose person's account, or its tenant, is deactivated (`401`).
 
 **Limits.** A request is at most 64 MiB. Larger originals are split into parts of 16 MiB on the device
-(`kernoid_spaces::streams::PART`).
+(`kernoid_spaces::streams::PART`). A record of a stream has at most 2 MiB, a record of the roster 4 MiB, a request to join
+64 KiB; more is refused as `too_large`. A device writes no event of more than 1 500 000 bytes
+(`kernoid_spaces::streams::EVENT`), which sealed is below that; larger content is an original.
 
 **Administration.** A tenant's spaces (identity, scheme, founder, size, last write) can be listed and removed: REST
 `/v1/relay/spaces`, GraphQL `relaySpaces` and `removeRelaySpace`, CLI `kernoid relay`.
