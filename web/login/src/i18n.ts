@@ -25,6 +25,18 @@ const de = {
   "The session is not valid.": "Die Sitzung ist nicht gültig.",
   "This needs a login with a second factor.": "Dafür ist eine Anmeldung mit zweitem Faktor nötig.",
   "Log in again to change how you log in.": "Melden Sie sich erneut an, um Ihre Anmeldung zu ändern.",
+  "You cannot register here.": "Hier können Sie sich nicht registrieren.",
+  "Usernames are not used here.": "Benutzernamen werden hier nicht verwendet.",
+  "There is an account with this address already.": "Es gibt schon ein Konto mit dieser Adresse.",
+  "This passkey is set up already.": "Dieser Passkey ist schon eingerichtet.",
+  "The account has no passkey.": "Das Konto hat keinen Passkey.",
+  "This was too much at once – try again later.": "Das war zu viel auf einmal – versuchen Sie es später erneut.",
+  "A password has at least {count} characters.": "Ein Passwort hat mindestens {count} Zeichen.",
+  "Passkeys cannot be used here.": "Passkeys können hier nicht verwendet werden.",
+  "This device has a passkey for the account already.": "Dieses Gerät hat schon einen Passkey für das Konto.",
+  "Logged out – kernoid": "Abgemeldet – kernoid",
+  "You are logged out": "Sie sind abgemeldet",
+  "You can close this page now.": "Sie können diese Seite jetzt schließen.",
 
   // Logging in
   "Log in": "Anmelden",
