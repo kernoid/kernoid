@@ -14,8 +14,8 @@
 //!
 //! Only the runner holding a job's lease writes its logs, results and end; requests without a valid token are refused
 //! before anything is written. The requests of a job say which attempt they are of (`?attempt=2`): what comes late, of
-//! one that ended, is refused with 409 like what comes from a runner that lost the job. A runner of 0.10 does not say
-//! it, and is taken to mean the running one.
+//! one that ended, is refused with 409 like what comes from a runner that lost the job. One that does not say it
+//! means the running one.
 //!
 //! A program may complete a job at the moment it is handed out, or refuse to ([`Handover`],
 //! [`router_with_handover`]) – with a secret that is in no table, say.
@@ -300,8 +300,7 @@ fn place(attempt: u32, line: u32) -> i64 {
 
 /// How many attempts a job has had, over every operator's retry.
 fn attempts_ever(job: &Row) -> Result<u32, kernoid_db::Error> {
-    // A program of 0.10 counts only the one.
-    Ok(count(job, "attempts_ever")?.max(count(job, "attempts")?).max(1))
+    Ok(count(job, "attempts_ever")?.max(1))
 }
 
 /// Who writes to a job, and in which attempt: it is checked with the write.

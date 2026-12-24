@@ -23,7 +23,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use jiff::{SignedDuration, Timestamp};
-use kernoid_db::op::{at_most, empty, is, now as clock, one_of, present};
+use kernoid_db::op::{at_most, is, now as clock, one_of};
 use kernoid_db::{Changes, Isolation, Object, One, Row, Tx};
 use kernoid_jobs::Backoff;
 use uuid::Uuid;
@@ -163,8 +163,7 @@ impl Notify {
         let mut round = Round::default();
         let now = Now::from(now);
         for _ in 0..LOOKS {
-            self.take_over().await?;
-            let due = deliveries().by("due").when(at_most("due", now.get())).when(present("recipient"));
+            let due = deliveries().by("due").when(at_most("due", now.get()));
             let rows = self.inner.db.find(due.read(&["recipient"]).limit(BATCH)).await?;
             let mut whose: Vec<String> = Vec::new();
             for row in &rows {
@@ -210,27 +209,8 @@ impl Notify {
         // The queue goes by the database's clock: this process's may be behind.
         let now = Timestamp::now().max(due);
         let mut round = Round::default();
-        self.take_over().await?;
         self.deliver_to(&recipient, &Now::from(now), &mut round).await?;
         Ok(round)
-    }
-
-    /// Notes whose the deliveries are that a process of 0.9 wrote while it is being replaced: it knows nothing of the
-    /// field. Finds nothing otherwise, by an index.
-    async fn take_over(&self) -> Result<()> {
-        loop {
-            let nobodys = deliveries().by("recipient").when(empty("recipient")).read(&["notice_id", "channel"]);
-            let rows = self.inner.db.find(nobodys.limit(BATCH)).await?;
-            for row in &rows {
-                let id: Uuid = row.get("notice_id")?;
-                let Some(notice) = self.inner.db.get(notices().at([id]).read(&["recipient"])).await? else { continue };
-                let recipient = Changes::new().set("recipient", notice.get::<String>("recipient")?);
-                self.inner.db.change(one(id, &row.get::<String>("channel")?), recipient).await?;
-            }
-            if rows.len() < BATCH as usize {
-                return Ok(());
-            }
-        }
     }
 
     /// Everything due to `recipient`: first what goes out by itself, the oldest first, then the collection.
@@ -446,7 +426,6 @@ impl Notify {
                 .when(at_most("due", now));
             let mut taken = BTreeMap::new();
             while taken.len() < COLLECTION {
-                // One that a process of 0.9 is sending is passed over: it wants the inbox before it lets go.
                 let Some(row) = tx.take(due.clone(), taking(now)).await? else { break };
                 let held = Held::of(&row)?;
                 taken.insert(held.notice, held);

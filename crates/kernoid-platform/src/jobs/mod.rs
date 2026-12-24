@@ -207,8 +207,8 @@ fn kept_error(error: &str) -> String {
 /// Said by a job that ended because one of its deduping key was added while it ran: that one does its work.
 const COVERED: &str = "another job of its key waits already";
 
-/// What a job bound to accounts requires besides: no runner may say it has it, and only a program that knows the binding
-/// adds it to what a runner has. Processes of 0.10, which do not, hand such a job to nobody.
+/// What a job bound to accounts requires besides: no runner may say it has it, and only the queue
+/// adds it to what a runner has.
 const BOUND: &str = "kernoid:accounts";
 
 /// Jobs that count for a gauge at most, per state and kind.

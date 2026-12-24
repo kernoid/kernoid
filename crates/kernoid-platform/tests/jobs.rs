@@ -356,23 +356,6 @@ async fn a_programs_transaction_carries_a_job_in_sqlite() {
     assert!(queue.job(kept.id).await.unwrap().is_some());
 }
 
-/// A queue of the version before – tables, jobs, a schedule – is taken over as it stands, while it is worked on; without
-/// the new version's index everything works, too.
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn a_queue_that_is_there_is_taken_over(pool: sqlx::PgPool) {
-    let queue = Queue::new(pool.clone());
-    let before = queue.add_now(NewJob::new("mail", json!({ "to": "ada" })).exclusive("ada")).await.unwrap();
-    queue.record_metrics().await.unwrap();
-    let running = JobFilter { state: Some(State::Ready), kind: Some("mail".into()), ..JobFilter::default() };
-    assert_eq!(queue.list(&running).await.unwrap().len(), 1);
-    let db = Db::from(pool.clone());
-    let done = kernoid_platform::jobs::migrate(&db).await.unwrap();
-    assert!(done.versions.contains(&2) && !done.newer, "{done:?}");
-    assert_eq!(kernoid_platform::jobs::migrate(&db).await.unwrap().versions, [] as [i64; 0]);
-    let claimed = queue.claim(&["mail".into()], "w", Duration::from_secs(9)).await.unwrap().unwrap();
-    assert_eq!((claimed.id, claimed.payload), (before.id, json!({ "to": "ada" })));
-}
-
 on_both!(a_waiting_job_of_the_key_takes_the_place_of_one_that_comes_back);
 async fn a_waiting_job_of_the_key_takes_the_place_of_one_that_comes_back(db: Db) {
     let queue = queue(&db);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What privacy keeps, declared for every database (KPR 0025, 3). Version 1 of `privacy` is what kernoid's migrations
-//! 0100, 0130 and 0151 made in PostgreSQL: tables that are there are taken over as they stand. The log is only a
+//! 0100, 0130 and 0151 make in PostgreSQL. The log is only a
 //! program's without kernoid ([`super::Privacy::alone`]) – in kernoid the events are the event store's.
 
 use std::sync::{Arc, LazyLock};
@@ -206,7 +206,7 @@ fn versions() -> Vec<Vec<Step>> {
         consents,
     ];
     // PostgreSQL has partial indexes of its own for the open requests and the holds, with conditions no other database
-    // needs to know: they stay for processes of the version before.
+    // needs to know.
     let second = vec![
         Step::AddIndex {
             to: "privacy_requests",
@@ -222,7 +222,7 @@ fn versions() -> Vec<Vec<Step>> {
             index: Index::new("by_done").up("instance_id").up("owner").up("done_at"),
         },
     ];
-    // Holds set before have none.
+    // None when no holder knew the object.
     let third = vec![Step::AddField { to: "privacy_holds", field: Field::text("object_kind").optional() }];
     vec![first.into_iter().map(Step::Create).collect(), second, third]
 }

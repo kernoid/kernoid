@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What the queue keeps, declared for every database (KPR 0025, 3). Version 1 is what `0080_queue.sql` made in
-//! PostgreSQL: a queue that is there is taken over as it stands.
+//! What the queue keeps, declared for every database (KPR 0025, 3). Version 1 is what `0080_queue.sql` makes in
+//! PostgreSQL.
 
 use std::sync::{Arc, LazyLock};
 
-use kernoid_db::{BoxFuture, Changes, Collection, Collections, Db, Field, Index, Migrated, Only, Part, Row, Step, Tx};
+use kernoid_db::{Collection, Db, Field, Index, Migrated, Only, Part, Step};
 
 use super::QueueError;
 
@@ -16,7 +16,7 @@ pub fn part() -> &'static Part {
 }
 
 /// Brings the queue's tables to the newest version, as their owner – in SQLite all of them, in PostgreSQL also what
-/// came after [`super::MIGRATOR`]. The programs of the version before go on meanwhile. A role that does not own the tables
+/// came after [`super::MIGRATOR`]. A role that does not own the tables
 /// gets what it needs with `jobs_grant_runtime` or, without that migration, `kernoid_db::postgres::PostgresDb::grant`.
 pub async fn migrate(db: &Db) -> Result<Migrated, QueueError> {
     Ok(db.migrate(part()).await?)
@@ -40,18 +40,6 @@ pub(super) fn logs() -> &'static Arc<Collection> {
 
 pub(super) fn results() -> &'static Arc<Collection> {
     part().of("queue_results")
-}
-
-/// Jobs from before attempts were counted on over an operator's retry: those of now.
-fn attempts_so_far<'a>(
-    _: &'a mut Tx<'static>,
-    _: &'a Collections,
-    job: &'a Row,
-) -> BoxFuture<'a, kernoid_db::Result<Option<Changes>>> {
-    Box::pin(async move {
-        let (now, ever): (i64, i64) = (job.get("attempts")?, job.get("attempts_ever")?);
-        Ok((ever < now).then(|| Changes::new().set("attempts_ever", now)))
-    })
 }
 
 fn versions() -> Vec<Vec<Step>> {
@@ -135,12 +123,11 @@ fn versions() -> Vec<Vec<Step>> {
         // Counting the jobs of a state and kind, and paging through them, without reading all.
         vec![Step::AddIndex { to: "queue_jobs", index: Index::new("kinds").up("state").up("kind").up("id") }],
         // Logs and results by attempt, and jobs bound to accounts; `0200_queue_attempts.sql` in PostgreSQL. A result
-        // sent again replaces the one before since then.
+        // sent again replaces the one before.
         vec![
             Step::AddField { to: "queue_jobs", field: Field::int("attempts_ever").default(0) },
             Step::AddField { to: "queue_jobs", field: Field::texts("accounts").optional() },
             Step::AddField { to: "queue_results", field: Field::int("attempt").default(1) },
-            Step::Fill { of: "queue_jobs", fill: attempts_so_far },
         ],
     ]
 }

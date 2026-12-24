@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The grants, every test in PostgreSQL and in SQLite (set `DATABASE_URL` as for kernoid's other crates): writes admitted
 //! in the caller's transaction, revisions without gaps in the order of commits, questions as of a revision, the history,
-//! pruning, waking – and, in PostgreSQL, tables of a version before and the runtime role's grants.
+//! pruning, waking – and, in PostgreSQL, the runtime role's grants.
 
 mod common;
 
@@ -372,59 +372,6 @@ async fn a_pool_of_one_is_enough(options: sqlx::postgres::PgPoolOptions, connect
     let grants = organisation(&pool.into()).await;
     assert!(grants.check(&s("user:bob"), "read", &o("org:o"), &At::now()).await.unwrap());
     assert_eq!(grants.prune(5).await.unwrap(), 0);
-}
-
-/// The grants of the version before – its schema, its tuples with the ids of a sequence – are taken over as they stand,
-/// and a program of that version goes on writing beside this one.
-#[sqlx::test(migrator = "MIGRATOR")]
-#[allow(clippy::disallowed_methods, reason = "what the version before wrote; it is not in this build's queries")]
-async fn grants_that_are_there_are_taken_over(pool: PgPool) {
-    let hash = kernoid_access::Schema::parse(SCHEMA).unwrap().hash().0.to_vec();
-    sqlx::query("INSERT INTO access_schema (version, text, hash) VALUES (1, $1, $2)")
-        .bind(SCHEMA)
-        .bind(hash)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let before = async |revision: i64, subject: &str| {
-        let mut tx = pool.begin().await.unwrap();
-        sqlx::query("SELECT revision FROM access_state FOR UPDATE").execute(&mut *tx).await.unwrap();
-        sqlx::query(
-            "INSERT INTO access_tuples (object_type, object_id, relation, subject_type, subject_id, subject_relation,
-                                        added_rev, added_by)
-             VALUES ('org', 'o', 'owner', 'user', $1, '', $2, 'system')",
-        )
-        .bind(subject)
-        .bind(revision)
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-        sqlx::query("INSERT INTO access_changes (rev, actor, op, tuple) VALUES ($1, 'system', 'add', $2)")
-            .bind(revision)
-            .bind(format!("org:o#owner@user:{subject}"))
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-        sqlx::query("UPDATE access_state SET revision = $1").bind(revision).execute(&mut *tx).await.unwrap();
-        tx.commit().await.unwrap();
-    };
-    before(1, "ada").await;
-    let db = Db::from(pool.clone());
-    assert_eq!(migrate(&db).await.unwrap().versions, [1]);
-    assert_eq!(migrate(&db).await.unwrap().versions, [] as [i64; 0]);
-    db.ready(part()).await.unwrap();
-    let grants = Grants::open(pool.clone()).await.unwrap();
-    assert_eq!((grants.version(), grants.revision().await.unwrap()), (1, 1));
-    assert_eq!(grants.write_now(&[add("system", "org:o#owner@user:ada")]).await.unwrap(), 1, "there already");
-    assert_eq!(grants.write_now(&[add("user:ada", "org:o#member@user:bob")]).await.unwrap(), 2);
-    before(3, "cy").await;
-    assert_eq!(grants.write_now(&[add("user:cy", "org:o#member@user:dee")]).await.unwrap(), 4);
-    assert_eq!(grants.write_now(&[remove("system", "org:o#owner@user:ada")]).await.unwrap(), 5);
-    for (subject, expected) in [("ada", false), ("bob", true), ("cy", true), ("dee", true)] {
-        let subject = s(&format!("user:{subject}"));
-        assert_eq!(grants.check(&subject, "read", &o("org:o"), &At::now()).await.unwrap(), expected, "{subject}");
-    }
-    assert_eq!(Grants::install(pool.clone(), SCHEMA).await.unwrap().version(), 1);
 }
 
 /// A program that never ran the migration in SQL has the same grants from their declaration alone.
