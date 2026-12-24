@@ -12,8 +12,13 @@ trap 'rm -f "$out"' EXIT
 failed=0
 say() { printf '%s\n' "$*"; if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then printf '%s\n' "$*" >>"$GITHUB_STEP_SUMMARY"; fi; }
 for crate in "$@"; do
+    # Without a list all features are on, and `wasm` builds for WebAssembly alone: then those its documentation shows.
+    features=()
+    if [ "$crate" = kernoid-spaces ]; then
+        features=(--only-explicit-features --features "$(sed -n '/^\[package.metadata.docs.rs\]/,/^$/s/^features = \[\(.*\)\]/\1/p' spaces/Cargo.toml | tr -d '" ')")
+    fi
     # `minor` is what the next version before 1.0 may not break without raising it: every break is listed.
-    if cargo semver-checks -p "$crate" --release-type minor --color never >"$out" 2>&1; then
+    if cargo semver-checks -p "$crate" ${features[@]+"${features[@]}"} --release-type minor --color never >"$out" 2>&1; then
         say "- \`$crate\`: no breaks"
     elif grep -q '^ *Summary semver requires' "$out"; then
         say "- \`$crate\`: breaks"
