@@ -9,12 +9,12 @@ seeded mutations of a few inputs (`kit/smoke.rs`; `KERNOID_SMOKE_SECONDS`, `KERN
 the way:
 
 ```sh
-scripts/fuzz.sh                      # every target for a minute
-scripts/fuzz.sh 600 pim_ical dav     # these for ten
+scripts/fuzz.sh                               # every target for a minute, one on each processor
+JOBS=2 scripts/fuzz.sh 600 pim_ical dav_requests  # these for ten, two side by side
 ```
 
 It needs nothing but the pinned Rust; `cargo fuzz` reads the same layout. `.github/workflows/fuzz.yml` runs all of them
-weekly. What fails lies in `fuzz/artifacts/<target>/`: fix it, and make the input – as small as it goes – a test of the
+weekly, and each run goes on from what the last one found (`fuzz/corpus/<target>/`). What fails lies in `fuzz/artifacts/<target>/`: fix it, and make the input – as small as it goes – a test of the
 parser's crate. If it can be used against an installation, report it as `SECURITY.md` says instead of in an issue.
 
 This is a workspace of its own with its own `Cargo.lock`, so that libfuzzer-sys is in no lock file kernoid ships with.
