@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use kernoid_mail::{AddressInfo, EmailInfo};
-use kernoid_mime::{AddressList, Kind, Mailbox, Message, PartRef};
+use kernoid_mime::{AddressList, Header, Kind, Mailbox, Message, PartRef};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -77,7 +77,11 @@ impl<'a> BodyOptions<'a> {
     }
 }
 
+/// The addresses of a field; `null` without the field (RFC 8621, 4.1.2.3).
 fn address_list(list: &[AddressInfo]) -> Value {
+    if list.is_empty() {
+        return Value::Null;
+    }
     json!(list.iter().map(|address| json!({ "name": address.name, "email": address.email })).collect::<Vec<_>>())
 }
 
@@ -103,6 +107,13 @@ fn keywords(list: &[String]) -> Value {
     Value::Object(list.iter().map(|keyword| (keyword.clone(), Value::Bool(true))).collect())
 }
 
+/// A header's value as it is written, without the line break that ends it and without NUL (RFC 8621, 4.1.2.1).
+fn raw_form(header: &Header<'_>) -> Value {
+    let raw = String::from_utf8_lossy(header.raw_value()).replace('\0', "");
+    let raw = raw.strip_suffix('\n').unwrap_or(&raw);
+    json!(raw.strip_suffix('\r').unwrap_or(raw))
+}
+
 /// A header's value in one of the forms of RFC 8621, 4.1.2.
 fn header_form(part: &PartRef<'_>, property: &str) -> Value {
     let mut pieces = property.splitn(4, ':').skip(1);
@@ -121,7 +132,7 @@ fn header_form(part: &PartRef<'_>, property: &str) -> Value {
         .iter()
         .filter(|header| header.is(name))
         .map(|header| match form {
-            "asRaw" => json!(String::from_utf8_lossy(header.raw_value())),
+            "asRaw" => raw_form(&header),
             "asText" => json!(header.text()),
             "asAddresses" => mailboxes(header.addresses().mailboxes()),
             "asGroupedAddresses" => json!(
@@ -186,12 +197,12 @@ fn body_part(
     Ok(Value::Object(out))
 }
 
-/// The text of a part for `bodyValues`, cut at `max` bytes (on a character boundary) when `max` is set.
+/// The text of a part for `bodyValues`, its lines ended by LF (RFC 8621, 4.1.4), cut at `max` bytes (on a character boundary) when `max` is set.
 fn body_value(part: &PartRef<'_>, max: usize) -> Value {
     let (text, problems) = match part.kind() {
-        Kind::Text | Kind::Html => {
-            part.text_checked().map_or_else(|| (String::new(), true), |(text, problems)| (text.into_owned(), problems))
-        }
+        Kind::Text | Kind::Html => part
+            .text_checked()
+            .map_or_else(|| (String::new(), true), |(text, problems)| (text.replace("\r\n", "\n"), problems)),
         _ => (String::new(), false),
     };
     let truncated = max > 0 && text.len() > max;
@@ -214,7 +225,7 @@ fn headers(part: &PartRef<'_>) -> Value {
             .iter()
             .map(|header| json!({
                 "name": header.name(),
-                "value": String::from_utf8_lossy(header.raw_value()),
+                "value": raw_form(&header),
             }))
             .collect::<Vec<_>>()
     )

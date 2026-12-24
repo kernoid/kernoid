@@ -9,6 +9,7 @@ pub mod blob;
 mod blob_methods;
 mod budget;
 mod calendars;
+mod compose;
 mod contacts;
 mod email;
 mod email_set;

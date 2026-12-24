@@ -86,6 +86,17 @@ impl SetError {
         Self::new("invalidProperties", description)
     }
 
+    /// `invalidProperties`, naming them, if `object` has others than `known`: a property the server does not know is
+    /// not left out silently (RFC 8620, 5.3).
+    pub fn only(object: &Object, known: &[&str]) -> Result<(), Self> {
+        let unknown: Vec<&String> = object.keys().filter(|key| !known.contains(&key.as_str())).collect();
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        let names = unknown.iter().map(|key| key.as_str()).collect::<Vec<_>>().join(", ");
+        Err(Self::invalid(format!("cannot be set: {names}")).with("properties", json!(unknown)))
+    }
+
     /// A failure of the database or the object storage: logged, never shown to the client.
     pub fn internal(error: &dyn std::fmt::Display) -> Self {
         tracing::warn!(%error, "a JMAP change failed");

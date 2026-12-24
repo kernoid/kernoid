@@ -993,3 +993,351 @@ async fn a_hold_keeps_emails(pool: PgPool) {
     let (_, gone) = setup.one(&alice, "Mailbox/set", destroy).await;
     assert_eq!(gone["destroyed"], json!([mailbox]));
 }
+
+/// Emails created by `Email/set` in one mailbox and read back.
+struct Compose<'s> {
+    setup: &'s Setup,
+    alice: Caller,
+    drafts: String,
+}
+
+impl<'s> Compose<'s> {
+    async fn new(setup: &'s Setup) -> Self {
+        let alice = setup.caller("alice").await;
+        let drafts = setup.jmap.mail().mailbox_with_role(alice.account, Role::Drafts).await.unwrap().to_string();
+        Self { setup, alice, drafts }
+    }
+
+    async fn upload(&self, kind: &str, content: impl Into<Bytes>) -> String {
+        let id = self.alice.account.to_string();
+        let made = self.setup.jmap.upload_bytes(&self.alice, &id, kind, content.into()).await.unwrap();
+        made["blobId"].as_str().unwrap().to_owned()
+    }
+
+    async fn create(&self, mut email: Value) -> Result<String, Value> {
+        let id = self.alice.account.to_string();
+        if email.get("mailboxIds").is_none() {
+            email["mailboxIds"] = json!({ &self.drafts: true });
+        }
+        let args = json!({ "accountId": id, "create": { "e": email } });
+        let (_, set) = self.setup.one(&self.alice, "Email/set", args).await;
+        match set["created"]["e"]["id"].as_str() {
+            Some(id) => Ok(id.to_owned()),
+            None => Err(set["notCreated"]["e"].clone()),
+        }
+    }
+
+    /// The property an email is refused for.
+    async fn refused(&self, email: Value) -> String {
+        let error = self.create(email.clone()).await.expect_err(&email.to_string());
+        assert_eq!(error["type"], "invalidProperties", "{email}: {error}");
+        assert_eq!(error["properties"].as_array().unwrap().len(), 1, "{error}");
+        error["properties"][0].as_str().unwrap().to_owned()
+    }
+
+    async fn get(&self, email: &str, properties: &[&str]) -> Value {
+        let args = json!({ "accountId": self.alice.account.to_string(), "ids": [email], "properties": properties,
+            "fetchAllBodyValues": true, "bodyProperties": ["partId", "blobId", "type", "charset", "name", "disposition",
+                "cid", "language", "location", "size", "header:X-Part:asText", "header:Content-Type:asRaw"] });
+        let (_, got) = self.setup.one(&self.alice, "Email/get", args).await;
+        got["list"][0].clone()
+    }
+
+    async fn content(&self, blob: &Value) -> Bytes {
+        let id = self.alice.account.to_string();
+        let blob = blob.as_str().unwrap();
+        self.setup.jmap.download(&self.alice, &id, blob, None).await.unwrap().collect().await.unwrap()
+    }
+}
+
+/// RFC 8621, 4.6: a tree of parts is written as it is given.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_body_structure_is_read_back_as_given(pool: PgPool) {
+    let setup = setup(pool).await;
+    let compose = Compose::new(&setup).await;
+    let image = compose.upload("image/png", &b"\x89PNG\0\r\nimage"[..]).await;
+    let latin = compose.upload("text/plain", &b"Gr\xfc\xdfe"[..]).await;
+    let message = compose.upload("message/rfc822", "Subject: Inner\r\n\r\nInside\r\n").await;
+    let email = compose
+        .create(json!({
+            "subject": "A tree",
+            "bodyStructure": { "type": "multipart/mixed", "subParts": [
+                { "type": "multipart/alternative", "subParts": [
+                    { "partId": "t", "type": "text/plain", "language": ["de", "en-GB"], "header:X-Part:asText": "Grüße" },
+                    { "type": "multipart/related", "subParts": [
+                        { "partId": "h", "type": "text/html" },
+                        { "blobId": image, "type": "image/png", "cid": "logo@x.example", "disposition": "inline",
+                          "name": "Löwe.png", "location": "https://x.example/logo.png", "size": 999 },
+                    ] },
+                ] },
+                { "partId": "c", "type": "text/calendar", "name": "a.ics", "disposition": "attachment",
+                  "header:Content-Type": null },
+                { "blobId": latin, "type": "text/plain", "charset": "iso-8859-1" },
+                { "blobId": message, "type": "message/rfc822" },
+                { "partId": "f", "header:Content-Type": " text/plain; format=flowed; delsp=yes" },
+            ] },
+            "bodyValues": {
+                "t": { "value": "Hällo\nWorld", "isTruncated": false }, "h": { "value": "<p>Hällo</p>" },
+                "c": { "value": "BEGIN:VCALENDAR" }, "f": { "value": "flowed" },
+            },
+        }))
+        .await
+        .unwrap();
+    let got = compose.get(&email, &["bodyStructure", "bodyValues", "textBody", "attachments", "hasAttachment"]).await;
+    let root = &got["bodyStructure"];
+    let kinds = |part: &Value| -> Vec<String> {
+        part["subParts"].as_array().unwrap().iter().map(|p| p["type"].as_str().unwrap().to_owned()).collect()
+    };
+    assert_eq!(root["type"], "multipart/mixed");
+    assert_eq!(
+        kinds(root),
+        ["multipart/alternative", "text/calendar", "text/plain", "message/rfc822", "text/plain"],
+        "{root}"
+    );
+    let alternative = &root["subParts"][0];
+    assert_eq!(kinds(alternative), ["text/plain", "multipart/related"]);
+    let text = &alternative["subParts"][0];
+    assert_eq!((&text["language"], &text["charset"]), (&json!(["de", "en-GB"]), &json!("utf-8")));
+    assert_eq!(text["header:X-Part:asText"], "Grüße");
+    assert_eq!(got["bodyValues"][text["partId"].as_str().unwrap()]["value"], "Hällo\nWorld");
+    let shown = &alternative["subParts"][1]["subParts"][1];
+    for (property, value) in [
+        ("cid", "logo@x.example"),
+        ("disposition", "inline"),
+        ("name", "Löwe.png"),
+        ("location", "https://x.example/logo.png"),
+    ] {
+        assert_eq!(shown[property], value, "{shown}");
+    }
+    assert_eq!(&compose.content(&shown["blobId"]).await[..], b"\x89PNG\0\r\nimage");
+    let calendar = &root["subParts"][1];
+    assert_eq!((&calendar["name"], &calendar["disposition"]), (&json!("a.ics"), &json!("attachment")));
+    let old = &root["subParts"][2];
+    assert_eq!((&old["charset"], &old["disposition"]), (&json!("iso-8859-1"), &Value::Null));
+    assert_eq!(got["bodyValues"][old["partId"].as_str().unwrap()]["value"], "Grüße");
+    assert_eq!(&compose.content(&root["subParts"][3]["blobId"]).await[..], b"Subject: Inner\r\n\r\nInside\r\n");
+    let flowed = root["subParts"][4]["header:Content-Type:asRaw"].as_str().unwrap();
+    assert!(flowed.contains("format=flowed") && flowed.contains("delsp=yes"), "{flowed}");
+
+    // One part alone, and nothing at all.
+    let one =
+        json!({ "bodyStructure": { "partId": "1", "type": "text/html" }, "bodyValues": { "1": { "value": "x" } } });
+    let email = compose.create(one).await.unwrap();
+    assert_eq!(compose.get(&email, &["bodyStructure"]).await["bodyStructure"]["type"], "text/html");
+    let email = compose.create(json!({ "subject": "Empty" })).await.unwrap();
+    assert_eq!(compose.get(&email, &["preview"]).await["preview"], "");
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn attachments_keep_what_they_are_called_and_how_they_are_shown(pool: PgPool) {
+    let setup = setup(pool).await;
+    let compose = Compose::new(&setup).await;
+    let blob = compose.upload("application/pdf", "content").await;
+    let email = json!({
+        "bodyValues": { "t": { "value": "text" }, "h": { "value": "<p>html</p>" }, "n": { "value": "a note" } },
+        "textBody": [{ "partId": "t" }],
+        "htmlBody": [{ "partId": "h", "language": ["de"] }],
+        "attachments": [
+            { "blobId": blob, "type": "image/png", "disposition": "inline", "cid": "a@x", "name": "a.png" },
+            { "blobId": blob, "type": "image/png", "disposition": "inline", "name": "b.png" },
+            { "blobId": blob, "type": "application/pdf", "disposition": "attachment", "cid": "c@x", "name": "c.pdf" },
+            { "blobId": blob, "type": "text/csv", "charset": "utf-16", "name": "d.csv" },
+            { "blobId": blob },
+            { "partId": "n", "name": "n.txt" },
+        ],
+    });
+    let email = compose.create(email).await.unwrap();
+    let got = compose.get(&email, &["bodyStructure", "htmlBody", "hasAttachment"]).await;
+    assert_eq!((&got["htmlBody"][0]["language"], &got["hasAttachment"]), (&json!(["de"]), &json!(true)));
+    let parts = got["bodyStructure"]["subParts"].as_array().unwrap();
+    assert_eq!(parts[0]["type"], "multipart/alternative");
+    let shown = &parts[0]["subParts"][1]["subParts"][1];
+    let of = |part: &Value| json!([part["type"], part["disposition"], part["cid"], part["name"], part["charset"]]);
+    assert_eq!(of(shown), json!(["image/png", "inline", "a@x", "a.png", null]));
+    assert_eq!(of(&parts[1]), json!(["image/png", "inline", null, "b.png", null]));
+    assert_eq!(of(&parts[2]), json!(["application/pdf", "attachment", "c@x", "c.pdf", null]));
+    assert_eq!(of(&parts[3]), json!(["text/csv", "attachment", null, "d.csv", "utf-16"]));
+    assert_eq!(of(&parts[4]), json!(["application/octet-stream", "attachment", null, null, null]));
+    assert_eq!(of(&parts[5]), json!(["text/plain", "attachment", null, "n.txt", "utf-8"]));
+
+    // Blobs that are not there are named.
+    let error = compose.create(json!({ "attachments": [{ "blobId": "nope" }, { "blobId": blob }] })).await.unwrap_err();
+    assert_eq!((&error["type"], &error["notFound"]), (&json!("blobNotFound"), &json!(["nope"])));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn header_fields_are_written_in_every_form(pool: PgPool) {
+    let setup = setup(pool).await;
+    let compose = Compose::new(&setup).await;
+    let given = json!({
+        "from": [{ "name": "Jürgen, A.", "email": "j@x.example" }, { "name": null, "email": "k@x.example" }],
+        "messageId": ["m@x.example"],
+        "inReplyTo": ["a@x.example", "b@x.example"],
+        "references": ["r@x.example", "a@x.example", "b@x.example"],
+        "sentAt": "2026-06-01T10:00:00+02:00",
+        "subject": "Re:  Grüße",
+        "header:To:asGroupedAddresses": [{ "name": "Team", "addresses": [{ "name": "B", "email": "b@x.example" }] }],
+        "header:X-Text:asText": "Schöne Grüße",
+        "header:X-Raw": " one\r\n two",
+        "header:X-Many:asText:all": ["1", "2"],
+        "header:List-Unsubscribe:asURLs": ["https://x.example/u", "mailto:u@x.example"],
+        "header:X-Ids:asMessageIds": ["i@x", "j@x"],
+        "header:X-Date:asDate": "2026-06-01T10:00:00Z",
+        "header:Resent-To:asAddresses": [{ "name": null, "email": "z@x.example" }],
+        "header:X-None:asText": null,
+    });
+    let email = compose.create(given.clone()).await.unwrap();
+    let properties: Vec<&str> = given.as_object().unwrap().keys().map(String::as_str).collect();
+    let got = compose.get(&email, &properties).await;
+    for (property, value) in given.as_object().unwrap() {
+        let expected = if property == "sentAt" { json!("2026-06-01T08:00:00Z") } else { value.clone() };
+        assert_eq!(got[property], expected, "{property}");
+    }
+    let got = compose.get(&email, &["header:Date", "to", "cc", "bcc", "sender", "replyTo", "header:X-None"]).await;
+    assert_eq!(got["header:Date"], " Mon, 1 Jun 2026 10:00:00 +0200");
+    assert_eq!(got["to"], json!([{ "name": "B", "email": "b@x.example" }]));
+    // RFC 8621, 4.1.2.3: a field that is not there is null.
+    for missing in ["cc", "bcc", "sender", "replyTo", "header:X-None"] {
+        assert_eq!(got.get(missing), Some(&Value::Null), "{missing}: {got}");
+    }
+}
+
+/// RFC 8621, 4.6: what cannot be written as given is refused, and named.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_an_email_cannot_have_is_refused_by_name(pool: PgPool) {
+    let setup = setup(pool).await;
+    let compose = Compose::new(&setup).await;
+    let blob = compose.upload("application/pdf", "content").await;
+    for (property, value) in [
+        ("headers", json!([])),
+        ("id", json!("x")),
+        ("blobId", json!("x")),
+        ("threadId", json!("x")),
+        ("size", json!(1)),
+        ("preview", json!("x")),
+        ("hasAttachment", json!(false)),
+        ("kernoid:encrypted", json!(true)),
+        ("colour", json!("red")),
+        ("mailboxIds", json!({ "x": true })),
+        ("mailboxIds", json!({ &compose.drafts: false })),
+        ("keywords", json!({ "$seen": false })),
+        ("keywords", json!(["$seen"])),
+        ("receivedAt", json!("yesterday")),
+        ("subject", json!(["x"])),
+        ("sentAt", json!("yesterday")),
+        ("from", json!("a@x.example")),
+        ("from", json!([{ "name": "A" }])),
+        ("from", json!([{ "email": "a@x.example", "colour": "red" }])),
+        ("to", json!([{ "email": "a@x.example>, <b@x.example" }])),
+        ("to", json!([{ "email": "a@x.example\r\nBcc: b@x.example" }])),
+        ("messageId", json!(["a@x", "b@x"])),
+        ("inReplyTo", json!(["a@x> <b@x"])),
+        ("references", json!("a@x")),
+        ("header:Content-Type", json!("text/plain")),
+        ("header:Content-Language:asText", json!("de")),
+        ("header:MIME-Version", json!("1.0")),
+        ("header:Subject:asAddresses", json!([])),
+        ("header:From:asText", json!("a@x")),
+        ("header:Date:asText", json!("now")),
+        ("header:X-Y:asColour", json!("red")),
+        ("header:X-Y:all:asText", json!(["red"])),
+        ("header:X-Y:asText:all", json!("red")),
+        ("header:X Y", json!("red")),
+        ("header:", json!("red")),
+        ("header:X-Y", json!("a\r\nBcc: b@x.example")),
+        ("header:X-Y", json!("Grüße")),
+        ("header:Subject:asText:all", json!(["a", "b"])),
+        ("bodyValues", json!({ "1": { "value": "x" } })),
+        ("textBody", json!([])),
+        ("textBody", json!([{ "partId": "1" }])),
+        ("textBody", json!({ "partId": "1" })),
+        ("htmlBody", json!([{ "blobId": blob, "type": "text/plain" }])),
+        ("attachments", json!([{ "type": "image/png" }])),
+        ("attachments", json!([{ "type": "multipart/mixed", "subParts": [{ "blobId": blob }] }])),
+        ("bodyStructure", json!({ "blobId": blob, "header:MIME-Version": "1.0" })),
+        ("bodyStructure", json!({ "type": "multipart/mixed" })),
+        ("bodyStructure", json!({ "type": "multipart/mixed", "subParts": [] })),
+        ("bodyStructure", json!({ "type": "multipart/mixed", "blobId": blob })),
+        ("bodyStructure", json!({ "type": "text/plain", "subParts": [{ "blobId": blob }] })),
+    ] {
+        assert_eq!(compose.refused(json!({ property: value })).await, property, "{value}");
+    }
+    // Parts with something that is no property of a part, or not of this one.
+    for (property, value) in [
+        ("partId", json!("1")),
+        ("subParts", json!([])),
+        ("colour", json!("red")),
+        ("headers", json!([])),
+        ("size", json!("1")),
+        ("type", json!("pdf")),
+        ("type", json!("text/plain\r\nX: y")),
+        ("charset", json!("a b")),
+        ("cid", json!("a@x>\r\nX: y")),
+        ("disposition", json!("a b")),
+        ("name", json!("a\r\nb")),
+        ("language", json!("de")),
+        ("language", json!(["d e"])),
+        ("location", json!("a b")),
+        ("header:Content-Transfer-Encoding", json!("8bit")),
+        ("header:Content-Disposition", json!("inline; colour=red")),
+        ("header:Content-Type", json!("multipart/mixed; boundary=x")),
+        ("header:X-Y:asDate", json!("x")),
+    ] {
+        let mut part = json!({ "blobId": blob });
+        part[property] = value;
+        assert_eq!(compose.refused(json!({ "attachments": [part.clone()] })).await, "attachments", "{part}");
+    }
+    let body = |email: Value| {
+        let mut whole = json!({ "bodyValues": { "1": { "value": "x" } }, "textBody": [{ "partId": "1" }] });
+        whole.as_object_mut().unwrap().extend(email.as_object().unwrap().clone());
+        whole
+    };
+    for (property, email) in [
+        ("textBody", body(json!({ "bodyStructure": { "partId": "1" } }))),
+        ("attachments", json!({ "attachments": [], "bodyStructure": { "blobId": blob } })),
+        ("bodyValues", body(json!({ "bodyValues": { "1": { "value": "x", "isTruncated": true } } }))),
+        ("bodyValues", body(json!({ "bodyValues": { "1": { "value": "x", "isEncodingProblem": true } } }))),
+        ("bodyValues", body(json!({ "bodyValues": { "1": { "value": "x" }, "2": { "value": "y" } } }))),
+        ("bodyValues", body(json!({ "bodyValues": { "1": "x" } }))),
+        ("textBody", body(json!({ "textBody": [{ "partId": "1", "charset": "utf-8" }] }))),
+        ("textBody", body(json!({ "textBody": [{ "partId": "1", "size": 1 }] }))),
+        ("textBody", body(json!({ "textBody": [{ "partId": "1" }, { "partId": "1" }] }))),
+        ("bodyStructure", json!({ "subject": "a", "bodyStructure": { "blobId": blob, "header:Subject": "b" } })),
+        ("header:subject:asText", json!({ "subject": "a", "header:subject:asText": "a" })),
+        ("header:X-A:asText", json!({ "header:X-A": "a", "header:X-A:asText": "a" })),
+        ("bodyStructure", body(json!({ "textBody": null, "bodyStructure": { "partId": "1", "type": "image/png" } }))),
+    ] {
+        assert_eq!(compose.refused(email.clone()).await, property, "{email}");
+    }
+    // Nesting and the number of parts have an end.
+    let mut deep = json!({ "blobId": blob });
+    for _ in 0..17 {
+        deep = json!({ "type": "multipart/mixed", "subParts": [deep] });
+    }
+    assert_eq!(compose.refused(json!({ "bodyStructure": deep })).await, "bodyStructure");
+    let many = vec![json!({ "blobId": blob }); 1001];
+    assert_eq!(compose.refused(json!({ "attachments": many })).await, "attachments");
+    // Copies of a value count.
+    let email = json!({ "bodyValues": { "1": { "value": "x".repeat(500_000) } },
+        "attachments": vec![json!({ "partId": "1" }); 200] });
+    assert_eq!(compose.create(email).await.unwrap_err()["type"], "tooLarge");
+
+    // An update names what cannot change, and an import what it does not know.
+    let id = compose.alice.account.to_string();
+    let email = compose.create(json!({ "subject": "x" })).await.unwrap();
+    for (patch, kind) in [
+        (json!({ "subject": "y" }), "invalidProperties"),
+        (json!({ "keywords/$seen": 1 }), "invalidPatch"),
+        (json!({ "keywords": {}, "keywords/$seen": true }), "invalidPatch"),
+        (json!({ format!("mailboxIds/{}", compose.drafts): "yes" }), "invalidPatch"),
+    ] {
+        let update = json!({ "accountId": id, "update": { &email: patch } });
+        let (_, set) = setup.one(&compose.alice, "Email/set", update).await;
+        assert_eq!(set["notUpdated"][&email]["type"], kind, "{set}");
+    }
+    let message = compose.upload("message/rfc822", "Subject: x\r\n\r\nx").await;
+    let import = json!({ "blobId": message, "mailboxIds": { &compose.drafts: true }, "subject": "y" });
+    let import = json!({ "accountId": id, "emails": { "e": import } });
+    let (_, set) = setup.one(&compose.alice, "Email/import", import).await;
+    assert_eq!(set["notCreated"]["e"]["properties"], json!(["subject"]), "{set}");
+}
