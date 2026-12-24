@@ -149,7 +149,7 @@ taken for one whose files were deleted (`home`: its id, its mark `.kernoid-folde
 (`Folder::confirm`). Its state is SQLite
 through rusqlite (bundled) outside the folder (`state`, upgraded by `PRAGMA user_version`). `scripts/client-check.sh` runs the
 SDK's, its and the TypeScript SDK's tests against a real kernoid (this checkout's binary, a fresh database, objects in memory) – CI does in
-the job `rust`.
+the job `rust-live`.
 
 `tui` (AGPL) is the terminal app `kernoid-tui` (ratatui; `docs/tui.md`) on the SDK: what the user writes in their
 editor – messages (`src/compose.rs`), events, tasks and contacts (`src/forms.rs`) – and the order of tasks (`src/tasks.rs`) are a library with tests; the screen is

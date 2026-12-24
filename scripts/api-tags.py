@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Checks that the API's page (docs/api.md) shows every operation of the REST API (CI's job `rust`).
+"""Checks that the API's page (docs/api.md) shows every operation of the REST API (CI's job `rust-checks`).
 
 The page lists the operations of `docs/_data/openapi.json` by their first tag, in the order of
 `docs/_data/api_tags.yml`. An operation without a tag, or with one that file does not name, would be missing from the
