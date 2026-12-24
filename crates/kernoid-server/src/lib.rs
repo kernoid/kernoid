@@ -82,6 +82,8 @@ pub use jmap::Callers;
 pub use kernoid_config::serve::certificates as certificate_files;
 pub use module_sessions::ModuleSessions;
 pub use problem::Problem;
+/// What [`mail_tls`] takes certificates from.
+pub use rustls::server::ResolvesServerCert;
 
 use std::{future::Future, sync::Arc, time::Duration};
 
@@ -921,20 +923,31 @@ pub async fn serve(
     serve_with(http, router, shutdown, None).await
 }
 
-/// Like [`serve`]; with `certificates` (ACME), HTTPS with the certificate of each instance domain, by SNI.
+/// Like [`serve`]; with `certificates` (ACME), HTTPS with the certificate of each instance domain, by SNI. The files of
+/// `http.tls` are read again when they change.
 pub async fn serve_with(
     http: &Http,
     router: Router,
     shutdown: impl Future<Output = ()> + Send + 'static,
     certificates: Option<Arc<acme::Certificates>>,
 ) -> Result<(), ServeError> {
+    let failed = |error: &dyn std::fmt::Display| ServeError::Tls(error.to_string());
+    // Ends the look at the files with the listener.
+    let served = tokio_util::sync::CancellationToken::new();
+    let _served = served.clone().drop_guard();
     let tls = match (certificates, &http.tls) {
         (Some(certificates), _) => {
-            let config = https(|builder| Ok(builder.with_cert_resolver(certificates)))
-                .map_err(|e| ServeError::Tls(e.to_string()))?;
+            let config = https(|builder| Ok(builder.with_cert_resolver(certificates))).map_err(|e| failed(&e))?;
             Some((config, "https listening (ACME certificates)"))
         }
-        (None, Some(tls)) => Some((tls_config(&tls.certificate, &tls.key)?, "https listening")),
+        (None, Some(tls)) => {
+            let files =
+                certificate_files::FileCertificates::load(&tls.certificate, &tls.key).map_err(|e| failed(&e))?;
+            let files = Arc::new(files);
+            let config = https(|builder| Ok(builder.with_cert_resolver(files.clone()))).map_err(|e| failed(&e))?;
+            tokio::spawn(files.keep_fresh(served.cancelled_owned()));
+            Some((config, "https listening"))
+        }
         (None, None) => None,
     };
     let listener = tokio::net::TcpListener::bind(http.listen).await?;
@@ -955,45 +968,13 @@ pub async fn serve_with(
 /// The TLS configuration of a listener, as [`mail_tls`] makes it.
 pub type TlsConfig = Arc<rustls::ServerConfig>;
 
-/// The TLS configuration for mail protocols (`STARTTLS`, implicit TLS): the files of `mail.tls` if set (read again
-/// when they change); otherwise the same certificates as HTTPS – from ACME, or the files of `http.tls`. Without
-/// HTTP's ALPN. `None` if kernoid has no certificates.
-pub fn mail_tls(
-    http: &Http,
-    certificates: Option<Arc<acme::Certificates>>,
-    files: Option<Arc<certificate_files::FileCertificates>>,
-) -> Result<Option<TlsConfig>, ServeError> {
-    let tls_error = |error: &dyn std::fmt::Display| ServeError::Tls(error.to_string());
+/// The TLS configuration for mail protocols and LDAP (`STARTTLS`, implicit TLS) with `certificates` – from ACME, or from
+/// files (`mail.tls`, else those of `http.tls`). Without HTTP's ALPN.
+pub fn mail_tls(certificates: Arc<dyn ResolvesServerCert>) -> Result<TlsConfig, ServeError> {
     let builder = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
-        .map_err(|e| tls_error(&e))?
-        .with_no_client_auth();
-    if let Some(files) = files {
-        return Ok(Some(Arc::new(builder.with_cert_resolver(files))));
-    }
-    if let Some(certificates) = certificates {
-        return Ok(Some(Arc::new(builder.with_cert_resolver(certificates))));
-    }
-    let Some(tls) = &http.tls else { return Ok(None) };
-    use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
-    let chain = CertificateDer::pem_file_iter(&tls.certificate)
-        .map_err(|e| tls_error(&e))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| tls_error(&e))?;
-    let key = PrivateKeyDer::from_pem_file(&tls.key).map_err(|e| tls_error(&e))?;
-    Ok(Some(Arc::new(builder.with_single_cert(chain, key).map_err(|e| tls_error(&e))?)))
-}
-
-/// HTTPS with the certificate and key of `http.tls`, read once.
-fn tls_config(certificate: &std::path::Path, key: &std::path::Path) -> Result<Arc<rustls::ServerConfig>, ServeError> {
-    use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
-    let tls_error = |error: &dyn std::fmt::Display| ServeError::Tls(error.to_string());
-    let chain = CertificateDer::pem_file_iter(certificate)
-        .map_err(|e| tls_error(&e))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| tls_error(&e))?;
-    let key = PrivateKeyDer::from_pem_file(key).map_err(|e| tls_error(&e))?;
-    https(|builder| builder.with_single_cert(chain, key)).map_err(|e| tls_error(&e))
+        .map_err(|error| ServeError::Tls(error.to_string()))?;
+    Ok(Arc::new(builder.with_no_client_auth().with_cert_resolver(certificates)))
 }
 
 /// Liveness: the process runs. Says nothing about its dependencies, so an orchestrator does not restart every

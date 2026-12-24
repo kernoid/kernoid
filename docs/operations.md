@@ -132,7 +132,8 @@ Each release pushes the chart as `oci://ghcr.io/kernoid/charts/kernoid-operator`
 ## TLS and reverse proxies
 
 - **kernoid terminates TLS itself** with `http.tls.certificate` and `http.tls.key` (PEM; TLS 1.2 and 1.3, HTTP/2) –
-  or with **certificates from an ACME CA** such as Let's Encrypt (`[http.acme]`, below).
+  or with **certificates from an ACME CA** such as Let's Encrypt (`[http.acme]`, below). The files are read again within a
+  minute after they change, and the certificate in use stays if they cannot be read: a renewal needs no restart.
 - **Behind a reverse proxy** – Caddy, nginx, Traefik or any other that terminates TLS – kernoid serves plain HTTP.
   List the proxy in `http.trusted_proxies`: only then are its forwarded headers believed. Without it, all clients have the
   proxy's address, and the limit of requests without a login (`limits.anonymous_*`) bounds them together.
@@ -154,6 +155,27 @@ at its files for the mail host; kernoid reads them again within a minute after t
 in use if a file cannot be read. kernoid must be able to read them – `deploy/test` runs Caddy as kernoid's user.
 
 Issuer and links are built from `http.public_scheme` and the instance's primary domain, never from a request.
+
+### Files and the container's user
+
+The image runs as user and group `65532` ("nonroot"), without root's rights to read everything. What is mounted into it
+has to be readable for that user, and what kernoid writes into, writable:
+
+```sh
+sudo install -d -o 65532 -g 65532 -m 700 tls
+sudo install -o 65532 -g 65532 -m 600 fullchain.pem privkey.pem tls/      # and again after each renewal
+```
+
+```yaml
+    volumes: ["./tls:/tls:ro"]
+    environment:
+      KERNOID__HTTP__TLS__CERTIFICATE: /tls/fullchain.pem
+      KERNOID__HTTP__TLS__KEY: /tls/privkey.pem
+```
+
+Mount the folder, not the single files: a file that is replaced stays the old one in a container that has it mounted. If
+kernoid does not start and names a file with `Permission denied`, this is why. With Compose's `read_only: true` nothing
+but `/tmp` and what is mounted can be written, and `/tmp` is gone with the container.
 
 ### Certificates from an ACME CA
 

@@ -80,7 +80,7 @@ instance administrator). Its accounts then do not see it; what they keep there s
 | `relay.domains` | `["kernoid"]` | the programs whose spaces the relay keeps, by the scheme of their signed requests – add the scheme of each program whose apps keep spaces here |
 | `relay.open_for_tenant` | – | the id of a tenant: anyone may found a space, kept for that tenant – for a relay that is all an installation does. The tenant cannot be deleted while it is named here; if it was deleted before, the relay says so in the log and is open for no one. Without it, only accounts of the installation found spaces (with their session or app token in `kernoid-session`), for their tenants |
 | `http.listen` | `0.0.0.0:8080` | address and port to listen on |
-| `http.tls.certificate`, `http.tls.key` | – | PEM files; with them kernoid serves HTTPS itself (TLS 1.2 and 1.3, HTTP/2) |
+| `http.tls.certificate`, `http.tls.key` | – | PEM files; with them kernoid serves HTTPS itself (TLS 1.2 and 1.3, HTTP/2); read again within a minute when they change. kernoid's user must be able to read them ([Operations]({{ '/operations/' | relative_url }}#files-and-the-containers-user)) |
 | `http.trusted_proxies` | `[]` | addresses or networks of reverse proxies whose forwarded headers are believed ([Operations]({{ '/operations/' | relative_url }}#tls-and-reverse-proxies)) |
 | `http.forwarded_headers` | `x-forwarded` | which headers those proxies set: `x-forwarded` (`X-Forwarded-For`, `-Host`, `-Proto`) or `forwarded` (RFC 7239); the others are not read |
 | `http.metrics_listen` | – | serve Prometheus metrics at `/metrics` on this address – an internal one, it is not protected |

@@ -6,7 +6,8 @@
 
 use std::sync::Arc;
 
-use kernoid_config::{Http, Tls};
+use kernoid_config::Tls;
+use kernoid_server::certificate_files::FileCertificates;
 use rustls::{ClientConfig, ClientConnection, NamedGroup, ServerConnection, pki_types::ServerName};
 
 fn server() -> (Arc<rustls::ServerConfig>, rustls::RootCertStore, tempfile::TempDir) {
@@ -17,8 +18,8 @@ fn server() -> (Arc<rustls::ServerConfig>, rustls::RootCertStore, tempfile::Temp
     let tls = Tls { certificate: directory.path().join("cert.pem"), key: directory.path().join("key.pem") };
     std::fs::write(&tls.certificate, certificate.pem()).unwrap();
     std::fs::write(&tls.key, key.pkcs8_pem().as_bytes()).unwrap();
-    let http = Http { tls: Some(tls), ..Http::default() };
-    let config = kernoid_server::mail_tls(&http, None, None).unwrap().unwrap();
+    let files = FileCertificates::load(&tls.certificate, &tls.key).unwrap();
+    let config = kernoid_server::mail_tls(Arc::new(files)).unwrap();
     let mut roots = rustls::RootCertStore::empty();
     roots.add(rustls::pki_types::CertificateDer::from(certificate.der().to_vec())).unwrap();
     (config, roots, directory)

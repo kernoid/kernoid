@@ -11,7 +11,7 @@ use kernoid_mail::proxy::Proxies;
 use kernoid_modules::{Context as ModuleContext, Registry};
 use kernoid_passport::Oidc;
 use kernoid_platform::notify::Notify;
-use kernoid_server::{AppState, acme, certificate_files::FileCertificates, stores::Stores};
+use kernoid_server::{AppState, ResolvesServerCert, acme, certificate_files::FileCertificates, stores::Stores};
 use kernoid_store::feed::Feed;
 use tokio::{net::TcpListener, task::JoinSet};
 use tokio_util::sync::CancellationToken;
@@ -32,10 +32,13 @@ pub(crate) struct Process {
     pub(crate) tasks: JoinSet<error::Result<()>>,
 }
 
-/// What TLS is served with: ACME's certificates, and those of the mail protocols from files (`mail.tls`).
+/// What TLS is served with.
 struct Certificates {
+    /// ACME's, for HTTPS.
     acme: Option<Arc<acme::Certificates>>,
-    mail: Option<Arc<FileCertificates>>,
+    /// Those of the mail protocols and LDAP: the files of `mail.tls`, else what HTTPS has – ACME's, or the files of
+    /// `http.tls`.
+    mail: Option<Arc<dyn ResolvesServerCert>>,
 }
 
 impl Process {
@@ -221,11 +224,17 @@ async fn certificates(process: &mut Process) -> error::Result<Certificates> {
     {
         let (fresh, stop) = (served.clone(), process.shutdown.clone().cancelled_owned());
         process.spawn(async move { fresh.keep_fresh(stop).await });
+        certificates.mail = Some(served.clone());
         certificates.acme = Some(served);
     }
-    // Certificates of the mail protocols from files (`mail.tls`, e.g. Caddy's), read again when they change.
-    if let (Some(tls), true) = (&config.mail.tls, mail_protocols) {
-        let files = Arc::new(FileCertificates::load(&tls.certificate, &tls.key).context("reading mail.tls")?);
+    // From files, `mail.tls` (e.g. Caddy's) first; read again when they change.
+    let files = match (&config.mail.tls, &config.http.tls) {
+        (Some(tls), _) => Some((tls, "reading mail.tls")),
+        (None, Some(tls)) if certificates.acme.is_none() => Some((tls, "reading http.tls")),
+        _ => None,
+    };
+    if let (Some((tls, reading)), true) = (files, mail_protocols) {
+        let files = Arc::new(FileCertificates::load(&tls.certificate, &tls.key).context(reading)?);
         let (fresh, stop) = (files.clone(), process.shutdown.clone().cancelled_owned());
         process.spawn(async move { fresh.keep_fresh(stop).await });
         certificates.mail = Some(files);
@@ -235,9 +244,9 @@ async fn certificates(process: &mut Process) -> error::Result<Certificates> {
 
 impl Certificates {
     /// The TLS configuration of a mail protocol; none without certificates.
-    fn mail_tls(&self, config: &Config, protocol: &str) -> error::Result<Option<kernoid_server::TlsConfig>> {
-        kernoid_server::mail_tls(&config.http, self.acme.clone(), self.mail.clone())
-            .with_context(|| format!("TLS for {protocol}"))
+    fn mail_tls(&self, protocol: &str) -> error::Result<Option<kernoid_server::TlsConfig>> {
+        let tls = self.mail.clone().map(kernoid_server::mail_tls).transpose();
+        tls.with_context(|| format!("TLS for {protocol}"))
     }
 }
 
@@ -275,7 +284,7 @@ async fn smtp(process: &mut Process, certificates: &Certificates) -> error::Resu
     let settings = || kernoid_smtp::Settings::from_config(smtp, &config.mail);
     let max_connections = smtp.max_connections;
     let proxies = Proxies::new(config.mail.trusted_proxies.clone());
-    let tls = certificates.mail_tls(&config, "SMTP")?;
+    let tls = certificates.mail_tls("SMTP")?;
     if tls.is_none() {
         tracing::warn!("no certificates (http.tls or http.acme): SMTP without STARTTLS");
     }
@@ -313,7 +322,7 @@ async fn imap(process: &mut Process, certificates: &Certificates, events: &Feed)
         tracing::info!("no [imap] in the configuration: not serving mail clients");
         return Ok(());
     };
-    let Some(tls) = certificates.mail_tls(&config, "IMAP")? else {
+    let Some(tls) = certificates.mail_tls("IMAP")? else {
         tracing::warn!("no certificates (http.tls or http.acme): no IMAP, since logging in needs TLS");
         return Ok(());
     };
@@ -349,7 +358,7 @@ async fn ldap(process: &mut Process, certificates: &Certificates) -> error::Resu
         tracing::info!("no [ldap] in the configuration: not serving the directory");
         return Ok(());
     };
-    let Some(tls) = certificates.mail_tls(&config, "LDAP")? else {
+    let Some(tls) = certificates.mail_tls("LDAP")? else {
         tracing::warn!("no certificates (http.tls or http.acme): no LDAP, since binding needs TLS");
         return Ok(());
     };
