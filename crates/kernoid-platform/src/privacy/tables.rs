@@ -205,8 +205,6 @@ fn versions() -> Vec<Vec<Step>> {
         consent_texts,
         consents,
     ];
-    // PostgreSQL has partial indexes of its own for the open requests and the holds, with conditions no other database
-    // needs to know: they stay for processes of the version before.
     let second = vec![
         Step::AddIndex {
             to: "privacy_requests",
@@ -222,7 +220,7 @@ fn versions() -> Vec<Vec<Step>> {
             index: Index::new("by_done").up("instance_id").up("owner").up("done_at"),
         },
     ];
-    // Holds set before have none.
+    // Empty when no holder knew the object.
     let third = vec![Step::AddField { to: "privacy_holds", field: Field::text("object_kind").optional() }];
     vec![first.into_iter().map(Step::Create).collect(), second, third]
 }

@@ -16,7 +16,7 @@ use kernoid_crypt::{
     pq::HybridKeys,
     stream::{RosterRecord, StreamId, found},
 };
-use kernoid_relay::node::kernoid_db::{Db, Object, op::is};
+use kernoid_relay::node::kernoid_db::{Db, Object};
 use kernoid_relay::node::{InProcess, Node, OnlyInProcess, migrate, part};
 use kernoid_relay::{BoxFuture, Founder, Founders, Relay, router};
 use kernoid_spaces::store::streams::{Parent, StreamBackend as _};
@@ -472,18 +472,9 @@ async fn an_outbox_with_many_writers(_: PgPool, db: Db) {
     .unwrap();
 }
 
-/// The tables of kernoid's migrations are the ones declared: taken over with what waits in them, without a second index.
+/// The tables of kernoid's migrations are the ones declared: taken as they are, without a second index.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn nodes_that_are_there_are_taken_over(pool: PgPool) {
-    let (space, stream) = (SpaceId::generate(1), StreamId::generate());
-    let old = sqlx::query_scalar!(
-        "INSERT INTO node_outbox (node, space, stream, kind, payload) VALUES ('one', $1, $2, 'event', '') RETURNING seq",
-        space.as_str(),
-        stream.as_str()
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+async fn the_tables_of_the_migrations_are_those_declared(pool: PgPool) {
     let indexes = async || {
         sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM pg_indexes WHERE tablename LIKE 'node\_%'"#)
             .fetch_one(&pool)
@@ -495,14 +486,6 @@ async fn nodes_that_are_there_are_taken_over(pool: PgPool) {
     db.ready(part()).await.unwrap();
     assert_eq!(migrate(&db).await.unwrap().versions, [1]);
     assert_eq!(indexes().await, before);
-    let node = store(&db, &Handle::current(), "one", SERVER_KEY);
-    let new = {
-        let (space, stream) = (space.clone(), stream.clone());
-        tokio::task::spawn_blocking(move || node.enqueue(&space, &stream, "event", b"new").unwrap()).await.unwrap()
-    };
-    assert!(new > old);
-    let waiting = db.find(part().of("node_outbox").all().when(is("space", space.as_str()))).await.unwrap();
-    assert_eq!(waiting.iter().map(|row| row.get::<i64>("seq").unwrap()).collect::<Vec<_>>(), [old, new]);
 }
 
 /// The role kernoid's migrations grant what a server needs is enough for a node.

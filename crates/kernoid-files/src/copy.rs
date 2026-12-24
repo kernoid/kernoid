@@ -36,6 +36,8 @@ pub struct Copying<'a> {
 pub struct Copied {
     pub node: NodeInfo,
     pub original: Original,
+    /// The nodes it replaced ([`OnExists::Replace`]).
+    pub destroyed: Vec<Uuid>,
 }
 
 /// What was copied, as it was: for removing it only as long as it still is (`Files::destroy_copied`).
@@ -202,13 +204,15 @@ impl Files {
         content::lock_prefixes(&mut tx, &prefixes.iter().map(String::as_str).collect::<Vec<_>>()).await?;
 
         let modseq = target.next_modseq(&mut tx).await?;
+        let mut destroyed = Vec::new();
         let made = if let Some(file) = &into {
             target.guard_node(&mut tx, to, file.id, false).await?;
             node::save_into(&mut tx, &mut target, modseq, &top, file, false, self.limits.versions_kept).await?;
             file.id
         } else {
             target.guard_members(&mut tx, to, parent).await?;
-            let (name, _) = node::place(&mut tx, &mut target, to, modseq, parent, name, None, &options).await?;
+            let (name, gone) = node::place(&mut tx, &mut target, to, modseq, parent, name, None, &options).await?;
+            destroyed = gone;
             target.charge(&mut tx, rows.iter().map(|row| row.size).sum()).await?;
             insert(&mut tx, &target, &rows, id, parent, &name, vault, modseq).await?;
             id
@@ -230,7 +234,7 @@ impl Files {
         }
         let node = node::load_one(&mut tx, to.owner, made).await?;
         tx.commit().await?;
-        Ok(Copied { node, original })
+        Ok(Copied { node, original, destroyed })
     }
 
     /// Removes what was copied – if it still is what was copied: anything put in, changed or taken away since stays,

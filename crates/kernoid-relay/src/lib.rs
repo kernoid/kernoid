@@ -11,8 +11,7 @@
 //! `kernoid relay-alone`.
 //!
 //! A program's spaces are reached below `/relay/<scheme>/v2/spaces/{space}/`, `<scheme>` being the program's domain
-//! (`kernoid`, `example` …) as `relay.domains` allows it. The first version of the protocol (`/v1/`: member lists and
-//! envelopes) was served until 0.9.
+//! (`kernoid`, `example` …) as `relay.domains` allows it.
 
 mod around;
 /// The relay's spaces as a holder of personal data (KPR 0020).
@@ -99,7 +98,7 @@ pub struct Relay {
     open_for: Option<Uuid>,
     founders: Arc<dyn Founders>,
     /// The rosters read last, by space: a roster only grows, so what was checked once is checked.
-    rosters: v2::Rosters,
+    rosters: Arc<std::sync::Mutex<v2::Rosters>>,
 }
 
 /// What a refusal says to the device's program besides its text (KPR 0012, 5): never changed once it is there, while the
@@ -338,7 +337,7 @@ impl Relay {
                 (scheme.to_owned(), Domain { label, scheme })
             })
             .collect();
-        Self { db, around, domains: Arc::new(domains), open_for, founders, rosters: v2::Rosters::default() }
+        Self { db, around, domains: Arc::new(domains), open_for, founders, rosters: Arc::default() }
     }
 
     fn domain(&self, scheme: &str) -> Result<Domain, RelayError> {
@@ -400,7 +399,7 @@ impl Relay {
 
     /// Reads the roster of a space anew the next time.
     fn forget(&self, space: &str) {
-        self.rosters.lock().expect("no panic while held").remove(space);
+        self.rosters.lock().expect("no panic while held").forget(space);
     }
 
     /// Refuses what would remove something of a space that a hold keeps.

@@ -75,6 +75,10 @@
         in
         lib.genAttrs (lib.filter (lib.hasSuffix "-linux") systems) (system: {
           nixos = nixpkgs.legacyPackages.${system}.testers.runNixOSTest test;
+          systems = import ./nix/eval.nix {
+            inherit nixpkgs system;
+            modules = self.nixosModules;
+          };
         })
         // {
           # The machine is aarch64-linux, QEMU runs on macOS (Apple's virtualisation).

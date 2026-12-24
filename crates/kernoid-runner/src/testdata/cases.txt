@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# How the program of 0.9.0 read its arguments.
+# How the program reads its arguments.
 --url a-url	Args { url: "a-url", issuer: None, client_id: None, project: None, secret_file: None, token_file: None, name: "runner", capabilities: [], kinds: ["process"], container_tool: None, work_dir: None, concurrency: 1, max_log: 16777216 }
 	exit 2
 --issuer a-issuer --url a-url	Args { url: "a-url", issuer: Some("a-issuer"), client_id: None, project: None, secret_file: None, token_file: None, name: "runner", capabilities: [], kinds: ["process"], container_tool: None, work_dir: None, concurrency: 1, max_log: 16777216 }

@@ -196,7 +196,7 @@ pub enum OnExists {
     /// Refused (`alreadyExists`).
     #[default]
     Refuse,
-    /// The node holding the name is destroyed.
+    /// The node holding the name is destroyed; what a file held goes into the store's trash as a new one (KPR 0005, 8).
     Replace,
     /// What the node holding the name holds is kept (WebDAV's `Overwrite: T`, KPR 0005, 9): a file that another replaces
     /// takes that one's content and has its own as a version; anything else goes into the store's trash. What lies in
@@ -624,6 +624,16 @@ async fn kept(tx: &mut PgConnection, held: &Held, top: Uuid, ids: &[Uuid]) -> Re
     Ok(found.contents && held.all_of(KIND) || spaces.iter().any(|space| held.space(space)))
 }
 
+/// Whether a hold keeps something of a node or of what lies below it, however much that is.
+pub(crate) async fn kept_below(tx: &mut PgConnection, locked: &Locked, id: Uuid) -> Result<bool> {
+    let held = locked.held(tx).await?;
+    if held.is_empty() {
+        return Ok(false);
+    }
+    let below = subtree(tx, id).await?;
+    kept(tx, &held, id, &below).await
+}
+
 /// Whether something of a vault is among these nodes.
 async fn holds_vault(connection: &mut PgConnection, ids: &[Uuid]) -> Result<bool> {
     Ok(sqlx::query_scalar!(
@@ -734,6 +744,66 @@ fn name_in_trash(access: &FileAccess, name: String) -> String {
     }
 }
 
+/// The name the node `id` gets in the trash when it is put there as part of another change.
+async fn free_in_trash(
+    tx: &mut PgConnection,
+    access: &FileAccess,
+    trash: Uuid,
+    id: Uuid,
+    name: String,
+) -> Result<String> {
+    let wanted = name_in_trash(access, name);
+    let mut name = wanted.clone();
+    let mut number = 2;
+    while sibling(tx, access.owner, Some(trash), &name, Some(id), false).await?.is_some() {
+        if number == 10_000 {
+            return Err(FilesError::AlreadyExists(id));
+        }
+        name = numbered(&wanted, number);
+        number += 1;
+    }
+    Ok(name)
+}
+
+/// Destroys a file another takes the name of ([`OnExists::Replace`]), and puts what it held – its content and the
+/// versions – into the trash as a new file (KPR 0005, 8): the id is gone, as the draft wants it, nothing else.
+async fn replaced(
+    tx: &mut Transaction<'static, Postgres>,
+    locked: &mut Locked,
+    access: &FileAccess,
+    modseq: i64,
+    file: NodeInfo,
+    trash: Uuid,
+) -> Result<Vec<Uuid>> {
+    let id = Uuid::now_v7();
+    let name = free_in_trash(tx, access, trash, file.id, file.name).await?;
+    // First, so that they do not go with it; the references are checked at the commit.
+    sqlx::query!("UPDATE file_contents SET node_id = $2 WHERE node_id = $1", file.id, id).execute(&mut **tx).await?;
+    let destroyed = destroy_in(tx, locked, access, modseq, file.id, false).await?;
+    sqlx::query!(
+        "INSERT INTO file_nodes (id, account_id, parent_id, trashed_from, node_type, name, content_id, size, media_type,
+                                 executable, created, modified, accessed, is_subscribed)
+         VALUES ($1, $2, $3, $4, 'file', $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+        id,
+        locked.account,
+        trash,
+        file.parent,
+        name,
+        file.content,
+        file.size.map(|size| size as i64),
+        file.media_type,
+        file.executable,
+        file.created.to_sqlx(),
+        file.modified.to_sqlx(),
+        file.accessed.to_sqlx(),
+        file.is_subscribed,
+    )
+    .execute(&mut **tx)
+    .await?;
+    record(tx, locked.account, modseq, id, Change::Created).await?;
+    Ok(destroyed)
+}
+
 /// Moves a node into the store's trash as part of another change, which needs `wanted` on it: what was replaced, or what
 /// a file moved onto another leaves (KPR 0005, 9).
 async fn put_away(
@@ -756,16 +826,7 @@ async fn put_away(
         return Err(FilesError::HoldsVault);
     }
     let above = rights_ancestors(tx, id).await?;
-    let wanted = name_in_trash(access, node.name);
-    let mut name = wanted.clone();
-    let mut number = 2;
-    while sibling(tx, locked.account, Some(trash), &name, Some(id), false).await?.is_some() {
-        if number == 10_000 {
-            return Err(FilesError::AlreadyExists(id));
-        }
-        name = numbered(&wanted, number);
-        number += 1;
-    }
+    let name = free_in_trash(tx, access, trash, id, node.name).await?;
     sqlx::query!(
         "UPDATE file_nodes SET parent_id = $3, trashed_from = parent_id, name = $4, changed = now()
          WHERE id = $1 AND account_id = $2",
@@ -932,11 +993,17 @@ pub(crate) async fn place(
             {
                 return Err(FilesError::Forbidden("a node does not replace what it lies in".into()));
             }
-            if options.on_exists == OnExists::Keep {
-                let trash = trash_of(tx, locked.account).await?;
-                if !ancestors(tx, existing).await?.contains(&trash) {
+            let trash = trash_of(tx, locked.account).await?;
+            if !ancestors(tx, existing).await?.contains(&trash) {
+                if options.on_exists == OnExists::Keep {
                     put_away(tx, locked, access, modseq, existing, trash, Rights::DELETE).await?;
                     return Ok((name, Vec::new()));
+                }
+                let node = load_one(tx, locked.account, existing).await?;
+                // What is in a vault is readable only there.
+                if node.node_type == NodeType::File && node.vault.is_none() {
+                    let destroyed = replaced(tx, locked, access, modseq, node, trash).await?;
+                    return Ok((name, destroyed));
                 }
             }
             let destroyed = destroy_in(tx, locked, access, modseq, existing, options.remove_children).await?;

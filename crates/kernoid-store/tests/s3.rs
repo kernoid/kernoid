@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Runs against real S3-compatible object storage, e.g. Garage from deploy/compose, and PostgreSQL (for the tenant
-//! keys); ignored unless asked for:
+//! keys); ignored unless asked for, as `scripts/s3-check.sh` does:
 //!
 //! DATABASE_URL=… KERNOID__BLOB__ENDPOINT=http://localhost:3900 KERNOID__BLOB__REGION=garage \
 //! KERNOID__BLOB__BUCKET=kernoid KERNOID__BLOB__ACCESS_KEY_ID=… KERNOID__BLOB__SECRET_ACCESS_KEY=… \

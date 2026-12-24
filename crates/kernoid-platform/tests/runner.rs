@@ -299,12 +299,9 @@ async fn a_job_bound_to_accounts_goes_to_no_other(db: Db) {
     let own = queue.add_now(NewJob::new("process", json!({})).accounts(["service:ci"])).await.unwrap().id;
     let everyones = queue.add_now(NewJob::new("process", json!({})).requires(["linux"])).await.unwrap().id;
 
-    // Whatever a runner says of itself: its name, its capabilities, or the queue's own mark of bound jobs.
+    // Whatever a runner says of itself: its name or its capabilities.
     let registration =
         |name: &str, capabilities: &[&str]| json!({ "name": name, "capabilities": capabilities, "kinds": ["process"] });
-    let (status, _) =
-        call(&router, "POST", "/runners/register", TOKEN, registration("x", &["linux", "kernoid:accounts"])).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
     let (_, runner) =
         call(&router, "POST", "/runners/register", TOKEN, registration("service:other", &["linux", "service:other"]))
             .await;

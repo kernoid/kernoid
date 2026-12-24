@@ -5,9 +5,10 @@
 
 use std::collections::HashSet;
 
+use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{FileAccess, Files, FilesError, Result};
+use crate::{FileAccess, Files, FilesError, Result, node};
 
 /// Contents larger than this are not indexed: their text would not fit PostgreSQL's limit of a `tsvector`.
 pub const MAX_INDEXED: u64 = 1024 * 1024;
@@ -32,6 +33,23 @@ pub fn textual(media_type: &str) -> bool {
             "message/rfc822",
         ]
         .contains(&media_type.as_str())
+}
+
+/// Whether a node of a locked store lies at the top of its trash for longer than the tenant keeps what is there.
+async fn still_due(connection: &mut PgConnection, account: Uuid, id: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM file_nodes n
+               JOIN file_nodes trash ON trash.id = n.parent_id AND trash.role = 'trash'
+               JOIN accounts a ON a.id = n.account_id
+               JOIN tenants t ON t.id = a.tenant_id
+               WHERE n.id = $1 AND n.account_id = $2
+                 AND n.changed < now() - make_interval(days => t.files_trash_retention_days)) AS "due!""#,
+        id,
+        account,
+    )
+    .fetch_one(connection)
+    .await?)
 }
 
 impl Files {
@@ -73,8 +91,8 @@ impl Files {
         .await?;
         let mut destroyed = 0;
         for node in due {
-            match self.destroy(&FileAccess::own(node.account_id), node.id, true).await {
-                Ok(_) => destroyed += 1,
+            match self.empty_out(node.account_id, node.id).await {
+                Ok(emptied) => destroyed += u64::from(emptied),
                 // Gone meanwhile, or held since.
                 Err(FilesError::NotFound(_) | FilesError::Held) => {}
                 // Too large to go at once: from the bottom, a part each time.
@@ -86,6 +104,20 @@ impl Files {
             }
         }
         Ok(destroyed)
+    }
+
+    /// Destroys a node the trash retention found, unless it is no longer due: where it lies is read under the store's lock,
+    /// so that one that has just been taken out of the trash is not destroyed.
+    async fn empty_out(&self, account: Uuid, id: Uuid) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let mut locked = self.lock_store(&mut tx, account).await?;
+        if !still_due(&mut tx, account, id).await? {
+            return Ok(false);
+        }
+        let modseq = locked.next_modseq(&mut tx).await?;
+        node::destroy_in(&mut tx, &mut locked, &FileAccess::own(account), modseq, id, true).await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// Destroys what drives held that were removed (KPR 0005, 12), up to `limit` nodes; returns how many. Contents go
@@ -133,10 +165,16 @@ impl Files {
     }
 
     /// Destroys, in one transaction, nodes of `account`'s store – or of `below` and what lies in it – that hold nothing:
-    /// from the bottom, round after round, everything goes; returns how many went.
+    /// from the bottom, round after round, everything goes; returns how many went. `below` is one the trash retention
+    /// found: nothing goes once it is no longer due, or a hold keeps something of it.
     pub(crate) async fn remove_leaves(&self, account: Uuid, below: Option<Uuid>) -> Result<u64> {
         let mut tx = self.pool.begin().await?;
         let mut locked = self.lock_any(&mut tx, account).await?;
+        if let Some(below) = below
+            && (!still_due(&mut tx, account, below).await? || node::kept_below(&mut tx, &locked, below).await?)
+        {
+            return Ok(0);
+        }
         let leaves = sqlx::query_scalar!(
             r#"WITH RECURSIVE tree AS (
                    SELECT id FROM file_nodes WHERE account_id = $1 AND (id = $2 OR ($2::uuid IS NULL AND parent_id IS NULL))
@@ -154,7 +192,7 @@ impl Files {
             return Ok(0);
         }
         let modseq = locked.next_modseq(&mut tx).await?;
-        crate::node::remove_nodes(&mut tx, &mut locked, modseq, &leaves).await?;
+        node::remove_nodes(&mut tx, &mut locked, modseq, &leaves).await?;
         tx.commit().await?;
         Ok(leaves.len() as u64)
     }

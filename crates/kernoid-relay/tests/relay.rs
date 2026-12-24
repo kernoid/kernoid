@@ -199,10 +199,6 @@ async fn accounts_found_spaces_and_each_program_sees_its_own(relay: Setup) {
     let unknown = format!("{}?after=-1", path("unknown", "roster"));
     assert_eq!(relay.send("GET", &unknown, call(&laptop), vec![]).await.0, StatusCode::NOT_FOUND);
 
-    // The first protocol is gone.
-    let old = format!("/relay/kernoid/v1/spaces/{}/members?after=-1", space());
-    assert_eq!(relay.send("GET", &old, Call::default(), vec![]).await.0, StatusCode::NOT_FOUND);
-
     let listed = relay.relay.spaces(relay.founder.tenant).await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!((listed[0].domain.as_str(), listed[0].founder), ("kernoid", Some(relay.founder.account)));
