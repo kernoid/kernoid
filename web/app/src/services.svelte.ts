@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What the installation runs (KPR 0008, 4): views of a service that is off are not offered.
 
-export type Services = { mail: boolean; calendars: boolean; files: boolean; notifications?: boolean };
+export type Services = { mail: boolean; calendars: boolean; files: boolean; notifications: boolean };
 
-let current = $state<Services>({ mail: true, calendars: true, files: true });
+let current = $state<Services>({ mail: true, calendars: true, files: true, notifications: true });
 
-/** Asks the server once; an older kernoid without the route runs everything. */
+/** Asks the server once. */
 export async function loadServices(): Promise<Services> {
   try {
     const response = await fetch("/v1/services", { credentials: "same-origin" });

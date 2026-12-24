@@ -7,13 +7,6 @@ import { type KernoidError, LoginClient, type Session } from "@kernoid/sdk";
 
 export const client = new LoginClient({ cookies: true });
 
-// Before the cookie, the token was kept in localStorage: remove what an earlier version left there.
-try {
-  localStorage.removeItem("kernoid.session");
-} catch {
-  // Private mode: nothing stored.
-}
-
 const DEVICES = "kernoid.devices";
 
 /** This device's token for a login name, from an earlier login (see `device_token`). */
