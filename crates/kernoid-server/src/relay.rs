@@ -47,6 +47,11 @@ impl Founders for AccountFounders {
             Some(Founder { tenant: account.tenant, account: account.id })
         })
     }
+
+    fn refusal(&self) -> &'static str {
+        "founding a space needs an account of a tenant with the relay: a session, or an app's token with the scope \
+         urn:kernoid:data, in kernoid-session"
+    }
 }
 
 /// The REST routes of the relay's administration.
