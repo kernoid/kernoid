@@ -339,11 +339,12 @@ impl<B: StreamBackend> Streams<B> {
             wanted.push_back((state.stream, after));
         }
         let mut found = Vec::new();
-        // The roster is read again once a round at most, however many records name a position beyond it.
-        let mut refreshed = false;
         while !wanted.is_empty() {
             let page: Vec<(StreamId, i64)> = wanted.drain(..wanted.len().min(MAX_FOLLOW)).collect();
             let answer = self.ask_for(space, client, &page)?;
+            // The roster is read again once an answer at most, however many records name a position beyond it: read after
+            // the answer, it has every position an honest author can have seen.
+            let mut refreshed = false;
             let mut unfinished = Vec::new();
             for (stream, result) in answer["streams"].as_object().into_iter().flatten() {
                 let Ok(stream) = stream.parse::<StreamId>() else { continue };

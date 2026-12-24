@@ -9,8 +9,9 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [0.10.0] – DATE
 
-**A fresh start.** Installations of earlier versions are set up anew; an upgrade is not provided for. This section says
-what kernoid 0.10.0 is and can do, not what changed since the version before.
+**A fresh start.** Installations of earlier versions are set up anew; an upgrade is not provided for, and `kernoid migrate`
+begins with an empty database. This section says what kernoid 0.10.0 is and can do, not what changed since the version
+before.
 
 kernoid is one self-hostable system for an organisation's core – identity, mail, calendars, tasks, contacts and files –,
 the end-to-end encrypted spaces beside it, and the crates and SDKs other programs build on. It is a pre-release: no
@@ -61,7 +62,7 @@ started](https://kernoid.dev/getting-started/). What is not there yet: [Roadmap]
   public links to view or to add, each link bounded in passwords tried and files taken.
 - **Large files** go up in upload sessions, in parts that can be sent again; whether there is room is said first.
 - **The trash:** what is deleted goes there from every client, WebDAV included, and from a shared folder into its
-  owner's. It counts against the quota until it is emptied.
+  owner's; what a file replaces goes there, too. It counts against the quota until it is emptied.
 - **Vaults** (KPR 0006, 10): end-to-end encrypted folders on spaces, shared with persons and groups.
 - **Folders kept in step** with a computer, and with other devices without a server (`kernoid-tui sync`).
 

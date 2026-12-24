@@ -1358,6 +1358,28 @@ fn a_long_log_is_read_to_its_end() {
 }
 
 #[test]
+fn a_roster_that_grows_while_a_log_is_read_refuses_nobody() {
+    let Some(url) = relay() else { return };
+    let House { mut laptop, mut phone, phone_wire, space, folder, .. } = House::new(&url);
+    // Before each part the phone asks for, somebody joins, and the laptop writes having seen that.
+    let (at, to, mut parts) = (space.clone(), folder.clone(), 0);
+    phone_wire.does(move |_, url, _| {
+        if !url.ends_with("/follow") {
+            return Do::Pass;
+        }
+        if parts < 4 {
+            laptop.add_person(&at, Some("Someone"), &[]).unwrap();
+            laptop.write(&at, &to, &note(&parts.to_string())).unwrap();
+            parts += 1;
+        }
+        Do::Shorten(1)
+    });
+    let report = phone.sync(&space).unwrap();
+    assert_eq!((report.refused, report.missing), (0, 0), "{report:?}");
+    assert_eq!(titles(&phone, &space, &folder), ["one", "0", "1", "2", "3"]);
+}
+
+#[test]
 fn an_invitation_is_good_for_a_day() {
     let Some(url) = relay() else { return };
     let mut house = House::new(&url);

@@ -303,8 +303,7 @@ impl Groupware {
             .ok_or(GroupwareError::NotFound("the default calendar"))
     }
 
-    /// Creates "Tasks", the default list, if the account has none: at the first use of tasks by an account made before
-    /// there were lists (KPR 0004, 11).
+    /// Creates "Tasks", the default list, if the account has none (KPR 0004, 11).
     pub async fn ensure_task_list(&self, account: Uuid) -> Result<()> {
         // The first use of all makes both defaults.
         self.read(account).await?.finish().await?;

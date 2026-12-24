@@ -505,9 +505,8 @@ registered in KPR 0024, 10.
 - **WebAuthn is kernoid's own** (`kernoid_accounts::passkey::webauthn`, its CBOR read by `kernoid_codec::cbor` in WebAuthn's
   profile, COSE keys and signatures through `kernoid_crypt::cose`), written
   from W3C WebAuthn Level 3, RFC 8949 and RFC 9052/9053; signatures only through aws-lc-rs, no attestation trusted. It
-  is part of the external audit before 1.0 – change it only with review, and with tests of what it refuses. Passkeys
-  stored by webauthn-rs (up to 0.5.1) must keep reading (`Credential::from_stored`). No OpenSSL anywhere:
-  `cargo tree -i openssl-sys` stays empty.
+  is part of the external audit before 1.0 – change it only with review, and with tests of what it refuses. No
+  OpenSSL anywhere: `cargo tree -i openssl-sys` stays empty.
 - **Own code before dependencies** (maintainer, 2026-12-19): kernoid is to be the foundation others build on, so it
   depends on as little as it can. What kernoid can write itself in under 2000 lines is written, not taken as a library
   – from the standards, with their test vectors where they have them. The exception is established, proven
