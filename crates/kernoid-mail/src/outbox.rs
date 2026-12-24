@@ -9,7 +9,7 @@ use jiff_sqlx::ToSqlx;
 use kernoid_store::garbage;
 use uuid::Uuid;
 
-use crate::{Mail, MailError, Result};
+use crate::{Mail, MailError, Result, deliver::without_return_path};
 
 /// How many days after a message expired kernoid stops trying to tell its sender.
 const REPORT_DAYS: i32 = 5;
@@ -115,17 +115,18 @@ impl Mail {
         if outgoing.recipients.is_empty() && outgoing.failed.is_empty() {
             return Err(MailError::Invalid("a message to send needs a recipient".into()));
         }
+        let sent = without_return_path(outgoing.raw.clone());
         // Mail an account sends announces its key (Autocrypt), before DKIM signs it in the worker.
         let raw = match outgoing.account {
-            Some(account) => match self.autocrypt_header(account, &outgoing.raw).await? {
+            Some(account) => match self.autocrypt_header(account, &sent).await? {
                 Some(header) => {
                     let mut raw = header.into_bytes();
-                    raw.extend_from_slice(&outgoing.raw);
+                    raw.extend_from_slice(&sent);
                     Bytes::from(raw)
                 }
-                None => outgoing.raw.clone(),
+                None => sent,
             },
-            None => outgoing.raw.clone(),
+            None => sent,
         };
         let id = Uuid::now_v7();
         let key = blob_key(id);

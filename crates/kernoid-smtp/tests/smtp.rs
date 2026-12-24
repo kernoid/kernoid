@@ -224,7 +224,8 @@ async fn mail_is_received_checked_and_stored(pool: PgPool) {
     assert_eq!(client.response().await, "550 5.1.1 Mailbox does not exist");
     assert_eq!(client.response().await, "550 5.7.1 Relaying not allowed");
     assert!(client.response().await.starts_with("354 "));
-    let forged = "Authentication-Results: mx.kernoid.example; dkim=pass header.d=firma.example\r\n";
+    let forged = "Return-Path: <x@forged.example>\r\n\
+                  Authentication-Results: mx.kernoid.example; dkim=pass header.d=firma.example\r\n";
     client.send(&message("Bob <bob@sender.example>", "Hello", "1@sender.example", forged)).await;
     assert_eq!(client.response().await, "250 2.0.0 Message accepted for delivery");
     assert_eq!(client.command("QUIT").await, "221 2.0.0 Bye");
@@ -234,13 +235,14 @@ async fn mail_is_received_checked_and_stored(pool: PgPool) {
     let stored = &inbox[0];
     assert!(
         stored.starts_with(
-            "Received: from sender.example (unknown [192.0.2.25])\r\n\tby mx.kernoid.example (kernoid) with ESMTP;"
+            "Return-Path: <bob@sender.example>\r\nReceived: from sender.example (unknown [192.0.2.25])\r\n\tby mx.kernoid.example (kernoid) with ESMTP;"
         ),
         "{stored}"
     );
     assert!(stored.contains(&format!("Authentication-Results: {HOSTNAME}")));
     assert!(stored.contains("X-Spam-Status: No"));
     assert!(!stored.contains("header.d=firma.example"), "the forged result is gone");
+    assert_eq!(stored.matches("Return-Path").count(), 1, "{stored}");
     assert!(stored.ends_with("Hello.\r\n"));
 }
 
@@ -890,7 +892,7 @@ async fn a_load_balancer_names_the_client(pool: PgPool) {
     client.send(&message("bob@sender.example", "Hello", "proxied@sender.example", "")).await;
     assert_eq!(client.response().await, "250 2.0.0 Message accepted for delivery");
     let stored = &setup.messages(alice, Role::Inbox).await[0];
-    assert!(stored.starts_with("Received: from sender.example (unknown [192.0.2.77])"), "{stored}");
+    assert!(stored.contains("\r\nReceived: from sender.example (unknown [192.0.2.77])"), "{stored}");
 
     let mut plain = serve("127.0.0.0/8").await;
     plain.send("EHLO sender.example\r\n").await;

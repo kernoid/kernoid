@@ -481,7 +481,12 @@ async fn scripts_redirect_and_answer_through_the_queue(pool: PgPool) {
     // A redirect sends the message on and keeps no copy – with the original sender rewritten by SRS into an address
     // of the account's domain, which takes the bounce back to that sender.
     mail.put_sieve_script(alice, "forward", r#"redirect "alice@elsewhere.example";"#, true).await.unwrap();
-    assert_eq!(mail.deliver(alice, incoming("r1"), delivery).await.unwrap(), kernoid_mail::Delivered::Discarded);
+    // Only the final delivery writes the return path: what came along does not go on (RFC 5321, 4.4).
+    let brought = [b"Return-Path: <x@y.example>\r\n", &incoming("r1")[..]].concat();
+    assert_eq!(mail.deliver(alice, brought.into(), delivery).await.unwrap(), kernoid_mail::Delivered::Discarded);
+    let sent = sqlx::query_scalar!("SELECT id FROM outbound_messages ORDER BY id DESC LIMIT 1");
+    let sent = mail.outbound_message(setup.tenant, sent.fetch_one(&pool).await.unwrap()).await.unwrap();
+    assert!(!String::from_utf8_lossy(&sent).contains("Return-Path"));
     let (to, srs) = queued().await[1].clone();
     assert_eq!(to, "alice@elsewhere.example");
     assert!(srs.starts_with("SRS0=") && srs.ends_with("=other.example=carol@firma.example"), "{srs}");
@@ -538,6 +543,9 @@ async fn text_is_found_retention_empties_trash_and_mbox_round_trips(pool: PgPool
     let archive = mail.mailbox_with_role(alice, Role::Archive).await.unwrap();
     let mut data = mbox.clone();
     data.extend_from_slice(b"From nobody Sat Oct 24 10:00:00 2026\nnot a message at all\n\n");
+    let none = mail.import_mbox(alice, archive, b"Subject: one message\n\nno mbox\n").await;
+    assert!(matches!(none, Err(MailError::Invalid(_))));
+    assert_eq!(mail.import_mbox(alice, archive, b"\n").await.unwrap(), kernoid_mail::MboxImport::default());
     let done = mail.import_mbox(alice, archive, &data).await.unwrap();
     assert_eq!(done.imported, 1);
     let imported = mail.mailbox_entries(alice, archive).await.unwrap();
@@ -1028,7 +1036,8 @@ async fn what_a_message_contains_never_keeps_it_out(pool: PgPool) {
     for (what, raw) in messages {
         let delivered = mail.deliver(alice, raw.clone(), delivery).await;
         let Ok(kernoid_mail::Delivered::Stored(stored)) = delivered else { panic!("{what}: {delivered:?}") };
-        assert_eq!(mail.raw_email(alice, stored.id).await.unwrap(), raw, "{what}");
+        let as_sent = [b"Return-Path: <carol@other.example>\r\n", &raw[..]].concat();
+        assert_eq!(mail.raw_email(alice, stored.id).await.unwrap(), as_sent, "{what}");
         assert_eq!(mail.deliver(alice, raw, delivery).await.unwrap(), kernoid_mail::Delivered::Duplicate, "{what}");
     }
     assert_eq!(in_inbox(mail, alice).await, 4);
@@ -1042,7 +1051,8 @@ async fn what_a_message_contains_never_keeps_it_out(pool: PgPool) {
     let kernoid_mail::Delivered::Stored(stored) = mail.deliver(alice, raw.clone(), delivery).await.unwrap() else {
         panic!("not stored")
     };
-    assert_eq!(mail.raw_email(alice, stored.id).await.unwrap(), raw);
+    let expected = [b"Return-Path: <carol@other.example>\r\n", &raw[..]].concat();
+    assert_eq!(mail.raw_email(alice, stored.id).await.unwrap(), expected);
 }
 
 /// A name no mailbox may have, made of what the message says, is an error of the script: the message is kept.

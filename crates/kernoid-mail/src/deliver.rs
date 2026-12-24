@@ -5,6 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use bytes::Bytes;
+use kernoid_mime::header::{is_called, without_fields};
 use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -104,6 +105,14 @@ pub(crate) async fn first(tx: &mut PgConnection, account: Uuid, key: &[u8]) -> R
     .execute(tx)
     .await?;
     Ok(recorded.rows_affected() > 0)
+}
+
+/// A message without `Return-Path`, which only the final delivery writes (RFC 5321, 4.4).
+pub(crate) fn without_return_path(raw: Bytes) -> Bytes {
+    let is_return_path = |field: &[u8]| is_called(field, "Return-Path");
+    // Most messages have none, and keep their bytes.
+    let kept = without_fields(&raw, is_return_path);
+    if kept.len() == raw.len() { raw } else { Bytes::from(kept) }
 }
 
 /// `local+detail@domain` → `local@domain`; lower case.
@@ -346,7 +355,11 @@ impl Mail {
 
     /// Stores an incoming message for `account`: skipped if it is a duplicate, else where the account's active Sieve
     /// script puts it – the inbox (or Junk) without one.
+    ///
+    /// This is the final delivery (RFC 5321, 4.4): the message stored begins with one `Return-Path`, the envelope's
+    /// sender. One brought along is no longer true and is left out, for the script and what it sends on as well.
     pub async fn deliver(&self, account: Uuid, raw: Bytes, delivery: Delivery<'_>) -> Result<Delivered> {
+        let raw = without_return_path(raw);
         let message_id = kernoid_mime::Message::parse_headers(&raw[..])
             .and_then(|message| message.message_id())
             .filter(|id| !id.is_empty());
@@ -450,7 +463,9 @@ impl Mail {
             keywords: keywords.into_iter().collect(),
             received_at: None,
         };
-        let arrival = self.encrypt_on_arrival(account, raw).await?;
+        let mut stored = format!("Return-Path: <{}>\r\n", delivery.from).into_bytes();
+        stored.extend_from_slice(&raw);
+        let arrival = self.encrypt_on_arrival(account, Bytes::from(stored)).await?;
         let imported =
             self.import(account, arrival.raw, email, arrival.encrypted_summary, None, key.as_deref()).await?;
         Ok(imported.map_or(Delivered::Duplicate, Delivered::Stored))

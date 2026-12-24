@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 use bytes::Bytes;
 use kernoid_mail::MailError;
+use kernoid_mime::header::{header_end, is_called, without_fields};
 use uuid::Uuid;
 
 use crate::{
@@ -267,50 +268,17 @@ impl Session {
 /// The message without `Authentication-Results` headers that claim kernoid's host name – only kernoid may write
 /// those (RFC 8601, 5).
 pub(crate) fn without_own_results(raw: &[u8], hostname: &str) -> Vec<u8> {
-    let body_start = header_end(raw);
-    let (header, body) = raw.split_at(body_start);
-    let mut kept = Vec::with_capacity(raw.len());
-    // Field by field: a line and those that continue it.
-    let mut field = 0;
-    let mut position = 0;
-    let mut keep = |field: &[u8]| {
-        if !is_own_result(field, hostname) {
-            kept.extend_from_slice(field);
-        }
-    };
-    for line in header.split_inclusive(|byte| *byte == b'\n') {
-        if !matches!(line.first(), Some(b' ' | b'\t')) {
-            keep(&header[field..position]);
-            field = position;
-        }
-        position += line.len();
-    }
-    keep(&header[field..]);
-    kept.extend_from_slice(body);
-    kept
-}
-
-/// Where the header section ends: after its empty line, or at the end of a message without a body.
-fn header_end(raw: &[u8]) -> usize {
-    let mut position = 0;
-    for line in raw.split_inclusive(|byte| *byte == b'\n') {
-        position += line.len();
-        if line == b"\r\n" || line == b"\n" {
-            return position - line.len();
-        }
-    }
-    raw.len()
+    without_fields(raw, |field| is_own_result(field, hostname))
 }
 
 /// Whether a header field – all its lines – is an `Authentication-Results` whose authserv-id is `hostname`, or whose
 /// authserv-id cannot be read: another program might read `hostname` there.
 fn is_own_result(field: &[u8], hostname: &str) -> bool {
-    let Some(colon) = field.iter().position(|byte| *byte == b':') else { return false };
-    let (name, value) = field.split_at(colon);
-    if !name.trim_ascii().eq_ignore_ascii_case(b"Authentication-Results") {
+    if !is_called(field, "Authentication-Results") {
         return false;
     }
-    authserv_id(&String::from_utf8_lossy(&value[1..]))
+    let value = field.iter().position(|byte| *byte == b':').map_or(field, |colon| &field[colon + 1..]);
+    authserv_id(&String::from_utf8_lossy(value))
         .is_none_or(|id| id.is_empty() || id.trim_end_matches('.').eq_ignore_ascii_case(hostname))
 }
 
