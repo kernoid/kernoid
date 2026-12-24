@@ -67,6 +67,8 @@ jobs:
           cargo build --locked -q --bin kernoid
           ./target/debug/kernoid openapi | diff - docs/_data/openapi.json
           ./target/debug/kernoid graphql-schema | diff - docs/api/schema.graphql
+      - name: The REST API's description is valid OpenAPI
+        run: scripts/openapi-check.sh
       - name: The documentation's map of crates and KPRs (docs/map.md) is current
         run: python3 scripts/crate-map.py --check
       - name: References to sections of KPRs name sections that exist

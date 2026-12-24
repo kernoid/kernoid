@@ -346,6 +346,7 @@ impl From<AuthRequestInfo> for AuthRequestView {
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Finish {
     /// The person agreed to what the application asks for (after `urn:kernoid:problem:consent-required`).
     #[serde(default)]
@@ -359,7 +360,7 @@ pub(crate) struct Finished {
 }
 
 /// A pending auth request – for the login UI to show who is asking.
-#[utoipa::path(get, path = "/v1/auth-requests/{id}", tag = "login", params(("id" = String, Path)), responses(
+#[utoipa::path(get, path = "/v1/auth-requests/{id}", tag = "login", security(()), params(("id" = String, Path)), responses(
     (status = 200, body = AuthRequestView),
     (status = 404, description = "unknown, expired or already finished", body = Problem),
 ))]
@@ -399,6 +400,7 @@ pub(crate) async fn finish(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Decline {
     /// `login_required`, `consent_required`, `interaction_required`, `account_selection_required` or `access_denied`.
     error: String,
@@ -406,7 +408,7 @@ pub(crate) struct Decline {
 
 /// Ends an auth request without a login – no session for `prompt=none`, or the person declined; answers with the
 /// URL that tells the application.
-#[utoipa::path(post, path = "/v1/auth-requests/{id}/decline", tag = "login", params(("id" = String, Path)),
+#[utoipa::path(post, path = "/v1/auth-requests/{id}/decline", tag = "login", security(()), params(("id" = String, Path)),
     request_body = Decline, responses(
     (status = 200, body = Finished),
     (status = 400, description = "unknown error code", body = Problem),
@@ -454,6 +456,7 @@ pub(crate) async fn device_authorization(
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct UserCode {
     /// As the device shows it (`BCDF-GHJK`); case, spaces and the hyphen do not matter.
     user_code: String,

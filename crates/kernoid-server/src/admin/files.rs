@@ -51,6 +51,7 @@ impl From<files_admin::FilesOverview> for FilesOverviewView {
 }
 
 #[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct FilesQuota {
     /// Bytes; null for none (the tenant's default, or no limit).
     bytes: Option<u64>,
@@ -107,6 +108,7 @@ pub(crate) async fn set_default_quota(
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct FilesRetention {
     /// Days what is in a file trash stays; null keeps it.
     trash_days: Option<u32>,
@@ -150,6 +152,7 @@ impl From<DriveInfo> for DriveView {
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct DriveChange {
     name: Option<String>,
     /// `false`: nobody reaches it any more; what it keeps stays.
@@ -168,6 +171,7 @@ pub(crate) struct DriveRemoval {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewDrive {
     name: String,
 }
@@ -198,7 +202,9 @@ pub(crate) async fn drive(
 
 /// Changes a drive's name, state or quota – all of it or nothing (needs `accounts.manage`).
 #[utoipa::path(patch, path = "/v1/drives/{id}", tag = "files", params(TenantHeader, IfMatchHeader),
-    request_body = DriveChange, responses((status = 200, body = DriveView), (status = 404, body = Problem),
+    request_body = DriveChange, responses((status = 200, body = DriveView),
+        (status = 204, description = crate::openapi::UNSEEN),
+        (status = 404, body = Problem),
         (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn change_drive(
     State(state): State<AppState>,
@@ -280,6 +286,7 @@ impl FileGrantView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct FileGrantChange {
     /// `account` or `group`.
     grantee_kind: String,
@@ -330,6 +337,7 @@ impl From<DirectoryInfo> for DirectoryView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewDirectory {
     /// 1 to 255 bytes, without `/<>:"\|?*` and control characters.
     name: String,

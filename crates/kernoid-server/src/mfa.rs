@@ -83,6 +83,7 @@ impl From<Challenge> for ChallengeView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Answer {
     challenge_id: String,
     /// What the browser returned, as JSON.
@@ -98,6 +99,7 @@ pub(crate) struct Answer {
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Code {
     /// Six digits from the app.
     code: String,
@@ -134,7 +136,7 @@ fn ok_or_problem<T>(result: Result<T, kernoid_accounts::IdentityError>, ok: impl
 }
 
 /// Starts a login with a passkey – no address, no password.
-#[utoipa::path(post, path = "/v1/sessions/passkey/start", tag = "sessions", responses(
+#[utoipa::path(post, path = "/v1/sessions/passkey/start", tag = "sessions", security(()), responses(
     (status = 200, body = ChallengeView),
     (status = 429, description = "too many failed attempts", body = Problem),
 ))]
@@ -150,7 +152,7 @@ pub(crate) async fn start_login(
 }
 
 /// Finishes a passkey login and creates a session.
-#[utoipa::path(post, path = "/v1/sessions/passkey/finish", tag = "sessions", request_body = Answer, responses(
+#[utoipa::path(post, path = "/v1/sessions/passkey/finish", tag = "sessions", security(()), request_body = Answer, responses(
     (status = 201, body = SessionCreated),
     (status = 401, description = "the passkey did not pass", body = Problem),
 ))]

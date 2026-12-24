@@ -56,6 +56,7 @@ pub(crate) struct ProviderView {
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject)]
 #[graphql(name = "SamlSettings", input_name = "SamlInput")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SamlView {
     /// Where kernoid sends the AuthnRequest (HTTP-Redirect binding).
     sso_url: String,
@@ -119,6 +120,7 @@ pub(crate) fn view(state: &AppState, instance: &InstanceInfo, info: IdpInfo) -> 
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewProvider {
     name: String,
     /// OpenID Connect: the issuer. SAML: the provider's entity ID.
@@ -150,6 +152,7 @@ pub(crate) struct NewProvider {
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ProviderChange {
     pub name: Option<String>,
     /// SAML settings, replacing the earlier ones.
@@ -166,6 +169,7 @@ pub(crate) struct ProviderChange {
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Secret {
     client_secret: String,
 }

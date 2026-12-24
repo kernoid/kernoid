@@ -124,16 +124,19 @@ impl GrantView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct GrantRoles {
     roles: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewProject {
     name: String,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ProjectChange {
     name: Option<String>,
     role_assertion: Option<bool>,
@@ -141,6 +144,7 @@ pub(crate) struct ProjectChange {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ProjectRoleDefinition {
     display_name: String,
     group: Option<String>,
@@ -186,7 +190,9 @@ pub(crate) async fn get(
 
 /// Changes a project's name or settings – all of it or nothing (needs `projects.manage`).
 #[utoipa::path(patch, path = "/v1/projects/{id}", tag = "projects", params(TenantHeader, IfMatchHeader),
-    request_body = ProjectChange, responses((status = 200, body = ProjectView), (status = 404, body = Problem),
+    request_body = ProjectChange, responses((status = 200, body = ProjectView),
+        (status = 204, description = crate::openapi::UNSEEN),
+        (status = 404, body = Problem),
         (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn change(
     State(state): State<AppState>,

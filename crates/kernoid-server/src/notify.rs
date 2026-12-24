@@ -17,7 +17,7 @@ use std::{
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{StatusCode, header},
     response::{Html, IntoResponse, Response},
 };
 use futures_util::future::BoxFuture;
@@ -458,6 +458,17 @@ impl Refusal {
     }
 }
 
+/// The bearer token of a program's request, asked for before its body is read.
+pub(crate) struct ProgramToken(String);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for ProgramToken {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut axum::http::request::Parts, _: &S) -> Result<Self, Response> {
+        crate::sessions::bearer(&parts.headers).map(Self).ok_or_else(|| Refusal::Unauthorized.response())
+    }
+}
+
 /// The program of a request: the project of a service account's token, the account holding its role `notify`
 /// (KPR 0023, 5).
 async fn program(
@@ -585,13 +596,15 @@ pub(crate) async fn inbox(
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct MarkChange {
     is_read: Option<bool>,
     is_archived: Option<bool>,
 }
 
 /// Marks one's notice read or archived.
-#[utoipa::path(put, path = "/v1/account/notifications/{id}", tag = "account", request_body = MarkChange, responses(
+#[utoipa::path(put, path = "/v1/account/notifications/{id}", tag = "account",
+    params(("id" = String, Path, description = "the notice")), request_body = MarkChange, responses(
     (status = 204),
     (status = 401, description = "no valid session or app token", body = Problem),
     (status = 404, body = Problem),
@@ -619,7 +632,8 @@ pub(crate) async fn mark(
 }
 
 /// Removes one's notice.
-#[utoipa::path(delete, path = "/v1/account/notifications/{id}", tag = "account", responses(
+#[utoipa::path(delete, path = "/v1/account/notifications/{id}", tag = "account",
+    params(("id" = String, Path, description = "the notice")), responses(
     (status = 204),
     (status = 401, description = "no valid session or app token", body = Problem),
     (status = 404, body = Problem),
@@ -647,6 +661,7 @@ pub(crate) async fn destroy(
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "NotificationPreference")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PreferenceView {
     /// The program (empty: every program).
     program: String,
@@ -760,6 +775,7 @@ pub(crate) async fn set_preference(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct DeclareBody {
     /// The program's name, as mail and the settings show it; the project's when left out.
     name: Option<String>,
@@ -771,7 +787,7 @@ pub(crate) struct DeclareBody {
 
 /// Declares the kinds of a program's notices (a service account's token with the project role `notify`). Declaring again
 /// replaces what changed; a program's kinds are never security kinds.
-#[utoipa::path(post, path = "/v1/notify/kinds", tag = "notify", request_body = DeclareBody, responses(
+#[utoipa::path(post, path = "/v1/notify/kinds", tag = "notify", security(("bearer" = [])), request_body = DeclareBody, responses(
     (status = 204),
     (status = 400, body = Problem),
     (status = 401, body = Problem),
@@ -779,10 +795,10 @@ pub(crate) struct DeclareBody {
 pub(crate) async fn declare(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
-    headers: HeaderMap,
+    ProgramToken(token): ProgramToken,
     Json(body): Json<DeclareBody>,
 ) -> Response {
-    match program_declare(&state, &instance, crate::sessions::bearer(&headers), body.name, body.kinds).await {
+    match program_declare(&state, &instance, Some(token), body.name, body.kinds).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(refusal) => refusal.response(),
     }
@@ -795,7 +811,7 @@ pub(crate) struct SentView {
 
 /// Sends a notice to an account of a tenant that may use the program (its own, or one that granted the project). Its
 /// links must be https on the hosts of the project's applications.
-#[utoipa::path(post, path = "/v1/notify/notices", tag = "notify",
+#[utoipa::path(post, path = "/v1/notify/notices", tag = "notify", security(("bearer" = [])),
     request_body(content = Object, description = "`recipient` (the account's id), `kind`, `subject` (`type:id`), \
         `urgency`, `texts` by language with `title`, `text`, `actions` – or `sealed` with `form` and base64url \
         `bytes` –, `link`, `expires`"),
@@ -809,10 +825,10 @@ pub(crate) struct SentView {
 pub(crate) async fn send(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
-    headers: HeaderMap,
+    ProgramToken(token): ProgramToken,
     Json(body): Json<kernoid_platform::notify::Sent>,
 ) -> Response {
-    match program_send(&state, &instance, crate::sessions::bearer(&headers), body).await {
+    match program_send(&state, &instance, Some(token), body).await {
         Ok(id) => (StatusCode::CREATED, Json(SentView { id: id.to_string() })).into_response(),
         Err(refusal) => refusal.response(),
     }

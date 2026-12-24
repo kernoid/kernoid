@@ -59,7 +59,7 @@ impl From<InstanceInfo> for InstanceView {
 }
 
 /// The instance reached under the host of this request.
-#[utoipa::path(get, path = "/v1/instance", tag = "instance", responses(
+#[utoipa::path(get, path = "/v1/instance", tag = "instance", security(()), responses(
     (status = 200, body = InstanceView),
     (status = 404, description = "no instance is reached under this host", body = Problem),
 ))]

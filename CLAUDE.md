@@ -49,8 +49,9 @@ dependencies (pnpm's default).
 `kit/ts` (MIT) is the TypeScript SDK `@kernoid/sdk` – no runtime dependencies, a pnpm workspace of its own with its own
 lock file and the same rules as `web/`; `web/login` and `web/app` take its source by path (`link:../../kit/ts`).
 Web standards only (`src/` names no Node type); `src/jmap/` is the JMAP client, a data type is an entry of `DataTypes`.
-Tests run on a kernoid in memory (`test/fake.ts`) and, through `scripts/client-check.sh`, on a real one
-(`test/server.test.ts`). `examples/todo` is what outsiders start from: it uses the package's public names only and no
+Tests run on a kernoid in memory (`src/testing.ts`, public for the apps' own tests as `@kernoid/sdk/testing`) and, through `scripts/client-check.sh`, on a real one
+(`test/server.test.ts`); `scripts/check-docs.mjs` compiles every TypeScript example of `docs/` and the README in full
+strictness – what an example takes as given is listed there. `examples/todo` is what outsiders start from: it uses the package's public names only and no
 framework.
 
 `kit/flutter/kernoid_sdk` (MIT) is the Flutter SDK for apps by others, on pub.dev – not part of the app kit, whose packages
@@ -371,7 +372,8 @@ compares too, and lints the chart. Dependencies are exact and at least two weeks
 
 The documentation site lives in `docs/` (GitHub Pages, Jekyll with Just the Docs); `docs/_data/openapi.json` and
 `docs/api/schema.graphql` come from `kernoid openapi` and `kernoid graphql-schema`, and CI checks they are current –
-regenerate them when the API changes, and update the pages with the code. The map of crates and KPRs (`docs/map.md`, a poster at
+regenerate them when the API changes, and update the pages with the code. `scripts/openapi-check.sh` checks the REST
+description against the specification of OpenAPI, with a pinned validator. The map of crates and KPRs (`docs/map.md`, a poster at
 `/map/poster/`) reads `docs/_data/crate_map.json`, which `scripts/crate-map.py` writes from the workspaces and the KPRs –
 a new crate needs its place (layer, area) and a new KPR its crates there; CI checks it with `--check`. The page of
 the API (`docs/api.md`) shows the operations by tag, as `docs/_data/api_tags.yml` lists them; `scripts/api-tags.py` checks that
@@ -434,7 +436,10 @@ registered in KPR 0024, 10.
   and `kernoid-passport` take an `Admin` and check its permissions, again in the transaction of the change (`guard`); handlers only
   translate. Both take their views from `kernoid_server::admin` and their errors from one table (`errors.rs`) – never
   internal details in a response. Lists come in pages (`List`), a `PATCH` is one command, creating and changing answer
-  with the object (KPR 0024, 4). Read the host and client address only from `Client` (it believes forwarded
+  with the object (KPR 0024, 4). Everything read from a body denies unknown members (`#[serde(deny_unknown_fields)]`);
+  unknown query parameters are refused from the description (`faults.rs`). `openapi.rs` completes the description –
+  what every operation can answer, how it is authenticated –, so a handler describes only what is its own, and one
+  without a login says `security(())`. Read the host and client address only from `Client` (it believes forwarded
   headers only from `trusted_proxies`); never build links from the request's host. The routes of a module (below
   `/modules/<name>/`) are its own and documented in `docs/modules.md`.
 - **Projections** derive state from events and move their cursor in the same transaction (`projection::Runner`);

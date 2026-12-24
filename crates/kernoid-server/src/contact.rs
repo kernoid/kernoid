@@ -30,6 +30,7 @@ pub(crate) struct OwnContactView {
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ContactCode {
     /// From the message.
     code: String,

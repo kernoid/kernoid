@@ -322,6 +322,7 @@ impl LimitView {
 /// What a limit is set to: one of the two.
 #[derive(Debug, Deserialize, utoipa::ToSchema, async_graphql::InputObject)]
 #[graphql(name = "NewLimit")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewLimit {
     /// At most this much.
     most: Option<u64>,
@@ -374,6 +375,7 @@ impl SendingBlockView {
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewSendingBlock {
     /// When it ends by itself (RFC 3339); without it, when it is lifted.
     until: Option<String>,

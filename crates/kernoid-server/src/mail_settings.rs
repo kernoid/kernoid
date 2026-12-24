@@ -31,6 +31,7 @@ pub(crate) struct MailSettingsView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct MailSettingsChange {
     /// 1 to 3650; null follows the tenant.
     trash_retention_days: Option<i32>,
@@ -41,6 +42,7 @@ pub(crate) struct MailSettingsChange {
     undo_send_seconds: i32,
 }
 
+/// The settings of one's own mail: how long the Trash keeps it, where it comes from, when it goes out.
 #[utoipa::path(get, path = "/v1/account/mail-settings", tag = "account", responses(
     (status = 200, body = MailSettingsView),
     (status = 401, description = "no valid session or app token", body = Problem),
@@ -69,6 +71,7 @@ pub(crate) async fn get(
     }
 }
 
+/// Replaces the settings of one's own mail.
 #[utoipa::path(put, path = "/v1/account/mail-settings", tag = "account", request_body = MailSettingsChange, responses(
     (status = 204),
     (status = 400, description = "days out of range, or an address the account may not send from", body = Problem),
@@ -96,6 +99,7 @@ pub(crate) async fn set(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct MailboxName {
     /// Up to 64 characters; empty shows the mailbox's address again.
     name: String,

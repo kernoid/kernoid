@@ -34,12 +34,14 @@ pub(crate) struct PasswordLinkOption {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PasswordLinkRequest {
     /// An address or a username.
     login: String,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PasswordLinkBody {
     /// The token from the link's fragment (`kpl1.…`).
     token: String,
@@ -242,7 +244,7 @@ pub(crate) fn message(from: &str, to: &str, subject: &str, text: &str) -> Vec<u8
 }
 
 /// Whether the instance lets people ask for a link to set a new password.
-#[utoipa::path(get, path = "/v1/password-links", tag = "login", responses((status = 200, body = PasswordLinkOption)))]
+#[utoipa::path(get, path = "/v1/password-links", tag = "login", security(()), responses((status = 200, body = PasswordLinkOption)))]
 pub(crate) async fn offered(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
@@ -252,7 +254,7 @@ pub(crate) async fn offered(
 
 /// Asks for a link to set a new password. The answer is the same whether or not the account exists; the link goes to
 /// its confirmed contact address, if it has one and its tenant allows this. Good once, within 30 minutes.
-#[utoipa::path(post, path = "/v1/password-links", tag = "login", request_body = PasswordLinkRequest, responses(
+#[utoipa::path(post, path = "/v1/password-links", tag = "login", security(()), request_body = PasswordLinkRequest, responses(
     (status = 202, description = "a link is on its way, if the account may have one"),
     (status = 400, description = "not offered here", body = Problem),
     (status = 429, description = "too many requests from this address", body = Problem),
@@ -272,7 +274,7 @@ pub(crate) async fn request(
 
 /// Sets an account's password with a one-time link, which is used up. Every session of the account ends; log in with
 /// the new password – and the second factor, if the account has one.
-#[utoipa::path(post, path = "/v1/password-links/redeem", tag = "login", request_body = PasswordLinkBody, responses(
+#[utoipa::path(post, path = "/v1/password-links/redeem", tag = "login", security(()), request_body = PasswordLinkBody, responses(
     (status = 200, body = PasswordSet),
     (status = 400, description = "the password is too short or too long; the link stays good", body = Problem),
     (status = 401, description = "wrong, expired or used link", body = Problem),

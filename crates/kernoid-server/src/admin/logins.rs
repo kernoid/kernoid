@@ -39,6 +39,7 @@ impl From<(Service, ServiceState)> for ServiceView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NewExternalAccount {
     display_name: String,
     /// A contact address of any domain; the person confirms it at their next login with it.
@@ -75,12 +76,14 @@ impl From<LoginNames> for ContactView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct UsernameChange {
     /// Null removes it.
     username: Option<String>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ContactChange {
     /// Any domain; null removes it.
     email: Option<String>,
@@ -91,6 +94,7 @@ pub(crate) struct ContactChange {
 
 #[derive(Debug, Deserialize, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "LoginPolicy")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct LoginPolicyView {
     /// Accounts may have usernames to log in with.
     usernames: bool,
@@ -124,6 +128,7 @@ impl LoginPolicyView {
 
 #[derive(Debug, Deserialize, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "TenantRegistration")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RegistrationView {
     pub allowed: bool,
     /// Verified domains of the tenant on which new accounts may take an address – a mailbox.
@@ -138,6 +143,7 @@ impl From<(bool, Vec<String>)> for RegistrationView {
 
 #[derive(Debug, Deserialize, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "ServicePolicy")]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ServicePolicyView {
     /// `mail`, `calendars` or `files`; ignored in a request.
     #[serde(default)]
@@ -156,6 +162,7 @@ impl From<(Service, ServicePolicy)> for ServicePolicyView {
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RegistrationTenant {
     /// Where people without an address of a tenant register; null: nowhere.
     tenant: Option<String>,

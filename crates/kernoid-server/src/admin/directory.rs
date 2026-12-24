@@ -51,11 +51,13 @@ impl From<GroupInfo> for GroupView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct GroupName {
     name: String,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct GroupChange {
     name: Option<String>,
     /// Whether the members may send from the group's addresses.
@@ -106,6 +108,7 @@ impl RoleView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RoleDefinition {
     /// Tenant permissions, e.g. `directory.read`.
     permissions: Vec<String>,
@@ -158,7 +161,9 @@ pub(crate) async fn add_group(
 /// Changes a group – all of it or nothing (needs `groups.manage`; to change the members of a group that holds roles, also
 /// every permission those give).
 #[utoipa::path(patch, path = "/v1/groups/{id}", tag = "groups", params(TenantHeader, IfMatchHeader),
-    request_body = GroupChange, responses((status = 200, body = GroupView), (status = 404, body = Problem),
+    request_body = GroupChange, responses((status = 200, body = GroupView),
+        (status = 204, description = crate::openapi::UNSEEN),
+        (status = 404, body = Problem),
         (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn change_group(
     State(state): State<AppState>,

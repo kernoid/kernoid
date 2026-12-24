@@ -213,6 +213,7 @@ impl Default for Limits {
 
 /// An action of a notice: a label and the link it opens.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Action {
     pub label: String,
     pub link: String,
@@ -1356,23 +1357,39 @@ pub struct Sent {
     pub expires: Option<Timestamp>,
 }
 
-/// Sealed content as a program sends it.
+/// Sealed content as a program sends it: the members of its [`SealedForm`] and the bytes, in base64url.
 #[derive(Debug, Clone, Deserialize)]
-pub struct SentSealed {
-    #[serde(flatten)]
-    pub form: SealedForm,
-    pub bytes: String,
+#[serde(tag = "form", rename_all = "lowercase", deny_unknown_fields)]
+pub enum SentSealed {
+    Stream {
+        space: String,
+        person: String,
+        bytes: String,
+    },
+    #[serde(rename = "openpgp")]
+    OpenPgp {
+        bytes: String,
+    },
+}
+
+impl SentSealed {
+    fn parts(self) -> (SealedForm, String) {
+        match self {
+            Self::Stream { space, person, bytes } => (SealedForm::Stream { space, person }, bytes),
+            Self::OpenPgp { bytes } => (SealedForm::OpenPgp, bytes),
+        }
+    }
 }
 
 impl Sent {
     /// The notice of `program`: texts or sealed content, exactly one.
     pub fn into_notice(self, program: &str) -> Result<NewNotice> {
-        let content = match (self.texts, self.sealed) {
+        let content = match (self.texts, self.sealed.map(SentSealed::parts)) {
             (Some(texts), None) => NewContent::Texts { texts, link: self.link },
-            (None, Some(sealed)) if self.link.is_none() => NewContent::Sealed {
-                form: sealed.form,
+            (None, Some((form, bytes))) if self.link.is_none() => NewContent::Sealed {
+                form,
                 bytes: kernoid_codec::base64::URL_SAFE_NO_PAD
-                    .decode(sealed.bytes.trim_end_matches('='))
+                    .decode(bytes.trim_end_matches('='))
                     .map_err(|_| NotifyError::Invalid("sealed bytes are base64url".into()))?,
             },
             _ => {
@@ -1395,6 +1412,22 @@ impl Sent {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_a_program_sends_holds_nothing_else() {
+        let sent = |sealed: serde_json::Value| {
+            let notice = serde_json::json!({ "recipient": "r", "kind": "k", "subject": "a:1", "sealed": sealed });
+            serde_json::from_value::<super::Sent>(notice).map_err(|error| error.to_string())
+        };
+        let stream = serde_json::json!({ "form": "stream", "space": "s", "person": "p", "bytes": "AA" });
+        assert!(matches!(
+            sent(stream).unwrap().into_notice("shop").unwrap().content,
+            super::NewContent::Sealed { form: super::SealedForm::Stream { .. }, bytes } if bytes == [0]
+        ));
+        assert!(sent(serde_json::json!({ "form": "openpgp", "bytes": "AA" })).is_ok());
+        let more = sent(serde_json::json!({ "form": "openpgp", "bytes": "AA", "key": "x" })).unwrap_err();
+        assert!(more.contains("unknown field `key`"), "{more}");
+    }
+
     /// Unsubscribe links sent before keep working: their tokens are found by SHA-256.
     #[test]
     fn token_hashes_stay_as_they_were() {

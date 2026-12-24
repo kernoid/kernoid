@@ -75,6 +75,7 @@ pub(crate) struct PasswordRequired {
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Unlock {
     password: String,
 }
@@ -156,7 +157,7 @@ fn node_view(node: &NodeInfo, link: &OpenLink) -> LinkNodeView {
 }
 
 /// What a link opens (KPR 0005, 11.3).
-#[utoipa::path(get, path = "/v1/links/{token}", tag = "links", params(LinkQuery), responses(
+#[utoipa::path(get, path = "/v1/links/{token}", tag = "links", security(()), params(LinkQuery), responses(
     (status = 200, body = LinkView),
     (status = 401, description = "the link has a password: unlock it first", body = PasswordRequired),
     (status = 404, description = "no such link, or it has expired", body = Problem),
@@ -182,7 +183,7 @@ pub(crate) async fn link(
 
 /// Opens a link with its password; the answer's `access` opens it for a while. Wrong passwords are counted: too many
 /// and the link refuses for a quarter of an hour.
-#[utoipa::path(post, path = "/v1/links/{token}/unlock", tag = "links", request_body = Unlock, responses(
+#[utoipa::path(post, path = "/v1/links/{token}/unlock", tag = "links", security(()), request_body = Unlock, responses(
     (status = 200, body = Unlocked),
     (status = 401, description = "the password is wrong", body = Problem),
     (status = 404, description = "no such link, or it has expired", body = Problem),
@@ -207,7 +208,7 @@ pub(crate) async fn unlock(
 }
 
 /// The contents of a directory the link reaches – the link's own unless `parent` names one below it.
-#[utoipa::path(get, path = "/v1/links/{token}/nodes", tag = "links", params(LinkQuery), responses(
+#[utoipa::path(get, path = "/v1/links/{token}/nodes", tag = "links", security(()), params(LinkQuery), responses(
     (status = 200, body = [LinkNodeView]),
     (status = 401, description = "the link has a password: unlock it first", body = PasswordRequired),
     (status = 404, description = "no such link or directory", body = Problem),
@@ -243,9 +244,9 @@ pub(crate) async fn nodes(
 }
 
 /// A file the link reaches, also in ranges (`Range`), under the same sandbox as every download.
-#[utoipa::path(get, path = "/v1/links/{token}/download/{node}", tag = "links", params(LinkQuery), responses(
-    (status = 200, description = "the content"),
-    (status = 206, description = "the range asked for"),
+#[utoipa::path(get, path = "/v1/links/{token}/download/{node}", tag = "links", security(()), params(LinkQuery), responses(
+    (status = 200, description = "the content", content_type = "application/octet-stream", body = Vec<u8>),
+    (status = 206, description = "the range asked for", content_type = "application/octet-stream", body = Vec<u8>),
     (status = 401, description = "the link has a password: unlock it first", body = PasswordRequired),
     (status = 404, description = "no such link or file", body = Problem),
 ))]
@@ -308,7 +309,7 @@ pub(crate) async fn download(
 
 /// Adds a file – the request's body, streamed – to the directory a link names (or one below it, for a link that reads
 /// too), where the link lets people add. It counts against the owner's quota and is scanned like every upload.
-#[utoipa::path(post, path = "/v1/links/{token}/files", tag = "links", params(AddQuery),
+#[utoipa::path(post, path = "/v1/links/{token}/files", tag = "links", security(()), params(AddQuery),
     request_body(content = Vec<u8>, content_type = "application/octet-stream"), responses(
     (status = 201, description = "the file as it is now named", body = LinkNodeView),
     (status = 400, description = "the name is not allowed", body = Problem),

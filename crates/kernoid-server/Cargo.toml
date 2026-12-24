@@ -116,6 +116,10 @@ name = "e2e"
 required-features = ["data"]
 
 [[test]]
+name = "description"
+required-features = ["data", "relay"]
+
+[[test]]
 name = "erasure"
 required-features = ["data", "relay"]
 

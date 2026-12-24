@@ -91,8 +91,12 @@ pub(crate) async fn list(
 }
 
 /// The picture of an account of the caller's tenant.
-#[utoipa::path(get, path = "/v1/avatars/{account}", tag = "account", params(("account" = String, Path)), responses(
-    (status = 200, description = "the picture (PNG, JPEG or WebP)"),
+#[utoipa::path(get, path = "/v1/avatars/{account}", tag = "account",
+    params(
+        ("account" = String, Path),
+        ("v" = Option<String>, Query, description = "the picture's `version`, so that a cache tells one from the next"),
+    ), responses(
+    (status = 200, description = "the picture (PNG, JPEG or WebP)", content_type = "image/*", body = Vec<u8>),
     (status = 401, description = "no valid session or app token", body = Problem),
     (status = 404, description = "no picture", body = Problem),
 ))]

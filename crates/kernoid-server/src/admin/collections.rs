@@ -111,6 +111,7 @@ fn grants(list: Vec<Grant>) -> Response {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct CollectionGrantChange {
     /// `account` or `group`.
     grantee_kind: String,
@@ -311,6 +312,7 @@ pub(crate) async fn own_list(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct OwnCollectionGrantChange {
     /// An address of an account of the tenant, or `$` and a group's name.
     grantee: String,

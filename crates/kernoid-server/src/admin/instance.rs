@@ -52,17 +52,20 @@ impl From<InstanceOverview> for InstanceDetails {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct LoginUi {
     /// An HTTPS URL without query or fragment; `null` for kernoid's own.
     url: Option<String>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Name {
     name: String,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PrimaryDomain {
     domain: String,
 }
@@ -82,6 +85,7 @@ impl From<TenantInfo> for TenantSummary {
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct TenantChange {
     name: Option<String>,
     active: Option<bool>,
@@ -100,6 +104,7 @@ pub(crate) struct InstanceRoleView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct InstanceRoleDefinition {
     /// Instance permissions (e.g. `instance.read`), applied at the instance, and tenant permissions (e.g.
     /// `directory.read`), applied in every tenant.
@@ -107,6 +112,7 @@ pub(crate) struct InstanceRoleDefinition {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PasskeyRpId {
     /// One of the instance's domains or a parent domain of one.
     rp_id: String,
@@ -162,7 +168,9 @@ pub(crate) async fn details(State(state): State<AppState>, AdminSession(admin): 
 
 /// Renames the instance (needs `instance.manage`).
 #[utoipa::path(patch, path = "/v1/instance", tag = "instance", params(IfMatchHeader), request_body = Name,
-    responses((status = 200, body = InstanceDetails), (status = 412, description = "changed since", body = Problem)))]
+    responses((status = 200, body = InstanceDetails),
+        (status = 204, description = crate::openapi::UNSEEN),
+        (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn rename(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
@@ -264,7 +272,9 @@ pub(crate) async fn add_tenant(
 
 /// Renames, deactivates or reactivates a tenant (needs `tenants.manage`); not one's own by deactivation.
 #[utoipa::path(patch, path = "/v1/instance/tenants/{id}", tag = "instance", params(IfMatchHeader),
-    request_body = TenantChange, responses((status = 200, body = TenantSummary), (status = 404, body = Problem),
+    request_body = TenantChange, responses((status = 200, body = TenantSummary),
+        (status = 204, description = crate::openapi::UNSEEN),
+        (status = 404, body = Problem),
         (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn change_tenant(
     State(state): State<AppState>,

@@ -141,7 +141,7 @@ type ApplicationCreated {
 	"""
 	For a confidential application: the secret kernoid made for it, shown this once.
 	"""
-	clientSecret: String
+	secret: String
 }
 
 """
@@ -1694,10 +1694,10 @@ type MutationRoot {
 	"""
 	revokeProjectGrant(project: String!, tenant: String!): Boolean!
 	"""
-	Registers an application in a project (needs `applications.manage`). `clientSecret` is the caller's own for a
+	Registers an application in a project (needs `applications.manage`). `secret` is the caller's own for a
 	confidential application, 32 to 256 visible ASCII characters that look random; without it kernoid makes one.
 	"""
-	addApplication(project: String!, name: String!, kind: String!, redirectUris: [String!]!, postLogoutRedirectUris: [String!]! = [], clientSecret: String): ApplicationCreated!
+	addApplication(project: String!, name: String!, kind: String!, redirectUris: [String!]!, postLogoutRedirectUris: [String!]! = [], secret: String): ApplicationCreated!
 	"""
 	Changes an application – all of it or nothing (needs `applications.manage`).
 	"""
@@ -1714,7 +1714,7 @@ type MutationRoot {
 	Replaces the secret of a confidential application by the caller's, or without one by one kernoid makes: that one
 	is returned, shown this once (needs `applications.manage`).
 	"""
-	newClientSecret(id: String!, clientSecret: String): String
+	newClientSecret(id: String!, secret: String): String
 	"""
 	Removes an application with its secret; the tokens, consents and logins it has end at once (needs
 	`applications.manage`).
