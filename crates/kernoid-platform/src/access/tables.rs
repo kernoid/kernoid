@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What the grants keep, declared for every database (KPR 0025, 3). Version 1 is what `0070_access.sql` made in
-//! PostgreSQL: grants that are there are taken over as they stand.
+//! PostgreSQL.
 
 use std::sync::{Arc, LazyLock};
 
@@ -60,8 +60,7 @@ fn versions() -> Vec<Vec<Step>> {
     // Tuples with their history: written at `added_rev`, taken away at `removed_rev`. The subject is an object
     // (`subject_relation` empty), everyone of a type (`subject_id` '*') or a subject set.
     let tuples = Collection::new("access_tuples")
-        // Minus the revision that added it. Positive ids are a sequence's, of versions before kernoid-db; those may go on
-        // writing beside this one without ever meeting its ids.
+        // The revision that added it.
         .field(Field::int("id"))
         .field(Field::text("object_type"))
         .field(Field::text("object_id"))
