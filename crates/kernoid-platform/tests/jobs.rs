@@ -356,8 +356,7 @@ async fn a_programs_transaction_carries_a_job_in_sqlite() {
     assert!(queue.job(kept.id).await.unwrap().is_some());
 }
 
-/// A queue of the version before – tables, jobs, a schedule – is taken over as it stands, while it is worked on; without
-/// the new version's index everything works, too.
+/// A queue whose tables the migration in SQL made is taken over as it stands, while it is worked on.
 #[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
 async fn a_queue_that_is_there_is_taken_over(pool: sqlx::PgPool) {
     let queue = Queue::new(pool.clone());

@@ -179,9 +179,7 @@ fn view(row: &Row) -> Result<JobView, kernoid_db::Error> {
         worker: row.get("worker")?,
         lease_until: row.get("lease_until")?,
         last_error: row.get("last_error")?,
-        requires: row
-            .get::<Option<Vec<String>>>("requires")?
-            .map(|requires| requires.into_iter().filter(|capability| capability != BOUND).collect()),
+        requires: row.get("requires")?,
         accounts: row.get("accounts")?,
         schedule: row.get("schedule")?,
         scheduled_for: row.get("scheduled_for")?,
@@ -206,10 +204,6 @@ fn kept_error(error: &str) -> String {
 
 /// Said by a job that ended because one of its deduping key was added while it ran: that one does its work.
 const COVERED: &str = "another job of its key waits already";
-
-/// What a job bound to accounts requires besides: no runner may say it has it, and only a program that knows the binding
-/// adds it to what a runner has. Processes of 0.10, which do not, hand such a job to nobody.
-const BOUND: &str = "kernoid:accounts";
 
 /// Jobs that count for a gauge at most, per state and kind.
 const COUNTED: u32 = 100_000;
@@ -247,10 +241,6 @@ impl Queue {
             Some((key, mode)) => (Some(key.as_str()), Some(mode.as_str())),
             None => (None, None),
         };
-        let mut requires = job.requires;
-        if let (Some(requires), Some(_)) = (&mut requires, &job.accounts) {
-            requires.push(BOUND.to_owned());
-        }
         let object = Object::new()
             .set("kind", &job.kind)
             .set("payload", job.payload)
@@ -260,7 +250,7 @@ impl Queue {
             .set("priority", job.priority)
             .set("run_at", now())
             .set("max_attempts", attempts(job.max_attempts))
-            .set("requires", requires)
+            .set("requires", job.requires)
             .set("accounts", job.accounts)
             .set("created_at", now());
         let object = match job.run_at {
