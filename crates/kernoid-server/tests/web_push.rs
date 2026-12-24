@@ -74,8 +74,9 @@ fn vapid_claims(headers: &HeaderMap, server_key: &str) -> Value {
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(input.split('.').nth(1).unwrap()).unwrap()).unwrap()
 }
 
+/// Longer than a push sent again takes – gathered, put off, gathered again: 9 seconds – on a busy machine, too.
 async fn next(received: &mut mpsc::UnboundedReceiver<Received>) -> Received {
-    tokio::time::timeout(Duration::from_secs(10), received.recv()).await.expect("a push").unwrap()
+    tokio::time::timeout(Duration::from_secs(60), received.recv()).await.expect("a push").unwrap()
 }
 
 /// Longer than changes are gathered: nothing came.

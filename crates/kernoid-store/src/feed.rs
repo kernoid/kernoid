@@ -88,11 +88,10 @@ impl Feed {
 
     /// Listens on PostgreSQL until `stop`, connecting again when the connection drops.
     pub async fn listen(self, pool: PgPool, stop: CancellationToken) {
-        let mut first = true;
         loop {
             tokio::select! {
                 () = stop.cancelled() => return,
-                Err(error) = self.hear(&pool, std::mem::take(&mut first)) => {
+                Err(error) = self.hear(&pool) => {
                     tracing::warn!(%error, "listening for changes; trying again");
                 }
             }
@@ -110,13 +109,12 @@ impl Feed {
         }
     }
 
-    async fn hear(&self, pool: &PgPool, first: bool) -> sqlx::Result<std::convert::Infallible> {
+    async fn hear(&self, pool: &PgPool) -> sqlx::Result<std::convert::Infallible> {
         let mut listener = PgListener::connect_with(pool).await?;
         let schema = sqlx::query_scalar!("SELECT current_schema()::text").fetch_one(pool).await?.unwrap_or_default();
         listener.listen_all([CHANNEL, MESSAGES, UNTIL_0_9, &format!("{NOTICES}_{schema}")]).await?;
-        if !first {
-            self.missed();
-        }
+        // The first time as well: whoever listens in this process may have begun before the connection was there.
+        self.missed();
         loop {
             // None: the connection was lost and is made again. What was announced in between is told to nobody.
             let Some(notification): Option<PgNotification> = listener.try_recv().await? else {
