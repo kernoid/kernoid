@@ -7,9 +7,11 @@ use std::{
 };
 
 use bytes::Bytes;
+use futures_util::future::BoxFuture;
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_jmap::{Caller, Jmap, RequestError};
 use kernoid_mail::{Limits, Mail, NewEmail, Role};
+use kernoid_platform::notify;
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use serde_json::{Value, json};
@@ -154,6 +156,52 @@ async fn session_mailboxes_and_errors(pool: PgPool) {
     assert!(matches!(setup.jmap.api(&alice, unknown.as_bytes()).await, Err(RequestError::UnknownCapability(_))));
     let (_, echo) = setup.one(&alice, "Core/echo", json!({ "hello": true })).await;
     assert_eq!(echo, json!({ "hello": true }));
+}
+
+/// Everything an installation may be built with, for the session.
+struct Whole;
+
+impl kernoid_jmap::push::Pusher for Whole {
+    fn verify(&self, _: kernoid_jmap::push::Target, _: Value) {}
+    fn server_key(&self, _: Uuid) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async { Some("key".into()) })
+    }
+}
+
+impl notify::Recipients for Whole {
+    fn lookup<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<notify::RecipientInfo>, String>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// RFC 8620, 3.3: a client may name every capability the session has, all at once.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn every_capability_of_the_session_may_be_used(pool: PgPool) {
+    let setup = setup(pool.clone()).await;
+    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), MainKeys::new(Key::random().unwrap(), Vec::new())));
+    let blobs = BlobStore::in_memory(keys.clone());
+    let files = kernoid_files::Files::new(pool.clone(), blobs, kernoid_files::Limits::default());
+    let jmap = setup
+        .jmap
+        .clone()
+        .with_identity(setup.identity.clone())
+        .with_groupware(kernoid_groupware::Groupware::new(setup.jmap.mail().clone(), keys))
+        .with_files(files)
+        .with_notify(notify::Notify::new(pool, Arc::new(Whole), Arc::new(notify::Unsealed)))
+        .with_pusher(Arc::new(Whole), false);
+    let alice = Caller { files: true, relay: true, ..setup.caller("alice").await };
+    let session = jmap.session(&alice, "https://login.firma.example").await.unwrap();
+    let using: Vec<&String> = session["capabilities"].as_object().unwrap().keys().collect();
+    assert_eq!(using.len(), 19, "every capability there is: {using:?}");
+    let request = json!({ "using": using, "methodCalls": [["Core/echo", {}, "0"]] }).to_string();
+    let answer = jmap.api(&alice, request.as_bytes()).await.unwrap();
+    assert_eq!(answer["methodResponses"], json!([["Core/echo", {}, "0"]]));
+    // What accounts and `primaryAccounts` name is among them.
+    let accounts = session["accounts"].as_object().unwrap().values();
+    let named = accounts.flat_map(|account| account["accountCapabilities"].as_object().unwrap().keys());
+    for capability in named.chain(session["primaryAccounts"].as_object().unwrap().keys()) {
+        assert!(using.contains(&capability), "{capability}");
+    }
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

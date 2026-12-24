@@ -63,6 +63,30 @@ pub const WEB_PUSH: &str = "https://kernoid.dev/jmap/web-push";
 pub use openpgp::{KeyDirectory, OPENPGP};
 pub use vacation::VACATION;
 
+/// Every capability there is: the session names those a caller has (`Jmap::session`), and a request may name any of
+/// them in `using` (RFC 8620, 3.3).
+pub(crate) const CAPABILITIES: [&str; 19] = [
+    CORE,
+    MAIL,
+    SUBMISSION,
+    VACATION,
+    CALENDARS,
+    CONTACTS,
+    TASKS,
+    TASKS_PARSE,
+    FILENODE,
+    FILE_VERSIONS,
+    FILE_LINKS,
+    SPACE_VAULTS,
+    PRINCIPALS,
+    OPENPGP,
+    blob_methods::BLOB,
+    UPLOAD_SESSIONS,
+    NOTIFICATIONS,
+    WEB_PUSH,
+    WEBSOCKET,
+];
+
 /// Limits announced in the session and kept by the API.
 pub const MAX_SIZE_REQUEST: usize = 10 * 1024 * 1024;
 pub const MAX_CALLS_IN_REQUEST: usize = 32;
@@ -334,68 +358,19 @@ impl Jmap {
             primary.insert(blob_methods::BLOB.into(), json!(own));
             primary.insert(UPLOAD_SESSIONS.into(), json!(own));
         }
-        let mut capabilities = json!({
-            CORE: {
-                "maxSizeUpload": self.max_size,
-                "maxConcurrentUpload": 4,
-                "maxSizeRequest": MAX_SIZE_REQUEST,
-                "maxConcurrentRequests": 4,
-                "maxCallsInRequest": MAX_CALLS_IN_REQUEST,
-                "maxObjectsInGet": MAX_OBJECTS_IN_GET,
-                "maxObjectsInSet": MAX_OBJECTS_IN_SET,
-                "collationAlgorithms": ["i;ascii-casemap", "i;unicode-casemap"],
-            },
-        });
-        if caller.mail {
-            for capability in [MAIL, SUBMISSION, VACATION] {
-                capabilities[capability] = json!({});
-            }
-        }
-        if caller.calendars && self.groupware.is_some() {
-            for capability in [TASKS, TASKS_PARSE] {
-                capabilities[capability] = json!({});
-            }
-            if !caller.tasks_only {
-                for capability in [CALENDARS, CONTACTS] {
-                    capabilities[capability] = json!({});
-                }
-            }
-        }
-        if self.files.is_some() && (caller.files || caller.shared_files) {
-            capabilities[FILENODE] = json!({});
-            capabilities[FILE_VERSIONS] = json!({});
-            if self.identity.is_some() {
-                // Where a link opens: its token goes into the fragment, which browsers do not send.
-                capabilities[FILE_LINKS] = json!({ "urlTemplate": format!("{base}/app/link.html#{{token}}") });
-            }
-        }
-        if self.files.is_some() && (caller.files || caller.shared_files) && caller.relay {
-            capabilities[SPACE_VAULTS] = json!({ "relayUrl": format!("{base}/relay/kernoid") });
-        }
         if self.notify.is_some() && !caller.tasks_only {
-            capabilities[NOTIFICATIONS] = json!({});
             let entry = accounts.entry(own.clone()).or_insert_with(|| {
                 json!({ "name": caller.username, "isPersonal": true, "isReadOnly": false, "accountCapabilities": {} })
             });
             entry["accountCapabilities"][NOTIFICATIONS] = json!({});
             primary.insert(NOTIFICATIONS.into(), json!(own));
         }
-        if self.identity.is_some() {
-            capabilities[PRINCIPALS] = json!({});
-            if !caller.tasks_only {
-                capabilities[OPENPGP] = json!({});
+        let mut capabilities = serde_json::Map::new();
+        for capability in CAPABILITIES {
+            if let Some(value) = self.capability(caller, base, capability).await {
+                capabilities.insert(capability.into(), value);
             }
         }
-        if let Some(pusher) = &self.pusher
-            && let Some(key) = pusher.0.server_key(caller.tenant).await
-        {
-            capabilities[WEB_PUSH] = json!({ "applicationServerKey": key });
-        }
-        capabilities[blob_methods::BLOB] = json!({});
-        capabilities[UPLOAD_SESSIONS] = upload_sessions::capability(base);
-        // RFC 8887: requests and push over one WebSocket.
-        let websocket = base.replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
-        capabilities[WEBSOCKET] = json!({ "url": format!("{websocket}/jmap/ws"), "supportsPush": true });
         Ok(json!({
             "capabilities": capabilities,
             "accounts": accounts,
@@ -407,6 +382,47 @@ impl Jmap {
             "eventSourceUrl": format!("{base}/jmap/eventsource?types={{types}}&closeafter={{closeafter}}&ping={{ping}}"),
             "state": self.session_state(caller).await?,
         }))
+    }
+
+    /// What the session says of one of [`CAPABILITIES`]; `None` if `caller` does not have it.
+    async fn capability(&self, caller: &Caller, base: &str, capability: &str) -> Option<Value> {
+        let files = self.files.is_some() && (caller.files || caller.shared_files);
+        let there = |has: bool| has.then(|| json!({}));
+        match capability {
+            CORE => Some(json!({
+                "maxSizeUpload": self.max_size,
+                "maxConcurrentUpload": 4,
+                "maxSizeRequest": MAX_SIZE_REQUEST,
+                "maxConcurrentRequests": 4,
+                "maxCallsInRequest": MAX_CALLS_IN_REQUEST,
+                "maxObjectsInGet": MAX_OBJECTS_IN_GET,
+                "maxObjectsInSet": MAX_OBJECTS_IN_SET,
+                "collationAlgorithms": ["i;ascii-casemap", "i;unicode-casemap"],
+            })),
+            MAIL | SUBMISSION | VACATION => there(caller.mail),
+            TASKS | TASKS_PARSE => there(caller.calendars && self.groupware.is_some()),
+            CALENDARS | CONTACTS => there(caller.calendars && self.groupware.is_some() && !caller.tasks_only),
+            FILENODE | FILE_VERSIONS => there(files),
+            // Where a link opens: its token goes into the fragment, which browsers do not send.
+            FILE_LINKS => (files && self.identity.is_some())
+                .then(|| json!({ "urlTemplate": format!("{base}/app/link.html#{{token}}") })),
+            SPACE_VAULTS => (files && caller.relay).then(|| json!({ "relayUrl": format!("{base}/relay/kernoid") })),
+            NOTIFICATIONS => there(self.notify.is_some() && !caller.tasks_only),
+            PRINCIPALS => there(self.identity.is_some()),
+            OPENPGP => there(self.identity.is_some() && !caller.tasks_only),
+            WEB_PUSH => {
+                let key = self.pusher.as_ref()?.0.server_key(caller.tenant).await?;
+                Some(json!({ "applicationServerKey": key }))
+            }
+            blob_methods::BLOB => Some(json!({})),
+            UPLOAD_SESSIONS => Some(upload_sessions::capability(base)),
+            // RFC 8887: requests and push over one WebSocket.
+            WEBSOCKET => {
+                let base = base.replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
+                Some(json!({ "url": format!("{base}/jmap/ws"), "supportsPush": true }))
+            }
+            _ => None,
+        }
     }
 
     /// The session's state: the mail store's for an account with mail or calendars, else the file store's.

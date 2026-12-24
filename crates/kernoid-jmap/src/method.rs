@@ -6,8 +6,8 @@
 //! # A new data type
 //!
 //! 1. **Store:** the type keeps its changes in a journal of its store and answers `kernoid_store::journal::Changes`.
-//! 2. **Names:** a line per method in [`Jmap::call`](crate::Jmap), the capability in the list of `Jmap::api` and in the
-//!    session (`lib.rs`), the type's name among those pushed (`push.rs`, `changed_types`).
+//! 2. **Names:** a line per method in [`Jmap::call`](crate::Jmap), the capability in `CAPABILITIES` and what
+//!    the session says of it (`Jmap::capability`, `lib.rs`), the type's name among those pushed (`states.rs`).
 //! 3. **Access:** one function on [`Context`] that takes the arguments and answers whose data it is and what the caller
 //!    may do with it (as `groupware_access` does); every method begins with it.
 //! 4. **`*/get`:** [`Context::get`] reads `ids` and `properties`; [`Get::choose`] picks from what the store gave, or the

@@ -9,9 +9,7 @@ use uuid::Uuid;
 use kernoid_mail::Access;
 
 use crate::{
-    CALENDARS, CONTACTS, CORE, Caller, FILE_LINKS, FILE_VERSIONS, FILENODE, Jmap, MAIL, MAX_CALLS_IN_REQUEST, OPENPGP,
-    PRINCIPALS, SUBMISSION, VACATION,
-    blob_methods::BLOB,
+    CAPABILITIES, Caller, Jmap, MAX_CALLS_IN_REQUEST,
     budget::{Budget, Exceeded, cost},
     method::{self, Object, Since, account_id, account_not_found, state_mismatch},
 };
@@ -297,26 +295,7 @@ impl Jmap {
             .ok_or_else(|| RequestError::NotRequest("using is required".into()))?;
         for capability in using {
             let capability = capability.as_str().unwrap_or_default();
-            if ![
-                CORE,
-                MAIL,
-                SUBMISSION,
-                VACATION,
-                CALENDARS,
-                CONTACTS,
-                crate::TASKS,
-                crate::TASKS_PARSE,
-                FILENODE,
-                FILE_VERSIONS,
-                FILE_LINKS,
-                PRINCIPALS,
-                OPENPGP,
-                BLOB,
-                crate::UPLOAD_SESSIONS,
-                crate::NOTIFICATIONS,
-            ]
-            .contains(&capability)
-            {
+            if !CAPABILITIES.contains(&capability) {
                 return Err(RequestError::UnknownCapability(capability.to_owned()));
             }
         }
