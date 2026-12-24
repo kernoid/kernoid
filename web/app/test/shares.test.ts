@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Saving with whom something is shared takes nobody out who was not taken out.
-import { expect, it, vi } from "vitest";
-
-vi.mock("../src/files/vault.js", () => ({ openNames: async (_jmap: unknown, _account: string, nodes: object[]) => nodes }));
+import { expect, it } from "vitest";
 
 import { LEVELS, NO_RIGHTS, level, rightsAt, sharedWith } from "../src/files/model.js";
 import type { Jmap } from "../src/jmap.js";

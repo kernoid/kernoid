@@ -10,9 +10,9 @@
 //!
 //! Moves are carried over as moves ([`plan`]). A download that breaks off goes on where it stopped (an HTTP range); a
 //! large upload goes in pieces of 8 MiB joined on the server (`Blob/upload`, RFC 9404), and one that breaks off goes on
-//! with the pieces not sent yet. Vaults (KPR 0006, 6) are kept in step with the account's key unlocked
-//! ([`Folder::sync_with`]): names and contents are decrypted here and encrypted before they go; while a vault's key is
-//! not at hand, the vault and what is in it are left as they are on both sides. Names a file system cannot hold – on
+//! with the pieces not sent yet. Vaults (KPR 0006, 6) are kept in step through [`Vaults`]
+//! ([`Folder::sync_all`]): names and contents are decrypted here and encrypted before they go; one this device cannot
+//! open is left as it is on both sides, with what is in it. Names a file system cannot hold – on
 //! Windows its reserved names and characters, and where case does not tell names apart a second name that differs
 //! only in case – are left out ([`Names`]).
 //!
@@ -263,15 +263,10 @@ impl Folder {
 
     /// One round: reads what changed on both sides and brings them into step. Vaults are left as they are.
     pub async fn sync(&mut self, client: &Client) -> Result<Report> {
-        self.sync_with(client, None).await
+        self.sync_all(client, None, None).await
     }
 
-    /// One round, with the account's end-to-end key (KPR 0006): vaults whose key it opens are kept in step too.
-    pub async fn sync_with(&mut self, client: &Client, e2e: Option<&mut E2e>) -> Result<Report> {
-        self.sync_all(client, e2e, None).await
-    }
-
-    /// One round with vaults on spaces too (KPR 0006, 10): those this device has – or comes into with the account's
+    /// One round with vaults too (KPR 0006, 6): those this device has – or comes into with the account's
     /// key – are kept in step through `vaults`; the others are left as they are.
     pub async fn sync_all(
         &mut self,
@@ -287,10 +282,10 @@ impl Folder {
         let names = self.names();
         // Of names that are one here, the one in step already stays.
         let known: BTreeSet<String> = self.state.base()?.into_values().map(|entry| entry.remote.id).collect();
-        let mut nodes = self.read_store(client, e2e.as_deref_mut()).await?;
-        // Vaults on spaces: their names from the space, what is in them below them; locked where not at hand.
+        let mut nodes = self.read_store(client).await?;
+        // Vaults: their names from the space, what is in them below them; locked where not at hand.
         let mut spaces: BTreeMap<String, String> = BTreeMap::new();
-        for node in nodes.values_mut().filter(|node| node.space.is_some() && node.vault.as_deref() == Some(&node.id)) {
+        for node in nodes.values_mut().filter(|node| node.space.is_some()) {
             let opened = match vaults {
                 Some(vaults) => open_space(client, e2e.as_deref_mut(), &self.store, vaults, node).await,
                 None => None,
@@ -331,7 +326,7 @@ impl Folder {
             if let Action::Download { path, .. } = &action {
                 downloading.push(path.clone());
             }
-            // What lies in a vault on a space goes to the space; so does renaming the vault's directory (its name is
+            // What lies in a vault goes to its space; so does renaming the vault's directory (its name is
             // there). Everything else about that directory is the store's.
             let in_space = match &action {
                 Action::MoveRemote { id, .. } if spaces.contains_key(id) => Some(id.clone()),
@@ -348,7 +343,7 @@ impl Folder {
                 (Some((vault, space)), Some(vaults)) => {
                     self.run_in_space(client, vaults, &vault, &space, &action, &remote, &mut base, &mut round).await
                 }
-                _ => self.run(client, e2e.as_deref_mut(), &action, names, &remote, &mut base, &mut round).await,
+                _ => self.run(client, &action, names, &remote, &mut base, &mut round).await,
             };
             match result {
                 // Told by the copies made.
@@ -373,7 +368,7 @@ impl Folder {
         // Read the store again: what this round made there gets the server's word. Where others changed it in the
         // meantime, what this round wrote stays the base, so the next round sees their change.
         if !round.touched.is_empty() {
-            nodes = self.read_store(client, e2e).await?;
+            nodes = self.read_store(client).await?;
             let known = base.values().map(|entry| entry.remote.id.clone()).collect();
             let after = tree_knowing(&nodes, names, &known, &mut Vec::new());
             for path in round.touched {
@@ -403,9 +398,8 @@ impl Folder {
         home::look(&self.root, &mut self.state, self.confirmed.take())
     }
 
-    /// The store's tree, brought up to date with its changes – or read whole; names in vaults opened where the key
-    /// is at hand.
-    async fn read_store(&mut self, client: &Client, e2e: Option<&mut E2e>) -> Result<BTreeMap<String, Node>> {
+    /// The store's tree, brought up to date with its changes – or read whole.
+    async fn read_store(&mut self, client: &Client) -> Result<BTreeMap<String, Node>> {
         let mut nodes = self.state.remote()?;
         let mut since = self.state.meta("state")?.filter(|state| !state.is_empty());
         let state = loop {
@@ -432,24 +426,15 @@ impl Folder {
                 Err(error) => return Err(error.into()),
             }
         };
-        if let Some(e2e) = e2e {
-            for node in nodes.values_mut().filter(|node| node.locked) {
-                let (Some(vault), Some(sealed)) = (node.vault.clone(), node.sealed_name.clone()) else { continue };
-                if let Some(name) = e2e.open_name(client, &self.store, &vault, &sealed).await {
-                    node.name = name;
-                    node.locked = false;
-                }
-            }
-        }
         self.state.set_remote(&nodes, &state)?;
         Ok(nodes)
     }
 
+    /// An action on what the store itself keeps.
     #[allow(clippy::too_many_arguments)]
     async fn run(
         &self,
         client: &Client,
-        e2e: Option<&mut E2e>,
         action: &Action,
         names: Names,
         remote: &BTreeMap<RelPath, (Node, Remote)>,
@@ -492,34 +477,21 @@ impl Folder {
                 base.insert(path.clone(), Base { remote: node.clone(), local: stat(&at)? });
             }
             Action::Download { path, id, blob } => {
-                let (node, known) = remote.get(path).filter(|(n, _)| &n.id == id).ok_or_else(|| gone(path))?;
+                let (_, known) = remote.get(path).filter(|(n, _)| &n.id == id).ok_or_else(|| gone(path))?;
                 let at = self.place_for(round, path)?;
-                match (&node.vault, e2e) {
-                    (Some(vault), Some(e2e)) => self.download_sealed(client, e2e, vault, blob, &at).await?,
-                    (Some(_), None) => return Err(locked()),
-                    (None, _) => self.download(client, path, blob, &at).await?,
-                }
+                self.download(client, path, blob, &at).await?;
                 let placed = place(round, path, &at);
                 self.state.set_download(path, None)?;
                 base.insert(path.clone(), Base { remote: known.clone(), local: placed? });
             }
             Action::MakeRemoteDirectory(path) => {
                 let (parent, name) = self.parent_and_name(path, remote, base)?;
-                let vault = vault_of(plan::parent(path), remote, base);
-                let id = match (&vault, &parent, e2e) {
-                    (Some(vault), Some(parent), Some(e2e)) => {
-                        e2e.make_directory_in(client, &self.store, vault, parent, &name).await?
-                    }
-                    (Some(_), _, _) => return Err(locked()),
-                    (None, _, _) => {
-                        let create =
-                            json!({ "create": { "d": { "@type": "Directory", "parentId": parent, "name": name } } });
-                        let result = client.set(&[FILENODE], "FileNode", &self.store, create, json!({})).await?;
-                        created_id(&result)?
-                    }
-                };
+                outside_vaults(plan::parent(path), remote, base)?;
+                let create = json!({ "create": { "d": { "@type": "Directory", "parentId": parent, "name": name } } });
+                let result = client.set(&[FILENODE], "FileNode", &self.store, create, json!({})).await?;
+                let id = created_id(&result)?;
                 let local = stat(&self.local(path))?;
-                let remote = Remote { id, directory: true, blob: None, size: 0, vault };
+                let remote = Remote { id, directory: true, blob: None, size: 0, vault: None };
                 base.insert(path.clone(), Base { remote, local });
                 round.touched.push(path.clone());
             }
@@ -529,26 +501,8 @@ impl Folder {
                 let local = stat(&at)?;
                 let name = path.rsplit('/').next().unwrap_or(path).to_owned();
                 let kind = files::media_type(&name);
-                let vault = vault_of(plan::parent(path), remote, base);
-                let mut e2e = e2e;
-                let upload = match (&vault, e2e.as_deref_mut()) {
-                    (Some(vault), Some(e2e)) => {
-                        let data = tokio::fs::read(&at).await?;
-                        let sealed = e2e.seal_content(client, &self.store, vault, data).await?;
-                        let size = sealed.len() as u64;
-                        client
-                            .upload(
-                                &self.store,
-                                "application/octet-stream",
-                                std::io::Cursor::new(sealed),
-                                size,
-                                |_, _| {},
-                            )
-                            .await?
-                    }
-                    (Some(_), None) => return Err(locked()),
-                    (None, _) => self.upload(client, path, &at, &local, kind).await?,
-                };
+                outside_vaults(plan::parent(path), remote, base)?;
+                let upload = self.upload(client, path, &at, &local, kind).await?;
                 let (node_id, blob) = match id {
                     Some(id) => {
                         let update =
@@ -558,23 +512,17 @@ impl Folder {
                     }
                     None => {
                         let (parent, _) = self.parent_and_name(path, remote, base)?;
-                        let mut create = json!({
+                        let create = json!({ "create": { "f": {
                             "@type": "File", "parentId": parent, "name": name, "blobId": upload.blob_id,
                             "mediaType": kind,
-                        });
-                        if let (Some(vault), Some(e2e)) = (&vault, e2e) {
-                            let (opaque, sealed) = e2e.name_in(client, &self.store, vault, &name).await?;
-                            create["name"] = json!(opaque);
-                            create["kernoid:encryptedName"] = json!(sealed);
-                        }
-                        let create = json!({ "create": { "f": create } });
+                        } } });
                         let result = client.set(&[FILENODE], "FileNode", &self.store, create, json!({})).await?;
                         (created_id(&result)?, blob_in(&result["created"]["f"]))
                     }
                 };
                 // The file's blob as the server calls it from now on.
                 let blob = Some(blob.unwrap_or(upload.blob_id));
-                let remote = Remote { id: node_id, directory: false, blob, size: upload.size, vault };
+                let remote = Remote { id: node_id, directory: false, blob, size: upload.size, vault: None };
                 base.insert(path.clone(), Base { remote, local });
                 round.touched.push(path.clone());
             }
@@ -622,25 +570,9 @@ impl Folder {
             }
             Action::MoveRemote { from, to, id } => {
                 let (parent, name) = self.parent_and_name(to, remote, base)?;
-                let vault = base.get(from).and_then(|entry| entry.remote.vault.clone());
-                match (&vault, &parent, e2e) {
-                    // A vault's root moves like any directory, its name encrypted.
-                    (Some(vault), parent, Some(e2e)) if vault == id => {
-                        let (opaque, sealed) = e2e.name_in(client, &self.store, vault, &name).await?;
-                        let update = json!({ "update": { id.as_str(): {
-                            "parentId": parent, "name": opaque, "kernoid:encryptedName": sealed,
-                        } } });
-                        client.set(&[FILENODE], "FileNode", &self.store, update, json!({})).await?;
-                    }
-                    (Some(vault), Some(parent), Some(e2e)) => {
-                        e2e.move_in(client, &self.store, vault, id, parent, &name).await?;
-                    }
-                    (Some(_), _, _) => return Err(locked()),
-                    (None, _, _) => {
-                        let update = json!({ "update": { id.as_str(): { "parentId": parent, "name": name } } });
-                        client.set(&[FILENODE], "FileNode", &self.store, update, json!({})).await?;
-                    }
-                }
+                outside_vaults(from, remote, base)?;
+                let update = json!({ "update": { id.as_str(): { "parentId": parent, "name": name } } });
+                client.set(&[FILENODE], "FileNode", &self.store, update, json!({})).await?;
                 plan::rename(base, from, to);
                 round.touched.push(to.clone());
             }
@@ -648,7 +580,7 @@ impl Folder {
         Ok(())
     }
 
-    /// An action on what lies in a vault on a space – or on the vault's directory itself, which the store keeps.
+    /// An action on what lies in a vault – or on the vault's directory itself, which the store keeps.
     #[allow(clippy::too_many_arguments, reason = "one action with all it needs")]
     async fn run_in_space(
         &self,
@@ -748,7 +680,7 @@ impl Folder {
                 plan::rename(base, from, to);
             }
             // What happens here only is the same as elsewhere.
-            _ => return Err(Error::State("not an action in a vault on a space".into())),
+            _ => return Err(Error::State("not an action in a vault".into())),
         }
         Ok(())
     }
@@ -804,20 +736,6 @@ impl Folder {
                 return Err(error.into());
             }
         }
-        file.sync_all().await?;
-        Ok(())
-    }
-
-    /// Downloads a file of a vault into the partial file of a path, decrypted here (in memory, as the SDK does).
-    async fn download_sealed(&self, client: &Client, e2e: &mut E2e, vault: &str, blob: &str, at: &Path) -> Result<()> {
-        let mut sealed = Vec::new();
-        client
-            .download(&self.store, blob, "encrypted", "application/octet-stream", &mut sealed, &mut |_, _| {})
-            .await?;
-        let data = e2e.open_content(client, &self.store, vault, sealed).await?;
-        let partial = disk::partial_of(at);
-        let mut file = tokio::fs::File::create(&partial).await?;
-        file.write_all(&data).await?;
         file.sync_all().await?;
         Ok(())
     }
@@ -985,7 +903,7 @@ fn blob_in(node: &Value) -> Option<String> {
     node["blobId"].as_str().map(str::to_owned)
 }
 
-/// Brings this device into a vault on a space (with the account's key, where it is not in yet) and reads what is new;
+/// Brings this device into a vault (with the account's key, where it is not in yet) and reads what is new;
 /// its name, or `None` where it is not at hand.
 async fn open_space(
     client: &Client,
@@ -1005,7 +923,7 @@ async fn open_space(
     vaults.name(&file).await.ok().flatten()
 }
 
-/// What lies in a vault on a space, below its directory at `root_path`: its streams as nodes of the tree (trashed ones
+/// What lies in a vault, below its directory at `root_path`: its streams as nodes of the tree (trashed ones
 /// left out), a file's version as its blob.
 async fn space_tree(
     vaults: &Vaults,
@@ -1041,7 +959,6 @@ async fn space_tree(
                 size: entry.size,
                 role: None,
                 vault: Some(root.id.clone()),
-                sealed_name: None,
                 locked: false,
                 space: root.space.clone(),
             };
@@ -1059,8 +976,16 @@ fn gone(path: &str) -> Error {
     Error::State(format!("{path}: not in the store (any more)"))
 }
 
-fn locked() -> Error {
-    Error::Client(crate::Error::E2e("the vault's key is not at hand".into()))
+/// Fails for a place in a vault: what goes there goes to its space or nowhere, never into the store as it is.
+fn outside_vaults(
+    path: &str,
+    remote: &BTreeMap<RelPath, (Node, Remote)>,
+    base: &BTreeMap<RelPath, Base>,
+) -> Result<()> {
+    match vault_of(path, remote, base) {
+        Some(_) => Err(Error::Client(crate::Error::E2e("the vault is not at hand".into()))),
+        None => Ok(()),
+    }
 }
 
 /// The vault a path lies in, from what this round knows: what it made (`base`) or what the store has.
@@ -1148,10 +1073,9 @@ fn node_of(node: &FileNode) -> Node {
         blob: node.blob_id.clone(),
         size: node.size.unwrap_or_default(),
         role: node.role.clone(),
-        vault: node.vault.clone(),
-        sealed_name: node.encrypted_name.clone(),
-        // Opened when the key is at hand (`read_store`).
-        locked: node.vault.is_some() && node.encrypted_name.is_some(),
+        vault: node.space.as_ref().map(|_| node.id.clone()),
+        // Every round finds out ([`Folder::sync_all`]).
+        locked: false,
         space: node.space.clone(),
     }
 }
@@ -1330,7 +1254,6 @@ mod tests {
                 size: 1,
                 role: None,
                 vault: None,
-                sealed_name: None,
                 locked: false,
                 space: None,
             },
@@ -1465,7 +1388,7 @@ mod tests {
         let client: Option<&Client> = None;
         if let Some(client) = client {
             let mut folder = Folder::open(std::env::temp_dir(), "x", Path::new("unused.db")).unwrap();
-            send(async move { folder.sync_with(client, None).await });
+            send(async move { folder.sync_all(client, None, None).await });
         }
     }
 
@@ -1515,14 +1438,10 @@ mod tests {
     #[test]
     fn a_locked_vault_is_left_out() {
         let mut nodes: BTreeMap<String, Node> =
-            [node("1", None, "k-1", true), node("2", Some("1"), "k-2", false), node("3", None, "open.txt", false)]
-                .into_iter()
-                .collect();
-        for id in ["1", "2"] {
-            let node = nodes.get_mut(id).unwrap();
-            node.vault = Some("1".into());
-            node.locked = true;
-        }
+            [node("1", None, "k-1", true), node("3", None, "open.txt", false)].into_iter().collect();
+        let vault = nodes.get_mut("1").unwrap();
+        vault.vault = Some("1".into());
+        vault.locked = true;
         let tree = tree_with(&nodes, Names { windows: false, ignore_case: false }, &mut Vec::new());
         assert_eq!(tree.keys().collect::<Vec<_>>(), ["open.txt"]);
         let base = BTreeMap::from([(

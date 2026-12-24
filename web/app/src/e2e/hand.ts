@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Handing the key of something shared – an OpenPGP vault, an encrypted calendar or list – to those it is shared with
-// (KPR 0006, 6 and 7): its secret wrapped for the key of each person, a group's members among them.
+// Handing the key of something shared – an encrypted calendar or list – to those it is shared with (KPR 0006, 7): its secret wrapped for the key of each person, a group's members among them.
 
 import type { Jmap } from "../jmap.js";
 import { type Principal, principals } from "../files/model.js";

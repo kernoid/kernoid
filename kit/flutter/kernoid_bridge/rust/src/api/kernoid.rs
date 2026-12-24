@@ -298,13 +298,7 @@ pub struct FileNode {
     pub may_share: bool,
     /// With whom a directory is shared.
     pub shares: Vec<FileShare>,
-    /// The vault it lies in – its own id on a vault (KPR 0006, 6).
-    pub vault: Option<String>,
-    /// A vault itself: a directory whose content only its members read.
-    pub is_vault: bool,
-    /// In a vault whose key is not at hand here: the name is an id.
-    pub locked: bool,
-    /// A vault on a space (KPR 0006, 10): its space – what is in it lives there, listed with [`Kernoid::vault_entries`].
+    /// A vault (KPR 0006, 6): a directory whose content only its members read. Its space – what is in it lives there, listed with [`Kernoid::vault_entries`].
     pub space: Option<String>,
 }
 
@@ -641,7 +635,7 @@ pub struct SyncReport {
     pub failed: Vec<String>,
     /// Names of the store the folder's file system cannot hold.
     pub skipped: Vec<String>,
-    /// Vaults left as they are: the account's key is locked, or no member gave it the vault's key.
+    /// Vaults left as they are: this device is not in them – the account's key is locked, or no member let it in.
     pub locked: u32,
     /// Nothing was done: the folder is not as it should be, and what is not in it is not taken as deleted without a
     /// word of the person's ([`SyncAnswer`]).
@@ -735,7 +729,6 @@ fn file_node(n: files::FileNode) -> FileNode {
                 .collect()
         })
         .unwrap_or_default();
-    let is_vault = n.vault.as_deref() == Some(n.id.as_str());
     FileNode {
         is_directory: n.is_directory(),
         id: n.id,
@@ -754,32 +747,7 @@ fn file_node(n: files::FileNode) -> FileNode {
         may_modify_content: r.may_modify_content,
         may_share: r.may_share,
         shares,
-        is_vault,
-        vault: n.vault,
-        locked: n.locked,
         space: n.space,
-    }
-}
-
-/// What the SDK needs of a node in a vault to act on it.
-fn vault_node(vault: String, id: String, blob_id: Option<String>) -> files::FileNode {
-    files::FileNode {
-        kind: if blob_id.is_some() { "File" } else { "Directory" }.into(),
-        id,
-        parent_id: None,
-        name: String::new(),
-        role: None,
-        blob_id,
-        size: None,
-        media_type: None,
-        modified: None,
-        my_rights: None,
-        share_with: None,
-        vault: Some(vault),
-        vault_key: None,
-        encrypted_name: None,
-        space: None,
-        locked: false,
     }
 }
 
@@ -833,21 +801,16 @@ fn walk(path: &std::path::Path, above: &[String], plan: &mut Vec<Step>) -> clien
 /// Where an upload goes: the directories it has found or made (by their names below the target) and what is in them.
 struct Target<'a> {
     client: &'a Client,
-    e2e: &'a Mutex<E2e>,
     account: &'a str,
-    vault: Option<&'a str>,
     dirs: HashMap<Vec<String>, Option<String>>,
     listed: HashMap<Option<String>, Vec<files::FileNode>>,
 }
 
 impl Target<'_> {
-    /// What is in a directory, names opened in a vault.
+    /// What is in a directory.
     async fn children(&mut self, parent: &Option<String>) -> client::Result<&Vec<files::FileNode>> {
         if !self.listed.contains_key(parent) {
-            let mut nodes = files::children(self.client, self.account, parent.as_deref()).await?;
-            if self.vault.is_some() {
-                self.e2e.lock().await.open_names(self.client, self.account, &mut nodes).await;
-            }
+            let nodes = files::children(self.client, self.account, parent.as_deref()).await?;
             self.listed.insert(parent.clone(), nodes);
         }
         Ok(&self.listed[parent])
@@ -865,13 +828,7 @@ impl Target<'_> {
         };
         let mut id = find(self.children(&parent).await?);
         if id.is_none() {
-            match (self.vault, &parent) {
-                (Some(vault), Some(inside)) => {
-                    let mut e2e = self.e2e.lock().await;
-                    e2e.create_directory_in(self.client, self.account, vault, inside, name).await?;
-                }
-                _ => files::create_directory(self.client, self.account, parent.as_deref(), name).await?,
-            }
+            files::create_directory(self.client, self.account, parent.as_deref(), name).await?;
             self.listed.remove(&parent);
             id = find(self.children(&parent).await?);
         }
@@ -1610,16 +1567,8 @@ impl Kernoid {
 
     /// The nodes of a directory, or of the top of the store for `None`.
     pub async fn files(&self, account_id: String, parent_id: Option<String>) -> Result<Vec<FileNode>, KernoidError> {
-        let (client, e2e) = (self.client.clone(), self.e2e.clone());
-        let nodes = run(async move {
-            let mut nodes = files::children(&client, &account_id, parent_id.as_deref()).await?;
-            if nodes.iter().any(files::FileNode::in_vault) {
-                e2e.lock().await.open_names(&client, &account_id, &mut nodes).await;
-                files::sort(&mut nodes);
-            }
-            Ok(nodes)
-        })
-        .await?;
+        let client = self.client.clone();
+        let nodes = run(async move { files::children(&client, &account_id, parent_id.as_deref()).await }).await?;
         Ok(nodes.into_iter().map(file_node).collect())
     }
 
@@ -1631,17 +1580,8 @@ impl Kernoid {
 
     /// The nodes whose name or text holds `text`, anywhere in the store.
     pub async fn search_files(&self, account_id: String, text: String) -> Result<Vec<FoundFile>, KernoidError> {
-        let (client, e2e) = (self.client.clone(), self.e2e.clone());
-        let found = run(async move {
-            let mut found = files::search(&client, &account_id, text.trim()).await?;
-            let mut e2e = e2e.lock().await;
-            for f in &mut found {
-                e2e.open_names(&client, &account_id, std::slice::from_mut(&mut f.node)).await;
-                e2e.open_names(&client, &account_id, &mut f.path).await;
-            }
-            Ok(found)
-        })
-        .await?;
+        let client = self.client.clone();
+        let found = run(async move { files::search(&client, &account_id, text.trim()).await }).await?;
         Ok(found
             .into_iter()
             .map(|f| FoundFile { node: file_node(f.node), path: f.path.into_iter().map(file_node).collect() })
@@ -1697,7 +1637,7 @@ impl Kernoid {
         run(async move { files::destroy(&client, &account_id, &id).await }).await
     }
 
-    /// Uploads files and whole directories into `parent_id` (in `vault_id`, encrypted, when it lies in a vault). A
+    /// Uploads files and whole directories into `parent_id`. A
     /// directory is made anew or, if one of the same name is there, filled; its files follow in name order. A file of
     /// the same name gets the new content, and what it had stays as a version. Progress
     /// is told per file, numbered in the order they are sent, with the path below the target (`Photos/a.jpg`).
@@ -1705,11 +1645,10 @@ impl Kernoid {
         &self,
         account_id: String,
         parent_id: Option<String>,
-        vault_id: Option<String>,
         paths: Vec<String>,
         sink: StreamSink<UploadProgress>,
     ) {
-        let (client, e2e) = (self.client.clone(), self.e2e.clone());
+        let client = self.client.clone();
         RUNTIME.spawn(async move {
             let result = async {
                 let mut plan = Vec::new();
@@ -1718,9 +1657,7 @@ impl Kernoid {
                 }
                 let mut target = Target {
                     client: &client,
-                    e2e: &e2e,
                     account: &account_id,
-                    vault: vault_id.as_deref(),
                     dirs: HashMap::from([(Vec::new(), parent_id.clone())]),
                     listed: HashMap::new(),
                 };
@@ -1745,25 +1682,8 @@ impl Kernoid {
                                     total: count(total),
                                 });
                             };
-                            match (target.vault, &parent) {
-                                (Some(vault), Some(parent)) => {
-                                    // A copy of the keys: others need them while a large file is on its way.
-                                    let mut e2e = e2e.lock().await.clone();
-                                    e2e.upload_into(&client, &account_id, vault, parent, &path, same.as_ref(), tell)
-                                        .await?;
-                                }
-                                _ => {
-                                    files::upload_file(
-                                        &client,
-                                        &account_id,
-                                        parent.as_deref(),
-                                        &path,
-                                        same.as_ref(),
-                                        tell,
-                                    )
-                                    .await?
-                                }
-                            }
+                            files::upload_file(&client, &account_id, parent.as_deref(), &path, same.as_ref(), tell)
+                                .await?;
                             index = index.saturating_add(1);
                         }
                     }
@@ -1836,58 +1756,6 @@ impl Kernoid {
         run(async move { files::share(&client, &account_id, &id, &with).await }).await
     }
 
-    /// A directory inside a vault, its name encrypted.
-    pub async fn create_directory_in_vault(
-        &self,
-        account_id: String,
-        vault_id: String,
-        parent_id: String,
-        name: String,
-    ) -> Result<(), KernoidError> {
-        let (client, e2e) = (self.client.clone(), self.e2e.clone());
-        run(async move {
-            e2e.lock().await.create_directory_in(&client, &account_id, &vault_id, &parent_id, name.trim()).await
-        })
-        .await
-    }
-
-    /// Renames a node in a vault: the new name encrypted.
-    pub async fn rename_in_vault(
-        &self,
-        account_id: String,
-        vault_id: String,
-        id: String,
-        name: String,
-    ) -> Result<(), KernoidError> {
-        let (client, e2e) = (self.client.clone(), self.e2e.clone());
-        run(async move {
-            let node = vault_node(vault_id, id, None);
-            e2e.lock().await.rename_in(&client, &account_id, &node, name.trim()).await
-        })
-        .await
-    }
-
-    /// Downloads a file of a vault, decrypts it here and writes it into `directory` under `name` (made unique);
-    /// returns the path.
-    pub async fn download_from_vault(
-        &self,
-        account_id: String,
-        vault_id: String,
-        id: String,
-        blob_id: String,
-        name: String,
-        directory: String,
-    ) -> Result<String, KernoidError> {
-        let (client, e2e) = (self.client.clone(), self.e2e.clone());
-        run(async move {
-            let node = vault_node(vault_id, id, Some(blob_id));
-            let mut e2e = e2e.lock().await.clone();
-            let data = e2e.download_from(&client, &account_id, &node).await?;
-            write(&directory, &name, data).await
-        })
-        .await
-    }
-
     /// Tells which types changed at the server (`FileNode`, `Email` …), as kernoid pushes them (EventSource), until
     /// the stream is no longer listened to; after a break it connects again by itself.
     pub fn watch_changes(&self, sink: StreamSink<Vec<String>>) {
@@ -1929,7 +1797,7 @@ impl Kernoid {
 
     /// One round of keeping a folder of the device in step with a store (`kernoid_client::sync`): what changed on both sides is
     /// carried over, conflicts keep both versions. `state` is the round's database, outside the folder and one per
-    /// folder. Vaults are kept in step while the account's key is unlocked, else left as they are; vaults on spaces
+    /// folder. Vaults on spaces
     /// once this device has them (or comes in with the key) and their store is open. A folder that is gone, another
     /// one or empty is refused ([`SyncReport::refused`]) until `answer` says what that means.
     pub async fn sync_folder(
@@ -1984,24 +1852,6 @@ impl Kernoid {
             locked: n(report.locked.len()),
             refused: None,
         })
-    }
-
-    /// After sharing a vault: gives its key to those shared with who have a key of their own. Returns those who still
-    /// wait – groups, and people without a key.
-    pub async fn give_vault_keys(
-        &self,
-        account_id: String,
-        vault_id: String,
-        principal_ids: Vec<String>,
-    ) -> Result<Vec<Principal>, KernoidError> {
-        let (client, e2e) = (self.client.clone(), self.e2e.clone());
-        let waiting = run(async move {
-            let ids: Vec<&str> = principal_ids.iter().map(String::as_str).collect();
-            let people = files::principals(&client, &ids).await?;
-            e2e.lock().await.give_vault_keys(&client, &account_id, &vault_id, &people).await
-        })
-        .await?;
-        Ok(waiting.into_iter().map(principal).collect())
     }
 
     /// People and groups of the tenant whose name or address holds `text`.
@@ -2809,7 +2659,20 @@ async fn unique_path(directory: &std::path::Path, name: &str) -> std::path::Path
 
 /// What the SDK needs of a vault on a space to act in it.
 fn space_vault(vault_id: String, space: String) -> files::FileNode {
-    files::FileNode { space: Some(space), ..vault_node(vault_id.clone(), vault_id, None) }
+    files::FileNode {
+        kind: "Directory".into(),
+        id: vault_id,
+        parent_id: None,
+        name: String::new(),
+        role: None,
+        blob_id: None,
+        size: None,
+        media_type: None,
+        modified: None,
+        my_rights: None,
+        share_with: None,
+        space: Some(space),
+    }
 }
 
 fn vault_entry(e: client::e2e::Entry) -> VaultEntry {
@@ -3149,18 +3012,6 @@ impl Kernoid {
         let (client, vaults) = (self.client.clone(), self.vaults()?);
         run(async move { vaults.remove_member(&client, &account_id, &space_vault(vault_id, space), &member).await })
             .await
-    }
-
-    /// Copies an OpenPGP vault onto a space beside it (name, directories, files, members); returns the new vault's
-    /// id. The old one stays until it is removed.
-    pub async fn move_vault(&self, account_id: String, vault_id: String) -> Result<String, KernoidError> {
-        let (client, e2e, vaults) = (self.client.clone(), self.e2e.clone(), self.vaults()?);
-        run(async move {
-            let old = files::get(&client, &account_id, &vault_id).await?;
-            let mut e2e = e2e.lock().await;
-            vaults.move_vault(&client, &mut e2e, &account_id, &old).await
-        })
-        .await
     }
 }
 

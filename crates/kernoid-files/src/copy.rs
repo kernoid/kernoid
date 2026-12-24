@@ -64,8 +64,7 @@ struct Row {
     directory: bool,
     name: String,
     changed: i64,
-    vault: Option<Uuid>,
-    encrypted_name: bool,
+    vault: bool,
     content: Option<Uuid>,
     size: i64,
     prefix: Option<String>,
@@ -80,7 +79,7 @@ async fn read(connection: &mut PgConnection, account: Uuid, id: Uuid) -> Result<
                UNION ALL
                SELECT n.id, tree.level + 1 FROM file_nodes n JOIN tree ON n.parent_id = tree.id)
            SELECT n.id, n.parent_id, tree.level AS "level!", n.node_type = 'directory' AS "directory!", n.name,
-                  n.changed, n.vault_id, n.encrypted_name IS NOT NULL AS "encrypted_name!", n.content_id,
+                  n.changed, n.space_id IS NOT NULL AS "vault!", n.content_id,
                   coalesce(n.size, 0) AS "size!", c.prefix AS "prefix?", c.malware AS "malware?"
            FROM tree JOIN file_nodes n ON n.id = tree.id LEFT JOIN file_contents c ON c.id = n.content_id
            ORDER BY tree.level, n.id"#,
@@ -96,8 +95,7 @@ async fn read(connection: &mut PgConnection, account: Uuid, id: Uuid) -> Result<
         directory: row.directory,
         name: row.name,
         changed: row.changed.to_jiff().as_microsecond(),
-        vault: row.vault_id,
-        encrypted_name: row.encrypted_name,
+        vault: row.vault,
         content: row.content_id,
         size: row.size,
         prefix: row.prefix,
@@ -156,13 +154,11 @@ impl Files {
         if alone {
             rows.truncate(1);
         }
-        let around = node::vault_of(&mut tx, to.owner, parent).await?;
-        // Nothing is copied into, out of or between vaults, and no vault is copied (KPR 0006, 6).
-        if rows.iter().any(|row| row.vault == Some(row.id) || row.vault.is_some_and(|vault| around != Some(vault))) {
+        if rows.iter().any(|row| row.vault) {
             return Err(FilesError::HoldsVault);
         }
         let id = Uuid::now_v7();
-        let vault = node::placed_in_vault(&mut tx, to.owner, id, parent, None, rows[0].encrypted_name).await?;
+        node::check_vault(&mut tx, to.owner, parent, false).await?;
         if let Some(malware) = rows.iter().find_map(|row| row.malware.clone()) {
             return Err(FilesError::Refused(scan::Refused::Infected(malware)));
         }
@@ -214,7 +210,7 @@ impl Files {
             let (name, gone) = node::place(&mut tx, &mut target, to, modseq, parent, name, None, &options).await?;
             destroyed = gone;
             target.charge(&mut tx, rows.iter().map(|row| row.size).sum()).await?;
-            insert(&mut tx, &target, &rows, id, parent, &name, vault, modseq).await?;
+            insert(&mut tx, &target, &rows, id, parent, &name, modseq).await?;
             id
         };
         let original = original(node, &rows);
@@ -262,7 +258,6 @@ async fn insert(
     id: Uuid,
     parent: Option<Uuid>,
     name: &str,
-    vault: Option<Uuid>,
     modseq: i64,
 ) -> Result<()> {
     let old: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
@@ -290,9 +285,9 @@ async fn insert(
     // One statement: the references among the nodes are checked at its end.
     sqlx::query!(
         "INSERT INTO file_nodes (id, account_id, parent_id, node_type, name, content_id, size, media_type, executable,
-                                 created, modified, accessed, vault_id, encrypted_name)
+                                 created, modified, accessed)
          SELECT m.new, $1, m.parent, n.node_type, CASE WHEN m.new = $6 THEN $7 ELSE n.name END, m.content, n.size,
-                n.media_type, n.executable, n.created, n.modified, now(), $8, n.encrypted_name
+                n.media_type, n.executable, n.created, n.modified, now()
          FROM unnest($2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[]) AS m (old, new, parent, content)
          JOIN file_nodes n ON n.id = m.old",
         target.account,
@@ -302,7 +297,6 @@ async fn insert(
         contents.as_slice() as &[Option<Uuid>],
         id,
         name,
-        vault,
     )
     .execute(&mut *tx)
     .await?;

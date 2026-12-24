@@ -238,10 +238,9 @@ async fn file_nodes_are_created_queried_changed_and_destroyed(pool: PgPool) {
     let (_, changes) = setup.one(&alice, "FileNode/changes", json!({ "sinceState": start })).await;
     assert!(changes["created"].as_array().unwrap().is_empty());
 
-    // A new vault is one on a space (KPR 0006, 10): with an OpenPGP key of its own, as up to 0.9, none is made.
-    let vault = json!({ "publicKey": "cHVibGlj", "sealed": "c2VhbGVk" });
-    let create = json!({ "v": { "@type": "Directory", "parentId": null, "name": "k-1", "kernoid:encryptedName": "bmFtZQ==",
-        "kernoid:newVault": vault } });
+    // A vault names its space (KPR 0006, 6).
+    let create = json!({ "v": { "@type": "Directory", "parentId": null, "name": "k-1",
+        "kernoid:newVault": { "sealed": "c2VhbGVk" } } });
     let (_, set) = setup.one(&alice, "FileNode/set", json!({ "create": create })).await;
     assert_eq!(set["notCreated"]["v"]["type"], "invalidProperties", "{set}");
     assert!(set["notCreated"]["v"]["description"].as_str().unwrap().contains("space"), "{set}");

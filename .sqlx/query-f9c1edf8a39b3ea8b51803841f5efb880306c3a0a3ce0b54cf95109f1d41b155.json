@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT EXISTS (SELECT 1 FROM file_nodes WHERE id = ANY($1) AND vault_id IS NOT NULL) AS \"holds!\"",
+  "query": "SELECT EXISTS (SELECT 1 FROM file_nodes WHERE id = ANY($1) AND space_id IS NOT NULL) AS \"holds!\"",
   "describe": {
     "columns": [
       {
@@ -19,5 +19,5 @@
       null
     ]
   },
-  "hash": "32cc33e869cc6190dcb8dc53884cd172b9408568960d24a98113de183b41a2a0"
+  "hash": "f9c1edf8a39b3ea8b51803841f5efb880306c3a0a3ce0b54cf95109f1d41b155"
 }

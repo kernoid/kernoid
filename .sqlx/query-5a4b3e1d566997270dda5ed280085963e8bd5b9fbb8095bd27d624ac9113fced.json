@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE file_nodes SET vault_id = id, space_id = '01a19b60-0000-7000-8000-000000000001' WHERE name = 'Safe'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "5a4b3e1d566997270dda5ed280085963e8bd5b9fbb8095bd27d624ac9113fced"
+}

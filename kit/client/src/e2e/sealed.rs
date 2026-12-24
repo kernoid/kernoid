@@ -101,7 +101,7 @@ impl E2e {
         if self.current.is_none() {
             return Ok(Err(Shut::Locked));
         }
-        if let Some(key) = self.vaults.get(of.id) {
+        if let Some(key) = self.collections.get(of.id) {
             return Ok(Ok(key.clone()));
         }
         let arguments = json!({ "accountId": of.account, "ids": [of.id] });
@@ -111,7 +111,7 @@ impl E2e {
         };
         // Given to a key the account has no more: as if it was not given.
         let Some(key) = self.unwrap_key(&sealed)? else { return Ok(Err(Shut::NotGiven)) };
-        self.vaults.insert(of.id.to_owned(), key.clone());
+        self.collections.insert(of.id.to_owned(), key.clone());
         Ok(Ok(key))
     }
 
@@ -242,7 +242,7 @@ impl E2e {
         let result = client.set(&[capability, OPENPGP], kind, &account, change, json!({})).await?;
         let id = result.pointer("/created/c/id").and_then(Value::as_str);
         let id = id.ok_or_else(|| Error::Protocol("the collection has no id".into()))?.to_owned();
-        self.vaults.insert(id.clone(), key);
+        self.collections.insert(id.clone(), key);
         Ok(id)
     }
 }

@@ -23,11 +23,9 @@ use crate::{
 const DIRECTORY_PROPERTIES: [&str; 4] = ["role", "isSubscribed", "myRights", "shareWith"];
 const FILE_PROPERTIES: [&str; 4] = ["blobId", "size", "mediaType", "executable"];
 const COMMON_PROPERTIES: [&str; 8] = ["@type", "id", "parentId", "name", "created", "modified", "accessed", "changed"];
-/// kernoid's own (KPR 0006, 6): the vault a node lies in, the vault's public key (on its root), the encrypted name;
-/// `kernoid:newVault` (`space`, `sealed`) makes a new directory a vault on a space of the relay (KPR 0006, 10), named on
-/// it as `kernoid:space`.
-const VAULT_PROPERTIES: [&str; 5] =
-    ["kernoid:vault", "kernoid:vaultKey", "kernoid:encryptedName", "kernoid:newVault", "kernoid:space"];
+/// kernoid's own (KPR 0006, 6): `kernoid:newVault` (`space`, `sealed`) makes a new directory a vault on a space of the
+/// relay, named on it as `kernoid:space`.
+const VAULT_PROPERTIES: [&str; 2] = ["kernoid:newVault", "kernoid:space"];
 /// kernoid's own (KPR 0005, 4): an update with it alone moves the node into its store's trash, seen or not.
 const TRASH: &str = "kernoid:trash";
 
@@ -322,9 +320,7 @@ impl Context<'_> {
             if !known || (other_type.contains(&key.as_str()) && !value.is_null()) {
                 return Err(SetError::invalid(format!("{key} is not a property of this node")));
             }
-            if matches!(key.as_str(), "id" | "changed" | "role" | "myRights" | "kernoid:vault" | "kernoid:vaultKey")
-                && !value.is_null()
-            {
+            if matches!(key.as_str(), "id" | "changed" | "role" | "myRights" | "kernoid:space") && !value.is_null() {
                 return Err(SetError::invalid(format!("{key} is set by the server")));
             }
         }
@@ -340,12 +336,9 @@ impl Context<'_> {
         new.modified = date("modified")?;
         new.accessed = date("accessed")?;
         new.is_subscribed = object.get("isSubscribed").and_then(Value::as_bool).unwrap_or(true);
-        new.encrypted_name = base64_property(object, "kernoid:encryptedName")?;
         if let Some(vault) = object.get("kernoid:newVault").filter(|value| !value.is_null()) {
             let vault = vault.as_object().ok_or_else(|| SetError::invalid("kernoid:newVault is an object"))?;
-            let space = vault.get("space").and_then(Value::as_str).ok_or_else(|| {
-                SetError::invalid("kernoid:newVault needs `space`: OpenPGP vaults are no longer made")
-            })?;
+            let space = vault.get("space").and_then(Value::as_str).ok_or_else(|| SetError::invalid("space"))?;
             let sealed = base64_property(vault, "sealed")?.ok_or_else(|| SetError::invalid("sealed"))?;
             new.vault = Some(kernoid_files::NewVault { space: space.to_owned(), sealed });
         }
@@ -408,7 +401,6 @@ impl Context<'_> {
                 "modified" => update.modified = Some(date(value)?),
                 "accessed" => update.accessed = Some(date(value)?),
                 "isSubscribed" => update.is_subscribed = Some(value.as_bool().unwrap_or(true)),
-                "kernoid:encryptedName" => update.encrypted_name = base64_property(patch, "kernoid:encryptedName")?,
                 other => return Err(SetError::invalid(format!("{other} cannot be changed"))),
             }
         }

@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'tasks.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account`, `addresses`, `children`, `count`, `default_book`, `directory`, `draft`, `event_form`, `event`, `file_node`, `here`, `hex`, `html_of`, `identity`, `kept`, `key`, `link_mode_name`, `mail_account`, `options`, `own_addresses`, `principal`, `read_codes`, `recipients`, `renew`, `run`, `sdk_client`, `shell_vaults`, `signed_in`, `space_vault`, `status`, `stays`, `stop_renewing`, `unique_path`, `vault_entry`, `vault_node`, `vaults`, `walk`, `write`
+// These functions are ignored because they are not marked as `pub`: `account`, `addresses`, `children`, `count`, `default_book`, `directory`, `draft`, `event_form`, `event`, `file_node`, `here`, `hex`, `html_of`, `identity`, `kept`, `key`, `link_mode_name`, `mail_account`, `options`, `own_addresses`, `principal`, `read_codes`, `recipients`, `renew`, `run`, `sdk_client`, `shell_vaults`, `signed_in`, `space_vault`, `status`, `stays`, `stop_renewing`, `unique_path`, `vault_entry`, `vaults`, `walk`, `write`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Kept`, `Login`, `ShellVaults`, `Step`, `Target`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
@@ -68,14 +68,6 @@ abstract class Kernoid implements RustOpaqueInterface {
   Future<int> countTasks({required String accountId, required String listId});
 
   Future<void> createDirectory({required String accountId, String? parentId, required String name});
-
-  /// A directory inside a vault, its name encrypted.
-  Future<void> createDirectoryInVault({
-    required String accountId,
-    required String vaultId,
-    required String parentId,
-    required String name,
-  });
 
   /// Makes a link – `mode` is `view`, `add` or `drop` –, with an expiry (a UTCDate) and a password if given, and
   /// answers its address: the only time it can be known.
@@ -143,17 +135,6 @@ abstract class Kernoid implements RustOpaqueInterface {
     required String directory,
   });
 
-  /// Downloads a file of a vault, decrypts it here and writes it into `directory` under `name` (made unique);
-  /// returns the path.
-  Future<String> downloadFromVault({
-    required String accountId,
-    required String vaultId,
-    required String id,
-    required String blobId,
-    required String name,
-    required String directory,
-  });
-
   /// One message to read – an encrypted one decrypted here, with its signature checked.
   Future<Email> email({String? accountId, required String id});
 
@@ -215,14 +196,6 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// [`Kernoid::share_vaults_with_shell`].
   void giveShellVaults({required String directory, required List<int> key});
 
-  /// After sharing a vault: gives its key to those shared with who have a key of their own. Returns those who still
-  /// wait – groups, and people without a key.
-  Future<List<Principal>> giveVaultKeys({
-    required String accountId,
-    required String vaultId,
-    required List<String> principalIds,
-  });
-
   /// What to keep in the system's key store to stay signed in – none for a login with an app password.
   String? keptLogin();
 
@@ -274,11 +247,6 @@ abstract class Kernoid implements RustOpaqueInterface {
     required String toListId,
   });
 
-  /// Copies an OpenPGP vault onto a space beside it (name, directories, files, members); returns the new vault's
-  /// id. The old one stays until it is removed.
-  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
-  Future<String> moveVault({required String accountId, required String vaultId});
-
   /// The kinds of notices, titled in `language` (`de`, `de-AT`), and what the account chose for each. Only with a login of OpenID Connect
   /// ([`Kernoid::settings_available`]).
   Future<List<NoticeKind>> noticeKinds({required String language});
@@ -328,14 +296,6 @@ abstract class Kernoid implements RustOpaqueInterface {
   });
 
   Future<void> renameFile({required String accountId, required String id, required String name});
-
-  /// Renames a node in a vault: the new name encrypted.
-  Future<void> renameInVault({
-    required String accountId,
-    required String vaultId,
-    required String id,
-    required String name,
-  });
 
   Future<void> renameMailbox({String? accountId, required String id, required String name});
 
@@ -449,7 +409,7 @@ abstract class Kernoid implements RustOpaqueInterface {
 
   /// One round of keeping a folder of the device in step with a store (`kernoid_client::sync`): what changed on both sides is
   /// carried over, conflicts keep both versions. `state` is the round's database, outside the folder and one per
-  /// folder. Vaults are kept in step while the account's key is unlocked, else left as they are; vaults on spaces
+  /// folder. Vaults on spaces
   /// once this device has them (or comes in with the key) and their store is open. A folder that is gone, another
   /// one or empty is refused ([`SyncReport::refused`]) until `answer` says what that means.
   Future<SyncReport> syncFolder({
@@ -485,16 +445,11 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// How many notices are unread; 100 stands for that many or more.
   Future<int> unreadNotices();
 
-  /// Uploads files and whole directories into `parent_id` (in `vault_id`, encrypted, when it lies in a vault). A
+  /// Uploads files and whole directories into `parent_id`. A
   /// directory is made anew or, if one of the same name is there, filled; its files follow in name order. A file of
   /// the same name gets the new content, and what it had stays as a version. Progress
   /// is told per file, numbered in the order they are sent, with the path below the target (`Photos/a.jpg`).
-  Stream<UploadProgress> uploadFiles({
-    required String accountId,
-    String? parentId,
-    String? vaultId,
-    required List<String> paths,
-  });
+  Stream<UploadProgress> uploadFiles({required String accountId, String? parentId, required List<String> paths});
 
   String get username;
 
@@ -1440,16 +1395,7 @@ class FileNode {
   /// With whom a directory is shared.
   final List<FileShare> shares;
 
-  /// The vault it lies in – its own id on a vault (KPR 0006, 6).
-  final String? vault;
-
-  /// A vault itself: a directory whose content only its members read.
-  final bool isVault;
-
-  /// In a vault whose key is not at hand here: the name is an id.
-  final bool locked;
-
-  /// A vault on a space (KPR 0006, 10): its space – what is in it lives there, listed with [`Kernoid::vault_entries`].
+  /// A vault (KPR 0006, 6): a directory whose content only its members read. Its space – what is in it lives there, listed with [`Kernoid::vault_entries`].
   final String? space;
 
   const FileNode({
@@ -1470,9 +1416,6 @@ class FileNode {
     required this.mayModifyContent,
     required this.mayShare,
     required this.shares,
-    this.vault,
-    required this.isVault,
-    required this.locked,
     this.space,
   });
 
@@ -1495,9 +1438,6 @@ class FileNode {
       mayModifyContent.hashCode ^
       mayShare.hashCode ^
       shares.hashCode ^
-      vault.hashCode ^
-      isVault.hashCode ^
-      locked.hashCode ^
       space.hashCode;
 
   @override
@@ -1522,9 +1462,6 @@ class FileNode {
           mayModifyContent == other.mayModifyContent &&
           mayShare == other.mayShare &&
           shares == other.shares &&
-          vault == other.vault &&
-          isVault == other.isVault &&
-          locked == other.locked &&
           space == other.space;
 }
 
@@ -1971,7 +1908,7 @@ class SyncReport {
   /// Names of the store the folder's file system cannot hold.
   final List<String> skipped;
 
-  /// Vaults left as they are: the account's key is locked, or no member gave it the vault's key.
+  /// Vaults left as they are: this device is not in them – the account's key is locked, or no member let it in.
   final int locked;
 
   /// Nothing was done: the folder is not as it should be, and what is not in it is not taken as deleted without a

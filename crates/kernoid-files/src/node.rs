@@ -81,13 +81,7 @@ pub struct NodeInfo {
     pub accessed: Timestamp,
     pub changed: Timestamp,
     pub is_subscribed: bool,
-    /// The vault it lies in (KPR 0006, 6) – its own id for a vault's root –, the vault's public key (on the root), and
-    /// its real name, encrypted to the vault.
-    pub vault: Option<Uuid>,
-    pub vault_key: Option<Vec<u8>>,
-    pub encrypted_name: Option<Vec<u8>>,
-    /// A vault on a space (KPR 0006, 10): the space of the relay that holds it – on its directory, which holds
-    /// nothing.
+    /// A vault (KPR 0006, 6): the space of the relay that holds it – on its directory, which holds nothing.
     pub space: Option<String>,
     /// In a trash: the directory it lay in before (none if it lay at the top); its rights come from there.
     pub trashed_from: Option<Uuid>,
@@ -112,9 +106,6 @@ impl NodeInfo {
             accessed: now,
             changed: now,
             is_subscribed: true,
-            vault: None,
-            vault_key: None,
-            encrypted_name: None,
             space: None,
             trashed_from: None,
         }
@@ -136,13 +127,10 @@ pub struct NewNode {
     pub is_subscribed: bool,
     /// A directory made a vault.
     pub vault: Option<NewVault>,
-    /// Inside a vault: the real name, encrypted to it (`name` is then an id the client chose).
-    pub encrypted_name: Option<Vec<u8>>,
 }
 
 /// What makes a new directory a vault: a space of this installation's relay (KPR 0006, 10), founded by the creator, and
-/// the creator's recovery code of it encrypted to the creator's key. Nothing lies in its directory. OpenPGP vaults
-/// (KPR 0006, 6) are no longer made; those there are stay as they are.
+/// the creator's recovery code of it encrypted to the creator's key. Nothing lies in its directory.
 #[derive(Debug, Clone)]
 pub struct NewVault {
     pub space: String,
@@ -163,7 +151,6 @@ impl NewNode {
             accessed: None,
             is_subscribed: true,
             vault: None,
-            encrypted_name: None,
         }
     }
 
@@ -186,8 +173,6 @@ pub struct NodeUpdate {
     pub modified: Option<Timestamp>,
     pub accessed: Option<Timestamp>,
     pub is_subscribed: Option<bool>,
-    /// Inside a vault: the real name, encrypted anew with a rename.
-    pub encrypted_name: Option<Vec<u8>>,
 }
 
 /// What happens when a name is taken among the siblings (JMAP `onExists`).
@@ -283,22 +268,20 @@ macro_rules! node_info {
             accessed: row.accessed.to_jiff(),
             changed: row.changed.to_jiff(),
             is_subscribed: row.is_subscribed,
-            vault: row.vault_id,
-            vault_key: row.vault_key,
-            encrypted_name: row.encrypted_name,
             space: row.space_id,
             trashed_from: row.trashed_from,
         }
     }};
 }
 
-/// The vault a node lies in, if any.
-pub(crate) async fn vault_of(connection: &mut PgConnection, account: Uuid, node: Option<Uuid>) -> Result<Option<Uuid>> {
-    let Some(node) = node else { return Ok(None) };
-    Ok(sqlx::query_scalar!("SELECT vault_id FROM file_nodes WHERE id = $1 AND account_id = $2", node, account)
-        .fetch_optional(connection)
-        .await?
-        .flatten())
+/// Refuses a vault as the place of a node: it holds nothing in the file store.
+async fn outside_vaults(connection: &mut PgConnection, parent: Option<Uuid>) -> Result<()> {
+    if let Some(parent) = parent
+        && holds_vault(connection, &[parent]).await?
+    {
+        return Err(FilesError::Invalid("a vault holds nothing in the file store".into()));
+    }
+    Ok(())
 }
 
 /// The tenant's rule for vaults (KPR 0006, 8.1): `allowed`, `required` or `forbidden`.
@@ -312,53 +295,19 @@ async fn vault_rule(connection: &mut PgConnection, account: Uuid) -> Result<Stri
     .unwrap_or_else(|| "allowed".to_owned()))
 }
 
-/// Whether a node is the directory of a vault on a space, which holds nothing itself.
-async fn is_space_vault(connection: &mut PgConnection, account: Uuid, node: Option<Uuid>) -> Result<bool> {
-    let Some(node) = node else { return Ok(false) };
-    Ok(sqlx::query_scalar!(
-        r#"SELECT space_id IS NOT NULL AS "space!" FROM file_nodes WHERE id = $1 AND account_id = $2"#,
-        node,
-        account
-    )
-    .fetch_optional(connection)
-    .await?
-    .unwrap_or(false))
-}
-
-/// Checks where a node may be in respect of vaults, and returns the vault it lies in: a new vault only outside one and
-/// where the tenant allows it; inside a vault only with an encrypted name, outside only without; outside any vault only
-/// where the tenant does not require vaults.
-pub(crate) async fn placed_in_vault(
+/// Checks what a new node is in respect of vaults: it does not lie in one, is a vault only where the tenant allows them,
+/// and something else only where it does not require them.
+pub(crate) async fn check_vault(
     connection: &mut PgConnection,
     account: Uuid,
-    id: Uuid,
     parent: Option<Uuid>,
-    vault: Option<&NewVault>,
-    encrypted_name: bool,
-) -> Result<Option<Uuid>> {
-    if is_space_vault(&mut *connection, account, parent).await? {
-        return Err(FilesError::Invalid("a vault on a space holds nothing in the file store".into()));
-    }
-    let around = vault_of(&mut *connection, account, parent).await?;
-    let inside = match (vault, around) {
-        (Some(_), Some(_)) => return Err(FilesError::Invalid("a vault cannot lie in a vault".into())),
-        (Some(_), None) => {
-            if vault_rule(&mut *connection, account).await? == "forbidden" {
-                return Err(FilesError::Forbidden("the tenant does not allow vaults".into()));
-            }
-            Some(id)
-        }
-        (None, around) => around,
-    };
-    match (inside, encrypted_name) {
-        // A vault on a space: its name is in the space.
-        (Some(_), false) if vault.is_some() => Ok(inside),
-        (Some(_), false) => Err(FilesError::Invalid("a name in a vault is encrypted (kernoid:encryptedName)".into())),
-        (None, true) => Err(FilesError::Invalid("only a name in a vault is encrypted".into())),
-        (None, false) if vault_rule(&mut *connection, account).await? == "required" => {
-            Err(FilesError::Forbidden("the tenant requires files in vaults".into()))
-        }
-        _ => Ok(inside),
+    vault: bool,
+) -> Result<()> {
+    outside_vaults(&mut *connection, parent).await?;
+    match vault_rule(connection, account).await?.as_str() {
+        "forbidden" if vault => Err(FilesError::Forbidden("the tenant does not allow vaults".into())),
+        "required" if !vault => Err(FilesError::Forbidden("the tenant requires files in vaults".into())),
+        _ => Ok(()),
     }
 }
 
@@ -366,7 +315,7 @@ pub(crate) async fn placed_in_vault(
 pub(crate) async fn load(connection: &mut PgConnection, account: Uuid, ids: &[Uuid]) -> Result<Vec<NodeInfo>> {
     let rows = sqlx::query!(
         "SELECT id, parent_id, node_type, name, role, content_id, size, media_type, executable,
-                created, modified, accessed, changed, is_subscribed, vault_id, vault_key, encrypted_name, space_id,
+                created, modified, accessed, changed, is_subscribed, space_id,
                 trashed_from
          FROM file_nodes WHERE account_id = $1 AND id = ANY($2) ORDER BY id",
         account,
@@ -613,7 +562,7 @@ async fn kept(tx: &mut PgConnection, held: &Held, top: Uuid, ids: &[Uuid]) -> Re
         return Ok(true);
     }
     let found = sqlx::query!(
-        r#"SELECT bool_or(node_type <> 'directory' OR vault_id IS NOT NULL) AS "contents!",
+        r#"SELECT bool_or(node_type <> 'directory' OR space_id IS NOT NULL) AS "contents!",
                   array_agg(space_id) FILTER (WHERE space_id IS NOT NULL) AS spaces
            FROM file_nodes WHERE id = ANY($1)"#,
         ids,
@@ -634,10 +583,10 @@ pub(crate) async fn kept_below(tx: &mut PgConnection, locked: &Locked, id: Uuid)
     kept(tx, &held, id, &below).await
 }
 
-/// Whether something of a vault is among these nodes.
+/// Whether a vault is among these nodes.
 async fn holds_vault(connection: &mut PgConnection, ids: &[Uuid]) -> Result<bool> {
     Ok(sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM file_nodes WHERE id = ANY($1) AND vault_id IS NOT NULL) AS "holds!""#,
+        r#"SELECT EXISTS (SELECT 1 FROM file_nodes WHERE id = ANY($1) AND space_id IS NOT NULL) AS "holds!""#,
         ids,
     )
     .fetch_one(connection)
@@ -1000,8 +949,7 @@ pub(crate) async fn place(
                     return Ok((name, Vec::new()));
                 }
                 let node = load_one(tx, locked.account, existing).await?;
-                // What is in a vault is readable only there.
-                if node.node_type == NodeType::File && node.vault.is_none() {
+                if node.node_type == NodeType::File {
                     let destroyed = replaced(tx, locked, access, modseq, node, trash).await?;
                     return Ok((name, destroyed));
                 }
@@ -1028,7 +976,7 @@ impl Files {
         self.open(&mut tx, account).await?;
         let rows = sqlx::query!(
             "SELECT id, parent_id, node_type, name, role, content_id, size, media_type, executable,
-                    created, modified, accessed, changed, is_subscribed, vault_id, vault_key, encrypted_name, space_id,
+                    created, modified, accessed, changed, is_subscribed, space_id,
                     trashed_from
              FROM file_nodes WHERE account_id = $1 ORDER BY id",
             account,
@@ -1114,8 +1062,7 @@ impl Files {
         let (name, destroyed) =
             place(&mut tx, &mut locked, access, modseq, new.parent, new.name, None, options).await?;
         let id = Uuid::now_v7();
-        let vault =
-            placed_in_vault(&mut tx, account, id, new.parent, new.vault.as_ref(), new.encrypted_name.is_some()).await?;
+        check_vault(&mut tx, account, new.parent, new.vault.is_some()).await?;
         if let Some(NewVault { space, .. }) = &new.vault {
             // A space of kernoid's own at this relay, founded by whoever makes the vault, and not a vault yet.
             let founded = sqlx::query_scalar!(
@@ -1144,8 +1091,8 @@ impl Files {
         sqlx::query!(
             "INSERT INTO file_nodes (id, account_id, parent_id, node_type, name, content_id, size, media_type,
                                      executable, created, modified, accessed, is_subscribed, vault_id,
-                                     encrypted_name, space_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+                                     space_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
             id,
             account,
             new.parent,
@@ -1159,8 +1106,7 @@ impl Files {
             modified.to_sqlx(),
             new.accessed.unwrap_or(now).to_sqlx(),
             new.is_subscribed,
-            vault,
-            new.encrypted_name,
+            new.vault.as_ref().map(|_| id),
             new.vault.as_ref().map(|vault| vault.space.as_str()),
         )
         .execute(&mut *tx)
@@ -1216,8 +1162,7 @@ impl Files {
         };
         let name = update.name.unwrap_or_else(|| node.name.clone());
         let moved = parent != node.parent;
-        // In a vault the encrypted name is the name.
-        let renamed = moved || name != node.name || update.encrypted_name.is_some();
+        let renamed = moved || name != node.name;
         let content_changes = update.content.is_some()
             || media_type.is_some()
             || update.executable.is_some()
@@ -1273,27 +1218,13 @@ impl Files {
             if !to_trash {
                 check_parent(&mut tx, access, parent, height).await?;
             }
-            // What lies in a vault stays in it – or goes to the Trash, and back –, and a vault's root stays outside any
-            // other (KPR 0006, 6).
-            let around = vault_of(&mut tx, account, parent).await?;
-            let fits = to_trash
-                || match node.vault {
-                    Some(vault) if vault == id => around.is_none(),
-                    Some(vault) => around == Some(vault),
-                    None => around.is_none(),
-                };
-            if !fits {
-                return Err(FilesError::Invalid("nothing moves into, out of or between vaults".into()));
-            }
-        }
-        if update.encrypted_name.is_some() && node.vault.is_none() {
-            return Err(FilesError::Invalid("only a name in a vault is encrypted".into()));
+            outside_vaults(&mut tx, parent).await?;
         }
         let above = if moved { rights_ancestors(&mut tx, id).await? } else { Vec::new() };
         let modseq = locked.next_modseq(&mut tx).await?;
         let (name, destroyed) = if to_trash {
             let sees_all = access.owned || access.store.contains(Rights::READ);
-            let name = if node.encrypted_name.is_some() { name } else { name_in_trash(access, name) };
+            let name = name_in_trash(access, name);
             let options = if sees_all && !update.trash {
                 *options
             } else {
@@ -1322,7 +1253,7 @@ impl Files {
                     size = coalesce($6, size), media_type = coalesce($7, media_type),
                     executable = coalesce($8, executable), modified = coalesce($9, modified),
                     accessed = coalesce($10, accessed), is_subscribed = coalesce($11, is_subscribed),
-                    encrypted_name = coalesce($12, encrypted_name), changed = now()
+                    changed = now()
              WHERE id = $1 AND account_id = $2",
             id,
             account,
@@ -1335,7 +1266,6 @@ impl Files {
             modified.map(|t| t.to_sqlx()),
             update.accessed.map(|t| t.to_sqlx()),
             is_subscribed,
-            update.encrypted_name,
         )
         .execute(&mut *tx)
         .await?;
@@ -1384,9 +1314,6 @@ impl Files {
         locked.guard_node(tx, access, node.id, true).await?;
         locked.guard_members(tx, access, node.parent).await?;
         locked.guard_node(tx, access, target.id, false).await?;
-        if node.vault != target.vault {
-            return Err(FilesError::Invalid("nothing moves into, out of or between vaults".into()));
-        }
         content::clean(tx, node.id).await?;
         let mut prefixes = content::prefixes_below(tx, node.id).await?;
         prefixes.extend(content::prefixes_below(tx, target.id).await?);

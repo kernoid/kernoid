@@ -10,7 +10,7 @@ use crate::{
     FileAccess, Files, FilesError, Result,
     changes::{Change, record},
     check_name,
-    node::{check_parent, placed_in_vault, sibling},
+    node::{check_parent, check_vault, sibling},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,10 +34,10 @@ async fn reachable(
         r#"WITH RECURSIVE tree AS (
                SELECT id, parent_id, name FROM file_nodes
                WHERE account_id = $1 AND parent_id IS NULL AND node_type = 'directory'
-                 AND role IS NULL AND vault_id IS NULL
+                 AND role IS NULL AND space_id IS NULL
                UNION ALL
                SELECT n.id, n.parent_id, n.name FROM file_nodes n JOIN tree ON n.parent_id = tree.id
-               WHERE n.account_id = $1 AND n.node_type = 'directory' AND n.role IS NULL AND n.vault_id IS NULL)
+               WHERE n.account_id = $1 AND n.node_type = 'directory' AND n.role IS NULL AND n.space_id IS NULL)
            SELECT id AS "id!", parent_id AS parent, name AS "name!" FROM tree
            WHERE ($2::uuid IS NULL OR id = $2) AND ($3::uuid IS NULL OR id > $3) ORDER BY id LIMIT $4"#,
         store,
@@ -80,7 +80,7 @@ impl Files {
         if let Some(existing) = sibling(&mut *connection, store, parent, name, None, false).await? {
             return Err(FilesError::AlreadyExists(existing));
         }
-        placed_in_vault(&mut *connection, store, id, parent, None, false).await?;
+        check_vault(&mut *connection, store, parent, false).await?;
         let modseq = locked.next_modseq(&mut *connection).await?;
         sqlx::query!(
             "INSERT INTO file_nodes (id, account_id, parent_id, node_type, name, created, modified, accessed)

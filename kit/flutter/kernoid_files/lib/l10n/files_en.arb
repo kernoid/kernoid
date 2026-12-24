@@ -116,9 +116,6 @@
   "newVaultHint": "New vault – only those it is shared with can read what is in it",
   "vaultLocked": "Unlock your key to read what is in vaults.",
   "lockedVault": "Locked vault",
-  "lockedFolder": "Encrypted folder",
-  "lockedFile": "Encrypted file",
-  "vaultMoveNo": "Nothing moves into or out of a vault – only into the trash.",
   "vaultKeysWaiting": "These can open the vault once they have a key of their own and you share it again: {names}",
   "@vaultKeysWaiting": {
     "placeholders": {
@@ -222,7 +219,7 @@
   },
   "fileProviderTitle": "Files in Finder",
   "fileProviderTitleIos": "Files in the Files app",
-  "fileProviderHint": "Your stores as places of the system's file manager: files appear before they are downloaded and open when you need them. It has a login of its own – you sign in once more in the browser. Vaults stay locked there.",
+  "fileProviderHint": "Your stores as places of the system's file manager: files appear before they are downloaded and open when you need them. It has a login of its own – you sign in once more in the browser. A vault opens there once you have opened it in the app.",
   "fileProviderOn": "Turn on",
   "fileProviderUpdate": "Update the stores",
   "fileProviderOff": "Turn off",
@@ -235,9 +232,6 @@
     }
   },
   "vaultWaiting": "No member has given you access to this vault yet. Once one shares it with you again, it opens here.",
-  "vaultMoveOnto": "Move onto a space",
-  "vaultMoveOntoConfirm": "Copy this vault into a new one beside it, kept end to end with post-quantum keys? The old vault stays until you remove it.",
-  "vaultMoved": "Copied into a new vault. Check it, then remove the old one.",
   "vaultTrash": "Trash of the vault",
   "vaultTrashHide": "Back to the vault",
   "vaultRestore": "Restore",

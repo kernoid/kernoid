@@ -14,8 +14,7 @@
 //! processes renewing one login would end it. Its renewals come back as `kept` in the next answer – in `ok` or in
 //! `error` – and the shell keeps the newest. A shell whose instances may run in several processes (Apple's File Provider: one per domain) opens
 //! with `renew: false`: nothing is renewed in the background, a call answers `unauthorized` when the access token has
-//! expired, and the shell opens again – under a lock of its own – with the newest kept login. OpenPGP vaults stay locked
-//! in the shells (**OPEN**: the account's key from a `device:` copy in the platform's key store, plan section 6); vaults
+//! expired, and the shell opens again – under a lock of its own – with the newest kept login. Vaults
 //! on spaces are shown and changed as in the app, the shell a device of its own in each (`spaces`).
 //!
 //! Operations: `open {kept, renew}` (or `{server, address, password}` with an app password; `vaults: {store, codes,
@@ -319,9 +318,9 @@ fn item_in(n: &files::FileNode, inherited: Option<files::Rights>) -> Value {
         "version": format!("{}|{}|{}", n.blob_id.as_deref().unwrap_or("-"), n.parent_id.as_deref().unwrap_or("-"), n.name),
         "rights": { "read": r.may_read, "add": r.may_add_children, "rename": r.may_rename, "delete": r.may_delete,
                     "write": r.may_modify_content },
-        "vault": n.vault,
-        // In a vault the name is an id and the content ciphertext: shown as locked, not opened (OPEN).
-        "locked": n.vault.is_some(),
+        "vault": n.space.as_ref().map(|_| &n.id),
+        // A vault's name is an id until the shell is in it ([`named`]).
+        "locked": n.space.is_some(),
     })
 }
 
@@ -344,7 +343,7 @@ async fn changes(
     let Some(shell) = shell else { return store_changes(client, store, since).await };
     let snapshot = files::snapshot(client, store).await?;
     let mut inside = Vec::new();
-    for vault in snapshot.nodes.iter().filter(|n| n.space.is_some() && n.vault.as_deref() == Some(n.id.as_str())) {
+    for vault in snapshot.nodes.iter().filter(|n| n.space.is_some()) {
         if shell.ready(client, vault).await {
             inside.extend(spaces::all(shell, vault).await?);
         }
@@ -432,7 +431,7 @@ async fn trash_come_to_light(
 /// A vault on a space the shell has: named as in its space, open.
 async fn named(client: &Client, shell: Option<&spaces::ShellSpaces>, n: &files::FileNode, value: &mut Value) {
     let Some(shell) = shell else { return };
-    if n.space.is_none() || n.vault.as_deref() != Some(n.id.as_str()) || !shell.ready(client, n).await {
+    if n.space.is_none() || !shell.ready(client, n).await {
         return;
     }
     if let Ok(Some(name)) = shell.vaults.name(n).await {
@@ -459,7 +458,7 @@ async fn in_space(
         None => match parent {
             Some(parent) if matches!(op, "list" | "create") => {
                 let n = node(client, store, parent).await?;
-                (n.space.is_some() && n.vault.as_deref() == Some(n.id.as_str())).then(|| (n.id.clone(), None))
+                (n.space.is_some()).then(|| (n.id.clone(), None))
             }
             _ => None,
         },
@@ -540,9 +539,6 @@ async fn in_space(
 async fn fetch(client: &Client, request: &Value) -> Result<Value, KernoidError> {
     let (store, id, to) = (text(request, "store")?, text(request, "id")?, text(request, "to")?);
     let n = node(client, store, id).await?;
-    if n.vault.is_some() {
-        return Err(error("the item lies in a vault, which the file manager cannot open yet"));
-    }
     let blob = n.blob_id.as_deref().ok_or_else(|| error("a folder has no content"))?;
     let mut file = tokio::fs::File::create(to).await.map_err(|e| error(&e.to_string()))?;
     let kind = n.media_type.as_deref().unwrap_or("application/octet-stream");
@@ -581,8 +577,8 @@ async fn create(client: &Client, request: &Value) -> Result<Value, KernoidError>
 async fn modify(client: &Client, request: &Value) -> Result<Value, KernoidError> {
     let (store, id) = (text(request, "store")?, text(request, "id")?);
     let mut n = node(client, store, id).await?;
-    if n.vault.is_some() {
-        return Err(error("the item lies in a vault, which the file manager cannot change yet"));
+    if n.space.is_some() {
+        return Err(error("a vault is renamed and moved in the app"));
     }
     let mut update = serde_json::Map::new();
     if let Some(name) = optional(request, "name").filter(|name| *name != n.name) {

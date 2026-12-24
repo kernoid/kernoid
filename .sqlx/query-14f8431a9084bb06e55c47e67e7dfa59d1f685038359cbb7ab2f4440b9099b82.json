@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH RECURSIVE tree AS (\n               SELECT id, 0 AS level FROM file_nodes WHERE id = $1 AND account_id = $2\n               UNION ALL\n               SELECT n.id, tree.level + 1 FROM file_nodes n JOIN tree ON n.parent_id = tree.id)\n           SELECT n.id, n.parent_id, tree.level AS \"level!\", n.node_type = 'directory' AS \"directory!\", n.name,\n                  n.changed, n.vault_id, n.encrypted_name IS NOT NULL AS \"encrypted_name!\", n.content_id,\n                  coalesce(n.size, 0) AS \"size!\", c.prefix AS \"prefix?\", c.malware AS \"malware?\"\n           FROM tree JOIN file_nodes n ON n.id = tree.id LEFT JOIN file_contents c ON c.id = n.content_id\n           ORDER BY tree.level, n.id",
+  "query": "WITH RECURSIVE tree AS (\n               SELECT id, 0 AS level FROM file_nodes WHERE id = $1 AND account_id = $2\n               UNION ALL\n               SELECT n.id, tree.level + 1 FROM file_nodes n JOIN tree ON n.parent_id = tree.id)\n           SELECT n.id, n.parent_id, tree.level AS \"level!\", n.node_type = 'directory' AS \"directory!\", n.name,\n                  n.changed, n.space_id IS NOT NULL AS \"vault!\", n.content_id,\n                  coalesce(n.size, 0) AS \"size!\", c.prefix AS \"prefix?\", c.malware AS \"malware?\"\n           FROM tree JOIN file_nodes n ON n.id = tree.id LEFT JOIN file_contents c ON c.id = n.content_id\n           ORDER BY tree.level, n.id",
   "describe": {
     "columns": [
       {
@@ -61,23 +61,12 @@
       },
       {
         "ordinal": 6,
-        "name": "vault_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "file_nodes",
-            "name": "vault_id"
-          }
-        }
-      },
-      {
-        "ordinal": 7,
-        "name": "encrypted_name!",
+        "name": "vault!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 8,
+        "ordinal": 7,
         "name": "content_id",
         "type_info": "Uuid",
         "origin": {
@@ -88,13 +77,13 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "size!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 10,
+        "ordinal": 9,
         "name": "prefix?",
         "type_info": "Text",
         "origin": {
@@ -105,7 +94,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 10,
         "name": "malware?",
         "type_info": "Text",
         "origin": {
@@ -129,7 +118,6 @@
       null,
       false,
       false,
-      true,
       null,
       true,
       null,
@@ -137,5 +125,5 @@
       true
     ]
   },
-  "hash": "92a20e68f10502b6cec47542966d0cecbc115f3a263b6fefb2cd9937f16bf466"
+  "hash": "14f8431a9084bb06e55c47e67e7dfa59d1f685038359cbb7ab2f4440b9099b82"
 }

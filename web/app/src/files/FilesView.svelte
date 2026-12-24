@@ -12,8 +12,6 @@
     Folder,
     FolderLock,
     FolderPlus,
-    FolderSync,
-    Lock,
     HardDrive,
     History,
     Link,
@@ -61,7 +59,6 @@
   import Unlock from "../e2e/Unlock.svelte";
   import { toast } from "../ui/toasts.svelte.js";
   import { drop, newDirectoryIn, uploadAll } from "./into.js";
-  import { inVault, renameIn, saveFrom } from "./vault.js";
   import * as spaces from "./spaces.js";
   import SpaceVault from "./SpaceVault.svelte";
   import VersionsDialog from "./VersionsDialog.svelte";
@@ -131,7 +128,6 @@
   });
   /** The names of vaults on spaces this page has opened, by their directory's id – the store knows only ids. */
   let spaceNames = $state<Record<string, string>>({});
-  let note = $state<string>();
 
   // The names of vaults on spaces in the list, once the key is unlocked.
   $effect(() => {
@@ -166,8 +162,6 @@
 
   // Whether the account's key is unlocked here: vaults need it.
   void refreshE2e(jmap).catch(() => undefined);
-  /** The vault the directory shown lies in, if any. */
-  const vaultHere = $derived(trail.value?.at(-1)?.["kernoid:vault"] ?? null);
 
   // Of somebody else's store only a trash that shows, with what one deleted, has its role.
   const inTrash = $derived((trail.value ?? []).some((node) => node.role === "trash"));
@@ -214,16 +208,6 @@
     void run(async () => void (await spaces.create(jmap, target.account, target.directory, name.trim())));
   }
 
-  async function moveOnto(node: FileNode): Promise<void> {
-    const at = account;
-    const question = t("Copy this vault into a new one beside it, kept end to end with post-quantum keys? The old vault stays until you remove it.");
-    if (!(await sure(question, t("Copy into a new vault"), { danger: false }))) return;
-    void run(async () => {
-      await spaces.moveVault(jmap, at, node);
-      note = t("Copied into a new vault. Check it, then remove the old one.");
-    });
-  }
-
   async function renameNode(node: FileNode): Promise<void> {
     const at = account;
     if (node["kernoid:space"]) {
@@ -237,8 +221,7 @@
     }
     const name = await ask(t("New name"), node.name);
     if (!name?.trim() || name.trim() === node.name) return;
-    if (inVault(node)) void run(() => renameIn(jmap, at, node, name.trim()));
-    else void run(() => rename(jmap, at, node, name.trim()));
+    void run(() => rename(jmap, at, node, name.trim()));
   }
 
   async function remove(node: FileNode): Promise<void> {
@@ -353,7 +336,7 @@
         </button>
         {#if !inTrash && here.mayAddChildren}
           <button type="button" disabled={busy} onclick={() => void newDirectory()}><Icon icon={FolderPlus} size={17} />{t("New folder")}</button>
-          {#if !vaultHere && e2e.available && spaces.available(jmap) && e2e.settings?.policy.vaults !== "forbidden"}
+          {#if e2e.available && spaces.available(jmap) && e2e.settings?.policy.vaults !== "forbidden"}
             <button
               type="button"
               disabled={busy || !e2e.unlocked}
@@ -369,7 +352,6 @@
       </div>
     </div>
     <Failure error={error ?? list.error ?? trail.error} />
-    {#if note}<p class="pad small">{note}</p>{/if}
     {#if e2e.available && current() && !e2e.unlocked}
       <div class="pad">
         <p class="muted small">{t("Vaults open – and new ones can be made – once your key is unlocked on this page.")}</p>
@@ -405,22 +387,12 @@
                     else open(account, node.id);
                   }}
                 >
-                  {#if node.role === "trash"}<Icon icon={Trash2} size={18} />{:else if inVault(node)}<Icon icon={FolderLock} size={18} />{:else}<Icon icon={Folder} size={18} />{/if}
-                  {node.locked ? t("Encrypted folder") : label(node)}
+                  {#if node.role === "trash"}<Icon icon={Trash2} size={18} />{:else if node["kernoid:space"]}<Icon icon={FolderLock} size={18} />{:else}<Icon icon={Folder} size={18} />{/if}
+                  {label(node)}
                 </button>
                 {#if Object.keys(node.shareWith ?? {}).length > 0}
                   <span class="muted small"> · {t("Shared")}</span>
                 {/if}
-              {:else if node.blobId && inVault(node)}
-                <button
-                  type="button"
-                  class="quiet file"
-                  disabled={node.locked}
-                  data-tip={t("Decrypted here and saved")}
-                  onclick={() => void run(() => saveFrom(jmap, account, node, downloadPath(jmap, account, node.blobId ?? "", "encrypted", "application/octet-stream")))}
-                >
-                  <Icon icon={Lock} size={15} /><FileIcon name={node.name} type={node.mediaType} />{node.locked ? t("Encrypted file") : node.name}
-                </button>
               {:else if node.blobId}
                 <button type="button" class="quiet file" onclick={() => (viewing = node)}>
                   <FileIcon name={node.name} type={node.mediaType} />{node.name}
@@ -429,29 +401,26 @@
                 <span class="file"><FileIcon name={node.name} type={node.mediaType} />{node.name}</span>
               {/if}
             </td>
-            <td class="muted small">{node.size == null || inVault(node) ? "" : formatSize(node.size, locale)}</td>
+            <td class="muted small">{node.size == null ? "" : formatSize(node.size, locale)}</td>
             <td class="muted small">{node.modified ? when(node.modified) : ""}</td>
             <td class="end">
               {#if !node.role}
-                {#if node["kernoid:vaultKey"] && !node.locked && e2e.unlocked && spaces.available(jmap)}
-                  <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Move onto a space")} data-tip={t("Move onto a space")} onclick={() => moveOnto(node)}><Icon icon={FolderSync} size={17} /></button>
+                {#if isDirectory(node) && rights.mayShare}
+                  <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Share")} data-tip={t("Share")} onclick={() => (sharing = node)}><Icon icon={Share2} size={17} /></button>
                 {/if}
-                {#if isDirectory(node) && rights.mayShare && (!inVault(node) || node["kernoid:vaultKey"] || node["kernoid:space"])}
-                  <button type="button" class="quiet icon small" disabled={busy || node.locked} aria-label={t("Share")} data-tip={t("Share")} onclick={() => (sharing = node)}><Icon icon={Share2} size={17} /></button>
-                {/if}
-                <!-- Links, versions and copies of what is in a vault are not offered yet (KPR 0006, OPEN). -->
-                {#if rights.mayShare && linksAvailable(jmap) && !inVault(node)}
+                <!-- A vault takes no links and is not copied (KPR 0006, 6). -->
+                {#if rights.mayShare && linksAvailable(jmap) && !node["kernoid:space"]}
                   <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Link")} data-tip={t("Link")} onclick={() => (linking = node)}><Icon icon={Link} size={17} /></button>
                 {/if}
-                {#if !isDirectory(node) && rights.mayRead && !inVault(node)}
+                {#if !isDirectory(node) && rights.mayRead}
                   <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Versions")} data-tip={t("Versions")} onclick={() => (history = node)}><Icon icon={History} size={17} /></button>
                 {/if}
-                {#if rights.mayRead && !inVault(node)}
+                {#if rights.mayRead && !node["kernoid:space"]}
                   <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Copy or move")} data-tip={t("Copy or move")} onclick={() => (copying = node)}>
                     <Icon icon={Copy} size={17} />
                   </button>
                 {/if}
-                {#if rights.mayRename && !node.locked && (!node["kernoid:space"] || e2e.unlocked)}
+                {#if rights.mayRename && (!node["kernoid:space"] || e2e.unlocked)}
                   <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Rename")} data-tip={t("Rename")} onclick={() => void renameNode(node)}><Icon icon={Pencil} size={17} /></button>
                 {/if}
                 {#if rights.mayDelete}

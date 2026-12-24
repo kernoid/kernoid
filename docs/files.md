@@ -59,11 +59,11 @@ tenant. Rights add up down the tree: what is granted on a folder holds for every
 ## Vaults
 
 A **vault** is a directory whose content only its members can read – not the operator, not kernoid
-([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md), 10). It needs the account's key (see
+([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md), 6 and 10). It needs the account's key (see
 [Mail]({{ '/mail/' | relative_url }}), End-to-end encryption) unlocked in the web app, and the tenant must allow it
 (Administration → Settings; `required` means nothing may be kept outside vaults).
 
-Every new vault is a **space** of kernoid's relay: the vault's directory in the file store only names its space
+A vault is a **space** of kernoid's relay: the vault's directory in the file store only names its space
 (`kernoid:space`) and holds nothing; directories, files, names and versions live in the space, end to end encrypted
 with post-quantum keys, and kernoid does not even see how many files there are or how they are named. Each member
 account gets a recovery code of the space, encrypted to its key; every device of the account comes in with it. Ending
@@ -72,35 +72,24 @@ browser's storage of the page; a new browser comes in with the account's code. T
 on wherever files are) – without it no vault can be made –, and making one needs a login by token or the web app, not
 an app password.
 
-Sharing such a vault follows the level of each share: reading, editing, or editing and sharing on – changing it,
+Sharing a vault follows the level of each share: reading, editing, or editing and sharing on – changing it,
 the member comes in again at the new level by themselves. The terminal app and the folders the apps keep in step
 (**Folders on this computer**) open these vaults too; there, deleting moves into the vault's own trash.
 
 Sharing with a group makes each of its members a member; a share changed in the administration reaches the vault the
 next time someone who may share opens it. Someone who may only read is offered nothing to change. What a device keeps
 of its vaults is sealed with a key of the system's key store – in the browser, with a key the browser does not let out.
-Finder, the Files app on Android and Explorer show what is in such vaults once the app has opened them.
+Finder, the Files app on Android and Explorer show what is in vaults once the app has opened them.
+
+What lies in the vault stays in it: nothing moves or is copied into or out of it, a vault takes no links, and the
+content search and WebDAV leave vaults out.
+
+**Over JMAP**, a vault is a directory with `kernoid:space`; `kernoid:newVault` (`space`, `sealed`) makes one.
+`VaultKey/get` (the caller's recovery code and who has one) and `VaultKey/set` (`members/<account id>`) carry the
+members' codes.
 
 {: .note }
-OPEN: on Apple's systems, Finder shows vaults on spaces only once the app is signed with a team (its app group).
-
-### OpenPGP vaults
-
-Vaults made with kernoid 0.9 and earlier may still be **OpenPGP vaults**
-([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md), 6): the vault has a key of
-its own; kernoid keeps its public key, and its secret key encrypted to each member's key. They can no longer be made –
-in no app, nor over JMAP –, but open, take files and are shared as before. **Move onto a space** in the web app and
-kernoid's apps copies one into a new vault beside it and keeps the old one until it is removed.
-
-- kernoid sees ids like `k-…` instead of names, sizes, and how the directories lie in each other.
-- **Sharing** gives the people shared with – a group's members among them – the vault's key, wrapped for their keys.
-  Someone without a key of their own waits: share again once they have one.
-- What lies in the vault stays in it: nothing moves or is copied into, out of or between vaults, except into the Trash
-  and back. WebDAV does not show vaults; the content search, links and versions in the app leave them out. Someone who
-  leaves keeps what they had: there is no new vault key.
-- **JMAP:** `kernoid:vault`, `kernoid:vaultKey`, `kernoid:encryptedName` on nodes; `VaultKey/get` (the caller's wrapped
-  key and who has one) and `VaultKey/set` (`members/<account id>`), which carry the recovery codes of vaults on spaces
-  too. `kernoid:newVault` takes `space` and `sealed` only.
+OPEN: on Apple's systems, Finder shows vaults only once the app is signed with a team (its app group).
 
 ## Search and the trash
 

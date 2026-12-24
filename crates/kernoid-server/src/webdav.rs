@@ -196,7 +196,7 @@ fn resolve<'a>(view: &'a View, names: &[String]) -> std::result::Result<Option<&
     for name in names {
         let next = view
             .nodes()
-            .find(|node| node.parent == parent.map(|parent| parent.id) && &node.name == name && node.vault.is_none())
+            .find(|node| node.parent == parent.map(|parent| parent.id) && &node.name == name && node.space.is_none())
             .ok_or(StatusCode::NOT_FOUND)?;
         parent = Some(next);
     }
@@ -204,7 +204,7 @@ fn resolve<'a>(view: &'a View, names: &[String]) -> std::result::Result<Option<&
 }
 
 fn children(view: &View, parent: Option<Uuid>) -> Vec<&NodeInfo> {
-    kernoid_files::copy::children(view, parent).into_iter().filter(|node| node.vault.is_none()).collect()
+    kernoid_files::copy::children(view, parent).into_iter().filter(|node| node.space.is_none()).collect()
 }
 
 /// The names from the top of the store down to a node.

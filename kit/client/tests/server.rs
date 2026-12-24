@@ -8,9 +8,6 @@ use std::time::Duration;
 use kernoid_client::attachments::{self, Of};
 use kernoid_client::{Client, FILENODE, MAIL, Options, account, contacts, files, mail, notifications, push, tasks};
 
-#[path = "support/old_vault.rs"]
-mod old_vault;
-
 async fn client() -> Option<Client> {
     let server = std::env::var("KERNOID_TEST_SERVER").ok()?;
     let address = std::env::var("KERNOID_TEST_ADDRESS").expect("KERNOID_TEST_ADDRESS");
@@ -542,7 +539,7 @@ async fn folders_made_renamed_moved_emptied_and_removed() {
 }
 
 #[tokio::test]
-async fn a_vault_keeps_names_and_contents_from_the_server() {
+async fn what_is_encrypted_is_read_with_the_account_s_key() {
     use kernoid_client::e2e::E2e;
     let Some(client) = client().await else { return };
     let mut e2e = E2e::load(&client).await.unwrap();
@@ -553,62 +550,10 @@ async fn a_vault_keeps_names_and_contents_from_the_server() {
     let code = e2e.setup(&client, kernoid_crypt::openpgp::Kind::Pqc).await.unwrap();
     let account = client.primary(FILENODE).unwrap();
 
-    let address = std::env::var("KERNOID_TEST_ADDRESS").unwrap();
-    let Some(vault) = old_vault::openpgp_vault(&client, &mut e2e, &address, "Geheim").await else { return };
-    e2e.create_directory_in(&client, &account, &vault, &vault, "Verträge").await.unwrap();
-    let dir = std::env::temp_dir().join(format!("kernoid-client-vault-{}", std::process::id()));
-    tokio::fs::create_dir_all(&dir).await.unwrap();
-    let path = dir.join("Brief.txt");
-    tokio::fs::write(&path, "nur für Mitglieder").await.unwrap();
-    e2e.upload_into(&client, &account, &vault, &vault, &path, None, |_, _| {}).await.unwrap();
-
-    // The server sees ids and ciphertext only.
-    let mut top = files::children(&client, &account, None).await.unwrap();
-    let mut inside = files::children(&client, &account, Some(&vault)).await.unwrap();
-    assert!(top.iter().chain(&inside).all(|n| n.name != "Geheim" && n.name != "Verträge" && n.name != "Brief.txt"));
-    let file = inside.iter().find(|n| !n.is_directory()).unwrap().clone();
-    let mut raw = Vec::new();
-    let blob = file.blob_id.as_deref().unwrap();
-    client.download(&account, blob, "x", "application/octet-stream", &mut raw, &mut |_, _| {}).await.unwrap();
-    assert!(!String::from_utf8_lossy(&raw).contains("Mitglieder"));
-
-    // With the key: the real names and the content.
-    e2e.open_names(&client, &account, &mut top).await;
-    e2e.open_names(&client, &account, &mut inside).await;
-    assert!(top.iter().any(|n| n.name == "Geheim" && n.vault.as_deref() == Some(vault.as_str()) && !n.locked));
-    let mut names: Vec<_> = inside.iter().map(|n| n.name.as_str()).collect();
-    names.sort();
-    assert_eq!(names, ["Brief.txt", "Verträge"]);
-    let file = inside.iter().find(|n| n.name == "Brief.txt").unwrap();
-    assert_eq!(e2e.download_from(&client, &account, file).await.unwrap(), "nur für Mitglieder".as_bytes());
-
-    // Renamed; locked, the names are ids again – and come back with the recovery code.
-    e2e.rename_in(&client, &account, file, "Antwort.txt").await.unwrap();
-    e2e.lock();
-    let mut again = files::children(&client, &account, Some(&vault)).await.unwrap();
-    e2e.open_names(&client, &account, &mut again).await;
-    assert!(again.iter().all(|n| n.locked));
-    e2e.unlock(&code).unwrap();
-    e2e.open_names(&client, &account, &mut again).await;
-    assert!(again.iter().any(|n| n.name == "Antwort.txt" && !n.locked));
-
-    // No new one is made: the server takes a vault on a space alone (KPR 0006, 10).
-    let create = serde_json::json!({ "create": { "v": { "@type": "Directory", "parentId": null, "name": "k-new",
-        "kernoid:encryptedName": "YQ==", "kernoid:newVault": { "publicKey": "YQ==", "sealed": "YQ==" } } } });
-    let made =
-        client.set(&[FILENODE, kernoid_client::e2e::OPENPGP], "FileNode", &account, create, serde_json::json!({}));
-    assert!(made.await.is_err());
-
     encrypted_tasks(&client, &mut e2e, &code).await;
     encrypted_events_and_contacts(&client, &mut e2e, &code).await;
 
-    // Nothing moves out of a vault.
-    let moved = files::move_to(&client, &account, &file.id, None).await;
-    assert!(moved.is_err(), "{moved:?}");
-    tokio::fs::remove_dir_all(&dir).await.unwrap();
-
-    let old = top.into_iter().find(|n| n.id == vault).unwrap();
-    vaults_on_spaces(&mut e2e, &account, &old).await;
+    vaults(&mut e2e, &account).await;
 }
 
 /// A client logged in by a session token – what the relay takes to found a space.
@@ -660,9 +605,9 @@ async fn rest(
     response.json(1 << 20).await.unwrap_or(serde_json::Value::Null)
 }
 
-/// Vaults on spaces (KPR 0006, 10): the OpenPGP vault moves onto a space, Alice's second device comes in with her
+/// Vaults (KPR 0006, 6): Alice makes one, the server sees nothing of it, Alice's second device comes in with her
 /// code, Carol is made a member and removed again.
-async fn vaults_on_spaces(e2e: &mut kernoid_client::e2e::E2e, account: &str, old: &files::FileNode) {
+async fn vaults(e2e: &mut kernoid_client::e2e::E2e, account: &str) {
     use kernoid_client::e2e::{E2e, Vaults, relay_url};
     let address = std::env::var("KERNOID_TEST_ADDRESS").unwrap();
     let Ok(carol_address) = std::env::var("KERNOID_TEST_SPACE_ADDRESS") else { return };
@@ -670,10 +615,12 @@ async fn vaults_on_spaces(e2e: &mut kernoid_client::e2e::E2e, account: &str, old
     assert!(relay_url(&alice).is_some(), "the server names the relay of vaults");
     let laptop = Vaults::in_memory("Alice's laptop").unwrap();
 
-    // The OpenPGP vault, copied onto a space beside it: names, directories, contents.
-    let moved = laptop.move_vault(&alice, e2e, account, old).await.unwrap();
-    let node = files::children(&alice, account, None).await.unwrap().into_iter().find(|n| n.id == moved).unwrap();
-    assert!(node.space.is_some() && node.name.starts_with("k-") && node.encrypted_name.is_none(), "{node:?}");
+    let made = laptop.create(&alice, e2e, account, None, "Geheim").await.unwrap();
+    let node = files::children(&alice, account, None).await.unwrap().into_iter().find(|n| n.id == made).unwrap();
+    assert!(node.space.is_some() && node.name.starts_with("k-"), "{node:?}");
+    laptop.make_directory(&node, None, "Verträge").await.unwrap();
+    let text = "nur für Mitglieder".as_bytes().to_vec();
+    laptop.put_file(&node, None, "Antwort.txt", text, None, None, None).await.unwrap();
     assert_eq!(laptop.name(&node).await.unwrap().as_deref(), Some("Geheim"));
     let top = laptop.list(&node, None).await.unwrap();
     let names: Vec<(&str, bool)> = top.iter().map(|e| (e.name.as_str(), e.directory)).collect();
@@ -760,13 +707,6 @@ async fn vaults_on_spaces(e2e: &mut kernoid_client::e2e::E2e, account: &str, old
             rest(&token, kernoid_http::Method::POST, "/v1/groups", Some(serde_json::json!({ "name": "Team" }))).await;
         let group = group["id"].as_str().unwrap().to_owned();
         rest(&token, kernoid_http::Method::PUT, &format!("/v1/groups/{group}/members/{dave_id}"), None).await;
-        // The OpenPGP vault: Dave gets its key through the group.
-        files::share(&alice, account, &old.id, &[(group.clone(), files::Level::Read)]).await.unwrap();
-        let team = files::principals(&alice, &[group.as_str()]).await.unwrap();
-        assert!(e2e.give_vault_keys(&alice, account, &old.id, &team).await.unwrap().is_empty(), "nobody waits");
-        let mut seen = files::children(&dave, account, Some(&old.id)).await.unwrap();
-        dave_e2e.open_names(&dave, account, &mut seen).await;
-        assert!(seen.iter().any(|n| n.name == "Antwort.txt" && !n.locked), "{seen:?}");
         let shares = [(principal.id.clone(), files::Level::Edit), (group.clone(), files::Level::Read)];
         files::share(&alice, account, &node.id, &shares).await.unwrap();
         assert!(laptop.reconcile(&alice, e2e, account, &node).await.unwrap().is_empty(), "nobody waits");

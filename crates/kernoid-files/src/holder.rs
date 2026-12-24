@@ -65,8 +65,7 @@ impl FilesHolder {
             return Ok(());
         }
         let nodes = sqlx::query!(
-            r#"SELECT id, parent_id, node_type, name, role, content_id, created, modified, encrypted_name, vault_key,
-                      vault_id, space_id
+            r#"SELECT id, parent_id, node_type, name, role, content_id, created, modified, space_id
                FROM file_nodes WHERE account_id = $1 ORDER BY id"#,
             account,
         )
@@ -137,10 +136,7 @@ impl FilesHolder {
                     "role": node.role,
                     "created": node.created.to_jiff(),
                     "modified": node.modified.to_jiff(),
-                    // In a vault: what is exported is ciphertext, and so is the name.
-                    "vault": node.vault_id,
-                    "vault_key": node.vault_key.as_deref().map(hex),
-                    "encrypted_name": node.encrypted_name.as_deref().map(hex),
+                    // A vault: what it holds is on the relay.
                     "space": node.space_id,
                     "contents": written.remove(&node.id).unwrap_or_default(),
                 })
@@ -180,10 +176,6 @@ impl FilesHolder {
         out.ready().await;
         Ok(failed)
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 impl Holder for FilesHolder {

@@ -116,14 +116,8 @@ fn node_object(node: &NodeInfo, view: &View, shares: &Shares, properties: Option
     put("modified", utc(node.modified));
     put("accessed", utc(node.accessed));
     put("changed", utc(node.changed));
-    if node.vault.is_some() {
-        let b64 = |bytes: &Option<Vec<u8>>| {
-            bytes.as_deref().map_or(Value::Null, |b| json!(kernoid_codec::base64::STANDARD.encode(b)))
-        };
-        put("kernoid:vault", json!(node.vault.map(|vault| vault.to_string())));
-        put("kernoid:vaultKey", b64(&node.vault_key));
-        put("kernoid:encryptedName", b64(&node.encrypted_name));
-        put("kernoid:space", json!(node.space));
+    if let Some(space) = &node.space {
+        put("kernoid:space", json!(space));
     }
     match node.node_type {
         NodeType::Directory => {

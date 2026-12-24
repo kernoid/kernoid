@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO file_nodes (id, account_id, parent_id, node_type, name, content_id, size, media_type, executable,\n                                 created, modified, accessed)\n         SELECT m.new, $1, m.parent, n.node_type, CASE WHEN m.new = $6 THEN $7 ELSE n.name END, m.content, n.size,\n                n.media_type, n.executable, n.created, n.modified, now()\n         FROM unnest($2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[]) AS m (old, new, parent, content)\n         JOIN file_nodes n ON n.id = m.old",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "UuidArray",
+        "UuidArray",
+        "UuidArray",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9530dbad6ce7f919739139c569ea78d39f8ba298af53d49a66e1fd88d0a110ea"
+}

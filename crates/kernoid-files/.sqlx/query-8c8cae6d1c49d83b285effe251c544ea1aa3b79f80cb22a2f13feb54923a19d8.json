@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, parent_id, node_type, name, role, content_id, created, modified, encrypted_name, vault_key,\n                      vault_id, space_id\n               FROM file_nodes WHERE account_id = $1 ORDER BY id",
+  "query": "SELECT id, parent_id, node_type, name, role, content_id, size, media_type, executable,\n                created, modified, accessed, changed, is_subscribed, space_id,\n                trashed_from\n         FROM file_nodes WHERE account_id = $1 AND id = ANY($2) ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,39 @@
       },
       {
         "ordinal": 6,
+        "name": "size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "file_nodes",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "media_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "file_nodes",
+            "name": "media_type"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "executable",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_nodes",
+            "name": "executable"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
         "name": "created",
         "type_info": "Timestamptz",
         "origin": {
@@ -81,7 +114,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 10,
         "name": "modified",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,40 +125,40 @@
         }
       },
       {
-        "ordinal": 8,
-        "name": "encrypted_name",
-        "type_info": "Bytea",
-        "origin": {
-          "Table": {
-            "table": "file_nodes",
-            "name": "encrypted_name"
-          }
-        }
-      },
-      {
-        "ordinal": 9,
-        "name": "vault_key",
-        "type_info": "Bytea",
-        "origin": {
-          "Table": {
-            "table": "file_nodes",
-            "name": "vault_key"
-          }
-        }
-      },
-      {
-        "ordinal": 10,
-        "name": "vault_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "file_nodes",
-            "name": "vault_id"
-          }
-        }
-      },
-      {
         "ordinal": 11,
+        "name": "accessed",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "file_nodes",
+            "name": "accessed"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "changed",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "file_nodes",
+            "name": "changed"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "is_subscribed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_nodes",
+            "name": "is_subscribed"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
         "name": "space_id",
         "type_info": "Text",
         "origin": {
@@ -134,11 +167,23 @@
             "name": "space_id"
           }
         }
+      },
+      {
+        "ordinal": 15,
+        "name": "trashed_from",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_nodes",
+            "name": "trashed_from"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "UuidArray"
       ]
     },
     "nullable": [
@@ -148,13 +193,17 @@
       false,
       true,
       true,
-      false,
-      false,
       true,
       true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
       true,
       true
     ]
   },
-  "hash": "0c7b014095bdef2b3eea84309a5900143fac6ffd9d35e5c3af32776f70e6781d"
+  "hash": "8c8cae6d1c49d83b285effe251c544ea1aa3b79f80cb22a2f13feb54923a19d8"
 }

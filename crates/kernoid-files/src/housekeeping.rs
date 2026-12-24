@@ -197,15 +197,14 @@ impl Files {
         Ok(leaves.len() as u64)
     }
 
-    /// Indexes up to `limit` contents not looked at yet; returns how many it looked at. Contents that are not text,
-    /// too large or in a vault (encrypted, KPR 0006, 6) get an empty index. One that cannot be read is tried again later,
+    /// Indexes up to `limit` contents not looked at yet; returns how many it looked at. Contents that are not text or
+    /// too large get an empty index. One that cannot be read is tried again later,
     /// up to [`INDEX_ATTEMPTS`] times over a day and a half.
     pub async fn index_pending(&self, limit: i64) -> Result<u64> {
         let pending = sqlx::query!(
-            r#"SELECT c.id, c.media_type, c.size, n.vault_id IS NOT NULL AS "sealed!"
-               FROM file_contents c JOIN file_nodes n ON n.id = c.node_id
-               WHERE c.body_search IS NULL AND (c.index_after IS NULL OR c.index_after < now())
-               ORDER BY c.id LIMIT $1"#,
+            "SELECT id, media_type, size FROM file_contents
+             WHERE body_search IS NULL AND (index_after IS NULL OR index_after < now())
+             ORDER BY id LIMIT $1",
             limit,
         )
         .fetch_all(&self.pool)
@@ -213,7 +212,7 @@ impl Files {
         let mut done = 0;
         for content in pending {
             let mut text = String::new();
-            if !content.sealed && textual(&content.media_type) && (content.size as u64) <= MAX_INDEXED {
+            if textual(&content.media_type) && (content.size as u64) <= MAX_INDEXED {
                 let read = match self.existing(content.id).await {
                     Ok(stored) => self.read_all(&stored, MAX_INDEXED).await,
                     Err(error) => Err(error),

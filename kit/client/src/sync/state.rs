@@ -25,10 +25,9 @@ pub struct Node {
     pub blob: Option<String>,
     pub size: u64,
     pub role: Option<String>,
-    /// The vault the node lies in (its own id on a vault's root), and its name there encrypted.
+    /// The vault the node lies in (its own id on a vault's directory).
     pub vault: Option<String>,
-    pub sealed_name: Option<String>,
-    /// In a vault whose key was not at hand: `name` is only the node's id there.
+    /// A vault whose key was not at hand: `name` is only an id.
     pub locked: bool,
     /// A vault on a space (KPR 0006, 10): its space – on its directory, and on what lies in the space (whose nodes
     /// are its streams, not the store's).
@@ -67,7 +66,7 @@ impl State {
              CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS remote (
                  id TEXT PRIMARY KEY, parent TEXT, name TEXT NOT NULL, directory INTEGER NOT NULL, blob TEXT,
-                 size INTEGER NOT NULL, role TEXT, vault TEXT, sealed_name TEXT, locked INTEGER NOT NULL, space TEXT);
+                 size INTEGER NOT NULL, role TEXT, vault TEXT, locked INTEGER NOT NULL, space TEXT);
              CREATE TABLE IF NOT EXISTS base (
                  path TEXT PRIMARY KEY, id TEXT NOT NULL, directory INTEGER NOT NULL, blob TEXT, size INTEGER NOT NULL,
                  vault TEXT, local_directory INTEGER NOT NULL, local_size INTEGER NOT NULL,
@@ -97,9 +96,8 @@ impl State {
 
     pub fn remote(&self) -> Result<BTreeMap<String, Node>> {
         let db = self.db();
-        let mut query = db.prepare(
-            "SELECT id, parent, name, directory, blob, size, role, vault, sealed_name, locked, space FROM remote",
-        )?;
+        let mut query =
+            db.prepare("SELECT id, parent, name, directory, blob, size, role, vault, locked, space FROM remote")?;
         let rows = query.query_map([], |row| {
             Ok(Node {
                 id: row.get(0)?,
@@ -110,9 +108,8 @@ impl State {
                 size: row.get::<_, i64>(5)? as u64,
                 role: row.get(6)?,
                 vault: row.get(7)?,
-                sealed_name: row.get(8)?,
-                locked: row.get(9)?,
-                space: row.get(10)?,
+                locked: row.get(8)?,
+                space: row.get(9)?,
             })
         })?;
         let mut out = BTreeMap::new();
@@ -130,8 +127,8 @@ impl State {
         tx.execute("DELETE FROM remote", [])?;
         {
             let mut insert = tx.prepare(
-                "INSERT INTO remote (id, parent, name, directory, blob, size, role, vault, sealed_name, locked, space)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                "INSERT INTO remote (id, parent, name, directory, blob, size, role, vault, locked, space)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )?;
             for node in nodes.values() {
                 insert.execute(params![
@@ -143,7 +140,6 @@ impl State {
                     node.size as i64,
                     node.role,
                     node.vault,
-                    node.sealed_name,
                     node.locked,
                     node.space
                 ])?;
@@ -332,7 +328,6 @@ mod tests {
             size: 3,
             role: None,
             vault: Some("v".into()),
-            sealed_name: Some("c2VhbGVk".into()),
             locked: false,
             space: None,
         };

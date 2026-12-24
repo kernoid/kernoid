@@ -573,7 +573,6 @@ async fn directories_of_a_drive_are_made_to_be_shared(pool: PgPool) {
         ("MKCOL", "Plans", None),
         ("MKCOL", "Old", None),
         ("MKCOL", "Safe", None),
-        ("MKCOL", "Safe/inside", None),
         ("MOVE", "Old", Some("Trash/Old")),
     ] {
         let to = to.map(|to| format!("https://{HOST}/webdav/Acme/{to}"));
@@ -583,8 +582,7 @@ async fn directories_of_a_drive_are_made_to_be_shared(pool: PgPool) {
         assert_eq!(text(&app, request).await.0, StatusCode::CREATED, "{method} {name}");
     }
     sqlx::query!(
-        "UPDATE file_nodes n SET vault_id = v.id, encrypted_name = 'x' FROM file_nodes v
-         WHERE v.name = 'Safe' AND n.name IN ('Safe', 'inside')"
+        "UPDATE file_nodes SET vault_id = id, space_id = '01a19b60-0000-7000-8000-000000000001' WHERE name = 'Safe'"
     )
     .execute(&pool)
     .await
@@ -894,10 +892,12 @@ async fn a_directory_with_a_vault_is_not_removed_over_webdav(pool: PgPool) {
     for directory in ["a", "a/b", "a/b/Safe", "other"] {
         assert_eq!(bobs(&app, "MKCOL", directory, &[], "").await.0, StatusCode::CREATED);
     }
-    sqlx::query!("UPDATE file_nodes SET vault_id = id, encrypted_name = 'x' WHERE name = 'Safe'")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query!(
+        "UPDATE file_nodes SET vault_id = id, space_id = '01a19b60-0000-7000-8000-000000000001' WHERE name = 'Safe'"
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let (status, body) = bobs(&app, "DELETE", "a", &[], "").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(body.contains("vault"), "{body}");
