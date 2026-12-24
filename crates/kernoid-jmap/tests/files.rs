@@ -245,6 +245,49 @@ async fn file_nodes_are_created_queried_changed_and_destroyed(pool: PgPool) {
     assert_eq!(set["notCreated"]["v"]["type"], "invalidProperties", "{set}");
     assert!(set["notCreated"]["v"]["description"].as_str().unwrap().contains("space"), "{set}");
 
+    let fresh = setup.upload(&alice, b"first one").await;
+    // What is of the wrong type, or not known, is named – and nothing is changed, no version restored either.
+    let file_with = |key: &str, value: Value| {
+        let mut object = json!({ "@type": "File", "parentId": null, "name": "odd", "blobId": fresh });
+        object[key] = value;
+        object
+    };
+    let vault = |more: Value| {
+        let mut new = json!({ "space": "s", "sealed": "c2VhbGVk" });
+        new.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!({ "@type": "Directory", "parentId": null, "name": "k-1", "kernoid:newVault": new })
+    };
+    for (property, object) in [
+        ("mediaType", file_with("mediaType", json!(5))),
+        ("executable", file_with("executable", json!("yes"))),
+        ("isSubscribed", json!({ "@type": "Directory", "parentId": null, "name": "odd", "isSubscribed": 1 })),
+        ("kernoid:newVault", vault(json!({ "colour": "red" }))),
+        ("kernoid:newVault", vault(json!({ "sealed": 1 }))),
+        ("kernoid:newVault", json!({ "@type": "Directory", "parentId": null, "name": "k-1", "kernoid:newVault": "s" })),
+    ] {
+        let (_, set) = setup.one(&alice, "FileNode/set", json!({ "create": { "o": object } })).await;
+        let refused = &set["notCreated"]["o"];
+        assert_eq!(
+            (&refused["type"], &refused["properties"]),
+            (&json!("invalidProperties"), &json!([property])),
+            "{set}"
+        );
+    }
+    let made = json!({ "o": file_with("mediaType", Value::Null) });
+    let (_, set) = setup.one(&alice, "FileNode/set", json!({ "create": made })).await;
+    let odd = set["created"]["o"]["id"].as_str().unwrap_or_else(|| panic!("{set}")).to_owned();
+    let third = setup.upload(&alice, b"third").await;
+    setup.one(&alice, "FileNode/set", json!({ "update": { &odd: { "blobId": third } } })).await;
+    let (_, versions) = setup.one(&alice, "FileVersion/get", json!({ "nodeId": odd })).await;
+    let old = versions["list"][1]["blobId"].clone();
+    for (property, value) in [("mediaType", json!(5)), ("executable", json!("yes")), ("isSubscribed", json!(1))] {
+        let update = json!({ "update": { &odd: { "blobId": old, property: value } } });
+        let (_, set) = setup.one(&alice, "FileNode/set", update).await;
+        assert_eq!(set["notUpdated"][&odd]["properties"], json!([property]), "{set}");
+    }
+    let (_, got) = setup.one(&alice, "FileNode/get", json!({ "ids": [odd] })).await;
+    assert_eq!(got["list"][0]["size"], 5, "{got}");
+
     // Large content streams in and comes back in ranges.
     let piece = Bytes::from(vec![1u8; 1024 * 1024]);
     let pieces = futures_util::stream::iter((0..9).map(move |_| Ok::<_, std::io::Error>(piece.clone())));

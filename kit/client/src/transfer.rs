@@ -16,7 +16,8 @@ fn own_properties(mut object: Map<String, Value>) -> Map<String, Value> {
     object
 }
 
-/// The events of an iCalendar text, as JSCalendar objects – an event with its exceptions is one.
+/// The events of an iCalendar text, as JSCalendar objects – an event with its exceptions is one. To be imported: a series
+/// in a time zone of the file's own that is none of the IANA database is refused there, by its title.
 pub fn events_from_ics(text: &str) -> Result<Vec<Map<String, Value>>, String> {
     let calendars = ical::parse_all(text).map_err(|_| {
         if vcard::parse_all(text).is_ok() {
@@ -27,7 +28,7 @@ pub fn events_from_ics(text: &str) -> Result<Vec<Map<String, Value>>, String> {
     })?;
     let out: Vec<Map<String, Value>> = calendars
         .iter()
-        .flat_map(jscalendar::from_icalendar)
+        .flat_map(jscalendar::from_file)
         .filter(|object| object.get("@type").and_then(Value::as_str) == Some("Event"))
         .map(own_properties)
         .collect();
@@ -90,6 +91,20 @@ mod tests {
         assert!(written.contains("DTSTART;TZID=Europe/Berlin:20261103T100000"), "{written}");
         assert_eq!(events_from_ics(&written).unwrap().len(), 2);
         assert!(events_from_ics(VCF).is_err());
+    }
+
+    #[test]
+    fn a_series_in_a_zone_without_a_name_keeps_it() {
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Home\r\nBEGIN:DAYLIGHT\r\n\
+               DTSTART:20200203T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nRRULE:FREQ=YEARLY;BYDAY=1MO;BYMONTH=2\r\n\
+               END:DAYLIGHT\r\nBEGIN:STANDARD\r\nDTSTART:20201005T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\n\
+               RRULE:FREQ=YEARLY;BYDAY=1MO;BYMONTH=10\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n\
+               BEGIN:VEVENT\r\nUID:s@x\r\nDTSTART;TZID=Home:20260923T090000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Series\r\n\
+               END:VEVENT\r\nBEGIN:VEVENT\r\nUID:o@x\r\nDTSTART;TZID=Home:20260923T090000\r\nSUMMARY:Once\r\nEND:VEVENT\r\n\
+               END:VCALENDAR\r\n";
+        let events = events_from_ics(ics).unwrap();
+        assert_eq!((&events[0]["timeZone"], &events[1]["timeZone"]), (&"/Home".into(), &"Etc/UTC".into()));
+        assert!(ics_from_events(&events).unwrap_err().contains("/Home"));
     }
 
     #[test]

@@ -456,10 +456,11 @@ pub fn vcf_of(objects: impl IntoIterator<Item = Object>) -> Result<String> {
     Ok(out)
 }
 
-/// The events and tasks of an iCalendar file, a series with its exceptions as one; for [`import`].
+/// The events and tasks of an iCalendar file, a series with its exceptions as one; for [`import`], which refuses a series
+/// in a time zone of the file's own that is none of the IANA database.
 pub fn from_ics(text: &str) -> Result<Vec<Object>> {
     let calendars = ical::parse_all(text).map_err(|_| state_error("not an iCalendar file"))?;
-    let objects = calendars.iter().flat_map(jscalendar::from_icalendar);
+    let objects = calendars.iter().flat_map(jscalendar::from_file);
     Ok(objects.filter(|object| Kind::of(object).is_some()).collect())
 }
 

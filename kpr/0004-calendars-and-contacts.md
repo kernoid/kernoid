@@ -206,6 +206,8 @@ HTTP Basic over HTTPS.
   `<account>` being the account's id.
 - **Methods:** `OPTIONS`, `PROPFIND`, `PROPPATCH`, `MKCOL` (extended, RFC 5689), `MKCALENDAR`, `GET`, `HEAD`, `PUT`,
   `DELETE`, `COPY`, `MOVE`, `REPORT`, and `POST` to the outbox.
+- **A `calendar-timezone`** whose zone has no IANA name is refused (403, `valid-calendar-data`), whether set with
+  `PROPPATCH` or on a calendar to be made.
 - **Reports:** `calendar-query`, `calendar-multiget`, `free-busy-query`, `addressbook-query`, `addressbook-multiget`,
   `sync-collection` (RFC 6578), `expand-property`, `principal-match`, `principal-property-search`,
   `acl-principal-prop-set`. Searching for people, and sharing with an address, finds who JMAP's principals show, by what

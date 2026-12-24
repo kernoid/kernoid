@@ -623,6 +623,10 @@ impl Dav {
                 if self.groupware.calendar_by_name(user.id, segment).await?.is_some() {
                     return Err(Error::Status(StatusCode::METHOD_NOT_ALLOWED));
                 }
+                // As with PROPPATCH: a zone kernoid cannot tell is not passed over.
+                if props.iter().any(is_unknown_zone) {
+                    return Err(Error::Condition(StatusCode::FORBIDDEN, Condition::ValidCalendarData));
+                }
                 let mut new =
                     NewCalendar { resource_name: Some(segment.clone()), name: segment.clone(), ..Default::default() };
                 let mut dead = DeadProperties::default();

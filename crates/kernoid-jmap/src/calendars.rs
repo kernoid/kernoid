@@ -287,8 +287,9 @@ impl Context<'_> {
             components: vec![Side::Events.component().into()],
             ..NewCalendar::default()
         };
+        let keys = crate::openpgp::new_encrypted(&object)?;
         let id = groupware.create_calendar(owner, new).await?;
-        let id = crate::openpgp::seal_new(groupware, owner, self.caller.account, id, &object).await?;
+        let id = crate::openpgp::seal_new(groupware, owner, self.caller.account, id, keys).await?;
         if shown.is_subscribed.is_some() || shown.is_visible.is_some() {
             groupware.update_calendar(owner, id, shown).await?;
         }

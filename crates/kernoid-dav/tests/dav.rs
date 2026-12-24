@@ -527,6 +527,27 @@ async fn nothing_is_said_to_be_set_that_is_not(pool: PgPool) {
     let body = text(&setup.request(alice, "PROPPATCH", &calendar, &[], &set(&zone("Europe/Berlin"))).await);
     assert!(body.contains("200 OK") && !body.contains("403"), "{body}");
 
+    // A calendar made with one is not made.
+    let made = format!("/dav/calendars/{alice}/made/");
+    let types = "<D:resourcetype><D:collection/><C:calendar/></D:resourcetype>";
+    for (method, root, types) in [("MKCALENDAR", "C:mkcalendar", ""), ("MKCOL", "D:mkcol", types)] {
+        let body = |zone: &str| {
+            format!(
+                "<{root} xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\"><D:set><D:prop>{types}\
+                 <C:calendar-timezone>{zone}</C:calendar-timezone></D:prop></D:set></{root}>"
+            )
+        };
+        for bad in ["nonsense".to_owned(), zone("Nowhere")] {
+            let response = setup.request(alice, method, &made, &[], &body(&bad)).await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method}");
+            assert!(text(&response).contains("valid-calendar-data"), "{}", text(&response));
+        }
+        // It would be 405 if one of them were there.
+        let response = setup.request(alice, method, &made, &[], &body(&zone("Europe/Berlin"))).await;
+        assert_eq!(response.status(), StatusCode::CREATED, "{method}: {}", text(&response));
+        assert_eq!(setup.request(alice, "DELETE", &made, &[], "").await.status(), StatusCode::NO_CONTENT);
+    }
+
     let book = format!("/dav/addressbooks/{alice}/people/");
     let made = r#"<D:mkcol xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav" xmlns:X="urn:example:x"><D:set><D:prop>
         <D:resourcetype><D:collection/><C:addressbook/></D:resourcetype><X:note>kept</X:note></D:prop></D:set></D:mkcol>"#;

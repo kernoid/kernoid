@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::{node_object, parse_date, utc};
 use crate::{
     BlobId,
-    method::{Object, Set, SetError, parents_first, state_mismatch},
+    method::{Given, Object, Set, SetError, bad, members, parents_first, state_mismatch},
     request::{Context, MethodError, MethodResult},
     sharing::Sharing,
 };
@@ -336,17 +336,21 @@ impl Context<'_> {
         new.created = date("created")?;
         new.modified = date("modified")?;
         new.accessed = date("accessed")?;
-        new.is_subscribed = object.get("isSubscribed").and_then(Value::as_bool).unwrap_or(true);
+        let given = Given(object);
+        new.is_subscribed = given.flag("isSubscribed", true)?.unwrap_or(true);
+        new.media_type = given.text("mediaType")?.flatten();
+        new.executable = given.flag("executable", false)?.unwrap_or(false);
         if let Some(vault) = object.get("kernoid:newVault").filter(|value| !value.is_null()) {
-            let vault = vault.as_object().ok_or_else(|| SetError::invalid("kernoid:newVault is an object"))?;
-            let space = vault.get("space").and_then(Value::as_str).ok_or_else(|| SetError::invalid("space"))?;
-            let sealed = base64_property(vault, "sealed")?.ok_or_else(|| SetError::invalid("sealed"))?;
+            let vault = members("kernoid:newVault", vault, &["space", "sealed"])?;
+            let space = vault.get("space").and_then(Value::as_str);
+            let space = space.ok_or_else(|| bad("kernoid:newVault/space", "is the id of a space"))?;
+            let sealed = vault.get("sealed").and_then(Value::as_str);
+            let sealed = sealed.and_then(|text| kernoid_codec::base64::STANDARD.decode(text).ok());
+            let sealed = sealed.ok_or_else(|| bad("kernoid:newVault/sealed", "is base64"))?;
             new.vault = Some(kernoid_files::NewVault { space: space.to_owned(), sealed });
         }
         if node_type == NodeType::File {
             new.content = Some(self.content(access, object).await?);
-            new.media_type = object.get("mediaType").and_then(Value::as_str).map(str::to_owned);
-            new.executable = object.get("executable").and_then(Value::as_bool).unwrap_or(false);
         }
         Ok(files.create(access, new, options).await?)
     }
@@ -365,7 +369,14 @@ impl Context<'_> {
             }
             return Ok(Written { node: files.trash(access, id).await?, destroyed: Vec::new() });
         }
-        let mut update = NodeUpdate::default();
+        // Before a version is restored: what is refused changes nothing.
+        let given = Given(patch);
+        let mut update = NodeUpdate {
+            media_type: given.text("mediaType")?.map(|kind| kind.unwrap_or_else(|| "application/octet-stream".into())),
+            executable: given.flag("executable", false)?,
+            is_subscribed: given.flag("isSubscribed", true)?,
+            ..NodeUpdate::default()
+        };
         let date = |value: &Value| match value {
             // null sets it to now (draft, 3.1.1).
             Value::Null => Ok(Timestamp::now()),
@@ -395,28 +406,13 @@ impl Context<'_> {
                         update.content = Some(self.content(access, patch).await?);
                     }
                 }
-                // Checked with the blob.
-                "size" => {}
-                "mediaType" => update.media_type = Some(value.as_str().unwrap_or("application/octet-stream").into()),
-                "executable" => update.executable = Some(value.as_bool().unwrap_or(false)),
+                // Checked with the blob, and read above.
+                "size" | "mediaType" | "executable" | "isSubscribed" => {}
                 "modified" => update.modified = Some(date(value)?),
                 "accessed" => update.accessed = Some(date(value)?),
-                "isSubscribed" => update.is_subscribed = Some(value.as_bool().unwrap_or(true)),
                 other => return Err(SetError::invalid(format!("{other} cannot be changed"))),
             }
         }
         Ok(files.update(access, id, update, options).await?)
-    }
-}
-
-/// A base64 property of an object: `None` if missing or null.
-fn base64_property(object: &Object, key: &str) -> Result<Option<Vec<u8>>, SetError> {
-    match object.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => value
-            .as_str()
-            .and_then(|text| kernoid_codec::base64::STANDARD.decode(text).ok())
-            .map(Some)
-            .ok_or_else(|| SetError::invalid(format!("{key} is base64"))),
     }
 }

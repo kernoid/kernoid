@@ -112,6 +112,15 @@ pub(crate) fn bad(at: &str, why: impl std::fmt::Display) -> SetError {
     SetError::invalid(format!("{at} {why}")).with("properties", json!([property]))
 }
 
+/// The members of the object that `property` is, none but `known`.
+pub(crate) fn members<'v>(property: &str, value: &'v Value, known: &[&str]) -> Result<&'v Object, SetError> {
+    let object = value.as_object().ok_or_else(|| bad(property, "is an object or null"))?;
+    match object.keys().find(|key| !known.contains(&key.as_str())) {
+        Some(other) => Err(bad(&format!("{property}/{other}"), "is not known")),
+        None => Ok(object),
+    }
+}
+
 /// The argument `timeZone`, UTC without one.
 pub(crate) fn zone_argument(args: &Object) -> Result<TimeZone, MethodError> {
     match args.get("timeZone") {

@@ -210,6 +210,25 @@ fn files_go_in_and_out() {
     assert!(import(&mut streams, &space, &book, from_ics(ics).unwrap()).unwrap().made == 0);
 }
 
+/// In UTC it would be another series once the clocks change: it is named, and the rest is taken.
+#[test]
+fn a_series_in_a_zone_without_a_name_is_refused() {
+    let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Home\r\nBEGIN:DAYLIGHT\r\n\
+               DTSTART:20200203T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nRRULE:FREQ=YEARLY;BYDAY=1MO;BYMONTH=2\r\n\
+               END:DAYLIGHT\r\nBEGIN:STANDARD\r\nDTSTART:20201005T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\n\
+               RRULE:FREQ=YEARLY;BYDAY=1MO;BYMONTH=10\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n\
+               BEGIN:VEVENT\r\nUID:s@x\r\nDTSTART;TZID=Home:20260923T090000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Series\r\n\
+               END:VEVENT\r\nBEGIN:VEVENT\r\nUID:o@x\r\nDTSTART;TZID=Home:20260923T090000\r\nSUMMARY:Once\r\nEND:VEVENT\r\n\
+               END:VCALENDAR\r\n";
+    let (mut streams, space, stream) = alone(&[Kind::Event]);
+    let done = import(&mut streams, &space, &stream, from_ics(ics).unwrap()).unwrap();
+    assert_eq!((done.made, done.refused.len()), (1, 1), "{done:?}");
+    assert!(done.refused[0].starts_with("Series: ") && done.refused[0].contains("/Home"), "{done:?}");
+    let contents = read(&streams, &space, &stream).unwrap();
+    let once = contents.items().next().unwrap();
+    assert_eq!((&once.object["start"], &once.object["timeZone"]), (&json!("2026-09-23T07:00:00"), &json!("Etc/UTC")));
+}
+
 #[test]
 fn moving_makes_it_there_and_deletes_it_here() {
     let (mut streams, space, stream) = alone(&[Kind::Event]);
