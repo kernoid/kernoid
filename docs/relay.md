@@ -40,6 +40,17 @@ kernoid's configuration nor its database, and `relay-alone` must be the first ar
 kernoid relay-alone --data relay-data --domain example serve
 ```
 
+The same from kernoid's image, with the file in a new volume. A container has to listen on all its addresses to be
+reached; `-p` decides who reaches it:
+
+```sh
+docker run -d --name relay -v relay-data:/data -p 127.0.0.1:8480:8480 -e KERNOID_RELAY__HTTP__LISTEN=0.0.0.0:8480 \
+    ghcr.io/kernoid/kernoid:0.10.0 relay-alone --data /data --domain example serve
+docker exec relay kernoid relay-alone --data /data keys add "Ada's team"
+```
+
+Any other directory you mount there must belong to the user 65532, whom the container runs as.
+
 (`kernoid relay` is something else: the spaces of an installation's tenants.)
 
 `example` stands for the **scheme** of the program whose spaces the relay keeps; its documentation names it. Without
@@ -168,7 +179,7 @@ path = "/var/lib/kernoid-relay/originals"
 | `kernoid-relay keys add <NAME>` | makes a founding key and prints it, once |
 | `kernoid-relay keys list`, `keys revoke <ID>` | the keys; revokes one |
 | `kernoid-relay spaces list` | the spaces: identity, scheme, name of the founding key, size, last write |
-| `kernoid-relay spaces remove <SPACE>` | removes a space with all it holds; its devices keep what they have |
+| `kernoid-relay spaces remove <SPACE>` | removes a space with all it holds, for good; its devices keep what they have, and are told (`SyncError::SpaceRemoved` in `kernoid-spaces`) |
 | `kernoid-relay backup <FILE>` | writes a copy of the relay's file |
 | `kernoid-relay check-config` | prints the configuration, without secrets |
 
