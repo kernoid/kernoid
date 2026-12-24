@@ -636,16 +636,12 @@ pub struct FileLink {
     pub expires: Option<String>,
     #[serde(default)]
     pub has_password: bool,
-    #[serde(default = "yes")]
+    #[serde(default)]
     pub may_read: bool,
     #[serde(default)]
     pub may_add: bool,
     #[serde(default)]
     pub created: Option<String>,
-}
-
-fn yes() -> bool {
-    true
 }
 
 /// What a link lets people do: view, view and add files, or only add them (a drop box) – the last two for folders.

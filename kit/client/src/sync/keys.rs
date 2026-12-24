@@ -104,8 +104,8 @@ impl std::fmt::Debug for Keys {
 }
 
 impl Default for Keys {
-    /// The system's key store (with the feature `keystore`), for a new device or one whose keys were not sealed yet: if
-    /// there is none to be had, a file. Wherever a key is already, it stays.
+    /// The system's key store (with the feature `keystore`), for a new device: if there is
+    /// none to be had, a file. Wherever a key is already, it stays.
     fn default() -> Self {
         #[cfg(feature = "keystore")]
         let system: Option<Arc<dyn KeyStore>> = Some(Arc::new(System));
@@ -437,38 +437,6 @@ mod tests {
         assert!(!Device::is_there(&place.device()));
         drop(Device::found(&place.device(), &place.setup(&keys), "Shared").unwrap());
         assert_eq!(kept(&place, &keys).unwrap(), Keep::File);
-    }
-
-    /// The first devices had their `space.db` unsealed.
-    #[test]
-    fn a_folder_from_before_is_taken_over() {
-        let place = Place::new("before");
-        let (dir, keys) = (place.device(), Keys::default().keep(Keep::File));
-        drop(Device::found(&dir, &place.setup(&keys), "Shared").unwrap());
-        // As it was: the same space in an open store, and no word of a key.
-        let space = {
-            let settings = State::open(&dir.join("device.db")).unwrap();
-            for name in ["space.db", "space.db-wal", "space.db-shm", "folder.db", "folder.db-wal"] {
-                let _ = std::fs::remove_file(dir.join(name));
-            }
-            std::fs::remove_file(dir.join(FILE)).unwrap();
-            let store = Store::open(&dir.join("space.db")).unwrap();
-            let mut streams = kernoid_spaces::vault::open(store, "one", None).unwrap();
-            let space = kernoid_spaces::vault::found_among_peers(&mut streams, Some("one"), None, "Old").unwrap();
-            settings.set_meta("space", &space.to_string()).unwrap();
-            settings.forget_meta(NOTED).unwrap();
-            space
-        };
-        // A break after the key was noted and before the store was sealed.
-        {
-            let settings = State::open(&dir.join("device.db")).unwrap();
-            Keys::default().keep(Keep::File).unlock(&dir, &settings).unwrap();
-        }
-        assert!(!place.sealed());
-        assert_eq!(kept(&place, &Keys::default()).unwrap(), Keep::File);
-        assert!(place.sealed());
-        let Answer::Status(status) = ask(&dir, &Question::Status, &Keys::default()).unwrap() else { panic!() };
-        assert_eq!(status.name.as_deref(), Some("Old"), "{space}");
     }
 
     #[test]

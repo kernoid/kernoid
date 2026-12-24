@@ -95,12 +95,6 @@ impl State {
         Ok(())
     }
 
-    #[cfg(all(test, feature = "peer"))]
-    pub(super) fn forget_meta(&self, key: &str) -> Result<()> {
-        self.db().execute("DELETE FROM meta WHERE key = ?1", [key])?;
-        Ok(())
-    }
-
     pub fn remote(&self) -> Result<BTreeMap<String, Node>> {
         let db = self.db();
         let mut query = db.prepare(
