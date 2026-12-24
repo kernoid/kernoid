@@ -20,6 +20,7 @@
   import { useJmap } from "../app.svelte.js";
   import { counted, t } from "../i18n.js";
   import { sure } from "../ui/sure.svelte.js";
+  import { folderQuestion } from "./deleting.js";
   import FolderDialog from "./FolderDialog.svelte";
   import {
     type Mailbox,
@@ -77,11 +78,10 @@
   }
 
   async function remove(box: Mailbox): Promise<void> {
-    const text =
-      box.totalEmails > 0
-        ? counted(box.totalEmails, "Delete the folder {name}? Its one email goes to the Trash.", "Delete the folder {name}? Its {count} emails go to the Trash.", { name: box.name })
-        : t("Delete the folder {name}?", { name: box.name });
-    if (await sure(text, t("Delete"))) act(() => destroyMailbox(jmap, account, box, trash));
+    // As it was asked: the question leaves time for the page to change.
+    const target = trash;
+    const { text, action } = folderQuestion(box, target);
+    if (await sure(text, action)) act(() => destroyMailbox(jmap, account, box, target));
   }
 
   async function empty(box: Mailbox): Promise<void> {

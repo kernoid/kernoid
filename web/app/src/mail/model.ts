@@ -596,12 +596,13 @@ export async function updateMailbox(jmap: Jmap, accountId: string, id: string, c
   await jmap.set([MAIL], "Mailbox", accountId, { update: { [id]: change } });
 }
 
-/** Destroys a mailbox; its emails go to the Trash first (they would be lost otherwise). */
+/** Destroys a mailbox; its emails go to the Trash first. Without one they are lost with it, but those in another mailbox,
+ * too; one taken for empty stays if it is not. */
 export async function destroyMailbox(jmap: Jmap, accountId: string, box: Mailbox, trash: Mailbox | undefined): Promise<void> {
   const ids = trash && box.totalEmails > 0 ? await idsIn(jmap, accountId, box.id) : [];
   if (trash) await moveMany(jmap, accountId, ids, box.id, trash.id);
   try {
-    await jmap.destroy([MAIL], "Mailbox", accountId, [box.id], { onDestroyRemoveEmails: !trash });
+    await jmap.destroy([MAIL], "Mailbox", accountId, [box.id], { onDestroyRemoveEmails: !trash && box.totalEmails > 0 });
   } catch (failure) {
     // The folder stays – kept by a hold, say –, and so do its emails in it.
     await moveMany(jmap, accountId, ids, trash?.id ?? box.id, box.id);
