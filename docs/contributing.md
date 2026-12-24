@@ -15,7 +15,7 @@ accepted under the [Developer Certificate of Origin](https://developercertificat
 
 Rust 1.99.1 (`rust-toolchain.toml`) and Docker – no OpenSSL. Building needs no
 database: SQL is checked at build time against the query cache in `.sqlx/`. The tests need PostgreSQL and a role that
-may create databases; each test gets its own database:
+may create databases and roles; each test gets its own database:
 
 ```sh
 docker run -d --name kernoid-pg -e POSTGRES_USER=kernoid -e POSTGRES_PASSWORD=kernoid -p 5432:5432 postgres:18.6-alpine3.24

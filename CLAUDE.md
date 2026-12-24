@@ -302,7 +302,7 @@ bytes). Sources: the streams of a device's spaces (`spaces`, with `kernoid_space
 on spaces (`vault`, feature `vault`), decrypted mail (`mail`, feature `mail`). Permissions are the program's:
 `Index::search_filtered`. An `Index` borrows the connection – open it for a round or a search.
 
-The feature `openpgp` of `kit/crypt` (MIT, `kernoid_crypt::openpgp`; until 0.8.6 the crate `kernoid-e2e`) is the
+The feature `openpgp` of `kit/crypt` (MIT, `kernoid_crypt::openpgp`) is the
 end-to-end library of kernoid's apps (KPR 0006): an account's OpenPGP key of one of two kinds (`pqc`: v6 with ML-DSA-65+Ed25519 and ML-KEM-768+X25519, RFC 9980; `compatible`: v4 Curve25519), its
 protected copies (Argon2 with AES-256-OCB), encrypting and decrypting (`message`), PGP/MIME with header protection and
 the encrypted summary (`mime`, messages read with kernoid-mime) – the OpenPGP through rpgp (crate `pgp`, feature `pqc`), nothing of its own; rpgp and kernoid-mime come only with the feature, so the relay and `kernoid-spaces` do without
@@ -325,7 +325,7 @@ kernoid-modules (Jitsi) and kernoid-accounts (WebAuthn) use it; what they put on
 (`*_stay_as_they_were`, `kit/credentials/tests/wire.rs`). It is part of the external audit before 1.0 – change it only
 with review, and with tests of what it refuses.
 
-The feature `pki` of `kit/crypt` (MIT, `kernoid_crypt::pki`; until 0.8.6 `kernoid_proof::{x509, ocsp, cms}`) is
+The feature `pki` of `kit/crypt` (MIT, `kernoid_crypt::pki`) is
 kernoid's one check of X.509, on kernoid-codec's structures: certificates and CRLs (`x509`: version 3, the extensions
 it understands, chains to anchors the caller gives, RSA PKCS #1/PSS and ECDSA P-256/P-384 with SHA-2 through
 aws-lc-rs, nothing weaker; names compared as their encodings), TLS servers' certificates (`tls`: a profile of its own
@@ -337,8 +337,7 @@ responses of the issuer or its delegated responder, `fetch` through the caller's
 one signer (`cms`); `der` and `time` are kernoid-codec's, re-exported. kernoid-proof's time stamps, kernoid-credentials'
 `trust`, kernoid-passport's credentials and kernoid-smtp's DANE check certificates there – no other chain building in the server or the
 kit. Its tests are kernoid-proof's (`kit/proof/tests`: a TSA and an OCSP responder of their own that break each step)
-and kernoid-credentials'; part of the external audit before 1.0. Issuing is there too (`pki::issue`; until 0.8.6
-`kernoid_accounts::certificate`): keys, certificates and PKCS #10 requests kernoid makes – the SAML key's, ACME's, the
+and kernoid-credentials'; part of the external audit before 1.0. Issuing is there too (`pki::issue`): keys, certificates and PKCS #10 requests kernoid makes – the SAML key's, ACME's, the
 CAs and keys of digital credentials, kernoid-credentials' test CA, the server's tests – ECDSA P-256/P-384, RSA 2048 and
 Ed25519 through aws-lc-rs, the structures kernoid-codec's; it builds, never checks. What it writes stays byte for byte
 the same for the same key, serial and input (`pki::issue`'s tests, with `kit/crypt/tests/data/certificate`). Where
@@ -374,7 +373,9 @@ The documentation site lives in `docs/` (GitHub Pages, Jekyll with Just the Docs
 `docs/api/schema.graphql` come from `kernoid openapi` and `kernoid graphql-schema`, and CI checks they are current –
 regenerate them when the API changes, and update the pages with the code. The map of crates and KPRs (`docs/map.md`, a poster at
 `/map/poster/`) reads `docs/_data/crate_map.json`, which `scripts/crate-map.py` writes from the workspaces and the KPRs –
-a new crate needs its place (layer, area) and a new KPR its crates there; CI checks it with `--check`. Code and docs cite
+a new crate needs its place (layer, area) and a new KPR its crates there; CI checks it with `--check`. The page of
+the API (`docs/api.md`) shows the operations by tag, as `docs/_data/api_tags.yml` lists them; `scripts/api-tags.py` checks that
+none is missing. Code and docs cite
 a KPR's sections as "KPR 0002, 12.1" (or by the name of an unnumbered part, "KPR 0019, Security considerations");
 `scripts/kpr-refs.py` checks that each names a section the KPR has. Sections keep their numbers and new ones are
 appended; when one moves, `scripts/kpr_moves.py` gets its new place and `scripts/kpr-move.py` rewrites the references.
@@ -538,7 +539,7 @@ which checks nothing again (`ci.yml` does not run on tags and cannot publish: it
    Kubernetes examples, the Helm chart, `kernoid-operator crd`), `kernoid openapi`, and the changelog's section with
    the day of the release – in one commit, pushed to main.
 2. Once main's run of that commit passed (its image `sha-<commit>` is on ghcr.io), tag it `vX.Y.Z` and push the tag.
-3. `release.yml`: `candidate` finds the images of that commit and checks the versions. Then `approve` waits, once for everything that follows – before it nothing
+3. `release.yml`: `candidate` finds the images of that commit and checks changelogs, versions, READMEs and licences (`scripts/release-check.sh <version>`, also to run before tagging). Then `approve` waits, once for everything that follows – before it nothing
    carries the version in public: the environment `release` is the only one with reviewers – it must exist with them
    before a tag, GitHub makes a missing one without. `images` gives those same images the version's tags, `chart` pushes
    the chart. `crates` publishes the kit's crates (`kit/scripts/publish-order.sh`), the server's

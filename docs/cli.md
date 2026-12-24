@@ -78,7 +78,7 @@ one of them is, it refuses.
 |---|---|
 | `kernoid keys status` | counts everything sealed with the main key, kind by kind: with the current one, a previous one, or one that is not configured |
 | `kernoid keys rotate <TENANT>` | adds a tenant's next key; new content is encrypted with it, older content stays readable |
-| `kernoid keys rewrap` | seals all of it again with the current main key, after changing it; runs as the owner ([Operations]({{ '/operations/' \| relative_url }})) |
+| `kernoid keys rewrap` | seals all of it again with the current main key, after changing it; runs as the owner ([Operations]({{ '/operations/' | relative_url }})) |
 
 ## Instances
 
@@ -212,7 +212,7 @@ Requests about what is kept of people, holds, retention and consents ([Privacy](
 | `kernoid privacy export <REQUEST> <FILE>` | writes the archive of a finished export into a new file |
 | `kernoid privacy erasures <TENANT>` | the records of finished erasures |
 | `kernoid privacy holds <TENANT>`, `hold <TENANT> --account <ID>\|--kind <KIND>\|--object <ID> --reason <TEXT> [--end <TIME>]`, `lift <TENANT> <HOLD>` | holds: listed, set, lifted |
-| `kernoid privacy bring-back <ACCOUNT or TENANT>` | after restoring a backup, before `kernoid migrate`: takes an erased person or a deleted tenant off the list, so that they stay ([Operations]({{ '/operations/' \| relative_url }})) |
+| `kernoid privacy bring-back <ACCOUNT or TENANT>` | after restoring a backup, before `kernoid migrate`: takes an erased person or a deleted tenant off the list, so that they stay ([Operations]({{ '/operations/' | relative_url }})) |
 | `kernoid privacy retention <TENANT> [<KIND> --minimum <DAYS> --maximum <DAYS>]` | how long kinds of data are kept; `none` for no such rule |
 | `kernoid privacy periods <TENANT> [--grace <DAYS> --link <DAYS> --warn <DAYS> --export-due <DAYS> --erase-due <DAYS>]` | the periods of requests |
 | `kernoid privacy own-requests <TENANT> [--erasure true\|false]` | whether people may ask for their own erasure |
@@ -294,7 +294,7 @@ What the [digital credentials]({{ '/credentials/' | relative_url }}) page descri
 | `kernoid credentials issuer <TENANT>` / `set-issuer <TENANT> <FILE>` | the tenant's wallet attestation setting |
 | `kernoid credentials purposes <TENANT>` / `add-purpose <TENANT> <FILE>` / `change-purpose <TENANT> <ID> <FILE>` / `remove-purpose` | purposes, with an optional registration certificate and registrar's dataset |
 | `kernoid credentials types <INSTANCE> <TENANT>` / `add-type` / `change-type` / `remove-type` | credential types, `approval` for those that need it |
-| `kernoid credentials offer <INSTANCE> <TENANT> <ACCOUNT> <TYPE>` | an offer: prints the wallet's link and, when asked for, the transaction code |
+| `kernoid credentials offer <INSTANCE> <TENANT> <ACCOUNT> <TYPE> [--tx-code]` | an offer: prints the wallet's link and, with `--tx-code`, the transaction code the wallet has to ask for |
 | `kernoid credentials offers <TENANT> [--account <ACCOUNT>]` / `withdraw-offer <TENANT> <ID>` | |
 | `kernoid credentials deferred <TENANT>` / `approve <TENANT> <ID>` / `decline <TENANT> <ID>` | requests waiting for approval |
 | `kernoid credentials issued <TENANT>` / `set-status <TENANT> <ID> <0\|1\|2>` | issued credentials; reinstate, revoke (for good) or suspend |
