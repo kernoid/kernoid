@@ -693,14 +693,13 @@ async fn instances_are_named_by_what_a_jmap_id_may_hold(pool: PgPool) {
     assert_eq!(got["list"][0]["start"], "2026-11-03T14:00:00", "{got}");
     assert_eq!(got["list"][0]["recurrenceId"], "2026-11-03T09:00:00");
 
-    // The ids of 0.9, by their start, are still read; an instance is changed through its event.
-    let old = |time: &str| format!("{base}.{}", time.parse::<jiff::Timestamp>().unwrap().as_second());
-    let (third, never) = (old("2026-11-04T08:00:00Z"), format!("{base}_20261120T090000"));
-    let got = json!({ "accountId": account, "ids": [third, never, old("2026-11-20T08:00:00Z")] });
+    // What the series does not have is not found; an instance is changed through its event.
+    let (third, never) = (format!("{base}_20261104T090000"), format!("{base}_20261120T090000"));
+    let got = json!({ "accountId": account, "ids": [third, never] });
     let got = setup.one(&alice, "CalendarEvent/get", got).await;
     assert_eq!(got["list"][0]["id"], third, "{got}");
     assert_eq!(got["list"][0]["start"], "2026-11-04T09:00:00");
-    assert_eq!(got["notFound"], json!([never, old("2026-11-20T08:00:00Z")]));
+    assert_eq!(got["notFound"], json!([never]));
     let gone = json!({ "accountId": account, "destroy": [&ids[2]], "update": { &ids[2]: { "title": "x" } } });
     let gone = setup.one(&alice, "CalendarEvent/set", gone).await;
     assert_eq!(gone["notDestroyed"][&ids[2]]["type"], "forbidden", "{gone}");

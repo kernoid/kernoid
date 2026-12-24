@@ -218,8 +218,8 @@ impl Context<'_> {
     ) -> Result<(Stored, Option<String>), SetError> {
         let named = Named::parse(&self.created_or(id)).ok_or_else(SetError::not_found)?;
         let stored = self.stored(tasks, &[named.base]).await?.pop().ok_or_else(SetError::not_found)?;
-        let Some(which) = &named.instance else { return Ok((stored, None)) };
-        let key = stored.instance(which).ok_or_else(SetError::not_found)?;
+        let Some(key) = &named.instance else { return Ok((stored, None)) };
+        let key = stored.instance(key).ok_or_else(SetError::not_found)?;
         if whole.contains(&named.base) {
             return Err(SetError::invalid("the task itself is changed in the same call"));
         }

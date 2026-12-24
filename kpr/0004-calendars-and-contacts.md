@@ -253,9 +253,8 @@ same state (one `modseq` per account) and push.
     is kept in `iCalProps` (properties as written) and `iCalComponents` (their text), so that it goes back unchanged.
     A time zone only the calendar's `VTIMEZONE` defines is shown in UTC.
   - With `expandRecurrences`, each instance has the id `<event id>_<recurrence id>`, the recurrence id written
-    `YYYYMMDDThhmmss` in the event's time zone – only characters an `Id` may have (RFC 8620, 1.2). Ids of kernoid
-    until 0.9, `<event id>.<start in seconds since 1970>`, are still read. `CalendarEvent/get` answers it with the
-    event's properties, its override applied, `recurrenceId`, `baseEventId`, `utcStart` and `utcEnd`. Instances are
+    `YYYYMMDDThhmmss` in the event's time zone – only characters an `Id` may have (RFC 8620, 1.2). `CalendarEvent/get`
+    answers it with the event's properties, its override applied, `recurrenceId`, `baseEventId`, `utcStart` and `utcEnd`. Instances are
     read-only; one instance is changed through the event's `recurrenceOverrides` (an excluded override deletes it, RFC
     8984, 4.3.5).
   - An instance an override moved keeps the recurrence id it was moved from, not its new start.

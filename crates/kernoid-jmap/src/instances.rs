@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The instances of what repeats, as JMAP names them (KPR 0004, 8.2): `<object id>_<recurrence id>`, the recurrence id
 //! – the time the series gives the instance, which stays when an override moves it – as `YYYYMMDDThhmmss` in the
-//! object's own time zone. Until 0.9 an instance was `<object id>.<start in seconds since 1970>`; such ids are still
-//! read.
+//! object's own time zone.
 
 use jiff::{Timestamp, tz::TimeZone};
 use kernoid_groupware::ical;
@@ -30,15 +29,8 @@ pub(crate) struct Occurrence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Named {
     pub base: Uuid,
-    pub instance: Option<Which>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Which {
-    /// The recurrence id, a `LocalDateTime`.
-    Recurrence(String),
-    /// The start in seconds since 1970 (ids until 0.9).
-    Start(i64),
+    /// The recurrence id of the instance, a `LocalDateTime`.
+    pub instance: Option<String>,
 }
 
 impl Named {
@@ -46,14 +38,8 @@ impl Named {
         if let Ok(base) = Uuid::parse_str(id) {
             return Some(Self { base, instance: None });
         }
-        let (base, instance) = match id.split_once('_') {
-            Some((base, time)) => (base, Which::Recurrence(local(time)?)),
-            None => {
-                let (base, start) = id.split_once('.')?;
-                (base, Which::Start(start.parse().ok()?))
-            }
-        };
-        Some(Self { base: Uuid::parse_str(base).ok()?, instance: Some(instance) })
+        let (base, time) = id.split_once('_')?;
+        Some(Self { base: Uuid::parse_str(base).ok()?, instance: Some(local(time)?) })
     }
 }
 
@@ -116,25 +102,18 @@ pub(crate) fn expansion(
     (out, expanded.complete)
 }
 
-/// The instance an id names, `object` being the series as JSCalendar.
-pub(crate) fn find(calendar: &Component, object: &Object, zone: &TimeZone, which: &Which) -> Option<Occurrence> {
-    match which {
-        Which::Start(start) => occurrences(calendar, zone, Some(start.checked_sub(1)?), Some(start.checked_add(1)?))
+/// The instance with the recurrence id `key`, `object` being the series as JSCalendar.
+pub(crate) fn find(calendar: &Component, object: &Object, zone: &TimeZone, key: &str) -> Option<Occurrence> {
+    // Where the series has it, or where its override moved it: a day either way for the time zone.
+    let patch = jscalendar::override_at(object, key);
+    let moved = patch.as_ref().and_then(|patch| patch.get("start")).and_then(Value::as_str);
+    [Some(key), moved].into_iter().flatten().find_map(|time| {
+        let time = kernoid_pim::time::parse_local(time)?;
+        let at = kernoid_pim::time::to_timestamp(&TimeZone::UTC, time).as_second();
+        occurrences(calendar, zone, Some(at - DAY), Some(at + DAY))
             .into_iter()
-            .find(|found| found.start == *start),
-        Which::Recurrence(key) => {
-            // Where the series has it, or where its override moved it: a day either way for the time zone.
-            let patch = jscalendar::override_at(object, key);
-            let moved = patch.as_ref().and_then(|patch| patch.get("start")).and_then(Value::as_str);
-            [Some(key.as_str()), moved].into_iter().flatten().find_map(|time| {
-                let time = kernoid_pim::time::parse_local(time)?;
-                let at = kernoid_pim::time::to_timestamp(&TimeZone::UTC, time).as_second();
-                occurrences(calendar, zone, Some(at - DAY), Some(at + DAY))
-                    .into_iter()
-                    .find(|found| found.recurrence_id.as_ref() == Some(key))
-            })
-        }
-    }
+            .find(|found| found.recurrence_id.as_deref() == Some(key))
+    })
 }
 
 const DAY: i64 = 26 * 3600;
@@ -173,17 +152,16 @@ mod tests {
     }
 
     #[test]
-    fn ids_are_read_as_they_are_written_and_as_they_were() {
+    fn ids_are_read_as_they_are_written() {
         let base = Uuid::from_u128(5);
         let named = id(base, "2026-10-05T11:00:00");
         assert_eq!(named, format!("{base}_20261005T110000"));
         assert!(named.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')), "RFC 8620, 1.2");
-        let instance = Some(Which::Recurrence("2026-10-05T11:00:00".into()));
+        let instance = Some("2026-10-05T11:00:00".into());
         assert_eq!(Named::parse(&named), Some(Named { base, instance }));
-        let old = format!("{base}.1791190800");
-        assert_eq!(Named::parse(&old), Some(Named { base, instance: Some(Which::Start(1_791_190_800)) }));
         assert_eq!(Named::parse(&base.to_string()), Some(Named { base, instance: None }));
-        for wrong in ["", "x", "x_20261005T110000", &format!("{base}_"), &format!("{base}_2026"), &format!("{base}.x")]
+        for wrong in
+            ["", "x", "x_20261005T110000", &format!("{base}_"), &format!("{base}_2026"), &format!("{base}.1791190800")]
         {
             assert_eq!(Named::parse(wrong), None, "{wrong}");
         }
@@ -213,12 +191,10 @@ mod tests {
             ]
         );
         for found in &all {
-            let which = Which::Recurrence(found.recurrence_id.clone().unwrap());
-            assert_eq!(find(&calendar, &series, &TimeZone::UTC, &which).as_ref(), Some(found));
-            assert_eq!(find(&calendar, &series, &TimeZone::UTC, &Which::Start(found.start)).as_ref(), Some(found));
+            let key = found.recurrence_id.as_deref().unwrap();
+            assert_eq!(find(&calendar, &series, &TimeZone::UTC, key).as_ref(), Some(found));
         }
-        let never = Which::Recurrence("2026-10-23T10:00:00".into());
-        assert_eq!(find(&calendar, &series, &TimeZone::UTC, &never), None);
+        assert_eq!(find(&calendar, &series, &TimeZone::UTC, "2026-10-23T10:00:00"), None);
         apply(&mut series, Uuid::from_u128(5), &all[4]).unwrap();
         assert_eq!(series["title"], "Moved");
         assert_eq!(series["start"], "2026-11-27T15:00:00");
@@ -234,7 +210,7 @@ mod tests {
         assert_eq!(all[1].recurrence_id.as_deref(), Some("2026-11-12T00:00:00"));
         assert!(repeats(&calendar));
         let mut day = object(&calendar);
-        assert_eq!(find(&calendar, &day, &berlin, &Which::Start(all[1].start)).as_ref(), Some(&all[1]));
+        assert_eq!(find(&calendar, &day, &berlin, "2026-11-12T00:00:00").as_ref(), Some(&all[1]));
         apply(&mut day, Uuid::from_u128(5), &all[1]).unwrap();
         assert_eq!(day["start"], "2026-11-12T00:00:00");
     }
