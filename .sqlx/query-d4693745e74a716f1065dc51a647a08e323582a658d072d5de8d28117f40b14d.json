@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT failures, pending FROM login_failures WHERE key = 'name:alice@firma.de'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "failures",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "login_failures",
+            "name": "failures"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "pending",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "login_failures",
+            "name": "pending"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "d4693745e74a716f1065dc51a647a08e323582a658d072d5de8d28117f40b14d"
+}

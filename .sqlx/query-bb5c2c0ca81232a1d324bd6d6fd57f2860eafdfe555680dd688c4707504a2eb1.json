@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE login_failures SET\n             pending = greatest(pending - 1, 0),\n             failures = CASE WHEN $3 THEN failures + 1 WHEN $4 AND key = $5 THEN 0 ELSE failures END\n         WHERE instance_id = $1 AND key = ANY($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "Bool",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bb5c2c0ca81232a1d324bd6d6fd57f2860eafdfe555680dd688c4707504a2eb1"
+}
