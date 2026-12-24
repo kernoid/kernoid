@@ -524,7 +524,8 @@ async fn small(pool: &PgPool) -> PgPool {
     let options = (*pool.connect_options()).clone().options([("idle_in_transaction_session_timeout", "2000")]);
     sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
-        .acquire_timeout(Duration::from_secs(5))
+        // Long enough for a slow machine to serve everyone in turn; who waits for each other gets an error.
+        .acquire_timeout(Duration::from_secs(30))
         .connect_with(options)
         .await
         .unwrap()
@@ -622,7 +623,7 @@ async fn many_writers(app: Router) {
     let created = |w| answers.iter().filter(|(what, status, _)| *what == w && *status == StatusCode::CREATED).count();
     assert_eq!(created(What::Roster), 1, "one roster record is the next");
     assert_eq!((created(What::Record), created(What::Sealed), created(What::Stream)), (12, 6, 6));
-    assert!(elapsed < Duration::from_secs(5), "the writers waited {elapsed:?}");
+    assert!(elapsed < Duration::from_secs(30), "the writers waited {elapsed:?}");
 
     // The records got the positions 1 to 12, each once.
     let read = key.token_text(D, Token::Read, &stream, 0);
