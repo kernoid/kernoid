@@ -307,10 +307,44 @@ async fn attempts_never_settled_are_forgotten(pool: PgPool) {
     let (instance, _, _) = alice(&identity).await;
     let keys = [("name:alice@firma.de".to_owned(), FAILURES_PER_NAME)];
     for _ in 0..FAILURES_PER_NAME {
-        let _lost = identity.begin_attempt(instance, &keys).await.unwrap();
+        std::mem::forget(identity.begin_attempt(instance, &keys).await.unwrap());
     }
     sqlx::query!("UPDATE login_failures SET booked_at = now() - interval '1 minute'").execute(&pool).await.unwrap();
     identity.create_session(instance, "alice@firma.de", PASSWORD, None, &ClientMeta::default()).await.unwrap();
+}
+
+/// Whoever hangs up before the answer has made an attempt all the same, and leaves none under way.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn attempts_whose_client_goes_away_count(pool: PgPool) {
+    let identity = identity(pool.clone());
+    let (instance, _, _) = alice(&identity).await;
+    let state = async || {
+        let row = sqlx::query!("SELECT failures, pending FROM login_failures WHERE key = 'name:alice@firma.de'")
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+        row.map_or((0, 0), |row| (row.failures, row.pending))
+    };
+    for gone in 1..=FAILURES_PER_NAME {
+        // Hung up at any point: as soon as the attempt is booked, or while it is.
+        let login = identity.program_login("alice@firma.de", "wrong password!!", None, &[], Some(instance));
+        if gone % 2 == 0 {
+            let mut login = std::pin::pin!(login);
+            while state().await.1 == 0 {
+                let _ = tokio::time::timeout(Duration::from_millis(1), &mut login).await;
+            }
+        } else {
+            let _ = tokio::time::timeout(Duration::from_millis(1), login).await;
+        }
+        let settled = async {
+            while state().await.1 != 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), settled).await.expect("nothing stays under way");
+    }
+    let (failures, _) = state().await;
+    assert!(failures >= FAILURES_PER_NAME / 2, "{failures}");
 }
 
 /// One client of an IPv6 network has as many addresses as it likes.
