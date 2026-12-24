@@ -28,6 +28,8 @@ use kernoid_spaces::vault;
 use kernoid_spaces::vault::tree::{self, Item, Tree};
 use serde::{Deserialize, Serialize};
 
+#[cfg(unix)]
+use super::control::Control;
 use super::keys::{Keep, Keys};
 use super::room::{self, Amount, Others, Usage};
 use super::space::SpaceFolder;
@@ -406,8 +408,8 @@ impl Device {
         let done = Arc::new(AtomicBool::new(false));
         let (asked, over) = (shared.clone(), done.clone());
         #[cfg(unix)]
-        let control = match control(&shared.dir) {
-            Ok(listener) => Some(std::thread::spawn(move || attend(&listener, &asked, &over))),
+        let control = match Control::open(&shared.dir) {
+            Ok(control) => Some(std::thread::spawn(move || attend(&control.listener, &asked, &over))),
             Err(error) => {
                 on(Happening::Problem(format!("no other process can ask this one: {error}")));
                 None
@@ -422,7 +424,6 @@ impl Device {
         done.store(true, Ordering::SeqCst);
         if let Some(control) = control {
             let _ = control.join();
-            let _ = std::fs::remove_file(shared.dir.join("control"));
         }
         shared.node.stop();
         result
@@ -826,7 +827,7 @@ pub fn ask(dir: &Path, question: &Question, keys: &Keys) -> Result<Answer> {
 
 #[cfg(unix)]
 fn ask_running(dir: &Path, question: &Question) -> io::Result<Answer> {
-    let mut socket = std::os::unix::net::UnixStream::connect(dir.join("control"))?;
+    let mut socket = super::control::connect(dir)?;
     socket.set_read_timeout(Some(Duration::from_secs(120)))?;
     serde_json::to_writer(&mut socket, question)?;
     socket.write_all(b"\n")?;
@@ -838,17 +839,6 @@ fn ask_running(dir: &Path, question: &Question) -> io::Result<Answer> {
 #[cfg(not(unix))]
 fn ask_running(_: &Path, _: &Question) -> io::Result<Answer> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "cannot be asked on this system: stop it first"))
-}
-
-/// Where other processes of the same user ask: a socket in the device's directory, which only they can enter.
-#[cfg(unix)]
-fn control(dir: &Path) -> io::Result<std::os::unix::net::UnixListener> {
-    let path = dir.join("control");
-    // Left behind by a process that was killed: this one has the lock.
-    let _ = std::fs::remove_file(&path);
-    let listener = std::os::unix::net::UnixListener::bind(&path)?;
-    listener.set_nonblocking(true)?;
-    Ok(listener)
 }
 
 #[cfg(unix)]

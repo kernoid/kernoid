@@ -29,6 +29,8 @@
 //! OPEN: content hashes to tell a change that keeps size and time; vault contents in pieces (a file there is encrypted
 //! in memory, as in the web app); file ids on Windows (moves there are a deletion and a creation).
 
+#[cfg(all(feature = "peer", unix))]
+mod control;
 #[cfg(feature = "peer")]
 pub mod device;
 mod disk;
