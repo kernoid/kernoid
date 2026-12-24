@@ -11,8 +11,7 @@
 //! `kernoid relay-alone`.
 //!
 //! A program's spaces are reached below `/relay/<scheme>/v2/spaces/{space}/`, `<scheme>` being the program's domain
-//! (`kernoid`, `example` …) as `relay.domains` allows it. The first version of the protocol (`/v1/`: member lists and
-//! envelopes) was served until 0.9.
+//! (`kernoid`, `example` …) as `relay.domains` allows it.
 
 mod around;
 /// The relay's spaces as a holder of personal data (KPR 0020).
