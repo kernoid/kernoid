@@ -29,6 +29,9 @@ vault = ["spaces", "kernoid-spaces/vault"]
 # Documents from decrypted mail (`mail`), read with kernoid-mime.
 mail = ["dep:kernoid-mime"]
 
+[package.metadata.docs.rs]
+all-features = true
+
 [dependencies]
 # SQLite built in, the same as kernoid-spaces takes – one SQLite for the kit; bundled with FTS5.
 rusqlite = { version = "0.42.0", features = ["bundled"] }

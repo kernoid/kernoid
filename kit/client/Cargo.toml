@@ -65,6 +65,9 @@ collections = ["kernoid-spaces/collections"]
 # bridge of kernoid's apps.
 keystore = ["kernoid-crypt/keystore"]
 
+[package.metadata.docs.rs]
+all-features = true
+
 [dev-dependencies]
 kernoid-credentials = { version = "0.10.0", path = "../credentials", features = ["testing"] }
 tokio = { version = "1.53.3", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

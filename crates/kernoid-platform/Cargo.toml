@@ -38,6 +38,9 @@ webhooks = ["jobs", "kernoid-crypt/webhook", "dep:futures-util"]
 # Inventory, export, erasure, retention and holds; subject keys and erasable payloads (`privacy`).
 privacy = ["dep:bytes", "dep:futures-util", "dep:kernoid-crypt", "kernoid-crypt/seal", "kernoid-crypt/secret", "dep:kernoid-db", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/macros", "tokio/rt", "tokio/sync"]
 
+[package.metadata.docs.rs]
+all-features = true
+
 [dependencies]
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
