@@ -31,7 +31,7 @@ use kernoid_crypt::{
 use kernoid_db::op::{above, below, is};
 use kernoid_db::{Changes, Db, Find, Isolation, Object, One, Retry, Value, transaction};
 use kernoid_spaces::store::StoreError;
-use kernoid_spaces::store::streams::{Outgoing, Parent, StreamBackend, StreamState, identity};
+use kernoid_spaces::store::streams::{NewEvent, Outgoing, Parent, StreamBackend, StreamState, identity};
 use tokio::runtime::Handle;
 
 pub use kernoid_db;
@@ -412,6 +412,34 @@ impl StreamBackend for Node {
         let sealed = self.seal("event", &[space.as_str(), stream.as_str(), hash], canonical)?;
         let object = self.object(space, stream).set("hash", hash).set("canonical", sealed);
         self.wait(self.db.insert(of("node_stream_events"), object))
+    }
+
+    fn add_new_events(&mut self, events: &[NewEvent]) -> Result<Vec<i64>, StoreError> {
+        let node = &*self;
+        self.wait(async {
+            transaction!(node.db, Isolation::Locked, |tx| {
+                let now = tx.now().await?.as_microsecond();
+                let mut places = Vec::with_capacity(events.len());
+                for NewEvent { space, stream, hash, canonical, kind, payload } in events {
+                    let context = [space.as_str(), stream.as_str(), hash.as_str()];
+                    let sealed = node.seal("event", &context, canonical).map_err(kernoid_db::Error::database)?;
+                    let object = node.object(space, stream).set("hash", hash).set("canonical", sealed);
+                    tx.insert(of("node_stream_events"), object).await?;
+                    // The place as in `enqueue`; this transaction sees the entries it made.
+                    let last = tx.first(node.all("node_outbox", space).backwards().read(&["seq"])).await?;
+                    let last = last.map(|row| row.get::<i64>("seq")).transpose()?;
+                    let seq = now.max(last.map_or(0, |last| last + 1));
+                    let context = [space.as_str(), &seq.to_string()];
+                    let sealed = node.seal("outbox", &context, payload).map_err(kernoid_db::Error::database)?;
+                    let object = node.object(space, stream).set("seq", seq).set("kind", *kind).set("payload", sealed);
+                    if !tx.insert(of("node_outbox"), object).await? {
+                        return Err(kernoid_db::Error::Again); // another writer took the place meanwhile
+                    }
+                    places.push(seq);
+                }
+                Ok(places)
+            })
+        })
     }
 
     fn has_stream(&self, space: &SpaceId, stream: &StreamId) -> Result<bool, StoreError> {

@@ -34,6 +34,9 @@ pub struct StreamsReport {
     pub new_streams: Vec<StreamId>,
     /// Devices added by invitation from here.
     pub added: Vec<DeviceKeyId>,
+    /// The invitation each of [`added`](Self::added) came with, in the same order ([`invitation_id`](super::invitation_id))
+    /// – for a program that keeps something about an invitation, such as until when it lets in.
+    pub added_with: Vec<Sha256Hash>,
     /// Whether this device still waits to be added.
     pub waiting: bool,
     /// Records the relay handed out that this device did not take: not authentic, not their author's to write, of a
@@ -233,7 +236,7 @@ impl<B: StreamBackend> Streams<B> {
 
         // Requests to join made with invitations from here.
         if !state.invited.is_empty() {
-            report.added = self.admit(space, &client, &keys, &me, &mut state)?;
+            (report.added, report.added_with) = self.admit(space, &client, &keys, &me, &mut state)?.into_iter().unzip();
         }
 
         // What waits in the outbox.

@@ -54,7 +54,7 @@ use crate::store::streams::{StreamBackend, StreamState};
 use crate::transport::Transport;
 use crate::{SyncError, state_error};
 
-pub use joining::invitation_text;
+pub use joining::{invitation_id, invitation_text};
 pub use originals::PART;
 pub use outbox::{Delayed, Rejected};
 #[cfg(feature = "peer")]
