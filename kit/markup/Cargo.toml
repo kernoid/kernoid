@@ -30,7 +30,7 @@ xml = []
 
 [dependencies]
 # Only with `markdown`: percent-encoding (kernoid's own, the kit's encodings).
-kernoid-codec = { version = "0.10.0", path = "../codec", features = ["percent"], optional = true }
+kernoid-codec = { version = "0.10.1", path = "../codec", features = ["percent"], optional = true }
 
 [package.metadata.docs.rs]
 all-features = true

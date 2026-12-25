@@ -45,7 +45,7 @@ reached; `-p` decides who reaches it:
 
 ```sh
 docker run -d --name relay -v relay-data:/data -p 127.0.0.1:8480:8480 -e KERNOID_RELAY__HTTP__LISTEN=0.0.0.0:8480 \
-    ghcr.io/kernoid/kernoid:0.10.0 relay-alone --data /data --domain example serve
+    ghcr.io/kernoid/kernoid:0.10.1 relay-alone --data /data --domain example serve
 docker exec relay kernoid relay-alone --data /data keys add "Ada's team"
 ```
 

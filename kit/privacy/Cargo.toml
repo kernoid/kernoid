@@ -21,10 +21,10 @@ workspace = true
 
 [dependencies]
 jiff = { version = "1.0.1", features = ["serde"] }
-kernoid-base = { version = "0.10.0", path = "../base" }
-kernoid-codec = { version = "0.10.0", path = "../codec", features = ["base64", "zip"] }
+kernoid-base = { version = "0.10.1", path = "../base" }
+kernoid-codec = { version = "0.10.1", path = "../codec", features = ["base64", "zip"] }
 # Sealing erasable payloads: the kit's one sealing (XChaCha20-Poly1305) – `seal` alone, without the spaces.
-kernoid-crypt = { version = "0.10.0", path = "../crypt", default-features = false, features = ["seal"] }
+kernoid-crypt = { version = "0.10.1", path = "../crypt", default-features = false, features = ["seal"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"

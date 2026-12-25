@@ -14,7 +14,7 @@ workspace = true
 
 [dependencies]
 getrandom = "0.4.3"
-kernoid-codec = { version = "0.10.0", path = "../../kit/codec", features = ["percent"] }
+kernoid-codec = { version = "0.10.1", path = "../../kit/codec", features = ["percent"] }
 # Mail messages: the kit's library (MIT), by path.
-kernoid-mime = { version = "0.10.0", path = "../../kit/mime" }
+kernoid-mime = { version = "0.10.1", path = "../../kit/mime" }
 sha2 = "0.11.1"

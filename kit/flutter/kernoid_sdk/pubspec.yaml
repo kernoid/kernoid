@@ -4,7 +4,7 @@
 # they do not use it. A published package names ranges; none of the versions was younger than two weeks when taken.
 name: kernoid_sdk
 description: "Build apps on kernoid, the free core for email, identity and storage: login, mail, calendars, contacts, files and tasks over JMAP, kept in step."
-version: 0.10.0
+version: 0.10.1
 homepage: https://kernoid.dev/flutter/
 repository: https://github.com/kernoid/kernoid/tree/main/kit/flutter/kernoid_sdk
 issue_tracker: https://github.com/kernoid/kernoid/issues

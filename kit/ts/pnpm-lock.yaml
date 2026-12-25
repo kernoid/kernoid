@@ -179,7 +179,7 @@ importers:
   examples/todo:
     dependencies:
       '@kernoid/sdk':
-        specifier: 0.10.0
+        specifier: 0.10.1
         version: link:../..
     devDependencies:
       typescript:

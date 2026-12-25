@@ -4,7 +4,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'kernoid_native'
-  s.version          = '0.10.0'
+  s.version          = '0.10.1'
   s.summary          = 'A new Flutter FFI plugin project.'
   s.description      = <<-DESC
 A new Flutter FFI plugin project.

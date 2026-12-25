@@ -2,7 +2,7 @@
 # The plugin's platform code for iOS and macOS with CocoaPods (Swift Package Manager: kernoid_sdk/Package.swift).
 Pod::Spec.new do |s|
   s.name             = 'kernoid_sdk'
-  s.version          = '0.10.0'
+  s.version          = '0.10.1'
   s.summary          = "kernoid's login window and the Keychain, for the Flutter SDK."
   s.homepage         = 'https://kernoid.dev/flutter/'
   s.license          = { :type => 'MIT', :file => '../LICENSE' }

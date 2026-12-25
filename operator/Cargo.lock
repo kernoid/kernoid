@@ -962,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-base"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "getrandom 0.4.3",
  "kernoid-codec",
@@ -974,11 +974,11 @@ dependencies = [
 
 [[package]]
 name = "kernoid-codec"
-version = "0.10.0"
+version = "0.10.1"
 
 [[package]]
 name = "kernoid-config"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "ipnet",
  "log",
@@ -990,7 +990,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-operator"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "futures-util",
  "k8s-openapi",

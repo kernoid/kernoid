@@ -9,7 +9,7 @@ name: kernoid-relay-alone
 
 services:
   relay:
-    image: ${KERNOID_RELAY_IMAGE:-ghcr.io/kernoid/kernoid-relay:0.10.0}
+    image: ${KERNOID_RELAY_IMAGE:-ghcr.io/kernoid/kernoid-relay:0.10.1}
     pull_policy: missing
     environment:
       # The programs whose spaces the relay keeps, by the scheme of their signed requests – each program's own.

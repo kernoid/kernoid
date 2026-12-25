@@ -18,8 +18,8 @@ The program keeps the queue in its own database and serves the runners' routes:
 ```toml
 [dependencies]
 axum = "0.8"
-kernoid-auth = "0.10.0"
-kernoid-platform = { version = "0.10.0", features = ["service-accounts"] }   # brings the feature jobs
+kernoid-auth = "0.10.1"
+kernoid-platform = { version = "0.10.1", features = ["service-accounts"] }   # brings the feature jobs
 serde_json = "1"
 sqlx = { version = "0.9", features = ["postgres", "runtime-tokio"] }
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread"] }

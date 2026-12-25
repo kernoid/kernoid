@@ -30,17 +30,17 @@ all-features = true
 aws-lc-rs = { version = "1.18.2", features = ["ring-io"] }
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
-kernoid-auth = { version = "0.10.0", path = "../kernoid-auth" }
-kernoid-codec = { version = "0.10.0", path = "../../kit/codec", features = ["base64", "percent"] }
-kernoid-credentials = { version = "0.10.0", path = "../../kit/credentials", optional = true }
+kernoid-auth = { version = "0.10.1", path = "../kernoid-auth" }
+kernoid-codec = { version = "0.10.1", path = "../../kit/codec", features = ["base64", "percent"] }
+kernoid-credentials = { version = "0.10.1", path = "../../kit/credentials", optional = true }
 # JOSE – identity's tokens and keys –, PKCE and secrets (tokens, their hashes, codes, comparing them) through the
 # kit's one implementation; with `eudi` also the chains of the instance's certificates checked (`pki`).
-kernoid-crypt = { version = "0.10.0", path = "../../kit/crypt", default-features = false, features = ["jose", "pkce", "secret"] }
-kernoid-markup = { version = "0.10.0", path = "../../kit/markup", features = ["xml"], optional = true }
-kernoid-accounts = { version = "0.10.0", path = "../kernoid-accounts" }
-kernoid-jobs = { version = "0.10.0", path = "../../kit/jobs", default-features = false }
-kernoid-platform = { version = "0.10.0", path = "../kernoid-platform", features = ["privacy"] }
-kernoid-store = { version = "0.10.0", path = "../kernoid-store" }
+kernoid-crypt = { version = "0.10.1", path = "../../kit/crypt", default-features = false, features = ["jose", "pkce", "secret"] }
+kernoid-markup = { version = "0.10.1", path = "../../kit/markup", features = ["xml"], optional = true }
+kernoid-accounts = { version = "0.10.1", path = "../kernoid-accounts" }
+kernoid-jobs = { version = "0.10.1", path = "../../kit/jobs", default-features = false }
+kernoid-platform = { version = "0.10.1", path = "../kernoid-platform", features = ["privacy"] }
+kernoid-store = { version = "0.10.1", path = "../kernoid-store" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
@@ -48,14 +48,14 @@ sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "net", "sync"] }
 tracing = "0.1.44"
-kernoid-http = { version = "0.10.0", path = "../../kit/http" }
+kernoid-http = { version = "0.10.1", path = "../../kit/http" }
 url = "2.5.8"
 uuid = { version = "1.28.0", features = ["v7", "serde"] }
 zeroize = "1.9.1"
 # ldap
 bytes = { version = "1.12.1", optional = true }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"], optional = true }
-kernoid-config = { version = "0.10.0", path = "../kernoid-config", optional = true }
+kernoid-config = { version = "0.10.1", path = "../kernoid-config", optional = true }
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"], optional = true }
 tokio-rustls = { version = "0.26.6", default-features = false, optional = true }
 tokio-util = { version = "0.7.20", features = ["codec"], optional = true }
@@ -63,7 +63,7 @@ tokio-util = { version = "0.7.20", features = ["codec"], optional = true }
 [dev-dependencies]
 # Certificates of the tests (`pki::issue`).
 kernoid-crypt = { path = "../../kit/crypt", default-features = false, features = ["otp", "pki"] }
-kernoid-credentials = { version = "0.10.0", path = "../../kit/credentials", features = ["testing", "mdoc"] }
+kernoid-credentials = { version = "0.10.1", path = "../../kit/credentials", features = ["testing", "mdoc"] }
 axum = "0.8.9"
 aws-lc-rs = { version = "1.18.2", features = ["ring-io"] }
 kernoid-store = { path = "../kernoid-store" }

@@ -16,10 +16,10 @@ workspace = true
 
 [dependencies]
 bytes = "1.12.1"
-kernoid-base = { version = "0.10.0", path = "../../kit/base", features = ["cli"] }
+kernoid-base = { version = "0.10.1", path = "../../kit/base", features = ["cli"] }
 # kernoid's error type and logger, shared by its programs.
-kernoid-config = { version = "0.10.0", path = "../kernoid-config", features = ["log"] }
-kernoid-http = { version = "0.10.0", path = "../../kit/http", features = ["json"] }
+kernoid-config = { version = "0.10.1", path = "../kernoid-config", features = ["log"] }
+kernoid-http = { version = "0.10.1", path = "../../kit/http", features = ["json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal", "time", "process", "io-util", "fs", "sync"] }

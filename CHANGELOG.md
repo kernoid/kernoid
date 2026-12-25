@@ -7,6 +7,10 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+## [0.10.1] – 2026-12-26
+
+For programs that build on the spaces. Nothing has to be done to upgrade: no migration, no change of configuration.
+
 ### Added
 
 - `Streams::write_events` (`kernoid-spaces`) writes events a program made itself, in several streams and spaces, all or
@@ -1535,7 +1539,8 @@ Marked `OPEN` in the documentation, among them: public links to files, resumable
 OAUTHBEARER and LDAP, IMAP `SORT` and `THREAD`, a week and a day view, an audit log in the web app, a Kubernetes
 operator – planned for 0.2.
 
-[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/kernoid/kernoid/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/kernoid/kernoid/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/kernoid/kernoid/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/kernoid/kernoid/compare/v0.8.6...v0.9.0

@@ -40,29 +40,29 @@ http-body-util = "0.1.5"
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 # DER and X.509: the end of ACME's certificates.
-kernoid-codec = { version = "0.10.0", path = "../../kit/codec", features = ["base64", "percent", "qr", "x509"] }
-kernoid-crypt = { version = "0.10.0", path = "../../kit/crypt", default-features = false, features = ["ece", "jose", "openpgp", "pki", "webhook"] }
-kernoid-config = { version = "0.10.0", path = "../kernoid-config", features = ["serve"] }
-kernoid-accounts = { version = "0.10.0", path = "../kernoid-accounts" }
-kernoid-dav = { version = "0.10.0", path = "../kernoid-dav", optional = true }
-kernoid-files = { version = "0.10.0", path = "../kernoid-files", optional = true }
-kernoid-groupware = { version = "0.10.0", path = "../kernoid-groupware", optional = true }
-kernoid-jmap = { version = "0.10.0", path = "../kernoid-jmap", optional = true }
-kernoid-mail = { version = "0.10.0", path = "../kernoid-mail", optional = true }
-kernoid-modules = { version = "0.10.0", path = "../kernoid-modules" }
-kernoid-passport = { version = "0.10.0", path = "../kernoid-passport" }
+kernoid-codec = { version = "0.10.1", path = "../../kit/codec", features = ["base64", "percent", "qr", "x509"] }
+kernoid-crypt = { version = "0.10.1", path = "../../kit/crypt", default-features = false, features = ["ece", "jose", "openpgp", "pki", "webhook"] }
+kernoid-config = { version = "0.10.1", path = "../kernoid-config", features = ["serve"] }
+kernoid-accounts = { version = "0.10.1", path = "../kernoid-accounts" }
+kernoid-dav = { version = "0.10.1", path = "../kernoid-dav", optional = true }
+kernoid-files = { version = "0.10.1", path = "../kernoid-files", optional = true }
+kernoid-groupware = { version = "0.10.1", path = "../kernoid-groupware", optional = true }
+kernoid-jmap = { version = "0.10.1", path = "../kernoid-jmap", optional = true }
+kernoid-mail = { version = "0.10.1", path = "../kernoid-mail", optional = true }
+kernoid-modules = { version = "0.10.1", path = "../kernoid-modules" }
+kernoid-passport = { version = "0.10.1", path = "../kernoid-passport" }
 # Notifications, privacy, and the queue of jobs: identity's background work, and a program's own when kernoid is built
 # in (KPR 0018).
-kernoid-platform = { version = "0.10.0", path = "../kernoid-platform", features = ["notify", "jobs", "limits", "privacy", "webhooks"] }
-kernoid-relay = { version = "0.10.0", path = "../kernoid-relay", optional = true }
+kernoid-platform = { version = "0.10.1", path = "../kernoid-platform", features = ["notify", "jobs", "limits", "privacy", "webhooks"] }
+kernoid-relay = { version = "0.10.1", path = "../kernoid-relay", optional = true }
 # Always its client (kernoid's own messages through a relay); its server with `data`.
-kernoid-smtp = { version = "0.10.0", path = "../kernoid-smtp", default-features = false }
-kernoid-store = { version = "0.10.0", path = "../kernoid-store" }
+kernoid-smtp = { version = "0.10.1", path = "../kernoid-smtp", default-features = false }
+kernoid-store = { version = "0.10.1", path = "../kernoid-store" }
 # The login UI and the web app, built (served at /login and /app unless `http.login_ui`/`http.web_app` name a directory).
-kernoid-web = { version = "0.10.0", path = "../kernoid-web" }
-kernoid-mime = { version = "0.10.0", path = "../../kit/mime", optional = true }
+kernoid-web = { version = "0.10.1", path = "../kernoid-web" }
+kernoid-mime = { version = "0.10.1", path = "../../kit/mime", optional = true }
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
-kernoid-http = { version = "0.10.0", path = "../../kit/http" }
+kernoid-http = { version = "0.10.1", path = "../../kit/http" }
 rustls-pki-types = "1.15.1"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"

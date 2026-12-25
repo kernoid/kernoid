@@ -38,7 +38,7 @@ roles become the program's roles.
 ```toml
 [dependencies]
 axum = "0.8"
-kernoid-auth = "0.10.0"          # with the feature sqlite, sessions in SQLite, too
+kernoid-auth = "0.10.1"          # with the feature sqlite, sessions in SQLite, too
 sqlx = { version = "0.9", features = ["postgres", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 toml = "1"
@@ -132,8 +132,8 @@ its default features compiles nothing of mail, calendars or files. kernoid's cra
 ```toml
 [dependencies]
 axum = "0.8"
-kernoid-config = "0.10.0"
-kernoid-server = { version = "0.10.0", default-features = false }
+kernoid-config = "0.10.1"
+kernoid-server = { version = "0.10.1", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
 tokio-util = "0.7"               # CancellationToken, which ends it
 tracing-subscriber = "0.3"
@@ -283,8 +283,8 @@ contacts and tasks on spaces).
 
 ```toml
 [dependencies]
-kernoid-crypt = "0.10.0"
-kernoid-spaces = "0.10.0"
+kernoid-crypt = "0.10.1"
+kernoid-spaces = "0.10.1"
 serde_json = "1"
 ```
 
