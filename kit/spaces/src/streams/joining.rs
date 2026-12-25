@@ -33,6 +33,9 @@ pub(super) struct Invited {
     pub(super) new_person: bool,
     /// What the invited device may once it is added – none: reading.
     permissions: Vec<Permission>,
+    /// When the access of the invited device ends, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    until: Option<u64>,
     /// Among peers: the device it was used by, which may ask again after a break.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) used: Option<String>,
@@ -129,9 +132,36 @@ impl<B: StreamBackend> Streams<B> {
         new_person: bool,
         permissions: &[Permission],
     ) -> Result<String, SyncError> {
+        self.invite_at_a_relay(space, new_person, permissions, None)
+    }
+
+    /// An invitation as of [`Streams::invite_with`] whose device has access until then, in seconds since 1970: the relay
+    /// serves it nothing from that moment on, whether or not any other device is there to remove it – which
+    /// [`Streams::remove_ended`] does. A device whose own access ends gives none that lasts longer, whatever it invites
+    /// with. Every device of the space, and its relay, has to know of such ends: earlier versions do not read the roster.
+    pub fn invite_until(
+        &self,
+        space: &SpaceId,
+        new_person: bool,
+        permissions: &[Permission],
+        until: u64,
+    ) -> Result<String, SyncError> {
+        if until <= now_s() {
+            return Err(state_error("access that has ended already"));
+        }
+        self.invite_at_a_relay(space, new_person, permissions, Some(until))
+    }
+
+    fn invite_at_a_relay(
+        &self,
+        space: &SpaceId,
+        new_person: bool,
+        permissions: &[Permission],
+        until: Option<u64>,
+    ) -> Result<String, SyncError> {
         self.at_a_relay(space)?;
         let relay = published(&self.state(space)?)?.to_owned();
-        let (secret, founding) = self.invited(space, new_person, permissions)?;
+        let (secret, founding) = self.invited(space, new_person, permissions, until)?;
         Ok(invitation_text(&relay, space, &secret, new_person, &founding))
     }
 
@@ -141,6 +171,7 @@ impl<B: StreamBackend> Streams<B> {
         space: &SpaceId,
         new_person: bool,
         permissions: &[Permission],
+        until: Option<u64>,
     ) -> Result<([u8; 16], Sha256Hash), SyncError> {
         let mut state = self.state(space)?;
         let keys = self.device_keys(&state)?;
@@ -162,6 +193,7 @@ impl<B: StreamBackend> Streams<B> {
             made: now_s(),
             new_person,
             permissions,
+            until,
             used: None,
         });
         self.save_state(space, &state)?;
@@ -318,7 +350,8 @@ impl<B: StreamBackend> Streams<B> {
         let keys = HybridKeys::generate(self.domain);
         let permissions: Vec<Permission> = rdevice.permissions.iter().copied().collect();
         let device = Device::new(&keys, rdevice.person.clone(), self.device.clone(), device_name.map(str::to_owned))
-            .with(&permissions);
+            .with(&permissions)
+            .ending(rdevice.until);
         let seals = person_key(self.domain, space, &rdevice.person, generation, &seed, None, &[&device])?;
         let record = roster
             .next(RosterRecord { add_devices: vec![device], person_keys: vec![seals], ..RosterRecord::blank(space) })
@@ -479,7 +512,10 @@ impl<B: StreamBackend> Streams<B> {
     ) -> Result<Vec<DeviceKeyId>, SyncError> {
         // An invitation is good for a day, whenever its request arrives: whoever finds it later does not come in.
         let invited = state.invited.len();
-        state.invited.retain(|invited| now_s().saturating_sub(invited.made) < INVITATION_LIFETIME);
+        let now = now_s();
+        state.invited.retain(|invited| {
+            now.saturating_sub(invited.made) < INVITATION_LIFETIME && invited.until.is_none_or(|until| until > now)
+        });
         if state.invited.len() < invited {
             self.save_state(space, state)?;
         }
@@ -549,9 +585,11 @@ impl<B: StreamBackend> Streams<B> {
         // What an invited device may is what the inviting device gave its invitation, not what it asks for – and
         // never more than the inviting device may now (its permissions may have changed since).
         let permissions = invitation.permissions.iter().copied().filter(|p| me.may(*p)).collect::<BTreeSet<_>>();
+        let until = [invitation.until, me.until].into_iter().flatten().min();
         let invited = |person: PersonId| Device {
             person,
             permissions: permissions.clone(),
+            until,
             // What a device says of itself to be trusted less, it may say.
             proof: None,
             ..joining.device.clone()

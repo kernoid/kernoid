@@ -437,7 +437,12 @@ impl<B: StreamBackend> Streams<B> {
     /// Whether this device may do what `permission` allows, as the roster it holds says.
     fn may(&self, space: &SpaceId, permission: Permission) -> Result<(), SyncError> {
         let (_, keys, roster) = self.context(space)?;
-        if !roster.device(&keys.verifying().id()).is_some_and(|device| device.may(permission)) {
+        let me = roster.device(&keys.verifying().id());
+        // What it wrote now would wait for ever: the relay takes nothing of it.
+        if me.is_some_and(|device| device.is_over(joining::now_s())) {
+            return Err(state_error("this device's access to the space has ended"));
+        }
+        if !me.is_some_and(|device| device.may(permission)) {
             return Err(state_error(format!("this device may not {permission:?}")));
         }
         Ok(())

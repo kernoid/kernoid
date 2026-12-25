@@ -585,3 +585,38 @@ fn permissions_belong_to_persons_and_change() {
     f.roster.apply(removal.sign(&f.phone)).unwrap();
     assert!(f.roster.person_permissions(&bob).is_none());
 }
+
+#[test]
+fn access_for_a_time_is_not_made_longer() {
+    let mut f = found();
+    let device_of_alice = |f: &Founded, name: &str, until: Option<u64>, permissions: &[Permission]| {
+        let keys = HybridKeys::generate(D);
+        let added = Device::new(&keys, f.alice.clone(), device(name), None).with(permissions).ending(until);
+        let seals = person_key(D, &f.space, &f.alice, 0, &f.alice_seed, None, &[&added]).unwrap();
+        let record =
+            RosterRecord { add_devices: vec![added], person_keys: vec![seals], ..RosterRecord::blank(&f.space) };
+        (keys, f.roster.next(record))
+    };
+    let all = [Permission::Write, Permission::Members];
+    let (tablet, record) = device_of_alice(&f, "alice-tablet", Some(2_000), &all);
+    f.roster.apply(record.sign(&f.phone)).unwrap();
+    let known = f.roster.device(&tablet.verifying().id()).unwrap();
+    assert!(!known.is_over(1_999) && known.is_over(2_000));
+
+    // It adds devices that end when it does or before, and none that stays longer – with `members`, too.
+    for (until, taken) in [(None, false), (Some(2_001), false), (Some(2_000), true), (Some(1_000), true)] {
+        let (_, record) = device_of_alice(&f, "alice-laptop", until, &[]);
+        let result = f.roster.clone().apply(record.sign(&tablet));
+        assert_eq!(result.is_ok(), taken, "{until:?}: {result:?}");
+    }
+    // A space keeps a manager that stays.
+    let record = f.roster.next(RosterRecord {
+        remove_devices: vec![f.phone.verifying().id()],
+        person_keys: vec![person_key(D, &f.space, &f.alice, 1, &[7; 32], Some(&f.alice_seed), &[known]).unwrap()],
+        ..RosterRecord::blank(&f.space)
+    });
+    assert_eq!(f.roster.clone().apply(record.sign(&tablet)).unwrap_err(), RosterProblem::NoManager);
+    // Without an end, a device is written as before there were any: earlier versions read it.
+    let without = serde_json::to_value(f.roster.device(&f.phone.verifying().id()).unwrap()).unwrap();
+    assert!(without.get("until").is_none());
+}

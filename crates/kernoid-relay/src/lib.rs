@@ -107,6 +107,8 @@ pub struct Relay {
 enum Code {
     /// The device is none of the space.
     Removed,
+    /// The device's access has ended.
+    Ended,
     /// The space was removed here, for good.
     SpaceRemoved,
     /// The request was signed at another time than the relay's, `now` in seconds since 1970.
@@ -140,6 +142,7 @@ impl IntoResponse for RelayError {
         let code = match self.code {
             None => return (self.status, Json(json!({ "error": self.message }))).into_response(),
             Some(Code::Removed) => json!({ "code": "removed" }),
+            Some(Code::Ended) => json!({ "code": "ended" }),
             Some(Code::SpaceRemoved) => json!({ "code": "space_removed" }),
             Some(Code::Clock { now }) => json!({ "code": "clock", "now": now }),
             Some(Code::Deactivated) => json!({ "code": "deactivated" }),
@@ -229,6 +232,10 @@ fn full(message: &str) -> RelayError {
 
 fn removed() -> RelayError {
     refused(StatusCode::UNAUTHORIZED, "not signed by a device of this space").with(Code::Removed)
+}
+
+fn ended() -> RelayError {
+    refused(StatusCode::UNAUTHORIZED, "this device's access to the space has ended").with(Code::Ended)
 }
 
 fn not_found() -> RelayError {

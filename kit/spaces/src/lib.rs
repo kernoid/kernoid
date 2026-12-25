@@ -96,6 +96,8 @@ pub enum RefusalCode {
     TooLarge,
     /// The same request may be taken if it is sent again.
     Again,
+    /// The device's access to the space has ended ([`Device::until`](kernoid_crypt::stream::Device::until)).
+    Ended,
 }
 
 impl RefusalCode {
@@ -104,6 +106,7 @@ impl RefusalCode {
         let number = |name: &str| answer.get(name).and_then(serde_json::Value::as_u64);
         Some(match answer.get("code")?.as_str()? {
             "removed" => Self::Removed,
+            "ended" => Self::Ended,
             "clock" => Self::Clock { now: number("now") },
             "deactivated" => Self::Deactivated,
             "not_allowed" => Self::NotAllowed,

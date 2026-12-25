@@ -52,7 +52,7 @@ use uuid::Uuid;
 use crate::{
     Code, MAX_BODY, MAX_REQUESTS, QUOTA_USED_UP, REQUEST_LIFETIME, Relay, RelayError,
     around::Place,
-    bad, forbidden, full, not_found, now, of_tenant, refused, removed, space_id, space_removed,
+    bad, ended, forbidden, full, not_found, now, of_tenant, refused, removed, space_id, space_removed,
     tables::{self, of, of_space, of_stream},
     wrong_token,
 };
@@ -233,6 +233,9 @@ impl Relay {
                 _ => refused(StatusCode::UNAUTHORIZED, "the signature is not one of this request"),
             });
         };
+        if device.is_over(now) {
+            return Err(ended());
+        }
         if permission.is_some_and(|p| !device.may(p)) {
             return Err(forbidden("not allowed"));
         }
@@ -330,6 +333,9 @@ impl Relay {
     ) -> Result<Roster, RelayError> {
         let roster = self.roster(Some(tx), domain, space).await?;
         let known = roster.device(&device.id).ok_or_else(removed)?;
+        if known.is_over(now()) {
+            return Err(ended());
+        }
         if !known.may(permission) {
             return Err(forbidden("not allowed"));
         }

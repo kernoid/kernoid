@@ -21,6 +21,7 @@ use kernoid_spaces::store::{
 };
 use kernoid_spaces::streams::{Streams, invitation_id};
 use kernoid_spaces::transport::{Transport, default_transport};
+use kernoid_spaces::{RefusalCode, SyncError};
 use serde_json::json;
 use std::sync::{
     Arc, Mutex,
@@ -1612,4 +1613,47 @@ fn what_is_written_goes_with_the_next_synchronisation() {
     // Whoever left has no invitation.
     laptop.remove_device(&space, &added[0]).unwrap();
     assert_eq!(laptop.came_with(&space, &added[0]).unwrap(), None);
+}
+
+/// Access for a time ends at the relay, and whoever has it cannot make it longer.
+#[test]
+fn access_ends_when_it_was_said_to() {
+    let Some(url) = relay() else { return };
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let mut laptop = device("alice-laptop");
+    let (space, _code) = laptop.found(&url, None, Some("Laptop"), Some("Alice")).unwrap();
+    let stream = laptop.space_stream(&space).unwrap();
+    assert!(laptop.invite_until(&space, true, &[], now()).is_err());
+    let until = now() + 8;
+    let mut auditor = device("bob-laptop");
+    let invitation = laptop.invite_until(&space, true, &[Permission::Write], until).unwrap();
+    auditor.join(&invitation, None, Some("Bob")).unwrap();
+    let first = laptop.sync(&space).unwrap().added;
+    auditor.sync(&space).unwrap();
+    auditor.write(&space, &stream, &json!({"kind": "note", "title": "Checked"})).unwrap();
+    // Another device of his ends with the first, whatever he invites it with.
+    let mut second = device("bob-phone");
+    second.join(&auditor.invite(&space, false).unwrap(), None, None).unwrap();
+    let added = auditor.sync(&space).unwrap().added;
+    second.sync(&space).unwrap();
+    assert_eq!(second.roster(&space).unwrap().device(&added[0]).unwrap().until, Some(until));
+    assert!(laptop.remove_ended(&space).unwrap().is_empty());
+
+    while now() <= until {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    laptop.write(&space, &stream, &json!({"kind": "note", "title": "Not for Bob"})).unwrap();
+    for late in [&mut auditor, &mut second] {
+        let refused = late.sync(&space).unwrap_err();
+        assert!(matches!(refused, SyncError::Refused { code: Some(RefusalCode::Ended), .. }), "{refused:?}");
+        assert!(late.write(&space, &stream, &json!({"kind": "note", "title": "Late"})).is_err());
+        assert_eq!(titles(late, &space, &stream), ["Checked"], "what was read stays");
+    }
+    let mut removed = laptop.remove_ended(&space).unwrap();
+    removed.sort();
+    let mut ended = [first, added].concat();
+    ended.sort();
+    assert_eq!(removed, ended);
+    assert_eq!(laptop.roster(&space).unwrap().persons().count(), 1);
+    assert_eq!(titles(&laptop, &space, &stream), ["Checked", "Not for Bob"]);
 }

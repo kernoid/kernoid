@@ -11,6 +11,7 @@ use kernoid_crypt::stream::{
 
 use super::Streams;
 use super::client::{Client, Tokens, published};
+use super::joining::now_s;
 use crate::store::streams::StreamBackend;
 use crate::{SyncError, state_error};
 
@@ -62,6 +63,33 @@ impl<B: StreamBackend> Streams<B> {
         )?;
         // With the mark on every stream here, in one step.
         Ok(self.store.add_roster_records(self.domain, space, std::slice::from_ref(&record), true)?)
+    }
+
+    /// Removes the devices whose access has ended ([`Streams::invite_until`]), by this device's clock, and the persons
+    /// left without any; returns the devices. The relay serves them nothing since their end: this takes them out of the
+    /// roster, and every stream they read gets a new generation before it is written again. Needs `members`.
+    pub fn remove_ended(&mut self, space: &SpaceId) -> Result<Vec<DeviceKeyId>, SyncError> {
+        self.at_a_relay(space)?;
+        self.read_on(space)?;
+        let (_, keys, roster) = self.context(space)?;
+        let (me, now) = (keys.verifying().id(), now_s());
+        let ended: Vec<&Device> = roster.devices().filter(|device| device.id != me && device.is_over(now)).collect();
+        let my_person = self.person(space)?;
+        let (mut devices, mut persons) = (Vec::new(), BTreeSet::new());
+        for device in &ended {
+            if device.person != my_person && roster.devices_of(&device.person).all(|other| other.is_over(now)) {
+                persons.insert(&device.person);
+            } else {
+                devices.push(device.id);
+            }
+        }
+        if !devices.is_empty() {
+            self.remove_devices(space, &devices)?;
+        }
+        for person in persons {
+            self.remove_person(space, person)?;
+        }
+        Ok(ended.iter().map(|device| device.id).collect())
     }
 
     /// A new key of each person that loses one of `targets`, for its devices left.

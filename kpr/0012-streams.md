@@ -185,6 +185,7 @@ Below `/relay/<scheme>/v2/spaces/{space}/`:
   | `code` | Status | What it says |
   |---|---|---|
   | `removed` | 401 | the space has no such device (any more) |
+  | `ended` | 401 | the device's access has ended (section 6); it is still in the roster until a device removes it |
   | `space_removed` | 410 | the space was at the relay and was removed there (section 14) |
   | `clock` | 401 | the request was signed more than 300 seconds off the relay's time, which is `now` (seconds since 1970); said before anything about the device |
   | `deactivated` | 401 | the account of the device's person, or its tenant, is deactivated; the device is still one of the space |
@@ -235,6 +236,15 @@ later has at most them, whoever adds it (`BeyondPerson` otherwise; `members` alo
 person forgets them. Until a person is given permissions, each of its devices keeps its own. A space MUST keep a
 device with `members` (`NoManager`). The relay enforces the current roster at once: a device that has not yet read the
 change is refused. API: `Streams::set_permissions`.
+
+**Access for a time.** A device MAY carry `until`, the second since 1970 at which its access ends
+(`Streams::invite_until`). From then on the relay refuses every request it signs, with `ended`, by the relay's clock –
+also when no other device is there to remove it. A device with an `until` adds only devices that end no later, also with
+`members`; otherwise the record is refused. The device with `members` that a space MUST keep is one without `until`. The end
+does not renew any stream: that follows from the removal (section 9), which a device with `members` does when it finds the
+end passed (`Streams::remove_ended`). An `until` is never changed; another end takes a new invitation. A version that does
+not know the field refuses the roster record, since its signature covers the field. Among peers (section 16) nobody
+enforces an end, and invitations carry none.
 
 **A device adds devices of its own person without `members`.** Whoever removes a device should look at what it added
 (`Roster::added_by`); several devices can be removed in one record (`Streams::remove_devices`).
@@ -799,6 +809,8 @@ from a backup while the original goes on; it is invited anew.
   key can, with the relay's help, have records taken that name a position at which it was still a member. A relay can
   withhold the end of a stream or of the roster: a device detects gaps within an author's chain (`previous`), not what
   never came. Signed heads (KPR 0013) help detect withheld events.
+- **Access for a time.** An `until` rests on the relay: one that means harm serves the device on, and with it whoever kept
+  the keys, until a device with `members` removed it. What the device read, it may have kept.
 - **Devices added by devices.** A device adds devices of its own person without `members`; a device that fell into
   other hands may have added others before it was removed.
 - **Lost generations.** Whoever writes a stream can make a generation whose key nobody else gets; the stream is then

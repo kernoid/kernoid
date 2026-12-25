@@ -56,6 +56,10 @@ pub struct Device {
     /// the one the code was made for, and not one a relay made up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<Bytes>,
+    /// When its access ends, in seconds since 1970: from then on the relay serves it nothing (KPR 0012, 6). Without, it
+    /// is a device of the space until it is removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
 }
 
 impl Object for Device {
@@ -75,6 +79,7 @@ impl Device {
             permissions: BTreeSet::new(),
             server: false,
             proof: None,
+            until: None,
         }
     }
 
@@ -92,6 +97,17 @@ impl Device {
     pub fn as_server(mut self) -> Self {
         self.server = true;
         self
+    }
+
+    /// The device with access until then, in seconds since 1970.
+    pub fn ending(mut self, until: Option<u64>) -> Self {
+        self.until = until;
+        self
+    }
+
+    /// Whether its access has ended at `now`, in seconds since 1970.
+    pub fn is_over(&self, now: u64) -> bool {
+        self.until.is_some_and(|until| until <= now)
     }
 
     pub fn may(&self, permission: Permission) -> bool {
@@ -263,7 +279,7 @@ pub enum RosterProblem {
     PersonKey(String),
     #[error("a link of the space stream is missing or of the wrong generation: {0}")]
     SpaceLink(String),
-    #[error("no device left that may manage members")]
+    #[error("no device left that may manage members, without an end to its access")]
     NoManager,
     #[error("a device's permissions go beyond its person's: {0}")]
     BeyondPerson(String),
@@ -498,6 +514,10 @@ impl Roster {
                 if !device.permissions.is_subset(&author.permissions) && !author.may(Permission::Members) {
                     return Err(RosterProblem::NotAllowed("permissions beyond the author's"));
                 }
+                // Else whoever has access for a time would have it for good, with another device.
+                if author.until.is_some_and(|end| device.until.is_none_or(|until| until > end)) {
+                    return Err(RosterProblem::NotAllowed("access longer than the author's"));
+                }
             }
             if record.space_links.as_ref().is_some_and(|links| Some(links.generation) != self.space_generation)
                 && !author.may(Permission::Write)
@@ -687,7 +707,7 @@ impl Roster {
                 return Err(RosterProblem::SpaceLink(person.to_string()));
             }
         }
-        if !devices.values().any(|device| device.may(Permission::Members)) {
+        if !devices.values().any(|device| device.may(Permission::Members) && device.until.is_none()) {
             return Err(RosterProblem::NoManager);
         }
         if record.seq == 0 {

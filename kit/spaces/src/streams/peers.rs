@@ -539,7 +539,7 @@ impl<B: StreamBackend> Streams<B> {
         if addresses.is_empty() || addresses.iter().any(|at| at.is_empty() || at.contains([',', '#', '/', ' '])) {
             return Err(state_error("an invitation names the addresses this device is reached at, host:port"));
         }
-        let (secret, founding) = self.invited(space, new_person, permissions)?;
+        let (secret, founding) = self.invited(space, new_person, permissions, None)?;
         let place = format!("{SCHEME}{}", addresses.join(","));
         Ok(super::invitation_text(&place, space, &secret, new_person, &founding))
     }

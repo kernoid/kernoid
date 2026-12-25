@@ -7,8 +7,15 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+Spaces in which a device's access ends on a day (below) are read only by devices and relays of this version on: update
+the relay and every device of a space before using it there. Spaces without such a device stay as they were.
+
 ### Added
 
+- **Access to a space for a time** (KPR 0012, 6): `Streams::invite_until` (`kernoid-spaces`) invites a device whose access
+  ends at a moment. The relay serves it nothing from then on (code `ended`), without another device having to be there;
+  `Streams::remove_ended` takes such devices out of the roster. `Device` (`kernoid-crypt`) has the new field `until`:
+  programs that make one with all its fields have to name it.
 - `Streams::write_events` (`kernoid-spaces`) writes events a program made itself, in several streams and spaces, all or
   none – for what belongs together, such as both sides of a transfer. `StreamBackend::add_new_events` does it for a
   node's store; a backend that wraps another should hand it on.
