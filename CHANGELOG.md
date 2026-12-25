@@ -12,8 +12,10 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 - `Streams::write_events` (`kernoid-spaces`) writes events a program made itself, in several streams and spaces, all or
   none – for what belongs together, such as both sides of a transfer. `StreamBackend::add_new_events` does it for a
   node's store; a backend that wraps another should hand it on.
-- `StreamsReport::added_with` (`kernoid-spaces`) names the invitation each device came in with, by `invitation_id` of its
-  text – for a program that keeps something about an invitation, such as until when it lets in.
+- `Streams::came_with` (`kernoid-spaces`) names the invitation a device came in with, by `invitation_id` of its text – for
+  a program that keeps something about an invitation.
+- `Streams::sending_at_sync` (`kernoid-spaces`): what is written waits for the next synchronisation, so that writing never
+  waits for the network.
 
 ## [0.10.0] – 2026-12-24
 

@@ -104,6 +104,9 @@ struct State {
     /// The recovery codes of persons added from here, until a device of theirs came in with one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     codes: Vec<joining::Code>,
+    /// The invitations devices came in with from here, by the hash of the invitation's secret ([`invitation_id`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    came: BTreeMap<DeviceKeyId, Sha256Hash>,
 }
 
 impl std::fmt::Debug for State {
@@ -152,6 +155,8 @@ pub struct Streams<B: StreamBackend = Store> {
     clock: Clock,
     transport: Arc<dyn Transport>,
     server: bool,
+    /// Whether what is written waits for the next synchronisation ([`Streams::sending_at_sync`]).
+    at_sync: bool,
     heads: Heads,
     blobs: Option<Arc<dyn Blobs>>,
     /// Whether the outbox is being sent: what that does inside (renewing, reading again) sends nothing more.
@@ -174,6 +179,8 @@ pub struct Streams<B: StreamBackend> {
     clock: Clock,
     transport: Arc<dyn Transport>,
     server: bool,
+    /// Whether what is written waits for the next synchronisation ([`Streams::sending_at_sync`]).
+    at_sync: bool,
     heads: Heads,
     blobs: Option<Arc<dyn Blobs>>,
     /// Whether the outbox is being sent: what that does inside (renewing, reading again) sends nothing more.
@@ -211,6 +218,7 @@ impl<B: StreamBackend> Streams<B> {
             store,
             transport,
             server: false,
+            at_sync: false,
             heads: Heads::default(),
             blobs: None,
             flushing: false,
@@ -233,6 +241,16 @@ impl<B: StreamBackend> Streams<B> {
     /// operator can read what the node is shown.
     pub fn as_server(mut self) -> Self {
         self.server = true;
+        self
+    }
+
+    /// Sends what is written with the next synchronisation only: writing, making and linking streams, keeping an
+    /// original ([`Streams::with_blobs`]) and purging reach for no network and wait for none, however slow it is. What the
+    /// relay refuses for good is then told by [`StreamsReport::rejected`] alone. What asks the relay for something – to
+    /// join, to remove a device, to fetch an original – does so at once as ever; so does keeping an original without a
+    /// store of originals. Among peers nothing changes.
+    pub fn sending_at_sync(mut self) -> Self {
+        self.at_sync = true;
         self
     }
 

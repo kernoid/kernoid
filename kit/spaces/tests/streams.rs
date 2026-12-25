@@ -19,7 +19,7 @@ use kernoid_spaces::store::{
     Store,
     streams::{Parent, StreamBackend},
 };
-use kernoid_spaces::streams::Streams;
+use kernoid_spaces::streams::{Streams, invitation_id};
 use kernoid_spaces::transport::{Transport, default_transport};
 use serde_json::json;
 use std::sync::{
@@ -1579,4 +1579,37 @@ fn a_code_is_kept_until_someone_came_in_with_it() {
     });
     assert!(house.laptop.add_person(&space, Some("Dora"), &[]).is_err());
     assert!(!house.laptop.store().space_state(&space).unwrap().unwrap().contains("codes"));
+}
+
+/// With [`Streams::sending_at_sync`], writing asks the network for nothing.
+#[test]
+fn what_is_written_goes_with_the_next_synchronisation() {
+    let Some(url) = relay() else { return };
+    let network = Network::new();
+    let mut laptop = device_on("alice-laptop", &network).sending_at_sync();
+    let (space, _code) = laptop.found(&url, None, Some("Laptop"), Some("Alice")).unwrap();
+    let stream = laptop.space_stream(&space).unwrap();
+    let mut phone = device("alice-phone");
+    let invitation = laptop.invite(&space, false).unwrap();
+    phone.join(&invitation, Some("Phone"), None).unwrap();
+    let added = laptop.sync(&space).unwrap().added;
+    assert_eq!(laptop.came_with(&space, &added[0]).unwrap(), invitation_id(&invitation));
+    assert_eq!(laptop.came_with(&space, &laptop.device_id(&space).unwrap()).unwrap(), None);
+
+    laptop.write(&space, &stream, &json!({"kind": "note", "title": "Waits"})).unwrap();
+    let folder = laptop.new_stream(&space, &Parent::Stream(stream.clone())).unwrap();
+    let parts = laptop.put_original(&space, &folder, b"a scan").unwrap();
+    let waiting = laptop.queued(&space).unwrap();
+    assert_eq!(waiting, 4, "the event, the stream, its link and the original");
+    phone.sync(&space).unwrap();
+    assert!(titles(&phone, &space, &stream).is_empty());
+
+    assert_eq!(laptop.sync(&space).unwrap().sent, waiting);
+    phone.sync(&space).unwrap();
+    assert_eq!(titles(&phone, &space, &stream), ["Waits"]);
+    assert_eq!(phone.original(&space, &folder, &parts).unwrap(), b"a scan");
+
+    // Whoever left has no invitation.
+    laptop.remove_device(&space, &added[0]).unwrap();
+    assert_eq!(laptop.came_with(&space, &added[0]).unwrap(), None);
 }
