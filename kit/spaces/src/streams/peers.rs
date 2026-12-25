@@ -693,6 +693,7 @@ impl<B: StreamBackend> Streams<B> {
             .ok_or_else(|| state_error("the request does not fit the space"))?;
         roster.clone().apply(record.clone()).map_err(|e| state_error(format!("the request: {e}")))?;
         state.invited[index].used = Some(joining.device.id.to_string());
+        state.note_coming(&roster, joining.device.id, index);
         // Used and added in one: an invitation whose device was not added stays good.
         self.whole(space, |streams| {
             streams.save_state(space, &state)?;

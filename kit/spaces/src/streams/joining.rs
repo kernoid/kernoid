@@ -38,6 +38,15 @@ pub(super) struct Invited {
     pub(super) used: Option<String>,
 }
 
+impl State {
+    /// Notes which invitation a device is about to come in with, and forgets those of devices that left.
+    pub(super) fn note_coming(&mut self, roster: &Roster, device: DeviceKeyId, invitation: usize) {
+        self.came.retain(|known, _| roster.device(known).is_some());
+        let secret = kernoid_codec::hex::decode(&self.invited[invitation].secret).expect("it proved the request");
+        self.came.insert(device, Sha256Hash::of(&secret));
+    }
+}
+
 /// The recovery code of a person added from here.
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Code {
@@ -62,7 +71,7 @@ pub fn invitation_text(
 }
 
 /// What an invitation is known by without telling its secret: the hash of the secret – none if the text is not an
-/// invitation. [`StreamsReport::added_with`] names the invitations devices came in with by it.
+/// invitation. [`Streams::came_with`] names the invitation a device came in with by it.
 pub fn invitation_id(text: &str) -> Option<Sha256Hash> {
     parse_invitation(text).ok().map(|(_, _, secret, ..)| Sha256Hash::of(&secret))
 }
@@ -158,6 +167,15 @@ impl<B: StreamBackend> Streams<B> {
         self.save_state(space, &state)?;
         let founding = roster.founding().ok_or_else(|| state_error("the space has no roster yet"))?;
         Ok((secret, founding))
+    }
+
+    /// The invitation a device of the space came in with, by its [`invitation_id`] – for a program that keeps something
+    /// about an invitation. None for a device that was not added from here by one, and for one no longer in the space.
+    pub fn came_with(&self, space: &SpaceId, device: &DeviceKeyId) -> Result<Option<Sha256Hash>, SyncError> {
+        if self.roster(space)?.device(device).is_none() {
+            return Ok(None);
+        }
+        Ok(self.state(space)?.came.get(device).copied())
     }
 
     /// Asks to join a space with an invitation; the space arrives once the inviting device has added this one. If the
@@ -458,7 +476,7 @@ impl<B: StreamBackend> Streams<B> {
         keys: &HybridKeys,
         me: &Device,
         state: &mut State,
-    ) -> Result<Vec<(DeviceKeyId, Sha256Hash)>, SyncError> {
+    ) -> Result<Vec<DeviceKeyId>, SyncError> {
         // An invitation is good for a day, whenever its request arrives: whoever finds it later does not come in.
         let invited = state.invited.len();
         state.invited.retain(|invited| now_s().saturating_sub(invited.made) < INVITATION_LIFETIME);
@@ -496,6 +514,9 @@ impl<B: StreamBackend> Streams<B> {
             if roster.clone().apply(record.clone()).is_err() {
                 continue;
             }
+            // Before the relay has it: whatever breaks off then, no device is in whose invitation is not known.
+            state.note_coming(&roster, joining.device.id, index);
+            self.save_state(space, state)?;
             let (status, _) = client.send(
                 "POST",
                 &format!("/v2/spaces/{space}/roster"),
@@ -504,9 +525,8 @@ impl<B: StreamBackend> Streams<B> {
             )?;
             if status == 201 {
                 self.store.add_roster_record(self.domain, &record)?;
-                let invited = state.invited.remove(index);
-                let secret = kernoid_codec::hex::decode(&invited.secret).expect("it proved the request");
-                added.push((joining.device.id, Sha256Hash::of(&secret)));
+                state.invited.remove(index);
+                added.push(joining.device.id);
                 self.save_state(space, state)?;
             }
         }

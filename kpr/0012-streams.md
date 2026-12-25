@@ -336,8 +336,8 @@ The protocol is unchanged; what changes is when a device sends.
 - **Several at once.** `write_events` takes events the program made, in streams of one space or several, and keeps all of
   them with their entries of the outbox or none. Each has to be the device's next in its stream. That holds on the
   device: they are sent one by one, and another device may see the first before the second.
-- **Sealed when sent.** The outbox is sent in order – by each of those operations when the space is at a relay, and by
-  `sync` after reading the roster and before following. An entry is sealed, chained to its author's previous record and
+- **Sealed when sent.** The outbox is sent in order – by each of those operations when the space is at a relay (unless
+  the program asked for `Streams::sending_at_sync`), and by `sync` after reading the roster and before following. An entry is sealed, chained to its author's previous record and
   given a generation only then: a stream due since someone left gets its new generation first, so what was written
   offline is sealed with the newest generation. The record made for an entry is kept with it before sending and sent
   again unchanged after a break. When the relay refuses an entry because the stream moved on (403) or was renewed by

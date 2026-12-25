@@ -144,7 +144,7 @@ async fn a_server_is_one_more_node_of_a_space(pool: PgPool, db: Db) {
         laptop.join(&invitation, Some("Laptop"), Some("Ada")).unwrap();
         let report = server.sync(&space).unwrap();
         assert_eq!(report.added, [laptop.device_id(&space).unwrap()]);
-        assert_eq!(report.added_with, [invitation_id(&invitation).unwrap()]);
+        assert_eq!(server.came_with(&space, &report.added[0]).unwrap(), invitation_id(&invitation));
         laptop.sync(&space).unwrap();
         assert_eq!(titles(&laptop, &space, &stream), ["Welcome"]);
         laptop.write(&space, &stream, &json!({"kind": "note", "title": "From Ada"})).unwrap();
