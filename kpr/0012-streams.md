@@ -333,6 +333,9 @@ The protocol is unchanged; what changes is when a device sends.
   device at once and put an entry into the **outbox**: `stream`, `event`, `link`, `original` or `purge`, in order, in
   the clear on a device (sealed under the node's key on a server's node). `log()` and `original()` read on the device;
   `original()` fetches only parts the device does not hold, and keeps them.
+- **Several at once.** `write_events` takes events the program made, in streams of one space or several, and keeps all of
+  them with their entries of the outbox or none. Each has to be the device's next in its stream. That holds on the
+  device: they are sent one by one, and another device may see the first before the second.
 - **Sealed when sent.** The outbox is sent in order – by each of those operations when the space is at a relay, and by
   `sync` after reading the roster and before following. An entry is sealed, chained to its author's previous record and
   given a generation only then: a stream due since someone left gets its new generation first, so what was written

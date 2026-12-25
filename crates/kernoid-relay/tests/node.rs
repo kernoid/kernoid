@@ -4,6 +4,7 @@
 //! comes back from the database alone, nothing opens under another key, and no event is stored readable. A node founds a
 //! space on its own first and writes offline: its outbox holds nothing readable, and publishing sends it all.
 
+use std::collections::BTreeMap;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -11,6 +12,7 @@ use std::sync::{
 
 use axum::http::{Extensions, HeaderMap};
 use kernoid_base::SpaceId;
+use kernoid_base::log::{Clock, Event, Log};
 use kernoid_crypt::{
     Domain,
     pq::HybridKeys,
@@ -20,7 +22,7 @@ use kernoid_relay::node::kernoid_db::{Db, Object};
 use kernoid_relay::node::{InProcess, Node, OnlyInProcess, migrate, part};
 use kernoid_relay::{BoxFuture, Founder, Founders, Relay, router};
 use kernoid_spaces::store::streams::{Parent, StreamBackend as _};
-use kernoid_spaces::streams::{PART, Streams};
+use kernoid_spaces::streams::{PART, Streams, invitation_id};
 use kernoid_spaces::transport::{Transport, default_transport};
 use kernoid_store::{BlobStore, TenantKeys, crypto::Key};
 use serde_json::json;
@@ -140,7 +142,9 @@ async fn a_server_is_one_more_node_of_a_space(pool: PgPool, db: Db) {
         let mut laptop = node(&nodes, &runtime, "laptop", OTHER_KEY);
         let invitation = server.invite(&space, true).unwrap();
         laptop.join(&invitation, Some("Laptop"), Some("Ada")).unwrap();
-        assert_eq!(server.sync(&space).unwrap().added.len(), 1);
+        let report = server.sync(&space).unwrap();
+        assert_eq!(report.added, [laptop.device_id(&space).unwrap()]);
+        assert_eq!(report.added_with, [invitation_id(&invitation).unwrap()]);
         laptop.sync(&space).unwrap();
         assert_eq!(titles(&laptop, &space, &stream), ["Welcome"]);
         laptop.write(&space, &stream, &json!({"kind": "note", "title": "From Ada"})).unwrap();
@@ -284,6 +288,69 @@ async fn a_node_founds_on_its_own_and_writes_offline(pool: PgPool, db: Db) {
         assert_eq!(server.sync(&space).unwrap().sent, 1);
         assert!(server.store().stream_keys(&space, &folder).unwrap().is_empty());
         assert!(runtime.block_on(values(&nodes, "node_outbox", "payload")).is_empty());
+    })
+    .await
+    .unwrap();
+}
+
+on_both!(a_node_writes_several_events_at_once);
+async fn a_node_writes_several_events_at_once(pool: PgPool, db: Db) {
+    let url = relay(&pool).await;
+    let runtime = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut server = node(&db, &runtime, "server", SERVER_KEY);
+        let (one, _) = server.found_local(None, None).unwrap();
+        let (two, _) = server.found_local(None, None).unwrap();
+        let (a, b) = (server.space_stream(&one).unwrap(), server.space_stream(&two).unwrap());
+        let batch = batch(&[(&one, &a, "From one"), (&two, &b, "To two"), (&one, &a, "Fee")]);
+        server.write_events(&batch).unwrap();
+        assert_eq!(titles(&server, &one, &a), ["From one", "Fee"]);
+        assert_eq!(titles(&server, &two, &b), ["To two"]);
+        // Each is sent, in order.
+        assert_eq!(server.publish(&one, &url, Some(TOKEN)).unwrap().sent, 2);
+        assert_eq!(server.publish(&two, &url, Some(TOKEN)).unwrap().sent, 1);
+        let mut laptop = node(&db, &runtime, "laptop", OTHER_KEY);
+        laptop.join(&server.invite(&one, true).unwrap(), None, None).unwrap();
+        server.sync(&one).unwrap();
+        laptop.sync(&one).unwrap();
+        assert_eq!(titles(&laptop, &one, &a), ["From one", "Fee"]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Events of the device `server`, each the next in its stream.
+fn batch(events: &[(&SpaceId, &StreamId, &str)]) -> Vec<(SpaceId, StreamId, Event)> {
+    let mut clock = Clock::new("server".parse().unwrap());
+    let mut logs: BTreeMap<&StreamId, Log> = BTreeMap::new();
+    let mut batch = Vec::new();
+    for (space, stream, title) in events {
+        let log = logs.entry(stream).or_default();
+        let (seq, prev) = log.chain_head(clock.device());
+        let event = Event::new(clock.now(1), seq, prev, &json!({"kind": "note", "title": title})).unwrap();
+        log.insert(event.clone()).unwrap();
+        batch.push(((*space).clone(), (*stream).clone(), event));
+    }
+    batch
+}
+
+/// When the database refuses one of several events, none is there.
+#[allow(clippy::disallowed_methods, reason = "a constraint of the test, naming its space")]
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn several_events_are_kept_all_or_none(pool: PgPool) {
+    let (runtime, nodes) = (Handle::current(), Db::from(pool.clone()));
+    tokio::task::spawn_blocking(move || {
+        let mut server = node(&nodes, &runtime, "server", SERVER_KEY);
+        let (one, _) = server.found_local(None, None).unwrap();
+        let (two, _) = server.found_local(None, None).unwrap();
+        let (a, b) = (server.space_stream(&one).unwrap(), server.space_stream(&two).unwrap());
+        // The outbox takes nothing more of the second space.
+        let refuse = format!("ALTER TABLE node_outbox ADD CONSTRAINT refuse CHECK (space <> '{two}') NOT VALID");
+        runtime.block_on(sqlx::query(sqlx::AssertSqlSafe(refuse)).execute(&pool)).unwrap();
+        let queued = server.queued(&one).unwrap();
+        assert!(server.write_events(&batch(&[(&one, &a, "From one"), (&two, &b, "To two")])).is_err());
+        assert!(titles(&server, &one, &a).is_empty() && titles(&server, &two, &b).is_empty());
+        assert_eq!(server.queued(&one).unwrap(), queued);
     })
     .await
     .unwrap();

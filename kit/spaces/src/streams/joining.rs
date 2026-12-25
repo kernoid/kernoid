@@ -61,6 +61,12 @@ pub fn invitation_text(
     format!("{}#streams={space}.{}.{kind}.{}", relay.trim_end_matches('/'), base64url(secret), base64url(&founding.0))
 }
 
+/// What an invitation is known by without telling its secret: the hash of the secret – none if the text is not an
+/// invitation. [`StreamsReport::added_with`] names the invitations devices came in with by it.
+pub fn invitation_id(text: &str) -> Option<Sha256Hash> {
+    parse_invitation(text).ok().map(|(_, _, secret, ..)| Sha256Hash::of(&secret))
+}
+
 /// The relay (or the peers), the space, the secret, whether it is for a new person, and the roster's first record.
 pub(super) type Invitation = (String, SpaceId, [u8; 16], bool, Sha256Hash);
 
@@ -443,7 +449,8 @@ impl<B: StreamBackend> Streams<B> {
         Ok((person, code))
     }
 
-    /// Adds the devices and persons that asked with an invitation from here.
+    /// Adds the devices and persons that asked with an invitation from here; each with its invitation
+    /// ([`invitation_id`]).
     pub(super) fn admit(
         &mut self,
         space: &SpaceId,
@@ -451,7 +458,7 @@ impl<B: StreamBackend> Streams<B> {
         keys: &HybridKeys,
         me: &Device,
         state: &mut State,
-    ) -> Result<Vec<DeviceKeyId>, SyncError> {
+    ) -> Result<Vec<(DeviceKeyId, Sha256Hash)>, SyncError> {
         // An invitation is good for a day, whenever its request arrives: whoever finds it later does not come in.
         let invited = state.invited.len();
         state.invited.retain(|invited| now_s().saturating_sub(invited.made) < INVITATION_LIFETIME);
@@ -497,8 +504,9 @@ impl<B: StreamBackend> Streams<B> {
             )?;
             if status == 201 {
                 self.store.add_roster_record(self.domain, &record)?;
-                added.push(joining.device.id);
-                state.invited.remove(index);
+                let invited = state.invited.remove(index);
+                let secret = kernoid_codec::hex::decode(&invited.secret).expect("it proved the request");
+                added.push((joining.device.id, Sha256Hash::of(&secret)));
                 self.save_state(space, state)?;
             }
         }

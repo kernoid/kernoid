@@ -121,6 +121,19 @@ pub struct Outgoing {
     pub record: Option<Vec<u8>>,
 }
 
+/// An event written on this node that is not stored yet, with its entry of the outbox ([`StreamBackend::add_new_events`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewEvent {
+    pub space: SpaceId,
+    pub stream: StreamId,
+    /// The event's hash and its canonical encoding, as [`StreamBackend::add_stream_event`] takes them.
+    pub hash: String,
+    pub canonical: Vec<u8>,
+    /// The kind and payload of the entry, as [`StreamBackend::enqueue`] takes them.
+    pub kind: &'static str,
+    pub payload: Vec<u8>,
+}
+
 /// Reads a stored identity – of a space, a stream or a person.
 pub fn identity<T: std::str::FromStr>(text: String) -> Result<T, StoreError> {
     text.parse().map_err(|_| StoreError::Identity(text))
@@ -258,6 +271,18 @@ pub trait StreamBackend: Send {
         hash: &str,
         canonical: &[u8],
     ) -> Result<bool, StoreError>;
+
+    /// Stores events written on this node and puts each at the end of its space's outbox, all or none; returns their
+    /// places there. The default does one after the other: a backend that wraps another hands this on, and one without
+    /// transactions leaves the first ones when a later one fails.
+    fn add_new_events(&mut self, events: &[NewEvent]) -> Result<Vec<i64>, StoreError> {
+        let mut places = Vec::with_capacity(events.len());
+        for NewEvent { space, stream, hash, canonical, kind, payload } in events {
+            self.add_stream_event(space, stream, hash, canonical)?;
+            places.push(self.enqueue(space, stream, kind, payload)?);
+        }
+        Ok(places)
+    }
 
     /// Whether the node knows this stream.
     fn has_stream(&self, space: &SpaceId, stream: &StreamId) -> Result<bool, StoreError>;
@@ -416,6 +441,17 @@ impl StreamBackend for Store {
         canonical: &[u8],
     ) -> Result<bool, StoreError> {
         Store::add_stream_event(self, space, stream, hash, canonical)
+    }
+    fn add_new_events(&mut self, events: &[NewEvent]) -> Result<Vec<i64>, StoreError> {
+        // Dropped without a commit, a transaction leaves nothing.
+        let transaction = self.connection.unchecked_transaction()?;
+        let mut places = Vec::with_capacity(events.len());
+        for NewEvent { space, stream, hash, canonical, kind, payload } in events {
+            Store::add_stream_event(self, space, stream, hash, canonical)?;
+            places.push(Store::enqueue(self, space, stream, kind, payload)?);
+        }
+        transaction.commit()?;
+        Ok(places)
     }
     fn has_stream(&self, space: &SpaceId, stream: &StreamId) -> Result<bool, StoreError> {
         Store::has_stream(self, space, stream)
