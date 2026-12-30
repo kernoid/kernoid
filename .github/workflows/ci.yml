@@ -463,19 +463,16 @@ jobs:
         id: nix
         uses: falkoss/starterpack/.github/actions/nix@afb447f1a95b2337f240b02bc1770377b77f3cd6
         with:
-          packages: libsecret patchelf
+          packages: glib.out libsecret patchelf
           libraries: clang cmake ninja pkg-config gtk3
       # The tests open libsecret, and Nix's needs the C library it was built with: Flutter's test program starts with
       # that one, the one patchelf itself has.
       - name: libsecret for the tests
         if: runner.os == 'Linux'
-        env:
-          NIX: ${{ steps.nix.outputs.path }}
         run: |
           flutter precache --linux
           patchelf --set-interpreter "$(patchelf --print-interpreter "$(readlink -f "$(command -v patchelf)")")" \
             "$RUNNER_TEMP/flutter/bin/cache/artifacts/engine/linux-x64/flutter_tester"
-          echo "LD_LIBRARY_PATH=$NIX/libsecret/lib" >> "$GITHUB_ENV"
       # Our own Mac has Xcode without the simulator's platform; once there, it stays.
       - name: The iOS simulator's platform
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
@@ -487,6 +484,8 @@ jobs:
         run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze
       - run: flutter test
+        env:
+          LD_LIBRARY_PATH: ${{ runner.os == 'Linux' && format('{0}/glib.out/lib:{0}/libsecret/lib', steps.nix.outputs.path) || '' }}
       - name: The example
         working-directory: kit/flutter/kernoid_sdk/example
         env:
