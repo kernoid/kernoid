@@ -14,6 +14,7 @@ use kernoid_config::Config;
 use kernoid_passport::{
     credentials::keys::KeyPurpose,
     federation::{IdpSettings, SamlSettings},
+    provisioning::settings::{Removal, TargetLogin, TargetSettings},
 };
 use kernoid_platform::privacy::{Periods, kernoid_privacy::request::Kind};
 use kernoid_server::{rewrap, stores::Stores};
@@ -85,6 +86,17 @@ async fn seed(it: &Stores) -> (Uuid, Uuid) {
         saml: None::<SamlSettings>,
     };
     oidc.add_identity_provider(tenant, &provider, Some("s3cret"), WHO).await.unwrap();
+    let service = TargetSettings {
+        name: "Tickets".into(),
+        base_url: "https://scim.firma.de/v2".into(),
+        login: TargetLogin::Bearer,
+        everyone: false,
+        removal: Removal::Deactivate,
+        adopt: false,
+        mapping: Vec::new(),
+        removal_limit: 10,
+    };
+    oidc.add_scim_target(tenant, &service, "s3cret", WHO).await.unwrap();
     oidc.active_credential_key(&info, KeyPurpose::Access).await.unwrap();
     assert!(kernoid_smtp::dkim::ensure_keys(&it.db, main).await.unwrap() > 0);
 

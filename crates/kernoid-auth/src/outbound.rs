@@ -8,7 +8,8 @@
 
 use std::time::Duration;
 
-use kernoid_http::Client;
+use jiff::{Timestamp, fmt::rfc2822};
+use kernoid_http::{Client, Kind};
 use url::Url;
 
 pub use kernoid_http::is_public;
@@ -57,6 +58,30 @@ pub fn client_for_webhooks(reach: Reach, timeout: Duration) -> Client {
     build(reach, 0, timeout)
 }
 
+/// `Retry-After` (RFC 9110, 10.2.3): seconds, or a date.
+pub fn retry_after(value: &str, now: Timestamp) -> Option<Duration> {
+    let value = value.trim();
+    if let Ok(seconds) = value.parse() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let date = rfc2822::DateTimeParser::new().parse_timestamp(value).ok()?;
+    Duration::try_from(date.duration_since(now)).ok()
+}
+
+/// One word for why a request failed, to be kept and shown: the error itself may say more than others are to know.
+pub fn word(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Request => "request",
+        Kind::Refused => "refused",
+        Kind::Connect => "connect",
+        Kind::Tls => "tls",
+        Kind::Timeout => "timeout",
+        Kind::Redirect => "redirect",
+        Kind::Protocol => "protocol",
+        _ => "io",
+    }
+}
+
 fn build(reach: Reach, redirects: usize, timeout: Duration) -> Client {
     Client::builder()
         .timeout(timeout)
@@ -93,6 +118,16 @@ mod tests {
         }
         for public in ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "::ffff:8.8.8.8"] {
             assert!(is_public(public.parse().unwrap()), "{public}");
+        }
+    }
+
+    #[test]
+    fn retry_after_is_seconds_or_a_date() {
+        let now = "2026-12-22T12:00:00Z".parse().unwrap();
+        assert_eq!(retry_after(" 120 ", now), Some(Duration::from_secs(120)));
+        assert_eq!(retry_after("Tue, 22 Dec 2026 12:01:00 GMT", now), Some(Duration::from_secs(60)));
+        for nothing in ["Tue, 22 Dec 2026 11:59:00 GMT", "soon", "-1", ""] {
+            assert_eq!(retry_after(nothing, now), None, "{nothing}");
         }
     }
 

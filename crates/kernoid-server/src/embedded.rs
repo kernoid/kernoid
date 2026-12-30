@@ -117,7 +117,7 @@ pub struct Embedded {
 }
 
 impl Embedded {
-    /// Migrates kernoid's schema, connects, and starts the background work of identity, notifications and webhooks (as the
+    /// Migrates kernoid's schema, connects, and starts the background work of identity, notifications, webhooks and connected services (as the
     /// role `worker` would) until `shutdown`. The services of `config` that this build does not have stay off. Without
     /// privacy, since the program does not say what it keeps: see [`start_with`](Self::start_with).
     pub async fn start(config: Config, shutdown: CancellationToken) -> Result<Self, EmbedError> {
@@ -205,6 +205,8 @@ impl Embedded {
         }
         // Services outside hear of the administration here, too (KPR 0024, 3).
         work = work.and(crate::webhooks::work(&stores, notify.as_ref())?);
+        // And get its people, where an administrator connected them (KPR 0023, 9).
+        work = work.and(crate::scim_targets::work(&stores, notify.as_ref()));
         let queue = jobs::stores::queue(&stores);
         // The CA asks on a port of its own, the certificates are the program's listener's.
         let certificates = acme::serving::certificates(&stores).await?;

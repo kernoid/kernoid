@@ -46,6 +46,8 @@ purposes! {
     SamlKey("SAML keys") = b"kernoid/saml-sp-key/v1/",
     /// The client secrets of identity providers.
     ProviderSecret("identity provider secrets") = b"kernoid identity provider secret ",
+    /// What kernoid logs in with at connected services.
+    ScimTarget("secrets of connected services") = b"kernoid connected service ",
     /// The keys instances sign digital credentials and requests for them with.
     CredentialKey("digital credential keys") = b"kernoid/credential-key/v1/",
     /// The keys and results of presentations of digital credentials, for minutes.

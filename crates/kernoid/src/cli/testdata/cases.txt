@@ -1281,3 +1281,19 @@ jobs pause a-name	Cli { config: None, command: Jobs(Pause { name: "a-name" }) }
 jobs pause	exit 2
 jobs resume a-name	Cli { config: None, command: Jobs(Resume { name: "a-name" }) }
 jobs resume	exit 2
+scim-target	exit 2
+scim-target list	exit 2
+scim-target list 00000000-0000-0000-0000-000000000001	Cli { config: None, command: ScimTarget(List { tenant: 00000000-0000-0000-0000-000000000001 }) }
+scim-target show 00000000-0000-0000-0000-000000000001	Cli { config: None, command: ScimTarget(Show { target: 00000000-0000-0000-0000-000000000001 }) }
+scim-target add 00000000-0000-0000-0000-000000000001 Tickets	exit 2
+scim-target add 00000000-0000-0000-0000-000000000001 Tickets https://t.example/v2	Cli { config: None, command: ScimTarget(Add { tenant: 00000000-0000-0000-0000-000000000001, name: "Tickets", url: "https://t.example/v2", user: None, client_id: None, token_url: None, scope: None, everyone: false, delete: false, adopt: false, removal_limit: 10, mapping: [] }) }
+scim-target add 00000000-0000-0000-0000-000000000001 Tickets https://t.example/v2 --client-id c --token-url https://t.example/token --scope scim --everyone --delete --adopt --removal-limit 5 --map title=username --map locale=language	Cli { config: None, command: ScimTarget(Add { tenant: 00000000-0000-0000-0000-000000000001, name: "Tickets", url: "https://t.example/v2", user: None, client_id: Some("c"), token_url: Some("https://t.example/token"), scope: Some("scim"), everyone: true, delete: true, adopt: true, removal_limit: 5, mapping: ["title=username", "locale=language"] }) }
+scim-target add 00000000-0000-0000-0000-000000000001 Tickets https://t.example/v2 --removal-limit -1	exit 2
+scim-target set 00000000-0000-0000-0000-000000000001 --secret --everyone false --removal-limit 0	Cli { config: None, command: ScimTarget(Set { target: 00000000-0000-0000-0000-000000000001, name: None, url: None, secret: true, everyone: Some(false), delete: None, adopt: None, removal_limit: Some(0), mapping: [] }) }
+scim-target set 00000000-0000-0000-0000-000000000001 --everyone	exit 2
+scim-target assign 00000000-0000-0000-0000-000000000001 --group 00000000-0000-0000-0000-000000000002 --as-group	Cli { config: None, command: ScimTarget(Assign { target: 00000000-0000-0000-0000-000000000001, principal: PrincipalArgs { account: None, group: Some(00000000-0000-0000-0000-000000000002) }, as_group: true }) }
+scim-target unassign 00000000-0000-0000-0000-000000000001 --account 00000000-0000-0000-0000-000000000002	Cli { config: None, command: ScimTarget(Unassign { target: 00000000-0000-0000-0000-000000000001, principal: PrincipalArgs { account: Some(00000000-0000-0000-0000-000000000002), group: None } }) }
+scim-target preview 00000000-0000-0000-0000-000000000001 --start	Cli { config: None, command: ScimTarget(Preview { target: 00000000-0000-0000-0000-000000000001, start: true }) }
+scim-target activate 00000000-0000-0000-0000-000000000001	Cli { config: None, command: ScimTarget(Activate { target: 00000000-0000-0000-0000-000000000001 }) }
+scim-target confirm-removals 00000000-0000-0000-0000-000000000001	exit 2
+scim-target remove 00000000-0000-0000-0000-000000000001	Cli { config: None, command: ScimTarget(Remove { target: 00000000-0000-0000-0000-000000000001 }) }

@@ -70,6 +70,7 @@ pub mod rewrap;
 #[cfg(feature = "saml")]
 mod saml;
 mod scim;
+pub mod scim_targets;
 mod services;
 mod sessions;
 pub mod stores;
@@ -425,6 +426,16 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::service_accounts::get, admin::service_accounts::remove))
         .routes(routes!(admin::service_accounts::secrets, admin::service_accounts::add_secret))
         .routes(routes!(admin::service_accounts::remove_secret))
+        .routes(routes!(admin::scim_targets::list, admin::scim_targets::add))
+        .routes(routes!(admin::scim_targets::get, admin::scim_targets::change, admin::scim_targets::remove))
+        .routes(routes!(admin::scim_targets::activate))
+        .routes(routes!(admin::scim_targets::deactivate))
+        .routes(routes!(admin::scim_targets::assignments))
+        .routes(routes!(admin::scim_targets::assign, admin::scim_targets::unassign))
+        .routes(routes!(admin::scim_targets::objects))
+        .routes(routes!(admin::scim_targets::preview, admin::scim_targets::start_preview))
+        .routes(routes!(admin::scim_targets::reconcile))
+        .routes(routes!(admin::scim_targets::confirm_removals))
         .routes(routes!(admin::webhooks::types))
         .routes(routes!(admin::webhooks::list, admin::webhooks::add))
         .routes(routes!(admin::webhooks::get, admin::webhooks::change, admin::webhooks::remove))

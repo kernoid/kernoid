@@ -9,6 +9,7 @@ mod directory;
 mod identity_providers;
 mod instance;
 mod projects;
+mod scim_targets;
 mod tenant;
 mod webhooks;
 
@@ -31,6 +32,7 @@ pub struct AdminQuery(
     tenant::TenantQuery,
     instance::InstanceQuery,
     webhooks::WebhooksQuery,
+    scim_targets::ScimTargetsQuery,
 );
 
 #[derive(Default, MergedObject)]
@@ -43,6 +45,7 @@ pub struct AdminMutation(
     tenant::TenantMutation,
     instance::InstanceMutation,
     webhooks::WebhooksMutation,
+    scim_targets::ScimTargetsMutation,
 );
 
 /// The tenant a request names in the `kernoid-tenant` header, if any.

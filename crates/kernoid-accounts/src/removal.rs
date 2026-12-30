@@ -241,6 +241,14 @@ pub(crate) async fn clear_tenant(connection: &mut PgConnection, tenant: Uuid) ->
         // What it signed with as an identity provider.
         "DELETE FROM saml_keys WHERE tenant_id = $1",
         "DELETE FROM groups WHERE tenant_id = $1",
+        // Services kernoid put its people in: they go once those are deleted there (KPR 0023, 9) – at once where nobody
+        // is, or an administrator had switched it off.
+        "DELETE FROM scim_targets t WHERE t.tenant_id = $1
+           AND (t.state IN ('draft', 'off')
+                OR NOT EXISTS (SELECT 1 FROM scim_target_objects o WHERE o.target_id = t.id AND o.tried_at IS NOT NULL))",
+        "DELETE FROM scim_target_assignments WHERE target_id IN (SELECT id FROM scim_targets WHERE tenant_id = $1)",
+        "DELETE FROM scim_target_previews WHERE target_id IN (SELECT id FROM scim_targets WHERE tenant_id = $1)",
+        "UPDATE scim_targets SET name = '', everyone = false, mapping = '[]', reconcile_at = NULL WHERE tenant_id = $1",
         // Digital credentials: what is issued stays on record until it is revoked and expired (KPR 0022, 10.4).
         "DELETE FROM credential_links WHERE tenant_id = $1",
         "DELETE FROM credential_types WHERE tenant_id = $1",

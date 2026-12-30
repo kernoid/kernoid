@@ -4,12 +4,48 @@
 use std::time::Duration;
 
 use kernoid_accounts::{IdentityError, limits::LimitScope, role::Permission};
+use kernoid_passport::provisioning::{
+    Provisioning, default_mapping,
+    settings::{Removal, TargetLogin, TargetSettings},
+};
 use kernoid_server::removal;
 
 use super::*;
 
 /// The deleted tenant's own names: in the audit log for good, nowhere else.
 const FIRM: &str = "zyxfirm";
+
+/// Two connected services (KPR 0023, 9): one that may have accounts of the tenant, and a draft.
+async fn connect_services(world: &World, pool: &PgPool, marker: &str) {
+    for host in ["scim.example.org".to_owned(), format!("{marker}.example.org")] {
+        let tried = !host.contains(marker);
+        let settings = TargetSettings {
+            name: format!("{marker} service"),
+            base_url: format!("https://{host}/v2"),
+            login: TargetLogin::Bearer,
+            everyone: true,
+            removal: Removal::Deactivate,
+            adopt: false,
+            mapping: default_mapping(),
+            removal_limit: 10,
+        };
+        let target = world.stores.oidc().add_scim_target(world.tenant, &settings, "secret", WHO).await.unwrap();
+        let named = Principal::Account(world.alice);
+        world.stores.oidc().assign_scim_target(world.tenant, target, named, false, WHO).await.unwrap();
+        if tried {
+            sqlx::query!("UPDATE scim_targets SET state = 'on' WHERE id = $1", target).execute(pool).await.unwrap();
+            sqlx::query!(
+                "INSERT INTO scim_target_objects (target_id, kind, object_id, remote_id, present, tried_at)
+                 VALUES ($1, 'user', $2, 'r1', true, now())",
+                target,
+                world.alice,
+            )
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+    }
+}
 
 /// Waiting jobs of the worker's look at the privacy requests.
 async fn waiting(pool: &PgPool) -> i64 {
@@ -137,6 +173,7 @@ async fn a_deleted_tenant_leaves_nothing_and_its_neighbour_is_whole(pool: PgPool
             events: vec!["*".into()],
         };
         identity.add_webhook(WebhookOwner::Tenant(world.tenant), settings, true, WHO).await.unwrap();
+        connect_services(world, &pool, marker).await;
         let project = identity.add_project(world.tenant, &format!("{marker} project"), WHO).await.unwrap();
         let defaults = world.stores.limits().defaults;
         let meter = kernoid_accounts::limits::MAIL_SENT;
@@ -218,6 +255,17 @@ async fn a_deleted_tenant_leaves_nothing_and_its_neighbour_is_whole(pool: PgPool
     }
     assert!(cleared().await, "{:?}", gone.privacy.requests(instance, gone.tenant).await.unwrap());
     gone.collect(&pool).await;
+
+    // A service that has accounts of the tenant's is known until they are deleted there, a week at most; of the draft
+    // nothing is left at once.
+    let left = tables(&pool).await;
+    let services = |text: &str| containing(&left, text).into_iter().filter(|table| table.starts_with("scim_")).count();
+    assert_eq!((services(&gone.tenant.to_string()), services(GONE)), (1, 0));
+    sqlx::query!("UPDATE tenants SET removed_at = now() - interval '8 days' WHERE id = $1", gone.tenant)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(Provisioning::new(gone.stores.oidc()).clean_up().await.unwrap(), 1);
 
     let after = tables(&pool).await;
     // The names of the new tenant are those of the old: what is left of the old goes by its id and its words.

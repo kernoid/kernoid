@@ -160,6 +160,11 @@ impl Versioned {
         Self::object("identity_provider", id, &[])
     }
 
+    /// A connected service (KPR 0023, 9).
+    pub fn scim_target(id: Uuid) -> Self {
+        Self::object("scim_target", id, &[])
+    }
+
     /// A request about what is kept of an account (KPR 0020, 4). That its archive was fetched is no change of it.
     pub fn privacy_request(id: Uuid) -> Self {
         Self::object("privacy_request", id, &["privacy.export_collected"])

@@ -32,8 +32,8 @@
   title: Identity providers
   text: Other OpenID Connect and SAML 2.0 providers people log in with.
 - tag: provisioning
-  title: Provisioning (SCIM tokens)
-  text: The tokens with which a directory keeps accounts and groups in step over SCIM 2.0.
+  title: Provisioning (SCIM)
+  text: "The tokens with which a directory keeps accounts and groups in step over SCIM 2.0, and the connected services kernoid keeps them in."
 - tag: credentials
   title: Digital credentials
   text: Asking wallets for credentials, issuing them, and the keys, trust and purposes behind both.

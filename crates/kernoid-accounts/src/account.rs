@@ -1244,6 +1244,9 @@ async fn erase_rows(connection: &mut PgConnection, id: Uuid) -> std::result::Res
     sqlx::query!("DELETE FROM credential_links WHERE account_id = $1", id).execute(&mut *connection).await?;
     // What it may, as a member and by itself.
     sqlx::query!("DELETE FROM group_members WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM scim_target_assignments WHERE principal_kind = 'account' AND principal_id = $1", id)
+        .execute(&mut *connection)
+        .await?;
     sqlx::query!("DELETE FROM role_assignments WHERE principal_kind = 'account' AND principal_id = $1", id)
         .execute(&mut *connection)
         .await?;

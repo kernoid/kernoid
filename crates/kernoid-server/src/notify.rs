@@ -52,6 +52,8 @@ pub const LINK_ARRIVALS: &str = "link.arrivals";
 pub const PASSWORD_SET: &str = "account.password_set";
 /// kernoid's kind for a webhook whose receiver takes nothing any more (KPR 0024, 3).
 pub const WEBHOOK_PAUSED: &str = "webhook.paused";
+/// kernoid's kind for a connected service that needs its administrators (KPR 0023, 9).
+pub const SERVICE_STOPPED: &str = "scim_target.stopped";
 /// kernoid's kind for an alert of a task with the action `email` (KPR 0004, 15).
 pub const TASK_ALERT: &str = "task.alert";
 
@@ -62,7 +64,7 @@ fn title(en: &str, de: &str) -> std::collections::BTreeMap<String, String> {
 
 /// kernoid's own kinds, declared at the start of the process (KPR 0019, Open questions). **OPEN:** shares, invitations
 /// to spaces, other security notices and quotas move onto the building block too; so far only the notices of link
-/// uploads, of a password set anew, of webhooks and of the alerts of tasks have.
+/// uploads, of a password set anew, of webhooks, of connected services and of the alerts of tasks have.
 pub fn kernoid_kinds() -> Vec<KindSpec> {
     let password_set = KindSpec {
         name: PASSWORD_SET.into(),
@@ -106,6 +108,20 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
         ]
         .into(),
     };
+    let service_stopped = KindSpec {
+        name: SERVICE_STOPPED.into(),
+        title: title("A connected service needs you", "Ein angebundener Dienst braucht Sie"),
+        channels: [Channel::Push, Channel::Mail].into(),
+        delivery: Cadence::Now,
+        urgency: Urgency::High,
+        may_be_mandatory: false,
+        security: false,
+        group: [
+            ("en".to_owned(), "{n} notices of connected services".to_owned()),
+            ("de".to_owned(), "{n} Hinweise auf angebundene Dienste".to_owned()),
+        ]
+        .into(),
+    };
     let task_alert = KindSpec {
         name: TASK_ALERT.into(),
         title: title("Reminders of tasks", "Erinnerungen an Aufgaben"),
@@ -121,7 +137,7 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
         ]
         .into(),
     };
-    vec![link_arrivals, password_set, webhook_paused, task_alert]
+    vec![link_arrivals, password_set, webhook_paused, service_stopped, task_alert]
 }
 
 /// Accounts of kernoid as recipients: the recipient is the account's id.

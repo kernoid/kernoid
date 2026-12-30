@@ -192,6 +192,25 @@ CREATE TABLE scim_target_objects (
 );
 CREATE INDEX scim_target_objects_due ON scim_target_objects (target_id, next_attempt_at) WHERE next_attempt_at IS NOT NULL;
 CREATE INDEX scim_target_objects_by_object ON scim_target_objects (object_id);
+-- No two of ours are one there.
+CREATE UNIQUE INDEX scim_target_objects_by_remote ON scim_target_objects (target_id, kind, remote_id);
+
+-- Who belongs there now: active people, and the groups named for it.
+CREATE VIEW scim_target_people AS
+    SELECT t.id AS target_id, a.id AS account_id
+    FROM scim_targets t JOIN accounts a ON a.tenant_id = t.tenant_id
+    WHERE a.kind = 'person' AND a.active AND a.removed_at IS NULL
+      AND (t.everyone
+           OR EXISTS (SELECT 1 FROM scim_target_assignments s
+                      WHERE s.target_id = t.id AND s.principal_kind = 'account' AND s.principal_id = a.id)
+           OR EXISTS (SELECT 1 FROM scim_target_assignments s
+                          JOIN group_members m ON m.group_id = s.principal_id
+                      WHERE s.target_id = t.id AND s.principal_kind = 'group' AND m.account_id = a.id));
+CREATE VIEW scim_target_groups AS
+    SELECT t.id AS target_id, g.id AS group_id
+    FROM scim_targets t
+        JOIN scim_target_assignments s ON s.target_id = t.id AND s.principal_kind = 'group' AND s.as_group
+        JOIN groups g ON g.id = s.principal_id AND g.tenant_id = t.tenant_id;
 
 -- The last preview of a service: numbers, and the first objects of each kind of change by their ids.
 CREATE TABLE scim_target_previews (
@@ -365,6 +384,7 @@ BEGIN
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON
         scim_targets, scim_target_secrets, scim_target_assignments, scim_target_objects,
         scim_target_previews TO %I', runtime);
+    EXECUTE format('GRANT SELECT ON scim_target_people, scim_target_groups TO %I', runtime);
 END
 $$;
 

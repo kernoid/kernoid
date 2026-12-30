@@ -112,6 +112,12 @@ async fn project(connection: &mut PgConnection, events: &[Event]) -> std::result
                     .await?;
             }
             GroupEvent::Removed => {
+                sqlx::query!(
+                    "DELETE FROM scim_target_assignments WHERE principal_kind = 'group' AND principal_id = $1",
+                    id
+                )
+                .execute(&mut *connection)
+                .await?;
                 sqlx::query!("DELETE FROM groups WHERE id = $1", id).execute(&mut *connection).await?;
             }
             GroupEvent::ExternalIdSet { external_id } => {

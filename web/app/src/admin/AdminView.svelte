@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Administration, as a section of the app (#/admin/<page>/<id>): the tenant's settings, domains, accounts, groups,
-     team folders, roles, projects and applications, identity providers, provisioning, webhooks, digital credentials and privacy – and,
+     team folders, roles, projects and applications, identity providers, provisioning, connected services, webhooks, digital credentials and privacy – and,
      for instance administrators, the instance, its tenants, roles, webhooks, signing keys, keys and trust of digital
      credentials and mail queue. Pages appear as the account's
      permissions allow; kernoid checks them again on every request. Instance administrators pick the tenant they
@@ -22,6 +22,7 @@
     Mails,
     RefreshCw,
     ScrollText,
+    Send,
     Server,
     Settings as SettingsIcon,
     ShieldCheck,
@@ -53,6 +54,7 @@
   import Roles from "./Roles.svelte";
   import SamlKeys from "./SamlKeys.svelte";
   import Scim from "./Scim.svelte";
+  import ScimTargets from "./ScimTargets.svelte";
   import Settings from "./Settings.svelte";
   import ServiceAccounts from "./ServiceAccounts.svelte";
   import SigningKeys from "./SigningKeys.svelte";
@@ -71,6 +73,7 @@
     | "applications"
     | "providers"
     | "scim"
+    | "connected-services"
     | "webhooks"
     | "credentials"
     | "privacy"
@@ -95,6 +98,7 @@
     ["applications", "Applications", "applications.manage"],
     ["providers", "Identity providers", "identity_providers.manage"],
     ["scim", "Provisioning (SCIM)", "provisioning.manage"],
+    ["connected-services", "Connected services", "provisioning.manage"],
     ["webhooks", "Webhooks", "webhooks.manage"],
     ["credentials", "Digital credentials", "directory.read"],
     ["privacy", "Privacy", "privacy.manage"],
@@ -121,6 +125,7 @@
     applications: AppWindow,
     providers: Fingerprint,
     scim: RefreshCw,
+    "connected-services": Send,
     webhooks: Webhook,
     credentials: IdCard,
     privacy: ShieldUser,
@@ -271,6 +276,8 @@
           <Providers />
         {:else if page === "scim"}
           <Scim />
+        {:else if page === "connected-services"}
+          <ScimTargets id={hash.id} />
         {:else if page === "webhooks"}
           <Webhooks id={hash.id} scope="tenant" />
         {:else if page === "credentials"}

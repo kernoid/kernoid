@@ -6,14 +6,13 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use jiff::{Timestamp, fmt::rfc2822};
+use jiff::Timestamp;
 use kernoid_accounts::{
     Identity, IdentityError,
     webhooks::{WebhookOwner, WebhookProjection},
 };
 use kernoid_crypt::webhook::{ID_HEADER, SIGNATURE_HEADER, TIMESTAMP_HEADER};
-use kernoid_http::Kind;
-use kernoid_passport::outbound::{Reach, client_for_webhooks};
+use kernoid_passport::outbound::{Reach, client_for_webhooks, retry_after, word};
 use kernoid_platform::{
     jobs::{
         kernoid_jobs::Outcome,
@@ -65,35 +64,14 @@ impl Sender for HttpSender {
             match sent {
                 Ok(answer) => Ok(Answer {
                     status: answer.status().as_u16(),
-                    retry_after: answer.headers().get("retry-after").and_then(|value| pause(value, Timestamp::now())),
+                    retry_after: answer
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|value| retry_after(value, Timestamp::now())),
                 }),
                 Err(error) => Err(word(error.kind())),
             }
         })
-    }
-}
-
-/// `Retry-After` (RFC 9110, 10.2.3): seconds, or a date.
-fn pause(value: &str, now: Timestamp) -> Option<Duration> {
-    let value = value.trim();
-    if let Ok(seconds) = value.parse() {
-        return Some(Duration::from_secs(seconds));
-    }
-    let date = rfc2822::DateTimeParser::new().parse_timestamp(value).ok()?;
-    Duration::try_from(date.duration_since(now)).ok()
-}
-
-/// The word for the log.
-fn word(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Request => "request",
-        Kind::Refused => "refused",
-        Kind::Connect => "connect",
-        Kind::Tls => "tls",
-        Kind::Timeout => "timeout",
-        Kind::Redirect => "redirect",
-        Kind::Protocol => "protocol",
-        _ => "io",
     }
 }
 
@@ -223,19 +201,4 @@ async fn tell(identity: &Identity, notify: Option<&Notify>, paused: Paused) -> R
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn retry_after_is_seconds_or_a_date() {
-        let now = "2026-12-22T12:00:00Z".parse().unwrap();
-        assert_eq!(pause(" 120 ", now), Some(Duration::from_secs(120)));
-        assert_eq!(pause("Tue, 22 Dec 2026 12:01:00 GMT", now), Some(Duration::from_secs(60)));
-        for nothing in ["Tue, 22 Dec 2026 11:59:00 GMT", "soon", "-1", ""] {
-            assert_eq!(pause(nothing, now), None, "{nothing}");
-        }
-    }
 }

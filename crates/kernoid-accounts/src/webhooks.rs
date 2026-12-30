@@ -815,7 +815,11 @@ impl Identity {
 
     /// The accounts that may change the webhooks of `owner` and can log in: who hears that one is no longer sent to.
     pub async fn webhook_administrators(&self, owner: WebhookOwner) -> Result<Vec<Uuid>> {
-        let permission = owner.permission();
+        self.people_with(owner, owner.permission()).await
+    }
+
+    /// The people who hold a permission in a tenant or an instance, themselves or through a group.
+    pub async fn people_with(&self, owner: WebhookOwner, permission: Permission) -> Result<Vec<Uuid>> {
         let builtin: Vec<String> = match owner {
             WebhookOwner::Tenant(_) => crate::role::TENANT_ROLES
                 .iter()
@@ -920,11 +924,13 @@ mod tests {
     /// Every type of event the crates write is either public or here, on purpose: somebody decided.
     #[test]
     fn every_event_is_public_or_not_on_purpose() {
-        const KEPT: [&str; 5] = [
+        const KEPT: [&str; 6] = [
             // Keys, providers and sessions; what credentials and privacy requests are about.
             "credential_",
             "identity_provider.",
             "privacy.",
+            // Where a tenant's people go is its own affair.
+            "scim_target.",
             "session.",
             "signing_key.",
         ];

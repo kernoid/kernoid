@@ -6,6 +6,7 @@
 //! - **Logging in through external providers** (`federation`, KPR 0023, 2): OpenID Connect always, SAML 2.0 with the
 //!   feature `saml` (`saml`: kernoid's own XML signatures and encryption, its SAML key, single logout).
 //! - **The directory over LDAP** (`ldap`, feature `ldap`, KPR 0023, 4): each tenant's people and groups, read only.
+//! - **Provisioning connected services** (`provisioning`, KPR 0023, 9): kernoid as a SCIM 2.0 client.
 //! - **Digital credentials** (`credentials`, feature `eudi`, KPR 0022): kernoid as verifier and issuer for wallets.
 //!
 //! The flow: an application sends the browser to `authorize`; kernoid checks the client and its redirect URI, parks
@@ -33,6 +34,7 @@ mod jwt;
 pub mod keys;
 pub mod logout;
 pub mod notify;
+pub mod provisioning;
 /// Requests to identity providers: HTTPS to public addresses only (from `kernoid-auth`).
 pub use kernoid_auth::outbound;
 #[cfg(feature = "ldap")]

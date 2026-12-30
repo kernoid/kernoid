@@ -19,6 +19,7 @@ mod mail;
 mod migrate;
 mod privacy;
 mod relay;
+mod scim_target;
 mod tenant;
 #[cfg(test)]
 mod tests;
@@ -106,6 +107,8 @@ kernoid_runtime::commands! {
         Jobs(jobs::JobsCommand),
         /// Webhooks: services outside that hear of the administration (KPR 0024, 3).
         Webhooks(webhooks::WebhooksCommand),
+        /// Connected services: where a tenant's people and groups are put over SCIM 2.0 (KPR 0023, 9).
+        ScimTarget(scim_target::ScimTargetCommand),
     }
 }
 
@@ -186,6 +189,7 @@ pub(crate) async fn run(config: &Arc<Config>, command: Command) -> error::Result
         Command::Limits(command) => limits::run(config, command).await,
         Command::Jobs(command) => jobs::run(config, command).await,
         Command::Webhooks(command) => webhooks::run(config, command).await,
+        Command::ScimTarget(command) => scim_target::run(config, command).await,
         Command::Acme(keys::AcmeCommand::Status) => keys::acme_status(config).await,
         Command::Openapi | Command::GraphqlSchema | Command::Licenses | Command::RelayAlone(_) => {
             unreachable!("handled before the configuration")

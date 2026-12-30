@@ -22,6 +22,7 @@ fn places(purpose: Purpose, db: &PgPool, main: &MainKeys, privacy: &Privacy) -> 
             kernoid_passport::federation::saml_keys_under_main_key(db),
         ],
         Purpose::ProviderSecret => vec![kernoid_passport::federation::secrets_under_main_key(db)],
+        Purpose::ScimTarget => vec![kernoid_passport::provisioning::settings::under_main_key(db)],
         Purpose::CredentialKey => vec![
             #[cfg(feature = "eudi")]
             kernoid_passport::credentials::keys::under_main_key(db),

@@ -702,3 +702,60 @@ webhooks deliveries
 webhooks redeliver
   <webhook> required
   <delivery> required
+scim-target
+scim-target list
+  <tenant> required
+scim-target show
+  <target> required
+scim-target add
+  <tenant> required
+  <name> required
+  <url> required
+  --user
+  --client-id
+  --token-url
+  --scope
+  --everyone switch
+  --delete switch
+  --adopt switch
+  --removal-limit default=10
+  --map repeated
+scim-target set
+  <target> required
+  --name
+  --url
+  --secret switch
+  --everyone
+  --delete
+  --adopt
+  --removal-limit
+  --map repeated
+scim-target assignments
+  <target> required
+scim-target assign
+  <target> required
+  --account
+  --group
+  --as-group switch
+scim-target unassign
+  <target> required
+  --account
+  --group
+scim-target preview
+  <target> required
+  --start switch
+scim-target activate
+  <target> required
+scim-target deactivate
+  <target> required
+scim-target reconcile
+  <target> required
+scim-target confirm-removals
+  <target> required
+  <accounts> required
+scim-target objects
+  <target> required
+  --state
+  --limit default=50
+scim-target remove
+  <target> required
