@@ -47,8 +47,10 @@ The page gets the WebAssembly, not the worker, so a service worker sees the requ
 
 ## In an app
 
-- **Bundler:** Vite finds the worker and the WebAssembly by itself. For another one, `Pdf.open(file, { start })` takes a function
-  that starts the worker (`@kernoid/pdf` with `dist/worker.js`).
+- **Bundler:** Vite's build finds the worker and the WebAssembly by itself; its development server does with
+  `optimizeDeps: { exclude: ["@kernoid/pdf"] }`. For another bundler, `Pdf.open(file, { start })` takes a function that starts the worker.
+- **The worker** (`dist/worker.js`) is a classic script in one file: Firefox on older devices does not find a module worker without a
+  network.
 - **Content Security Policy:** `script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'`.
 - **Server:** the two files end in `.gz` and may be sent as they are. If the server says `Content-Encoding: gzip`, that is fine, too.
 - **Licences:** `licenses.txt` holds the texts of all that is in the WebAssembly. An app has to bring them along.

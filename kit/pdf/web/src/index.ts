@@ -6,11 +6,10 @@
  *
  * @module
  */
-import type { Missing, Reason, Region } from "./drawing.js";
 import { engine } from "./engine.js";
-import type { Answer, Asked } from "./worker.js";
+import type { Answer, Asked, Missing, Reason, Region } from "./types.js";
 
-export type { Missing, Reason, Region } from "./drawing.js";
+export type { Missing, Reason, Region } from "./types.js";
 
 /** How long one page may take, in milliseconds. A slow phone needs a second or two for a large scan. */
 const PATIENCE = 30_000;
@@ -23,7 +22,7 @@ export type Drawer = Pick<Worker, "postMessage" | "terminate" | "onmessage" | "o
 export interface Options {
   /**
    * Starts a worker, for an app whose bundler does not find this package's by itself:
-   * `() => new Worker(new URL("@kernoid/pdf/dist/worker.js", import.meta.url), { type: "module" })` or as it wants it.
+   * `() => new Worker("/static/worker.js")`, a copy of `dist/worker.js`, which is a classic script.
    */
   start?: () => Drawer;
   /** The WebAssembly, if the app has it already. */
@@ -67,7 +66,7 @@ export class Pdf {
 
   private constructor(file: ArrayBuffer, options: Options) {
     this.#file = file;
-    this.#start = options.start ?? (() => new Worker(new URL("./worker.js", import.meta.url), { type: "module" }));
+    this.#start = options.start ?? (() => new Worker(new URL("./worker.js", import.meta.url)));
     this.#module = options.module ?? engine;
   }
 

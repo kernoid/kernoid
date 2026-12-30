@@ -2,7 +2,7 @@
 // The queue and the end of workers, with one that only pretends.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type Drawer, Pdf, PdfError, type Region } from "../src/index.js";
-import type { Answer, Asked } from "../src/worker.js";
+import type { Answer, Asked } from "../src/types.js";
 
 const module = async (): Promise<WebAssembly.Module> => ({}) as WebAssembly.Module;
 const region = (page: number): Region => ({ page, scale: 1, x: 0, y: 0, width: 1, height: 1 });

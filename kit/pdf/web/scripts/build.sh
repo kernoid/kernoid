@@ -9,4 +9,6 @@ for file in wasm/kernoid_pdf.wasm.gz wasm/kernoid_pdf_simd.wasm.gz; do
 done
 rm -rf dist
 tsc -p tsconfig.build.json
+# The worker is a classic script (src/worker.ts); TypeScript marks every file of the package as a module.
+sed '/^export {};$/d' dist/worker.js > dist/worker.tmp && mv dist/worker.tmp dist/worker.js
 cp ../../../LICENSES/MIT.txt LICENSE

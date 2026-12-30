@@ -60,6 +60,9 @@ try {
       if (!existsSync(join(installed, dirname(path), target))) problems.push(`${path} names ${target}, which is not there`);
     }
   }
+  if (/^\s*(import|export)\b/m.test(readFileSync(join(installed, "dist", "worker.js"), "utf8"))) {
+    problems.push("dist/worker.js imports or exports: it has to be a classic script");
+  }
 
   writeFileSync(join(work, "package.json"), '{ "type": "module" }');
   writeFileSync(
