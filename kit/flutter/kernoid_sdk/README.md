@@ -1,6 +1,6 @@
 # kernoid_sdk
 
-The Flutter SDK of [kernoid](https://kernoid.org), the free core for email, identity and storage. Build an app on
+The Flutter SDK of [kernoid](https://kernoid.org), the free core for mail, identity and files. Build an app on
 someone's kernoid: log people in, and read and change their mail, calendars, contacts, files and tasks – as far as they
 let you.
 

@@ -37,7 +37,7 @@ use zeroize::Zeroizing;
 pub(crate) use tenant::mail_dns_checker;
 
 kernoid_runtime::commands! {
-    /// One core for email, identity and storage.
+    /// One core for mail, identity and files – and everything built on it.
     pub(crate) struct Cli {
         /// Configuration file (TOML); `KERNOID__…` environment variables override it.
         #[arg(long, short = 'c', env = "KERNOID_CONFIG", global)]

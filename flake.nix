@@ -2,7 +2,7 @@
 # kernoid for Nix: the packages, a NixOS module (also for devenv machines, deploy/devenv) and a NixOS test.
 # Docker Compose and the Kubernetes operator stay the main ways to run kernoid; this one is for NixOS hosts.
 {
-  description = "kernoid – one core for email, identity and storage";
+  description = "kernoid: one core for mail, identity and files – and everything built on it";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";

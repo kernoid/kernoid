@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><b>One core for email, identity and storage.</b><br>
+<p align="center"><b>One core for mail, identity and files – and everything built on it.</b><br>
 <sub>a <a href="https://falkoss.org">falkOSS</a> project</sub></p>
 
 **kernoid** is one self-hostable system for an organisation's core: an account is created once and is at the same

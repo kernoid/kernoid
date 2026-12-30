@@ -3,7 +3,7 @@
 # system's key store – no Rust, no native library. Unlike the other packages here it is not part of the app kit;
 # they use its login window alone (lib/browser_login.dart). A published package names ranges; none of the versions was younger than two weeks when taken.
 name: kernoid_sdk
-description: "Build apps on kernoid, the free core for email, identity and storage: login, mail, calendars, contacts, files and tasks over JMAP, kept in step."
+description: "Build apps on kernoid, the free core for mail, identity and files: login, mail, calendars, contacts, files and tasks over JMAP, kept in step."
 version: 0.12.0
 homepage: https://kernoid.dev/flutter/
 repository: https://github.com/kernoid/kernoid/tree/main/kit/flutter/kernoid_sdk

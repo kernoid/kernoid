@@ -1,6 +1,6 @@
 # @kernoid/sdk
 
-The TypeScript SDK of [kernoid](https://kernoid.org), the free core for email, identity and storage. Build a web app on
+The TypeScript SDK of [kernoid](https://kernoid.org), the free core for mail, identity and files. Build a web app on
 someone's kernoid: log people in, and read and change their mail, calendars, contacts, files and tasks – as far as they
 let you.
 

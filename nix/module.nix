@@ -189,7 +189,7 @@ let
 in
 {
   options.services.kernoid = {
-    enable = lib.mkEnableOption "kernoid, one core for email, identity and storage";
+    enable = lib.mkEnableOption "kernoid, one core for mail, identity and files – and everything built on it";
 
     package = lib.mkOption {
       type = lib.types.package;

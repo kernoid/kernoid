@@ -8,8 +8,8 @@ permalink: /
 
 # kernoid documentation
 
-kernoid is one sovereign core for email, identity and storage: a single application in Rust, in which a mailbox, a
-login and the owner of files are the same account. It runs as a self-hosted service on PostgreSQL and S3-compatible
+kernoid is one core for mail, identity and files – and everything built on it: a single application in Rust, in which a
+mailbox, a login and the owner of files are the same account. It runs as a self-hosted service on PostgreSQL and S3-compatible
 object storage and is free software under the AGPL.
 {: .fs-5 .fw-300 }
 

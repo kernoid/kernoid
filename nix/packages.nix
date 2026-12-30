@@ -198,7 +198,7 @@ let
     doCheck = false;
     postInstall = "install -Dm644 crates/kernoid/licenses.txt -t $out/share/doc/kernoid";
     meta = {
-      description = "One core for email, identity and storage";
+      description = "One core for mail, identity and files – and everything built on it";
       homepage = "https://kernoid.dev";
       license = lib.licenses.agpl3Plus;
       mainProgram = "kernoid";
