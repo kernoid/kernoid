@@ -11,4 +11,11 @@ rm -rf dist
 tsc -p tsconfig.build.json
 # The worker is a classic script (src/worker.ts); TypeScript marks every file of the package as a module.
 sed '/^export {};$/d' dist/worker.js > dist/worker.tmp && mv dist/worker.tmp dist/worker.js
+# A service worker is a classic script in one file, too. A bundler that builds it beside the page puts what both import into a
+# third file, so shell.js imports nothing: simd.js is in it, at the end, where the lines before keep their numbers.
+{
+  sed -e 's|^import { simd } from "./simd.js";$||' -e '/^\/\/# sourceMappingURL/d' dist/shell.js
+  sed -e 's/^export //' -e '/^\/\/# sourceMappingURL/d' -e '/SPDX-License-Identifier/d' dist/simd.js
+  echo '//# sourceMappingURL=shell.js.map'
+} > dist/shell.tmp && mv dist/shell.tmp dist/shell.js
 cp ../../../LICENSES/MIT.txt LICENSE

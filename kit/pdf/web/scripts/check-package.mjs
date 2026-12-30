@@ -63,6 +63,9 @@ try {
   if (/^\s*(import|export)\b/m.test(readFileSync(join(installed, "dist", "worker.js"), "utf8"))) {
     problems.push("dist/worker.js imports or exports: it has to be a classic script");
   }
+  if (/^\s*import\b/m.test(readFileSync(join(installed, "dist", "shell.js"), "utf8"))) {
+    problems.push("dist/shell.js imports: a service worker built with it would be more than one file");
+  }
 
   writeFileSync(join(work, "package.json"), '{ "type": "module" }');
   writeFileSync(
