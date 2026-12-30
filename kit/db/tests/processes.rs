@@ -97,28 +97,33 @@ async fn workers_are_killed(place: &str) {
 
     let mut children: Vec<(usize, Child)> = (0..4).map(|n| (n, child(place, &n.to_string()))).collect();
     let mut next = children.len();
-    let mut killed = 0;
+    let mut killed = Vec::new();
     for round in 0..600 {
         tokio::time::sleep(Duration::from_millis(40)).await;
         if db.count(jobs.all().when(is_not("state", "done")), 1).await.unwrap() == 0 {
             break;
         }
         assert!(round < 599, "the jobs are not done in time");
-        if round % 3 == 2 && killed < 8 {
+        if round % 3 == 2 && killed.len() < 8 {
             let (name, mut victim) = children.remove(0);
             victim.kill().await.unwrap();
+            killed.push(name);
+            children.push((next, child(place, &next.to_string())));
+            next += 1;
+        }
+        // Again in every round: PostgreSQL ends the statement a killed process was waiting for, which may take a job for it
+        // only now.
+        for name in &killed {
             let held = jobs.by("kinds").when(is("state", format!("running {name}")));
             db.change_all(held, Changes::new().set("state", "ready")).await.unwrap();
-            children.push((next, child(place, &next.to_string())));
-            (next, killed) = (next + 1, killed + 1);
         }
     }
     for (_, mut child) in children {
         child.kill().await.unwrap();
     }
     let done = db.get(ledger.of("ledger").at(["all"])).await.unwrap().unwrap().get::<i64>("done").unwrap();
-    assert_eq!(done, JOBS as i64, "each job counted once; {killed} processes killed");
-    assert!(killed > 0, "too quick: nobody was killed");
+    assert_eq!(done, JOBS as i64, "each job counted once; {} processes killed", killed.len());
+    assert!(!killed.is_empty(), "too quick: nobody was killed");
 }
 
 async fn a_migration_is_killed(place: &str) {

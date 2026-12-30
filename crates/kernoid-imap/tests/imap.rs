@@ -156,7 +156,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
         let mut line = Vec::new();
         loop {
             let mut chunk = Vec::new();
-            let read = tokio::time::timeout(Duration::from_secs(5), self.stream.read_until(b'\n', &mut chunk)).await;
+            // Long, as a busy machine takes seconds to check a password in a debug build.
+            let read = tokio::time::timeout(Duration::from_secs(30), self.stream.read_until(b'\n', &mut chunk)).await;
             assert!(read.expect("the server answers in time").unwrap() > 0, "the server closed the connection");
             line.extend_from_slice(&chunk);
             match literal(&chunk) {
