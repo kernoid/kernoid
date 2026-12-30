@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_target_previews SET state = $2, error = $3, result = $4, ended_at = now()\n             WHERE target_id = $1 AND started_at = $5 AND state = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b5a3e4fb2c1cdcfcc7d25d71376267063dbbff8bbd5a66381ca2cc5b1965cead"
+}

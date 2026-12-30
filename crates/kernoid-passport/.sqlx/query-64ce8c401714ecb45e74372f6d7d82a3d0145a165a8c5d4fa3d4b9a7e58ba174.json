@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM saml_app_logout_requests WHERE logout_id = $1 AND confirmed_at IS NULL)\n                   OR EXISTS (SELECT 1 FROM saml_logout_notices n JOIN saml_app_logouts l ON n.session_id = ANY (l.sessions)\n                              WHERE l.id = $1) AS \"incomplete!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "incomplete!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "64ce8c401714ecb45e74372f6d7d82a3d0145a165a8c5d4fa3d4b9a7e58ba174"
+}

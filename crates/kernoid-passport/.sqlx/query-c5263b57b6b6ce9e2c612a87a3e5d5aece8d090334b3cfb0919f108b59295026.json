@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE saml_keys SET state = 'active', state_since = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c5263b57b6b6ce9e2c612a87a3e5d5aece8d090334b3cfb0919f108b59295026"
+}

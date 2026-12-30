@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT removals_allowed FROM scim_targets",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "removals_allowed",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "scim_targets",
+            "name": "removals_allowed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d371260a9dca6586d1abb6213f936123a7735ee6003e2d171fb5b5ee52711f49"
+}

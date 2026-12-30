@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_targets SET name = $2, base_url = $3, auth = $4, auth_user = $5, auth_token_url = $6,\n                         auth_scope = $7, everyone = $8, removal = $9, adopt = $10, mapping = $11, removal_limit = $12,\n                         revision = revision + CASE WHEN (base_url, auth, auth_user, auth_token_url, auth_scope, everyone,\n                                 removal, adopt, mapping) IS DISTINCT FROM ($3, $4, $5, $6, $7, $8, $9, $10, $11)\n                             THEN 1 ELSE 0 END\n                     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Text",
+        "Bool",
+        "Jsonb",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "06f4a7d5835143172cdcafbb9d3bc8b9cf79b4a9c84a09af7671f885416d3373"
+}

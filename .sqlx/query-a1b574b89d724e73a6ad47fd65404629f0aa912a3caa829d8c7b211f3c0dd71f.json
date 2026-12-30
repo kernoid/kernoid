@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name_id FROM saml_name_ids WHERE application_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "saml_name_ids",
+            "name": "name_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a1b574b89d724e73a6ad47fd65404629f0aa912a3caa829d8c7b211f3c0dd71f"
+}

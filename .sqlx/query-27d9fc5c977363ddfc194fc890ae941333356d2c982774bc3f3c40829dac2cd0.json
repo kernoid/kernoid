@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO identity_providers\n                         (id, tenant_id, name, kind, issuer, client_id, scopes, domains, auto_create, auto_link,\n                          saml_sso_url, saml_certificates, saml_email_attribute, saml_name_attribute, instance_id,\n                          sync_profile, saml_sign_requests, saml_slo_url, register, saml_sso_binding, saml_slo_binding,\n                          saml_slo_soap_url)\n                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,\n                             $20, $21, $22)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "Bool",
+        "Bool",
+        "Text",
+        "TextArray",
+        "Text",
+        "Text",
+        "Uuid",
+        "Bool",
+        "Bool",
+        "Text",
+        "Bool",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "27d9fc5c977363ddfc194fc890ae941333356d2c982774bc3f3c40829dac2cd0"
+}

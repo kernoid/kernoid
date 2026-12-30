@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT state, removal_limit, removals_allowed FROM scim_targets WHERE id = $1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scim_targets",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "removal_limit",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "scim_targets",
+            "name": "removal_limit"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "removals_allowed",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "scim_targets",
+            "name": "removals_allowed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "96681cc0af2cee945fbbe06e45ce75e1cb61566543750aa2a17779e5fed08911"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_targets SET reconcile_at = now(), resume_at = NULL\n             WHERE id = $1 AND state IN ('on', 'held', 'failing')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "93e04949558fa3159d2324a8817663185ac21b17c1652e01c46b4c44caa9c1e7"
+}

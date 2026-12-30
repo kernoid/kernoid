@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_target_objects SET remote_id = $5, sent_hash = $6, present = $7, attempts = 0,\n                     tried_at = now(), synced_at = now(), status = NULL, error = NULL,\n                     state = CASE marked WHEN $4 THEN 'synced' ELSE 'waiting' END,\n                     next_attempt_at = CASE marked WHEN $4 THEN NULL ELSE now() END\n                 WHERE target_id = $1 AND kind = $2 AND object_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Int8",
+        "Text",
+        "Bytea",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e5eaeba696546b770ee84b65afbe22b55a4e664925a2c897719012fa3f996144"
+}

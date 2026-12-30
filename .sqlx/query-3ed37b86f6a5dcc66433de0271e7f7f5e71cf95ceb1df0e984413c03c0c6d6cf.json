@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO scim_target_objects (target_id, kind, object_id, next_attempt_at)\n         SELECT target_id, 'user', account_id, now() FROM scim_target_people WHERE target_id = $1 AND account_id = $2\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3ed37b86f6a5dcc66433de0271e7f7f5e71cf95ceb1df0e984413c03c0c6d6cf"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO scim_target_previews (target_id, revision, state)\n             SELECT id, revision, 'running' FROM scim_targets WHERE id = $1\n             ON CONFLICT (target_id) DO UPDATE SET revision = excluded.revision, state = 'running', started_at = now(),\n                 ended_at = NULL, error = NULL, result = NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a0f323f86bc5db36de9a2c5ec7ab711d4206fd4dd0631cb4de197fc2f6922d72"
+}

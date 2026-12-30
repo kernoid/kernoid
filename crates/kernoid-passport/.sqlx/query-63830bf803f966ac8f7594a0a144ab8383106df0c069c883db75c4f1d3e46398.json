@@ -1,0 +1,115 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE saml_logout_notices SET next_attempt_at = now() + make_interval(secs => $1), attempts = attempts + 1\n             WHERE id IN (\n                 SELECT id FROM saml_logout_notices\n                 WHERE next_attempt_at <= now() AND attempts < $2 AND ($4::uuid[] IS NULL OR session_id = ANY ($4))\n                 ORDER BY next_attempt_at LIMIT $3 FOR UPDATE SKIP LOCKED)\n             RETURNING id, instance_id, idp_id, application_id, name_id, name_id_format, session_index, attempts",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "saml_logout_notices",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "instance_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "saml_logout_notices",
+            "name": "instance_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "idp_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "saml_logout_notices",
+            "name": "idp_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "application_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "saml_logout_notices",
+            "name": "application_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "name_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "saml_logout_notices",
+            "name": "name_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "name_id_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "saml_logout_notices",
+            "name": "name_id_format"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "session_index",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "saml_logout_notices",
+            "name": "session_index"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "saml_logout_notices",
+            "name": "attempts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "Int4",
+        "Int8",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "63830bf803f966ac8f7594a0a144ab8383106df0c069c883db75c4f1d3e46398"
+}

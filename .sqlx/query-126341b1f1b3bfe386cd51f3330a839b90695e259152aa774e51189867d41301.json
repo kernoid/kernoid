@@ -1,0 +1,134 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.kind, o.object_id, o.present, o.state, o.tried_at, o.synced_at, o.next_attempt_at, o.status,\n                      o.error, coalesce(g.name, a.primary_address, a.username, a.email, '') AS \"name!\"\n               FROM scim_target_objects o\n               LEFT JOIN accounts a ON o.kind = 'user' AND a.id = o.object_id\n               LEFT JOIN groups g ON o.kind = 'group' AND g.id = o.object_id\n               WHERE o.target_id = $1 AND ($2::text IS NULL OR o.state = $2) AND ($3::uuid IS NULL OR o.object_id > $3)\n               ORDER BY o.object_id LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "object_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "object_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "present",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "present"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "tried_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "tried_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "synced_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "synced_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "next_attempt_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "next_attempt_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "status",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "126341b1f1b3bfe386cd51f3330a839b90695e259152aa774e51189867d41301"
+}

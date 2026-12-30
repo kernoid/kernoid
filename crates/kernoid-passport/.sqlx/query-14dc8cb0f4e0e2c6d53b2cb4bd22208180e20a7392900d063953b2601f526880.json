@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_targets SET failures = 0, failing_since = NULL, resume_at = NULL, last_success = now(),\n                 last_status = NULL, last_error = NULL, state = CASE state WHEN 'failing' THEN 'on' ELSE state END\n             WHERE id = $1 AND base_url = $2\n               AND (failures > 0 OR state = 'failing' OR last_error IS NOT NULL OR last_success IS NULL\n                    OR last_success < now() - interval '1 minute')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "14dc8cb0f4e0e2c6d53b2cb4bd22208180e20a7392900d063953b2601f526880"
+}

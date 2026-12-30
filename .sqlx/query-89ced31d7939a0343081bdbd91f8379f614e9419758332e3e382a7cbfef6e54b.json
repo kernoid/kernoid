@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_target_objects SET marked = marked + 1, state = 'waiting', attempts = 0, next_attempt_at = now()\n         WHERE target_id = $1 AND kind = 'user' AND object_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "89ced31d7939a0343081bdbd91f8379f614e9419758332e3e382a7cbfef6e54b"
+}

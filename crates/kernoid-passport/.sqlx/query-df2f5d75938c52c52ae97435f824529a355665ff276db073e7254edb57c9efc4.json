@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FILTER (WHERE o.state = 'waiting') AS \"waiting!\",\n                      count(*) FILTER (WHERE o.state = 'synced') AS \"synced!\",\n                      count(*) FILTER (WHERE o.state = 'failed') AS \"failed!\",\n                      count(*) FILTER (WHERE o.state = 'conflict') AS \"conflict!\",\n                      count(*) FILTER (WHERE o.kind = 'user' AND o.present) AS \"present!\",\n                      count(*) FILTER (WHERE o.kind = 'user' AND o.present AND NOT EXISTS (\n                          SELECT 1 FROM scim_target_people p\n                          WHERE p.target_id = $1 AND p.account_id = o.object_id)) AS \"to_remove!\"\n               FROM scim_target_objects o WHERE o.target_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "waiting!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "synced!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "conflict!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "present!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "to_remove!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "df2f5d75938c52c52ae97435f824529a355665ff276db073e7254edb57c9efc4"
+}

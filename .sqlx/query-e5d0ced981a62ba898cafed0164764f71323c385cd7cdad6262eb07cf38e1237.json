@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_targets SET revision = revision + 1, failures = 0, failing_since = NULL,\n                         resume_at = NULL, state = CASE state WHEN 'failing' THEN 'on' ELSE state END WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e5d0ced981a62ba898cafed0164764f71323c385cd7cdad6262eb07cf38e1237"
+}

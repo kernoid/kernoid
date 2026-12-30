@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH ended AS (\n                 DELETE FROM idp_sessions x USING sessions s\n                 WHERE s.id = x.session_id AND s.terminated_at IS NOT NULL AND ($1::uuid[] IS NULL OR s.id = ANY ($1))\n                 RETURNING x.idp_id, x.session_id, x.name_id, x.name_id_format, x.session_index, s.instance_id)\n             INSERT INTO saml_logout_notices\n                 (id, instance_id, session_id, idp_id, name_id, name_id_format, session_index)\n             SELECT gen_random_uuid(), e.instance_id, e.session_id, e.idp_id, e.name_id, e.name_id_format, e.session_index\n             FROM ended e JOIN identity_providers p ON p.id = e.idp_id\n             WHERE p.active AND p.saml_slo_soap_url IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1a93566b398b86a1e3266bf1e4b9710a5a02e917dba392cc4791eafa5fe9a0ad"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_target_objects SET next_attempt_at = now() WHERE target_id = $1 AND next_attempt_at IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d91c4ba6fcd3e6ae1113696c64b6e1263a87da5c880322f21accb358052f3644"
+}

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT reconcile_at BETWEEN now() + interval '22 hours' AND now() + interval '26 hours' AS \"soon!\"\n           FROM scim_targets",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "soon!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "9b4694bbeb1b0056b4a2f8ad5def2fa1819f1780a59a4d94c1907fae20c73d10"
+}

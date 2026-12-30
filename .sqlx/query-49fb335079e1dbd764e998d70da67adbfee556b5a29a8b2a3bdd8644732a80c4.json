@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT tenant_id AS \"tenant!\" FROM saml_keys WHERE tenant_id IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tenant!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "saml_keys",
+            "name": "tenant_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "49fb335079e1dbd764e998d70da67adbfee556b5a29a8b2a3bdd8644732a80c4"
+}

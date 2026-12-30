@@ -1,0 +1,89 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.id, g.name, g.external_id, first.created_at AS \"created!\", last.created_at AS \"modified!\",\n                      last.sequence AS \"version!\"\n               FROM unnest($2::uuid[]) WITH ORDINALITY AS wanted(id, place)\n               JOIN groups g ON g.id = wanted.id\n               JOIN tenants t ON t.id = g.tenant_id\n               CROSS JOIN LATERAL (\n                 SELECT e.created_at FROM events e\n                 WHERE e.instance_id = t.instance_id AND e.aggregate_type = 'group' AND e.aggregate_id = g.id::text\n                 ORDER BY e.sequence LIMIT 1) first\n               CROSS JOIN LATERAL (\n                 SELECT e.created_at, e.sequence FROM events e\n                 WHERE e.instance_id = t.instance_id AND e.aggregate_type = 'group' AND e.aggregate_id = g.id::text\n                 ORDER BY e.sequence DESC LIMIT 1) last\n               WHERE g.tenant_id = $1\n               ORDER BY wanted.place",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "groups",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "groups",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "groups",
+            "name": "external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "modified!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "version!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "sequence"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "62f3930cbd20063441a6d014931fda0405c6f7ef6a9aaba5162d2dc1b13b9564"
+}

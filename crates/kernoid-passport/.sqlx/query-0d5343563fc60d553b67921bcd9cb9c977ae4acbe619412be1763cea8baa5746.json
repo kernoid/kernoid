@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE saml_app_logout_requests r SET confirmed_at = CASE WHEN $4 THEN now() END FROM saml_app_logouts l\n             WHERE r.request_id = $1 AND r.application_id = $2 AND l.id = r.logout_id AND l.instance_id = $3\n               AND l.expires_at > now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0d5343563fc60d553b67921bcd9cb9c977ae4acbe619412be1763cea8baa5746"
+}

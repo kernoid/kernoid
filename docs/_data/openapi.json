@@ -24769,6 +24769,1390 @@
         ]
       }
     },
+    "/v1/scim-targets": {
+      "get": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "The tenant's connected services: where kernoid keeps its people and groups over SCIM 2.0 (needs\n`provisioning.manage`).",
+        "operationId": "get_v1_scim_targets",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_ScimTargetView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Connects a service as a draft, at most 20 for a tenant (needs `provisioning.manage`). Nothing is sent before it is\nswitched on, and that takes a preview.",
+        "operationId": "post_v1_scim_targets",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewScimTarget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "It is made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScimTargetView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
+    "/v1/scim-targets/{id}": {
+      "get": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "One connected service (needs `provisioning.manage`).",
+        "operationId": "get_v1_scim_targets_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScimTargetView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Forgets a connected service (needs `provisioning.manage`). The accounts there stay as they are: to have them removed,\ntake away who goes there first.",
+        "operationId": "delete_v1_scim_targets_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is done."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Changes a connected service (needs `provisioning.manage`). While it is on, what follows from the change is sent at\nonce.",
+        "operationId": "patch_v1_scim_targets_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScimTargetChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScimTargetView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
+    "/v1/scim-targets/{id}/activate": {
+      "post": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Switches a connected service on (needs `provisioning.manage`, and a preview of its present settings no older than a\nday).",
+        "operationId": "post_v1_scim_targets_id_activate",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is done."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
+    "/v1/scim-targets/{id}/assignments": {
+      "get": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "The accounts and groups named for a connected service (needs `provisioning.manage`).",
+        "operationId": "get_v1_scim_targets_id_assignments",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_ScimTargetAssignmentView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/v1/scim-targets/{id}/assignments/{kind}/{principal}": {
+      "put": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Names an account, or the members of a group, for a connected service (needs `provisioning.manage`).",
+        "operationId": "put_v1_scim_targets_id_assignments_kind_principal",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "`account` or `group`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "principal",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScimTargetAssign"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "It is done."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Takes an account or a group from a connected service: whoever is not named otherwise is removed there (needs\n`provisioning.manage`).",
+        "operationId": "delete_v1_scim_targets_id_assignments_kind_principal",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "`account` or `group`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "principal",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is done."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
+    "/v1/scim-targets/{id}/confirm-removals": {
+      "post": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Lets a connected service that is held remove the accounts that no longer belong there (needs `provisioning.manage`).\nIf more have joined them than `accounts`, nothing is confirmed.",
+        "operationId": "post_v1_scim_targets_id_confirm_removals",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScimTargetConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "It is done."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
+    "/v1/scim-targets/{id}/deactivate": {
+      "post": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Switches a connected service off: nothing is sent any more, and nobody is removed there (needs `provisioning.manage`).",
+        "operationId": "post_v1_scim_targets_id_deactivate",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is done."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
+    "/v1/scim-targets/{id}/objects": {
+      "get": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "The accounts and groups kernoid keeps at a connected service, and how each fares (needs `provisioning.manage`).",
+        "operationId": "get_v1_scim_targets_id_objects",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Only `waiting`, `synced`, `failed` or `conflict` ones.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_ScimTargetObjectView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/v1/scim-targets/{id}/preview": {
+      "get": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "The last preview of a connected service (needs `provisioning.manage`).",
+        "operationId": "get_v1_scim_targets_id_preview",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScimTargetPreviewView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Has kernoid read a connected service and find out what switching it on would do (needs `provisioning.manage`).\nNothing is changed there; the answer is a preview that is `running`.",
+        "operationId": "post_v1_scim_targets_id_preview",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "It is accepted, and done in the background.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScimTargetPreviewView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
+    "/v1/scim-targets/{id}/reconcile": {
+      "post": {
+        "tags": [
+          "provisioning"
+        ],
+        "summary": "Compares a connected service that is on with what should be there now, and tries again what failed (needs\n`provisioning.manage`). It happens daily by itself.",
+        "operationId": "post_v1_scim_targets_id_reconcile",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "It is accepted, and done in the background."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
     "/v1/scim-tokens": {
       "get": {
         "tags": [
@@ -35631,6 +37015,297 @@
           }
         }
       },
+      "List_ScimTargetAssignmentView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Who goes to a service.",
+              "required": [
+                "principal_kind",
+                "principal_id",
+                "name",
+                "as_group"
+              ],
+              "properties": {
+                "as_group": {
+                  "type": "boolean",
+                  "description": "The group itself goes there, too, not only its members."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The account's login name or the group's name."
+                },
+                "principal_id": {
+                  "type": "string"
+                },
+                "principal_kind": {
+                  "type": "string",
+                  "description": "`account` or `group`."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_ScimTargetObjectView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "An account or a group at a service.",
+              "required": [
+                "kind",
+                "id",
+                "name",
+                "present",
+                "state"
+              ],
+              "properties": {
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Why: `exists` (somebody has the name there, and the service does not take over), `other_identifier` (it belongs\nto something else there), `several` (more than one fits), `same_id`, `no_user_name`, or what a request failed for."
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "`account` or `group`."
+                },
+                "last_attempt_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The account's login name or the group's name; empty once it is gone."
+                },
+                "next_attempt_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "present": {
+                  "type": "boolean",
+                  "description": "Whether it is there – an account: and active."
+                },
+                "state": {
+                  "type": "string",
+                  "description": "`waiting`, `synced`, `failed` or `conflict`."
+                },
+                "status": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "The HTTP status the last attempt failed with."
+                },
+                "synced_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_ScimTargetView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "base_url",
+                "auth",
+                "everyone",
+                "removal",
+                "adopt",
+                "mapping",
+                "removal_limit",
+                "state",
+                "created_at",
+                "objects"
+              ],
+              "properties": {
+                "adopt": {
+                  "type": "boolean",
+                  "description": "Accounts and groups that are there already under the same name are taken over."
+                },
+                "auth": {
+                  "$ref": "#/components/schemas/ScimTargetAuth"
+                },
+                "base_url": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "everyone": {
+                  "type": "boolean",
+                  "description": "Every person of the tenant goes there, not only the accounts and groups named for it."
+                },
+                "failing_since": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "foreign_accounts": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "Accounts found there that are not kernoid's; they are left alone."
+                },
+                "id": {
+                  "type": "string"
+                },
+                "last_error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "last_status": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "The HTTP status and a word for the last failure: `unauthorized`, `forbidden`, `token` (no access token),\n`refused` (an address kernoid may not go to), `connect`, `tls`, `timeout`, `redirect`, `too_many_requests`,\n`too_large`, `answer` (not what SCIM has) …"
+                },
+                "last_success_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "mapping": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScimTargetMapping"
+                  },
+                  "description": "What the service is told beside `userName`, `active` and `externalId`."
+                },
+                "name": {
+                  "type": "string"
+                },
+                "objects": {
+                  "$ref": "#/components/schemas/ScimTargetCounts"
+                },
+                "reconciled_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "When the service was last compared with what should be there; daily, or on request."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "removal": {
+                  "type": "string",
+                  "description": "What becomes of accounts there that no longer belong there: `deactivate` or `delete`."
+                },
+                "removal_limit": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "More removals at once than this, and than a tenth of the accounts there, wait for a confirmation.",
+                  "minimum": 0
+                },
+                "resume_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "Until when it is left alone after failures."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "description": "`draft` (never switched on), `on`, `off`, `held` (more is to be removed than its limit: that waits for a\nconfirmation, everything else goes on) or `failing` (nothing went through for three days; it is still tried)."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
       "List_ScimTokenView": {
         "type": "object",
         "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
@@ -37290,6 +38965,65 @@
               "null"
             ],
             "description": "Where usernames are offered."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewScimTarget": {
+        "type": "object",
+        "required": [
+          "name",
+          "base_url",
+          "auth",
+          "secret"
+        ],
+        "properties": {
+          "adopt": {
+            "type": "boolean"
+          },
+          "auth": {
+            "$ref": "#/components/schemas/ScimTargetAuth"
+          },
+          "base_url": {
+            "type": "string",
+            "description": "Where the service has its SCIM resources, without `/Users`; HTTPS, to a public address."
+          },
+          "everyone": {
+            "type": "boolean",
+            "description": "Left out: no – only the accounts and groups named for it."
+          },
+          "mapping": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ScimTargetMapping"
+            },
+            "description": "Left out: `displayName`, `name.givenName`, `name.familyName` and `emails`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "removal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`deactivate` (left out) or `delete`."
+          },
+          "removal_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Left out: 10.",
+            "minimum": 0
+          },
+          "secret": {
+            "type": "string",
+            "description": "The token, password or client secret; stored sealed, never shown again."
           }
         },
         "additionalProperties": false
@@ -39362,6 +41096,570 @@
           "sso_url": {
             "type": "string",
             "description": "Where kernoid sends the AuthnRequest."
+          }
+        }
+      },
+      "ScimTargetAffected": {
+        "type": "object",
+        "description": "How many something would happen to, and up to twenty of them by their ids.",
+        "required": [
+          "count",
+          "first"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "first": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ScimTargetAssign": {
+        "type": "object",
+        "properties": {
+          "as_group": {
+            "type": "boolean",
+            "description": "A group: it goes there itself, too, not only its members."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ScimTargetAssignmentView": {
+        "type": "object",
+        "description": "Who goes to a service.",
+        "required": [
+          "principal_kind",
+          "principal_id",
+          "name",
+          "as_group"
+        ],
+        "properties": {
+          "as_group": {
+            "type": "boolean",
+            "description": "The group itself goes there, too, not only its members."
+          },
+          "name": {
+            "type": "string",
+            "description": "The account's login name or the group's name."
+          },
+          "principal_id": {
+            "type": "string"
+          },
+          "principal_kind": {
+            "type": "string",
+            "description": "`account` or `group`."
+          }
+        }
+      },
+      "ScimTargetAuth": {
+        "type": "object",
+        "description": "How kernoid logs in at a connected service; its secret is given apart, and never shown.",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`oauth` only: the scopes to ask for, with spaces between them."
+          },
+          "token_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`oauth` only: where access tokens are given; HTTPS, to a public address."
+          },
+          "type": {
+            "type": "string",
+            "description": "`bearer`: the secret is a token. `basic`: a user name and password. `oauth`: OAuth 2.0 client credentials."
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`basic`: the user name; `oauth`: the client id."
+          }
+        }
+      },
+      "ScimTargetChange": {
+        "type": "object",
+        "description": "What is left out stays.",
+        "properties": {
+          "adopt": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "auth": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScimTargetAuth",
+                "description": "Another kind or token URL needs the secret with it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "base_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Another address needs the secret with it, and switches the service off."
+          },
+          "everyone": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "mapping": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ScimTargetMapping"
+            }
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removal_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ScimTargetChanges": {
+        "type": "object",
+        "required": [
+          "create",
+          "adopt",
+          "change",
+          "unchanged",
+          "deactivate",
+          "delete",
+          "conflict",
+          "unusable"
+        ],
+        "properties": {
+          "adopt": {
+            "$ref": "#/components/schemas/ScimTargetAffected",
+            "description": "There already, and taken over."
+          },
+          "change": {
+            "$ref": "#/components/schemas/ScimTargetAffected"
+          },
+          "conflict": {
+            "$ref": "#/components/schemas/ScimTargetAffected",
+            "description": "There already under the same name, and not kernoid's to change."
+          },
+          "create": {
+            "$ref": "#/components/schemas/ScimTargetAffected"
+          },
+          "deactivate": {
+            "$ref": "#/components/schemas/ScimTargetAffected"
+          },
+          "delete": {
+            "$ref": "#/components/schemas/ScimTargetAffected"
+          },
+          "unchanged": {
+            "$ref": "#/components/schemas/ScimTargetAffected"
+          },
+          "unusable": {
+            "$ref": "#/components/schemas/ScimTargetAffected",
+            "description": "Without a name to log in with, so nothing can be sent."
+          }
+        }
+      },
+      "ScimTargetConfirmation": {
+        "type": "object",
+        "required": [
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many accounts may be removed: at least as many as wait to be (`objects.accounts_to_remove`).",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "ScimTargetCounts": {
+        "type": "object",
+        "description": "How many accounts and groups are in which state at a service.",
+        "required": [
+          "waiting",
+          "synced",
+          "failed",
+          "conflict",
+          "accounts",
+          "accounts_to_remove"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Accounts kernoid keeps active there."
+          },
+          "accounts_to_remove": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, the ones that no longer belong there: what `held` waits with."
+          },
+          "conflict": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Something at the service is in the way."
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Refused by the service."
+          },
+          "synced": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ScimTargetMapping": {
+        "type": "object",
+        "description": "An attribute of a person at the service, and where kernoid takes its value from.",
+        "required": [
+          "attribute",
+          "source"
+        ],
+        "properties": {
+          "attribute": {
+            "type": "string",
+            "description": "`displayName`, `name.givenName`, `emails`, `title` … (RFC 7643, 4.1), or an attribute of an extension by its URN:\n`urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department`."
+          },
+          "source": {
+            "type": "string",
+            "description": "`account_id`, `login`, `username`, `email`, `display_name`, `given_name`, `family_name`, `language`,\n`external_id`, `groups` or `fixed`."
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The text of the source `fixed`; no other has one."
+          }
+        }
+      },
+      "ScimTargetObjectView": {
+        "type": "object",
+        "description": "An account or a group at a service.",
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "present",
+          "state"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why: `exists` (somebody has the name there, and the service does not take over), `other_identifier` (it belongs\nto something else there), `several` (more than one fits), `same_id`, `no_user_name`, or what a request failed for."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`account` or `group`."
+          },
+          "last_attempt_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "The account's login name or the group's name; empty once it is gone."
+          },
+          "next_attempt_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "present": {
+            "type": "boolean",
+            "description": "Whether it is there – an account: and active."
+          },
+          "state": {
+            "type": "string",
+            "description": "`waiting`, `synced`, `failed` or `conflict`."
+          },
+          "status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The HTTP status the last attempt failed with."
+          },
+          "synced_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ScimTargetPreviewView": {
+        "type": "object",
+        "description": "What switching a service on would do, found out by reading alone.",
+        "required": [
+          "state",
+          "started_at",
+          "current"
+        ],
+        "properties": {
+          "accounts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScimTargetChanges"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current": {
+            "type": "boolean",
+            "description": "It is of the present settings and no older than a day: the service may be switched on."
+          },
+          "ended_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed, as a word."
+          },
+          "foreign_accounts": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Accounts there that kernoid has nothing to do with.",
+            "minimum": 0
+          },
+          "groups": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScimTargetChanges",
+                "description": "Whether the members of groups that are there would change is not looked at."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "$ref": "#/components/schemas/DateTime"
+          },
+          "state": {
+            "type": "string",
+            "description": "`running`, `done` or `failed`."
+          }
+        }
+      },
+      "ScimTargetView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "base_url",
+          "auth",
+          "everyone",
+          "removal",
+          "adopt",
+          "mapping",
+          "removal_limit",
+          "state",
+          "created_at",
+          "objects"
+        ],
+        "properties": {
+          "adopt": {
+            "type": "boolean",
+            "description": "Accounts and groups that are there already under the same name are taken over."
+          },
+          "auth": {
+            "$ref": "#/components/schemas/ScimTargetAuth"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/DateTime"
+          },
+          "everyone": {
+            "type": "boolean",
+            "description": "Every person of the tenant goes there, not only the accounts and groups named for it."
+          },
+          "failing_since": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "foreign_accounts": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Accounts found there that are not kernoid's; they are left alone."
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The HTTP status and a word for the last failure: `unauthorized`, `forbidden`, `token` (no access token),\n`refused` (an address kernoid may not go to), `connect`, `tls`, `timeout`, `redirect`, `too_many_requests`,\n`too_large`, `answer` (not what SCIM has) …"
+          },
+          "last_success_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mapping": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScimTargetMapping"
+            },
+            "description": "What the service is told beside `userName`, `active` and `externalId`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "objects": {
+            "$ref": "#/components/schemas/ScimTargetCounts"
+          },
+          "reconciled_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "When the service was last compared with what should be there; daily, or on request."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "removal": {
+            "type": "string",
+            "description": "What becomes of accounts there that no longer belong there: `deactivate` or `delete`."
+          },
+          "removal_limit": {
+            "type": "integer",
+            "format": "int32",
+            "description": "More removals at once than this, and than a tenth of the accounts there, wait for a confirmation.",
+            "minimum": 0
+          },
+          "resume_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "Until when it is left alone after failures."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`draft` (never switched on), `on`, `off`, `held` (more is to be removed than its limit: that waits for a\nconfirmation, everything else goes on) or `failing` (nothing went through for three days; it is still tried)."
           }
         }
       },

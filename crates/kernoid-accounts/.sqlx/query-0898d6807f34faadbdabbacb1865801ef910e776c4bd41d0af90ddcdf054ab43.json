@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM saml_app_sessions WHERE session_id IN (SELECT id FROM sessions WHERE account_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0898d6807f34faadbdabbacb1865801ef910e776c4bd41d0af90ddcdf054ab43"
+}

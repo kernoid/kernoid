@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE saml_logout_notices SET last_error = $2, next_attempt_at = now() + make_interval(secs => $3)\n                         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e4d8f003074b4632f21dc1ac61ef74819c275ec1409ed4e9b7bdd36b85299828"
+}

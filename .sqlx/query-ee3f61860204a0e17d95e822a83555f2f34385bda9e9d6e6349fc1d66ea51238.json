@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_target_objects o\n         SET marked = marked + 1, state = 'waiting', attempts = 0, next_attempt_at = now()\n         FROM (SELECT object_id, kind, (kind = 'user' AND EXISTS (SELECT 1 FROM scim_target_people p\n                                            WHERE p.target_id = $1 AND p.account_id = object_id)\n                                        OR kind = 'group' AND EXISTS (SELECT 1 FROM scim_target_groups g\n                                            WHERE g.target_id = $1 AND g.group_id = object_id)) AS wanted\n               FROM scim_target_objects WHERE target_id = $1) n\n         WHERE o.target_id = $1 AND o.kind = n.kind AND o.object_id = n.object_id\n           AND ($2 OR n.wanted <> o.present OR o.state IN ('failed', 'conflict'))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ee3f61860204a0e17d95e822a83555f2f34385bda9e9d6e6349fc1d66ea51238"
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_target_secrets SET sealed = $2 WHERE target_id = $1 AND sealed = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "551853be68e2f18a45404b517777669809cbd99c6c08197e41f4832dbf718210"
+}

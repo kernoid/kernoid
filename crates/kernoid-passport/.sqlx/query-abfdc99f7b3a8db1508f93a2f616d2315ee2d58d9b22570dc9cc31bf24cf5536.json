@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE saml_app_logouts SET next = $2 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "abfdc99f7b3a8db1508f93a2f616d2315ee2d58d9b22570dc9cc31bf24cf5536"
+}

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM scim_target_objects\n                 WHERE target_id = $1 AND kind = $2 AND object_id = $3 AND marked = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7c974b435e836d93091412b7db6b9ae495135579ad54e352da53886ec3e698b7"
+}

@@ -1,0 +1,134 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id, t.instance_id, a.display_name, a.active, a.external_id,\n                      coalesce(a.primary_address, a.username, a.email, '') AS \"address!\",\n                      a.primary_address IS NOT NULL AS \"native!\",\n                      ARRAY(SELECT ad.address FROM addresses ad WHERE ad.account_id = a.id\n                            ORDER BY ad.is_primary DESC, ad.address) AS \"addresses!\",\n                      first.created_at AS \"created!\", last.created_at AS \"modified!\", last.sequence AS \"version!\"\n               FROM unnest($2::uuid[]) WITH ORDINALITY AS wanted(id, place)\n               JOIN accounts a ON a.id = wanted.id\n               JOIN tenants t ON t.id = a.tenant_id\n               CROSS JOIN LATERAL (\n                 SELECT e.created_at FROM events e\n                 WHERE e.instance_id = t.instance_id AND e.aggregate_type = 'account' AND e.aggregate_id = a.id::text\n                 ORDER BY e.sequence LIMIT 1) first\n               CROSS JOIN LATERAL (\n                 SELECT e.created_at, e.sequence FROM events e\n                 WHERE e.instance_id = t.instance_id AND e.aggregate_type = 'account' AND e.aggregate_id = a.id::text\n                 ORDER BY e.sequence DESC LIMIT 1) last\n               WHERE a.tenant_id = $1 AND a.kind = 'person' AND a.removed_at IS NULL\n               ORDER BY wanted.place",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "instance_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "instance_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "active"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "address!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "native!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "addresses!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "created!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "modified!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "version!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "sequence"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      null,
+      null,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "56f4bf4465de684876ea57bb93884145a89cacc5039b9edaa9f5ff21c008fd9f"
+}

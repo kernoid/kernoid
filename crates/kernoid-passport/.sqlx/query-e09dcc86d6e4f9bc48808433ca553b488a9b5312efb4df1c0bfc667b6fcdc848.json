@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_target_objects SET remote_id = NULL, sent_hash = NULL, marked = marked + 1,\n                             tried_at = coalesce(tried_at, now()) WHERE target_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e09dcc86d6e4f9bc48808433ca553b488a9b5312efb4df1c0bfc667b6fcdc848"
+}

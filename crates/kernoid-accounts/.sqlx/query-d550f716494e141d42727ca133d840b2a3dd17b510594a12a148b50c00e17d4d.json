@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.id FROM groups g\n             WHERE g.tenant_id = $1\n               AND ($2::uuid IS NULL OR g.id = $2)\n               AND ($3::text IS NULL OR lower(g.name) = $3 OR octet_length(g.name) <> char_length(g.name))\n               AND ($4::text IS NULL OR g.external_id = $4)\n               AND ($5::uuid IS NULL OR g.id IN (SELECT m.group_id FROM group_members m WHERE m.account_id = $5))\n             ORDER BY g.created_at, g.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "groups",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d550f716494e141d42727ca133d840b2a3dd17b510594a12a148b50c00e17d4d"
+}

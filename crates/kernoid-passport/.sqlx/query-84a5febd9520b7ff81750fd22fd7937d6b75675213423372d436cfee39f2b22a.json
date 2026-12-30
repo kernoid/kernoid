@@ -1,0 +1,71 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.kind, o.object_id, o.remote_id, o.present,\n                      EXISTS (SELECT 1 FROM accounts a WHERE a.id = o.object_id AND a.removed_at IS NULL) AS \"known!\"\n               FROM scim_target_objects o WHERE o.target_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "object_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "object_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "remote_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "remote_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "present",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "present"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "known!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      null
+    ]
+  },
+  "hash": "84a5febd9520b7ff81750fd22fd7937d6b75675213423372d436cfee39f2b22a"
+}

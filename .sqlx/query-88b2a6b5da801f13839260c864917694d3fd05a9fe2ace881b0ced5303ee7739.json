@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_target_objects SET sent_hash = NULL, marked = marked + 1, state = 'waiting', attempts = 0,\n                 next_attempt_at = now(), present = present OR object_id = ANY($3)\n             WHERE target_id = $1 AND (kind = 'user' AND (object_id = ANY($2) OR object_id = ANY($3))\n                                       OR kind = 'group' AND remote_id IS NOT NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "88b2a6b5da801f13839260c864917694d3fd05a9fe2ace881b0ced5303ee7739"
+}

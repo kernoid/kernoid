@@ -4019,6 +4019,208 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scim-targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's connected services: where kernoid keeps its people and groups over SCIM 2.0 (needs
+         *     `provisioning.manage`).
+         */
+        get: operations["get_v1_scim_targets"];
+        put?: never;
+        /**
+         * Connects a service as a draft, at most 20 for a tenant (needs `provisioning.manage`). Nothing is sent before it is
+         *     switched on, and that takes a preview.
+         */
+        post: operations["post_v1_scim_targets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scim-targets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One connected service (needs `provisioning.manage`). */
+        get: operations["get_v1_scim_targets_id"];
+        put?: never;
+        post?: never;
+        /**
+         * Forgets a connected service (needs `provisioning.manage`). The accounts there stay as they are: to have them removed,
+         *     take away who goes there first.
+         */
+        delete: operations["delete_v1_scim_targets_id"];
+        options?: never;
+        head?: never;
+        /**
+         * Changes a connected service (needs `provisioning.manage`). While it is on, what follows from the change is sent at
+         *     once.
+         */
+        patch: operations["patch_v1_scim_targets_id"];
+        trace?: never;
+    };
+    "/v1/scim-targets/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switches a connected service on (needs `provisioning.manage`, and a preview of its present settings no older than a
+         *     day).
+         */
+        post: operations["post_v1_scim_targets_id_activate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scim-targets/{id}/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The accounts and groups named for a connected service (needs `provisioning.manage`). */
+        get: operations["get_v1_scim_targets_id_assignments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scim-targets/{id}/assignments/{kind}/{principal}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Names an account, or the members of a group, for a connected service (needs `provisioning.manage`). */
+        put: operations["put_v1_scim_targets_id_assignments_kind_principal"];
+        post?: never;
+        /**
+         * Takes an account or a group from a connected service: whoever is not named otherwise is removed there (needs
+         *     `provisioning.manage`).
+         */
+        delete: operations["delete_v1_scim_targets_id_assignments_kind_principal"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scim-targets/{id}/confirm-removals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lets a connected service that is held remove the accounts that no longer belong there (needs `provisioning.manage`).
+         *     If more have joined them than `accounts`, nothing is confirmed.
+         */
+        post: operations["post_v1_scim_targets_id_confirm_removals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scim-targets/{id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switches a connected service off: nothing is sent any more, and nobody is removed there (needs `provisioning.manage`). */
+        post: operations["post_v1_scim_targets_id_deactivate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scim-targets/{id}/objects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The accounts and groups kernoid keeps at a connected service, and how each fares (needs `provisioning.manage`). */
+        get: operations["get_v1_scim_targets_id_objects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scim-targets/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The last preview of a connected service (needs `provisioning.manage`). */
+        get: operations["get_v1_scim_targets_id_preview"];
+        put?: never;
+        /**
+         * Has kernoid read a connected service and find out what switching it on would do (needs `provisioning.manage`).
+         *     Nothing is changed there; the answer is a preview that is `running`.
+         */
+        post: operations["post_v1_scim_targets_id_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scim-targets/{id}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compares a connected service that is on with what should be there now, and tries again what failed (needs
+         *     `provisioning.manage`). It happens daily by itself.
+         */
+        post: operations["post_v1_scim_targets_id_reconcile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/scim-tokens": {
         parameters: {
             query?: never;
@@ -6481,6 +6683,97 @@ export interface components {
             next?: string | null;
         };
         /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ScimTargetAssignmentView: {
+            items: {
+                /** @description The group itself goes there, too, not only its members. */
+                as_group: boolean;
+                /** @description The account's login name or the group's name. */
+                name: string;
+                principal_id: string;
+                /** @description `account` or `group`. */
+                principal_kind: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ScimTargetObjectView: {
+            items: {
+                /**
+                 * @description Why: `exists` (somebody has the name there, and the service does not take over), `other_identifier` (it belongs
+                 *     to something else there), `several` (more than one fits), `same_id`, `no_user_name`, or what a request failed for.
+                 */
+                error?: string | null;
+                id: string;
+                /** @description `account` or `group`. */
+                kind: string;
+                last_attempt_at?: components["schemas"]["DateTime"] | null;
+                /** @description The account's login name or the group's name; empty once it is gone. */
+                name: string;
+                next_attempt_at?: components["schemas"]["DateTime"] | null;
+                /** @description Whether it is there – an account: and active. */
+                present: boolean;
+                /** @description `waiting`, `synced`, `failed` or `conflict`. */
+                state: string;
+                /**
+                 * Format: int32
+                 * @description The HTTP status the last attempt failed with.
+                 */
+                status?: number | null;
+                synced_at?: components["schemas"]["DateTime"] | null;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ScimTargetView: {
+            items: {
+                /** @description Accounts and groups that are there already under the same name are taken over. */
+                adopt: boolean;
+                auth: components["schemas"]["ScimTargetAuth"];
+                base_url: string;
+                created_at: components["schemas"]["DateTime"];
+                /** @description Every person of the tenant goes there, not only the accounts and groups named for it. */
+                everyone: boolean;
+                failing_since?: components["schemas"]["DateTime"] | null;
+                /**
+                 * Format: int32
+                 * @description Accounts found there that are not kernoid's; they are left alone.
+                 */
+                foreign_accounts?: number | null;
+                id: string;
+                last_error?: string | null;
+                /**
+                 * Format: int32
+                 * @description The HTTP status and a word for the last failure: `unauthorized`, `forbidden`, `token` (no access token),
+                 *     `refused` (an address kernoid may not go to), `connect`, `tls`, `timeout`, `redirect`, `too_many_requests`,
+                 *     `too_large`, `answer` (not what SCIM has) …
+                 */
+                last_status?: number | null;
+                last_success_at?: components["schemas"]["DateTime"] | null;
+                /** @description What the service is told beside `userName`, `active` and `externalId`. */
+                mapping: components["schemas"]["ScimTargetMapping"][];
+                name: string;
+                objects: components["schemas"]["ScimTargetCounts"];
+                reconciled_at?: components["schemas"]["DateTime"] | null;
+                /** @description What becomes of accounts there that no longer belong there: `deactivate` or `delete`. */
+                removal: string;
+                /**
+                 * Format: int32
+                 * @description More removals at once than this, and than a tenth of the accounts there, wait for a confirmation.
+                 */
+                removal_limit: number;
+                resume_at?: components["schemas"]["DateTime"] | null;
+                /**
+                 * @description `draft` (never switched on), `on`, `off`, `held` (more is to be removed than its limit: that waits for a
+                 *     confirmation, everything else goes on) or `failing` (nothing went through for three days; it is still tried).
+                 */
+                state: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
         List_ScimTokenView: {
             items: {
                 created_at: components["schemas"]["DateTime"];
@@ -6964,6 +7257,26 @@ export interface components {
             password: string;
             /** @description Where usernames are offered. */
             username?: string | null;
+        };
+        NewScimTarget: {
+            adopt?: boolean;
+            auth: components["schemas"]["ScimTargetAuth"];
+            /** @description Where the service has its SCIM resources, without `/Users`; HTTPS, to a public address. */
+            base_url: string;
+            /** @description Left out: no – only the accounts and groups named for it. */
+            everyone?: boolean;
+            /** @description Left out: `displayName`, `name.givenName`, `name.familyName` and `emails`. */
+            mapping?: components["schemas"]["ScimTargetMapping"][] | null;
+            name: string;
+            /** @description `deactivate` (left out) or `delete`. */
+            removal?: string | null;
+            /**
+             * Format: int32
+             * @description Left out: 10.
+             */
+            removal_limit?: number | null;
+            /** @description The token, password or client secret; stored sealed, never shown again. */
+            secret: string;
         };
         NewScimToken: {
             /** @description E.g. the directory's name. */
@@ -7663,6 +7976,199 @@ export interface components {
             sso_binding?: string;
             /** @description Where kernoid sends the AuthnRequest. */
             sso_url: string;
+        };
+        /** @description How many something would happen to, and up to twenty of them by their ids. */
+        ScimTargetAffected: {
+            /** Format: int32 */
+            count: number;
+            first: string[];
+        };
+        ScimTargetAssign: {
+            /** @description A group: it goes there itself, too, not only its members. */
+            as_group?: boolean;
+        };
+        /** @description Who goes to a service. */
+        ScimTargetAssignmentView: {
+            /** @description The group itself goes there, too, not only its members. */
+            as_group: boolean;
+            /** @description The account's login name or the group's name. */
+            name: string;
+            principal_id: string;
+            /** @description `account` or `group`. */
+            principal_kind: string;
+        };
+        /** @description How kernoid logs in at a connected service; its secret is given apart, and never shown. */
+        ScimTargetAuth: {
+            /** @description `oauth` only: the scopes to ask for, with spaces between them. */
+            scope?: string | null;
+            /** @description `oauth` only: where access tokens are given; HTTPS, to a public address. */
+            token_url?: string | null;
+            /** @description `bearer`: the secret is a token. `basic`: a user name and password. `oauth`: OAuth 2.0 client credentials. */
+            type: string;
+            /** @description `basic`: the user name; `oauth`: the client id. */
+            user?: string | null;
+        };
+        /** @description What is left out stays. */
+        ScimTargetChange: {
+            adopt?: boolean | null;
+            auth?: components["schemas"]["ScimTargetAuth"] | null;
+            /** @description Another address needs the secret with it, and switches the service off. */
+            base_url?: string | null;
+            everyone?: boolean | null;
+            mapping?: components["schemas"]["ScimTargetMapping"][] | null;
+            name?: string | null;
+            removal?: string | null;
+            /** Format: int32 */
+            removal_limit?: number | null;
+            secret?: string | null;
+        };
+        ScimTargetChanges: {
+            /** @description There already, and taken over. */
+            adopt: components["schemas"]["ScimTargetAffected"];
+            change: components["schemas"]["ScimTargetAffected"];
+            /** @description There already under the same name, and not kernoid's to change. */
+            conflict: components["schemas"]["ScimTargetAffected"];
+            create: components["schemas"]["ScimTargetAffected"];
+            deactivate: components["schemas"]["ScimTargetAffected"];
+            delete: components["schemas"]["ScimTargetAffected"];
+            unchanged: components["schemas"]["ScimTargetAffected"];
+            /** @description Without a name to log in with, so nothing can be sent. */
+            unusable: components["schemas"]["ScimTargetAffected"];
+        };
+        ScimTargetConfirmation: {
+            /**
+             * Format: int32
+             * @description How many accounts may be removed: at least as many as wait to be (`objects.accounts_to_remove`).
+             */
+            accounts: number;
+        };
+        /** @description How many accounts and groups are in which state at a service. */
+        ScimTargetCounts: {
+            /**
+             * Format: int64
+             * @description Accounts kernoid keeps active there.
+             */
+            accounts: number;
+            /**
+             * Format: int64
+             * @description Of those, the ones that no longer belong there: what `held` waits with.
+             */
+            accounts_to_remove: number;
+            /**
+             * Format: int64
+             * @description Something at the service is in the way.
+             */
+            conflict: number;
+            /**
+             * Format: int64
+             * @description Refused by the service.
+             */
+            failed: number;
+            /** Format: int64 */
+            synced: number;
+            /** Format: int64 */
+            waiting: number;
+        };
+        /** @description An attribute of a person at the service, and where kernoid takes its value from. */
+        ScimTargetMapping: {
+            /**
+             * @description `displayName`, `name.givenName`, `emails`, `title` … (RFC 7643, 4.1), or an attribute of an extension by its URN:
+             *     `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department`.
+             */
+            attribute: string;
+            /**
+             * @description `account_id`, `login`, `username`, `email`, `display_name`, `given_name`, `family_name`, `language`,
+             *     `external_id`, `groups` or `fixed`.
+             */
+            source: string;
+            /** @description The text of the source `fixed`; no other has one. */
+            value?: string | null;
+        };
+        /** @description An account or a group at a service. */
+        ScimTargetObjectView: {
+            /**
+             * @description Why: `exists` (somebody has the name there, and the service does not take over), `other_identifier` (it belongs
+             *     to something else there), `several` (more than one fits), `same_id`, `no_user_name`, or what a request failed for.
+             */
+            error?: string | null;
+            id: string;
+            /** @description `account` or `group`. */
+            kind: string;
+            last_attempt_at?: components["schemas"]["DateTime"] | null;
+            /** @description The account's login name or the group's name; empty once it is gone. */
+            name: string;
+            next_attempt_at?: components["schemas"]["DateTime"] | null;
+            /** @description Whether it is there – an account: and active. */
+            present: boolean;
+            /** @description `waiting`, `synced`, `failed` or `conflict`. */
+            state: string;
+            /**
+             * Format: int32
+             * @description The HTTP status the last attempt failed with.
+             */
+            status?: number | null;
+            synced_at?: components["schemas"]["DateTime"] | null;
+        };
+        /** @description What switching a service on would do, found out by reading alone. */
+        ScimTargetPreviewView: {
+            accounts?: components["schemas"]["ScimTargetChanges"] | null;
+            /** @description It is of the present settings and no older than a day: the service may be switched on. */
+            current: boolean;
+            ended_at?: components["schemas"]["DateTime"] | null;
+            /** @description Why it failed, as a word. */
+            error?: string | null;
+            /**
+             * Format: int32
+             * @description Accounts there that kernoid has nothing to do with.
+             */
+            foreign_accounts?: number | null;
+            groups?: components["schemas"]["ScimTargetChanges"] | null;
+            started_at: components["schemas"]["DateTime"];
+            /** @description `running`, `done` or `failed`. */
+            state: string;
+        };
+        ScimTargetView: {
+            /** @description Accounts and groups that are there already under the same name are taken over. */
+            adopt: boolean;
+            auth: components["schemas"]["ScimTargetAuth"];
+            base_url: string;
+            created_at: components["schemas"]["DateTime"];
+            /** @description Every person of the tenant goes there, not only the accounts and groups named for it. */
+            everyone: boolean;
+            failing_since?: components["schemas"]["DateTime"] | null;
+            /**
+             * Format: int32
+             * @description Accounts found there that are not kernoid's; they are left alone.
+             */
+            foreign_accounts?: number | null;
+            id: string;
+            last_error?: string | null;
+            /**
+             * Format: int32
+             * @description The HTTP status and a word for the last failure: `unauthorized`, `forbidden`, `token` (no access token),
+             *     `refused` (an address kernoid may not go to), `connect`, `tls`, `timeout`, `redirect`, `too_many_requests`,
+             *     `too_large`, `answer` (not what SCIM has) …
+             */
+            last_status?: number | null;
+            last_success_at?: components["schemas"]["DateTime"] | null;
+            /** @description What the service is told beside `userName`, `active` and `externalId`. */
+            mapping: components["schemas"]["ScimTargetMapping"][];
+            name: string;
+            objects: components["schemas"]["ScimTargetCounts"];
+            reconciled_at?: components["schemas"]["DateTime"] | null;
+            /** @description What becomes of accounts there that no longer belong there: `deactivate` or `delete`. */
+            removal: string;
+            /**
+             * Format: int32
+             * @description More removals at once than this, and than a tenth of the accounts there, wait for a confirmation.
+             */
+            removal_limit: number;
+            resume_at?: components["schemas"]["DateTime"] | null;
+            /**
+             * @description `draft` (never switched on), `on`, `off`, `held` (more is to be removed than its limit: that waits for a
+             *     confirmation, everything else goes on) or `failing` (nothing went through for three days; it is still tried).
+             */
+            state: string;
         };
         ScimTokenCreated: components["schemas"]["ScimTokenView"] & {
             /** @description The SCIM base URL to give the directory. */
@@ -20253,6 +20759,614 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    get_v1_scim_targets: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_ScimTargetView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    post_v1_scim_targets: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description Within 24 hours, the same request with the same key gets the first answer again. */
+                "idempotency-key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewScimTarget"];
+            };
+        };
+        responses: {
+            /** @description It is made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimTargetView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    get_v1_scim_targets_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimTargetView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    delete_v1_scim_targets_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    patch_v1_scim_targets_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScimTargetChange"];
+            };
+        };
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimTargetView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    post_v1_scim_targets_id_activate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+                /** @description Within 24 hours, the same request with the same key gets the first answer again. */
+                "idempotency-key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            409: components["responses"]["Conflict"];
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    get_v1_scim_targets_id_assignments: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_ScimTargetAssignmentView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    put_v1_scim_targets_id_assignments_kind_principal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                /** @description `account` or `group` */
+                kind: string;
+                id: string;
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScimTargetAssign"];
+            };
+        };
+        responses: {
+            /** @description It is done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    delete_v1_scim_targets_id_assignments_kind_principal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                /** @description `account` or `group` */
+                kind: string;
+                id: string;
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    post_v1_scim_targets_id_confirm_removals: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+                /** @description Within 24 hours, the same request with the same key gets the first answer again. */
+                "idempotency-key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScimTargetConfirmation"];
+            };
+        };
+        responses: {
+            /** @description It is done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            409: components["responses"]["Conflict"];
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    post_v1_scim_targets_id_deactivate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+                /** @description Within 24 hours, the same request with the same key gets the first answer again. */
+                "idempotency-key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            409: components["responses"]["Conflict"];
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    get_v1_scim_targets_id_objects: {
+        parameters: {
+            query?: {
+                /** @description Only `waiting`, `synced`, `failed` or `conflict` ones. */
+                state?: string;
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_ScimTargetObjectView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    get_v1_scim_targets_id_preview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimTargetPreviewView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    post_v1_scim_targets_id_preview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description Within 24 hours, the same request with the same key gets the first answer again. */
+                "idempotency-key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is accepted, and done in the background. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimTargetPreviewView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    post_v1_scim_targets_id_reconcile: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description Within 24 hours, the same request with the same key gets the first answer again. */
+                "idempotency-key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is accepted, and done in the background. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };

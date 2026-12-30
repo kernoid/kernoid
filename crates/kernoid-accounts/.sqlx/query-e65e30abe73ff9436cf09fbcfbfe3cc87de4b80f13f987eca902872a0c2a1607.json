@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM scim_target_previews WHERE target_id IN (SELECT id FROM scim_targets WHERE tenant_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e65e30abe73ff9436cf09fbcfbfe3cc87de4b80f13f987eca902872a0c2a1607"
+}

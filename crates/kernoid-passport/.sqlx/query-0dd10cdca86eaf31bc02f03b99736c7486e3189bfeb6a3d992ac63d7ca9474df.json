@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_target_objects SET tried_at = now() WHERE target_id = $1 AND kind = $2 AND object_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0dd10cdca86eaf31bc02f03b99736c7486e3189bfeb6a3d992ac63d7ca9474df"
+}

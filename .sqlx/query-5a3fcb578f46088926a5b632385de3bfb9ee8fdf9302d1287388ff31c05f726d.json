@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_targets SET can_patch = $2 WHERE id = $1 AND base_url = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5a3fcb578f46088926a5b632385de3bfb9ee8fdf9302d1287388ff31c05f726d"
+}

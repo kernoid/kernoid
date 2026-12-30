@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH taken AS (SELECT id, next FROM saml_app_logouts\n                              WHERE id = $1 AND instance_id = $2 AND expires_at > now() AND next IS NOT NULL FOR UPDATE)\n               UPDATE saml_app_logouts l SET next = NULL FROM taken WHERE l.id = taken.id RETURNING taken.next AS \"next!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "next!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "saml_app_logouts",
+            "name": "next"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "0c91ae250752e3ca6e141a59bdce42019f92b62fe1ebd13d10e140453635ac2b"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM saml_app_logouts WHERE sessions && ARRAY(SELECT id FROM sessions WHERE account_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e5d0eac94c40c99c42c70ee32b43022c90c8922c873353427647b18871b691a5"
+}

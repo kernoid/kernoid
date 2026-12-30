@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM scim_target_assignments WHERE principal_kind = 'group' AND principal_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ff44f4eaebdf788725e40e63748de8ab95e71deaf7741d52bd3c57b3400ce492"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO scim_target_objects (target_id, kind, object_id, remote_id, present, tried_at)\n                 VALUES ($1, 'user', $2, 'r1', true, now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cc7966f6ba9210431ca3a0ed82a7825f8449bb3ad04d20f7eb33292f6557966d"
+}

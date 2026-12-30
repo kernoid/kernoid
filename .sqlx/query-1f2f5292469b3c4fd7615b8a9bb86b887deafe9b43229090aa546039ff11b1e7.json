@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO auth_requests\n                 (id, instance_id, application_id, redirect_uri, scopes, state, prompt, browser_hash, saml_request_id,\n                  saml_contexts, saml_subject, expires_at)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(secs => $12))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "TextArray",
+        "Text",
+        "TextArray",
+        "Bytea",
+        "Text",
+        "TextArray",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1f2f5292469b3c4fd7615b8a9bb86b887deafe9b43229090aa546039ff11b1e7"
+}

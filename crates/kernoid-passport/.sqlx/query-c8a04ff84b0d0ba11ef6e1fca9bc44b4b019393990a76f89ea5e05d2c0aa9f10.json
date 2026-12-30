@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO scim_target_secrets (target_id, sealed) VALUES ($1, $2)\n                 ON CONFLICT (target_id) DO UPDATE SET sealed = excluded.sealed",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c8a04ff84b0d0ba11ef6e1fca9bc44b4b019393990a76f89ea5e05d2c0aa9f10"
+}

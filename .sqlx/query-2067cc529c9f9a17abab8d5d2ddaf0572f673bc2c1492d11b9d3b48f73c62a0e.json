@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH shown AS (SELECT id, frames FROM saml_app_logouts\n                              WHERE id = $1 AND instance_id = $2 AND expires_at > now() FOR UPDATE)\n               UPDATE saml_app_logouts l SET frames = '{}' FROM shown WHERE l.id = shown.id\n               RETURNING shown.frames AS \"frames!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "frames!",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "saml_app_logouts",
+            "name": "frames"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2067cc529c9f9a17abab8d5d2ddaf0572f673bc2c1492d11b9d3b48f73c62a0e"
+}

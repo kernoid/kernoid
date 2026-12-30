@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_targets t SET state = 'on', failures = 0, failing_since = NULL, resume_at = NULL,\n                         reconcile_at = now(), removals_allowed = 0\n                     WHERE t.id = $1 AND EXISTS (\n                         SELECT 1 FROM scim_target_previews p\n                         WHERE p.target_id = t.id AND p.state = 'done' AND p.revision = t.revision\n                           AND p.ended_at > now() - interval '1 day')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "067f12835a654b57b8a097d604e4635108670eb4e1d3bebd94312282502368d0"
+}

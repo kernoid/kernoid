@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM scim_target_previews WHERE ended_at < now() - interval '7 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "486c7e9f369aaa6cd0c472bbe1a7eda4898189488295d0d443bcf4d7631a9edc"
+}

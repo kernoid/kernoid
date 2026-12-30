@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH made AS (\n           INSERT INTO accounts (id, tenant_id, display_name, username)\n           SELECT gen_random_uuid(), $1, 'Person ' || n, 'person' || n FROM generate_series(1, 1203) n RETURNING id)\n         INSERT INTO events (instance_id, owner, aggregate_type, aggregate_id, sequence, event_type, revision, payload, creator)\n         SELECT $2, $1, 'account', id::text, 1, 'account.added', 1, '{}', 'test' FROM made",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5374125e7338c8fa6386b7282bb290faa03e1ca3bbb632d5cae92ce0248f6507"
+}

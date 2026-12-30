@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM scim_target_assignments WHERE principal_kind = 'account' AND principal_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "36a4de4b970477bd60012df106984cdd1e5765837705b4935342fdcd8e59add4"
+}

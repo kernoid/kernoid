@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM scim_targets t USING tenants n\n             WHERE n.id = t.tenant_id AND n.removed_at < now() - interval '7 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "7dc962dd5577808906ab2d92f0bfd449223226a4537aaf35b999268a1a38286f"
+}

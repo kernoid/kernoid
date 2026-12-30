@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO scim_target_assignments (target_id, principal_kind, principal_id, as_group)\n                     VALUES ($1, $2, $3, $4)\n                     ON CONFLICT (target_id, principal_kind, principal_id) DO UPDATE SET as_group = excluded.as_group",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e9abd2849a38911c0f804baca8cd519de47049a449551a8cd479f96c334ebca1"
+}

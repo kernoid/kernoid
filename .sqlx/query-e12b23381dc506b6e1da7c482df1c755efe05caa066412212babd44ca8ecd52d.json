@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM saml_app_logouts WHERE id = $1 AND instance_id = $2 AND expires_at > now()\n             RETURNING application_id, request_id, relay_state, return_to",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "application_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "saml_app_logouts",
+            "name": "application_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "request_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "saml_app_logouts",
+            "name": "request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "relay_state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "saml_app_logouts",
+            "name": "relay_state"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "return_to",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "saml_app_logouts",
+            "name": "return_to"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "e12b23381dc506b6e1da7c482df1c755efe05caa066412212babd44ca8ecd52d"
+}

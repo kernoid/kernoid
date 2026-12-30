@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_targets SET failing_since = now() - interval '73 hours'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "e69fbd314e69a5333c2f28a0d9dfbff4d87ba471189b0483168cc1c6af7506d4"
+}

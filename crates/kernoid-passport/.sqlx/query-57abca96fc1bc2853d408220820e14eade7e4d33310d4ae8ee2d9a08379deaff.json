@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO applications\n                         (id, tenant_id, instance_id, name, kind, redirect_uris, post_logout_redirect_uris, project_id,\n                          saml_entity_id, saml)\n                     VALUES ($1, $2, (SELECT instance_id FROM tenants WHERE id = $2), $3, $4, $5, $6, $7, $8, $9)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "Uuid",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "57abca96fc1bc2853d408220820e14eade7e4d33310d4ae8ee2d9a08379deaff"
+}

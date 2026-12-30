@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_targets SET can_patch = NULL, foreign_accounts = NULL, reconciled_at = NULL,\n                             last_success = NULL WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fe0158900106d4a55b6ccd0de0a10ec49b295d756c88f86298c2518a57b942c9"
+}

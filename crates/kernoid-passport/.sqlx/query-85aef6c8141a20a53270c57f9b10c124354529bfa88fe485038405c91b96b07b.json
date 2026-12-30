@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM saml_app_sessions s USING sessions k\n             WHERE k.id = s.session_id AND k.instance_id = $5 AND s.application_id = $1 AND s.name_id = $2\n               AND (cardinality($3::text[]) = 0 OR s.session_index = ANY ($3)) AND s.created_at <= $4\n             RETURNING s.session_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "session_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "saml_app_sessions",
+            "name": "session_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "TextArray",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "85aef6c8141a20a53270c57f9b10c124354529bfa88fe485038405c91b96b07b"
+}

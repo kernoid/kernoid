@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_targets SET name = '', everyone = false, mapping = '[]', reconcile_at = NULL WHERE tenant_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7e14ecf75ab43e0dfbeffc0481e1f8396e715fe80a2f30a0b5628663866a5cc9"
+}

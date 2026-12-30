@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT object_id, remote_id, present FROM scim_target_objects WHERE target_id = $1 AND kind = 'user'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "object_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "object_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "remote_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "remote_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "present",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "scim_target_objects",
+            "name": "present"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "d6f5a05d0b6db630caea73d199d0730999e767e5d276fc9eabef1a67335ae586"
+}

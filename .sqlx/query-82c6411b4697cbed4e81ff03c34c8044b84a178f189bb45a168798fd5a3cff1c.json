@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_target_objects o SET next_attempt_at = NULL\n                 WHERE o.target_id = $1 AND o.present AND o.next_attempt_at IS NOT NULL\n                   AND CASE o.kind\n                       WHEN 'user' THEN EXISTS (SELECT 1 FROM accounts a WHERE a.id = o.object_id AND a.removed_at IS NULL)\n                            AND NOT EXISTS (SELECT 1 FROM scim_target_people p\n                                            WHERE p.target_id = $1 AND p.account_id = o.object_id)\n                       ELSE NOT EXISTS (SELECT 1 FROM scim_target_groups g\n                                        WHERE g.target_id = $1 AND g.group_id = o.object_id) END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82c6411b4697cbed4e81ff03c34c8044b84a178f189bb45a168798fd5a3cff1c"
+}

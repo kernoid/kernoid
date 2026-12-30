@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_target_objects SET next_attempt_at = now() + interval '5 seconds'\n                     WHERE target_id = $1 AND kind = $2 AND object_id = $3 AND marked = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "86223b70b82a69371ba7fb02b103f911faa37a4e5eb9ef671d1961c3e1453616"
+}

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"present!\",\n                      count(*) FILTER (WHERE EXISTS (SELECT 1 FROM accounts a\n                                                     WHERE a.id = o.object_id AND a.removed_at IS NULL)\n                                         AND NOT EXISTS (SELECT 1 FROM scim_target_people p\n                                                         WHERE p.target_id = $1 AND p.account_id = o.object_id))\n                        AS \"leaving!\"\n               FROM scim_target_objects o WHERE o.target_id = $1 AND o.kind = 'user' AND o.present",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "present!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "leaving!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "6b4a7376745d3b788485d453c25cb0e46c026291cb04bec345d2c7b1b900977e"
+}

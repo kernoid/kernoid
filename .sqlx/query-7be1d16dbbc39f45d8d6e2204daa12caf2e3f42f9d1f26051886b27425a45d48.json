@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO saml_app_logout_requests\n                     (request_id, logout_id, application_id, session_index, name_id, name_id_format)\n                 VALUES ($1, $2, $3, $4, $5, $6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7be1d16dbbc39f45d8d6e2204daa12caf2e3f42f9d1f26051886b27425a45d48"
+}

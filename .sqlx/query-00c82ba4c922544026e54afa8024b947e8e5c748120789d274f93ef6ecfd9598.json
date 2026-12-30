@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT concat_ws(' ', (SELECT string_agg(payload::text, ' ') FROM events),\n                          (SELECT string_agg(t::text, ' ') FROM scim_targets t),\n                          (SELECT string_agg(o::text, ' ') FROM scim_target_objects o),\n                          (SELECT string_agg(p::text, ' ') FROM scim_target_previews p),\n                          (SELECT string_agg(j::text, ' ') FROM queue_jobs j)) AS \"text!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "text!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "00c82ba4c922544026e54afa8024b947e8e5c748120789d274f93ef6ecfd9598"
+}

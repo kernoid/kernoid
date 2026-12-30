@@ -2007,6 +2007,48 @@ type MutationRoot {
 	"""
 	redeliverWebhook(id: String!, delivery: String!): WebhookDelivery!
 	"""
+	Connects a service as a draft (needs `provisioning.manage`). Nothing is sent before it is switched on.
+	"""
+	addScimTarget(target: NewScimTarget!): ScimTarget!
+	"""
+	Changes a connected service; another address needs the secret with it, and switches it off (needs
+	`provisioning.manage`).
+	"""
+	updateScimTarget(id: String!, change: ScimTargetChange!): ScimTarget!
+	"""
+	Forgets a connected service; the accounts there stay as they are (needs `provisioning.manage`).
+	"""
+	removeScimTarget(id: String!): Boolean!
+	"""
+	Switches a connected service on – after a preview of its present settings, no older than a day – or off (needs
+	`provisioning.manage`).
+	"""
+	setScimTargetActive(id: String!, active: Boolean!): Boolean!
+	"""
+	Names an account, or the members of a group, for a connected service; `asGroup`: the group itself, too (needs
+	`provisioning.manage`).
+	"""
+	assignScimTarget(id: String!, principalKind: String!, principalId: String!, asGroup: Boolean! = false): Boolean!
+	"""
+	Takes an account or a group from a connected service (needs `provisioning.manage`).
+	"""
+	unassignScimTarget(id: String!, principalKind: String!, principalId: String!): Boolean!
+	"""
+	Has kernoid find out what switching a connected service on would do, by reading alone (needs
+	`provisioning.manage`).
+	"""
+	previewScimTarget(id: String!): ScimTargetPreview!
+	"""
+	Compares a connected service that is on with what should be there now, and tries again what failed (needs
+	`provisioning.manage`).
+	"""
+	reconcileScimTarget(id: String!): Boolean!
+	"""
+	Lets a connected service that is held remove up to `accounts` accounts that no longer belong there (needs
+	`provisioning.manage`).
+	"""
+	confirmScimTargetRemovals(id: String!, accounts: Int!): Boolean!
+	"""
 	Creates a shared mailbox (needs `accounts.manage`).
 	"""
 	addSharedMailbox(address: String!, displayName: String!): AccountDetails!
@@ -2480,6 +2522,36 @@ input NewPrivacyRequest {
 	`export`, `erase`, `restrict` or `release`.
 	"""
 	kind: String!
+}
+
+input NewScimTarget {
+	name: String!
+	"""
+	Where the service has its SCIM resources, without `/Users`; HTTPS, to a public address.
+	"""
+	baseUrl: String!
+	auth: ScimTargetAuthInput!
+	"""
+	The token, password or client secret; stored sealed, never shown again.
+	"""
+	secret: String!
+	"""
+	Left out: no – only the accounts and groups named for it.
+	"""
+	everyone: Boolean! = false
+	"""
+	`deactivate` (left out) or `delete`.
+	"""
+	removal: String
+	adopt: Boolean! = false
+	"""
+	Left out: `displayName`, `name.givenName`, `name.familyName` and `emails`.
+	"""
+	mapping: [ScimTargetMappingInput!]
+	"""
+	Left out: 10.
+	"""
+	removalLimit: Int
 }
 
 input NewWebhook {
@@ -3243,6 +3315,28 @@ type QueryRoot {
 	"""
 	webhookDelivery(id: String!, delivery: String!): WebhookDelivery!
 	"""
+	The tenant's connected services: where kernoid keeps its people and groups over SCIM 2.0 (needs
+	`provisioning.manage`).
+	"""
+	scimTargets(limit: Int, cursor: String): ScimTargetList!
+	"""
+	One connected service (needs `provisioning.manage`).
+	"""
+	scimTarget(id: String!): ScimTarget!
+	"""
+	The accounts and groups named for a connected service (needs `provisioning.manage`).
+	"""
+	scimTargetAssignments(id: String!, limit: Int, cursor: String): ScimTargetAssignmentList!
+	"""
+	The accounts and groups kernoid keeps at a connected service, and how each fares; `state`: only `waiting`,
+	`synced`, `failed` or `conflict` ones (needs `provisioning.manage`).
+	"""
+	scimTargetObjects(id: String!, state: String, limit: Int, cursor: String): ScimTargetObjectList!
+	"""
+	The last preview of a connected service (needs `provisioning.manage`).
+	"""
+	scimTargetPreview(id: String!): ScimTargetPreview!
+	"""
 	An account's mail: usage, quota and mailboxes (needs `accounts.manage`).
 	"""
 	accountMail(account: String!): MailOverview!
@@ -3992,6 +4086,334 @@ type SamlSettings {
 	The provider's logout address for kernoid itself (SOAP): it hears of sessions that end without the browser.
 	"""
 	sloSoapUrl: String
+}
+
+type ScimTarget {
+	id: String!
+	name: String!
+	baseUrl: String!
+	auth: ScimTargetAuth!
+	"""
+	Every person of the tenant goes there, not only the accounts and groups named for it.
+	"""
+	everyone: Boolean!
+	"""
+	What becomes of accounts there that no longer belong there: `deactivate` or `delete`.
+	"""
+	removal: String!
+	"""
+	Accounts and groups that are there already under the same name are taken over.
+	"""
+	adopt: Boolean!
+	"""
+	What the service is told beside `userName`, `active` and `externalId`.
+	"""
+	mapping: [ScimTargetMapping!]!
+	"""
+	More removals at once than this, and than a tenth of the accounts there, wait for a confirmation.
+	"""
+	removalLimit: Int!
+	"""
+	`draft` (never switched on), `on`, `off`, `held` (more is to be removed than its limit: that waits for a
+	confirmation, everything else goes on) or `failing` (nothing went through for three days; it is still tried).
+	"""
+	state: String!
+	createdAt: DateTime!
+	lastSuccessAt: DateTime
+	failingSince: DateTime
+	"""
+	Until when it is left alone after failures.
+	"""
+	resumeAt: DateTime
+	"""
+	The HTTP status and a word for the last failure: `unauthorized`, `forbidden`, `token` (no access token),
+	`refused` (an address kernoid may not go to), `connect`, `tls`, `timeout`, `redirect`, `too_many_requests`,
+	`too_large`, `answer` (not what SCIM has) …
+	"""
+	lastStatus: Int
+	lastError: String
+	"""
+	When the service was last compared with what should be there; daily, or on request.
+	"""
+	reconciledAt: DateTime
+	"""
+	Accounts found there that are not kernoid's; they are left alone.
+	"""
+	foreignAccounts: Int
+	objects: ScimTargetCounts!
+}
+
+"""
+How many something would happen to, and up to twenty of them by their ids.
+"""
+type ScimTargetAffected {
+	count: Int!
+	first: [String!]!
+}
+
+"""
+Who goes to a service.
+"""
+type ScimTargetAssignment {
+	"""
+	`account` or `group`.
+	"""
+	principalKind: String!
+	principalId: String!
+	"""
+	The account's login name or the group's name.
+	"""
+	name: String!
+	"""
+	The group itself goes there, too, not only its members.
+	"""
+	asGroup: Boolean!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ScimTargetAssignmentList {
+	items: [ScimTargetAssignment!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+How kernoid logs in at a connected service; its secret is given apart, and never shown.
+"""
+type ScimTargetAuth {
+	"""
+	`bearer`: the secret is a token. `basic`: a user name and password. `oauth`: OAuth 2.0 client credentials.
+	"""
+	type: String!
+	"""
+	`basic`: the user name; `oauth`: the client id.
+	"""
+	user: String
+	"""
+	`oauth` only: where access tokens are given; HTTPS, to a public address.
+	"""
+	tokenUrl: String
+	"""
+	`oauth` only: the scopes to ask for, with spaces between them.
+	"""
+	scope: String
+}
+
+"""
+How kernoid logs in at a connected service; its secret is given apart, and never shown.
+"""
+input ScimTargetAuthInput {
+	"""
+	`bearer`: the secret is a token. `basic`: a user name and password. `oauth`: OAuth 2.0 client credentials.
+	"""
+	type: String!
+	"""
+	`basic`: the user name; `oauth`: the client id.
+	"""
+	user: String
+	"""
+	`oauth` only: where access tokens are given; HTTPS, to a public address.
+	"""
+	tokenUrl: String
+	"""
+	`oauth` only: the scopes to ask for, with spaces between them.
+	"""
+	scope: String
+}
+
+"""
+What is left out stays.
+"""
+input ScimTargetChange {
+	name: String
+	"""
+	Another address needs the secret with it, and switches the service off.
+	"""
+	baseUrl: String
+	"""
+	Another kind or token URL needs the secret with it.
+	"""
+	auth: ScimTargetAuthInput
+	secret: String
+	everyone: Boolean
+	removal: String
+	adopt: Boolean
+	mapping: [ScimTargetMappingInput!]
+	removalLimit: Int
+}
+
+type ScimTargetChanges {
+	create: ScimTargetAffected!
+	"""
+	There already, and taken over.
+	"""
+	adopt: ScimTargetAffected!
+	change: ScimTargetAffected!
+	unchanged: ScimTargetAffected!
+	deactivate: ScimTargetAffected!
+	delete: ScimTargetAffected!
+	"""
+	There already under the same name, and not kernoid's to change.
+	"""
+	conflict: ScimTargetAffected!
+	"""
+	Without a name to log in with, so nothing can be sent.
+	"""
+	unusable: ScimTargetAffected!
+}
+
+"""
+How many accounts and groups are in which state at a service.
+"""
+type ScimTargetCounts {
+	waiting: Int!
+	synced: Int!
+	"""
+	Refused by the service.
+	"""
+	failed: Int!
+	"""
+	Something at the service is in the way.
+	"""
+	conflict: Int!
+	"""
+	Accounts kernoid keeps active there.
+	"""
+	accounts: Int!
+	"""
+	Of those, the ones that no longer belong there: what `held` waits with.
+	"""
+	accountsToRemove: Int!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ScimTargetList {
+	items: [ScimTarget!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+An attribute of a person at the service, and where kernoid takes its value from.
+"""
+type ScimTargetMapping {
+	"""
+	`displayName`, `name.givenName`, `emails`, `title` … (RFC 7643, 4.1), or an attribute of an extension by its URN:
+	`urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department`.
+	"""
+	attribute: String!
+	"""
+	`account_id`, `login`, `username`, `email`, `display_name`, `given_name`, `family_name`, `language`,
+	`external_id`, `groups` or `fixed`.
+	"""
+	source: String!
+	"""
+	The text of the source `fixed`; no other has one.
+	"""
+	value: String
+}
+
+"""
+An attribute of a person at the service, and where kernoid takes its value from.
+"""
+input ScimTargetMappingInput {
+	"""
+	`displayName`, `name.givenName`, `emails`, `title` … (RFC 7643, 4.1), or an attribute of an extension by its URN:
+	`urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department`.
+	"""
+	attribute: String!
+	"""
+	`account_id`, `login`, `username`, `email`, `display_name`, `given_name`, `family_name`, `language`,
+	`external_id`, `groups` or `fixed`.
+	"""
+	source: String!
+	"""
+	The text of the source `fixed`; no other has one.
+	"""
+	value: String
+}
+
+"""
+An account or a group at a service.
+"""
+type ScimTargetObject {
+	"""
+	`account` or `group`.
+	"""
+	kind: String!
+	id: String!
+	"""
+	The account's login name or the group's name; empty once it is gone.
+	"""
+	name: String!
+	"""
+	Whether it is there – an account: and active.
+	"""
+	present: Boolean!
+	"""
+	`waiting`, `synced`, `failed` or `conflict`.
+	"""
+	state: String!
+	lastAttemptAt: DateTime
+	syncedAt: DateTime
+	nextAttemptAt: DateTime
+	"""
+	The HTTP status the last attempt failed with.
+	"""
+	status: Int
+	"""
+	Why: `exists` (somebody has the name there, and the service does not take over), `other_identifier` (it belongs
+	to something else there), `several` (more than one fits), `same_id`, `no_user_name`, or what a request failed for.
+	"""
+	error: String
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ScimTargetObjectList {
+	items: [ScimTargetObject!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+What switching a service on would do, found out by reading alone.
+"""
+type ScimTargetPreview {
+	"""
+	`running`, `done` or `failed`.
+	"""
+	state: String!
+	startedAt: DateTime!
+	endedAt: DateTime
+	"""
+	Why it failed, as a word.
+	"""
+	error: String
+	"""
+	It is of the present settings and no older than a day: the service may be switched on.
+	"""
+	current: Boolean!
+	accounts: ScimTargetChanges
+	"""
+	Whether the members of groups that are there would change is not looked at.
+	"""
+	groups: ScimTargetChanges
+	"""
+	Accounts there that kernoid has nothing to do with.
+	"""
+	foreignAccounts: Int
 }
 
 type ScimToken {

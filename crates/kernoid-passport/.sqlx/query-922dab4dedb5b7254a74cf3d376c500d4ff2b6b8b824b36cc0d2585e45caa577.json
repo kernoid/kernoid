@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO saml_app_logouts\n                 (id, instance_id, sessions, frames, next, application_id, request_id, relay_state, return_to, expires_at)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + make_interval(secs => $10))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "UuidArray",
+        "TextArray",
+        "Text",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "922dab4dedb5b7254a74cf3d376c500d4ff2b6b8b824b36cc0d2585e45caa577"
+}

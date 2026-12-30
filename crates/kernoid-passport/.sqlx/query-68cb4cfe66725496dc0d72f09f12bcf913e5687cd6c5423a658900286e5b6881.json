@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_targets SET reconcile_at = $2, reconciled_at = now(), foreign_accounts = $3 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "68cb4cfe66725496dc0d72f09f12bcf913e5687cd6c5423a658900286e5b6881"
+}

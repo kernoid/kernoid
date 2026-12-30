@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scim_targets SET state = 'off', reconcile_at = NULL, removals_allowed = 0 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e960010e955651e6b818e05df4306c576a968c7841a2438c6ea81ebdff21cb44"
+}

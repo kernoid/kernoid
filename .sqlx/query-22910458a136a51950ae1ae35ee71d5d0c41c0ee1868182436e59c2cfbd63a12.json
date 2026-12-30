@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM saml_app_logouts WHERE expires_at < now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "22910458a136a51950ae1ae35ee71d5d0c41c0ee1868182436e59c2cfbd63a12"
+}
