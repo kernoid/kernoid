@@ -9,6 +9,16 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ### Added
 
+- **SAML 2.0 identity provider** (KPR 0023, 7): services that speak SAML log people in with kernoid, as applications of the kind
+  `saml` and under the same rules as those of OpenID Connect. Every tenant is an identity provider of its own (`/saml/<tenant>`).
+  AuthnRequests by HTTP-Redirect and HTTP-POST, signed Responses and assertions, encryption, logins that begin at kernoid, NameID
+  formats, attributes of one's choice, single logout, key change with overlap; REST (`/v1/saml-idp…`), GraphQL, CLI
+  (`kernoid app add-saml`, `show-saml`, `set-saml`, `kernoid saml-key … --tenant`) and the administration's pages
+  ([how to](https://kernoid.dev/federation/#services-that-speak-saml)).
+- **SAML single logout without a browser** (KPR 0023, 7 and 8): a session an administrator ends, or that ends with the account or the
+  password, ends at identity providers and services with a `slo_soap_url`, too.
+- **SAML, HTTP-POST for kernoid's own messages** to identity providers: `sso_binding`, `slo_binding`.
+- `scripts/saml-check.sh` tries kernoid's SAML in both roles against pysaml2.
 - **SCIM server, complete** (KPR 0023, 10): filters with every operator, `and`, `or`, `not`, parentheses and value paths on every
   attribute that is returned; PATCH with every path of RFC 7644; `attributes` and `excludedAttributes`; `POST /.search`;
   `GET /scim/v2` over users and groups; `If-None-Match`; sorting by every returned attribute; `/ResourceTypes/{id}` and
@@ -16,6 +26,9 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ### Changed
 
+- **SAML:** a LogoutResponse of an identity provider must be signed; an unsigned one no longer ends the logout with success.
+- `kernoid-passport`: `Kind` has `Saml`; `NewApplication`, `ApplicationInfo` and `ApplicationUpdate` have `saml`; `SamlSettings` has
+  `sso_binding`, `slo_binding` and `slo_soap_url`; `Oidc::saml_slo` and `saml_slo_message` answer with a `Step` – an address or a form.
 - **SCIM:** `userName eq "…"` finds the login name alone; an alias is found with `emails.value eq "…"`. A PATCH path that is no
   attribute is refused (`invalidPath`) instead of being left out, as are filters on what is not returned, and a body whose
   `schemas` do not name the resource's. An unknown member of a group is `400 invalidValue`, no longer `404`.

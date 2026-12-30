@@ -51,7 +51,7 @@ What speaks an open standard needs no special support. kernoid's part in each ca
 
 | Need | Standard | kernoid is |
 |---|---|---|
-| login to other services | OpenID Connect, SAML 2.0 | the OpenID provider; with SAML it accepts logins from other identity providers |
+| login to other services | OpenID Connect, SAML 2.0 | the provider that services log people in with, and itself a service of other identity providers – both protocols, both ways |
 | accounts from a directory | SCIM 2.0 | the server that a directory writes to |
 | a directory for older software | LDAP | a directory to read from |
 | data in other programs | IMAP, JMAP, CalDAV, CardDAV, WebDAV | the server |

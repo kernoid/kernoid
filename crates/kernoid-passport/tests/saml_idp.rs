@@ -3,7 +3,8 @@
 //! tenants try. The service's side is played with kernoid's own service provider code, which `tests/saml_xml.rs` holds
 //! against the Responses of others.
 
-use std::sync::{Arc, Mutex};
+#[path = "support/soap.rs"]
+mod soap;
 
 use jiff::{SignedDuration, Timestamp};
 use kernoid_accounts::{Address, DomainName, Identity, InstanceInfo, attributes::Source, session::ClientMeta};
@@ -734,44 +735,6 @@ async fn the_other_services_hear_of_a_logout(pool: PgPool) {
     assert_eq!(end, Step::Redirect("https://login.firma.de/login/logged-out".into()));
 }
 
-/// What a service answers to a SOAP message, and what it was sent.
-struct Soap {
-    address: String,
-    received: Arc<Mutex<Vec<String>>>,
-    answer: Arc<Mutex<String>>,
-}
-
-async fn soap() -> Soap {
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = format!("http://{}/soap", listener.local_addr().unwrap());
-    let (received, answer) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(String::new())));
-    let (keep, say) = (received.clone(), answer.clone());
-    tokio::spawn(async move {
-        while let Ok((mut stream, _)) = listener.accept().await {
-            let mut request = Vec::new();
-            let mut buffer = [0; 4096];
-            loop {
-                let read = stream.read(&mut buffer).await.unwrap_or(0);
-                request.extend_from_slice(&buffer[..read]);
-                if read == 0 || request.ends_with(b"</soap:Envelope>") {
-                    break;
-                }
-            }
-            let request = String::from_utf8(request).unwrap();
-            let id = between(&request, " ID=\"", "\"");
-            keep.lock().unwrap().push(request);
-            let body = say.lock().unwrap().replace("{id}", &id);
-            let answer = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: text/xml\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = stream.write_all(answer.as_bytes()).await;
-        }
-    });
-    Soap { address, received, answer }
-}
-
 fn soap_answer(request: &str, issuer: &str) -> String {
     let answer = send::logout_response("https://login.firma.de", "_sa", request, issuer, false, Timestamp::now()).xml;
     format!(r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>{answer}</s:Body></s:Envelope>"#)
@@ -781,7 +744,7 @@ fn soap_answer(request: &str, issuer: &str) -> String {
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn sessions_that_end_without_a_browser(pool: PgPool) {
     let s = setup(&pool).await;
-    let soap = soap().await;
+    let soap = soap::soap().await;
     let address = soap.address.clone();
     change(&s, |saml| saml.slo_soap_url = Some(address)).await;
     let alice = session(&s).await;

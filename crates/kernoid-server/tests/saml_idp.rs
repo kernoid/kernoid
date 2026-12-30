@@ -124,7 +124,10 @@ async fn setup(pool: &PgPool) -> Setup {
     let address = Address::parse("alice@firma.de").unwrap();
     let alice = identity.add_account(tenant, &address, "Alice", "test").await.unwrap();
     identity.set_password(alice, PASSWORD, "test").await.unwrap();
-    identity.grant_role(tenant, Principal::Account(alice), &Role::parse("tenant_admin").unwrap(), "test").await.unwrap();
+    identity
+        .grant_role(tenant, Principal::Account(alice), &Role::parse("tenant_admin").unwrap(), "test")
+        .await
+        .unwrap();
     let project = identity.add_project(tenant, "Project", "test").await.unwrap();
     let keys = Arc::new(TenantKeys::new(pool.clone(), main));
     let state = AppState::new(pool.clone(), BlobStore::from_config(&Blob::Memory, keys).unwrap(), identity, oidc);

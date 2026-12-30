@@ -163,7 +163,7 @@ type Application {
 	id: String!
 	name: String!
 	"""
-	`confidential` or `public`.
+	`confidential`, `public` or `saml`.
 	"""
 	kind: String!
 	project: String
@@ -172,6 +172,10 @@ type Application {
 	mfaRequired: Boolean!
 	active: Boolean!
 	options: ApplicationOptions!
+	"""
+	The settings of an application of kind `saml`.
+	"""
+	saml: SamlApplication
 }
 
 type ApplicationCreated {
@@ -181,7 +185,7 @@ type ApplicationCreated {
 	id: String!
 	name: String!
 	"""
-	`confidential` or `public`.
+	`confidential`, `public` or `saml`.
 	"""
 	kind: String!
 	project: String
@@ -190,6 +194,10 @@ type ApplicationCreated {
 	mfaRequired: Boolean!
 	active: Boolean!
 	options: ApplicationOptions!
+	"""
+	The settings of an application of kind `saml`.
+	"""
+	saml: SamlApplication
 	"""
 	For a confidential application: the secret kernoid made for it, shown this once.
 	"""
@@ -1778,14 +1786,24 @@ type MutationRoot {
 	"""
 	revokeProjectGrant(project: String!, tenant: String!): Boolean!
 	"""
+	Starts a change of the tenant's SAML key (needs `applications.manage`): a new key, in the metadata at once and
+	signing once activated. If a key waits already, that one.
+	"""
+	addSamlIdpKey: SamlKey!
+	"""
+	Signs with the tenant's waiting SAML key from now on (needs `applications.manage`).
+	"""
+	activateSamlIdpKey(id: String!): Boolean!
+	"""
 	Registers an application in a project (needs `applications.manage`). `secret` is the caller's own for a
 	confidential application, 32 to 256 visible ASCII characters that look random; without it kernoid makes one.
+	`saml` are the settings of an application of kind `saml`, which has neither a secret nor redirect URIs.
 	"""
-	addApplication(project: String!, name: String!, kind: String!, redirectUris: [String!]!, postLogoutRedirectUris: [String!]! = [], secret: String): ApplicationCreated!
+	addApplication(project: String!, name: String!, kind: String!, redirectUris: [String!]! = [], postLogoutRedirectUris: [String!]! = [], secret: String, saml: SamlApplicationInput): ApplicationCreated!
 	"""
 	Changes an application – all of it or nothing (needs `applications.manage`).
 	"""
-	updateApplication(id: String!, name: String, project: String, redirectUris: [String!], postLogoutRedirectUris: [String!], active: Boolean, mfaRequired: Boolean, options: ApplicationOptionsInput): Application!
+	updateApplication(id: String!, name: String, project: String, redirectUris: [String!], postLogoutRedirectUris: [String!], active: Boolean, mfaRequired: Boolean, options: ApplicationOptionsInput, saml: SamlApplicationInput): Application!
 	"""
 	Sets whether logins to one application need a second factor (needs `applications.manage`).
 	"""
@@ -3105,6 +3123,18 @@ type QueryRoot {
 	"""
 	application(id: String!): Application!
 	"""
+	The tenant as a SAML identity provider: its addresses and metadata, to give to services (needs `directory.read`).
+	"""
+	samlIdp: SamlIdentityProvider!
+	"""
+	The tenant's keys as a SAML identity provider (needs `directory.read`).
+	"""
+	samlIdpKeys(limit: Int, cursor: String): SamlKeyList!
+	"""
+	Reads a service's metadata into settings for an application; nothing is kept (needs `applications.manage`).
+	"""
+	readSamlMetadata(metadata: String!): SamlApplication!
+	"""
 	The tenant's identity providers (needs `directory.read`).
 	"""
 	identityProviders(limit: Int, cursor: String): IdentityProviderList!
@@ -3671,9 +3701,211 @@ type RoleInfoList {
 	next: String
 }
 
+type SamlAcs {
+	url: String!
+	"""
+	The number the service calls it by.
+	"""
+	index: Int!
+}
+
+input SamlAcsInput {
+	url: String!
+	"""
+	The number the service calls it by.
+	"""
+	index: Int! = 0
+}
+
+"""
+The settings of an application of kind `saml`.
+"""
+type SamlApplication {
+	"""
+	The service's entity ID; one application of a tenant has it.
+	"""
+	entityId: String!
+	"""
+	Where Responses may go (Assertion Consumer Services, HTTP-POST binding), matched exactly; the first is the default.
+	"""
+	acsUrls: [SamlAcs!]!
+	"""
+	The service's logout address for the browser.
+	"""
+	sloUrl: String
+	"""
+	Where answers to its logout requests go, if not to `slo_url`.
+	"""
+	sloResponseUrl: String
+	"""
+	How logout messages reach it through the browser: `redirect` or `post`.
+	"""
+	sloBinding: String!
+	"""
+	Its logout address for kernoid itself (SOAP): it hears of every session that ends, also without a browser.
+	"""
+	sloSoapUrl: String
+	"""
+	What it signs with, base64 DER (PEM is accepted too). Logout requests are only taken signed.
+	"""
+	certificates: [String!]!
+	"""
+	An RSA certificate: assertions are encrypted for it.
+	"""
+	encryptionCertificate: String
+	"""
+	Refuse login requests it did not sign.
+	"""
+	requireSignedRequests: Boolean!
+	"""
+	Logins may begin at kernoid, at `<entity ID of the tenant>/start/<application>`. The service cannot tell whether
+	the person wanted that, so it is off unless needed.
+	"""
+	idpInitiated: Boolean!
+	"""
+	The `RelayState` of a login that begins at kernoid.
+	"""
+	defaultRelayState: String
+	"""
+	How the service knows a person: `persistent` (random, for this application only), `transient` (random at each
+	login), `email`, or `unspecified` (the value of `name_id_source`).
+	"""
+	nameId: String!
+	"""
+	The source of an `unspecified` identifier, as in `attributes`.
+	"""
+	nameIdSource: String
+	"""
+	What the assertion says of the person; without it: address, name, given name and surname by their usual names.
+	"""
+	attributes: [SamlAttribute!]!
+}
+
+"""
+The settings of an application of kind `saml`.
+"""
+input SamlApplicationInput {
+	"""
+	The service's entity ID; one application of a tenant has it.
+	"""
+	entityId: String!
+	"""
+	Where Responses may go (Assertion Consumer Services, HTTP-POST binding), matched exactly; the first is the default.
+	"""
+	acsUrls: [SamlAcsInput!]!
+	"""
+	The service's logout address for the browser.
+	"""
+	sloUrl: String
+	"""
+	Where answers to its logout requests go, if not to `slo_url`.
+	"""
+	sloResponseUrl: String
+	"""
+	How logout messages reach it through the browser: `redirect` or `post`.
+	"""
+	sloBinding: String! = "redirect"
+	"""
+	Its logout address for kernoid itself (SOAP): it hears of every session that ends, also without a browser.
+	"""
+	sloSoapUrl: String
+	"""
+	What it signs with, base64 DER (PEM is accepted too). Logout requests are only taken signed.
+	"""
+	certificates: [String!]! = []
+	"""
+	An RSA certificate: assertions are encrypted for it.
+	"""
+	encryptionCertificate: String
+	"""
+	Refuse login requests it did not sign.
+	"""
+	requireSignedRequests: Boolean! = false
+	"""
+	Logins may begin at kernoid, at `<entity ID of the tenant>/start/<application>`. The service cannot tell whether
+	the person wanted that, so it is off unless needed.
+	"""
+	idpInitiated: Boolean! = false
+	"""
+	The `RelayState` of a login that begins at kernoid.
+	"""
+	defaultRelayState: String
+	"""
+	How the service knows a person: `persistent` (random, for this application only), `transient` (random at each
+	login), `email`, or `unspecified` (the value of `name_id_source`).
+	"""
+	nameId: String! = "persistent"
+	"""
+	The source of an `unspecified` identifier, as in `attributes`.
+	"""
+	nameIdSource: String
+	"""
+	What the assertion says of the person; without it: address, name, given name and surname by their usual names.
+	"""
+	attributes: [SamlAttributeInput!]! = [{name: "urn:oid:0.9.2342.19200300.100.1.3", nameFormat: "uri", friendlyName: "mail", source: "email", fixed: null}, {name: "urn:oid:2.16.840.1.113730.3.1.241", nameFormat: "uri", friendlyName: "displayName", source: "display_name", fixed: null}, {name: "urn:oid:2.5.4.42", nameFormat: "uri", friendlyName: "givenName", source: "given_name", fixed: null}, {name: "urn:oid:2.5.4.4", nameFormat: "uri", friendlyName: "sn", source: "family_name", fixed: null}]
+}
+
+type SamlAttribute {
+	name: String!
+	"""
+	`uri`, `basic` or `unspecified`.
+	"""
+	nameFormat: String!
+	friendlyName: String
+	"""
+	`account_id`, `login`, `username`, `email`, `display_name`, `given_name`, `family_name`, `language`, `external_id`,
+	`groups`, `roles` (in the application's project) or `fixed`.
+	"""
+	source: String!
+	"""
+	The text of the source `fixed`.
+	"""
+	fixed: String
+}
+
+input SamlAttributeInput {
+	name: String!
+	"""
+	`uri`, `basic` or `unspecified`.
+	"""
+	nameFormat: String! = "basic"
+	friendlyName: String
+	"""
+	`account_id`, `login`, `username`, `email`, `display_name`, `given_name`, `family_name`, `language`, `external_id`,
+	`groups`, `roles` (in the application's project) or `fixed`.
+	"""
+	source: String!
+	"""
+	The text of the source `fixed`.
+	"""
+	fixed: String
+}
+
+"""
+The tenant as an identity provider: what the administrator of a service needs.
+"""
+type SamlIdentityProvider {
+	"""
+	The entity ID, and the address of the metadata.
+	"""
+	entityId: String!
+	"""
+	Single sign-on service, HTTP-Redirect and HTTP-POST binding.
+	"""
+	ssoUrl: String!
+	"""
+	Single logout service, HTTP-Redirect and HTTP-POST binding.
+	"""
+	sloUrl: String!
+	"""
+	The metadata, with the certificates.
+	"""
+	metadata: String!
+}
+
 input SamlInput {
 	"""
-	Where kernoid sends the AuthnRequest (HTTP-Redirect binding).
+	Where kernoid sends the AuthnRequest.
 	"""
 	ssoUrl: String!
 	"""
@@ -3687,9 +3919,21 @@ input SamlInput {
 	"""
 	signRequests: Boolean! = false
 	"""
-	The provider's single logout service (HTTP-Redirect binding).
+	How it goes there: `redirect` or `post`.
+	"""
+	ssoBinding: String! = "redirect"
+	"""
+	The provider's single logout service for the browser.
 	"""
 	sloUrl: String
+	"""
+	How logout messages go there: `redirect` or `post`.
+	"""
+	sloBinding: String! = "redirect"
+	"""
+	The provider's logout address for kernoid itself (SOAP): it hears of sessions that end without the browser.
+	"""
+	sloSoapUrl: String
 }
 
 type SamlKey {
@@ -3719,7 +3963,7 @@ type SamlKeyList {
 
 type SamlSettings {
 	"""
-	Where kernoid sends the AuthnRequest (HTTP-Redirect binding).
+	Where kernoid sends the AuthnRequest.
 	"""
 	ssoUrl: String!
 	"""
@@ -3733,9 +3977,21 @@ type SamlSettings {
 	"""
 	signRequests: Boolean!
 	"""
-	The provider's single logout service (HTTP-Redirect binding).
+	How it goes there: `redirect` or `post`.
+	"""
+	ssoBinding: String!
+	"""
+	The provider's single logout service for the browser.
 	"""
 	sloUrl: String
+	"""
+	How logout messages go there: `redirect` or `post`.
+	"""
+	sloBinding: String!
+	"""
+	The provider's logout address for kernoid itself (SOAP): it hears of sessions that end without the browser.
+	"""
+	sloSoapUrl: String
 }
 
 type ScimToken {

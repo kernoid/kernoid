@@ -24390,6 +24390,385 @@
         ]
       }
     },
+    "/v1/saml-idp": {
+      "get": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "The tenant as a SAML identity provider: its addresses and metadata, to give to services (needs `directory.read`).",
+        "operationId": "get_v1_saml_idp",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SamlIdpView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/v1/saml-idp/keys": {
+      "get": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "The tenant's keys as a SAML identity provider (needs `directory.read`).",
+        "operationId": "get_v1_saml_idp_keys",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_SamlKeyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Starts a change of the tenant's SAML key (needs `applications.manage`): a new key, in the metadata at once – for\nthe services to take in – and signing once activated. If a key waits already, that one.",
+        "operationId": "post_v1_saml_idp_keys",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "It is made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SamlKeyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
+    "/v1/saml-idp/keys/{id}/activate": {
+      "post": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Signs with the tenant's waiting SAML key from now on; the key active so far leaves the metadata (needs\n`applications.manage`).",
+        "operationId": "post_v1_saml_idp_keys_id_activate",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is done."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
+    "/v1/saml-idp/read-metadata": {
+      "post": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Reads a service's metadata into settings for an application; nothing is kept (needs `applications.manage`).",
+        "operationId": "post_v1_saml_idp_read_metadata",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SamlMetadata"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SamlAppView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
     "/v1/scim-tokens": {
       "get": {
         "tags": [
@@ -30693,6 +31072,17 @@
             "items": {
               "type": "string"
             }
+          },
+          "saml": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SamlAppView",
+                "description": "The settings of an application of kind `saml`, replacing the earlier ones."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -30738,7 +31128,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`confidential` or `public`."
+            "description": "`confidential`, `public` or `saml`."
           },
           "mfa_required": {
             "type": "boolean"
@@ -30766,6 +31156,17 @@
             "items": {
               "type": "string"
             }
+          },
+          "saml": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SamlAppView",
+                "description": "The settings of an application of kind `saml`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -33121,7 +33522,7 @@
                 },
                 "kind": {
                   "type": "string",
-                  "description": "`confidential` or `public`."
+                  "description": "`confidential`, `public` or `saml`."
                 },
                 "mfa_required": {
                   "type": "boolean"
@@ -33149,6 +33550,17 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "saml": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SamlAppView",
+                      "description": "The settings of an application of kind `saml`."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               }
             }
@@ -36455,13 +36867,12 @@
         "required": [
           "project",
           "name",
-          "kind",
-          "redirect_uris"
+          "kind"
         ],
         "properties": {
           "kind": {
             "type": "string",
-            "description": "`confidential` (a server, with a secret) or `public` (browser and mobile apps, PKCE only)."
+            "description": "`confidential` (a server, with a secret) or `public` (browser and mobile apps, PKCE only)\nor `saml` (a service that speaks SAML 2.0, with `saml` and without redirect URIs)."
           },
           "name": {
             "type": "string"
@@ -36480,6 +36891,17 @@
             "items": {
               "type": "string"
             }
+          },
+          "saml": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SamlAppView",
+                "description": "For an application of kind `saml`: its settings."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "secret": {
             "type": [
@@ -38672,6 +39094,177 @@
           }
         }
       },
+      "SamlAcs": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number the service calls it by.",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "SamlAppView": {
+        "type": "object",
+        "description": "The settings of an application of kind `saml`.",
+        "required": [
+          "entity_id",
+          "acs_urls"
+        ],
+        "properties": {
+          "acs_urls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SamlAcs"
+            },
+            "description": "Where Responses may go (Assertion Consumer Services, HTTP-POST binding), matched exactly; the first is the default."
+          },
+          "attributes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SamlAttribute"
+            },
+            "description": "What the assertion says of the person; without it: address, name, given name and surname by their usual names."
+          },
+          "certificates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What it signs with, base64 DER (PEM is accepted too). Logout requests are only taken signed."
+          },
+          "default_relay_state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `RelayState` of a login that begins at kernoid."
+          },
+          "encryption_certificate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An RSA certificate: assertions are encrypted for it."
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "The service's entity ID; one application of a tenant has it."
+          },
+          "idp_initiated": {
+            "type": "boolean",
+            "description": "Logins may begin at kernoid, at `<entity ID of the tenant>/start/<application>`. The service cannot tell whether\nthe person wanted that, so it is off unless needed."
+          },
+          "name_id": {
+            "type": "string",
+            "description": "How the service knows a person: `persistent` (random, for this application only), `transient` (random at each\nlogin), `email`, or `unspecified` (the value of `name_id_source`)."
+          },
+          "name_id_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The source of an `unspecified` identifier, as in `attributes`."
+          },
+          "require_signed_requests": {
+            "type": "boolean",
+            "description": "Refuse login requests it did not sign."
+          },
+          "slo_binding": {
+            "type": "string",
+            "description": "How logout messages reach it through the browser: `redirect` or `post`."
+          },
+          "slo_response_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where answers to its logout requests go, if not to `slo_url`."
+          },
+          "slo_soap_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its logout address for kernoid itself (SOAP): it hears of every session that ends, also without a browser."
+          },
+          "slo_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The service's logout address for the browser."
+          }
+        }
+      },
+      "SamlAttribute": {
+        "type": "object",
+        "required": [
+          "name",
+          "source"
+        ],
+        "properties": {
+          "fixed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The text of the source `fixed`."
+          },
+          "friendly_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "name_format": {
+            "type": "string",
+            "description": "`uri`, `basic` or `unspecified`."
+          },
+          "source": {
+            "type": "string",
+            "description": "`account_id`, `login`, `username`, `email`, `display_name`, `given_name`, `family_name`, `language`, `external_id`,\n`groups`, `roles` (in the application's project) or `fixed`."
+          }
+        }
+      },
+      "SamlIdpView": {
+        "type": "object",
+        "description": "The tenant as an identity provider: what the administrator of a service needs.",
+        "required": [
+          "entity_id",
+          "sso_url",
+          "slo_url",
+          "metadata"
+        ],
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "The entity ID, and the address of the metadata."
+          },
+          "metadata": {
+            "type": "string",
+            "description": "The metadata, with the certificates."
+          },
+          "slo_url": {
+            "type": "string",
+            "description": "Single logout service, HTTP-Redirect and HTTP-POST binding."
+          },
+          "sso_url": {
+            "type": "string",
+            "description": "Single sign-on service, HTTP-Redirect and HTTP-POST binding."
+          }
+        }
+      },
       "SamlKeyView": {
         "type": "object",
         "required": [
@@ -38700,6 +39293,19 @@
             "$ref": "#/components/schemas/DateTime"
           }
         }
+      },
+      "SamlMetadata": {
+        "type": "object",
+        "required": [
+          "metadata"
+        ],
+        "properties": {
+          "metadata": {
+            "type": "string",
+            "description": "The service's metadata: XML with an `SPSSODescriptor`."
+          }
+        },
+        "additionalProperties": false
       },
       "SamlView": {
         "type": "object",
@@ -38731,16 +39337,31 @@
             "type": "boolean",
             "description": "Sign AuthnRequests with kernoid's SAML key of the instance."
           },
+          "slo_binding": {
+            "type": "string",
+            "description": "How logout messages go there: `redirect` or `post`."
+          },
+          "slo_soap_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's logout address for kernoid itself (SOAP): it hears of sessions that end without the browser."
+          },
           "slo_url": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The provider's single logout service (HTTP-Redirect binding)."
+            "description": "The provider's single logout service for the browser."
+          },
+          "sso_binding": {
+            "type": "string",
+            "description": "How it goes there: `redirect` or `post`."
           },
           "sso_url": {
             "type": "string",
-            "description": "Where kernoid sends the AuthnRequest (HTTP-Redirect binding)."
+            "description": "Where kernoid sends the AuthnRequest."
           }
         }
       },

@@ -90,6 +90,7 @@ impl Browser {
 /// Where to send a browser that starts a login at a provider, and what its cookie holds from then on.
 #[derive(Clone)]
 pub struct IdpStart {
+    /// The provider's address; for a SAML provider with `sso_binding` `post` a form, as `saml::send::Step::from_text` reads it.
     pub url: String,
     pub secret: String,
 }

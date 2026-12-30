@@ -268,6 +268,8 @@ How much tenants and accounts may send ([Limits]({{ '/administration/' | relativ
 | `kernoid project add <TENANT> --name <NAME>` | creates a project; prints its id |
 | `kernoid project list <TENANT>` | projects with their roles |
 | `kernoid app add <PROJECT> --name <NAME> [--redirect-uri <URI>…] [--public] [--post-logout-redirect-uri <URI>…] [--secret-stdin]` | registers an application; prints its client id and, for a confidential one, its secret – once; `--secret-stdin` takes one of your own (32 to 256 random characters). A public one needs a redirect URI; a confidential one without is an API that only checks tokens |
+| `kernoid app add-saml <PROJECT> --name <NAME> --metadata <FILE>` | registers a service that speaks SAML 2.0 from its metadata (`-` reads standard input); prints its id and what the service needs to know of kernoid ([Logging in and directories]({{ '/federation/' | relative_url }}#services-that-speak-saml)) |
+| `kernoid app show-saml <APPLICATION>` / `set-saml <APPLICATION> --settings <FILE>` | the SAML settings as JSON, and replacing them by such JSON (`-` reads standard input) |
 | `kernoid app list <TENANT>` | |
 | `kernoid app set-redirect-uris <APPLICATION> --redirect-uri <URI>…` | |
 | `kernoid app set-post-logout-redirect-uris <APPLICATION> [--post-logout-redirect-uri <URI>…]` | |
@@ -289,9 +291,9 @@ Project roles, authorizations and everything else a tenant does for itself go th
 | `kernoid signing-key add <INSTANCE>` | creates a key: published at once, signing only once activated |
 | `kernoid signing-key activate <INSTANCE> <KID>` | signs with this key from now on; the one before stays published, inactive |
 | `kernoid signing-key remove <INSTANCE> <KID>` | removes an inactive key whose tokens have expired |
-| `kernoid saml-key list <INSTANCE>` | kernoid's SAML keys: id, state, SHA-256 fingerprint of the certificate |
-| `kernoid saml-key add <INSTANCE>` | a new SAML key: in the metadata at once, signing only once activated |
-| `kernoid saml-key activate <INSTANCE> <ID>` | signs with the waiting key from now on; the one before leaves the metadata |
+| `kernoid saml-key list <INSTANCE> [--tenant <TENANT>]` | kernoid's SAML keys, or with `--tenant` those a tenant signs with as the identity provider of its services: id, state, SHA-256 fingerprint of the certificate |
+| `kernoid saml-key add <INSTANCE> [--tenant <TENANT>]` | a new SAML key: in the metadata at once, signing only once activated |
+| `kernoid saml-key activate <INSTANCE> <ID> [--tenant <TENANT>]` | signs with the waiting key from now on; the one before leaves the metadata |
 
 ## Digital credentials
 

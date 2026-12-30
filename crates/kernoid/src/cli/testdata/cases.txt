@@ -610,6 +610,13 @@ app add none --name a-name	exit 2
 app add '' --name a-name	exit 2
 app add false --name a-name	exit 2
 app add 0 --name a-name	exit 2
+app add-saml 0192f1e4-0000-7000-8000-000000000001 --name a-name --metadata a-metadata	Cli { config: None, command: App(AddSaml { project: 0192f1e4-0000-7000-8000-000000000001, name: "a-name", metadata: "a-metadata" }) }
+app add-saml 0192f1e4-0000-7000-8000-000000000001 --name a-name	exit 2
+app add-saml bad --name a-name --metadata a-metadata	exit 2
+app show-saml 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(ShowSaml { application: 0192f1e4-0000-7000-8000-000000000001 }) }
+app show-saml	exit 2
+app set-saml 0192f1e4-0000-7000-8000-000000000001 --settings -	Cli { config: None, command: App(SetSaml { application: 0192f1e4-0000-7000-8000-000000000001, settings: "-" }) }
+app set-saml 0192f1e4-0000-7000-8000-000000000001	exit 2
 app list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(List { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
 app list	exit 2
 app list bad	exit 2
@@ -691,15 +698,19 @@ signing-key remove '' a-kid	exit 2
 signing-key remove false a-kid	exit 2
 signing-key remove 0 a-kid	exit 2
 saml-key	exit 2
-saml-key list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SamlKey(List { instance: 0192f1e4-0000-7000-8000-000000000001 }) }
+saml-key list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SamlKey(List { instance: 0192f1e4-0000-7000-8000-000000000001, tenant: None }) }
+saml-key list 0192f1e4-0000-7000-8000-000000000001 --tenant 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SamlKey(List { instance: 0192f1e4-0000-7000-8000-000000000001, tenant: Some(0192f1e4-0000-7000-8000-000000000001) }) }
+saml-key list 0192f1e4-0000-7000-8000-000000000001 --tenant bad	exit 2
 saml-key list	exit 2
 saml-key list bad	exit 2
 saml-key list ''	exit 2
-saml-key add 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SamlKey(Add { instance: 0192f1e4-0000-7000-8000-000000000001 }) }
+saml-key add 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SamlKey(Add { instance: 0192f1e4-0000-7000-8000-000000000001, tenant: None }) }
+saml-key add 0192f1e4-0000-7000-8000-000000000001 --tenant 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SamlKey(Add { instance: 0192f1e4-0000-7000-8000-000000000001, tenant: Some(0192f1e4-0000-7000-8000-000000000001) }) }
 saml-key add	exit 2
 saml-key add bad	exit 2
 saml-key add ''	exit 2
-saml-key activate 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SamlKey(Activate { instance: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001 }) }
+saml-key activate 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SamlKey(Activate { instance: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001, tenant: None }) }
+saml-key activate 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 --tenant 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SamlKey(Activate { instance: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001, tenant: Some(0192f1e4-0000-7000-8000-000000000001) }) }
 saml-key activate 0192f1e4-0000-7000-8000-000000000001	exit 2
 saml-key activate 0192f1e4-0000-7000-8000-000000000001	exit 2
 saml-key activate bad 0192f1e4-0000-7000-8000-000000000001	exit 2

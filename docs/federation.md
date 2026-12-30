@@ -10,6 +10,10 @@ A tenant that already has a directory – Entra ID, Google Workspace, Okta, Keyc
 kernoid: its people **log in there** (OpenID Connect or SAML 2.0), and the directory **provisions** their accounts and
 groups in kernoid (SCIM 2.0).
 
+And the other way round, kernoid is the directory of other services: people **log in with kernoid** to
+[services that speak SAML](#services-that-speak-saml) – those that speak OpenID Connect are in
+[Connect your app]({{ '/connect-your-app/' | relative_url }}).
+
 ## Logging in with another provider
 
 Administrators with `identity_providers.manage` connect a provider (`POST /v1/identity-providers`, or
@@ -22,7 +26,7 @@ address of such a domain in the login UI is sent to the provider instead of bein
 | `issuer` | OpenID Connect: the provider's issuer. SAML: its entity ID |
 | `client_id`, `client_secret` | OpenID Connect: kernoid's client at the provider; the secret is stored sealed and never shown again |
 | `scopes` | OpenID Connect: `openid` is always included; add `email` and `profile` to create and link accounts |
-| `saml` | SAML: `sso_url`, `certificates` (base64 DER or PEM), optionally `email_attribute`, `name_attribute`, `sign_requests` (sign AuthnRequests with kernoid's key), `slo_url` (the provider's single logout service) |
+| `saml` | SAML: `sso_url`, `certificates` (base64 DER or PEM), optionally `email_attribute`, `name_attribute`, `sign_requests` (sign AuthnRequests with kernoid's key), `slo_url` (the provider's single logout service), `sso_binding` and `slo_binding` (how kernoid's messages go there: `redirect`, unless set, or `post`), `slo_soap_url` (its logout address without a browser) |
 | `domains` | verified mail domains of the tenant whose logins go to this provider; one provider per domain |
 | `auto_create` | create an account at the first login |
 | `auto_link` | link an existing account with the same address at the first login |
@@ -118,12 +122,14 @@ LogoutRequest; the provider sends the browser back to `/idp/saml/slo`, and from 
 way round, a provider's LogoutRequest at `/idp/saml/slo` – signed by one of its certificates, or refused – ends the
 sessions of that person at kernoid, and kernoid answers with its signed LogoutResponse. kernoid takes messages in
 the HTTP-Redirect binding (signed in the query) and the HTTP-POST binding (signed in the XML); it sends its own in
-the HTTP-Redirect binding.
+the one set for the provider (`sso_binding`, `slo_binding`): HTTP-Redirect unless told otherwise. The provider's LogoutResponse
+must be signed, too.
 
 An application's logout through OpenID Connect (`end_session` with `id_token_hint`) logs out at the provider the
 same way: the browser goes to the provider first and, once it answers, on to the application's
-`post_logout_redirect_uri`. A session an administrator ends has no browser to send there; it ends at kernoid only
-(**OPEN:** the SOAP binding, which needs no browser).
+`post_logout_redirect_uri`. A session that ends without the browser – an administrator ended it, the account was
+deactivated, the password changed – ends at a provider with a `slo_soap_url` as well: kernoid sends it a signed LogoutRequest by
+SOAP, and again with growing pauses, eight times in all, if it does not answer. Without that address it ends at kernoid only.
 
 ### kernoid's SAML key
 
@@ -135,6 +141,48 @@ the administration's "Signing keys" page or the CLI:
    providers encrypt for it, but does not sign yet;
 2. once every provider has taken in the new metadata (or certificate), `kernoid saml-key activate <instance> <id>`;
 3. the former key leaves the metadata; it still decrypts what a provider encrypts for it.
+
+## Services that speak SAML
+
+A service that speaks SAML 2.0 and not OpenID Connect is an application of the kind `saml`. Each **tenant is an identity
+provider of its own**, with an entity ID and keys of its own.
+
+1. In the administration, on the page "Applications", "New SAML application": paste the service's metadata, or fill in its entity
+   ID and the address logins are answered to. Or with the CLI, `kernoid app add-saml <PROJECT> --name Wiki --metadata wiki.xml`;
+   over the API, `POST /v1/saml-idp/read-metadata`, then `POST /v1/applications` with `kind: "saml"`.
+2. Give the service kernoid's metadata: `https://<instance domain>/saml/<tenant id>` – the address is the entity ID, too. A
+   service that takes no metadata needs the sign-on address (`…/sso`), the logout address (`…/slo`) and the certificate in it.
+
+Who may log in is decided as for every application: the project's roles, a required second factor, consent if asked for.
+
+| Setting | Meaning |
+|---|---|
+| `entity_id` | the service's; one application of a tenant has it |
+| `acs_urls` | where logins are answered to, matched exactly; the first is the default |
+| `name_id` | how the service knows a person: `persistent` (random, for this service only – unless set), `transient` (random at each login), `email`, or `unspecified` with a value of the account (`name_id_source`) |
+| `attributes` | what it is told of the person: `name`, `name_format` (`uri`, `basic`, `unspecified`), `friendly_name` and `source` – `account_id`, `login`, `username`, `email`, `display_name`, `given_name`, `family_name`, `language`, `external_id`, `groups`, `roles` (of the application's project), or `fixed` with a text. Without a word on them: address, name, given name and surname by their usual names |
+| `certificates` | what the service signs with. Logout requests are only taken signed |
+| `require_signed_requests` | refuse login requests the service did not sign |
+| `encryption_certificate` | an RSA certificate: only the service can read what a login says (AES-256-GCM, RSA-OAEP) |
+| `slo_url`, `slo_response_url`, `slo_binding` | its logout address for the browser, where answers go if elsewhere, and how: `redirect` or `post` |
+| `slo_soap_url` | its logout address for kernoid itself: with it, the service hears of every session that ends, also without a browser |
+| `idp_initiated`, `default_relay_state` | logins may begin at kernoid, at `<entity ID>/start/<application>`. The service cannot tell whether the person wanted that, so leave it off unless the service needs it |
+
+- **The address** a service is told (`email`, also as `name_id`) is the person's own or a **verified** contact address. An
+  unverified one is never sent: services recognise people by it.
+- **Signatures:** the answer and the assertion in it are each signed (RSA-SHA256). What a service signs needs SHA-256 or more as
+  well: some sign with SHA-1 until told otherwise, pysaml2 among them (`signing_algorithm`, `digest_algorithm`). Whoever begins a login has to finish it in
+  the same browser.
+- **Logout:** the service's logout request ends the session at kernoid and at the other applications; logging out of kernoid
+  tells the services, by SOAP or in the browser.
+- **Changing the key**, on the page "Applications" or with `kernoid saml-key add <INSTANCE> --tenant <TENANT>`: the new key is
+  in the metadata beside the old one; once every service has taken it in, `kernoid saml-key activate <INSTANCE> <ID> --tenant
+  <TENANT>` signs with it.
+
+`scripts/saml-check.sh` tries all of this, and kernoid as a service, against pysaml2. (A service built on pysaml2 should be
+given no `slo_soap_url`: up to 7.5.4 it rewrites the message before it checks the signature, and so refuses every one but
+its own.) **OPEN:** other products – nobody has
+reported on them yet.
 
 ## Provisioning with SCIM 2.0
 

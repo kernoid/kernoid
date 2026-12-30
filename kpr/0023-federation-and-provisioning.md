@@ -341,7 +341,7 @@ profile (SAML Profiles, 4.1) and Single Logout (SAML Profiles, 4.4).
   HTTP-Redirect and HTTP-POST), `/slo` (logout messages, both bindings), `/start/<application>` (login that begins at
   kernoid). `<instance>` is the instance's primary domain; an endpoint answers on that domain only. The tenant must be
   active.
-- **Keys** (`saml_idp_keys`): as kernoid's keys as a service provider (section 2) – RSA 2048, made at first use, sealed
+- **Keys** (`saml_keys`, with the tenant): as kernoid's keys as a service provider (section 2) – RSA 2048, made at first use, sealed
   with the main key, with a self-signed certificate; `next`, `active`, `retired` – but per tenant, and changed with
   `applications.manage`. The metadata names the active and the next one, so that services which read it take in the new
   key before it signs. A retired key signs nothing and is in no metadata.
@@ -356,14 +356,15 @@ profile (SAML Profiles, 4.1) and Single Logout (SAML Profiles, 4.4).
 | Setting | What |
 |---|---|
 | `entity_id` | the service's; unique among the tenant's applications |
-| `acs_urls` | where Responses may be posted; the first is the default. Exact matches only |
+| `acs_urls` | where Responses may be posted, each with the index the service calls it by; the first is the default. Exact matches only |
 | `slo_url`, `slo_binding` | the service's logout address for the browser, `redirect` or `post` |
+| `slo_response_url` | where answers to its logout requests go, if elsewhere |
 | `slo_soap_url` | its logout address for kernoid itself (SOAP) |
 | `certificates` | what the service signs with |
 | `encryption_certificate` | if there, the assertion is encrypted for it |
 | `require_signed_requests` | refuse AuthnRequests without a valid signature |
 | `idp_initiated`, `default_relay_state` | allow a login to begin at kernoid; off by default |
-| `name_id` | the NameID format: `persistent` (default), `transient`, `email`, `unspecified` with a source of 7.4 |
+| `name_id` | the NameID format: `persistent` (default), `transient`, `email`, `unspecified` with a source of 7.4 (`name_id_source`) |
 | `attributes` | what the assertion says of the person (7.4) |
 
 - **Metadata** is pasted or uploaded; kernoid fetches none. It is read by the same strict parser, and only what the table
@@ -376,13 +377,15 @@ profile (SAML Profiles, 4.1) and Single Logout (SAML Profiles, 4.4).
   `IssueInstant` is at most five minutes away. A signature present MUST verify with one of the application's
   certificates; with `require_signed_requests` there MUST be one.
 - **Where the answer goes** is one of `acs_urls`, whether the request is signed or not: `AssertionConsumerServiceURL` is
-  compared exactly, an index is the place in the list. Until application and address are known to belong together, an
+  compared exactly, an index is looked up. Until application and address are known to belong together, an
   error is a page of kernoid's and never an answer sent anywhere.
 - **It is an auth request** as in section 1, finished by the same login UI with the same rules: tenant, project roles,
   second factor, consent if the application asks for it. `ForceAuthn` is `prompt=login`, `IsPassive` is `prompt=none`.
   A requested authentication context for more than one factor asks for a second one; any other context kernoid cannot
-  meet, a `Subject` that is not the person, and a NameID format other than the one set are answered with the status SAML
-  has for it.
+  meet, and a NameID format other than the one set are answered with the status SAML has for it. A login at least as strong as the
+  context asked for says so in that context. A `Subject` naming somebody else
+  than who logs in is answered `UnknownPrincipal`; `Conditions` and other ways to name a subject are refused: kernoid does not
+  do what they ask, and MUST NOT act as if it did.
 - **The answer:** finishing gives the login UI an address of kernoid's with a one-time code (`ksr1.…`, one minute); there
   kernoid posts the Response from the browser to the service. The address opens only in the browser that brought the
   AuthnRequest – `/sso` and `/start` leave a cookie (`__Host-kernoid-saml`) –, so that nobody can have another person
@@ -419,20 +422,22 @@ profile (SAML Profiles, 4.1) and Single Logout (SAML Profiles, 4.4).
   tells the other applications; and answers with a signed LogoutResponse, `PartialLogout` if one of them did not confirm.
 - **A session ends at kernoid:** applications with `slo_soap_url` hear of it from the worker, whoever ended the session
   and however. Those with only a browser address hear of it when the person logs out in the browser, in frames of the
-  same page as front-channel logout (section 1). Where both are set, SOAP is used.
+  same page as front-channel logout (section 1). Where both are set, SOAP is used. The page waits for its frames for a few seconds, and then goes on.
 - **LogoutResponses** MUST be signed by the application and belong to a request kernoid sent it.
 
 ## 8. SAML 2.0 as a service provider: logout without a browser, and POST
 
 - **`slo_soap_url`** of a provider: when a session that came from it ends without the browser – an administrator ended
   it, the account was deactivated, the password changed –, the worker sends a signed LogoutRequest in a SOAP envelope
-  (SAML Bindings, 3.2), with the reason `admin` or `user`. The answer MUST carry the `InResponseTo` and a status; it is
-  read by the strict parser, at most 64 KiB.
+  (SAML Bindings, 3.2). The answer MUST carry the `InResponseTo` and a status; it is read by the strict parser, at most
+  64 KiB. It need not be signed – TLS says who answers, and nothing follows from it but that the notice is delivered –, but a
+  signature it carries MUST verify.
 - **One queue** (`saml_logout_notices`) for both roles: leased for a minute, retried with the pauses of back-channel
-  logout, eight attempts, removed after seven days. What went through the browser is not sent again.
+  logout, eight attempts, removed once delivered, and after seven days in any case. What went through the browser is not sent again.
 - **`sso_binding`, `slo_binding`** (`redirect`, the default, or `post`): with `post`, kernoid's AuthnRequest, LogoutRequest
   and LogoutResponse leave as a form that posts itself, with an XML signature over the message. The form's page is
-  kernoid's: its content security policy allows its one script by hash and the form's one target.
+  kernoid's: its content security policy allows its one script, by hash, and nothing else. It names no `form-action`: browsers
+  apply that to the redirects after the form, too, which are the other side's to choose.
 - A **LogoutResponse** is believed only if it is signed by the provider.
 
 ## 9. Provisioning connected services (SCIM 2.0 client)
@@ -501,8 +506,8 @@ events; what kernoid found (`held`, `failing`) is not one either.
   `displayName` and `id` with `eq` are looked up by index; whatever else is asked for is decided over the tenant's resources.
   Text is compared as the schema's `caseExact` says.
 - **PATCH** (RFC 7644, 3.5.2) with every path of the grammar, value paths with filters, `add`, `replace`, `remove`; all of a request or
-  nothing. A path that is no attribute is `invalidPath`, a value filter that matches nothing `noTarget`, a read-only
-  attribute `mutability`. What is known and kernoid does not keep is accepted and left out of the answer, as RFC 7644, 3.3 allows.
+  nothing. A path that is no attribute is `invalidPath`, a value filter that matches nothing `noTarget` with `replace`, a
+  read-only attribute `mutability`; `remove` of what is not there succeeds (3.5.2.2). What is known and kernoid does not keep is accepted and left out of the answer, as RFC 7644, 3.3 allows.
 - **Reads:** `attributes` and `excludedAttributes`; `POST /.search` at the root and at each type; `If-None-Match` (304);
   sorting by every single-valued attribute; `/ResourceTypes/{id}` and `/Schemas/{id}`; the schemas in full.
 - **`/Me`** is answered `501` (RFC 7644, 3.11): a token stands for a directory, not for a person.

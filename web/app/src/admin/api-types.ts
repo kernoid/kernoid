@@ -3944,6 +3944,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/saml-idp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant as a SAML identity provider: its addresses and metadata, to give to services (needs `directory.read`). */
+        get: operations["get_v1_saml_idp"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/saml-idp/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's keys as a SAML identity provider (needs `directory.read`). */
+        get: operations["get_v1_saml_idp_keys"];
+        put?: never;
+        /**
+         * Starts a change of the tenant's SAML key (needs `applications.manage`): a new key, in the metadata at once – for
+         *     the services to take in – and signing once activated. If a key waits already, that one.
+         */
+        post: operations["post_v1_saml_idp_keys"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/saml-idp/keys/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Signs with the tenant's waiting SAML key from now on; the key active so far leaves the metadata (needs
+         *     `applications.manage`).
+         */
+        post: operations["post_v1_saml_idp_keys_id_activate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/saml-idp/read-metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reads a service's metadata into settings for an application; nothing is kept (needs `applications.manage`). */
+        post: operations["post_v1_saml_idp_read_metadata"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/scim-tokens": {
         parameters: {
             query?: never;
@@ -5005,6 +5080,7 @@ export interface components {
             /** @description Move it to another project of the tenant. */
             project?: string | null;
             redirect_uris?: string[] | null;
+            saml?: components["schemas"]["SamlAppView"] | null;
         };
         ApplicationCreated: components["schemas"]["ApplicationView"] & {
             /** @description For a confidential application: the secret kernoid made for it, shown this once. */
@@ -5014,7 +5090,7 @@ export interface components {
             active: boolean;
             /** @description The `client_id`. */
             id: string;
-            /** @description `confidential` or `public`. */
+            /** @description `confidential`, `public` or `saml`. */
             kind: string;
             mfa_required: boolean;
             name: string;
@@ -5022,6 +5098,7 @@ export interface components {
             post_logout_redirect_uris: string[];
             project?: string | null;
             redirect_uris: string[];
+            saml?: components["schemas"]["SamlAppView"] | null;
         };
         /** @description A role assignment: who holds which role. */
         AssignmentView: {
@@ -5792,7 +5869,7 @@ export interface components {
                 active: boolean;
                 /** @description The `client_id`. */
                 id: string;
-                /** @description `confidential` or `public`. */
+                /** @description `confidential`, `public` or `saml`. */
                 kind: string;
                 mfa_required: boolean;
                 name: string;
@@ -5800,6 +5877,7 @@ export interface components {
                 post_logout_redirect_uris: string[];
                 project?: string | null;
                 redirect_uris: string[];
+                saml?: components["schemas"]["SamlAppView"] | null;
             }[];
             /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
             next?: string | null;
@@ -6755,12 +6833,16 @@ export interface components {
             password?: string | null;
         };
         NewApplication: {
-            /** @description `confidential` (a server, with a secret) or `public` (browser and mobile apps, PKCE only). */
+            /**
+             * @description `confidential` (a server, with a secret) or `public` (browser and mobile apps, PKCE only)
+             *     or `saml` (a service that speaks SAML 2.0, with `saml` and without redirect URIs).
+             */
             kind: string;
             name: string;
             post_logout_redirect_uris?: string[];
             project: string;
-            redirect_uris: string[];
+            redirect_uris?: string[];
+            saml?: components["schemas"]["SamlAppView"] | null;
             /**
              * @description For a confidential application: its secret, chosen by the caller instead of made by kernoid – 32 to 256 visible
              *     ASCII characters that look random.
@@ -7482,6 +7564,75 @@ export interface components {
             name: string;
             permissions: string[];
         };
+        SamlAcs: {
+            /**
+             * Format: int32
+             * @description The number the service calls it by.
+             */
+            index?: number;
+            url: string;
+        };
+        /** @description The settings of an application of kind `saml`. */
+        SamlAppView: {
+            /** @description Where Responses may go (Assertion Consumer Services, HTTP-POST binding), matched exactly; the first is the default. */
+            acs_urls: components["schemas"]["SamlAcs"][];
+            /** @description What the assertion says of the person; without it: address, name, given name and surname by their usual names. */
+            attributes?: components["schemas"]["SamlAttribute"][];
+            /** @description What it signs with, base64 DER (PEM is accepted too). Logout requests are only taken signed. */
+            certificates?: string[];
+            /** @description The `RelayState` of a login that begins at kernoid. */
+            default_relay_state?: string | null;
+            /** @description An RSA certificate: assertions are encrypted for it. */
+            encryption_certificate?: string | null;
+            /** @description The service's entity ID; one application of a tenant has it. */
+            entity_id: string;
+            /**
+             * @description Logins may begin at kernoid, at `<entity ID of the tenant>/start/<application>`. The service cannot tell whether
+             *     the person wanted that, so it is off unless needed.
+             */
+            idp_initiated?: boolean;
+            /**
+             * @description How the service knows a person: `persistent` (random, for this application only), `transient` (random at each
+             *     login), `email`, or `unspecified` (the value of `name_id_source`).
+             */
+            name_id?: string;
+            /** @description The source of an `unspecified` identifier, as in `attributes`. */
+            name_id_source?: string | null;
+            /** @description Refuse login requests it did not sign. */
+            require_signed_requests?: boolean;
+            /** @description How logout messages reach it through the browser: `redirect` or `post`. */
+            slo_binding?: string;
+            /** @description Where answers to its logout requests go, if not to `slo_url`. */
+            slo_response_url?: string | null;
+            /** @description Its logout address for kernoid itself (SOAP): it hears of every session that ends, also without a browser. */
+            slo_soap_url?: string | null;
+            /** @description The service's logout address for the browser. */
+            slo_url?: string | null;
+        };
+        SamlAttribute: {
+            /** @description The text of the source `fixed`. */
+            fixed?: string | null;
+            friendly_name?: string | null;
+            name: string;
+            /** @description `uri`, `basic` or `unspecified`. */
+            name_format?: string;
+            /**
+             * @description `account_id`, `login`, `username`, `email`, `display_name`, `given_name`, `family_name`, `language`, `external_id`,
+             *     `groups`, `roles` (in the application's project) or `fixed`.
+             */
+            source: string;
+        };
+        /** @description The tenant as an identity provider: what the administrator of a service needs. */
+        SamlIdpView: {
+            /** @description The entity ID, and the address of the metadata. */
+            entity_id: string;
+            /** @description The metadata, with the certificates. */
+            metadata: string;
+            /** @description Single logout service, HTTP-Redirect and HTTP-POST binding. */
+            slo_url: string;
+            /** @description Single sign-on service, HTTP-Redirect and HTTP-POST binding. */
+            sso_url: string;
+        };
         SamlKeyView: {
             created_at: components["schemas"]["DateTime"];
             /** @description SHA-256 of the certificate, in hex. */
@@ -7491,6 +7642,10 @@ export interface components {
             state: string;
             state_since: components["schemas"]["DateTime"];
         };
+        SamlMetadata: {
+            /** @description The service's metadata: XML with an `SPSSODescriptor`. */
+            metadata: string;
+        };
         SamlView: {
             /** @description The provider's signing certificates, base64 DER (PEM is accepted too). */
             certificates: string[];
@@ -7498,9 +7653,15 @@ export interface components {
             name_attribute?: string | null;
             /** @description Sign AuthnRequests with kernoid's SAML key of the instance. */
             sign_requests?: boolean;
-            /** @description The provider's single logout service (HTTP-Redirect binding). */
+            /** @description How logout messages go there: `redirect` or `post`. */
+            slo_binding?: string;
+            /** @description The provider's logout address for kernoid itself (SOAP): it hears of sessions that end without the browser. */
+            slo_soap_url?: string | null;
+            /** @description The provider's single logout service for the browser. */
             slo_url?: string | null;
-            /** @description Where kernoid sends the AuthnRequest (HTTP-Redirect binding). */
+            /** @description How it goes there: `redirect` or `post`. */
+            sso_binding?: string;
+            /** @description Where kernoid sends the AuthnRequest. */
             sso_url: string;
         };
         ScimTokenCreated: components["schemas"]["ScimTokenView"] & {
@@ -19921,6 +20082,177 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    get_v1_saml_idp: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SamlIdpView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    get_v1_saml_idp_keys: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_SamlKeyView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    post_v1_saml_idp_keys: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description Within 24 hours, the same request with the same key gets the first answer again. */
+                "idempotency-key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SamlKeyView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    post_v1_saml_idp_keys_id_activate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description Within 24 hours, the same request with the same key gets the first answer again. */
+                "idempotency-key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    post_v1_saml_idp_read_metadata: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description Within 24 hours, the same request with the same key gets the first answer again. */
+                "idempotency-key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SamlMetadata"];
+            };
+        };
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SamlAppView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };

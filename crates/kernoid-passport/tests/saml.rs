@@ -2,6 +2,9 @@
 //! Verifying SAML Responses: genuine ones pass; tampered, foreign, wrapped and expired ones do not. Responses are
 //! signed with a key and certificate made for the test (`kernoid_accounts::certificate`) by kernoid's own XML signatures (`saml::xmldsig`).
 
+#[path = "support/soap.rs"]
+mod soap;
+
 use std::collections::HashMap;
 
 use jiff::{SignedDuration, Timestamp};
@@ -514,6 +517,96 @@ async fn single_logout_both_ways(pool: PgPool) {
 }
 
 /// A LogoutRequest of the provider, to sign for the HTTP-POST binding.
+/// The provider's settings, changed.
+async fn change(s: &SamlSetup, edit: impl FnOnce(&mut SamlSettings)) {
+    let mut settings = s.oidc.identity_provider(s.idp).await.unwrap().settings;
+    edit(settings.saml.as_mut().unwrap());
+    s.oidc.update_identity_provider(s.tenant, s.idp, &settings, "test").await.unwrap();
+}
+
+/// A provider that takes messages as forms: each is signed in its XML, and says nothing else than in the address.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn kernoids_messages_in_the_post_binding(pool: PgPool) {
+    use kernoid_passport::saml_app::Binding;
+    let s = saml_setup(&pool, true).await;
+    let key = s.oidc.saml_sp_key(&s.instance).await.unwrap();
+    let certificates = std::slice::from_ref(&key.certificate);
+    // What logs the person in goes in the address, for the helper reads it there.
+    change(&s, |saml| saml.slo_binding = Binding::Post).await;
+    let session = saml_login(&s, |response| response).await;
+    change(&s, |saml| saml.sso_binding = Binding::Post).await;
+
+    let url = s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap();
+    let login = url.split_once("login=").unwrap().1;
+    let page = s.oidc.idp_start(&s.instance, login, browser().secret.as_deref()).await.unwrap();
+    let Some(Step::Post(form)) = Step::from_text(&page.url) else { panic!("{page:?}") };
+    assert_eq!(form.target, "https://idp.example/saml/sso");
+    let request = kernoid_passport::saml::read_post(Some(&form.message), None, form.relay_state.as_deref()).unwrap();
+    request.verify(certificates).unwrap();
+    assert!(request.xml.contains("<samlp:AuthnRequest ") && request.relay_state.is_some());
+    let changed = STANDARD.encode(request.xml.replace(ACS, "https://evil.example/acs"));
+    assert!(kernoid_passport::saml::read_post(Some(&changed), None, None).unwrap().verify(certificates).is_err());
+
+    // The provider's request is answered with a form, too.
+    let post = |xml: &str| kernoid_passport::saml::read_post(Some(&encode(xml)), None, Some("p")).unwrap();
+    let signed = sign_id(&s.signer, &logout_request_template("_post-lo"), "_post-lo");
+    let answer = s.oidc.saml_slo_message(&s.instance, post(&signed)).await.unwrap().expect("a LogoutResponse");
+    assert!(s.identity.session(s.instance.id, &session.token).await.is_err(), "the session has ended");
+    let Step::Post(form) = answer else { panic!("{answer:?}") };
+    assert_eq!((form.target.as_str(), form.relay_state.as_deref()), ("https://idp.example/saml/slo", Some("p")));
+    let answer = kernoid_passport::saml::read_post(None, Some(&form.message), None).unwrap();
+    answer.verify(certificates).unwrap();
+    assert!(answer.xml.contains(r#"InResponseTo="_post-lo""#));
+}
+
+/// A session of a provider's that ends without a browser: kernoid tells the provider itself, until it confirms.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn logout_at_the_provider_without_a_browser(pool: PgPool) {
+    let mut s = saml_setup(&pool, false).await;
+    s.oidc = s.oidc.allow_private_networks(true);
+    let soap = soap::soap().await;
+    let address = soap.address.clone();
+    change(&s, |saml| saml.slo_soap_url = Some(address)).await;
+    let session = saml_login(&s, |response| response).await;
+    assert_eq!(s.oidc.deliver_saml_logouts(None).await.unwrap().queued, 0, "it lives");
+    let id = s.identity.session(s.instance.id, &session.token).await.unwrap().id;
+    s.identity.terminate_session_by_id(s.instance.id, id, "admin").await.unwrap();
+    assert!(s.identity.session(s.instance.id, &session.token).await.is_err());
+
+    let answer = |issuer: &str| {
+        format!(
+            r##"<samlp:LogoutResponse xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_sr" Version="2.0" IssueInstant="2026-01-01T00:00:00Z" InResponseTo="{{id}}"><saml:Issuer>{issuer}</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status></samlp:LogoutResponse>"##
+        )
+    };
+    let envelope = |body: &str| {
+        format!(
+            r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>{body}</s:Body></s:Envelope>"#
+        )
+    };
+    // Someone else's word, and a signature that does not hold – the request's number is not what was signed.
+    for bad in [envelope(&answer("https://evil.example")), envelope(&sign_id(&s.signer, &answer(IDP), "_sr"))] {
+        soap.answer.lock().unwrap().clone_from(&bad);
+        let done = s.oidc.deliver_saml_logouts(None).await.unwrap();
+        assert_eq!((done.delivered, done.failed), (0, 1), "{bad}");
+        sqlx::query!("UPDATE saml_logout_notices SET next_attempt_at = now()").execute(&pool).await.unwrap();
+    }
+    *soap.answer.lock().unwrap() = envelope(&answer(IDP));
+    assert_eq!(s.oidc.deliver_saml_logouts(None).await.unwrap().delivered, 1);
+    let sent = soap.received.lock().unwrap().last().unwrap().clone();
+    assert!(sent.contains(">ext-bob</saml:NameID>") && sent.contains(">_s1</samlp:SessionIndex>"), "{sent}");
+    assert!(sent.contains("<ds:Signature "));
+
+    // What went through the browser is not sent again; a provider without the address is told nothing.
+    let session = saml_login(&s, |response| response).await;
+    s.oidc.logout(&s.instance, &session.token).await.unwrap().expect("to the provider");
+    assert_eq!(s.oidc.deliver_saml_logouts(None).await.unwrap().queued, 0);
+    change(&s, |saml| saml.slo_soap_url = None).await;
+    let session = saml_login(&s, |response| response).await;
+    let id = s.identity.session(s.instance.id, &session.token).await.unwrap().id;
+    s.identity.terminate_session_by_id(s.instance.id, id, "admin").await.unwrap();
+    assert_eq!(s.oidc.deliver_saml_logouts(None).await.unwrap().queued, 0);
+}
+
 fn logout_request_template(id: &str) -> String {
     format!(
         r##"<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{id}" Version="2.0" IssueInstant="2026-01-01T00:00:00Z" Destination="https://login.firma.de/idp/saml/slo"><saml:Issuer>{IDP}</saml:Issuer><saml:NameID>ext-bob</saml:NameID><samlp:SessionIndex>_s1</samlp:SessionIndex></samlp:LogoutRequest>"##

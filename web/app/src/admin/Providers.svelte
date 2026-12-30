@@ -15,12 +15,18 @@
   import Form from "./ui/Form.svelte";
   import Head from "./ui/Head.svelte";
   import Outcome from "./ui/Outcome.svelte";
+  import Select from "./ui/Select.svelte";
 
   const action = new Action();
   const providers = loaded(() => every((page) => admin.GET("/v1/identity-providers", { params: { query: page } })));
   let editing = $state<ProviderView | "oidc" | "saml">();
   const existing = $derived(typeof editing === "object" ? editing : undefined);
   const saml = $derived(existing ? existing.kind === "saml" : editing === "saml");
+
+  const bindings: [string, string][] = [
+    ["redirect", t("in the address (HTTP-Redirect)")],
+    ["post", t("in a form (HTTP-POST)")],
+  ];
 
   async function change(work: () => Promise<unknown>, done?: string): Promise<void> {
     if (await action.run(work, done)) await providers.refetch();
@@ -41,7 +47,10 @@
       ? {
           saml: {
             sso_url: field("sso_url"),
+            sso_binding: field("sso_binding"),
             slo_url: field("slo_url") || null,
+            slo_binding: field("slo_binding"),
+            slo_soap_url: field("slo_soap_url") || null,
             certificates: field("certificates") ? field("certificates").split(/\n(?=-----BEGIN)/) : [],
             sign_requests: all("sign_requests").length > 0,
             email_attribute: field("email_attribute") || null,
@@ -135,7 +144,15 @@
       />
       {#if saml}
         <Field label={t("Single sign-on URL")} name="sso_url" required value={existing?.saml?.sso_url ?? ""} />
+        <Select label={t("Login requests go")} name="sso_binding" value={existing?.saml?.sso_binding ?? "redirect"} options={bindings} />
         <Field label={t("Single logout URL")} name="slo_url" value={existing?.saml?.slo_url ?? ""} />
+        <Select label={t("Logout messages go")} name="slo_binding" value={existing?.saml?.slo_binding ?? "redirect"} options={bindings} />
+        <Field
+          label={t("Logout address without a browser (SOAP)")}
+          name="slo_soap_url"
+          value={existing?.saml?.slo_soap_url ?? ""}
+          hint={t("the provider then hears of sessions that end without a browser, e.g. when an administrator ends them")}
+        />
         <Area label={t("Signing certificates (PEM)")} name="certificates" rows={5} value={lines(existing?.saml?.certificates)} />
         <Check label={t("Sign requests")} name="sign_requests" checked={existing?.saml?.sign_requests ?? true} />
         <Field label={t("Attribute with the email address")} name="email_attribute" value={existing?.saml?.email_attribute ?? ""} />

@@ -277,6 +277,15 @@ app add
   --redirect-uri repeated
   --post-logout-redirect-uri repeated
   --secret-stdin switch
+app add-saml
+  <project> required
+  --name required
+  --metadata required
+app show-saml
+  <application> required
+app set-saml
+  <application> required
+  --settings required
 app remove
   <application> required
 app list
@@ -325,11 +334,14 @@ signing-key remove
 saml-key
 saml-key list
   <instance> required
+  --tenant
 saml-key add
   <instance> required
+  --tenant
 saml-key activate
   <instance> required
   <id> required
+  --tenant
 credentials
 credentials keys
   <instance> required

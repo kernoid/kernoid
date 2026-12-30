@@ -34,15 +34,12 @@ there. What is not on this page and not in a KPR is not planned; a change begins
   or deny.
 - A manifest for integrations: the events it receives, the hooks it answers, the rights it needs – so that a tenant's
   administrator sees what an integration may do before installing it.
-- SCIM in the other direction: kernoid creates and removes accounts in connected services. SAML 2.0 for services that
-  log in with kernoid and speak no OpenID Connect.
 - An HTTP interface to access by relationships for programs in other languages.
 
 ## Accounts and federation
 
 - A session lifetime set by the tenant's policy, within the instance's limits.
 - An allow-list of authenticator models; custom profile data per tenant.
-- Single logout for sessions an administrator ends (SOAP); kernoid's own SAML messages in the HTTP-POST binding.
 - LDAP: `posixAccount` attributes, a cache of the tree for large tenants, a choice of who may read the directory.
 - Service accounts that log in with a key instead of a secret (RFC 7523).
 
