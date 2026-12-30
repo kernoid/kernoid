@@ -21,6 +21,7 @@ pub mod admin;
 pub mod admin_token;
 pub mod app_login;
 pub mod app_password;
+pub mod attributes;
 pub mod audit;
 pub mod bootstrap;
 pub mod consent;

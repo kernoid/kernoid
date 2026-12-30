@@ -891,7 +891,7 @@ impl Oidc {
             && found.instance_id == instance.id
             && found.application_id == client.id
             && request.redirect_uri.as_deref() == Some(found.redirect_uri.as_str())
-            && pkce::verify(verifier, &found.code_challenge);
+            && found.code_challenge.as_deref().is_some_and(|challenge| pkce::verify(verifier, challenge));
         if !valid && found.used_at.is_none() {
             return Err(OidcError::InvalidGrant("the code is not valid".into()));
         }

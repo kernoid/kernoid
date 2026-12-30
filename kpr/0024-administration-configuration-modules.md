@@ -244,10 +244,10 @@ it needs in the API description.
 | `groups.manage` | groups and their members |
 | `roles.manage` | define roles, give and take them |
 | `projects.manage` | projects, their roles and grants to other tenants |
-| `applications.manage` | applications and their secrets |
+| `applications.manage` | applications and their secrets; the tenant's keys as a SAML identity provider |
 | `authorizations.manage` | give and take project roles |
 | `identity_providers.manage` | the tenant's external providers |
-| `provisioning.manage` | SCIM tokens |
+| `provisioning.manage` | SCIM tokens, and connected services with what is sent to them (KPR 0023, 9) |
 | `tenant.notify.manage` | defaults and mandatory kinds of notices |
 | `privacy.manage` | requests on someone's behalf, holds, retention, periods and consents (KPR 0020) |
 | `webhooks.manage` | the tenant's webhooks (section 3) |
@@ -399,6 +399,7 @@ A secret kernoid gives out begins with a prefix, so that scanners recognise a le
 | `ks1.` | session (KPR 0003, 11) |
 | `kdt1.` | known device (KPR 0003, 11) |
 | `kac1.` | authorization code |
+| `ksr1.` | an answer for a SAML application waiting for the browser (KPR 0023, 7.3) |
 | `kat1.` | opaque access token |
 | `krt1.` | refresh token |
 | `kdc1.` | device code |
@@ -476,7 +477,7 @@ a deleted drive `account.removed`. Of a deleted tenant the instance's webhooks h
 ### 10.7 Headers and cookies
 
 `kernoid-tenant`, `idempotency-key` and `idempotent-replayed` (section 4), `kernoid-csrf` (KPR 0003, 11), `kernoid-session` (KPR 0012, 14), the cookie
-`__Host-kernoid-session` (KPR 0003, 11).
+`__Host-kernoid-session` (KPR 0003, 11), `__Host-kernoid-saml` (KPR 0023, 7.3).
 
 ## Security considerations
 

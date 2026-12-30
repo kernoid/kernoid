@@ -7,8 +7,8 @@
 ## Abstract
 
 This document defines how kernoid and other software trust each other about people: kernoid as an OpenID Connect
-provider for applications, external OpenID Connect and SAML 2.0 providers people log in with, provisioning with SCIM
-2.0, the read-only LDAP directory, and service accounts for software that acts on its own. Accounts and sessions are
+provider and SAML 2.0 identity provider for applications, external OpenID Connect and SAML 2.0 providers people log in
+with, provisioning with SCIM 2.0 in both directions, the read-only LDAP directory, and service accounts for software that acts on its own. Accounts and sessions are
 KPR 0003; tenants, projects and roles KPR 0001.
 
 ## Terminology
@@ -326,6 +326,189 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
 - LDAP is read-only, and every account of a tenant may read the tenant's directory, as it can find its people with JMAP
   principals.
 
+## 7. kernoid as a SAML 2.0 identity provider
+
+Applications that speak SAML and not OpenID Connect log in with kernoid as their identity provider: the Web Browser SSO
+profile (SAML Profiles, 4.1) and Single Logout (SAML Profiles, 4.4).
+
+### 7.1 One identity provider per tenant
+
+- **Every tenant is an identity provider of its own:** its entity ID is `https://<instance>/saml/<tenant id>`, its keys
+  are its own. A service provider knows whom it trusts by entity ID and key alone. If an instance's tenants shared them,
+  the administrator of one could register the service of another, with the same entity ID and address, and have kernoid
+  assert anybody to it.
+- **Endpoints** below the entity ID: the metadata at the entity ID itself (`IDPSSODescriptor`), `/sso` (AuthnRequest,
+  HTTP-Redirect and HTTP-POST), `/slo` (logout messages, both bindings), `/start/<application>` (login that begins at
+  kernoid). `<instance>` is the instance's primary domain; an endpoint answers on that domain only. The tenant must be
+  active.
+- **Keys** (`saml_idp_keys`): as kernoid's keys as a service provider (section 2) – RSA 2048, made at first use, sealed
+  with the main key, with a self-signed certificate; `next`, `active`, `retired` – but per tenant, and changed with
+  `applications.manage`. The metadata names the active and the next one, so that services which read it take in the new
+  key before it signs. A retired key signs nothing and is in no metadata.
+
+### 7.2 Applications
+
+- A SAML service is an **application** of kind `saml` (section 1): it has a project, a name, may be deactivated and may
+  require a second factor. The project's `role_check` and grants decide who may log in. It has no secret, no redirect
+  URIs and no scopes, and the OAuth 2.0 endpoints do not know it.
+- **Its settings** (`application.saml_set`), given one by one or read from the service's metadata:
+
+| Setting | What |
+|---|---|
+| `entity_id` | the service's; unique among the tenant's applications |
+| `acs_urls` | where Responses may be posted; the first is the default. Exact matches only |
+| `slo_url`, `slo_binding` | the service's logout address for the browser, `redirect` or `post` |
+| `slo_soap_url` | its logout address for kernoid itself (SOAP) |
+| `certificates` | what the service signs with |
+| `encryption_certificate` | if there, the assertion is encrypted for it |
+| `require_signed_requests` | refuse AuthnRequests without a valid signature |
+| `idp_initiated`, `default_relay_state` | allow a login to begin at kernoid; off by default |
+| `name_id` | the NameID format: `persistent` (default), `transient`, `email`, `unspecified` with a source of 7.4 |
+| `attributes` | what the assertion says of the person (7.4) |
+
+- **Metadata** is pasted or uploaded; kernoid fetches none. It is read by the same strict parser, and only what the table
+  names is taken from it. A signature on it is not checked: the administrator vouches for it.
+
+### 7.3 Login
+
+- **AuthnRequest:** at most 64 KiB, inflated 256 KiB; no parameter twice. The issuer names the application within the
+  tenant of the address. `Destination`, if there, is the address it came to; a signed request MUST have one.
+  `IssueInstant` is at most five minutes away. A signature present MUST verify with one of the application's
+  certificates; with `require_signed_requests` there MUST be one.
+- **Where the answer goes** is one of `acs_urls`, whether the request is signed or not: `AssertionConsumerServiceURL` is
+  compared exactly, an index is the place in the list. Until application and address are known to belong together, an
+  error is a page of kernoid's and never an answer sent anywhere.
+- **It is an auth request** as in section 1, finished by the same login UI with the same rules: tenant, project roles,
+  second factor, consent if the application asks for it. `ForceAuthn` is `prompt=login`, `IsPassive` is `prompt=none`.
+  A requested authentication context for more than one factor asks for a second one; any other context kernoid cannot
+  meet, a `Subject` that is not the person, and a NameID format other than the one set are answered with the status SAML
+  has for it.
+- **The answer:** finishing gives the login UI an address of kernoid's with a one-time code (`ksr1.…`, one minute); there
+  kernoid posts the Response from the browser to the service. The address opens only in the browser that brought the
+  AuthnRequest – `/sso` and `/start` leave a cookie (`__Host-kernoid-saml`) –, so that nobody can have another person
+  logged in under their own name. `RelayState` goes back as it came, at most 1024 bytes.
+- **The Response** is signed, and so is the assertion in it, each with its own signature: exclusive canonicalization,
+  RSA-SHA256. The assertion names the person, the audience (the service's entity ID), recipient and `InResponseTo` in
+  its one bearer confirmation, when and how the person logged in (`AuthnInstant`, `PasswordProtectedTransport`, or the
+  REFEDS multi-factor context after a second factor), a `SessionIndex` and `SessionNotOnOrAfter`. It is good for five
+  minutes, and from one minute before.
+- **Encryption:** signed first, then encrypted (AES-256-GCM, the key wrapped with RSA-OAEP), then the Response is signed
+  around it.
+- **Login that begins at kernoid** (`/start/<application>`, only with `idp_initiated`): an unsolicited Response without
+  `InResponseTo`, to the default address, with the default `RelayState` – never one from the address.
+
+### 7.4 What is said of the person
+
+- **Sources**, the same for SAML attributes and for SCIM (section 9): `account_id`, `login`, `username`, `email`,
+  `display_name`, `given_name`, `family_name`, `language`, `external_id`, `groups` (names), `roles` (of the
+  application's project) and `fixed`, a text the administrator sets.
+- `email` is the primary address or a **verified** contact address. SAML has no way to say that an address was never
+  checked, and services recognise people by it: without a verified one the attribute is left out, and where the NameID
+  is the address the login ends with an error.
+- An attribute has a `name`, a `name_format` (`uri`, `basic`, `unspecified`), an optional `friendly_name` and a source.
+  One without a value is left out.
+- **NameID `persistent`:** random, one per account and application (`saml_name_ids`); the same at every login. It says
+  nothing of the account, and two services cannot compare theirs. `transient`: random at each login.
+
+### 7.5 Single logout
+
+- **What is kept:** a session's logins at SAML applications with NameID and SessionIndex (`saml_app_sessions`). The
+  SessionIndex is random, not the session's id.
+- **A service logs out:** its LogoutRequest – signed, or refused – names the NameID, and with a SessionIndex the
+  session. kernoid ends the sessions that began before the request was issued, so that a repeated one ends nothing new;
+  tells the other applications; and answers with a signed LogoutResponse, `PartialLogout` if one of them did not confirm.
+- **A session ends at kernoid:** applications with `slo_soap_url` hear of it from the worker, whoever ended the session
+  and however. Those with only a browser address hear of it when the person logs out in the browser, in frames of the
+  same page as front-channel logout (section 1). Where both are set, SOAP is used.
+- **LogoutResponses** MUST be signed by the application and belong to a request kernoid sent it.
+
+## 8. SAML 2.0 as a service provider: logout without a browser, and POST
+
+- **`slo_soap_url`** of a provider: when a session that came from it ends without the browser – an administrator ended
+  it, the account was deactivated, the password changed –, the worker sends a signed LogoutRequest in a SOAP envelope
+  (SAML Bindings, 3.2), with the reason `admin` or `user`. The answer MUST carry the `InResponseTo` and a status; it is
+  read by the strict parser, at most 64 KiB.
+- **One queue** (`saml_logout_notices`) for both roles: leased for a minute, retried with the pauses of back-channel
+  logout, eight attempts, removed after seven days. What went through the browser is not sent again.
+- **`sso_binding`, `slo_binding`** (`redirect`, the default, or `post`): with `post`, kernoid's AuthnRequest, LogoutRequest
+  and LogoutResponse leave as a form that posts itself, with an XML signature over the message. The form's page is
+  kernoid's: its content security policy allows its one script by hash and the form's one target.
+- A **LogoutResponse** is believed only if it is signed by the provider.
+
+## 9. Provisioning connected services (SCIM 2.0 client)
+
+kernoid creates, changes, deactivates and removes the tenant's accounts and groups in services that offer a SCIM 2.0
+server. kernoid is the source: what the service changes on its own is put right at the next reconciliation.
+
+### 9.1 Services
+
+- A **connected service** (`scim_target`, owned by a tenant, `provisioning.manage`): name, base URL, how kernoid
+  authenticates – a bearer token, a user name and password, or OAuth 2.0 client credentials (token URL, client id,
+  secret, scope) –, who goes there, what is said of them, and what happens to those who no longer do. At most 20 per
+  tenant.
+- **Secrets** are sealed with the main key and never shown, never in an event, a log or an error. A new URL or token URL
+  needs the secret again: otherwise whoever may change the address could have the secret sent to themselves.
+- **Outbound requests** (KPR 0024, 9), without redirects, 30 seconds, answers of at most 1 MiB. The address is checked when
+  it is set and at every request.
+- **Who goes there** (`scim_target_assignments`): every person of the tenant, or accounts and members of groups named one
+  by one. Only active accounts of the kind `person`. **Groups** go there only if named for it; of their members, those
+  that are there themselves.
+- **What is said of them:** `userName`, `active`, `externalId` (the account's id) always; the rest is a mapping from
+  SCIM attributes to the sources of 7.4, with a default of `displayName`, `name.givenName`, `name.familyName` and
+  `emails`. Attributes of the enterprise extension and of a service's own can be named by their URN. A password is never sent.
+- **Those who no longer go there** are deactivated (`active: false`, the default) or deleted, as the service is set. An erased
+  account is deleted in either case. Groups are deleted.
+
+### 9.2 State, not a log
+
+- `scim_target_objects` holds one row per service and object: the service's id for it, the hash of what was sent last,
+  whether it is to be there, and its next attempt. An event about an account, a group or an assignment marks the rows it
+  concerns, in one transaction with the place up to which the projection has read; what is sent is worked out
+  from the state then. So several changes become one request, nothing is lost in an outage, and nothing old is sent
+  after something new.
+- **One job per service** (KPR 0018), one worker at a time: accounts first, then groups. A new object is looked for before it
+  is created – by `externalId`, then by `userName` –, so that an attempt whose answer was lost creates nobody twice.
+- **Taking over:** an account that is there already under the same `userName` is taken over only if the service is set to
+  `adopt`, else shown as a conflict; one that carries another `externalId` never.
+- **Changing:** `PATCH` if the service's `ServiceProviderConfig` says it can, else `PUT`; members of groups in steps of 100.
+- **Failures:** `429` and `5xx` and no answer are tried again with the pauses of KPR 0024, 3; a longer `Retry-After` is
+  honoured up to 12 hours. Another `4xx` is the object's: it is shown and tried again after a change or at the next
+  reconciliation. `401` and `403` hold the whole service. After five failures in a row the service waits as a whole,
+  after three days it is `failing`, and its administrators get a notice (KPR 0019).
+- **Reconciliation**, daily and on request: kernoid reads the service's accounts and groups in pages, compares them with what
+  should be there, and marks what differs. Accounts there that kernoid did not put there are counted and left alone.
+
+### 9.3 Preview and brakes
+
+- A service begins as a **draft**: nothing is sent. A **preview** reads the service and says what the first run would
+  create, take over, change and deactivate, and where it would conflict. It can be switched on only with a preview of its present
+  settings no older than a day.
+- **Held:** if a run would deactivate or delete more than the service's limit (default 10 accounts, and more than a tenth of
+  those there), none of these is done until an administrator confirms: a removed group assignment must not empty a service.
+- **State:** `draft`, `on`, `off`, `held`, `failing`; per object `waiting`, `synced`, `failed`, `conflict`, with the time and
+  status of the last attempt and a word for the error – never what the service answered.
+
+### 9.4 Events
+
+`scim_target.added`, `.changed`, `.assigned`, `.unassigned`, `.secret_changed`, `.switched_on`, `.switched_off`,
+`.removal_confirmed`, `.removed`. They name the host of the service, not its address or a secret. Single transfers are not
+events; what kernoid found (`held`, `failing`) is not one either.
+
+## 10. The SCIM server, completed
+
+- **Filters** (RFC 7644, 3.4.2.2) with every operator, `and`, `or`, `not`, grouping, value paths and full attribute names, on
+  every attribute of the schemas that is returned; at most 4 KiB, 50 comparisons and 10 levels. `userName`, `externalId`,
+  `displayName` and `id` with `eq` are looked up by index; whatever else is asked for is decided over the tenant's resources.
+  Text is compared as the schema's `caseExact` says.
+- **PATCH** (RFC 7644, 3.5.2) with every path of the grammar, value paths with filters, `add`, `replace`, `remove`; all of a request or
+  nothing. A path that is no attribute is `invalidPath`, a value filter that matches nothing `noTarget`, a read-only
+  attribute `mutability`. What is known and kernoid does not keep is accepted and left out of the answer, as RFC 7644, 3.3 allows.
+- **Reads:** `attributes` and `excludedAttributes`; `POST /.search` at the root and at each type; `If-None-Match` (304);
+  sorting by every single-valued attribute; `/ResourceTypes/{id}` and `/Schemas/{id}`; the schemas in full.
+- **`/Me`** is answered `501` (RFC 7644, 3.11): a token stands for a directory, not for a person.
+- **DELETE** deactivates, as before; the resource stays readable with `active: false`. This departs from RFC 7644, 3.6, on purpose: a
+  directory's mistake must not destroy a mailbox.
+
 ## Security considerations
 
 - PKCE is required; refresh tokens rotate, and a reused one revokes the whole login.
@@ -340,10 +523,23 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
   never linked by its address alone (`auto_link`): its owner confirms, logged in as before.
 - LDAP binds only over TLS; anonymous access sees only the root DSE.
 - Service account secrets are shown once and stored only as hashes.
+- **kernoid as a SAML identity provider:** an assertion goes only to an address registered for the service, never one a
+  request names beyond that. Entity ID and keys per tenant keep one tenant from asserting people to another's services.
+  A message is believed only after its signature: values are read from the element verified, keys come only from the
+  settings, SHA-1 is refused. The strict parser (section 2) reads every message from outside, metadata included.
+- **A connected service's address** is chosen by a tenant's administrator: requests follow KPR 0024, 9, follow no
+  redirects, and what a service answers is never shown, so that the address cannot be used to look into the network.
+- **What a service sees** is what its mapping names. Whoever holds `provisioning.manage` can send the directory's data to an
+  address of their choice – as they can already read it with a SCIM token; the permission is given with that in mind.
+- **Groups and rights:** kernoid sends groups, it never takes any from a connected service. Being in a group that is assigned
+  gives an account at the service; so whoever may change a group's members decides who gets one, as with roles.
 
 ## Open questions
 
 - A service account for software that searches the directory before it binds as the user.
+- SAML's HTTP-Artifact binding, the ECP profile, and NameID management: no service asked for them yet.
+- Encrypting assertions with AES-CBC for services that know no GCM. CBC in XML Encryption is open to padding oracles at
+  the service; kernoid offers GCM only.
 
 ## References
 
@@ -360,7 +556,7 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
 - RFC 9207 – OAuth 2.0 Authorization Server Issuer Identification
 - RFC 9700 – OAuth 2.0 Security Best Current Practice
 - OpenID Connect Core 1.0, Discovery 1.0, RP-Initiated Logout 1.0, Front-Channel Logout 1.0, Back-Channel Logout 1.0
-- OASIS SAML 2.0 Core, Bindings, Metadata
+- OASIS SAML 2.0 Core, Bindings, Profiles, Metadata, with Approved Errata 05
 - W3C XML Signature Syntax and Processing 1.1; Exclusive XML Canonicalization 1.0; XML Encryption 1.1
 - W3C Web Authentication Level 3
 - KPR 0001, KPR 0003, KPR 0018, KPR 0019

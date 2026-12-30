@@ -182,8 +182,8 @@ pub fn entries(tenant: Uuid, directory: &Directory) -> Vec<Entry> {
     for person in &directory.people {
         let name = if person.display_name.is_empty() { person.login.clone() } else { person.display_name.clone() };
         // `person` needs a surname: the last word of the name.
-        let surname = name.split_whitespace().last().unwrap_or(&name).to_owned();
-        let given = name.rsplit_once(' ').map(|(given, _)| given.to_owned());
+        let (given, surname) = kernoid_accounts::attributes::split_name(&name);
+        let (given, surname) = (given.map(str::to_owned), surname.to_owned());
         out.push(
             Entry::new(person_dns[&person.id].clone())
                 .with(
