@@ -15,7 +15,7 @@ workspace = true
 [features]
 # Logging in through SAML 2.0 providers (KPR 0023, 2): kernoid's own XML signatures and encryption, its SAML key of
 # the instance, single logout. Without it, stored SAML providers are kept but refused.
-saml = ["dep:kernoid-markup", "kernoid-codec/deflate", "kernoid-codec/x509", "kernoid-crypt/pki"]
+saml = ["dep:futures-util", "dep:kernoid-markup", "tokio/time", "kernoid-codec/deflate", "kernoid-codec/x509", "kernoid-crypt/pki"]
 # The directory over LDAPv3 for software that reads one (`ldap`, KPR 0023, 4): each tenant's people and groups, read only.
 ldap = ["dep:bytes", "kernoid-codec/ber", "dep:futures-util", "dep:kernoid-config", "dep:rustls", "dep:tokio-rustls", "dep:tokio-util", "tokio/io-util", "tokio/time", "tokio/sync", "tokio/macros"]
 
@@ -54,7 +54,7 @@ uuid = { version = "1.28.0", features = ["v7", "serde"] }
 zeroize = "1.9.1"
 # ldap
 bytes = { version = "1.12.1", optional = true }
-futures-util = { version = "0.3.34", default-features = false, features = ["sink"], optional = true }
+futures-util = { version = "0.3.34", default-features = false, features = ["alloc", "sink"], optional = true }
 kernoid-config = { version = "0.12.0", path = "../kernoid-config", optional = true }
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"], optional = true }
 tokio-rustls = { version = "0.26.6", default-features = false, optional = true }
@@ -75,6 +75,10 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "t
 
 [[test]]
 name = "saml"
+required-features = ["saml"]
+
+[[test]]
+name = "saml_idp"
 required-features = ["saml"]
 
 [[test]]

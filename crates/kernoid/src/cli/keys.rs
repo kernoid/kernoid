@@ -49,17 +49,24 @@ kernoid_runtime::commands! {
 
 kernoid_runtime::commands! {
     pub(crate) enum SamlKeyCommand {
+        /// kernoid's keys towards SAML providers; with `--tenant`, the tenant's as the identity provider of its services.
         List {
             instance: Uuid,
+            #[arg(long)]
+            tenant: Option<Uuid>,
         },
         /// Start a change: a new key, in the metadata at once, signing only once activated.
         Add {
             instance: Uuid,
+            #[arg(long)]
+            tenant: Option<Uuid>,
         },
         /// Sign with the waiting key from now on; the key active so far leaves the metadata.
         Activate {
             instance: Uuid,
             id: Uuid,
+            #[arg(long)]
+            tenant: Option<Uuid>,
         },
     }
 }
@@ -132,25 +139,35 @@ pub(crate) async fn signing_key(config: &Config, command: SigningKeyCommand) -> 
     Ok(())
 }
 
+/// The instance of a tenant's keys; refused if the tenant is not one of it.
+async fn holder(config: &Config, instance: Uuid, tenant: Uuid) -> error::Result<kernoid_accounts::InstanceInfo> {
+    identity(config).await?.tenant(instance, tenant).await?;
+    super::app::instance_of(config, instance).await
+}
+
 pub(crate) async fn saml_key(config: &Config, command: SamlKeyCommand) -> error::Result<()> {
     let oidc = oidc(config).await?;
     match command {
-        SamlKeyCommand::List { instance } => {
-            for key in oidc.saml_keys(instance).await? {
+        SamlKeyCommand::List { instance, tenant } => {
+            let keys = match tenant {
+                Some(tenant) => oidc.saml_idp_keys(&holder(config, instance, tenant).await?, tenant).await?,
+                None => oidc.saml_keys(instance).await?,
+            };
+            for key in keys {
                 println!("{}  {:<7}  since {}  {}", key.id, key.state, key.state_since, key.fingerprint);
             }
         }
-        SamlKeyCommand::Add { instance } => {
-            let info = identity(config)
-                .await?
-                .instances()
-                .await?
-                .into_iter()
-                .find(|info| info.id == instance)
-                .context("no such instance")?;
-            println!("{}", oidc.add_saml_key(&info).await?);
+        SamlKeyCommand::Add { instance, tenant } => {
+            let id = match tenant {
+                Some(tenant) => oidc.add_saml_idp_key(&holder(config, instance, tenant).await?, tenant).await?,
+                None => oidc.add_saml_key(&super::app::instance_of(config, instance).await?).await?,
+            };
+            println!("{id}");
         }
-        SamlKeyCommand::Activate { instance, id } => oidc.activate_saml_key(instance, id).await?,
+        SamlKeyCommand::Activate { instance, id, tenant } => match tenant {
+            Some(tenant) => oidc.activate_saml_idp_key(instance, tenant, id).await?,
+            None => oidc.activate_saml_key(instance, id).await?,
+        },
     }
     Ok(())
 }

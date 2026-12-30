@@ -167,6 +167,7 @@ fn public(event_type: &str) -> Option<(&'static str, &'static [Related])> {
         | "application.redirect_uris_set"
         | "application.post_logout_redirect_uris_set"
         | "application.options_set"
+        | "application.saml_set"
         | "application.project_set"
         | "application.mfa_requirement_set" => plain("application.changed"),
         "tenant.added" => plain("tenant.added"),

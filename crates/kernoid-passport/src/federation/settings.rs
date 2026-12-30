@@ -19,7 +19,7 @@ use url::Url;
 use uuid::Uuid;
 
 use super::{IdpInfo, IdpOwner, refused};
-use crate::{Oidc, OidcError, Result, command_error, external, internal};
+use crate::{Oidc, OidcError, Result, command_error, external, internal, saml_app::Binding};
 
 /// Why a SAML provider is refused by a kernoid built without the feature `saml`.
 #[cfg(not(feature = "saml"))]
@@ -108,9 +108,9 @@ fn changes(state: &IdentityProvider, settings: &IdpSettings, active: Option<bool
 const CHANGE_ROUNDS: usize = 10;
 
 /// What kernoid needs to know of a SAML 2.0 provider.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SamlSettings {
-    /// Where to send the AuthnRequest (HTTP-Redirect binding).
+    /// Where to send the AuthnRequest.
     pub sso_url: String,
     /// The provider's signing certificates, base64 DER; one is enough, more allow a key change.
     pub certificates: Vec<String>,
@@ -123,10 +123,19 @@ pub struct SamlSettings {
     /// Sign AuthnRequests with kernoid's SAML key (some providers require it).
     #[serde(default)]
     pub sign_requests: bool,
-    /// The provider's single logout service (HTTP-Redirect binding); without it, logging out ends kernoid's session
+    /// The provider's single logout service for the browser; without it, logging out ends kernoid's session
     /// only.
     #[serde(default)]
     pub slo_url: Option<String>,
+    /// How AuthnRequests travel to `sso_url`.
+    #[serde(default)]
+    pub sso_binding: Binding,
+    /// How logout messages travel to `slo_url`.
+    #[serde(default)]
+    pub slo_binding: Binding,
+    /// The provider's logout address for kernoid itself (SOAP): it hears of sessions that end without the browser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slo_soap_url: Option<String>,
 }
 
 impl IdpSettings {
@@ -200,8 +209,10 @@ async fn projection(connection: &mut PgConnection, events: &[Event]) -> std::res
                     "INSERT INTO identity_providers
                          (id, tenant_id, name, kind, issuer, client_id, scopes, domains, auto_create, auto_link,
                           saml_sso_url, saml_certificates, saml_email_attribute, saml_name_attribute, instance_id,
-                          sync_profile, saml_sign_requests, saml_slo_url, register)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
+                          sync_profile, saml_sign_requests, saml_slo_url, register, saml_sso_binding, saml_slo_binding,
+                          saml_slo_soap_url)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
+                             $20, $21, $22)",
                     id,
                     tenant,
                     settings.name,
@@ -221,6 +232,9 @@ async fn projection(connection: &mut PgConnection, events: &[Event]) -> std::res
                     saml.is_some_and(|saml| saml.sign_requests),
                     saml.and_then(|saml| saml.slo_url.as_deref()),
                     settings.register,
+                    saml.map(|saml| saml.sso_binding).unwrap_or_default().as_str(),
+                    saml.map(|saml| saml.slo_binding).unwrap_or_default().as_str(),
+                    saml.and_then(|saml| saml.slo_soap_url.as_deref()),
                 )
                 .execute(&mut *connection)
                 .await?;
@@ -231,7 +245,8 @@ async fn projection(connection: &mut PgConnection, events: &[Event]) -> std::res
                     "UPDATE identity_providers SET name = $2, issuer = $3, client_id = $4, scopes = $5, domains = $6,
                          auto_create = $7, auto_link = $8, kind = $9, saml_sso_url = $10, saml_certificates = $11,
                          saml_email_attribute = $12, saml_name_attribute = $13, sync_profile = $14,
-                         saml_sign_requests = $15, saml_slo_url = $16, register = $17
+                         saml_sign_requests = $15, saml_slo_url = $16, register = $17,
+                         saml_sso_binding = $18, saml_slo_binding = $19, saml_slo_soap_url = $20
                      WHERE id = $1",
                     id,
                     settings.name,
@@ -250,6 +265,9 @@ async fn projection(connection: &mut PgConnection, events: &[Event]) -> std::res
                     saml.is_some_and(|saml| saml.sign_requests),
                     saml.and_then(|saml| saml.slo_url.as_deref()),
                     settings.register,
+                    saml.map(|saml| saml.sso_binding).unwrap_or_default().as_str(),
+                    saml.map(|saml| saml.slo_binding).unwrap_or_default().as_str(),
+                    saml.and_then(|saml| saml.slo_soap_url.as_deref()),
                 )
                 .execute(&mut *connection)
                 .await?;
@@ -344,14 +362,14 @@ impl Oidc {
                         other => Ok(other.map(str::to_owned)),
                     }
                 };
-                let slo_url = match saml.slo_url.as_deref().map(str::trim).filter(|url| !url.is_empty()) {
-                    Some(url) => {
-                        let slo = Url::parse(url)
-                            .map_err(|e| refused(format!("the SLO URL is not a URL: {e}")).at("saml/slo_url"))?;
-                        crate::outbound::check_url(&slo, self.allow_private).map_err(refused).at("saml/slo_url")?;
-                        Some(slo.to_string())
-                    }
-                    None => None,
+                let address = |given: &Option<String>, member: &'static str| -> Result<Option<String>> {
+                    let Some(url) = given.as_deref().map(str::trim).filter(|url| !url.is_empty()) else {
+                        return Ok(None);
+                    };
+                    let url =
+                        Url::parse(url).map_err(|e| refused(format!("the SLO URL is not a URL: {e}")).at(member))?;
+                    crate::outbound::check_url(&url, self.allow_private).map_err(refused).at(member)?;
+                    Ok(Some(url.to_string()))
                 };
                 let checked = SamlSettings {
                     sso_url: sso.to_string(),
@@ -359,7 +377,10 @@ impl Oidc {
                     email_attribute: attribute(&saml.email_attribute, "saml/email_attribute")?,
                     name_attribute: attribute(&saml.name_attribute, "saml/name_attribute")?,
                     sign_requests: saml.sign_requests,
-                    slo_url,
+                    slo_url: address(&saml.slo_url, "saml/slo_url")?,
+                    sso_binding: saml.sso_binding,
+                    slo_binding: saml.slo_binding,
+                    slo_soap_url: address(&saml.slo_soap_url, "saml/slo_soap_url")?,
                 };
                 (entity, String::new(), Vec::new(), Some(checked))
             }
@@ -674,7 +695,7 @@ impl Oidc {
             r#"SELECT p.id, p.tenant_id, p.instance_id, p.name, p.issuer, p.client_id, p.scopes, p.domains,
                       p.auto_create, p.auto_link, p.active, p.kind, p.saml_sso_url, p.saml_certificates,
                       p.saml_email_attribute, p.saml_name_attribute, p.sync_profile, p.saml_sign_requests,
-                      p.saml_slo_url, p.register,
+                      p.saml_slo_url, p.register, p.saml_sso_binding, p.saml_slo_binding, p.saml_slo_soap_url,
                       EXISTS (SELECT 1 FROM identity_provider_secrets s WHERE s.idp_id = p.id) AS "has_secret!"
                FROM identity_providers p WHERE p.id = $1"#,
             idp,
@@ -704,6 +725,9 @@ impl Oidc {
                     name_attribute: row.saml_name_attribute,
                     sign_requests: row.saml_sign_requests,
                     slo_url: row.saml_slo_url,
+                    sso_binding: Binding::parse(&row.saml_sso_binding).unwrap_or_default(),
+                    slo_binding: Binding::parse(&row.saml_slo_binding).unwrap_or_default(),
+                    slo_soap_url: row.saml_slo_soap_url,
                 }),
             },
             has_secret: row.has_secret,

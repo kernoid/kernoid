@@ -1183,6 +1183,26 @@ async fn erase_rows(connection: &mut PgConnection, id: Uuid) -> std::result::Res
     sqlx::query!("DELETE FROM idp_sessions WHERE session_id IN (SELECT id FROM sessions WHERE account_id = $1)", id)
         .execute(&mut *connection)
         .await?;
+    // What SAML applications know it by, and logouts on their way there.
+    sqlx::query!(
+        "DELETE FROM saml_app_sessions WHERE session_id IN (SELECT id FROM sessions WHERE account_id = $1)",
+        id
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM saml_logout_notices WHERE session_id IN (SELECT id FROM sessions WHERE account_id = $1)",
+        id
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM saml_app_logouts WHERE sessions && ARRAY(SELECT id FROM sessions WHERE account_id = $1)",
+        id
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!("DELETE FROM saml_name_ids WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!(
         "UPDATE sessions SET terminated_at = coalesce(terminated_at, now()), client_address = NULL, user_agent = NULL
          WHERE account_id = $1",

@@ -19,6 +19,7 @@ pub(crate) mod logins;
 pub(crate) mod mail;
 pub(crate) mod projects;
 pub(crate) mod provisioning;
+pub(crate) mod saml_applications;
 pub(crate) mod service_accounts;
 pub(crate) mod tenant;
 pub(crate) mod webhooks;

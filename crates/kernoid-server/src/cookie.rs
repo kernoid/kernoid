@@ -114,6 +114,33 @@ pub(crate) fn login_browser(state: &AppState, headers: &HeaderMap, instance: &In
     Browser { secret: login(state, headers), own_page }
 }
 
+#[cfg(feature = "saml")]
+const SAML_SECURE_NAME: &str = "__Host-kernoid-saml";
+#[cfg(feature = "saml")]
+const SAML_PLAIN_NAME: &str = "kernoid-saml";
+
+#[cfg(feature = "saml")]
+fn saml_name(secure: bool) -> &'static str {
+    if secure { SAML_SECURE_NAME } else { SAML_PLAIN_NAME }
+}
+
+/// The cookie a login at a SAML application is bound to (KPR 0023, 7.3): its answer opens only in the browser that began
+/// it. The browser comes back from the login UI by an address, so `SameSite=Lax` lets it through.
+#[cfg(feature = "saml")]
+pub(crate) fn set_saml(state: &AppState, secret: &str) -> HeaderValue {
+    let secure = secure(state);
+    let attributes = if secure { "; Secure" } else { "" };
+    let seconds = 15 * 60;
+    let name = saml_name(secure);
+    let cookie = format!("{name}={secret}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{attributes}");
+    HeaderValue::from_str(&cookie).expect("a cookie header value")
+}
+
+#[cfg(feature = "saml")]
+pub(crate) fn saml(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    value(headers, |name| name == saml_name(secure(state)))
+}
+
 fn forged() -> Response {
     let problem = Problem::new(StatusCode::FORBIDDEN).detail(format!(
         "a change with the session cookie needs the {CSRF_HEADER} header and an Origin of this instance"

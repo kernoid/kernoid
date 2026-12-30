@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Decrypting an `EncryptedAssertion` (W3C XML Encryption 1.1, SAML 2.0 core 2.3.4) with kernoid's SAML keys, in the
+//! Decrypting – and, as an identity provider, making – an `EncryptedAssertion` (W3C XML Encryption 1.1, SAML 2.0 core 2.3.4) with kernoid's SAML keys, in the
 //! strict profile:
 //!
 //! - one `xenc:EncryptedData` of type Element (or no type), its cipher value inline (no CipherReference);
@@ -256,38 +256,51 @@ pub fn decrypt(doc: &Document, wrapper: NodeId, keys: &[SpKey], authenticated: b
     }
 }
 
-/// Encrypts `plaintext` for `certificate` as a provider would – for tests: AES-256-GCM (or AES-256-CBC with `cbc`),
-/// the key wrapped with `xmlenc#rsa-oaep-mgf1p`.
+/// Encrypts `plaintext` for the RSA key of `certificate`: AES-256-GCM, the content key wrapped with
+/// `xmlenc#rsa-oaep-mgf1p`, which every implementation of the standard has. An `EncryptedData` of type Element.
+pub fn encrypt(plaintext: &[u8], certificate: &[u8]) -> Result<String, SamlError> {
+    encrypt_with(plaintext, certificate, false)
+}
+
+/// As a provider may do it: with `cbc` in AES-256-CBC – for tests of what kernoid reads.
 #[cfg(test)]
 pub(crate) fn encrypt_for_tests(plaintext: &[u8], certificate: &[u8], cbc: bool) -> String {
+    encrypt_with(plaintext, certificate, cbc).unwrap()
+}
+
+fn encrypt_with(plaintext: &[u8], certificate: &[u8], cbc: bool) -> Result<String, SamlError> {
     use aws_lc_rs::cipher::{EncryptingKey, EncryptionContext};
-    let mut key = [0u8; 32];
-    rand::fill(&mut key).unwrap();
+    let failed = |_| SamlError("the assertion cannot be encrypted".into());
+    let not_rsa = |_| SamlError("the certificate to encrypt for has no RSA key".into());
+    let mut key = zeroize::Zeroizing::new([0u8; 32]);
+    rand::fill(&mut key[..]).map_err(failed)?;
     let cipher = if cbc {
         let mut iv = [0u8; 16];
-        rand::fill(&mut iv).unwrap();
+        rand::fill(&mut iv).map_err(failed)?;
         let pad = 16 - plaintext.len() % 16;
         let mut data = plaintext.to_vec();
         data.extend(std::iter::repeat_n(0xAB, pad - 1));
-        data.push(u8::try_from(pad).unwrap());
-        let encrypting = EncryptingKey::cbc(UnboundCipherKey::new(&AES_256, &key).unwrap()).unwrap();
-        encrypting.less_safe_encrypt(&mut data, EncryptionContext::Iv128(iv.into())).unwrap();
+        data.push(pad as u8);
+        let encrypting =
+            EncryptingKey::cbc(UnboundCipherKey::new(&AES_256, &key[..]).map_err(failed)?).map_err(failed)?;
+        encrypting.less_safe_encrypt(&mut data, EncryptionContext::Iv128(iv.into())).map_err(failed)?;
         [iv.as_slice(), &data].concat()
     } else {
         let mut iv = [0u8; 12];
-        rand::fill(&mut iv).unwrap();
-        let sealing = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM, &key).unwrap());
+        rand::fill(&mut iv).map_err(failed)?;
+        let sealing = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM, &key[..]).map_err(failed)?);
         let mut data = plaintext.to_vec();
         sealing
             .seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(iv), aead::Aad::empty(), &mut data)
-            .unwrap();
+            .map_err(failed)?;
         [iv.as_slice(), &data].concat()
     };
-    let public = super::keys::PublicKey::from_certificate(certificate).unwrap();
-    let public = rsa::OaepPublicEncryptingKey::new(rsa::PublicEncryptingKey::from_der(public.spki()).unwrap()).unwrap();
+    let public = super::keys::PublicKey::from_certificate(certificate)?;
+    let public = rsa::PublicEncryptingKey::from_der(public.spki()).map_err(not_rsa)?;
+    let public = rsa::OaepPublicEncryptingKey::new(public).map_err(failed)?;
     let mut wrapped = vec![0; public.ciphertext_size()];
-    let wrapped = public.encrypt(&rsa::OAEP_SHA1_MGF1SHA1, &key, &mut wrapped, None).unwrap().to_vec();
-    format!(
+    let wrapped = public.encrypt(&rsa::OAEP_SHA1_MGF1SHA1, &key[..], &mut wrapped, None).map_err(failed)?.to_vec();
+    Ok(format!(
         concat!(
             r#"<xenc:EncryptedData xmlns:xenc="http://www.w3.org/2001/04/xmlenc#" Type="http://www.w3.org/2001/04/xmlenc#Element">"#,
             r#"<xenc:EncryptionMethod Algorithm="{method}"/><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#">"#,
@@ -300,7 +313,7 @@ pub(crate) fn encrypt_for_tests(plaintext: &[u8], certificate: &[u8], cbc: bool)
         method = if cbc { AES256_CBC } else { AES256_GCM },
         key = STANDARD.encode(wrapped),
         data = STANDARD.encode(cipher),
-    )
+    ))
 }
 
 #[cfg(test)]

@@ -11,7 +11,9 @@ use kernoid_jobs::Backoff;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{Oidc, Result, internal, jwt, lifetime, random_secret};
+use kernoid_accounts::InstanceInfo;
+
+use crate::{Oidc, Result, flow::with_query, internal, jwt, lifetime, random_secret};
 
 /// How often a notification is tried before kernoid gives up.
 pub const ATTEMPTS: i32 = 8;
@@ -116,6 +118,24 @@ impl Oidc {
             }
         }
         Ok(result)
+    }
+
+    /// The front-channel logout addresses of the OpenID Connect applications a session logged in to, with `iss` and `sid`.
+    pub(crate) async fn frontchannel(&self, instance: &InstanceInfo, session: Uuid) -> Result<Vec<String>> {
+        let issuer = self.issuer(&instance.primary_domain);
+        let uris = sqlx::query_scalar!(
+            r#"SELECT a.frontchannel_logout_uri AS "uri!" FROM session_applications sa
+               JOIN applications a ON a.id = sa.application_id
+               JOIN sessions s ON s.id = sa.session_id
+               WHERE sa.session_id = $1 AND s.instance_id = $2 AND s.terminated_at IS NULL
+                 AND a.frontchannel_logout_uri IS NOT NULL"#,
+            session,
+            instance.id,
+        )
+        .fetch_all(self.pool())
+        .await
+        .map_err(internal)?;
+        uris.iter().map(|uri| with_query(uri, &[("iss", issuer.as_str()), ("sid", &session.to_string())])).collect()
     }
 
     /// Posts one logout token; any answer but 2xx is a failure (Back-Channel Logout 1.0, 2.8).

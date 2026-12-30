@@ -93,7 +93,7 @@ impl IdentityProvidersMutation {
             auto_link,
             sync_profile,
             register,
-            saml: saml.map(Into::into),
+            saml: saml.map(TryInto::try_into).transpose().map_err(oidc_error)?,
         };
         let state = context.data::<AppState>()?;
         let idp = state

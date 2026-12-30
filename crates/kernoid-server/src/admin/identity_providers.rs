@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, id, no_content, part, respond, respond_oidc,
-    show, tenant::TenantHeader,
+    saml_applications::binding, show, tenant::TenantHeader,
 };
 use crate::{AppState, CurrentInstance, Problem, errors::Answer, graphql::DateTime};
 use kernoid_accounts::AtMember;
@@ -58,7 +58,7 @@ pub(crate) struct ProviderView {
 #[graphql(name = "SamlSettings", input_name = "SamlInput")]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SamlView {
-    /// Where kernoid sends the AuthnRequest (HTTP-Redirect binding).
+    /// Where kernoid sends the AuthnRequest.
     sso_url: String,
     /// The provider's signing certificates, base64 DER (PEM is accepted too).
     certificates: Vec<String>,
@@ -68,21 +68,41 @@ pub(crate) struct SamlView {
     #[serde(default)]
     #[graphql(default)]
     sign_requests: bool,
-    /// The provider's single logout service (HTTP-Redirect binding).
+    /// How it goes there: `redirect` or `post`.
+    #[serde(default = "redirect")]
+    #[graphql(default_with = "redirect()")]
+    sso_binding: String,
+    /// The provider's single logout service for the browser.
     #[serde(default)]
     slo_url: Option<String>,
+    /// How logout messages go there: `redirect` or `post`.
+    #[serde(default = "redirect")]
+    #[graphql(default_with = "redirect()")]
+    slo_binding: String,
+    /// The provider's logout address for kernoid itself (SOAP): it hears of sessions that end without the browser.
+    #[serde(default)]
+    slo_soap_url: Option<String>,
 }
 
-impl From<SamlView> for SamlSettings {
-    fn from(view: SamlView) -> Self {
-        Self {
+fn redirect() -> String {
+    "redirect".into()
+}
+
+impl TryFrom<SamlView> for SamlSettings {
+    type Error = OidcError;
+
+    fn try_from(view: SamlView) -> Result<Self, OidcError> {
+        Ok(Self {
             sso_url: view.sso_url,
             certificates: view.certificates,
             email_attribute: view.email_attribute,
             name_attribute: view.name_attribute,
             sign_requests: view.sign_requests,
             slo_url: view.slo_url,
-        }
+            sso_binding: binding(&view.sso_binding, "saml/sso_binding")?,
+            slo_binding: binding(&view.slo_binding, "saml/slo_binding")?,
+            slo_soap_url: view.slo_soap_url,
+        })
     }
 }
 
@@ -97,6 +117,9 @@ pub(crate) fn view(state: &AppState, instance: &InstanceInfo, info: IdpInfo) -> 
         name_attribute: saml.name_attribute,
         sign_requests: saml.sign_requests,
         slo_url: saml.slo_url,
+        sso_binding: saml.sso_binding.as_str().into(),
+        slo_binding: saml.slo_binding.as_str().into(),
+        slo_soap_url: saml.slo_soap_url,
     });
     ProviderView {
         instance_wide: info.tenant.is_none(),
@@ -230,7 +253,7 @@ pub(crate) async fn add(
         auto_link: body.auto_link,
         sync_profile: body.sync_profile,
         register: body.register,
-        saml: body.saml.map(Into::into),
+        saml: body.saml.map(TryInto::try_into).transpose()?,
     };
     let secret = body.client_secret.as_deref();
     let idp = state.oidc.admin_add_identity_provider(&admin, &settings, secret, body.instance_wide).await?;
@@ -295,7 +318,7 @@ pub(crate) async fn update(
         auto_link: change.auto_link,
         sync_profile: change.sync_profile,
         register: change.register,
-        saml: change.saml.map(Into::into),
+        saml: change.saml.map(TryInto::try_into).transpose()?,
         active: change.active,
     };
     state.oidc.admin_change_identity_provider(admin, idp, &update).await

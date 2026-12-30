@@ -39,6 +39,9 @@ pub use kernoid_auth::outbound;
 pub mod ldap;
 #[cfg(feature = "saml")]
 pub mod saml;
+pub mod saml_app;
+#[cfg(feature = "saml")]
+pub mod saml_idp;
 pub mod service;
 #[cfg(any(feature = "saml", feature = "eudi"))]
 pub mod xml;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Applications (OpenID Connect clients) of the tenant administered.
+//! Applications of the tenant administered: OpenID Connect clients, and services that speak SAML 2.0.
 
 use axum::{
     Json,
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, changed, id, listed, no_content, respond_oidc,
-    show, tenant::TenantHeader,
+    saml_applications::SamlAppView, show, tenant::TenantHeader,
 };
 use crate::{AppState, Problem, errors::Answer, etag, idempotency::once};
 use kernoid_accounts::AtMember;
@@ -25,7 +25,8 @@ pub(crate) fn kind(value: &str) -> Result<Kind, OidcError> {
     match value {
         "confidential" => Ok(Kind::Confidential),
         "public" => Ok(Kind::Public),
-        _ => Err(OidcError::InvalidRequest("an application is confidential or public".into())),
+        "saml" => Ok(Kind::Saml),
+        _ => Err(OidcError::InvalidRequest("an application is confidential, public or saml".into())),
     }
 }
 
@@ -35,7 +36,7 @@ pub(crate) struct ApplicationView {
     /// The `client_id`.
     id: String,
     name: String,
-    /// `confidential` or `public`.
+    /// `confidential`, `public` or `saml`.
     kind: String,
     project: Option<String>,
     redirect_uris: Vec<String>,
@@ -43,6 +44,9 @@ pub(crate) struct ApplicationView {
     mfa_required: bool,
     active: bool,
     options: OptionsView,
+    /// The settings of an application of kind `saml`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saml: Option<SamlAppView>,
 }
 
 /// What an application may do beyond the basic flow, and how it learns of logouts.
@@ -126,6 +130,7 @@ impl From<ApplicationInfo> for ApplicationView {
             mfa_required: application.mfa_required,
             active: application.active,
             options: application.options.into(),
+            saml: application.saml.map(Into::into),
         }
     }
 }
@@ -135,14 +140,18 @@ impl From<ApplicationInfo> for ApplicationView {
 pub(crate) struct NewApplication {
     project: String,
     name: String,
-    /// `confidential` (a server, with a secret) or `public` (browser and mobile apps, PKCE only).
+    /// `confidential` (a server, with a secret) or `public` (browser and mobile apps, PKCE only)
+    /// or `saml` (a service that speaks SAML 2.0, with `saml` and without redirect URIs).
     kind: String,
+    #[serde(default)]
     redirect_uris: Vec<String>,
     #[serde(default)]
     post_logout_redirect_uris: Vec<String>,
     /// For a confidential application: its secret, chosen by the caller instead of made by kernoid – 32 to 256 visible
     /// ASCII characters that look random.
     secret: Option<String>,
+    /// For an application of kind `saml`: its settings.
+    saml: Option<SamlAppView>,
 }
 
 #[derive(Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
@@ -183,6 +192,8 @@ pub(crate) struct ApplicationChange {
     /// Logins to it need a second factor, on top of the tenant's policy.
     mfa_required: Option<bool>,
     options: Option<OptionsView>,
+    /// The settings of an application of kind `saml`, replacing the earlier ones.
+    saml: Option<SamlAppView>,
 }
 
 impl ApplicationChange {
@@ -195,6 +206,7 @@ impl ApplicationChange {
             mfa_required: self.mfa_required,
             active: self.active,
             options: self.options.as_ref().map(OptionsView::options).transpose()?,
+            saml: self.saml.map(TryInto::try_into).transpose()?,
         })
     }
 }
@@ -245,6 +257,7 @@ pub(crate) async fn add(
         name: body.name,
         redirect_uris: body.redirect_uris,
         post_logout_redirect_uris: body.post_logout_redirect_uris,
+        saml: body.saml.map(TryInto::try_into).transpose()?,
     };
     let (application, created) = register(&state, &admin, &new).await?;
     let version = state.identity.version(admin.instance(), &Versioned::application(application)).await?;

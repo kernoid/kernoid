@@ -272,7 +272,7 @@ fn scopes(scope: &str) -> Option<Vec<String>> {
 }
 
 /// `uri` with `pairs` added to its query.
-fn with_query(uri: &str, pairs: &[(&str, &str)]) -> Result<String> {
+pub(crate) fn with_query(uri: &str, pairs: &[(&str, &str)]) -> Result<String> {
     if pairs.is_empty() {
         return Ok(uri.to_owned());
     }
@@ -523,7 +523,7 @@ impl Oidc {
         let issuer = self.issuer(&instance.primary_domain);
         let client_id = request.client_id.as_deref().ok_or(OidcError::InvalidClient)?;
         let application = self.application(Uuid::parse_str(client_id).map_err(|_| OidcError::InvalidClient)?).await?;
-        if application.instance != instance.id || !application.active {
+        if application.instance != instance.id || !application.active || application.kind == Kind::Saml {
             return Err(OidcError::InvalidClient);
         }
         let redirect_uri = request.redirect_uri.as_deref().ok_or(OidcError::InvalidRedirectUri)?;
@@ -643,7 +643,7 @@ impl Oidc {
     ) -> Result<String> {
         let session = self.identity.session(instance.id, session_token).await?;
         let request = sqlx::query!(
-            r#"SELECT application_id, redirect_uri, scopes, state, prompt, max_age, created_at,
+            r#"SELECT application_id, redirect_uri, scopes, state, prompt, max_age, created_at, saml_contexts,
                       device_code_hash IS NOT NULL AS "device!"
                FROM auth_requests
                WHERE id = $1 AND instance_id = $2 AND session_id IS NULL AND denied_at IS NULL AND expires_at > now()"#,
@@ -679,7 +679,12 @@ impl Oidc {
         {
             return Err(OidcError::LoginRequired);
         }
-        if self.identity.asks_factor(session.account.id, &session.checks, application.mfa_required).await? {
+        #[cfg(feature = "saml")]
+        let mfa_asked = crate::saml::idp::needs_second_factor(&request.saml_contexts);
+        #[cfg(not(feature = "saml"))]
+        let mfa_asked = !request.saml_contexts.is_empty();
+        let mfa_required = application.mfa_required || mfa_asked;
+        if self.identity.asks_factor(session.account.id, &session.checks, mfa_required).await? {
             return Err(OidcError::MfaRequired);
         }
         // A device's login is confirmed every time: the person may have been given a user code by someone else
@@ -710,7 +715,8 @@ impl Oidc {
             return Err(OidcError::ConfirmationRequired);
         }
 
-        let code = random_secret("kac1.")?;
+        let saml = application.kind == Kind::Saml;
+        let code = random_secret(if saml { "ksr1." } else { "kac1." })?;
         let mut tx = self.pool().begin().await.map_err(store)?;
         let taken = sqlx::query!(
             "UPDATE auth_requests SET session_id = $2,
@@ -754,6 +760,10 @@ impl Oidc {
         .map_err(store)?;
         tx.commit().await.map_err(store)?;
 
+        #[cfg(feature = "saml")]
+        if saml {
+            return self.saml_respond_url(instance, &application, &[("code", &code)]);
+        }
         let issuer = self.issuer(&instance.primary_domain);
         let mut pairs = vec![("code", code.as_str()), ("iss", issuer.as_str())];
         if let Some(state) = request.state.as_deref() {
@@ -829,6 +839,22 @@ impl Oidc {
         .rows_affected();
         if declined == 1 {
             return Ok(format!("{}/device#declined", self.login_url(instance)));
+        }
+        // A SAML application's: it is told by the Response the browser fetches next, which ends the request.
+        #[cfg(feature = "saml")]
+        if let Some(application) = sqlx::query_scalar!(
+            "SELECT application_id FROM auth_requests
+             WHERE id = $1 AND instance_id = $2 AND session_id IS NULL AND denied_at IS NULL AND expires_at > now()
+               AND browser_hash IS NOT NULL",
+            id,
+            instance.id,
+        )
+        .fetch_optional(self.pool())
+        .await
+        .map_err(store)?
+        {
+            let application = self.application(application).await?;
+            return self.saml_respond_url(instance, &application, &[("request", id), ("error", error)]);
         }
         let request = sqlx::query!(
             "UPDATE auth_requests SET expires_at = now()
@@ -1313,21 +1339,24 @@ impl Oidc {
         if let Some(session) = session {
             #[cfg(feature = "saml")]
             let saml = self.saml_session(session).await?;
-            let issuer = self.issuer(&instance.primary_domain);
-            let uris = sqlx::query_scalar!(
-                r#"SELECT a.frontchannel_logout_uri AS "uri!" FROM session_applications sa
-                   JOIN applications a ON a.id = sa.application_id
-                   JOIN sessions s ON s.id = sa.session_id
-                   WHERE sa.session_id = $1 AND s.instance_id = $2 AND s.terminated_at IS NULL
-                     AND a.frontchannel_logout_uri IS NOT NULL"#,
-                session,
-                instance.id,
-            )
-            .fetch_all(self.pool())
-            .await
-            .map_err(store)?;
-            for uri in uris {
-                frontchannel.push(with_query(&uri, &[("iss", issuer.as_str()), ("sid", &session.to_string())])?);
+            frontchannel = self.frontchannel(instance, session).await?;
+            // SAML applications the browser has to tell, in the same frames.
+            #[cfg(feature = "saml")]
+            {
+                let own = sqlx::query_scalar!(
+                    r#"SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND instance_id = $2 AND terminated_at IS NULL)
+                       AS "own!""#,
+                    session,
+                    instance.id,
+                )
+                .fetch_one(self.pool())
+                .await
+                .map_err(store)?;
+                let apps = if own { self.browser_apps(&[session]).await? } else { Vec::new() };
+                if !apps.is_empty() {
+                    let then = crate::saml_idp::Afterwards::default();
+                    (_, frontchannel) = self.keep_logout(instance, &[session], &apps, frontchannel, &then).await?;
+                }
             }
             let creator = client.map_or_else(|| "application".to_owned(), |client| format!("application:{client}"));
             self.identity.terminate_session_by_id(instance.id, session, &creator).await?;
@@ -1338,8 +1367,10 @@ impl Oidc {
             // A session from a SAML login: the browser logs out at the provider first, then goes on.
             #[cfg(feature = "saml")]
             if let Some(saml) = saml {
-                match self.saml_logout_url(instance, saml, redirect.as_deref()).await {
-                    Ok(Some(url)) => (redirect, at_provider) = (Some(url), true),
+                match self.saml_logout_step(instance, session, saml, redirect.as_deref()).await {
+                    Ok(Some(step)) => {
+                        (redirect, at_provider) = (Some(self.step_address(instance, step).await?), true);
+                    }
                     Ok(None) => {}
                     Err(error) => tracing::warn!(%error, "SAML single logout at end_session failed"),
                 }
@@ -1469,6 +1500,14 @@ impl Oidc {
                 .await
                 .map_err(store)?
                 .rows_affected();
+        sqlx::query!("DELETE FROM saml_app_logouts WHERE expires_at < now()")
+            .execute(self.pool())
+            .await
+            .map_err(store)?;
+        sqlx::query!("DELETE FROM saml_logout_notices WHERE created_at < now() - interval '7 days'")
+            .execute(self.pool())
+            .await
+            .map_err(store)?;
         // Digital credentials (KPR 0022): transactions, the wallets' tokens, nonces and proofs that ran out.
         #[cfg(feature = "eudi")]
         {

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Applications: the OpenID Connect clients of a tenant. A confidential application (a server) has a secret, shown
-//! once and stored as SHA-256; a public one (in the browser, on a phone) has none and relies on PKCE alone. Redirect
-//! URIs are matched exactly – no patterns, no prefixes; only the port of a loopback address is free (RFC 8252, 7.3).
+//! Applications: the OpenID Connect clients of a tenant, and the services that speak SAML 2.0 (KPR 0023, 7). A
+//! confidential application (a server) has a secret, shown once and stored as SHA-256; a public one (in the browser, on
+//! a phone) has none and relies on PKCE alone. Redirect URIs are matched exactly – no patterns, no prefixes; only the port of a loopback address is free (RFC 8252, 7.3).
+//! A SAML application has neither secret nor redirect URIs, and the OAuth 2.0 endpoints do not know it.
 
 use kernoid_store::events::{
     Error, Event, InlineFuture,
@@ -17,13 +18,15 @@ use kernoid_accounts::{
     page::{Page, Paged},
 };
 
-use crate::{Oidc, OidcError, Result, command_error, internal, lookup_hash, random_secret};
+use crate::{Oidc, OidcError, Result, command_error, internal, lookup_hash, random_secret, saml_app::SamlApp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Confidential,
     Public,
+    /// Speaks SAML 2.0.
+    Saml,
 }
 
 impl Kind {
@@ -31,6 +34,7 @@ impl Kind {
         match self {
             Kind::Confidential => "confidential",
             Kind::Public => "public",
+            Kind::Saml => "saml",
         }
     }
 }
@@ -47,6 +51,9 @@ pub enum ApplicationEvent {
         post_logout_redirect_uris: Vec<String>,
         /// The project it belongs to.
         project: Uuid,
+        /// For one that speaks SAML.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saml: Option<SamlApp>,
     },
     #[serde(rename = "application.renamed")]
     Renamed { name: String },
@@ -69,6 +76,8 @@ pub enum ApplicationEvent {
     Reactivated,
     #[serde(rename = "application.options_set")]
     OptionsSet { options: AppOptions },
+    #[serde(rename = "application.saml_set")]
+    SamlSet { saml: SamlApp },
     /// Gone with its secret, its tokens and the consents to it.
     #[serde(rename = "application.removed")]
     Removed,
@@ -127,6 +136,7 @@ pub struct Application {
     pub mfa_required: bool,
     pub active: bool,
     pub options: AppOptions,
+    pub saml: Option<SamlApp>,
 }
 
 impl Aggregate for Application {
@@ -135,7 +145,7 @@ impl Aggregate for Application {
 
     fn apply(&mut self, event: ApplicationEvent) {
         match event {
-            ApplicationEvent::Added { name, kind, redirect_uris, post_logout_redirect_uris, project } => {
+            ApplicationEvent::Added { name, kind, redirect_uris, post_logout_redirect_uris, project, saml } => {
                 *self = Self {
                     exists: true,
                     name,
@@ -146,6 +156,7 @@ impl Aggregate for Application {
                     mfa_required: false,
                     active: true,
                     options: AppOptions::default(),
+                    saml,
                 };
             }
             ApplicationEvent::Renamed { name } => self.name = name,
@@ -159,9 +170,19 @@ impl Aggregate for Application {
             ApplicationEvent::Deactivated => self.active = false,
             ApplicationEvent::Reactivated => self.active = true,
             ApplicationEvent::OptionsSet { options } => self.options = options,
+            ApplicationEvent::SamlSet { saml } => self.saml = Some(saml),
             ApplicationEvent::Removed => *self = Self::default(),
         }
     }
+}
+
+/// SAML settings as their column holds them.
+fn stored(saml: Option<&SamlApp>) -> std::result::Result<Option<serde_json::Value>, Error> {
+    saml.map(serde_json::to_value).transpose().map_err(|error| Error::Decode {
+        event_type: "application.saml_set".into(),
+        revision: 1,
+        message: error.to_string(),
+    })
 }
 
 async fn projection(connection: &mut PgConnection, events: &[Event]) -> std::result::Result<(), Error> {
@@ -173,11 +194,12 @@ async fn projection(connection: &mut PgConnection, events: &[Event]) -> std::res
             message: format!("application id: {error}"),
         })?;
         match ApplicationEvent::decode(&event.event_type, event.revision, event.payload.clone())? {
-            ApplicationEvent::Added { name, kind, redirect_uris, post_logout_redirect_uris, project } => {
+            ApplicationEvent::Added { name, kind, redirect_uris, post_logout_redirect_uris, project, saml } => {
                 sqlx::query!(
                     "INSERT INTO applications
-                         (id, tenant_id, instance_id, name, kind, redirect_uris, post_logout_redirect_uris, project_id)
-                     VALUES ($1, $2, (SELECT instance_id FROM tenants WHERE id = $2), $3, $4, $5, $6, $7)",
+                         (id, tenant_id, instance_id, name, kind, redirect_uris, post_logout_redirect_uris, project_id,
+                          saml_entity_id, saml)
+                     VALUES ($1, $2, (SELECT instance_id FROM tenants WHERE id = $2), $3, $4, $5, $6, $7, $8, $9)",
                     id,
                     tenant,
                     name,
@@ -185,6 +207,8 @@ async fn projection(connection: &mut PgConnection, events: &[Event]) -> std::res
                     &redirect_uris,
                     &post_logout_redirect_uris,
                     project,
+                    saml.as_ref().map(|saml| saml.entity_id.as_str()),
+                    stored(saml.as_ref())?,
                 )
                 .execute(&mut *connection)
                 .await?;
@@ -218,6 +242,16 @@ async fn projection(connection: &mut PgConnection, events: &[Event]) -> std::res
                 sqlx::query!("UPDATE applications SET mfa_required = $2 WHERE id = $1", id, required)
                     .execute(&mut *connection)
                     .await?;
+            }
+            ApplicationEvent::SamlSet { saml } => {
+                sqlx::query!(
+                    "UPDATE applications SET saml_entity_id = $2, saml = $3 WHERE id = $1",
+                    id,
+                    saml.entity_id,
+                    stored(Some(&saml))?,
+                )
+                .execute(&mut *connection)
+                .await?;
             }
             ApplicationEvent::Removed => {
                 sqlx::query!("DELETE FROM application_secrets WHERE application_id = $1", id)
@@ -303,6 +337,10 @@ fn checked_logout_uris(uris: &[String]) -> Result<Vec<String>> {
 
 /// Redirect URIs; a confidential application may have none – an API that only checks tokens (introspection).
 fn checked_uris(uris: &[String], kind: Kind) -> Result<Vec<String>> {
+    if kind == Kind::Saml && !uris.is_empty() {
+        let refused = OidcError::InvalidRequest("a SAML application has no redirect URIs".into());
+        return Err(refused.at("redirect_uris"));
+    }
     if uris.is_empty() && kind == Kind::Public {
         let refused = OidcError::InvalidRequest("a public application needs at least one redirect URI".into());
         return Err(refused.at("redirect_uris"));
@@ -330,6 +368,8 @@ pub struct ApplicationInfo {
     pub mfa_required: bool,
     pub active: bool,
     pub options: AppOptions,
+    /// The settings of one that speaks SAML.
+    pub saml: Option<SamlApp>,
 }
 
 /// An application to register.
@@ -342,6 +382,8 @@ pub struct NewApplication {
     pub post_logout_redirect_uris: Vec<String>,
     /// For a confidential one: the secret it already has elsewhere, in place of a generated one.
     pub secret: Option<ClientSecret>,
+    /// For one that speaks SAML, and only for that.
+    pub saml: Option<SamlApp>,
 }
 
 /// What [`Oidc::update_application`] changes; what is `None` stays.
@@ -354,6 +396,8 @@ pub struct ApplicationUpdate {
     pub mfa_required: Option<bool>,
     pub active: Option<bool>,
     pub options: Option<AppOptions>,
+    /// All of them; only for an application that speaks SAML.
+    pub saml: Option<SamlApp>,
 }
 
 /// A client secret someone chose, for example a tool that keeps both sides of a client in one place. It is stored as a
@@ -413,7 +457,55 @@ fn valid_application_name(name: &str) -> Result<String> {
 }
 
 fn kind(value: &str) -> Kind {
-    if value == "public" { Kind::Public } else { Kind::Confidential }
+    match value {
+        "public" => Kind::Public,
+        "saml" => Kind::Saml,
+        _ => Kind::Confidential,
+    }
+}
+
+/// The settings an application of `kind` gets, checked; only one that speaks SAML has some, and it must.
+fn checked_saml(kind: Kind, saml: Option<&SamlApp>, allow_private: bool) -> Result<Option<SamlApp>> {
+    let refused = |why: &str| Err(OidcError::InvalidRequest(why.to_owned()).at("saml"));
+    match (kind, saml) {
+        (Kind::Saml, None) => refused("a SAML application needs its SAML settings"),
+        (Kind::Saml, Some(saml)) => {
+            #[cfg(feature = "saml")]
+            return crate::saml_idp::checked(saml, allow_private).map(Some);
+            #[cfg(not(feature = "saml"))]
+            {
+                let _ = (saml, allow_private);
+                refused("this kernoid is built without SAML")
+            }
+        }
+        (_, Some(_)) => refused("only a SAML application has SAML settings"),
+        (_, None) => Ok(None),
+    }
+}
+
+fn no_logout_uris(uris: &[String]) -> Result<()> {
+    match uris {
+        [] => Ok(()),
+        _ => {
+            let refused = OidcError::InvalidRequest("a SAML application has no redirect URIs for logouts".into());
+            Err(refused.at("post_logout_redirect_uris"))
+        }
+    }
+}
+
+/// Two applications of a tenant with the same entity ID: a message could not tell which it means.
+fn entity_taken(error: OidcError) -> OidcError {
+    match &error {
+        OidcError::Internal(message) if message.contains("applications_saml_entity") => {
+            OidcError::InvalidRequest("the tenant has an application with this entity ID already".into())
+                .at("saml/entity_id")
+        }
+        _ => error,
+    }
+}
+
+fn read_saml(stored: Option<serde_json::Value>) -> Result<Option<SamlApp>> {
+    stored.map(serde_json::from_value).transpose().map_err(internal)
 }
 
 impl Oidc {
@@ -437,6 +529,7 @@ impl Oidc {
             redirect_uris: redirect_uris.to_vec(),
             post_logout_redirect_uris: post_logout_redirect_uris.to_vec(),
             secret: None,
+            saml: None,
         };
         self.register_application(tenant, &new, creator).await
     }
@@ -453,6 +546,10 @@ impl Oidc {
         self.identity.project_of(tenant, project).await.at("project")?;
         let redirect_uris = checked_uris(&new.redirect_uris, kind)?;
         let post_logout_redirect_uris = checked_logout_uris(&new.post_logout_redirect_uris)?;
+        if kind == Kind::Saml {
+            no_logout_uris(&post_logout_redirect_uris)?;
+        }
+        let saml = checked_saml(kind, new.saml.as_ref(), self.allow_private)?;
         let instance = self.identity.tenant_instance(tenant).await?;
         let id = Uuid::now_v7();
         let (secret, secret_hash) = match (kind, &new.secret) {
@@ -462,10 +559,11 @@ impl Oidc {
                 let hash = lookup_hash(&secret);
                 (Some(secret), Some(hash))
             }
-            (Kind::Public, Some(_)) => {
-                return Err(OidcError::InvalidRequest("a public application has no secret".into()).at("secret"));
+            (Kind::Public | Kind::Saml, Some(_)) => {
+                let why = "only a confidential application has a secret";
+                return Err(OidcError::InvalidRequest(why.into()).at("secret"));
             }
-            (Kind::Public, None) => (None, None),
+            (Kind::Public | Kind::Saml, None) => (None, None),
         };
         let store = inline(move |connection, events| {
             Box::pin(async move {
@@ -498,6 +596,7 @@ impl Oidc {
                         redirect_uris: redirect_uris.clone(),
                         post_logout_redirect_uris: post_logout_redirect_uris.clone(),
                         project,
+                        saml: saml.clone(),
                     }];
                     if kind == Kind::Confidential {
                         events.push(ApplicationEvent::SecretChanged);
@@ -507,7 +606,8 @@ impl Oidc {
                 store,
             )
             .await
-            .map_err(command_error)?;
+            .map_err(command_error)
+            .map_err(entity_taken)?;
         Ok((id, secret))
     }
 
@@ -540,6 +640,20 @@ impl Oidc {
         let redirect_uris = change.redirect_uris.as_deref().map(|uris| checked_uris(uris, info.kind)).transpose()?;
         let logout_uris = change.post_logout_redirect_uris.as_deref().map(checked_logout_uris).transpose()?;
         let options = change.options.as_ref().map(|o| checked_options(o, self.allow_private)).transpose()?;
+        if info.kind == Kind::Saml {
+            no_logout_uris(logout_uris.as_deref().unwrap_or_default())?;
+            // Tokens and OpenID Connect's logout: a SAML application has none of it, but may ask for consent.
+            if let Some(options) = &options
+                && *options != (AppOptions { consent_required: options.consent_required, ..AppOptions::default() })
+            {
+                let why = "of these options a SAML application has consent_required only";
+                return Err(OidcError::InvalidRequest(why.into()).at("options"));
+            }
+        }
+        let saml = match &change.saml {
+            Some(saml) => checked_saml(info.kind, Some(saml), self.allow_private)?,
+            None => None,
+        };
         self.application_command(application, creator, |state| {
             let mut events = Vec::new();
             if let Some(name) = name.as_ref().filter(|new| **new != state.name) {
@@ -560,6 +674,9 @@ impl Oidc {
             if let Some(options) = options.as_ref().filter(|new| **new != state.options) {
                 events.push(ApplicationEvent::OptionsSet { options: options.clone() });
             }
+            if let Some(saml) = saml.as_ref().filter(|new| state.saml.as_ref() != Some(*new)) {
+                events.push(ApplicationEvent::SamlSet { saml: saml.clone() });
+            }
             match (state.active, change.active) {
                 (true, Some(false)) => events.push(ApplicationEvent::Deactivated),
                 (false, Some(true)) => events.push(ApplicationEvent::Reactivated),
@@ -568,6 +685,7 @@ impl Oidc {
             Ok(events)
         })
         .await
+        .map_err(entity_taken)
     }
 
     /// Removes an application with its secret, tokens and the consents to it. Its id is never used again.
@@ -585,7 +703,7 @@ impl Oidc {
     ) -> Result<Option<String>> {
         let info = self.application(application).await?;
         if info.kind != Kind::Confidential {
-            return Err(OidcError::InvalidRequest("a public application has no secret".into()));
+            return Err(OidcError::InvalidRequest("only a confidential application has a secret".into()));
         }
         let secret = if chosen.is_none() { Some(random_secret("kcs1.")?) } else { None };
         let hash = match (chosen, &secret) {
@@ -627,7 +745,7 @@ impl Oidc {
     pub async fn application(&self, application: Uuid) -> Result<ApplicationInfo> {
         let row = sqlx::query!(
             "SELECT a.id, a.tenant_id, a.instance_id, a.builtin, a.name, a.kind, a.redirect_uris, a.post_logout_redirect_uris, a.project_id, a.mfa_required, a.active,
-                    a.access_token_format, a.offline_access, a.consent_required, a.backchannel_logout_uri, a.frontchannel_logout_uri
+                    a.access_token_format, a.offline_access, a.consent_required, a.backchannel_logout_uri, a.frontchannel_logout_uri, a.saml
              FROM applications a WHERE a.id = $1",
             application,
         )
@@ -658,6 +776,7 @@ impl Oidc {
                 backchannel_logout_uri: row.backchannel_logout_uri,
                 frontchannel_logout_uri: row.frontchannel_logout_uri,
             },
+            saml: read_saml(row.saml)?,
         })
     }
 
@@ -672,7 +791,7 @@ impl Oidc {
     pub async fn applications_page(&self, tenant: Uuid, page: &Page) -> Result<Paged<ApplicationInfo>> {
         let rows = sqlx::query!(
             "SELECT a.id, a.tenant_id, a.instance_id, a.builtin, a.name, a.kind, a.redirect_uris, a.post_logout_redirect_uris, a.project_id, a.mfa_required, a.active,
-                    a.access_token_format, a.offline_access, a.consent_required, a.backchannel_logout_uri, a.frontchannel_logout_uri
+                    a.access_token_format, a.offline_access, a.consent_required, a.backchannel_logout_uri, a.frontchannel_logout_uri, a.saml
              FROM applications a WHERE a.tenant_id = $1 AND ($2::uuid IS NULL OR a.id > $2) ORDER BY a.id LIMIT $3",
             tenant,
             page.after_id()?,
@@ -683,31 +802,34 @@ impl Oidc {
         .map_err(internal)?;
         let list = rows
             .into_iter()
-            .map(|row| ApplicationInfo {
-                id: row.id,
-                tenant: row.tenant_id,
-                builtin: row.builtin,
-                instance: row.instance_id,
-                name: row.name,
-                kind: kind(&row.kind),
-                redirect_uris: row.redirect_uris,
-                post_logout_redirect_uris: row.post_logout_redirect_uris,
-                project: row.project_id,
-                mfa_required: row.mfa_required,
-                active: row.active,
-                options: AppOptions {
-                    access_token_format: if row.access_token_format == "jwt" {
-                        TokenFormat::Jwt
-                    } else {
-                        TokenFormat::Opaque
+            .map(|row| {
+                Ok(ApplicationInfo {
+                    id: row.id,
+                    tenant: row.tenant_id,
+                    builtin: row.builtin,
+                    instance: row.instance_id,
+                    name: row.name,
+                    kind: kind(&row.kind),
+                    redirect_uris: row.redirect_uris,
+                    post_logout_redirect_uris: row.post_logout_redirect_uris,
+                    project: row.project_id,
+                    mfa_required: row.mfa_required,
+                    active: row.active,
+                    options: AppOptions {
+                        access_token_format: if row.access_token_format == "jwt" {
+                            TokenFormat::Jwt
+                        } else {
+                            TokenFormat::Opaque
+                        },
+                        offline_access: row.offline_access,
+                        consent_required: row.consent_required,
+                        backchannel_logout_uri: row.backchannel_logout_uri,
+                        frontchannel_logout_uri: row.frontchannel_logout_uri,
                     },
-                    offline_access: row.offline_access,
-                    consent_required: row.consent_required,
-                    backchannel_logout_uri: row.backchannel_logout_uri,
-                    frontchannel_logout_uri: row.frontchannel_logout_uri,
-                },
+                    saml: read_saml(row.saml)?,
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>>>()?;
         Ok(page.of(list, |item| item.id.to_string()))
     }
 
@@ -725,7 +847,7 @@ impl Oidc {
         }
         match (application.kind, secret) {
             (Kind::Public, None) => Ok(application),
-            (Kind::Public, Some(_)) => Err(OidcError::InvalidClient),
+            (Kind::Saml, _) | (Kind::Public, Some(_)) => Err(OidcError::InvalidClient),
             (Kind::Confidential, None) => Err(OidcError::InvalidClient),
             (Kind::Confidential, Some(secret)) => {
                 let stored = sqlx::query_scalar!(

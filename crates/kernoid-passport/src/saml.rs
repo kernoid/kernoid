@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! kernoid as a SAML 2.0 service provider (KPR 0023, 2): the AuthnRequest it sends (HTTP-Redirect binding, signed
+//! SAML 2.0. kernoid as a service provider (KPR 0023, 2) is here, as an identity provider in [`idp`]; what both send
+//! in [`send`]. As a service provider: the AuthnRequest it sends (HTTP-Redirect binding, signed
 //! if the provider wants it), the Response it accepts (HTTP-POST binding, the Assertion possibly encrypted), and single
-//! logout both ways (HTTP-Redirect binding).
+//! logout both ways.
 //!
 //! XML is kernoid's own, written from the W3C Recommendations and the SAML 2.0 specifications in a strict profile –
 //! this is the part of logging in where signatures are most easily got wrong, and part of the external audit before
@@ -33,6 +34,8 @@ use kernoid_codec::percent::form;
 
 pub(crate) use crate::xml::c14n;
 pub use crate::xml::{dom, keys};
+pub mod idp;
+pub mod send;
 pub mod xmldsig;
 pub mod xmlenc;
 
@@ -47,6 +50,8 @@ const BEARER: &str = "urn:oasis:names:tc:SAML:2.0:cm:bearer";
 const TRANSIENT: &str = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
 /// Largest SAML Response accepted, decoded.
 const MAX_RESPONSE: usize = 256 * 1024;
+/// Largest query with a message, still encoded.
+const MAX_QUERY: usize = 64 * 1024;
 /// Seconds of clock difference accepted.
 const LEEWAY: i64 = 120;
 /// The signature algorithm kernoid signs with.
@@ -68,8 +73,26 @@ fn fail<T>(message: impl Into<String>) -> Result<T, SamlError> {
 }
 
 /// Text for XML content and attribute values.
+///
+/// White space other than blanks is written as references, which no reader changes; characters XML does not have are left
+/// out.
 fn escape(value: &str) -> String {
-    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
+    let mut escaped = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            '\t' => escaped.push_str("&#x9;"),
+            '\n' => escaped.push_str("&#xA;"),
+            '\r' => escaped.push_str("&#xD;"),
+            '\0'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {}
+            c => escaped.push(c),
+        }
+    }
+    escaped
 }
 
 /// Loads a certificate given as base64 DER (with or without PEM armour).
@@ -165,106 +188,6 @@ fn redirect_url(
     Ok(url.into())
 }
 
-/// The URL that sends the browser to the provider with an AuthnRequest (HTTP-Redirect binding), signed if `key` is
-/// given.
-#[allow(clippy::too_many_arguments, reason = "the parts of one request")]
-pub fn authn_request_url(
-    sso_url: &str,
-    request_id: &str,
-    sp_entity_id: &str,
-    acs_url: &str,
-    relay_state: &str,
-    now: Timestamp,
-    key: Option<&SpKey>,
-) -> Result<String, SamlError> {
-    let request = format!(
-        concat!(
-            r#"<samlp:AuthnRequest xmlns:samlp="{protocol}" xmlns:saml="{assertion}" ID="{id}" Version="2.0" "#,
-            r#"IssueInstant="{instant}" Destination="{destination}" AssertionConsumerServiceURL="{acs}" "#,
-            r#"ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST">"#,
-            r#"<saml:Issuer>{issuer}</saml:Issuer><samlp:NameIDPolicy AllowCreate="true"/></samlp:AuthnRequest>"#
-        ),
-        protocol = PROTOCOL,
-        assertion = ASSERTION,
-        id = escape(request_id),
-        instant = now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        destination = escape(sso_url),
-        acs = escape(acs_url),
-        issuer = escape(sp_entity_id),
-    );
-    redirect_url(sso_url, "SAMLRequest", &request, Some(relay_state), key)
-}
-
-/// A LogoutRequest kernoid sends when someone logs out who logged in at the provider (HTTP-Redirect binding, signed).
-#[derive(Debug)]
-pub struct LogoutRequestOut<'a> {
-    pub slo_url: &'a str,
-    pub request_id: &'a str,
-    pub sp_entity_id: &'a str,
-    pub name_id: &'a str,
-    pub name_id_format: Option<&'a str>,
-    pub session_index: Option<&'a str>,
-    pub relay_state: &'a str,
-    pub now: Timestamp,
-}
-
-pub fn logout_request_url(request: &LogoutRequestOut<'_>, key: &SpKey) -> Result<String, SamlError> {
-    let format = request.name_id_format.map(|format| format!(r#" Format="{}""#, escape(format))).unwrap_or_default();
-    let index = request
-        .session_index
-        .map(|index| format!("<samlp:SessionIndex>{}</samlp:SessionIndex>", escape(index)))
-        .unwrap_or_default();
-    let xml = format!(
-        concat!(
-            r#"<samlp:LogoutRequest xmlns:samlp="{protocol}" xmlns:saml="{assertion}" ID="{id}" Version="2.0" "#,
-            r#"IssueInstant="{instant}" Destination="{destination}" Reason="{reason}">"#,
-            r#"<saml:Issuer>{issuer}</saml:Issuer><saml:NameID{format}>{name_id}</saml:NameID>{index}"#,
-            r#"</samlp:LogoutRequest>"#
-        ),
-        protocol = PROTOCOL,
-        assertion = ASSERTION,
-        id = escape(request.request_id),
-        instant = request.now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        destination = escape(request.slo_url),
-        reason = LOGOUT_USER,
-        issuer = escape(request.sp_entity_id),
-        format = format,
-        name_id = escape(request.name_id),
-        index = index,
-    );
-    redirect_url(request.slo_url, "SAMLRequest", &xml, Some(request.relay_state), Some(key))
-}
-
-/// kernoid's answer to a provider's LogoutRequest (HTTP-Redirect binding, signed).
-#[allow(clippy::too_many_arguments, reason = "the parts of one response")]
-pub fn logout_response_url(
-    slo_url: &str,
-    response_id: &str,
-    in_response_to: &str,
-    sp_entity_id: &str,
-    relay_state: Option<&str>,
-    now: Timestamp,
-    key: &SpKey,
-) -> Result<String, SamlError> {
-    let xml = format!(
-        concat!(
-            r#"<samlp:LogoutResponse xmlns:samlp="{protocol}" xmlns:saml="{assertion}" ID="{id}" Version="2.0" "#,
-            r#"IssueInstant="{instant}" Destination="{destination}" InResponseTo="{request}">"#,
-            r#"<saml:Issuer>{issuer}</saml:Issuer><samlp:Status><samlp:StatusCode Value="{success}"/></samlp:Status>"#,
-            r#"</samlp:LogoutResponse>"#
-        ),
-        protocol = PROTOCOL,
-        assertion = ASSERTION,
-        id = escape(response_id),
-        instant = now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        destination = escape(slo_url),
-        request = escape(in_response_to),
-        issuer = escape(sp_entity_id),
-        success = SUCCESS,
-    );
-    redirect_url(slo_url, "SAMLResponse", &xml, relay_state, Some(key))
-}
-
 /// A single logout message received in the HTTP-Redirect or the HTTP-POST binding.
 #[derive(Debug, Clone)]
 pub struct SloMessage {
@@ -285,9 +208,18 @@ enum Signed {
     None,
 }
 
-/// Reads a redirect-binding message from the raw (still URL-encoded) query.
+/// Reads a redirect-binding message from the raw (still URL-encoded) query. A parameter given twice is refused: what the
+/// signature covers and what is read must be the same.
 pub fn read_redirect(raw_query: &str) -> Result<SloMessage, SamlError> {
+    if raw_query.len() > MAX_QUERY {
+        return fail("the message is too large");
+    }
     let raw: Vec<(&str, &str)> = raw_query.split('&').filter_map(|pair| pair.split_once('=')).collect();
+    for name in ["SAMLRequest", "SAMLResponse", "RelayState", "SigAlg", "Signature"] {
+        if raw.iter().filter(|(key, _)| form::decode_component(key) == name).count() > 1 {
+            return fail(format!("the message has {name} twice"));
+        }
+    }
     let find = |name: &str| raw.iter().find(|(key, _)| *key == name).map(|(_, value)| *value);
     let decode = |value: &str| form::decode_component(value);
     let (request, message) = match (find("SAMLRequest"), find("SAMLResponse")) {
@@ -314,7 +246,8 @@ pub fn read_redirect(raw_query: &str) -> Result<SloMessage, SamlError> {
                 STANDARD.decode(decode(signature)).map_err(|_| SamlError("the signature is not base64".into()))?;
             Signed::Query(octets, algorithm, signature)
         }
-        _ => Signed::None,
+        (None, None) => Signed::None,
+        _ => return fail("the message has half a signature"),
     };
     Ok(SloMessage { request, xml, relay_state, signed })
 }
@@ -340,6 +273,19 @@ pub fn read_post(
 }
 
 impl SloMessage {
+    /// Whether it carries a signature, good or bad. A message in the address must not have one in its XML (SAML
+    /// Bindings, 3.4.4.1): kernoid would not check it, so it refuses the message.
+    pub fn is_signed(&self) -> Result<bool, SamlError> {
+        let doc = parse_message(&self.xml)?;
+        let in_xml = children(&doc, doc.root(), xmldsig::DSIG, "Signature").next().is_some();
+        match &self.signed {
+            Signed::Xml => Ok(in_xml),
+            Signed::Query(..) | Signed::None if in_xml => fail("a message in the address has a signature in its XML"),
+            Signed::Query(..) => Ok(true),
+            Signed::None => Ok(false),
+        }
+    }
+
     /// Whether one of the provider's certificates verifies the message's signature – over the query (redirect
     /// binding) or, enveloped, over the message's root element (POST binding); unsigned messages fail.
     pub fn verify(&self, certificates: &[Vec<u8>]) -> Result<(), SamlError> {
@@ -370,11 +316,21 @@ fn verify_root(xml: &str, certificates: &[Vec<u8>]) -> Result<(), SamlError> {
     }
 }
 
-/// What kernoid takes from a provider's LogoutRequest.
+/// Checks a signature of `element`, if there is one.
+fn verify_present(doc: &Document, element: NodeId, certificates: &[Vec<u8>]) -> Result<Outcome, SamlError> {
+    let keys: Vec<PublicKey> =
+        certificates.iter().filter_map(|certificate| PublicKey::from_certificate(certificate).ok()).collect();
+    xmldsig::verify(doc, element, &keys)
+}
+
+/// What kernoid takes from a LogoutRequest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogoutRequestIn {
     pub id: String,
     pub issuer: String,
+    /// When it was issued.
+    pub issued: Option<Timestamp>,
+    pub destination: bool,
     pub name_id: String,
     /// Empty: every session of the NameID.
     pub session_indexes: Vec<String>,
@@ -403,22 +359,34 @@ pub fn read_logout_request(xml: &str, slo_url: &str, now: Timestamp) -> Result<L
     let issuer = text(&doc, only_child(&doc, root, ASSERTION, "Issuer")?);
     let name_id = text(&doc, only_child(&doc, root, ASSERTION, "NameID")?);
     let session_indexes = children(&doc, root, PROTOCOL, "SessionIndex").map(|index| text(&doc, index)).collect();
-    Ok(LogoutRequestIn { id, issuer, name_id, session_indexes })
+    let issued = time(doc.attribute(root, "IssueInstant"))?;
+    let destination = doc.attribute(root, "Destination").is_some();
+    Ok(LogoutRequestIn { id, issuer, issued, destination, name_id, session_indexes })
 }
 
-/// What kernoid takes from a provider's LogoutResponse: whom it answers, from whom, and whether it succeeded.
-pub fn read_logout_response(xml: &str) -> Result<(String, String, bool), SamlError> {
+/// What kernoid takes from a LogoutResponse to `slo_url`: which request it answers, from whom, and whether it succeeded.
+pub fn read_logout_response(xml: &str, slo_url: &str) -> Result<(String, String, bool), SamlError> {
     let doc = parse_message(xml)?;
     let root = doc.root();
     if !element_named(&doc, root, PROTOCOL, "LogoutResponse") {
         return fail("this is not a LogoutResponse");
     }
+    if doc.attribute(root, "Destination").is_some_and(|destination| destination != slo_url) {
+        return fail("the response is meant for another service");
+    }
     let in_response_to =
         doc.attribute(root, "InResponseTo").ok_or_else(|| SamlError("the response answers nothing".into()))?;
     let issuer = text(&doc, only_child(&doc, root, ASSERTION, "Issuer")?);
-    let status = only_child(&doc, root, PROTOCOL, "Status")?;
-    let code = only_child(&doc, status, PROTOCOL, "StatusCode")?;
-    Ok((in_response_to.to_owned(), issuer, doc.attribute(code, "Value") == Some(SUCCESS)))
+    let done = read_status(&doc, root)?;
+    Ok((in_response_to.to_owned(), issuer, done))
+}
+
+/// Whether the status of a message is success – of all it was asked, not of a part.
+fn read_status(doc: &Document, message: NodeId) -> Result<bool, SamlError> {
+    let status = only_child(doc, message, PROTOCOL, "Status")?;
+    let code = only_child(doc, status, PROTOCOL, "StatusCode")?;
+    let partial = children(doc, code, PROTOCOL, "StatusCode").next().is_some();
+    Ok(doc.attribute(code, "Value") == Some(SUCCESS) && !partial)
 }
 
 /// kernoid's service provider metadata for an instance – to give a provider's administrator: its keys (for signed

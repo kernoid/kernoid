@@ -117,7 +117,7 @@ impl Oidc {
 
     /// The instance an administrator administers.
     #[cfg(feature = "saml")]
-    async fn admin_instance(&self, admin: &Admin) -> Result<kernoid_accounts::InstanceInfo> {
+    pub(crate) async fn admin_instance(&self, admin: &Admin) -> Result<kernoid_accounts::InstanceInfo> {
         let instances = self.identity.instances().await?;
         instances
             .into_iter()

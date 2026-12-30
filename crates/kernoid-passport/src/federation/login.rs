@@ -106,7 +106,7 @@ fn unreachable(idp: Uuid, error: &external::ExternalError) -> OidcError {
 }
 
 /// A cookie's value kernoid may have made: what [`random_secret`] returns.
-fn is_secret(value: &str) -> bool {
+pub(crate) fn is_secret(value: &str) -> bool {
     value.len() == 43 && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
@@ -266,17 +266,11 @@ impl Oidc {
             let (sp, acs) =
                 (self.saml_entity_id(&instance.primary_domain), self.saml_acs_url(&instance.primary_domain));
             let key = if saml.sign_requests { Some(self.saml_sp_key(instance).await?) } else { None };
-            let url = crate::saml::authn_request_url(
-                &saml.sso_url,
-                &request_id,
-                &sp,
-                &acs,
-                &state,
-                Timestamp::now(),
-                key.as_ref(),
-            )
-            .map_err(|e| refused(e.to_string()))?;
-            return self.started(instance, id, &url).await;
+            let request = crate::saml::send::authn_request(&saml.sso_url, &request_id, &sp, &acs, Timestamp::now());
+            let step = request
+                .step(&saml.sso_url, saml.sso_binding, Some(&state), key.as_ref())
+                .map_err(|e| refused(e.to_string()))?;
+            return self.started(instance, id, &step.to_text()).await;
         }
         let metadata = external::discover(&self.outbound, &info.settings.issuer, self.allow_private)
             .await

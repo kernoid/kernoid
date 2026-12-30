@@ -65,6 +65,8 @@ pub mod relay;
 pub mod removal;
 mod request_log;
 pub mod rewrap;
+#[cfg(feature = "saml")]
+mod saml;
 mod scim;
 mod services;
 mod sessions;
@@ -529,7 +531,12 @@ fn rest() -> OpenApiRouter<AppState> {
     #[cfg(feature = "saml")]
     let router = router
         .routes(routes!(admin::instance::saml_keys, admin::instance::add_saml_key))
-        .routes(routes!(admin::instance::activate_saml_key));
+        .routes(routes!(admin::instance::activate_saml_key))
+        // The tenant as the identity provider of its SAML applications.
+        .routes(routes!(admin::saml_applications::saml_idp))
+        .routes(routes!(admin::saml_applications::read_saml_metadata))
+        .routes(routes!(admin::saml_applications::saml_idp_keys, admin::saml_applications::add_saml_idp_key))
+        .routes(routes!(admin::saml_applications::activate_saml_idp_key));
     router
 }
 
@@ -793,7 +800,15 @@ pub fn router_with(state: AppState, modules: Router, transfers: Router, http: &H
     let protocol = protocol
         .route("/idp/saml/acs", post(federation::saml_acs))
         .route("/idp/saml/metadata", get(federation::saml_metadata))
-        .route("/idp/saml/slo", get(federation::saml_slo).post(federation::saml_slo_post));
+        .route("/idp/saml/slo", get(federation::saml_slo).post(federation::saml_slo_post))
+        // kernoid as the identity provider of a tenant (KPR 0023, 7).
+        .route("/saml/logout/{logout}", get(saml::logout))
+        .route("/saml/logout/{logout}/{step}", get(saml::logout_step))
+        .route("/saml/{tenant}", get(saml::metadata))
+        .route("/saml/{tenant}/sso", get(saml::sso).post(saml::sso_posted))
+        .route("/saml/{tenant}/slo", get(saml::slo).post(saml::slo_posted))
+        .route("/saml/{tenant}/respond", get(saml::respond))
+        .route("/saml/{tenant}/start/{application}", get(saml::start));
     // Wallets and verifiers anywhere call these – without cookies, with their own credentials (KPR 0022).
     #[cfg(feature = "eudi")]
     let protocol = protocol.merge(credentials::protocol().layer(

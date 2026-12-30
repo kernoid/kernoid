@@ -441,6 +441,7 @@ async fn an_application_is_removed_and_one_brings_its_secret(pool: PgPool) {
         redirect_uris: info.redirect_uris.clone(),
         post_logout_redirect_uris: Vec::new(),
         secret: Some(secret),
+        saml: None,
     };
     let tenant = info.tenant.unwrap();
     // A public application has none, and an unacceptable change changes nothing.

@@ -12,6 +12,8 @@ use super::{Round, Work};
 /// The kinds – and names of the schedules – of identity's work.
 pub const CLEAN_UP: &str = "kernoid.identity.clean_up";
 pub const LOGOUT_NOTIFICATIONS: &str = "kernoid.oidc.logout_notifications";
+/// Sessions that ended told to SAML applications and providers, by SOAP (KPR 0023, 8).
+pub const SAML_LOGOUTS: &str = "kernoid.saml.logouts";
 pub const ROTATE_KEYS: &str = "kernoid.oidc.rotate_keys";
 pub const ORDER_CERTIFICATES: &str = "kernoid.acme.order_certificates";
 /// Digital credentials' trusted lists (KPR 0022, 9.2), read when due.
@@ -30,7 +32,7 @@ pub struct IdentityWork {
 }
 
 impl IdentityWork {
-    /// Clean-up every ten minutes, logout notifications every five seconds, key rotation and certificates every hour,
+    /// Clean-up every ten minutes, logout notifications and SAML logouts every five seconds, key rotation and certificates every hour,
     /// trusted lists of digital credentials looked at every five minutes (each is read when it is due), credentials of
     /// inactive accounts revoked every minute.
     pub fn work(&self) -> Work {
@@ -44,6 +46,14 @@ impl IdentityWork {
             let oidc = oidc.clone();
             async move { logout_notifications(&oidc).await }
         });
+        #[cfg(feature = "saml")]
+        {
+            let oidc = self.oidc.clone();
+            work = work.every(SAML_LOGOUTS, "*/5 * * * * *", move |_| {
+                let oidc = oidc.clone();
+                async move { saml_logouts(&oidc).await }
+            });
+        }
         #[cfg(feature = "eudi")]
         {
             let oidc = self.oidc.clone();
@@ -131,6 +141,20 @@ pub async fn logout_notifications(oidc: &Oidc) -> Outcome {
             Outcome::Done
         }
         Err(error) => Outcome::error(format!("back-channel logout: {error}")),
+    }
+}
+
+/// SAML logout without a browser: queues and sends LogoutRequests.
+#[cfg(feature = "saml")]
+pub async fn saml_logouts(oidc: &Oidc) -> Outcome {
+    match oidc.deliver_saml_logouts(None).await {
+        Ok(done) => {
+            if done.delivered + done.failed > 0 {
+                tracing::info!(delivered = done.delivered, failed = done.failed, "SAML logout");
+            }
+            Outcome::Done
+        }
+        Err(error) => Outcome::error(format!("SAML logout: {error}")),
     }
 }
 

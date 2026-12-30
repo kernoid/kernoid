@@ -145,6 +145,15 @@ async fn a_deleted_tenant_leaves_nothing_and_its_neighbour_is_whole(pool: PgPool
             .await
             .unwrap();
         assert!(!project.is_nil());
+        sqlx::query!(
+            "INSERT INTO saml_keys (id, instance_id, tenant_id, state, private_sealed, certificate)
+             VALUES (gen_random_uuid(), $1, $2, 'active', '\\x00', '\\x00')",
+            instance,
+            world.tenant,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         // Its identity is a random UUID, and names nobody.
         let space = if world.tenant == gone.tenant { REMOVED_SPACE.to_owned() } else { format!("space of {marker}") };
         sqlx::query!(
@@ -181,6 +190,9 @@ async fn a_deleted_tenant_leaves_nothing_and_its_neighbour_is_whole(pool: PgPool
     gone.privacy.lift_hold(instance, gone.tenant, held, WHO).await.unwrap();
     remove(true).await.unwrap();
     assert!(matches!(remove(true).await, Err(IdentityError::NotFound(_))));
+    // What it signed with as an identity provider goes at once; the neighbour's stays.
+    let keys = sqlx::query_scalar!(r#"SELECT tenant_id AS "tenant!" FROM saml_keys WHERE tenant_id IS NOT NULL"#);
+    assert_eq!(keys.fetch_all(&pool).await.unwrap(), [neighbour.tenant]);
     assert!(matches!(identity.tenant_instance(gone.tenant).await, Err(IdentityError::NotFound(_))));
 
     // The same again at once, under the same names, while the first is still there to be erased.

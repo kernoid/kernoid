@@ -13,6 +13,7 @@ use kernoid_passport::{
     saml::{
         Expected,
         keys::{PublicKey, SigningKey},
+        send::Step,
         verify_response,
         xmldsig::{self, Style},
     },
@@ -215,6 +216,7 @@ async fn a_saml_login_creates_the_account_once(pool: PgPool) {
             name_attribute: None,
             sign_requests: false,
             slo_url: None,
+            ..SamlSettings::default()
         }),
     };
     let idp = oidc.add_identity_provider(tenant, &settings, None, "test").await.unwrap();
@@ -304,6 +306,14 @@ fn encrypt_assertion(response: &str, certificate: &[u8]) -> String {
 }
 
 /// A redirect-binding message as a provider sends it: deflated, base64, URL-encoded – signed with `signer` if given.
+/// The address of a step in the redirect binding.
+fn address(step: Step) -> String {
+    match step {
+        Step::Redirect(url) => url,
+        Step::Post(form) => panic!("{form:?}"),
+    }
+}
+
 fn redirect_query(parameter: &str, xml: &str, relay_state: &str, signer: Option<&Signer>) -> String {
     let encode = kernoid_codec::percent::form::encode_component;
     let deflated = kernoid_codec::deflate::deflate(xml.as_bytes());
@@ -354,6 +364,7 @@ async fn saml_setup(pool: &PgPool, sign_requests: bool) -> SamlSetup {
             name_attribute: None,
             sign_requests,
             slo_url: Some("https://idp.example/saml/slo".into()),
+            ..SamlSettings::default()
         }),
     };
     let idp = oidc.add_identity_provider(tenant, &settings, None, "test").await.unwrap();
@@ -466,10 +477,21 @@ async fn single_logout_both_ways(pool: PgPool) {
     let response = format!(
         r#"<samlp:LogoutResponse xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_lr1" Version="2.0" IssueInstant="2026-01-01T00:00:00Z" InResponseTo="{request_id}"><saml:Issuer>{IDP}</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status></samlp:LogoutResponse>"#
     );
-    let back = s.oidc.saml_slo(&s.instance, &redirect_query("SAMLResponse", &response, "logout", None)).await.unwrap();
+    // Unsigned, or signed by someone else, it says nothing.
+    for signer in [None, Some(&new_signer())] {
+        let query = redirect_query("SAMLResponse", &response, "logout", signer);
+        assert!(s.oidc.saml_slo(&s.instance, &query).await.is_err());
+    }
+    let query = redirect_query("SAMLResponse", &response, "logout", Some(&s.signer));
+    let back = s.oidc.saml_slo(&s.instance, &query).await.unwrap().map(address);
     assert_eq!(back.as_deref(), Some("https://login.firma.de/login/account"));
     // Once only.
-    assert!(s.oidc.saml_slo(&s.instance, &redirect_query("SAMLResponse", &response, "logout", None)).await.is_err());
+    assert!(
+        s.oidc
+            .saml_slo(&s.instance, &redirect_query("SAMLResponse", &response, "logout", Some(&s.signer)))
+            .await
+            .is_err()
+    );
 
     // Logging out at the provider: its signed LogoutRequest ends the sessions of that NameID.
     let session = saml_login(&s, |response| response).await;
@@ -484,7 +506,7 @@ async fn single_logout_both_ways(pool: PgPool) {
     let answer =
         s.oidc.saml_slo(&s.instance, &redirect_query("SAMLRequest", &request, "r", Some(&s.signer))).await.unwrap();
     assert!(s.identity.session(s.instance.id, &session.token).await.is_err(), "the session has ended");
-    let answer = answer.expect("a LogoutResponse to the provider");
+    let answer = address(answer.expect("a LogoutResponse to the provider"));
     let message = kernoid_passport::saml::read_redirect(url::Url::parse(&answer).unwrap().query().unwrap()).unwrap();
     message.verify(std::slice::from_ref(&key.certificate)).unwrap();
     assert!(!message.request && message.xml.contains(r#"InResponseTo="_idp-lo""#));
@@ -514,6 +536,7 @@ async fn single_logout_in_the_post_binding(pool: PgPool) {
     s.identity.session(s.instance.id, &session.token).await.unwrap();
     // Signed by the provider: the session ends, and kernoid answers in the redirect binding.
     let answer = s.oidc.saml_slo_message(&s.instance, post(&signed)).await.unwrap().expect("a LogoutResponse");
+    let answer = address(answer);
     assert!(s.identity.session(s.instance.id, &session.token).await.is_err(), "the session has ended");
     let message = kernoid_passport::saml::read_redirect(url::Url::parse(&answer).unwrap().query().unwrap()).unwrap();
     assert!(!message.request && message.xml.contains(r#"InResponseTo="_post-lo""#));
@@ -636,8 +659,12 @@ async fn an_application_logout_logs_out_at_the_provider_too(pool: PgPool) {
     let response = format!(
         r#"<samlp:LogoutResponse xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_lr2" Version="2.0" IssueInstant="2026-01-01T00:00:00Z" InResponseTo="{request_id}"><saml:Issuer>{IDP}</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status></samlp:LogoutResponse>"#
     );
-    let back = s.oidc.saml_slo(&s.instance, &redirect_query("SAMLResponse", &response, "logout", None)).await.unwrap();
-    assert_eq!(back.as_deref(), Some("https://app.firma.de/logged-out?state=bye"));
+    let back = s
+        .oidc
+        .saml_slo(&s.instance, &redirect_query("SAMLResponse", &response, "logout", Some(&s.signer)))
+        .await
+        .unwrap();
+    assert_eq!(back.map(address).as_deref(), Some("https://app.firma.de/logged-out?state=bye"));
 }
 
 /// `SessionNotOnOrAfter`: kernoid's session ends when the provider's does, however it came about – and never later.
@@ -674,6 +701,7 @@ async fn the_session_ends_with_the_one_at_the_provider(pool: PgPool) {
             name_attribute: None,
             sign_requests: false,
             slo_url: None,
+            ..SamlSettings::default()
         }),
     };
     let idp = oidc.add_identity_provider(tenant, &settings, None, "test").await.unwrap();

@@ -238,6 +238,8 @@ pub(crate) async fn clear_tenant(connection: &mut PgConnection, tenant: Uuid) ->
         "DELETE FROM projects WHERE tenant_id = $1",
         "DELETE FROM account_links WHERE idp_id IN (SELECT id FROM identity_providers WHERE tenant_id = $1)",
         "DELETE FROM identity_providers WHERE tenant_id = $1",
+        // What it signed with as an identity provider.
+        "DELETE FROM saml_keys WHERE tenant_id = $1",
         "DELETE FROM groups WHERE tenant_id = $1",
         // Digital credentials: what is issued stays on record until it is revoked and expired (KPR 0022, 10.4).
         "DELETE FROM credential_links WHERE tenant_id = $1",

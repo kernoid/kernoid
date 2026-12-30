@@ -5,7 +5,11 @@ use kernoid_accounts::InstanceInfo;
 #[cfg(feature = "saml")]
 use {
     super::{LOGIN_LIFETIME, refused},
-    crate::{internal, random_secret},
+    crate::{
+        internal, random_secret,
+        saml::send::{self, LogoutRequestOut, Step},
+        saml_idp::Afterwards,
+    },
     jiff::Timestamp,
     kernoid_accounts::IdentityError,
     uuid::Uuid,
@@ -31,15 +35,24 @@ impl Oidc {
     /// too.
     pub async fn logout(&self, instance: &InstanceInfo, token: &str) -> Result<Option<String>> {
         #[cfg(feature = "saml")]
-        let saml = {
+        {
             let session = self.identity.session(instance.id, token).await?;
-            self.saml_session(session.id).await?
-        };
-        self.identity.terminate_session(instance.id, token).await?;
-        #[cfg(feature = "saml")]
-        if let Some(saml) = saml {
-            return self.saml_logout_url(instance, saml, None).await;
+            let saml = self.saml_session(session.id).await?;
+            if !self.browser_apps(&[session.id]).await?.is_empty() {
+                let creator = format!("account:{}", session.account.id);
+                let return_to = format!("{}/logged-out", self.login_url(instance));
+                let then = Afterwards { return_to: Some(return_to), ..Afterwards::default() };
+                return self.log_out_everywhere(instance, &[session.id], &creator, then).await.map(Some);
+            }
+            self.identity.terminate_session(instance.id, token).await?;
+            if let Some(saml) = saml
+                && let Some(step) = self.saml_logout_step(instance, session.id, saml, None).await?
+            {
+                return self.step_address(instance, step).await.map(Some);
+            }
         }
+        #[cfg(not(feature = "saml"))]
+        self.identity.terminate_session(instance.id, token).await?;
         Ok(None)
     }
 
@@ -60,19 +73,22 @@ impl Oidc {
     /// Where to send the browser so that the person logs out at the SAML provider of an ended session, too: the
     /// provider's single logout service with kernoid's signed LogoutRequest – if the provider has one and is on.
     /// Once it answers, the browser goes on to `return_to`, else to the login UI.
-    pub(crate) async fn saml_logout_url(
+    pub(crate) async fn saml_logout_step(
         &self,
         instance: &InstanceInfo,
+        session: Uuid,
         saml: SamlSession,
         return_to: Option<&str>,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<Step>> {
         let info = self.identity_provider(saml.idp_id).await?;
-        let Some(slo_url) = info.settings.saml.as_ref().and_then(|settings| settings.slo_url.clone()) else {
+        let settings = info.settings.saml.as_ref().filter(|_| info.active);
+        let Some((slo_url, binding)) =
+            settings.and_then(|settings| Some((settings.slo_url.clone()?, settings.slo_binding)))
+        else {
             return Ok(None);
         };
-        if !info.active {
-            return Ok(None);
-        }
+        // Told through the browser, so not by the worker as well.
+        self.forget_saml_session(session).await?;
         let key = self.saml_sp_key(instance).await?;
         let request_id = random_secret("_")?;
         sqlx::query!(
@@ -88,23 +104,36 @@ impl Oidc {
         .await
         .map_err(internal)?;
         let sp = self.saml_entity_id(&instance.primary_domain);
-        let request = crate::saml::LogoutRequestOut {
-            slo_url: &slo_url,
+        let request = LogoutRequestOut {
+            destination: &slo_url,
             request_id: &request_id,
-            sp_entity_id: &sp,
+            issuer: &sp,
             name_id: &saml.name_id,
             name_id_format: saml.name_id_format.as_deref(),
             session_index: saml.session_index.as_deref(),
-            relay_state: "logout",
+            by_person: true,
             now: Timestamp::now(),
         };
-        crate::saml::logout_request_url(&request, &key).map(Some).map_err(|e| refused(e.to_string()))
+        send::logout_request(&request)
+            .step(&slo_url, binding, Some("logout"), Some(&key))
+            .map(Some)
+            .map_err(|e| refused(e.to_string()))
+    }
+
+    #[cfg(feature = "saml")]
+    /// The provider knows that this session has ended, or is being told in another way.
+    async fn forget_saml_session(&self, session: Uuid) -> Result<()> {
+        sqlx::query!("DELETE FROM idp_sessions WHERE session_id = $1", session)
+            .execute(self.pool())
+            .await
+            .map(drop)
+            .map_err(internal)
     }
 
     #[cfg(feature = "saml")]
     /// kernoid's single logout service at `/idp/saml/slo` in the HTTP-Redirect binding, given the raw query; see
     /// [`Oidc::saml_slo_message`].
-    pub async fn saml_slo(&self, instance: &InstanceInfo, raw_query: &str) -> Result<Option<String>> {
+    pub async fn saml_slo(&self, instance: &InstanceInfo, raw_query: &str) -> Result<Option<Step>> {
         let message = crate::saml::read_redirect(raw_query).map_err(|e| refused(e.to_string()))?;
         self.saml_slo_message(instance, message).await
     }
@@ -112,8 +141,8 @@ impl Oidc {
     #[cfg(feature = "saml")]
     /// kernoid's single logout service, for a message in either binding:
     /// - a provider's **LogoutRequest** – signed, or refused – ends the sessions of that NameID (and SessionIndex),
-    ///   and kernoid answers with its signed LogoutResponse (HTTP-Redirect binding);
-    /// - a provider's **LogoutResponse** to kernoid's request sends the browser on: to the application that asked to
+    ///   and kernoid answers with its signed LogoutResponse;
+    /// - a provider's **LogoutResponse** to kernoid's request – signed, or refused – sends the browser on: to the application that asked to
     ///   log out (OpenID Connect), else to the login UI.
     ///
     /// Returns where to send the browser, or – with no address to answer – `None`.
@@ -121,15 +150,18 @@ impl Oidc {
         &self,
         instance: &InstanceInfo,
         message: crate::saml::SloMessage,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<Step>> {
         let slo_here = self.saml_slo_url(&instance.primary_domain);
         if !message.request {
-            let (in_response_to, issuer, _) = crate::aside(move || crate::saml::read_logout_response(&message.xml))
-                .await?
-                .map_err(|e| refused(e.to_string()))?;
+            let (message, answer) = crate::aside(move || {
+                let answer = crate::saml::read_logout_response(&message.xml, &slo_here);
+                (message, answer)
+            })
+            .await?;
+            let (in_response_to, issuer, _) = answer.map_err(|e| refused(e.to_string()))?;
             let logout = sqlx::query!(
-                "DELETE FROM saml_logouts WHERE request_id = $1 AND instance_id = $2 AND expires_at > now()
-                 RETURNING idp_id, return_to",
+                "SELECT idp_id, return_to FROM saml_logouts
+                 WHERE request_id = $1 AND instance_id = $2 AND expires_at > now()",
                 in_response_to,
                 instance.id,
             )
@@ -141,7 +173,16 @@ impl Oidc {
             if info.settings.issuer != issuer {
                 return Err(refused("the logout response comes from another provider"));
             }
-            return Ok(Some(logout.return_to.unwrap_or_else(|| format!("{}/account", self.login_url(instance)))));
+            let certificates = provider_certificates(&info);
+            crate::aside(move || message.is_signed().and_then(|_| message.verify(&certificates)))
+                .await?
+                .map_err(|_| refused("the logout response is not signed by the provider"))?;
+            sqlx::query!("DELETE FROM saml_logouts WHERE request_id = $1", in_response_to)
+                .execute(self.pool())
+                .await
+                .map_err(internal)?;
+            let end = logout.return_to.unwrap_or_else(|| format!("{}/account", self.login_url(instance)));
+            return Ok(Some(Step::Redirect(end)));
         }
         let (message, request) = crate::aside(move || {
             let request = crate::saml::read_logout_request(&message.xml, &slo_here, Timestamp::now());
@@ -161,13 +202,7 @@ impl Oidc {
         let mut providers = Vec::new();
         for id in candidates {
             let info = self.identity_provider(id).await?;
-            let certificates: Vec<Vec<u8>> = info
-                .settings
-                .saml
-                .iter()
-                .flat_map(|saml| saml.certificates.iter())
-                .filter_map(|certificate| crate::saml::certificate(certificate).ok())
-                .collect();
+            let certificates = provider_certificates(&info);
             providers.push((info, certificates));
         }
         let (message, provider) = crate::aside(move || {
@@ -187,6 +222,26 @@ impl Oidc {
         .await
         .map_err(internal)?;
         let creator = format!("identity_provider:{}", info.id);
+        for session in &sessions {
+            self.forget_saml_session(*session).await?;
+        }
+        let answer = match info.settings.saml.as_ref().and_then(|saml| Some((saml.slo_url.clone()?, saml.slo_binding)))
+        {
+            Some((slo_url, binding)) => {
+                let key = self.saml_sp_key(instance).await?;
+                let sp = self.saml_entity_id(&instance.primary_domain);
+                let id = random_secret("_")?;
+                let answer = send::logout_response(&slo_url, &id, &request.id, &sp, false, Timestamp::now());
+                let relay_state = message.relay_state.as_deref();
+                Some(answer.step(&slo_url, binding, relay_state, Some(&key)).map_err(|e| refused(e.to_string()))?)
+            }
+            None => None,
+        };
+        // Applications that only the browser can tell are told on the way back to the provider.
+        if !self.browser_apps(&sessions).await?.is_empty() {
+            let then = Afterwards { next: answer, ..Afterwards::default() };
+            return self.log_out_everywhere(instance, &sessions, &creator, then).await.map(Step::Redirect).map(Some);
+        }
         for session in sessions {
             match self.identity.terminate_session_by_id(instance.id, session, &creator).await {
                 // Ended already: nothing to do.
@@ -194,19 +249,13 @@ impl Oidc {
                 Err(error) => return Err(error.into()),
             }
         }
-        let Some(slo_url) = info.settings.saml.as_ref().and_then(|saml| saml.slo_url.clone()) else { return Ok(None) };
-        let key = self.saml_sp_key(instance).await?;
-        let sp = self.saml_entity_id(&instance.primary_domain);
-        let response = crate::saml::logout_response_url(
-            &slo_url,
-            &random_secret("_")?,
-            &request.id,
-            &sp,
-            message.relay_state.as_deref(),
-            Timestamp::now(),
-            &key,
-        )
-        .map_err(|e| refused(e.to_string()))?;
-        Ok(Some(response))
+        Ok(answer)
     }
+}
+
+/// The certificates a provider signs with.
+#[cfg(feature = "saml")]
+fn provider_certificates(info: &super::IdpInfo) -> Vec<Vec<u8>> {
+    let given = info.settings.saml.iter().flat_map(|saml| saml.certificates.iter());
+    given.filter_map(|certificate| crate::saml::certificate(certificate).ok()).collect()
 }

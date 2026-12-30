@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `kernoid app`, `kernoid project`: OpenID Connect clients and the projects they belong to (KPR 0001).
+//! `kernoid app`, `kernoid project`: OpenID Connect clients, SAML services and the projects they belong to (KPR 0001).
 
 use std::collections::BTreeSet;
 
 use kernoid_accounts::app_login::AppLogins;
 use kernoid_config::Config;
 use kernoid_passport::application::{ApplicationUpdate, ClientSecret, Kind as AppKind, NewApplication};
-use kernoid_runtime::{error, format_err};
+use kernoid_runtime::{error, error::Context as _, format_err};
 use uuid::Uuid;
 
 use super::{OPERATOR, identity, oidc, read_password};
@@ -30,6 +30,27 @@ kernoid_runtime::commands! {
             /// Take the client secret from standard input instead of generating one: 32 to 256 random characters.
             #[arg(long)]
             secret_stdin: bool,
+        },
+        /// Register a service that speaks SAML 2.0 in PROJECT, from its metadata; prints its id and what the service needs
+        /// to know of the tenant.
+        AddSaml {
+            project: Uuid,
+            #[arg(long)]
+            name: String,
+            /// A file with the service's metadata (XML); `-` reads standard input.
+            #[arg(long)]
+            metadata: std::path::PathBuf,
+        },
+        /// Print the SAML settings of an application as JSON.
+        ShowSaml {
+            application: Uuid,
+        },
+        /// Replace the SAML settings of an application by JSON as `show-saml` prints it.
+        SetSaml {
+            application: Uuid,
+            /// `-` reads standard input.
+            #[arg(long)]
+            settings: std::path::PathBuf,
         },
         /// Remove an application with its secret, its tokens and the consents to it.
         Remove {
@@ -123,6 +144,19 @@ kernoid_runtime::commands! {
     }
 }
 
+/// A file, or standard input for `-`.
+fn text(path: &std::path::Path) -> error::Result<String> {
+    if path.as_os_str() == "-" {
+        return std::io::read_to_string(std::io::stdin()).context("reading standard input");
+    }
+    std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+}
+
+pub(super) async fn instance_of(config: &Config, id: Uuid) -> error::Result<kernoid_accounts::InstanceInfo> {
+    let instances = identity(config).await?.instances().await?;
+    instances.into_iter().find(|info| info.id == id).ok_or_else(|| format_err!("no such instance"))
+}
+
 fn chosen_secret(from_stdin: bool) -> error::Result<Option<ClientSecret>> {
     Ok(if from_stdin { Some(ClientSecret::new(&read_password("Client secret: ")?)?) } else { None })
 }
@@ -134,12 +168,43 @@ pub(crate) async fn run(config: &Config, command: AppCommand) -> error::Result<(
             let kind = if public { AppKind::Public } else { AppKind::Confidential };
             let tenant = identity(config).await?.project(project).await?.tenant;
             let secret = chosen_secret(secret_stdin)?;
-            let new = NewApplication { project, name, kind, redirect_uris, post_logout_redirect_uris, secret };
+            let new =
+                NewApplication { project, name, kind, redirect_uris, post_logout_redirect_uris, secret, saml: None };
             let (id, secret) = oidc.register_application(tenant, &new, OPERATOR).await?;
             println!("client_id:     {id}");
             if let Some(secret) = secret {
                 println!("secret:        {secret}   (shown once)");
             }
+        }
+        AppCommand::AddSaml { project, name, metadata } => {
+            let tenant = identity(config).await?.project(project).await?.tenant;
+            let saml = oidc.read_saml_metadata(text(&metadata)?).await?;
+            let new = NewApplication {
+                project,
+                name,
+                kind: AppKind::Saml,
+                redirect_uris: Vec::new(),
+                post_logout_redirect_uris: Vec::new(),
+                secret: None,
+                saml: Some(saml),
+            };
+            let (id, _) = oidc.register_application(tenant, &new, OPERATOR).await?;
+            let instance = instance_of(config, oidc.application(id).await?.instance).await?;
+            let idp = oidc.saml_idp(&instance, tenant);
+            println!("application:   {id}");
+            println!("entity ID:     {}   (also the address of the metadata)", idp.entity_id);
+            println!("sign-on:       {}", idp.sso_url);
+            println!("logout:        {}", idp.slo_url);
+        }
+        AppCommand::ShowSaml { application } => {
+            let saml = oidc.application(application).await?.saml;
+            let saml = saml.ok_or_else(|| format_err!("this application does not speak SAML"))?;
+            println!("{}", serde_json::to_string_pretty(&saml)?);
+        }
+        AppCommand::SetSaml { application, settings } => {
+            let saml = serde_json::from_str(&text(&settings)?).context("reading the settings")?;
+            let change = ApplicationUpdate { saml: Some(saml), ..ApplicationUpdate::default() };
+            oidc.update_application(application, &change, OPERATOR).await?;
         }
         AppCommand::List { tenant } => {
             for app in oidc.applications(tenant).await? {

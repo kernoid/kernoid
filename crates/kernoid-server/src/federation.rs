@@ -108,6 +108,9 @@ pub(crate) async fn start_in_browser(
     let known = crate::cookie::login(&state, &headers);
     let started = state.oidc.idp_start(&instance, query.login.as_deref().unwrap_or(""), known.as_deref()).await;
     let mut response = match &started {
+        #[cfg(feature = "saml")]
+        Ok(start) => crate::saml::go_on(&start.url, &headers),
+        #[cfg(not(feature = "saml"))]
         Ok(start) => Redirect::to(&start.url).into_response(),
         Err(login_ui) => Redirect::to(login_ui).into_response(),
     };
@@ -233,10 +236,11 @@ pub(crate) async fn saml_metadata(
 pub(crate) async fn saml_slo(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
+    headers: HeaderMap,
     axum::extract::RawQuery(query): axum::extract::RawQuery,
 ) -> Response {
     match state.oidc.saml_slo(&instance, query.as_deref().unwrap_or("")).await {
-        Ok(Some(target)) => Redirect::to(&target).into_response(),
+        Ok(Some(step)) => crate::saml::take(step, &headers),
         Ok(None) => (StatusCode::OK, "Logged out.").into_response(),
         Err(error) => oidc::problem(error),
     }
@@ -246,11 +250,11 @@ pub(crate) async fn saml_slo(
 #[derive(Debug, Deserialize)]
 pub(crate) struct SloForm {
     #[serde(rename = "SAMLRequest")]
-    saml_request: Option<String>,
+    pub(crate) saml_request: Option<String>,
     #[serde(rename = "SAMLResponse")]
-    saml_response: Option<String>,
+    pub(crate) saml_response: Option<String>,
     #[serde(rename = "RelayState")]
-    relay_state: Option<String>,
+    pub(crate) relay_state: Option<String>,
 }
 
 #[cfg(feature = "saml")]
@@ -259,6 +263,7 @@ pub(crate) struct SloForm {
 pub(crate) async fn saml_slo_post(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
+    headers: HeaderMap,
     axum::Form(form): axum::Form<SloForm>,
 ) -> Response {
     let message = match kernoid_passport::saml::read_post(
@@ -272,7 +277,7 @@ pub(crate) async fn saml_slo_post(
         }
     };
     match state.oidc.saml_slo_message(&instance, message).await {
-        Ok(Some(target)) => Redirect::to(&target).into_response(),
+        Ok(Some(step)) => crate::saml::take(step, &headers),
         Ok(None) => (StatusCode::OK, "Logged out.").into_response(),
         Err(error) => oidc::problem(error),
     }

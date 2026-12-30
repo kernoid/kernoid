@@ -34,7 +34,11 @@ use crate::{Oidc, OidcError};
 
 pub use kernoid_auth::relying::Callback;
 pub use link::LinkProposal;
+#[cfg(feature = "saml")]
+pub(crate) use login::is_secret;
 pub use login::{Browser, IdpLoginResult, IdpStart};
+#[cfg(feature = "saml")]
+pub(crate) use saml_keys::Holder;
 #[cfg(feature = "saml")]
 pub use saml_keys::{SamlKeyInfo, under_main_key as saml_keys_under_main_key};
 pub use settings::{
@@ -84,7 +88,7 @@ pub struct IdpSummary {
     pub name: String,
 }
 
-fn refused(message: impl Into<String>) -> OidcError {
+pub(crate) fn refused(message: impl Into<String>) -> OidcError {
     OidcError::Identity(IdentityError::Refused(message.into()))
 }
 

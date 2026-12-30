@@ -21,22 +21,17 @@ ALTER TABLE auth_requests ADD COLUMN browser_hash bytea CHECK (length(browser_ha
 ALTER TABLE auth_requests ADD CONSTRAINT auth_requests_bound CHECK (code_challenge IS NOT NULL OR browser_hash IS NOT NULL);
 -- The AuthnRequest's ID; none for a login that began at kernoid.
 ALTER TABLE auth_requests ADD COLUMN saml_request_id text;
--- It asked for more than one factor.
-ALTER TABLE auth_requests ADD COLUMN saml_mfa boolean NOT NULL DEFAULT false;
+-- Which authentication contexts it takes, and whom it asks for, if it says so.
+ALTER TABLE auth_requests ADD COLUMN saml_contexts text[] NOT NULL DEFAULT '{}';
+ALTER TABLE auth_requests ADD COLUMN saml_subject text;
 
--- kernoid's keys as the identity provider of a tenant, as `saml_sp_keys` are its keys as a service provider.
-CREATE TABLE saml_idp_keys (
-    id             uuid        PRIMARY KEY,
-    tenant_id      uuid        NOT NULL REFERENCES tenants (id),
-    state          text        NOT NULL CHECK (state IN ('next', 'active', 'retired')),
-    private_sealed bytea       NOT NULL,
-    certificate    bytea       NOT NULL,
-    created_at     timestamptz NOT NULL DEFAULT now(),
-    state_since    timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX saml_idp_keys_by_tenant ON saml_idp_keys (tenant_id);
-CREATE UNIQUE INDEX saml_idp_keys_one_active ON saml_idp_keys (tenant_id) WHERE state = 'active';
-CREATE UNIQUE INDEX saml_idp_keys_one_next ON saml_idp_keys (tenant_id) WHERE state = 'next';
+-- kernoid's keys as the identity provider of a tenant stand beside its keys as a service provider, which have none.
+ALTER TABLE saml_sp_keys RENAME TO saml_keys;
+ALTER TABLE saml_keys ADD COLUMN tenant_id uuid REFERENCES tenants (id);
+DROP INDEX saml_sp_keys_one_active;
+DROP INDEX saml_sp_keys_one_next;
+CREATE UNIQUE INDEX saml_keys_one_active ON saml_keys (instance_id, tenant_id) NULLS NOT DISTINCT WHERE state = 'active';
+CREATE UNIQUE INDEX saml_keys_one_next ON saml_keys (instance_id, tenant_id) NULLS NOT DISTINCT WHERE state = 'next';
 
 -- Persistent name identifiers: random, one per account and application.
 CREATE TABLE saml_name_ids (
@@ -60,13 +55,18 @@ CREATE TABLE saml_app_sessions (
 CREATE INDEX saml_app_sessions_by_session ON saml_app_sessions (session_id);
 CREATE INDEX saml_app_sessions_by_name ON saml_app_sessions (application_id, name_id);
 
--- A logout in the browser under way: the application that asked for it, if one did, is answered at the end.
+-- A logout in the browser under way: the frames that tell applications of it, where the browser goes next, and at the
+-- end the application that asked for it, which is answered, or an address.
 CREATE TABLE saml_app_logouts (
     id             text        PRIMARY KEY,
-    tenant_id      uuid        NOT NULL REFERENCES tenants (id),
+    instance_id    uuid        NOT NULL REFERENCES instances (id),
+    sessions       uuid[]      NOT NULL,
+    frames         text[]      NOT NULL,
+    next           text,
     application_id uuid        REFERENCES applications (id) ON DELETE CASCADE,
     request_id     text,
     relay_state    text,
+    return_to      text,
     expires_at     timestamptz NOT NULL
 );
 CREATE INDEX saml_app_logouts_by_expiry ON saml_app_logouts (expires_at);
@@ -90,10 +90,13 @@ ALTER TABLE identity_providers ADD COLUMN saml_slo_binding text NOT NULL DEFAULT
     CHECK (saml_slo_binding IN ('redirect', 'post'));
 ALTER TABLE identity_providers ADD COLUMN saml_slo_soap_url text;
 
--- LogoutRequests the worker sends (SOAP) to a provider a session came from, or to an application it logged in to.
+-- LogoutRequests the worker sends (SOAP) to a provider a session came from, or to an application it logged in to;
+-- removed once delivered.
 CREATE TABLE saml_logout_notices (
     id              uuid        PRIMARY KEY,
     instance_id     uuid        NOT NULL REFERENCES instances (id),
+    -- The session that ended; it may be gone.
+    session_id      uuid        NOT NULL,
     idp_id          uuid        REFERENCES identity_providers (id) ON DELETE CASCADE,
     application_id  uuid        REFERENCES applications (id) ON DELETE CASCADE,
     name_id         text        NOT NULL,
@@ -102,11 +105,11 @@ CREATE TABLE saml_logout_notices (
     created_at      timestamptz NOT NULL DEFAULT now(),
     attempts        integer     NOT NULL DEFAULT 0,
     next_attempt_at timestamptz NOT NULL DEFAULT now(),
-    delivered_at    timestamptz,
     last_error      text,
     CONSTRAINT saml_logout_notices_one_receiver CHECK (num_nonnulls(idp_id, application_id) = 1)
 );
-CREATE INDEX saml_logout_notices_due ON saml_logout_notices (next_attempt_at) WHERE delivered_at IS NULL;
+CREATE INDEX saml_logout_notices_due ON saml_logout_notices (next_attempt_at);
+CREATE INDEX saml_logout_notices_by_session ON saml_logout_notices (session_id);
 
 -- Connected services --------------------------------------------------------------------------------------------------
 
@@ -225,7 +228,7 @@ BEGIN
     -- Credentials are set, replaced and removed.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON
         account_passwords, account_app_passwords, account_totp, account_passkeys, account_recovery_codes,
-        application_secrets, signing_keys, identity_provider_secrets, saml_sp_keys TO %I', runtime);
+        application_secrets, signing_keys, identity_provider_secrets, saml_keys TO %I', runtime);
     -- Secrets of service accounts are added and removed, and when one was last used is noted; the tokens they
     -- administer with are issued, revoked, and removed once expired.
     EXECUTE format('GRANT SELECT, INSERT, DELETE ON service_secrets, service_admin_tokens TO %I', runtime);
@@ -353,10 +356,10 @@ BEGIN
     -- Meeting rooms of the module jitsi are made and read, and removed with their tenant.
     EXECUTE format('GRANT SELECT, INSERT, DELETE ON jitsi_rooms TO %I', runtime);
 
-    -- kernoid as a SAML identity provider (KPR 0023, 7): keys are made and rotated, name identifiers made and removed with
+    -- kernoid as a SAML identity provider (KPR 0023, 7): name identifiers made and removed with
     -- their account or application; logins, logouts and notices of them come and go.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON
-        saml_idp_keys, saml_app_sessions, saml_app_logouts, saml_app_logout_requests, saml_logout_notices TO %I', runtime);
+        saml_app_sessions, saml_app_logouts, saml_app_logout_requests, saml_logout_notices TO %I', runtime);
     EXECUTE format('GRANT SELECT, INSERT, DELETE ON saml_name_ids TO %I', runtime);
     -- Connected services (KPR 0023, 9): read models of their events, their secrets, and the state of what is sent.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON

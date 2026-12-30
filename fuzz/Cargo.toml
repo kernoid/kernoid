@@ -24,7 +24,7 @@ kernoid-crypt = { path = "../kit/crypt", default-features = false, features = ["
 kernoid-sieve = { path = "../crates/kernoid-sieve" }
 kernoid-imap = { path = "../crates/kernoid-imap" }
 kernoid-smtp = { path = "../crates/kernoid-smtp" }
-kernoid-passport = { path = "../crates/kernoid-passport", features = ["ldap"] }
+kernoid-passport = { path = "../crates/kernoid-passport", features = ["ldap", "saml"] }
 kernoid-dav = { path = "../crates/kernoid-dav" }
 
 [profile.release]
@@ -239,6 +239,13 @@ bench = false
 [[bin]]
 name = "passport_ldap"
 path = "fuzz_targets/passport_ldap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "passport_saml"
+path = "fuzz_targets/passport_saml.rs"
 test = false
 doc = false
 bench = false

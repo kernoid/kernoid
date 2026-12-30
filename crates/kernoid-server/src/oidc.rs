@@ -314,7 +314,7 @@ const LOGGED_OUT: &str = "/login/logged-out";
 
 /// Front-channel logout (Front-Channel Logout 1.0, 3): a page that loads each application's logout URI in an
 /// invisible frame, then goes on to `next`. No script: the frames load on their own, a refresh moves on.
-fn frontchannel_page(headers: &HeaderMap, next: &str, uris: &[String]) -> Response {
+pub(crate) fn frontchannel_page(headers: &HeaderMap, next: &str, uris: &[String]) -> Response {
     let escape =
         |value: &str| value.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
     let origins: Vec<String> =
@@ -338,7 +338,13 @@ fn frontchannel_page(headers: &HeaderMap, next: &str, uris: &[String]) -> Respon
          <meta http-equiv=\"refresh\" content=\"2;url={next}\"></head>\
          <body><p>{text}</p><p><a href=\"{next}\">{go_on}</a></p>{frames}</body></html>"
     );
-    let policy = format!("default-src 'none'; frame-src {}; frame-ancestors 'none'", origins.join(" "));
+    let mut sources = origins.join(" ");
+    // A frame of kernoid's own goes on to the SAML service it tells, with an address or a form.
+    #[cfg(feature = "saml")]
+    if uris.iter().any(|uri| uri.contains("/saml/logout/")) {
+        sources.push_str(" https: http://localhost:* http://127.0.0.1:*");
+    }
+    let policy = format!("default-src 'none'; frame-src {sources}; frame-ancestors 'none'");
     let mut response = (no_store(), axum::response::Html(body)).into_response();
     let headers = response.headers_mut();
     if let Ok(value) = HeaderValue::from_str(&policy) {

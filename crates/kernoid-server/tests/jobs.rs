@@ -39,7 +39,8 @@ async fn identity_work_runs_as_scheduled_jobs(pool: PgPool) {
     jobs::put_schedules(&queue, work.work().schedules).await.unwrap();
     let names: Vec<String> = queue.schedules().await.unwrap().into_iter().map(|schedule| schedule.name).collect();
     #[cfg_attr(not(feature = "eudi"), allow(unused_mut))]
-    let mut expected = vec![jobs::CLEAN_UP, jobs::LOGOUT_NOTIFICATIONS, jobs::ROTATE_KEYS, "music.digest"];
+    let mut expected =
+        vec![jobs::CLEAN_UP, jobs::LOGOUT_NOTIFICATIONS, jobs::SAML_LOGOUTS, jobs::ROTATE_KEYS, "music.digest"];
     #[cfg(feature = "eudi")]
     expected.splice(0..0, [jobs::REVOKE_INACTIVE, jobs::TRUSTED_LISTS]);
     assert_eq!(names, expected);
