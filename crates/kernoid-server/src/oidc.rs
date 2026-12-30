@@ -324,14 +324,18 @@ fn frontchannel_page(headers: &HeaderMap, next: &str, uris: &[String]) -> Respon
         .map(|uri| format!("<iframe src=\"{}\" width=\"0\" height=\"0\" hidden></iframe>", escape(uri)))
         .collect();
     let next = escape(next);
-    // The language the browser asks for first, of the two the login pages have.
-    let german = headers
-        .get(header::ACCEPT_LANGUAGE)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|languages| languages.trim_start().to_ascii_lowercase().starts_with("de"));
-    let (lang, title, text, go_on) = match german {
-        true => ("de", "Abgemeldet", "Sie sind abgemeldet.", "Weiter"),
-        false => ("en", "Logged out", "You are logged out.", "Continue"),
+    // The language the browser asks for first, of the ones the login pages have.
+    let preferred = headers.get(header::ACCEPT_LANGUAGE).and_then(|value| value.to_str().ok()).and_then(|languages| {
+        languages.split(',').find_map(|entry| {
+            let tag = entry.split(';').next()?.trim().to_ascii_lowercase();
+            let primary = tag.split('-').next()?;
+            matches!(primary, "en" | "de" | "pl").then_some(primary.to_owned())
+        })
+    });
+    let (lang, title, text, go_on) = match preferred.as_deref() {
+        Some("de") => ("de", "Abgemeldet", "Sie sind abgemeldet.", "Weiter"),
+        Some("pl") => ("pl", "Wylogowano", "Wylogowano.", "Dalej"),
+        _ => ("en", "Logged out", "You are logged out.", "Continue"),
     };
     let body = format!(
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\"><title>{title}</title>\

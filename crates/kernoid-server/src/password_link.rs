@@ -98,31 +98,52 @@ pub(crate) async fn issue(state: &AppState, instance: &InstanceInfo, admin: &Adm
 async fn mail(state: &AppState, instance: &InstanceInfo, to: &LinkToSend, requested: bool) {
     let link = to.link.url(&state.oidc.login_url(instance));
     let place = state.place(&instance.primary_domain);
-    let (subject, text) = link_texts(german(&to.language), requested, &place, &link);
+    let (subject, text) = link_texts(mail_language(&to.language), requested, &place, &link);
     send(state, to.tenant, &to.email, subject, &text).await;
 }
 
-fn link_texts(german: bool, requested: bool, host: &str, link: &str) -> (&'static str, String) {
-    let subject = if german { "Neues Passwort festlegen" } else { "Set a new password" };
+fn link_texts(language: &str, requested: bool, host: &str, link: &str) -> (&'static str, String) {
+    let subject = match language {
+        "de" => "Neues Passwort festlegen",
+        "pl" => "Ustaw nowe hasło",
+        _ => "Set a new password",
+    };
     let minutes = password_link::REQUESTED_LIFETIME.as_mins();
     let hours = password_link::LIFETIME.as_hours();
-    let text = match (german, requested) {
-        (true, true) => format!(
+    let text = match (language, requested) {
+        ("de", true) => format!(
             "Für Ihr Konto bei {host} wurde ein neues Passwort angefordert. Mit diesem Link legen Sie es fest; er gilt \
              einmal und {minutes} Minuten:\r\n\r\n{link}\r\n\r\nWenn Sie das nicht waren, ignorieren Sie diese \
              Nachricht: Ihr Passwort bleibt, wie es ist.\r\n"
         ),
-        (true, false) => format!(
+        ("de", false) => format!(
             "Ihre Administration schickt Ihnen einen Link, mit dem Sie das Passwort Ihres Kontos bei {host} festlegen; \
              er gilt einmal und {hours} Stunden:\r\n\r\n{link}\r\n\r\nSolange Sie ihn nicht benutzen, bleibt alles, \
              wie es ist.\r\n"
         ),
-        (false, true) => format!(
+        ("pl", true) => format!(
+            "Dla Twojego konta w {host} poproszono o nowe hasło. Ustaw je za pomocą tego linku – działa raz i jest \
+             ważny przez {minutes} minut:\r\n\r\n{link}\r\n\r\nJeśli to nie Ty, zignoruj tę wiadomość: Twoje hasło \
+             pozostaje bez zmian.\r\n"
+        ),
+        ("pl", false) => {
+            let hours_word = match (hours % 10, hours % 100) {
+                (1, 1) if hours == 1 => "godzinę",
+                (2..=4, m) if !(12..=14).contains(&m) => "godziny",
+                _ => "godzin",
+            };
+            format!(
+                "Administrator wysłał Ci link do ustawienia hasła dla Twojego konta w {host}. Działa raz i jest ważny \
+                 przez {hours} {hours_word}:\r\n\r\n{link}\r\n\r\nDopóki z niego nie skorzystasz, nic się nie \
+                 zmienia.\r\n"
+            )
+        }
+        (_, true) => format!(
             "A new password was requested for your account at {host}. Set it with this link, which is good once and for \
              {minutes} minutes:\r\n\r\n{link}\r\n\r\nIf this was not you, ignore this message: your password stays as \
              it is.\r\n"
         ),
-        (false, false) => format!(
+        (_, false) => format!(
             "Your administrator sends you a link to set the password of your account at {host}. It is good once and for \
              {hours} hours:\r\n\r\n{link}\r\n\r\nAs long as you do not use it, everything stays as it is.\r\n"
         ),
@@ -149,27 +170,37 @@ pub(crate) async fn set(
     Ok(account.address)
 }
 
-pub(crate) fn german(language: &str) -> bool {
-    language == "de"
+pub(crate) fn mail_language(language: &str) -> &'static str {
+    match language {
+        "de" => "de",
+        "pl" => "pl",
+        _ => "en",
+    }
 }
 
-/// What the account is told, in German or English: subject and text.
-fn notice_texts(german: bool, host: &str) -> (&'static str, String) {
-    if german {
-        (
+/// What the account is told, in its language: subject and text.
+fn notice_texts(language: &str, host: &str) -> (&'static str, String) {
+    match language {
+        "de" => (
             "Ihr Passwort wurde geändert",
             format!(
                 "Das Passwort Ihres Kontos bei {host} wurde über einen einmaligen Link festgelegt. Alle Sitzungen sind \
                  beendet. Wenn Sie das nicht waren, wenden Sie sich sofort an Ihre Administration."
             ),
-        )
-    } else {
-        (
+        ),
+        "pl" => (
+            "Twoje hasło zostało zmienione",
+            format!(
+                "Hasło do Twojego konta w {host} zostało ustawione za pomocą jednorazowego linku. Wszystkie sesje \
+                 zostały zakończone. Jeśli to nie Ty, natychmiast skontaktuj się z administratorem."
+            ),
+        ),
+        _ => (
             "Your password was changed",
             format!(
                 "The password of your account at {host} was set with a one-time link. Every session has ended. If this was not you, contact your administrator at once."
             ),
-        )
+        ),
     }
 }
 
@@ -182,8 +213,8 @@ async fn tell(state: &AppState, account: Uuid, host: &str) -> Result<(), Identit
     let mut addresses: Vec<String> = state.identity.contact_email(account).await?.into_iter().collect();
     match &state.notify {
         Some(notify) => {
-            let texts = [("en", false), ("de", true)].map(|(language, german)| {
-                let (title, text) = notice_texts(german, host);
+            let texts = ["en", "de", "pl"].map(|language| {
+                let (title, text) = notice_texts(language, host);
                 (language.to_owned(), Texts { title: title.to_owned(), text, actions: Vec::new() })
             });
             let notice = NewNotice {
@@ -205,7 +236,7 @@ async fn tell(state: &AppState, account: Uuid, host: &str) -> Result<(), Identit
     if !state.sends_mail() {
         return Ok(());
     }
-    let (subject, text) = notice_texts(german(&language), host);
+    let (subject, text) = notice_texts(mail_language(&language), host);
     for address in addresses {
         send(state, info.tenant, &address, subject, &format!("{text}\r\n")).await;
     }
@@ -297,14 +328,16 @@ mod tests {
 
     #[test]
     fn the_messages_carry_the_link_and_how_long_it_lasts() {
-        for (german, requested, time) in [
-            (true, true, "30 Minuten"),
-            (true, false, "24 Stunden"),
-            (false, true, "30 minutes"),
-            (false, false, "24 hours"),
+        for (language, requested, time) in [
+            ("de", true, "30 Minuten"),
+            ("de", false, "24 Stunden"),
+            ("pl", true, "30 minut"),
+            ("pl", false, "24 godziny"),
+            ("en", true, "30 minutes"),
+            ("en", false, "24 hours"),
         ] {
             let (_, text) =
-                link_texts(german, requested, "login.firma.de", "https://login.firma.de/login/password#kpl1.x");
+                link_texts(language, requested, "login.firma.de", "https://login.firma.de/login/password#kpl1.x");
             assert!(
                 text.contains(time) && text.contains("\r\nhttps://login.firma.de/login/password#kpl1.x\r\n"),
                 "{text}"

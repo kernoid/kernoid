@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import source from "../src/errors.ts?raw";
 import { explain, JmapError, message, problemOf } from "../src/errors.js";
 import german from "../src/i18n.ts?raw";
+import polish from "../src/i18n-pl.ts?raw";
 
 const problem = (type: string, status: number, detail?: string) => problemOf(status, JSON.stringify({ type: `urn:kernoid:problem:${type}`, title: "Title", status, detail }));
 
@@ -43,9 +44,10 @@ describe("what the server refused", () => {
     expect(message(new Error("plain"))).toBe("plain");
   });
 
-  it("has a German text for every meaning", () => {
+  it("has a German and Polish text for every meaning", () => {
     const texts = [...source.matchAll(/\["([^"]+)"[,\]]/g)].map((match) => match[1] ?? "").filter((text) => text.includes(" "));
     expect(texts.length).toBeGreaterThan(30);
     expect(texts.filter((text) => !german.includes(`  "${text}": `))).toEqual([]);
+    expect(texts.filter((text) => !polish.includes(`  "${text}": `))).toEqual([]);
   });
 });

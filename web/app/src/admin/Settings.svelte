@@ -96,6 +96,7 @@
         options={[
           ["", t("English (default)")],
           ["de", "Deutsch"],
+          ["pl", "Polski"],
         ]}
       />
       <Buttons busy={action.busy} />

@@ -56,8 +56,8 @@ pub const WEBHOOK_PAUSED: &str = "webhook.paused";
 pub const TASK_ALERT: &str = "task.alert";
 
 /// What people choose a kind of kernoid's by.
-fn title(en: &str, de: &str) -> std::collections::BTreeMap<String, String> {
-    [("en".to_owned(), en.to_owned()), ("de".to_owned(), de.to_owned())].into()
+fn title(en: &str, de: &str, pl: &str) -> std::collections::BTreeMap<String, String> {
+    [("en".to_owned(), en.to_owned()), ("de".to_owned(), de.to_owned()), ("pl".to_owned(), pl.to_owned())].into()
 }
 
 /// kernoid's own kinds, declared at the start of the process (KPR 0019, Open questions). **OPEN:** shares, invitations
@@ -66,7 +66,7 @@ fn title(en: &str, de: &str) -> std::collections::BTreeMap<String, String> {
 pub fn kernoid_kinds() -> Vec<KindSpec> {
     let password_set = KindSpec {
         name: PASSWORD_SET.into(),
-        title: title("Your password was set anew", "Ihr Passwort wurde neu gesetzt"),
+        title: title("Your password was set anew", "Ihr Passwort wurde neu gesetzt", "Twoje hasło zostało zmienione"),
         channels: [Channel::Push, Channel::Mail].into(),
         delivery: Cadence::Now,
         urgency: Urgency::High,
@@ -75,12 +75,17 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
         group: [
             ("en".to_owned(), "{n} notices of new passwords".to_owned()),
             ("de".to_owned(), "{n} Hinweise auf neue Passwörter".to_owned()),
+            ("pl".to_owned(), "{n} powiadomień o nowych hasłach".to_owned()),
         ]
         .into(),
     };
     let link_arrivals = KindSpec {
         name: LINK_ARRIVALS.into(),
-        title: title("Files added through a link of yours", "Dateien, die über einen Ihrer Links hinzukamen"),
+        title: title(
+            "Files added through a link of yours",
+            "Dateien, die über einen Ihrer Links hinzukamen",
+            "Pliki dodane przez Twój link",
+        ),
         channels: [Channel::Push, Channel::Mail].into(),
         delivery: Cadence::Now,
         urgency: Urgency::Normal,
@@ -89,12 +94,17 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
         group: [
             ("en".to_owned(), "{n} notices of files added through links".to_owned()),
             ("de".to_owned(), "{n} Hinweise auf Dateien, die über Links hinzukamen".to_owned()),
+            ("pl".to_owned(), "{n} powiadomień o plikach dodanych przez linki".to_owned()),
         ]
         .into(),
     };
     let webhook_paused = KindSpec {
         name: WEBHOOK_PAUSED.into(),
-        title: title("A webhook gets nothing any more", "Ein Webhook erhält nichts mehr"),
+        title: title(
+            "A webhook gets nothing any more",
+            "Ein Webhook erhält nichts mehr",
+            "Webhook przestał otrzymywać zdarzenia",
+        ),
         channels: [Channel::Push, Channel::Mail].into(),
         delivery: Cadence::Now,
         urgency: Urgency::High,
@@ -103,12 +113,13 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
         group: [
             ("en".to_owned(), "{n} notices of webhooks no longer sent to".to_owned()),
             ("de".to_owned(), "{n} Hinweise auf Webhooks, an die nichts mehr gesendet wird".to_owned()),
+            ("pl".to_owned(), "{n} powiadomień o wstrzymanych webhookach".to_owned()),
         ]
         .into(),
     };
     let task_alert = KindSpec {
         name: TASK_ALERT.into(),
-        title: title("Reminders of tasks", "Erinnerungen an Aufgaben"),
+        title: title("Reminders of tasks", "Erinnerungen an Aufgaben", "Przypomnienia o zadaniach"),
         // The alert itself is pushed as such: here is the message that was asked for.
         channels: [Channel::Mail].into(),
         delivery: Cadence::Now,
@@ -118,6 +129,7 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
         group: [
             ("en".to_owned(), "{n} reminders of tasks".to_owned()),
             ("de".to_owned(), "{n} Erinnerungen an Aufgaben".to_owned()),
+            ("pl".to_owned(), "{n} przypomnień o zadaniach".to_owned()),
         ]
         .into(),
     };

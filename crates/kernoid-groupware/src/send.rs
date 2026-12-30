@@ -16,12 +16,19 @@ use crate::{
 /// The summary of the first event in an iTIP object, for the subject.
 fn title(ical: &Component, language: &str) -> String {
     ical.schedulable().find_map(|component| component.text("SUMMARY")).map_or_else(
-        || if language == "de" { "(ohne Titel)" } else { "(no title)" }.to_owned(),
+        || {
+            match language {
+                "de" => "(ohne Titel)",
+                "pl" => "(bez tytułu)",
+                _ => "(no title)",
+            }
+            .to_owned()
+        },
         |text| text.chars().take(200).collect(),
     )
 }
 
-/// The subject and text of the email, in the sender's language (`de`, else English).
+/// The subject and text of the email, in the sender's language (`de`, `pl`, else English).
 fn wording(summary: &ItipSummary, title: &str, from: &str, language: &str) -> (String, String) {
     if language == "de" {
         return match summary {
@@ -37,6 +44,23 @@ fn wording(summary: &ItipSummary, title: &str, from: &str, language: &str) -> (S
                     _ => ("Beantwortet", "beantwortet"),
                 };
                 (format!("{subject}: {title}"), format!("{from} hat „{title}“ {answer}."))
+            }
+        };
+    }
+    if language == "pl" {
+        return match summary {
+            ItipSummary::Invite => (format!("Zaproszenie: {title}"), format!("{from} zaprasza na „{title}”.")),
+            ItipSummary::Update => (format!("Zmieniono: {title}"), format!("{from} zmienia „{title}”.")),
+            ItipSummary::Cancel => (format!("Odwołano: {title}"), format!("{from} odwołuje „{title}”.")),
+            ItipSummary::Rsvp { part_stat } => {
+                let (subject, answer) = match part_stat.as_str() {
+                    "ACCEPTED" => ("Zaakceptowano", "akceptuje"),
+                    "DECLINED" => ("Odrzucono", "odrzuca"),
+                    "TENTATIVE" => ("Wstępnie zaakceptowano", "wstępnie akceptuje"),
+                    "DELEGATED" => ("Przekazano", "przekazuje"),
+                    _ => ("Odpowiedziano", "odpowiada na"),
+                };
+                (format!("{subject}: {title}"), format!("{from} {answer} „{title}”."))
             }
         };
     }
@@ -204,5 +228,10 @@ mod tests {
         );
         let declined = ItipSummary::Rsvp { part_stat: "DECLINED".into() };
         assert_eq!(wording(&declined, "Planung", "Bob", "de").0, "Abgelehnt: Planung");
+        assert_eq!(
+            wording(&invite, "Planowanie", "Alicja", "pl"),
+            ("Zaproszenie: Planowanie".to_owned(), "Alicja zaprasza na „Planowanie”.".to_owned())
+        );
+        assert_eq!(wording(&declined, "Planowanie", "Bob", "pl").0, "Odrzucono: Planowanie");
     }
 }

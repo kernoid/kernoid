@@ -2,6 +2,7 @@
 // The app's texts in German and English – the browser's language decides; English when it is neither.
 
 import { product } from "../../brand.js";
+import { pl } from "./i18n-pl.js";
 
 const de: Record<string, string> = {
   Mail: "E-Mail",
@@ -1526,14 +1527,26 @@ const de: Record<string, string> = {
   "Everybody's access to it, and links to its files": "Alle Zugriffe darauf und Links zu seinen Dateien",
 };
 
-const lang = (navigator.languages?.[0] ?? navigator.language ?? "en").toLowerCase().startsWith("de") ? "de" : "en";
+type Lang = "en" | "de" | "pl";
 
-export const locale = lang === "de" ? "de-DE" : "en-GB";
+function pick(): Lang {
+  for (const language of navigator.languages ?? [navigator.language]) {
+    const primary = (language ?? "").toLowerCase().split("-")[0];
+    if (primary === "de" || primary === "pl" || primary === "en") return primary;
+  }
+  return "en";
+}
+
+const lang: Lang = pick();
+
+export const locale = lang === "de" ? "de-DE" : lang === "pl" ? "pl-PL" : "en-GB";
+
+const dictionaries: Partial<Record<Lang, Record<string, string>>> = { de, pl };
 
 /** The text in the browser's language, with `{name}` replaced by `values.name` – and `{product}` by kernoid, or the
  * program it is built into, in what people without administration rights read. */
 export function t(text: string, values: Record<string, string | number> = {}): string {
-  const translated = lang === "de" ? (de[text] ?? text) : text;
+  const translated = dictionaries[lang]?.[text] ?? text;
   const all: Record<string, string | number> = { product, ...values };
   return translated.replace(/\{(\w+)\}/g, (whole, name: string) => (name in all ? String(all[name]) : whole));
 }

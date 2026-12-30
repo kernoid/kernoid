@@ -7,6 +7,10 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Added
+
+- Polish translation for the login UI (`/login`), web app (`/app`), emails, notices, calendar invitations and front-channel logout page (`en`, `de`, `pl`).
+
 ### Fixed
 
 - `kernoid-relay` told to stop in the moment it said that it is listening ended at once instead of in order.

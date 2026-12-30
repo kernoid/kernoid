@@ -9,7 +9,7 @@ export const client = new LoginClient({ cookies: true });
 
 /** A language by its own name. */
 export function languageName(code: string): string {
-  return ({ de: "Deutsch", en: "English" } as Record<string, string>)[code] ?? code;
+  return ({ de: "Deutsch", en: "English", pl: "Polski" } as Record<string, string>)[code] ?? code;
 }
 
 export interface AppPassword {

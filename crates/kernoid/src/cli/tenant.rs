@@ -115,7 +115,7 @@ kernoid_runtime::commands! {
             #[arg(long)]
             trash_days: Days,
         },
-        /// The language of the emails kernoid writes to accounts that chose none: en, de; `none` for English.
+        /// The language of the emails kernoid writes to accounts that chose none: en, de, pl; `none` for English.
         Language {
             tenant: Uuid,
             language: String,

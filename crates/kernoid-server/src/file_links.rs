@@ -417,8 +417,8 @@ pub async fn notify_arrivals(
 /// At most this many files are named in a notice; the rest are counted.
 const NOTICE_NAMES: usize = 50;
 
-/// A size for people; with a decimal comma in German.
-fn human_size(bytes: u64, german: bool) -> String {
+/// A size for people; with a decimal comma in German and Polish.
+fn human_size(bytes: u64, decimal_comma: bool) -> String {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut value = bytes as f64;
     let mut unit = 0;
@@ -428,12 +428,12 @@ fn human_size(bytes: u64, german: bool) -> String {
     }
     match unit {
         0 => format!("{bytes} B"),
-        _ if german => format!("{value:.1} {}", UNITS[unit]).replace('.', ","),
+        _ if decimal_comma => format!("{value:.1} {}", UNITS[unit]).replace('.', ","),
         _ => format!("{value:.1} {}", UNITS[unit]),
     }
 }
 
-/// The notice: which files came in, through the link to which folder – in the recipient's language (`de`, else
+/// The notice: which files came in, through the link to which folder – in the recipient's language (`de`, `pl`, else
 /// English).
 fn arrival_notice(
     host: &str,
@@ -441,7 +441,7 @@ fn arrival_notice(
     arrivals: &kernoid_accounts::file_link::LinkArrivals,
     language: &str,
 ) -> Vec<u8> {
-    let (subject, text) = arrival_texts(arrivals, language == "de", NOTICE_NAMES, "\r\n");
+    let (subject, text) = arrival_texts(arrivals, language, NOTICE_NAMES, "\r\n");
     kernoid_mime::MessageBuilder::new()
         .from(("kernoid".to_owned(), format!("mailer-daemon@{host}")))
         .to([to])
@@ -454,14 +454,15 @@ fn arrival_notice(
 /// The subject and text of a notice of arrivals, naming at most `names` files, its lines ended by `newline`.
 fn arrival_texts(
     arrivals: &kernoid_accounts::file_link::LinkArrivals,
-    german: bool,
+    language: &str,
     names: usize,
     newline: &str,
 ) -> (String, String) {
     let count = arrivals.files.len();
     let folder = &arrivals.folder;
-    let (subject, opening, more, closing) = if german {
-        (
+    let decimal_comma = matches!(language, "de" | "pl");
+    let (subject, opening, more, closing) = match language {
+        "de" => (
             format!("Dateien in „{folder}“ hinzugefügt"),
             match count {
                 1 => format!("Über Ihren Link zum Ordner „{folder}“ wurde eine Datei hinzugefügt:"),
@@ -469,9 +470,23 @@ fn arrival_texts(
             },
             format!("und {} weitere", count.saturating_sub(names)),
             "Sie liegen jetzt im Ordner. Einen Link entfernen Sie in der Web-App: Dateien, der Ordner, Link.",
-        )
-    } else {
-        (
+        ),
+        "pl" => {
+            let opening = match (count, count % 10, count % 100) {
+                (1, _, _) => format!("Przez Twój link do folderu „{folder}” dodano 1 plik:"),
+                (_, 2..=4, m) if !(12..=14).contains(&m) => {
+                    format!("Przez Twój link do folderu „{folder}” dodano {count} pliki:")
+                }
+                _ => format!("Przez Twój link do folderu „{folder}” dodano {count} plików:"),
+            };
+            (
+                format!("Dodano pliki w „{folder}”"),
+                opening,
+                format!("i jeszcze {}", count.saturating_sub(names)),
+                "Są już w folderze. Link możesz usunąć w aplikacji webowej: Pliki, ten folder, Link.",
+            )
+        }
+        _ => (
             format!("Files added to \"{folder}\""),
             match count {
                 1 => format!("1 file was added through your link to the folder \"{folder}\":"),
@@ -479,11 +494,11 @@ fn arrival_texts(
             },
             format!("and {} more", count.saturating_sub(names)),
             "They are in the folder now. A link can be removed in the web app: Files, the folder, Link.",
-        )
+        ),
     };
     let mut text = format!("{opening}{newline}{newline}");
     for (name, size) in arrivals.files.iter().take(names) {
-        text.push_str(&format!("  {name} ({}){newline}", human_size(*size, german)));
+        text.push_str(&format!("  {name} ({}){newline}", human_size(*size, decimal_comma)));
     }
     if count > names {
         text.push_str(&format!("  {more}{newline}"));
@@ -507,8 +522,8 @@ pub async fn notice_arrivals(
     for arrivals in identity.take_file_link_arrivals(quiet).await? {
         let recipient = arrivals.maker.unwrap_or(arrivals.owner);
         let mut texts = BTreeMap::new();
-        for (language, german) in [("en", false), ("de", true)] {
-            let (mut title, mut text) = arrival_texts(&arrivals, german, INBOX_NAMES, "\n");
+        for language in ["en", "de", "pl"] {
+            let (mut title, mut text) = arrival_texts(&arrivals, language, INBOX_NAMES, "\n");
             title = crate::notify::cut(title, kernoid_platform::notify::MAX_TITLE);
             text = crate::notify::cut(text, kernoid_platform::notify::MAX_TEXT);
             texts.insert(language.to_owned(), kernoid_platform::notify::Texts { title, text, actions: Vec::new() });
@@ -553,5 +568,10 @@ mod tests {
         let notice = String::from_utf8(arrival_notice("mx.firma.de", "bob@firma.de", &arrivals, "de")).unwrap();
         assert!(notice.contains("Subject: =?utf-8?"), "the German subject is encoded: {notice}");
         assert!(notice.contains("file 49.pdf (1,5 KiB)") && notice.contains("und 2 weitere"), "{notice}");
+        let (_, pl_text) = arrival_texts(&arrivals, "pl", NOTICE_NAMES, "\r\n");
+        assert!(pl_text.contains("52 pliki:"), "{pl_text}");
+        let notice = String::from_utf8(arrival_notice("mx.firma.de", "bob@firma.de", &arrivals, "pl")).unwrap();
+        assert!(notice.contains("Subject: =?utf-8?"), "the Polish subject is encoded: {notice}");
+        assert!(notice.contains("file 49.pdf (1,5 KiB)") && notice.contains("i jeszcze 2"), "{notice}");
     }
 }

@@ -105,7 +105,8 @@ pub(crate) struct Letter {
     pub entries: Vec<Entry>,
     /// The one-click unsubscribe link, for a mail of one kind that is not a security kind.
     pub unsubscribe: Option<String>,
-    pub german: bool,
+    /// BCP 47 primary tag (`"de"`, `"pl"`, else English).
+    pub language: String,
     /// kernoid's own look without one.
     pub head: Option<Letterhead>,
 }
@@ -128,14 +129,18 @@ pub(crate) fn escape(text: &str) -> String {
 
 impl Letter {
     pub fn write(self) -> Vec<u8> {
-        let (open, settings, off) = if self.german {
-            (
+        let (open, settings, off) = match self.language.as_str() {
+            "de" => (
                 "Öffnen",
                 "Diese Nachricht kommt nach Ihren Benachrichtigungs-Einstellungen.",
                 "Mails dieser Art abbestellen",
-            )
-        } else {
-            ("Open", "You get this message because of your notification settings.", "Stop mail of this kind")
+            ),
+            "pl" => (
+                "Otwórz",
+                "Otrzymujesz tę wiadomość zgodnie z Twoimi ustawieniami powiadomień.",
+                "Zrezygnuj z e-maili tego typu",
+            ),
+            _ => ("Open", "You get this message because of your notification settings.", "Stop mail of this kind"),
         };
         let mut text = String::new();
         let mut html = match &self.head {
@@ -219,7 +224,7 @@ mod tests {
                 actions: vec![],
             }],
             unsubscribe: Some("https://login.firma.example/notify/unsubscribe/abc".into()),
-            german: false,
+            language: "en".into(),
             head: None,
         };
         let raw = String::from_utf8(letter.write()).unwrap();

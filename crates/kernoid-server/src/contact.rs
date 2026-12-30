@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AppState, CurrentInstance, Problem,
-    password_link::german,
+    password_link::mail_language,
     sessions::{SessionToken, problem},
 };
 
@@ -84,7 +84,7 @@ async fn send(state: &AppState, instance: &InstanceInfo, token: &str) -> Result<
     }
     let to = state.identity.start_own_contact(instance.id, token).await?;
     let from = state.notification_from.clone().unwrap_or_default();
-    let (subject, text) = code_texts(german(&to.language), &state.place(&instance.primary_domain), &to.code);
+    let (subject, text) = code_texts(mail_language(&to.language), &state.place(&instance.primary_domain), &to.code);
     let message = state.letter(&from, &to.email, &subject, &text);
     if let Err(error) = state.mailer().send(Some(to.tenant), &from, &to.email, message).await {
         tracing::error!(error = error.text, "sending a code for a contact address");
@@ -95,26 +95,33 @@ async fn send(state: &AppState, instance: &InstanceInfo, token: &str) -> Result<
 
 /// Says to whom it may come unasked – anybody can have a provider name any address – that there is nothing to do, and
 /// not to pass the code on.
-fn code_texts(german: bool, host: &str, code: &str) -> (String, String) {
+fn code_texts(language: &str, host: &str, code: &str) -> (String, String) {
     let minutes = contact::LIFETIME.as_mins();
-    if german {
-        (
+    match language {
+        "de" => (
             format!("{code} – Ihr Code"),
             format!(
                 "Mit diesem Code bestätigen Sie auf Ihrer Kontoseite bei {host}, dass diese Adresse Ihnen gehört: \
                  {code}\r\n\r\nEr gilt {minutes} Minuten. Geben Sie ihn niemandem weiter. Wenn Sie ihn nicht angefordert \
                  haben, ignorieren Sie diese Nachricht: Dann ändert sich nichts.\r\n"
             ),
-        )
-    } else {
-        (
+        ),
+        "pl" => (
+            format!("{code} – Twój kod"),
+            format!(
+                "Wpisz ten kod na stronie swojego konta w {host}, aby potwierdzić, że ten adres należy do Ciebie: \
+                 {code}\r\n\r\nJest ważny przez {minutes} minut. Nikomu go nie przekazuj. Jeśli o niego nie prosiłeś, \
+                 zignoruj tę wiadomość – nic się wtedy nie zmieni.\r\n"
+            ),
+        ),
+        _ => (
             format!("{code} – your code"),
             format!(
                 "Enter this code on your account page at {host} to confirm that this address is yours: \
                  {code}\r\n\r\nIt is good for {minutes} minutes. Pass it on to nobody. If you did not ask for it, ignore \
                  this message: then nothing changes.\r\n"
             ),
-        )
+        ),
     }
 }
 
@@ -141,8 +148,8 @@ pub(crate) async fn confirm(
 mod tests {
     #[test]
     fn the_message_names_the_code_and_where_it_goes() {
-        for german in [false, true] {
-            let (subject, text) = super::code_texts(german, "id.example.org", "01234567");
+        for language in ["en", "de", "pl"] {
+            let (subject, text) = super::code_texts(language, "id.example.org", "01234567");
             assert!(subject.starts_with("01234567") && text.contains("01234567"), "{text}");
             assert!(text.contains("id.example.org") && text.contains(" 60 "), "{text}");
         }

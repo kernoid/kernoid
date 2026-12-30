@@ -62,7 +62,7 @@
     <Form
       submit={(field) =>
         void action.run(async () => {
-          const written = Object.fromEntries(["de", "en"].map((language) => [language, field(language)]).filter(([, text]) => text));
+          const written = Object.fromEntries(["de", "en", "pl"].map((language) => [language, field(language)]).filter(([, text]) => text));
           const body = { id: from?.id ?? field("id"), texts: { ...from?.texts, ...written }, covers: toList(field("covers")) };
           await need(admin.POST("/v1/privacy/consent-texts", { body }));
           writing = undefined;
@@ -79,6 +79,10 @@
       <label>
         <span>Deutsch</span>
         <textarea name="de" rows="6">{from?.texts.de ?? ""}</textarea>
+      </label>
+      <label>
+        <span>Polski</span>
+        <textarea name="pl" rows="6">{from?.texts.pl ?? ""}</textarea>
       </label>
       <Field label={t("Kinds of data and purposes it covers")} name="covers" value={from?.covers.join(", ") ?? ""} hint={t("comma-separated")} />
       <Buttons busy={action.busy} onCancel={() => (writing = undefined)} label={t("Publish")} />

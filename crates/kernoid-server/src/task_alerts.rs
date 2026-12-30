@@ -99,7 +99,7 @@ pub async fn push(web_push: &WebPush, payload: &Value) -> Result<(), AlertError>
 }
 
 fn notice(alert: &TaskAlert, text: &AlertText) -> NewNotice {
-    let texts = ["en", "de"].map(|language| (language.to_owned(), texts(text, language == "de")));
+    let texts = ["en", "de", "pl"].map(|language| (language.to_owned(), texts(text, language)));
     NewNotice {
         recipient: alert.person.to_string(),
         program: KERNOID.to_owned(),
@@ -111,24 +111,30 @@ fn notice(alert: &TaskAlert, text: &AlertText) -> NewNotice {
     }
 }
 
-fn texts(text: &AlertText, german: bool) -> Texts {
-    let title = match (text.title.as_str(), german) {
-        ("", false) => "Reminder of a task".to_owned(),
-        ("", true) => "Erinnerung an eine Aufgabe".to_owned(),
-        (title, false) => format!("Reminder: {title}"),
-        (title, true) => format!("Erinnerung: {title}"),
+fn texts(text: &AlertText, language: &str) -> Texts {
+    let title = match (text.title.as_str(), language) {
+        ("", "de") => "Erinnerung an eine Aufgabe".to_owned(),
+        ("", "pl") => "Przypomnienie o zadaniu".to_owned(),
+        ("", _) => "Reminder of a task".to_owned(),
+        (title, "de") => format!("Erinnerung: {title}"),
+        (title, "pl") => format!("Przypomnienie: {title}"),
+        (title, _) => format!("Reminder: {title}"),
     };
-    let when = text.when.as_ref().map(|(when, zone)| match (german, text.without_time) {
-        (false, false) => format!("{} ({zone})", when.strftime("%-d %B %Y, %H:%M")),
-        (false, true) => when.strftime("%-d %B %Y").to_string(),
-        (true, false) => format!("{} Uhr ({zone})", when.strftime("%d.%m.%Y, %H:%M")),
-        (true, true) => when.strftime("%d.%m.%Y").to_string(),
+    let when = text.when.as_ref().map(|(when, zone)| match (language, text.without_time) {
+        ("de", false) => format!("{} Uhr ({zone})", when.strftime("%d.%m.%Y, %H:%M")),
+        ("de", true) => when.strftime("%d.%m.%Y").to_string(),
+        ("pl", false) => format!("{} ({zone})", when.strftime("%d.%m.%Y, %H:%M")),
+        ("pl", true) => when.strftime("%d.%m.%Y").to_string(),
+        (_, false) => format!("{} ({zone})", when.strftime("%-d %B %Y, %H:%M")),
+        (_, true) => when.strftime("%-d %B %Y").to_string(),
     });
-    let body = match (when, german) {
-        (Some(when), false) => format!("The task is for {when}."),
-        (Some(when), true) => format!("Die Aufgabe ist für {when}."),
-        (None, false) => "You asked to be reminded of this task.".to_owned(),
-        (None, true) => "Du wolltest an diese Aufgabe erinnert werden.".to_owned(),
+    let body = match (when, language) {
+        (Some(when), "de") => format!("Die Aufgabe ist für {when}."),
+        (Some(when), "pl") => format!("Zadanie na {when}."),
+        (Some(when), _) => format!("The task is for {when}."),
+        (None, "de") => "Du wolltest an diese Aufgabe erinnert werden.".to_owned(),
+        (None, "pl") => "Poproszono o przypomnienie o tym zadaniu.".to_owned(),
+        (None, _) => "You asked to be reminded of this task.".to_owned(),
     };
     Texts { title: notify::cut(title, MAX_TITLE), text: body, actions: Vec::new() }
 }
@@ -141,14 +147,15 @@ mod tests {
     fn a_message_says_which_task_and_when() {
         let when = Some((jiff::civil::date(2026, 10, 5).at(9, 0, 0, 0), "Europe/Berlin".to_owned()));
         let mut text = AlertText { title: "Paint".into(), when, without_time: false };
-        let en = texts(&text, false);
+        let en = texts(&text, "en");
         assert_eq!(
             (en.title.as_str(), en.text.as_str()),
             ("Reminder: Paint", "The task is for 5 October 2026, 09:00 (Europe/Berlin).")
         );
         text.without_time = true;
-        assert_eq!(texts(&text, true).text, "Die Aufgabe ist für 05.10.2026.");
+        assert_eq!(texts(&text, "de").text, "Die Aufgabe ist für 05.10.2026.");
+        assert_eq!(texts(&text, "pl").text, "Zadanie na 05.10.2026.");
         let bare = AlertText { title: "x".repeat(900), when: None, without_time: false };
-        assert!(texts(&bare, true).title.len() <= MAX_TITLE);
+        assert!(texts(&bare, "de").title.len() <= MAX_TITLE);
     }
 }

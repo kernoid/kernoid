@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// The languages kernoid writes in, by their codes (BCP 47 primary tags).
-pub const LANGUAGES: &[&str] = &["en", "de"];
+pub const LANGUAGES: &[&str] = &["en", "de", "pl"];
 
 /// English, when nothing else is chosen.
 pub const DEFAULT: &str = "en";
@@ -116,6 +116,7 @@ mod tests {
     #[test]
     fn languages_are_checked() {
         assert_eq!(checked(Some(" DE ")).unwrap(), Some("de".to_owned()));
+        assert_eq!(checked(Some("pl")).unwrap(), Some("pl".to_owned()));
         assert_eq!(checked(None).unwrap(), None);
         assert!(checked(Some("fr")).is_err());
     }

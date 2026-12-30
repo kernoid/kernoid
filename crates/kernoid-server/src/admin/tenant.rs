@@ -338,7 +338,7 @@ pub(crate) async fn set_service(
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TenantLanguage {
-    /// The language of the emails kernoid writes to accounts that chose none – `en` or `de`; null for English.
+    /// The language of the emails kernoid writes to accounts that chose none – `en`, `de` or `pl`; null for English.
     language: Option<String>,
 }
 
@@ -352,7 +352,7 @@ pub(crate) async fn language(State(state): State<AppState>, AdminSession(admin):
     show::<TenantLanguage, _, _>(&state, &admin, thing, StatusCode::OK, load).await
 }
 
-/// Sets that language: `en`, `de`, or null for English (needs `tenant.manage`).
+/// Sets that language: `en`, `de`, `pl`, or null for English (needs `tenant.manage`).
 #[utoipa::path(put, path = "/v1/tenant/language", tag = "tenant", params(TenantHeader, IfMatchHeader), request_body = TenantLanguage,
     responses((status = 204), (status = 400, description = "a language kernoid does not write", body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn set_language(

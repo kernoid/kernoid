@@ -141,8 +141,8 @@ impl TenantMutation {
         Ok(identity.admin_tenant(&admin.reading()).await.map_err(error)?.into())
     }
 
-    /// Sets the language of the emails kernoid writes to the tenant's accounts that chose none: `en`, `de`, or null
-    /// for English (needs `tenant.manage`).
+    /// Sets the language of the emails kernoid writes to the tenant's accounts that chose none: `en`, `de`, `pl`, or
+    /// null for English (needs `tenant.manage`).
     async fn set_tenant_language(
         &self,
         context: &Context<'_>,

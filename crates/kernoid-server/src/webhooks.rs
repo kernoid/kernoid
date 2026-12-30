@@ -176,11 +176,11 @@ async fn tell(identity: &Identity, notify: Option<&Notify>, paused: Paused) -> R
     let Some(notify) = notify else { return Ok(()) };
     let host = url::Url::parse(&webhook.url).ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_default();
     let whose = match owner {
-        WebhookOwner::Tenant(_) => ("your organisation", "Ihrer Organisation"),
-        WebhookOwner::Instance(_) => ("the instance", "der Instanz"),
+        WebhookOwner::Tenant(_) => ("your organisation", "Ihrer Organisation", "Twojej organizacji"),
+        WebhookOwner::Instance(_) => ("the instance", "der Instanz", "instancji"),
     };
     let name = &webhook.name;
-    let (en, de) = match paused.why {
+    let (en, de, pl) = match paused.why {
         Why::Failing => (
             format!(
                 "{host} did not take any of the events sent to it, so kernoid stopped sending. Events are still collected \
@@ -191,15 +191,23 @@ async fn tell(identity: &Identity, notify: Option<&Notify>, paused: Paused) -> R
                  werden bis zu 30 Tage weiter gesammelt; schalten Sie den Webhook wieder ein, sobald der Empfänger \
                  funktioniert."
             ),
+            format!(
+                "Serwer {host} nie przyjął żadnego z wysłanych zdarzeń, więc kernoid zatrzymał wysyłanie. Zdarzenia są \
+                 nadal zbierane przez maksymalnie 30 dni; włącz webhook ponownie, gdy jego odbiorca zacznie działać."
+            ),
         ),
         Why::Gone => (
             format!("{host} answered that it is gone for good (410), so kernoid switched the webhook off."),
             format!("{host} hat geantwortet, dass es ihn nicht mehr gibt (410), deshalb ist der Webhook jetzt aus."),
+            format!(
+                "Serwer {host} odpowiedział, że zasób został trwale usunięty (410), więc kernoid wyłączył webhook."
+            ),
         ),
     };
     let texts = BTreeMap::from([
         ("en", (format!("Webhook “{name}” of {} has stopped", whose.0), en)),
         ("de", (format!("Webhook „{name}“ {} sendet nicht mehr", whose.1), de)),
+        ("pl", (format!("Webhook „{name}” ({}) przestał wysyłać", whose.2), pl)),
     ]);
     let texts: BTreeMap<_, _> = texts
         .into_iter()

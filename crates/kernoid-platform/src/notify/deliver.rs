@@ -389,14 +389,14 @@ impl Notify {
             Ok(content) => content,
             Err(outcome) => return Ok(outcome),
         };
-        let german = german(&info);
+        let language = language(&info);
         let (subject, entry) = match (content, prefs.mail_text) {
             (Some(Content::Plain { title, text, link, actions }), true) => {
                 (title.clone(), Entry { heading: title, text, link, actions })
             }
             _ => {
                 let heading = spec.group_text(&info.languages, 1);
-                let subject = new_in(&program_name, &heading, german);
+                let subject = new_in(&program_name, &heading, language);
                 (subject, Entry { heading, link: info.inbox.clone(), ..Entry::default() })
             }
         };
@@ -413,7 +413,7 @@ impl Notify {
             subject,
             entries: vec![entry],
             unsubscribe,
-            german,
+            language: language.to_owned(),
             head: self.inner.head.clone(),
         };
         tracing::debug!(notice = %held.notice, "mailing a notice");
@@ -513,7 +513,7 @@ impl Notify {
         let (Some(_), Some(from)) = (&self.inner.mailer, &self.inner.from) else { return Ok(Outcome::Dropped) };
         let Some(info) = self.recipient(recipient).await else { return Ok(Outcome::Dropped) };
         let Some(address) = info.address.clone() else { return Ok(Outcome::Dropped) };
-        let german = german(&info);
+        let language = language(&info);
         // Group by program and kind; expired notices and kinds switched off since are left out.
         let mut groups: BTreeMap<(String, String), Vec<Option<Content>>> = BTreeMap::new();
         let mut kinds: BTreeMap<(String, String), (String, KindSpec, policy::Effective)> = BTreeMap::new();
@@ -558,10 +558,18 @@ impl Notify {
                 actions: Vec::new(),
             });
         }
-        let subject = if german {
-            format!("{} Benachrichtigungen aus {}", told.len(), names.join(", "))
-        } else {
-            format!("{} notifications from {}", told.len(), names.join(", "))
+        let subject = match language {
+            "de" => format!("{} Benachrichtigungen aus {}", told.len(), names.join(", ")),
+            "pl" => {
+                let n = told.len();
+                let noun = match (n % 10, n % 100) {
+                    (1, 1) if n == 1 => "powiadomienie",
+                    (2..=4, m) if !(12..=14).contains(&m) => "powiadomienia",
+                    _ => "powiadomień",
+                };
+                format!("{n} {noun} z {}", names.join(", "))
+            }
+            _ => format!("{} notifications from {}", told.len(), names.join(", ")),
         };
         // One-click unsubscribe names one kind: a collection of one kind has it.
         let unsubscribe = match groups.keys().collect::<Vec<_>>().as_slice() {
@@ -578,7 +586,7 @@ impl Notify {
             subject,
             entries,
             unsubscribe,
-            german,
+            language: language.to_owned(),
             head: self.inner.head.clone(),
         };
         Ok(self.mail(&info, letter).await)
@@ -600,12 +608,20 @@ fn message_id(from: &str, told: impl IntoIterator<Item = (Uuid, Timestamp)>) -> 
     format!("{id}@{domain}")
 }
 
-fn german(info: &RecipientInfo) -> bool {
-    info.languages.first().is_some_and(|language| language == "de")
+fn language(info: &RecipientInfo) -> &'static str {
+    match info.languages.first().map(String::as_str) {
+        Some("de") => "de",
+        Some("pl") => "pl",
+        _ => "en",
+    }
 }
 
-fn new_in(program: &str, what: &str, german: bool) -> String {
-    if german { format!("Neu in {program}: {what}") } else { format!("New in {program}: {what}") }
+fn new_in(program: &str, what: &str, language: &str) -> String {
+    match language {
+        "de" => format!("Neu in {program}: {what}"),
+        "pl" => format!("Nowość w {program}: {what}"),
+        _ => format!("New in {program}: {what}"),
+    }
 }
 
 /// Moves notices to the inbox's next state: a property of theirs changed.

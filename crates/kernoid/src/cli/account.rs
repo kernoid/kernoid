@@ -77,7 +77,7 @@ kernoid_runtime::commands! {
             account: Uuid,
             name: String,
         },
-        /// The language of the emails kernoid writes to the account: en, de; `none` for its tenant's.
+        /// The language of the emails kernoid writes to the account: en, de, pl; `none` for its tenant's.
         Language {
             account: Uuid,
             language: String,
