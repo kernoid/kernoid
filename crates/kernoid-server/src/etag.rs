@@ -4,14 +4,23 @@
 //! transaction that writes.
 
 use axum::{
-    http::{HeaderMap, HeaderValue, header},
+    http::{HeaderMap, HeaderName, HeaderValue, header},
     response::Response,
 };
 use kernoid_accounts::guard::Versions;
 
 /// The versions `If-Match` names; `None` without the header. A tag kernoid did not make names no version.
 pub(crate) fn if_match(headers: &HeaderMap) -> Option<Versions> {
-    let mut given = headers.get_all(header::IF_MATCH).iter().peekable();
+    versions(headers, header::IF_MATCH)
+}
+
+/// The versions `If-None-Match` names: those the client has already.
+pub(crate) fn if_none_match(headers: &HeaderMap) -> Option<Versions> {
+    versions(headers, header::IF_NONE_MATCH)
+}
+
+fn versions(headers: &HeaderMap, name: HeaderName) -> Option<Versions> {
+    let mut given = headers.get_all(name).iter().peekable();
     given.peek()?;
     let mut versions = Vec::new();
     for tag in given.filter_map(|value| value.to_str().ok()).flat_map(|value| value.split(',')).map(str::trim) {

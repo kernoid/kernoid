@@ -3,6 +3,8 @@
 //! what SCIM may change. A SCIM token acts with `directory.read`, `accounts.manage` and `groups.manage` – no more: it
 //! changes neither how an account that holds other permissions logs in, nor the members of a group that holds roles.
 
+use std::collections::HashMap;
+
 use jiff::Timestamp;
 use kernoid_crypt::secret::{self, lookup_hash};
 use kernoid_store::events::{InlineFuture, inline};
@@ -70,32 +72,23 @@ impl ScimMeta {
     }
 }
 
-/// How SCIM lists are sorted (`sortBy`, `sortOrder`).
+/// The orders the database puts a whole list in (`sortBy`, `sortOrder`); others are made from the resources as shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScimSort {
     /// In the order they were made.
     #[default]
     Created,
+    Id,
     UserName,
     DisplayName,
     ExternalId,
 }
 
 impl ScimSort {
-    /// The attribute named in `sortBy`; `None` for one kernoid does not sort by.
-    pub fn parse(attribute: &str) -> Option<Self> {
-        match attribute.to_ascii_lowercase().as_str() {
-            "meta.created" | "id" => Some(Self::Created),
-            "username" | "emails" | "emails.value" => Some(Self::UserName),
-            "displayname" | "name.formatted" => Some(Self::DisplayName),
-            "externalid" => Some(Self::ExternalId),
-            _ => None,
-        }
-    }
-
     fn key(self) -> &'static str {
         match self {
             Self::Created => "created",
+            Self::Id => "id",
             Self::UserName => "username",
             Self::DisplayName => "displayname",
             Self::ExternalId => "externalid",
@@ -113,12 +106,18 @@ pub struct ScimGroup {
     pub meta: ScimMeta,
 }
 
-/// A filter of the form `attribute eq "value"` – what directories use to find what they provisioned.
+/// What finds resources without reading all of a tenant's. It finds every one the value is right for, and may find
+/// more: whoever asks compares the resources themselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ScimFilter {
+pub enum ScimLookup {
+    Id(Uuid),
+    /// In lower case.
     UserName(String),
     ExternalId(String),
+    /// In lower case.
     DisplayName(String),
+    /// Groups with this member.
+    Member(Uuid),
 }
 
 pub(crate) fn valid_external_id(external_id: Option<&str>) -> Result<Option<String>> {
@@ -284,68 +283,134 @@ impl Identity {
 
     // What SCIM reads
 
-    /// Accounts of a tenant for SCIM, filtered and paged (`start` from 1); returns the total and the page.
-    #[allow(clippy::too_many_arguments, reason = "the parts of a SCIM list request")]
+    /// The users of a tenant – its accounts of people – in the order they were made, or those `lookup` finds.
+    pub async fn scim_user_ids(&self, tenant: Uuid, lookup: Option<&ScimLookup>) -> Result<Vec<Uuid>> {
+        let (mut id, mut user_name, mut external_id, mut display_name) = (None, None, None, None);
+        match lookup {
+            None => {}
+            Some(ScimLookup::Id(value)) => id = Some(*value),
+            Some(ScimLookup::UserName(value)) => user_name = Some(value.as_str()),
+            Some(ScimLookup::ExternalId(value)) => external_id = Some(value.as_str()),
+            Some(ScimLookup::DisplayName(value)) => display_name = Some(value.as_str()),
+            Some(ScimLookup::Member(_)) => return Ok(Vec::new()),
+        }
+        // What lower case is outside of ASCII depends on the database: such names are left to the caller.
+        Ok(sqlx::query_scalar!(
+            "SELECT a.id FROM accounts a
+             WHERE a.tenant_id = $1 AND a.kind = 'person' AND a.removed_at IS NULL
+               AND ($2::uuid IS NULL OR a.id = $2)
+               AND ($3::text IS NULL OR coalesce(a.primary_address, a.username, a.email) = $3)
+               AND ($4::text IS NULL OR a.external_id = $4)
+               AND ($5::text IS NULL OR lower(a.display_name) = $5
+                    OR octet_length(a.display_name) <> char_length(a.display_name))
+             ORDER BY a.created_at, a.id",
+            tenant,
+            id,
+            user_name,
+            external_id,
+            display_name,
+        )
+        .fetch_all(self.pool())
+        .await?)
+    }
+
+    /// A page of all users of a tenant for SCIM (`start` from 1); returns the total and the page.
     pub async fn scim_users(
         &self,
         tenant: Uuid,
-        filter: Option<&ScimFilter>,
         start: i64,
         count: i64,
         sort: ScimSort,
         descending: bool,
     ) -> Result<(i64, Vec<ScimUser>)> {
-        let (user_name, external_id) = match filter {
-            Some(ScimFilter::UserName(value)) => (Some(value.to_lowercase()), None),
-            Some(ScimFilter::ExternalId(value)) => (None, Some(value.clone())),
-            Some(ScimFilter::DisplayName(_)) => return Ok((0, Vec::new())),
-            None => (None, None),
-        };
         // Counted apart, for a page behind the last one shows no rows to count.
         let total = sqlx::query_scalar!(
-            r#"SELECT count(*) AS "count!" FROM accounts a
-               WHERE a.tenant_id = $1 AND a.kind = 'person' AND a.removed_at IS NULL
-                 AND ($2::text IS NULL OR a.username = $2
-                      OR EXISTS (SELECT 1 FROM addresses ad WHERE ad.account_id = a.id AND ad.address = $2))
-                 AND ($3::text IS NULL OR a.external_id = $3)"#,
+            r#"SELECT count(*) AS "count!" FROM accounts
+               WHERE tenant_id = $1 AND kind = 'person' AND removed_at IS NULL"#,
             tenant,
-            user_name,
-            external_id,
         )
         .fetch_one(self.pool())
         .await?;
-        let rows = sqlx::query_scalar!(
+        let page = sqlx::query_scalar!(
             r#"SELECT a.id
                FROM accounts a
                WHERE a.tenant_id = $1 AND a.kind = 'person' AND a.removed_at IS NULL
-                 AND ($2::text IS NULL OR a.username = $2
-                      OR EXISTS (SELECT 1 FROM addresses ad WHERE ad.account_id = a.id AND ad.address = $2))
-                 AND ($3::text IS NULL OR a.external_id = $3)
                ORDER BY
-                 CASE WHEN $6 = 'username' AND NOT $7 THEN lower(coalesce(a.primary_address, a.username)) END ASC,
-                 CASE WHEN $6 = 'username' AND $7 THEN lower(coalesce(a.primary_address, a.username)) END DESC,
-                 CASE WHEN $6 = 'displayname' AND NOT $7 THEN lower(a.display_name) END ASC,
-                 CASE WHEN $6 = 'displayname' AND $7 THEN lower(a.display_name) END DESC,
-                 CASE WHEN $6 = 'externalid' AND NOT $7 THEN a.external_id END ASC,
-                 CASE WHEN $6 = 'externalid' AND $7 THEN a.external_id END DESC,
-                 CASE WHEN $6 = 'created' AND $7 THEN a.created_at END DESC,
+                 CASE WHEN $4 = 'username' AND NOT $5 THEN lower(coalesce(a.primary_address, a.username, a.email)) END ASC,
+                 CASE WHEN $4 = 'username' AND $5 THEN lower(coalesce(a.primary_address, a.username, a.email)) END DESC,
+                 CASE WHEN $4 = 'displayname' AND NOT $5 THEN lower(a.display_name) END ASC,
+                 CASE WHEN $4 = 'displayname' AND $5 THEN lower(a.display_name) END DESC,
+                 CASE WHEN $4 = 'externalid' AND NOT $5 THEN a.external_id COLLATE "C" END ASC,
+                 CASE WHEN $4 = 'externalid' AND $5 THEN a.external_id COLLATE "C" END DESC,
+                 CASE WHEN $4 = 'id' AND NOT $5 THEN a.id END ASC,
+                 CASE WHEN $4 = 'id' AND $5 THEN a.id END DESC,
+                 CASE WHEN $4 = 'created' AND $5 THEN a.created_at END DESC,
                  a.created_at, a.id
-               OFFSET $4 LIMIT $5"#,
+               OFFSET $2 LIMIT $3"#,
             tenant,
-            user_name,
-            external_id,
             (start.max(1) - 1),
-            count.clamp(0, 200),
+            count.max(0),
             sort.key(),
             descending,
         )
         .fetch_all(self.pool())
         .await?;
-        let mut users = Vec::with_capacity(rows.len());
-        for id in rows {
-            users.push(self.scim_user(tenant, id).await?);
-        }
-        Ok((total, users))
+        Ok((total, self.scim_users_of(tenant, &page).await?))
+    }
+
+    /// The users with these ids, in this order; what is no user of the tenant is left out.
+    pub async fn scim_users_of(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<ScimUser>> {
+        // Shared mailboxes, drives and service accounts are no users, and an erased account is none any more.
+        let rows = sqlx::query!(
+            r#"SELECT a.id, t.instance_id, a.display_name, a.active, a.external_id,
+                      coalesce(a.primary_address, a.username, a.email, '') AS "address!",
+                      a.primary_address IS NOT NULL AS "native!",
+                      ARRAY(SELECT ad.address FROM addresses ad WHERE ad.account_id = a.id
+                            ORDER BY ad.is_primary DESC, ad.address) AS "addresses!",
+                      first.created_at AS "created!", last.created_at AS "modified!", last.sequence AS "version!"
+               FROM unnest($2::uuid[]) WITH ORDINALITY AS wanted(id, place)
+               JOIN accounts a ON a.id = wanted.id
+               JOIN tenants t ON t.id = a.tenant_id
+               CROSS JOIN LATERAL (
+                 SELECT e.created_at FROM events e
+                 WHERE e.instance_id = t.instance_id AND e.aggregate_type = 'account' AND e.aggregate_id = a.id::text
+                 ORDER BY e.sequence LIMIT 1) first
+               CROSS JOIN LATERAL (
+                 SELECT e.created_at, e.sequence FROM events e
+                 WHERE e.instance_id = t.instance_id AND e.aggregate_type = 'account' AND e.aggregate_id = a.id::text
+                 ORDER BY e.sequence DESC LIMIT 1) last
+               WHERE a.tenant_id = $1 AND a.kind = 'person' AND a.removed_at IS NULL
+               ORDER BY wanted.place"#,
+            tenant,
+            ids,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| ScimUser {
+                account: AccountInfo {
+                    instance: row.instance_id,
+                    tenant,
+                    id: row.id,
+                    display_name: row.display_name,
+                    address: row.address,
+                    native: row.native,
+                    active: row.active,
+                    shared: false,
+                    drive: false,
+                    service: false,
+                    removed: false,
+                },
+                external_id: row.external_id,
+                addresses: row.addresses,
+                meta: ScimMeta {
+                    created: row.created.to_jiff(),
+                    last_modified: row.modified.to_jiff(),
+                    version: row.version,
+                },
+            })
+            .collect())
     }
 
     /// Those of the addresses a directory names that a user can get as aliases: on verified domains of the tenant and
@@ -366,117 +431,136 @@ impl Identity {
 
     /// One user of the tenant for SCIM.
     pub async fn scim_user(&self, tenant: Uuid, account: Uuid) -> Result<ScimUser> {
-        let info = self.account(account).await?;
-        // Shared mailboxes, drives and service accounts are no users, and an erased account is none any more.
-        if info.tenant != tenant || info.shared || info.drive || info.service || info.removed {
-            return Err(IdentityError::NotFound("the account"));
+        self.scim_users_of(tenant, &[account]).await?.pop().ok_or(IdentityError::NotFound("the account"))
+    }
+
+    /// The groups of a tenant in the order they were made, or those `lookup` finds.
+    pub async fn scim_group_ids(&self, tenant: Uuid, lookup: Option<&ScimLookup>) -> Result<Vec<Uuid>> {
+        let (mut id, mut name, mut external_id, mut member) = (None, None, None, None);
+        match lookup {
+            None => {}
+            Some(ScimLookup::Id(value)) => id = Some(*value),
+            Some(ScimLookup::DisplayName(value)) => name = Some(value.as_str()),
+            Some(ScimLookup::ExternalId(value)) => external_id = Some(value.as_str()),
+            Some(ScimLookup::Member(value)) => member = Some(*value),
+            Some(ScimLookup::UserName(_)) => return Ok(Vec::new()),
         }
-        let external_id = sqlx::query_scalar!("SELECT external_id FROM accounts WHERE id = $1", account)
-            .fetch_one(self.pool())
-            .await?;
-        let addresses = sqlx::query_scalar!(
-            "SELECT address FROM addresses WHERE account_id = $1 ORDER BY is_primary DESC, address",
-            account,
+        Ok(sqlx::query_scalar!(
+            "SELECT g.id FROM groups g
+             WHERE g.tenant_id = $1
+               AND ($2::uuid IS NULL OR g.id = $2)
+               AND ($3::text IS NULL OR lower(g.name) = $3 OR octet_length(g.name) <> char_length(g.name))
+               AND ($4::text IS NULL OR g.external_id = $4)
+               AND ($5::uuid IS NULL OR g.id IN (SELECT m.group_id FROM group_members m WHERE m.account_id = $5))
+             ORDER BY g.created_at, g.id",
+            tenant,
+            id,
+            name,
+            external_id,
+            member,
         )
         .fetch_all(self.pool())
-        .await?;
-        let meta = self.scim_meta(info.instance, "account", account).await?;
-        Ok(ScimUser { account: info, external_id, addresses, meta })
+        .await?)
     }
 
-    /// The `meta` of a resource, from the events of its aggregate.
-    async fn scim_meta(&self, instance: Uuid, aggregate: &str, id: Uuid) -> Result<ScimMeta> {
-        let row = sqlx::query!(
-            r#"SELECT min(created_at) AS "created!", max(created_at) AS "modified!", max(sequence) AS "version!"
-               FROM events WHERE instance_id = $1 AND aggregate_type = $2 AND aggregate_id = $3"#,
-            instance,
-            aggregate,
-            id.to_string(),
-        )
-        .fetch_one(self.pool())
-        .await?;
-        Ok(ScimMeta { created: row.created.to_jiff(), last_modified: row.modified.to_jiff(), version: row.version })
-    }
-
-    /// Groups of a tenant for SCIM, filtered and paged.
-    #[allow(clippy::too_many_arguments, reason = "the parts of a SCIM list request")]
+    /// A page of all groups of a tenant for SCIM, with their `members` or without.
     pub async fn scim_groups(
         &self,
         tenant: Uuid,
-        filter: Option<&ScimFilter>,
         start: i64,
         count: i64,
         sort: ScimSort,
         descending: bool,
+        members: bool,
     ) -> Result<(i64, Vec<ScimGroup>)> {
-        let (name, external_id) = match filter {
-            Some(ScimFilter::DisplayName(value)) => (Some(value.clone()), None),
-            Some(ScimFilter::ExternalId(value)) => (None, Some(value.clone())),
-            Some(ScimFilter::UserName(_)) => return Ok((0, Vec::new())),
-            None => (None, None),
-        };
-        let total = sqlx::query_scalar!(
-            r#"SELECT count(*) AS "count!" FROM groups
-               WHERE tenant_id = $1 AND ($2::text IS NULL OR name = $2) AND ($3::text IS NULL OR external_id = $3)"#,
-            tenant,
-            name,
-            external_id,
-        )
-        .fetch_one(self.pool())
-        .await?;
-        let rows = sqlx::query_scalar!(
+        let total = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM groups WHERE tenant_id = $1"#, tenant)
+            .fetch_one(self.pool())
+            .await?;
+        let page = sqlx::query_scalar!(
             r#"SELECT id FROM groups
-               WHERE tenant_id = $1 AND ($2::text IS NULL OR name = $2) AND ($3::text IS NULL OR external_id = $3)
+               WHERE tenant_id = $1
                ORDER BY
-                 CASE WHEN $6 = 'displayname' AND NOT $7 THEN lower(name) END ASC,
-                 CASE WHEN $6 = 'displayname' AND $7 THEN lower(name) END DESC,
-                 CASE WHEN $6 = 'externalid' AND NOT $7 THEN external_id END ASC,
-                 CASE WHEN $6 = 'externalid' AND $7 THEN external_id END DESC,
-                 CASE WHEN $6 IN ('created', 'username') AND $7 THEN created_at END DESC,
+                 CASE WHEN $4 = 'displayname' AND NOT $5 THEN lower(name) END ASC,
+                 CASE WHEN $4 = 'displayname' AND $5 THEN lower(name) END DESC,
+                 CASE WHEN $4 = 'externalid' AND NOT $5 THEN external_id COLLATE "C" END ASC,
+                 CASE WHEN $4 = 'externalid' AND $5 THEN external_id COLLATE "C" END DESC,
+                 CASE WHEN $4 = 'id' AND NOT $5 THEN id END ASC,
+                 CASE WHEN $4 = 'id' AND $5 THEN id END DESC,
+                 CASE WHEN $4 = 'created' AND $5 THEN created_at END DESC,
                  created_at, id
-               OFFSET $4 LIMIT $5"#,
+               OFFSET $2 LIMIT $3"#,
             tenant,
-            name,
-            external_id,
             (start.max(1) - 1),
-            count.clamp(0, 200),
+            count.max(0),
             sort.key(),
             descending,
         )
         .fetch_all(self.pool())
         .await?;
-        let mut groups = Vec::with_capacity(rows.len());
-        for id in rows {
-            groups.push(self.scim_group(tenant, id).await?);
-        }
-        Ok((total, groups))
+        Ok((total, self.scim_groups_of(tenant, &page, members).await?))
     }
 
-    pub async fn scim_group(&self, tenant: Uuid, group: Uuid) -> Result<ScimGroup> {
-        let row = sqlx::query!(
-            "SELECT g.name, g.external_id, t.instance_id FROM groups g JOIN tenants t ON t.id = g.tenant_id
-             WHERE g.id = $1 AND g.tenant_id = $2",
-            group,
+    /// The groups with these ids, in this order, with their `members` or without; what is no group of the tenant is
+    /// left out.
+    pub async fn scim_groups_of(&self, tenant: Uuid, ids: &[Uuid], members: bool) -> Result<Vec<ScimGroup>> {
+        let rows = sqlx::query!(
+            r#"SELECT g.id, g.name, g.external_id, first.created_at AS "created!", last.created_at AS "modified!",
+                      last.sequence AS "version!"
+               FROM unnest($2::uuid[]) WITH ORDINALITY AS wanted(id, place)
+               JOIN groups g ON g.id = wanted.id
+               JOIN tenants t ON t.id = g.tenant_id
+               CROSS JOIN LATERAL (
+                 SELECT e.created_at FROM events e
+                 WHERE e.instance_id = t.instance_id AND e.aggregate_type = 'group' AND e.aggregate_id = g.id::text
+                 ORDER BY e.sequence LIMIT 1) first
+               CROSS JOIN LATERAL (
+                 SELECT e.created_at, e.sequence FROM events e
+                 WHERE e.instance_id = t.instance_id AND e.aggregate_type = 'group' AND e.aggregate_id = g.id::text
+                 ORDER BY e.sequence DESC LIMIT 1) last
+               WHERE g.tenant_id = $1
+               ORDER BY wanted.place"#,
             tenant,
-        )
-        .fetch_optional(self.pool())
-        .await?
-        .ok_or(IdentityError::NotFound("the group"))?;
-        let members = sqlx::query!(
-            "SELECT a.id, coalesce(a.primary_address, a.username, a.email, '') AS \"primary_address!\" FROM group_members m JOIN accounts a ON a.id = m.account_id
-             WHERE m.group_id = $1 ORDER BY a.primary_address",
-            group,
+            ids,
         )
         .fetch_all(self.pool())
         .await?;
-        let meta = self.scim_meta(row.instance_id, "group", group).await?;
-        Ok(ScimGroup {
-            id: group,
-            name: row.name,
-            external_id: row.external_id,
-            members: members.into_iter().map(|member| (member.id, member.primary_address)).collect(),
-            meta,
-        })
+        let mut groups: Vec<ScimGroup> = rows
+            .into_iter()
+            .map(|row| ScimGroup {
+                id: row.id,
+                name: row.name,
+                external_id: row.external_id,
+                members: Vec::new(),
+                meta: ScimMeta {
+                    created: row.created.to_jiff(),
+                    last_modified: row.modified.to_jiff(),
+                    version: row.version,
+                },
+            })
+            .collect();
+        if members && !groups.is_empty() {
+            let theirs: Vec<Uuid> = groups.iter().map(|group| group.id).collect();
+            let rows = sqlx::query!(
+                r#"SELECT m.group_id, a.id, coalesce(a.primary_address, a.username, a.email, '') AS "address!"
+                   FROM group_members m JOIN accounts a ON a.id = m.account_id
+                   WHERE m.group_id = ANY($1) ORDER BY a.primary_address, a.id"#,
+                &theirs,
+            )
+            .fetch_all(self.pool())
+            .await?;
+            let mut of: HashMap<Uuid, Vec<(Uuid, String)>> = HashMap::new();
+            for row in rows {
+                of.entry(row.group_id).or_default().push((row.id, row.address));
+            }
+            for group in &mut groups {
+                group.members = of.remove(&group.id).unwrap_or_default();
+            }
+        }
+        Ok(groups)
+    }
+
+    pub async fn scim_group(&self, tenant: Uuid, group: Uuid) -> Result<ScimGroup> {
+        self.scim_groups_of(tenant, &[group], true).await?.pop().ok_or(IdentityError::NotFound("the group"))
     }
 
     // What SCIM may change

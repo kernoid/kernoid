@@ -26,6 +26,7 @@ kernoid-imap = { path = "../crates/kernoid-imap" }
 kernoid-smtp = { path = "../crates/kernoid-smtp" }
 kernoid-passport = { path = "../crates/kernoid-passport", features = ["ldap", "saml"] }
 kernoid-dav = { path = "../crates/kernoid-dav" }
+kernoid-server = { path = "../crates/kernoid-server", default-features = false }
 
 [profile.release]
 # Overflows and assertions are what is looked for, with lines in the backtraces.
@@ -253,6 +254,13 @@ bench = false
 [[bin]]
 name = "dav_requests"
 path = "fuzz_targets/dav_requests.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "server_scim"
+path = "fuzz_targets/server_scim.rs"
 test = false
 doc = false
 bench = false

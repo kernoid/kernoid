@@ -227,7 +227,8 @@ RFC 8174) when, and only when, they appear in all capitals.
 ## 3. Provisioning with SCIM 2.0
 
 - A tenant's directory creates, changes and deactivates its accounts and groups at `https://<instance>/scim/v2`
-  (RFC 7643, RFC 7644): `Users`, `Groups`, `ServiceProviderConfig`, `ResourceTypes`, `Schemas`.
+  (RFC 7643, RFC 7644): `Users`, `Groups`, `ServiceProviderConfig`, `ResourceTypes`, `Schemas`. Filters, PATCH, reads and
+  what `DELETE` means in full: section 10.
 - **Tokens** (`tenant.scim_token_added`, `tenant.scim_token_removed`): the directory authenticates with a token of the
   tenant (`kscim1.…`, stored as SHA-256, shown once), created with `provisioning.manage`. Events it causes name it
   (`scim:<token id>`).
@@ -240,12 +241,11 @@ RFC 8174) when, and only when, they appear in all capitals.
   sessions; it does not delete it.
 - **Creating** a user or a group is one command: a value that is refused leaves nothing behind.
 - **Groups** are groups (`group.external_id_set` for `externalId`).
-- **Filters** on `userName` (an address or a username), `externalId`, `displayName` with `eq`; paging with `startIndex`
-  and `count`; sorting with `sortBy` (`userName`, `displayName`, `externalId`, `meta.created`) and `sortOrder`. PATCH
-  also accepts capitalised operations, booleans as strings and operations without path.
+- **Lists** are paged with `startIndex` and `count`, at most 200 resources each. PATCH also accepts capitalised
+  operations, booleans as strings, operations without a path and paths as the names in their value.
 - **Versions:** `meta.version` is the sequence of the resource's last event, as a weak ETag; `meta.created` and
   `lastModified` come from its events. PUT, PATCH and DELETE with `If-Match` are refused with `412` if the resource
-  changed since.
+  changed since; a GET with `If-None-Match` is answered `304` if it has not.
 - **Passwords** (`password`, write-only) set the account's password – only for accounts the token may manage – and end
   its sessions.
 - **Bulk** (`/Bulk`, RFC 7644, 3.7): up to 100 operations and 1 MiB, run in order as the single requests they stand

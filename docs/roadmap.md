@@ -43,7 +43,6 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 - A session lifetime set by the tenant's policy, within the instance's limits.
 - An allow-list of authenticator models; custom profile data per tenant.
 - Single logout for sessions an administrator ends (SOAP); kernoid's own SAML messages in the HTTP-POST binding.
-- SCIM filters beyond `eq` on three attributes; `If-None-Match` for reads.
 - LDAP: `posixAccount` attributes, a cache of the tree for large tenants, a choice of who may read the directory.
 - Service accounts that log in with a key instead of a secret (RFC 7523).
 

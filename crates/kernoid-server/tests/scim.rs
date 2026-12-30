@@ -2,6 +2,11 @@
 //! Provisioning with SCIM 2.0 as a directory like Entra ID does it, against PostgreSQL; set `DATABASE_URL` as for the
 //! other tests.
 
+#[path = "scim/patches.rs"]
+mod patches;
+#[path = "scim/queries.rs"]
+mod queries;
+
 use std::sync::Arc;
 
 use axum::{

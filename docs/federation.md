@@ -153,15 +153,29 @@ the token, shown once, and the endpoint.
 | `externalId` | kept for users and groups |
 | User `password` | sets the password (never returned) – not for an account with further permissions; ends its sessions |
 
-Supported: `GET`, `POST`, `PUT`, `PATCH`, `DELETE` on `/Users` and `/Groups`; filters `userName eq "…"`,
-`externalId eq "…"`, `displayName eq "…"`; paging with `startIndex` and `count`; sorting with `sortBy` (`userName`,
-`displayName`, `externalId`, `meta.created`) and `sortOrder`; `excludedAttributes=members`; `/ServiceProviderConfig`,
-`/ResourceTypes`, `/Schemas`. PATCH takes the forms Entra ID and Okta send.
+Attributes kernoid does not keep – `title`, `phoneNumbers`, the enterprise extension, … – are accepted and not returned;
+`/Schemas` marks them (`"returned": "never"`).
 
+- **Filters** (`filter=…`): every operator (`eq`, `ne`, `co`, `sw`, `ew`, `gt`, `ge`, `lt`, `le`, `pr`), `and`, `or`, `not`,
+  parentheses, value paths (`emails[type eq "work" and value co "@firma.de"]`) and full attribute names (`urn:…:User:userName`),
+  on every attribute that is returned; at most 4 KiB, 50 comparisons, 10 levels. `userName` is the login name alone: an alias
+  is found with `emails.value eq "…"`. What is not returned – a password – cannot be filtered by (`invalidFilter`).
+- **Large directories:** `eq` on `userName`, `externalId`, `displayName`, `id` and `members`, alone or joined with `and`, reads
+  only what matches; every other filter reads all users or groups of the tenant.
+- **Pages and order:** `startIndex` and `count` (100 unless asked for, at most 200); `sortBy` any returned attribute, `sortOrder`.
+- **What is returned:** `attributes` or `excludedAttributes`, not both; `id` and `schemas` always are.
+- **Search:** the same in a body, `POST /.search`, `/Users/.search`, `/Groups/.search`; `GET /scim/v2` lists users and groups.
+- **PATCH** with every path of RFC 7644, 3.5.2, and in the forms Entra ID and Okta send; at most 1000 operations, all of them
+  or none. Removing `emails` or `displayName` takes no alias away and leaves the login name as the display name.
 - **Versions:** every resource has `meta.version` (a weak ETag, also in the `ETag` header), `meta.created` and
-  `meta.lastModified`. PUT, PATCH and DELETE with `If-Match` are refused with `412` if the resource has changed.
+  `meta.lastModified`. PUT, PATCH and DELETE with `If-Match` are refused with `412` if the resource has changed; `GET` of one
+  resource with `If-None-Match` is answered `304` if it has not.
 - **Bulk:** `POST /Bulk` with up to 100 operations (1 MiB), run in order; `bulkId:<id>` refers to a resource made by
-  an earlier operation of the same request, `failOnErrors` stops after that many errors.
+  an earlier operation of the same request, in its data and its path; `failOnErrors` stops after that many errors.
+- **The service itself:** `/ServiceProviderConfig` (without a token), `/ResourceTypes` and `/Schemas`, also one by one. `/Me` is
+  answered `501`: a token stands for a directory, not for a person.
+
+A deactivated account – by `active` or by `DELETE` – can still be read and found, with `active: false`.
 
 A SCIM token holds `directory.read`, `accounts.manage` and `groups.manage` – no more. It cannot deactivate an account
 that holds further permissions (an administrator), nor change the members of a group that holds roles. Changes it

@@ -118,6 +118,7 @@ async fn told(response: Response) -> Response {
 
 /// What the bounds of size and time around every route refuse, as problems too.
 pub(crate) async fn bounds(request: Request, next: Next) -> Response {
+    let scim = request.uri().path().starts_with("/scim/v2/");
     let response = next.run(request).await;
     let kind = response.headers().get(header::CONTENT_TYPE).and_then(|kind| kind.to_str().ok());
     let status = response.status();
@@ -128,6 +129,9 @@ pub(crate) async fn bounds(request: Request, next: Next) -> Response {
     };
     if !bare {
         return response;
+    }
+    if scim && status == StatusCode::PAYLOAD_TOO_LARGE {
+        return crate::scim::too_large();
     }
     // What the layers in between said stays, such as who may read the answer (CORS).
     let mut problem = Problem::new(status).into_response();

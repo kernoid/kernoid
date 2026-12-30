@@ -29,6 +29,8 @@ mod federation;
 pub mod file_links;
 #[cfg(feature = "data")]
 mod files_admin;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 mod graphql;
 #[cfg(feature = "data")]
 mod groupware_admin;
@@ -772,22 +774,6 @@ pub fn router_with(state: AppState, modules: Router, transfers: Router, http: &H
         .route("/oauth/v2/revoke", post(oidc::revoke))
         .route("/oidc/v1/userinfo", get(oidc::userinfo).post(oidc::userinfo))
         .layer(cors);
-    // SCIM 2.0 for the tenants' directories (scim.rs): its own standard, outside the OpenAPI description.
-    let provisioning = Router::new()
-        .route("/scim/v2/ServiceProviderConfig", get(scim::service_provider_config))
-        .route("/scim/v2/ResourceTypes", get(scim::resource_types))
-        .route("/scim/v2/Schemas", get(scim::schemas))
-        .route("/scim/v2/Users", get(scim::list_users).post(scim::create_user))
-        .route(
-            "/scim/v2/Users/{id}",
-            get(scim::get_user).put(scim::replace_user).patch(scim::patch_user).delete(scim::delete_user),
-        )
-        .route("/scim/v2/Groups", get(scim::list_groups).post(scim::create_group))
-        .route("/scim/v2/Bulk", post(scim::bulk))
-        .route(
-            "/scim/v2/Groups/{id}",
-            get(scim::get_group).put(scim::replace_group).patch(scim::patch_group).delete(scim::delete_group),
-        );
     let protocol = Router::new()
         .route("/oauth/v2/authorize", get(oidc::authorize).post(oidc::authorize_posted))
         .route("/idp/start", get(federation::start_in_browser))
@@ -795,7 +781,8 @@ pub fn router_with(state: AppState, modules: Router, transfers: Router, http: &H
         .route("/oidc/v1/end_session", get(oidc::end_session_get).post(oidc::end_session_post))
         .route("/oauth/v2/introspect", post(oidc::introspect))
         .merge(browser_called)
-        .merge(provisioning);
+        // SCIM 2.0 for the tenants' directories: its own standard, outside the OpenAPI description.
+        .merge(scim::routes());
     #[cfg(feature = "saml")]
     let protocol = protocol
         .route("/idp/saml/acs", post(federation::saml_acs))

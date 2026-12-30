@@ -7,6 +7,21 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Added
+
+- **SCIM server, complete** (KPR 0023, 10): filters with every operator, `and`, `or`, `not`, parentheses and value paths on every
+  attribute that is returned; PATCH with every path of RFC 7644; `attributes` and `excludedAttributes`; `POST /.search`;
+  `GET /scim/v2` over users and groups; `If-None-Match`; sorting by every returned attribute; `/ResourceTypes/{id}` and
+  `/Schemas/{id}`, with the schemas in full; `/Me` is answered `501`.
+
+### Changed
+
+- **SCIM:** `userName eq "…"` finds the login name alone; an alias is found with `emails.value eq "…"`. A PATCH path that is no
+  attribute is refused (`invalidPath`) instead of being left out, as are filters on what is not returned, and a body whose
+  `schemas` do not name the resource's. An unknown member of a group is `400 invalidValue`, no longer `404`.
+- `kernoid-accounts`: `ScimFilter` is `ScimLookup`; `scim_users` and `scim_groups` take no filter, and `scim_user_ids`,
+  `scim_group_ids`, `scim_users_of` and `scim_groups_of` are new.
+
 ### Fixed
 
 - `kernoid-relay` told to stop in the moment it said that it is listening ended at once instead of in order.
