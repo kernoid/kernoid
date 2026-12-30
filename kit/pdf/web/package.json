@@ -1,6 +1,6 @@
 {
   "name": "@kernoid/pdf",
-  "version": "0.13.1",
+  "version": "0.13.2",
   "description": "PDFs as pictures in the browser: drawn by hayro as WebAssembly in a worker, within limits of time and memory",
   "keywords": ["kernoid", "pdf", "viewer", "webassembly", "offline"],
   "homepage": "https://kernoid.dev",

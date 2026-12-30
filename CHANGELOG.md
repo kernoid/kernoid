@@ -7,9 +7,10 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-## [0.13.1] – 2026-12-30
+## [0.13.2] – 2026-12-30
 
-Upgrading from 0.13.0 needs nothing but the new version.
+Upgrading from 0.13.0 needs nothing but the new version. There is no kernoid 0.13.1: only `@kernoid/pdf` came out under
+that number, on npm.
 
 ### Added
 
@@ -1956,8 +1957,8 @@ Marked `OPEN` in the documentation, among them: public links to files, resumable
 OAUTHBEARER and LDAP, IMAP `SORT` and `THREAD`, a week and a day view, an audit log in the web app, a Kubernetes
 operator – planned for 0.2.
 
-[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.13.1...HEAD
-[0.13.1]: https://github.com/kernoid/kernoid/compare/v0.13.0...v0.13.1
+[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.13.2...HEAD
+[0.13.2]: https://github.com/kernoid/kernoid/compare/v0.13.0...v0.13.2
 [0.13.0]: https://github.com/kernoid/kernoid/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/kernoid/kernoid/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/kernoid/kernoid/compare/v0.10.1...v0.11.0

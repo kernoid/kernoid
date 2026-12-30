@@ -13,7 +13,7 @@ description = "The configuration of a kernoid process: its settings and what the
 workspace = true
 
 [dependencies]
-kernoid-runtime = { version = "0.13.1", path = "../../kit/runtime", features = ["net", "read"] }
+kernoid-runtime = { version = "0.13.2", path = "../../kit/runtime", features = ["net", "read"] }
 serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.1.8"

@@ -118,7 +118,7 @@ packages:
       path: ".."
       relative: true
     source: path
-    version: "0.13.1"
+    version: "0.13.2"
   leak_tracker:
     dependency: transitive
     description:
@@ -174,7 +174,7 @@ packages:
       sha256: "9c337007e82b1889149c82ed242ed1cb24a66044e30979c44912381e9be4c48b"
       url: "https://pub.dev"
     source: hosted
-    version: "0.13.1"
+    version: "0.13.2"
   material_ui:
     dependency: "direct main"
     description:

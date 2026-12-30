@@ -17,28 +17,28 @@ bytes = "1.12.1"
 futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.3"
 jiff = { version = "1.0.1", features = ["serde"] }
-kernoid-codec = { version = "0.13.1", path = "../../kit/codec", features = ["percent", "protobuf"] }
-kernoid-config = { version = "0.13.1", path = "../kernoid-config" }
+kernoid-codec = { version = "0.13.2", path = "../../kit/codec", features = ["percent", "protobuf"] }
+kernoid-config = { version = "0.13.2", path = "../kernoid-config" }
 # Its arguments, error type and logger (kernoid's own `tracing` subscriber, the OTLP exporter a hook of it).
-kernoid-runtime = { version = "0.13.1", path = "../../kit/runtime", features = ["cli", "error", "logging", "serve", "terminal"] }
-kernoid-accounts = { version = "0.13.1", path = "../kernoid-accounts" }
-kernoid-imap = { version = "0.13.1", path = "../kernoid-imap" }
-kernoid-dav = { version = "0.13.1", path = "../kernoid-dav" }
-kernoid-files = { version = "0.13.1", path = "../kernoid-files" }
-kernoid-groupware = { version = "0.13.1", path = "../kernoid-groupware" }
-kernoid-jmap = { version = "0.13.1", path = "../kernoid-jmap" }
-kernoid-mail = { version = "0.13.1", path = "../kernoid-mail" }
-kernoid-modules = { version = "0.13.1", path = "../kernoid-modules", features = ["clamav", "jitsi"] }
-kernoid-passport = { version = "0.13.1", path = "../kernoid-passport", features = ["ldap", "saml", "eudi"] }
-kernoid-platform = { version = "0.13.1", path = "../kernoid-platform", features = ["notify", "jobs", "limits", "privacy"] }
-kernoid-relay = { version = "0.13.1", path = "../kernoid-relay", features = ["program"] }
-kernoid-server = { version = "0.13.1", path = "../kernoid-server" }
-kernoid-smtp = { version = "0.13.1", path = "../kernoid-smtp" }
-kernoid-store = { version = "0.13.1", path = "../kernoid-store" }
-kernoid-web = { version = "0.13.1", path = "../kernoid-web" }
+kernoid-runtime = { version = "0.13.2", path = "../../kit/runtime", features = ["cli", "error", "logging", "serve", "terminal"] }
+kernoid-accounts = { version = "0.13.2", path = "../kernoid-accounts" }
+kernoid-imap = { version = "0.13.2", path = "../kernoid-imap" }
+kernoid-dav = { version = "0.13.2", path = "../kernoid-dav" }
+kernoid-files = { version = "0.13.2", path = "../kernoid-files" }
+kernoid-groupware = { version = "0.13.2", path = "../kernoid-groupware" }
+kernoid-jmap = { version = "0.13.2", path = "../kernoid-jmap" }
+kernoid-mail = { version = "0.13.2", path = "../kernoid-mail" }
+kernoid-modules = { version = "0.13.2", path = "../kernoid-modules", features = ["clamav", "jitsi"] }
+kernoid-passport = { version = "0.13.2", path = "../kernoid-passport", features = ["ldap", "saml", "eudi"] }
+kernoid-platform = { version = "0.13.2", path = "../kernoid-platform", features = ["notify", "jobs", "limits", "privacy"] }
+kernoid-relay = { version = "0.13.2", path = "../kernoid-relay", features = ["program"] }
+kernoid-server = { version = "0.13.2", path = "../kernoid-server" }
+kernoid-smtp = { version = "0.13.2", path = "../kernoid-smtp" }
+kernoid-store = { version = "0.13.2", path = "../kernoid-store" }
+kernoid-web = { version = "0.13.2", path = "../kernoid-web" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
-kernoid-http = { version = "0.13.1", path = "../../kit/http" }
+kernoid-http = { version = "0.13.2", path = "../../kit/http" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal", "time"] }
 tokio-util = "0.7.20"
 tracing = "0.1.44"
