@@ -163,7 +163,7 @@ jobs:
             test "v$version" = "$GITHUB_REF_NAME" || { echo "::error::$manifest is $version, the tag $GITHUB_REF_NAME"; exit 1; }
           done
       # The web app's WebAssembly, as in the job `kit`; then the login UI and the web app, as in the job `web`.
-      - uses: falkoss/starterpack/.github/actions/nix@b4cc2c5f9e7ffec6c05586502dd092f953416e50
+      - uses: falkoss/starterpack/.github/actions/nix@afb447f1a95b2337f240b02bc1770377b77f3cd6
         with:
           packages: llvmPackages.clang-unwrapped llvmPackages.llvm
       - name: WebAssembly for the web app

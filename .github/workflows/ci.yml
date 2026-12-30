@@ -335,7 +335,8 @@ jobs:
           RUSTFLAGS: --cfg getrandom_backend="custom"
       # The vaults for the web app compile SQLite for the browser: clang and llvm-ar – clang without Nix's wrapper, whose
       # flags are for this machine. And a session bus for what speaks D-Bus.
-      - uses: falkoss/starterpack/.github/actions/nix@b4cc2c5f9e7ffec6c05586502dd092f953416e50
+      - uses: falkoss/starterpack/.github/actions/nix@afb447f1a95b2337f240b02bc1770377b77f3cd6
+        id: nix
         with:
           packages: llvmPackages.clang-unwrapped llvmPackages.llvm dbus
       - run: cargo clippy --locked -p kernoid-spaces --target wasm32-unknown-unknown --no-default-features --features wasm,collections
@@ -346,9 +347,11 @@ jobs:
       # What speaks D-Bus, on a session bus of its own (the tests skip themselves without the variable).
       - name: The session bus
         run: |
-          dbus-run-session -- cargo test --locked -p kernoid-dbus -p kernoid-crypt --features kernoid-crypt/keystore --lib
-          dbus-run-session -- cargo test --locked -p kernoid-desktop
+          bus() { dbus-run-session --config-file="$NIX/dbus/share/dbus-1/session.conf" -- "$@"; }
+          bus cargo test --locked -p kernoid-dbus -p kernoid-crypt --features kernoid-crypt/keystore --lib
+          bus cargo test --locked -p kernoid-desktop
         env:
+          NIX: ${{ steps.nix.outputs.path }}
           KERNOID_TEST_SESSION_BUS: 1
       # Only compiled: no job of the kit runs on Windows.
       - name: The desktop of Windows
@@ -456,11 +459,23 @@ jobs:
         run: |
           git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-      # For the example. The tests open the runner's own libsecret: Flutter's test program is not from Nix.
       - if: runner.os == 'Linux'
+        id: nix
         uses: falkoss/starterpack/.github/actions/nix@afb447f1a95b2337f240b02bc1770377b77f3cd6
         with:
+          packages: libsecret patchelf
           libraries: clang cmake ninja pkg-config gtk3
+      # The tests open libsecret, and Nix's needs the C library it was built with: Flutter's test program starts with
+      # that one, the one patchelf itself has.
+      - name: libsecret for the tests
+        if: runner.os == 'Linux'
+        env:
+          NIX: ${{ steps.nix.outputs.path }}
+        run: |
+          flutter precache --linux
+          patchelf --set-interpreter "$(patchelf --print-interpreter "$(readlink -f "$(command -v patchelf)")")" \
+            "$RUNNER_TEMP/flutter/bin/cache/artifacts/engine/linux-x64/flutter_tester"
+          echo "LD_LIBRARY_PATH=$NIX/libsecret/lib" >> "$GITHUB_ENV"
       # Our own Mac has Xcode without the simulator's platform; once there, it stays.
       - name: The iOS simulator's platform
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
@@ -656,7 +671,7 @@ jobs:
             mkdir -p "$keep/$workspace/target"
             ln -sfn "$keep/$workspace/target" "$workspace/target"
           done
-      - uses: falkoss/starterpack/.github/actions/nix@b4cc2c5f9e7ffec6c05586502dd092f953416e50
+      - uses: falkoss/starterpack/.github/actions/nix@afb447f1a95b2337f240b02bc1770377b77f3cd6
         with:
           packages: postgresql_18
       # A cluster of the job's own on a free port: our own Mac stays, and other projects' jobs run beside this one.
@@ -665,8 +680,11 @@ jobs:
           bin="$(dirname "$(command -v initdb)")"
           echo "PG_BIN=$bin" >> "$GITHUB_ENV"
           port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-          "$bin/initdb" -D "$RUNNER_TEMP/pg" -U kernoid -A trust -E UTF8 --locale=en_US.UTF-8 >/dev/null
-          "$bin/pg_ctl" -w -D "$RUNNER_TEMP/pg" -l "$RUNNER_TEMP/pg.log" \
+          # A new folder: a job that was cancelled may have left its own.
+          data=$(mktemp -d "$RUNNER_TEMP/pg.XXXXXX")
+          echo "PG_DATA_DIR=$data" >> "$GITHUB_ENV"
+          "$bin/initdb" -D "$data" -U kernoid -A trust -E UTF8 --locale=en_US.UTF-8 >/dev/null
+          "$bin/pg_ctl" -w -D "$data" -l "$RUNNER_TEMP/pg.log" \
             -o "-p $port -c listen_addresses=localhost -c unix_socket_directories=''" start
           "$bin/createdb" -h localhost -p "$port" -U kernoid kernoid
           url="postgres://kernoid:kernoid@localhost:$port/kernoid"
@@ -699,7 +717,7 @@ jobs:
           cargo test --locked
       - name: Stop PostgreSQL
         if: always()
-        run: if [ -f "$RUNNER_TEMP/pg/postmaster.pid" ]; then "$PG_BIN/pg_ctl" -D "$RUNNER_TEMP/pg" -m immediate stop; fi
+        run: if [ -f "${PG_DATA_DIR:-}/postmaster.pid" ]; then "$PG_BIN/pg_ctl" -D "$PG_DATA_DIR" -m immediate stop; fi
 
   # No material under the Stalwart Enterprise License (scripts/check-sel.sh).
   stalwart:
