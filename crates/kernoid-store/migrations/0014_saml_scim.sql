@@ -6,7 +6,7 @@
 
 ALTER TABLE applications DROP CONSTRAINT applications_kind_check;
 ALTER TABLE applications ADD CONSTRAINT applications_kind_check CHECK (kind IN ('confidential', 'public', 'saml'));
--- The service's entity ID, and its other settings (`kernoid_passport::saml_idp::SamlApp`).
+-- The service's entity ID, and its other settings (`kernoid_passport::saml_app::SamlApp`).
 ALTER TABLE applications ADD COLUMN saml_entity_id text;
 ALTER TABLE applications ADD COLUMN saml jsonb;
 ALTER TABLE applications ADD CONSTRAINT applications_saml
