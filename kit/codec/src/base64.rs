@@ -60,8 +60,25 @@ pub struct Encoding {
     alphabet: &'static [u8],
     bits: u32,
     padding: Padding,
-    /// Whether lower and upper case are the same when reading (base16).
-    any_case: bool,
+    /// What each byte stands for when reading: its place in the alphabet, or [`NONE`].
+    values: &'static [u8; 256],
+}
+
+/// A byte outside the alphabet.
+const NONE: u8 = 0xff;
+
+/// The places of an alphabet's characters, by character. `any_case`: lower and upper case are the same (base16).
+const fn values(alphabet: &[u8], any_case: bool) -> [u8; 256] {
+    let mut values = [NONE; 256];
+    let mut place = 0;
+    while place < alphabet.len() {
+        values[alphabet[place] as usize] = place as u8;
+        if any_case {
+            values[alphabet[place].to_ascii_uppercase() as usize] = place as u8;
+        }
+        place += 1;
+    }
+    values
 }
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -70,12 +87,19 @@ const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const BASE16: &[u8; 16] = b"0123456789abcdef";
 const ZBASE32: &[u8; 32] = b"ybndrfg8ejkmcpqxot1uwisza345h769";
 
+static BASE64_VALUES: [u8; 256] = values(BASE64, false);
+static BASE64URL_VALUES: [u8; 256] = values(BASE64URL, false);
+static BASE32_VALUES: [u8; 256] = values(BASE32, false);
+static BASE16_VALUES: [u8; 256] = values(BASE16, true);
+static ZBASE32_VALUES: [u8; 256] = values(ZBASE32, false);
+
 /// base64 (RFC 4648, 4), with padding.
-pub const STANDARD: Encoding = Encoding { alphabet: BASE64, bits: 6, padding: Padding::Required, any_case: false };
+pub const STANDARD: Encoding =
+    Encoding { alphabet: BASE64, bits: 6, padding: Padding::Required, values: &BASE64_VALUES };
 /// base64 (RFC 4648, 4), without padding.
 pub const STANDARD_NO_PAD: Encoding = Encoding { padding: Padding::None, ..STANDARD };
 /// base64url (RFC 4648, 5), with padding.
-pub const URL_SAFE: Encoding = Encoding { alphabet: BASE64URL, ..STANDARD };
+pub const URL_SAFE: Encoding = Encoding { alphabet: BASE64URL, values: &BASE64URL_VALUES, ..STANDARD };
 /// base64url (RFC 4648, 5), without padding.
 pub const URL_SAFE_NO_PAD: Encoding = Encoding { padding: Padding::None, ..URL_SAFE };
 /// base64url written without padding, read with or without (WebAuthn's clients differ).
@@ -163,17 +187,19 @@ impl Encoding {
     }
 
     fn value(&self, byte: u8) -> Option<u32> {
-        let byte = if self.any_case { byte.to_ascii_lowercase() } else { byte };
-        self.alphabet.iter().position(|&c| c == byte).map(|i| i as u32)
+        match self.values[usize::from(byte)] {
+            NONE => None,
+            value => Some(u32::from(value)),
+        }
     }
 }
 
 /// base16 (RFC 4648, 8): written in lower case, read in either case.
 pub mod hex {
-    use super::{BASE16, DecodeError, Encoding, Padding};
+    use super::{BASE16, BASE16_VALUES, DecodeError, Encoding, Padding};
 
     /// base16.
-    pub const HEX: Encoding = Encoding { alphabet: BASE16, bits: 4, padding: Padding::None, any_case: true };
+    pub const HEX: Encoding = Encoding { alphabet: BASE16, bits: 4, padding: Padding::None, values: &BASE16_VALUES };
 
     /// `bytes` in lower-case hexadecimal digits.
     pub fn encode(bytes: impl AsRef<[u8]>) -> String {
@@ -198,15 +224,17 @@ pub mod hex {
 
 /// base32 (RFC 4648, 6), its alphabet in upper case – and z-base-32.
 pub mod base32 {
-    use super::{BASE32, Encoding, Padding, ZBASE32};
+    use super::{BASE32, BASE32_VALUES, Encoding, Padding, ZBASE32, ZBASE32_VALUES};
 
     /// base32, with padding.
-    pub const STANDARD: Encoding = Encoding { alphabet: BASE32, bits: 5, padding: Padding::Required, any_case: false };
+    pub const STANDARD: Encoding =
+        Encoding { alphabet: BASE32, bits: 5, padding: Padding::Required, values: &BASE32_VALUES };
     /// base32, without padding (as `otpauth:` secrets).
     pub const STANDARD_NO_PAD: Encoding = Encoding { padding: Padding::None, ..STANDARD };
     /// z-base-32 (Zooko O'Whielacronx, "human-oriented base-32 encoding", 2002): base32's bits in the same order, with
     /// its own lower-case alphabet and without padding – what the Web Key Directory names local parts with.
-    pub const Z_BASE_32: Encoding = Encoding { alphabet: ZBASE32, padding: Padding::None, ..STANDARD };
+    pub const Z_BASE_32: Encoding =
+        Encoding { alphabet: ZBASE32, values: &ZBASE32_VALUES, padding: Padding::None, ..STANDARD };
 }
 
 #[cfg(test)]
@@ -223,6 +251,125 @@ mod tests {
         ("fooba", "Zm9vYmE=", "MZXW6YTB", "666f6f6261"),
         ("foobar", "Zm9vYmFy", "MZXW6YTBOI======", "666f6f626172"),
     ];
+
+    const ALL: [Encoding; 9] = [
+        STANDARD,
+        STANDARD_NO_PAD,
+        URL_SAFE,
+        URL_SAFE_NO_PAD,
+        URL_SAFE_ANY_PAD,
+        base32::STANDARD,
+        base32::STANDARD_NO_PAD,
+        base32::Z_BASE_32,
+        hex::HEX,
+    ];
+
+    /// The value of a character as the alphabet itself says it, found by searching: how it was read up to 0.13.2.
+    fn searched(encoding: &Encoding, byte: u8) -> Option<u32> {
+        let byte = if encoding.bits == 4 { byte.to_ascii_lowercase() } else { byte };
+        encoding.alphabet.iter().position(|&c| c == byte).map(|i| i as u32)
+    }
+
+    /// Decoding as it was up to 0.13.2, to compare with.
+    fn decoded_by_searching(encoding: &Encoding, text: &[u8]) -> Result<Vec<u8>, DecodeError> {
+        let data = text.len() - text.iter().rev().take_while(|&&b| b == b'=').count();
+        let padding = text.len() - data;
+        let remainder = data % encoding.group();
+        if (remainder * encoding.bits as usize) % 8 >= encoding.bits as usize {
+            return Err(DecodeError::InvalidLength);
+        }
+        let expected = if remainder == 0 { 0 } else { encoding.group() - remainder };
+        match (encoding.padding, padding) {
+            (_, 0) if encoding.padding != Padding::Required || expected == 0 => {}
+            (Padding::Required, n) if n == expected => {}
+            (Padding::Optional, n) if n <= expected => {}
+            _ => return Err(DecodeError::InvalidPadding),
+        }
+        let mut out = Vec::with_capacity(data * encoding.bits as usize / 8);
+        let (mut acc, mut have) = (0u32, 0u32);
+        for (index, &byte) in text[..data].iter().enumerate() {
+            let value = searched(encoding, byte).ok_or(if byte == b'=' {
+                DecodeError::InvalidPadding
+            } else {
+                DecodeError::InvalidByte { index, byte }
+            })?;
+            acc = (acc << encoding.bits) | value;
+            have += encoding.bits;
+            if have >= 8 {
+                have -= 8;
+                out.push((acc >> have) as u8);
+                acc &= (1 << have) - 1;
+            }
+        }
+        if acc != 0 { Err(DecodeError::TrailingBits) } else { Ok(out) }
+    }
+
+    #[test]
+    fn the_tables_say_what_the_alphabets_say() {
+        for encoding in ALL {
+            for byte in 0..=255 {
+                assert_eq!(encoding.value(byte), searched(&encoding, byte), "{byte:#04x} in {encoding:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn decoding_is_what_it_was() {
+        // xorshift64: the same texts in every run.
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let (mut good, mut bad) = (0, 0);
+        for encoding in ALL {
+            for _ in 0..4000 {
+                let bytes: Vec<u8> = (0..next() % 40).map(|_| next() as u8).collect();
+                let mut text = encoding.encode(&bytes).into_bytes();
+                // Left as it is, or with some bytes changed, taken away or added: any byte, or padding.
+                for _ in 0..next() % 3 {
+                    let at = next() as usize % (text.len() + 1);
+                    let byte = if next() % 4 == 0 { b'=' } else { next() as u8 };
+                    match next() % 3 {
+                        0 if at < text.len() => text[at] = byte,
+                        1 if at < text.len() => drop(text.remove(at)),
+                        _ => text.insert(at, byte),
+                    }
+                }
+                let decoded = encoding.decode(&text);
+                assert_eq!(decoded, decoded_by_searching(&encoding, &text), "{text:?} in {encoding:?}");
+                if decoded.is_ok() { good += 1 } else { bad += 1 }
+            }
+        }
+        assert!(good > 5000 && bad > 5000, "both were compared: {good}, {bad}");
+    }
+
+    type Decode<'a> = dyn Fn(&[u8]) -> Result<Vec<u8>, DecodeError> + 'a;
+
+    /// `cargo test --release -p kernoid-codec --features base64 -- --ignored --nocapture how_fast`, for what the table is worth
+    #[test]
+    #[ignore = "measures"]
+    fn how_fast_decoding_is() {
+        let bytes: Vec<u8> = (0..3_000_000u32).map(|n| (n.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+        for (name, encoding) in
+            [("base64", STANDARD), ("base64url", URL_SAFE_NO_PAD), ("base32", base32::STANDARD), ("base16", hex::HEX)]
+        {
+            let text = encoding.encode(&bytes).into_bytes();
+            let speed = |decode: &Decode| {
+                let best = (0..15).map(|_| {
+                    let start = std::time::Instant::now();
+                    assert_eq!(decode(std::hint::black_box(&text)).unwrap().len(), bytes.len());
+                    start.elapsed()
+                });
+                text.len() as f64 / best.min().unwrap().as_secs_f64() / 1e6
+            };
+            let (before, now) =
+                (speed(&|text| decoded_by_searching(&encoding, text)), speed(&|text| encoding.decode(text)));
+            println!("{name}: {before:.0} MB/s by searching, {now:.0} MB/s by table, {:.1} times", now / before);
+        }
+    }
 
     #[test]
     fn z_base_32_is_base32_in_another_alphabet() {

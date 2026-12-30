@@ -7,6 +7,11 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Changed
+
+- Reading base16, base32 and base64 (`kernoid-codec`) looks characters up in a table instead of searching the alphabet:
+  base64 about 17 times as fast (measured on Apple silicon). What is accepted and refused is the same.
+
 ## [0.13.2] – 2026-12-30
 
 Upgrading from 0.13.0 needs nothing but the new version. There is no kernoid 0.13.1: only `@kernoid/pdf` came out under
