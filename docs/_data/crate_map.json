@@ -1863,6 +1863,7 @@
     {
      "name": "saml",
      "enables": [
+      "tokio/time",
       "kernoid-codec/deflate",
       "kernoid-codec/x509",
       "kernoid-crypt/pki"
@@ -3516,7 +3517,7 @@
    "number": "0023",
    "title": "Federation and provisioning",
    "status": "Implemented",
-   "abstract": "This document defines how kernoid and other software trust each other about people: kernoid as an OpenID Connect provider for applications, external OpenID Connect and SAML 2.0 providers people log in with, provisioning with SCIM 2.0, the read-only LDAP directory, and service accounts for software that acts on its own. Accounts and sessions are KPR 0003; tenants, projects and roles KPR 0001.",
+   "abstract": "This document defines how kernoid and other software trust each other about people: kernoid as an OpenID Connect provider and SAML 2.0 identity provider for applications, external OpenID Connect and SAML 2.0 providers people log in with, provisioning with SCIM 2.0 in both directions, the read-only LDAP directory, and service accounts for software that acts on its own. Accounts and sessions are KPR 0003; tenants, projects and roles KPR 0001.",
    "file": "kpr/0023-federation-and-provisioning.md",
    "crates": [
     "kernoid-passport",
