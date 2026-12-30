@@ -215,7 +215,10 @@ Attributes kernoid does not keep – `title`, `phoneNumbers`, the enterprise ext
 - **What is returned:** `attributes` or `excludedAttributes`, not both; `id` and `schemas` always are.
 - **Search:** the same in a body, `POST /.search`, `/Users/.search`, `/Groups/.search`; `GET /scim/v2` lists users and groups.
 - **PATCH** with every path of RFC 7644, 3.5.2, and in the forms Entra ID and Okta send; at most 1000 operations, all of them
-  or none. Removing `emails` or `displayName` takes no alias away and leaves the login name as the display name.
+  or none. Removing `emails` or `displayName` takes no alias away and leaves the login name as the display name; removing
+  `name` leaves the display name as it is.
+- **Names:** `name.formatted` and `displayName` are one value. `givenName`, `familyName` and the other parts are taken and never
+  returned, as `/Schemas` says; the first two make the display name where a whole `name` comes without one.
 - **Versions:** every resource has `meta.version` (a weak ETag, also in the `ETag` header), `meta.created` and
   `meta.lastModified`. PUT, PATCH and DELETE with `If-Match` are refused with `412` if the resource has changed; `GET` of one
   resource with `If-None-Match` is answered `304` if it has not.

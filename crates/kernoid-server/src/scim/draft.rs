@@ -133,6 +133,7 @@ impl Draft {
     }
 
     /// The display name a user is to have: `displayName`, else the formatted name, else one made of its parts – in
+    /// a PATCH only of a whole `name` with both of them.
     pub fn person_name(&self) -> Option<String> {
         let name = self.resource.get("name").unwrap_or(&Value::Null);
         let whole = self.manner == Manner::Resource || self.said.contains(&("name", None));

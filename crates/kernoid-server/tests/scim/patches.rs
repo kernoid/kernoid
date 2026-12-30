@@ -74,6 +74,22 @@ async fn the_rfcs_examples_for_users(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn the_parts_of_a_name_are_taken_and_not_shown(pool: PgPool) {
+    let s = setup(&pool).await;
+    let bob = add(&s, "/Users", json!({ "userName": "bob@firma.de", "displayName": "Bob" })).await;
+    // `/Schemas` says that the parts are never returned: the answer has the whole name alone.
+    for (op, whole) in [("add", "Bob Lee"), ("replace", "Robert Lee")] {
+        let name = json!({ "formatted": whole, "givenName": "R", "familyName": "L", "honorificPrefix": "Dr" });
+        let after = change(&s, &bob, json!([{ "op": op, "path": "name", "value": name }])).await;
+        assert_eq!((&after["name"], after["displayName"].as_str()), (&json!({ "formatted": whole }), Some(whole)));
+    }
+    // The display name is an attribute of its own: it stays, and with it the name made of it.
+    let after = change(&s, &bob, json!([{ "op": "remove", "path": "name" }])).await;
+    assert_eq!(after["displayName"], "Robert Lee");
+    assert_eq!(after["name"], json!({ "formatted": "Robert Lee" }));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn all_or_nothing_with_the_right_reason(pool: PgPool) {
     let s = setup(&pool).await;
     let bob = add(&s, "/Users", json!({ "userName": "bob@firma.de", "displayName": "Bob" })).await;
