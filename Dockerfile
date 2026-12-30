@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # One image for every role; the configuration decides what a container does. It carries the Kubernetes operator too.
 
-# The end-to-end library and the vaults (kit/crypt with its feature `openpgp-wasm`, kit/spaces with its feature `wasm`,
-# MIT) as WebAssembly for the web app; the vaults compile SQLite for the browser with clang and llvm-ar.
+# The end-to-end library, the vaults and what draws PDFs (kit/crypt with its feature `openpgp-wasm`, kit/spaces and kit/pdf with
+# their feature `wasm`, MIT) as WebAssembly for the web app; the vaults compile SQLite for the browser with clang and llvm-ar.
 FROM docker.io/library/rust:1.99.1-slim-trixie AS e2e
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends clang llvm && rm -rf /var/lib/apt/lists/*
@@ -13,7 +13,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo install wasm-bindgen-cli --version "$(kit/crypt/scripts/wasm-bindgen-version.sh)" --locked
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/kit/target \
-    kit/crypt/scripts/build-wasm-e2e.sh && kit/spaces/scripts/build-wasm-vault.sh
+    kit/crypt/scripts/build-wasm-e2e.sh && kit/spaces/scripts/build-wasm-vault.sh && kit/pdf/scripts/build-wasm.sh
 
 # The login UI and the web app (web/): built first, then built into the binary (kernoid-web's build.rs). Install scripts of
 # dependencies do not run.
@@ -30,6 +30,10 @@ COPY web/ ./
 # The TypeScript SDK (kit/ts, MIT), which both take as source by path.
 COPY kit/ts/package.json /kit/ts/
 COPY kit/ts/src /kit/ts/src
+# What draws PDFs (kit/pdf/web, MIT), as source by path, too.
+COPY kit/pdf/web/package.json /kit/pdf/web/
+COPY kit/pdf/web/src /kit/pdf/web/src
+COPY --from=e2e /src/kit/pdf/web/wasm /kit/pdf/web/wasm
 COPY --from=e2e /src/web/e2e/dist e2e/dist
 COPY --from=e2e /src/web/vault/dist vault/dist
 RUN pnpm --filter @kernoid/login --filter @kernoid/app run build

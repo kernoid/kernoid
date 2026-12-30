@@ -42,3 +42,4 @@ jobs:
           npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.12.0
           pnpm audit
           pnpm --dir ../kit/ts audit
+          pnpm --dir ../kit/pdf/web audit

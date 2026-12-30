@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // How a file can be shown in place (Viewer.svelte): images, audio and video as the browser plays them, PDFs in the
-// browser's viewer, text as text – and loading the text.
+// browser's viewer or drawn here (PdfPages.svelte), text as text – and loading the text.
 
 import { t } from "../i18n.js";
 

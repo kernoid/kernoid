@@ -7,18 +7,10 @@ edit it). This package has no native build: [`kernoid_native`](../kernoid_native
 and a program's app builds its own crate on this one (`rust/src/program.rs`, KPR 0008, 21). `rust/src/provider.rs` is
 the core of the file shells (File Provider, DocumentsProvider, Cloud Files) that kernoid's app links on its own.
 
-`rust/src/pdf.rs` draws PDFs with hayro – four of its crates with changes of ours lie in [`hayro/`](hayro/README.md) – in a
-thread of its own and within limits: one page at a time, 1 GiB of memory (512 MiB on iOS and Android), 20 seconds, 40 million
-pixels. `rust/src/pdf/appearance.rs` draws form fields and annotations that bring no appearance, `rust/src/pdf/fonts.rs` finds the system's
-fonts for Chinese, Japanese and Korean, which hayro does not bring.
-
-**Its limits hold twice.** The drawing asks a budget wherever it loops or takes memory by what a file says, and ends by itself.
-Should a place not ask, the allocator of this crate (`rust/src/pdf/watch.rs`) notices: it counts what that one thread holds,
-and puts it to sleep for good at 1¼ times the memory, or a minute after its time. Such a thread keeps its memory until the
-app ends, and as long as one has not ended no other PDF is begun (`PdfError.busy`): never is there more than one. What neither asks nor
-allocates cannot be stopped; it takes one core until it ends. The allocator is that of the whole library, so a program's crate
-that builds on this one cannot have another `#[global_allocator]`. For all other threads it only passes on; on Apple's systems pieces from
-1 MiB on come from the kernel and go back to it, as Apple's own allocator keeps them.
+PDFs are drawn by [`kernoid-pdf`](../../pdf/README.md), in a thread of its own and within limits of time and memory;
+`rust/src/api/pdf.rs` hands it to Dart. Its allocator is that of the whole library, so a program's crate that builds on this one
+cannot have another `#[global_allocator]`. For all other threads it only passes on; on Apple's systems pieces from 1 MiB on come
+from the kernel and go back to it, as Apple's own allocator keeps them.
 
 - `PdfFile.open` reads a file, `draw` gives a page as a `PdfPicture`, `close` stops what is being drawn. What does not work is a
   `PdfError`, a panic included.
@@ -35,5 +27,5 @@ give the outlines.
 
 **Licences:** `licenses/rust.txt` holds the texts of everything in the library, which an app has to bring along; the pubspec names
 it, so Flutter puts it into the app, and `LicensesPage` of `kernoid_shell` shows it. After a change of `rust/Cargo.lock`, of the Rust
-version or of `hayro/`, `python3 scripts/licenses.py bridge` (in kernoid/kernoid) writes it anew. A crate that brings no text needs
+version or of `kit/hayro`, `python3 scripts/licenses.py bridge` (in kernoid/kernoid) writes it anew. A crate that brings no text needs
 one, named in `licenses.toml`. A program whose own crate builds on this one names the texts of what it adds in its own pubspec the same way.

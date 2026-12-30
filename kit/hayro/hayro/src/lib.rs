@@ -315,14 +315,40 @@ pub fn render_to<'a>(
     interpreter_settings: &InterpreterSettings,
     render_settings: &RenderSettings,
     pixmap_settings: &PixmapSettings,
+    size: (u16, u16),
+    pixels: &mut [u8],
+) {
+    render_part(
+        page,
+        cache,
+        interpreter_settings,
+        render_settings,
+        pixmap_settings,
+        (0.0, 0.0),
+        size,
+        pixels,
+    );
+}
+
+/// kernoid: as [`render_to`], but only the part of the page that begins at `from`, in pixels.
+#[allow(clippy::too_many_arguments)]
+pub fn render_part<'a>(
+    page: &'a Page<'a>,
+    cache: &RenderCache<'a>,
+    interpreter_settings: &InterpreterSettings,
+    render_settings: &RenderSettings,
+    pixmap_settings: &PixmapSettings,
+    from: (f64, f64),
     (width, height): (u16, u16),
     pixels: &mut [u8],
 ) {
     let mut ctx = RenderContext::new(width, height);
-    let transform = Affine::scale_non_uniform(
-        pixmap_settings.x_scale as f64,
-        pixmap_settings.y_scale as f64,
-    ) * page.initial_transform(true).to_kurbo();
+    let transform = Affine::translate((-from.0, -from.1))
+        * Affine::scale_non_uniform(
+            pixmap_settings.x_scale as f64,
+            pixmap_settings.y_scale as f64,
+        )
+        * page.initial_transform(true).to_kurbo();
     let painted = render_into(
         page,
         cache,

@@ -7,7 +7,7 @@ targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-
 # The licences of the repository's own crates; another one is an error.
 ours = ["AGPL-3.0-or-later", "MIT"]
 # Folders of crates others made, though they lie in the repository: named below, as works.
-vendored = ["kit/flutter/kernoid_bridge/hayro"]
+vendored = ["kit/hayro"]
 
 # kernoid's server; the web app and the login UI in it have files of their own.
 [programs.server]
@@ -48,7 +48,17 @@ file = "web/app/webassembly-licenses.txt"
 crates = [
   { manifest = "kit/crypt/Cargo.toml", targets = ["wasm32-unknown-unknown"], default-features = false, features = ["openpgp-wasm"] },
   { manifest = "kit/spaces/Cargo.toml", targets = ["wasm32-unknown-unknown"], default-features = false, features = ["wasm"] },
+  { manifest = "kit/pdf/Cargo.toml", targets = ["wasm32-unknown-unknown"], features = ["wasm"] },
 ]
+
+# The npm package @kernoid/pdf: what is in its WebAssembly.
+[programs.pdf]
+file = "kit/pdf/web/licenses.txt"
+crates = [{ manifest = "kit/pdf/Cargo.toml", targets = ["wasm32-unknown-unknown"], features = ["wasm"], ours = ["MIT"] }]
+head = """
+@kernoid/pdf is free software under the MIT License (LICENSE): https://github.com/kernoid/kernoid
+In its WebAssembly are the works of others below, each with its licence.
+"""
 
 # Both need the build (`pnpm run build` in web/), which takes the file along from public/.
 [programs.web-app]
@@ -93,14 +103,14 @@ works = ["ibm-plex", "lucide"]
 
 # What is no crate and no package of npm. With `in` it comes along with a crate of the repository.
 [works]
-compact-icc = { in = ["hayro-interpret"], name = "Compact ICC Profiles (in hayro)", file = "kit/flutter/kernoid_bridge/hayro/hayro-interpret/assets/CGATS_LICENSE.txt" }
+compact-icc = { in = ["hayro-interpret"], name = "Compact ICC Profiles (in hayro)", file = "kit/hayro/hayro-interpret/assets/CGATS_LICENSE.txt" }
 foxit-fonts = { in = ["hayro-font"], name = "Foxit fonts (in hayro)", file = "scripts/licenses/foxit-fonts.txt" }
-hayro = { in = ["hayro"], name = "hayro", file = "kit/flutter/kernoid_bridge/hayro/LICENSE-MIT" }
+hayro = { in = ["hayro"], name = "hayro", file = "kit/hayro/LICENSE-MIT" }
 ibm-plex = { name = "IBM Plex", file = "kit/flutter/kernoid_ui/assets/fonts/OFL.txt" }
 ibm-plex-web = { name = "IBM Plex", file = "web/fonts/OFL.txt" }
 kurbo = { in = ["hayro-syntax"], name = "kurbo (in hayro)", file = "scripts/licenses/kurbo.txt" }
 lucide = { name = "Lucide", file = "kit/flutter/kernoid_ui/assets/icons/LICENSE" }
-pdfjs = { in = ["hayro-syntax"], name = "pdf.js (in hayro)", file = "kit/flutter/kernoid_bridge/hayro/LICENSE-APACHE", before = "Copyright 2012 Mozilla Foundation\n\nChanged: ported to Rust for hayro.\n\n" }
+pdfjs = { in = ["hayro-syntax"], name = "pdf.js (in hayro)", file = "kit/hayro/LICENSE-APACHE", before = "Copyright 2012 Mozilla Foundation\n\nChanged: ported to Rust for hayro.\n\n" }
 # The tables made from its files.
 unicode = { in = ["kernoid-codec/idna", "kernoid-markup/markdown", "kernoid-search"], name = "Unicode's data (in kernoid's tables)", file = "LICENSES/Unicode-3.0.txt" }
 # A few lines of its own in what it builds.

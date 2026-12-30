@@ -8,7 +8,7 @@ use hayro::hayro_interpret::hayro_cmap::{CMap, CMapName, load_embedded};
 use hayro::hayro_syntax::budget;
 
 /// The fonts that made-up appearances draw with: those every PDF may count on, and one for each of the character
-/// collections of Chinese, Japanese and Korean, which the system's fonts stand in for (`super::super::fonts`).
+/// collections of Chinese, Japanese and Korean, which the system's fonts stand in for (`crate::fonts`).
 pub(super) const RESOURCES: &[u8] = b"<< /Font << \
 /He << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> \
 /HB << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >> \

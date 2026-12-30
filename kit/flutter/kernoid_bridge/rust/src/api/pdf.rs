@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! PDFs as pictures (`crate::pdf`).
+//! PDFs as pictures (`kernoid_pdf`).
 
 use flutter_rust_bridge::frb;
 
-use crate::pdf::{Document, Error, Picture};
+use kernoid_pdf::{Document, Error, Picture};
 
 /// Why a PDF or a page of it is not shown.
 #[derive(Clone, Copy, Debug)]

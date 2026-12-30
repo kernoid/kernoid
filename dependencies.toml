@@ -3,7 +3,7 @@
 # "Own code first" (`own-code`) in falkoss/starterpack, docs/practices.md; its bin/check-project finds what is missing here
 # and what is no longer used. `OPEN:` begins the reason of what is still to be replaced.
 
-# hayro's: what the four crates of hayro take that lie in the bridge (kit/flutter/kernoid_bridge/hayro/README.md). hayro draws
+# hayro's: what the four crates of hayro take that lie in the kit (kit/hayro/README.md). hayro draws
 # PDFs, far beyond 2000 lines, in Rust, where PDFium brought a C++ library as a download for each system. One person maintains
 # it: the copy can be cared for without them. pic-scale, which it takes, uses much `unsafe`, for SIMD.
 

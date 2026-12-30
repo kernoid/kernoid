@@ -655,9 +655,10 @@ pinned by commit, CI on Linux and macOS. Where kernoid deviates, it has a reason
 
 ```sh
 cargo fmt --check && cargo clippy --all-targets && cargo test   # tests need DATABASE_URL, see README
-(cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/peer,kernoid-client/collections,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown,kernoid-embed/axum && cargo clippy --locked -p kernoid-db --all-features --all-targets && KERNOID_TEST_DATABASE_URL=$DATABASE_URL cargo test --locked -p kernoid-db --all-features && cargo clippy --locked -p kernoid-runtime -p kernoid-http --all-features --all-targets && cargo test --locked -p kernoid-runtime -p kernoid-http --all-features && cargo test --locked --features kernoid-client/peer,kernoid-client/collections,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown,kernoid-embed/axum && crypt/scripts/build-wasm-e2e.sh)
+(cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/peer,kernoid-client/collections,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown,kernoid-embed/axum && cargo clippy --locked -p kernoid-db --all-features --all-targets && KERNOID_TEST_DATABASE_URL=$DATABASE_URL cargo test --locked -p kernoid-db --all-features && cargo clippy --locked -p kernoid-runtime -p kernoid-http --all-features --all-targets && cargo test --locked -p kernoid-runtime -p kernoid-http --all-features && cargo test --locked --features kernoid-client/peer,kernoid-client/collections,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown,kernoid-embed/axum && cargo test --locked -p kernoid-pdf --features wasm && crypt/scripts/build-wasm-e2e.sh)
 cargo clippy -p kernoid-platform --all-features --all-targets && cargo test -p kernoid-platform --all-features   # jobs in SQLite, too
 (cd kit/ts && pnpm install && pnpm run check && pnpm test && pnpm run check-package)  # the TypeScript SDK and its example
+(cd kit/pdf && scripts/build-wasm.sh && cd web && pnpm install && pnpm run check && pnpm test && pnpm run check-package)  # PDFs in the browser: both builds
 (cd kit/flutter/kernoid_sdk && flutter pub get && flutter analyze && flutter test && tool/check_package.sh && cd example && flutter test)   # the Flutter SDK
 scripts/client-check.sh   # the SDKs (ONLY=typescript, ONLY=flutter: that one alone) and the sync against this checkout's kernoid (DATABASE_URL, psql)
 python3 scripts/licenses.py --check   # the licences each program, the web app and the apps bring along (licenses.toml); web-app and login after `pnpm run build` in web/
@@ -686,8 +687,10 @@ docker run --rm -v "$PWD":/data fsfe/reuse:6.2.0 lint
   UserNotifications of macOS and the notification area of Windows (`kit/desktop/src/macos`, `kit/desktop/src/windows`; on
   every other system the crate forbids unsafe code), and the console's echo on Windows (`tui/src/system.rs`; on every other
   system the crate forbids unsafe code).
-  Of the hayro in the bridge (`kit/flutter/kernoid_bridge/hayro`, not ours), `hayro-syntax` has one `unsafe` block as it came
+  `kernoid-pdf` denies it, too: its allocator (`kit/pdf/src/watch.rs`) and the functions its WebAssembly exports by name
+  (`kit/pdf/src/wasm.rs`) allow it.
+  Of the hayro in the kit (`kit/hayro`, not ours), `hayro-syntax` has one `unsafe` block as it came
   (`page.rs`, a lifetime); our changes there have none.
-- `publish`: `hayro`, `hayro-interpret`, `hayro-syntax` and `hayro-font` in `kit/flutter/kernoid_bridge/hayro` are copies of
-  hayro's crates with changes of ours, which only the bridge uses; the bridge comes from git, and the names on crates.io are
-  hayro's.
+- `publish`: `hayro`, `hayro-interpret`, `hayro-syntax` and `hayro-font` in `kit/hayro` are copies of hayro's crates with changes
+  of ours, and the names on crates.io are hayro's. So `kernoid-pdf`, which stands on them, is not published either: the bridge
+  comes from git, and web apps take `@kernoid/pdf` (`kit/pdf/web`), which has the WebAssembly built.

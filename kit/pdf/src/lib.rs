@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
-//! PDFs as pictures, drawn by the changed hayro in `../hayro`. A file comes from anywhere, so opening it and drawing a
+//! PDFs as pictures, drawn by the changed hayro in `../../hayro`. A file comes from anywhere, so opening it and drawing a
 //! page each run on a thread of their own, within a budget of time and memory; a panic there is an error here. The
-//! drawing asks the budget wherever it loops or allocates; below that the allocator watches (`pdf/watch.rs`), and there
-//! is never more than one such thread, also if it does not end.
+//! drawing asks the budget wherever it loops or allocates; below that the allocator watches (`watch.rs`; a program makes
+//! [`Counting`] its allocator for that), and there is never more than one such thread, also if it does not end.
+//!
+//! In the browser there are no threads: there [`Document`] is of no use, and a worker with a bound to its memory stands in
+//! for the thread (`wasm.rs`, `../web`).
 
 use std::fmt;
 use std::path::Path;
@@ -15,6 +18,7 @@ use std::time::Duration;
 use hayro::hayro_interpret::font::FontQuery;
 use hayro::hayro_interpret::{InterpreterSettings, InterpreterWarning};
 use hayro::hayro_syntax::budget::{self, Budget, Stop};
+use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
@@ -23,10 +27,18 @@ mod appearance;
 mod fonts;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "wasm")]
+mod wasm;
+#[allow(unsafe_code, reason = "an allocator has no safe form")]
 mod watch;
 
 use watch::Clock;
 pub use watch::Counting;
+
+/// A program has one allocator: the tests have this one, as the apps do.
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
 
 /// What a phone gives an app before it ends it is far less than what a computer has.
 const MEMORY: usize = if cfg!(any(target_os = "ios", target_os = "android")) { 512 << 20 } else { 1 << 30 };
@@ -331,29 +343,29 @@ fn picture(pdf: &Pdf, page: usize, width: u16, height: u16) -> Result<Picture, E
     let page = pdf.pages().get(page).ok_or(Error::Unreadable)?;
     let count = usize::from(width) * usize::from(height);
     let mut pixels = vec![0; count * 4];
-    let missing = Arc::<Noticed>::default();
     let (across, down) = page.render_dimensions();
-    let scale =
-        PixmapSettings { x_scale: f32::from(width) / across, y_scale: f32::from(height) / down, bg_color: WHITE };
-    hayro::render_to(
-        page,
-        &RenderCache::new(),
-        &settings(&missing),
-        &RenderSettings::default(),
-        &scale,
-        (width, height),
-        &mut pixels,
-    );
-    Ok(Picture {
-        width: width.into(),
-        height: height.into(),
-        pixels,
-        missing: Missing {
-            fonts: missing.fonts.load(Ordering::Relaxed),
-            images: missing.images.load(Ordering::Relaxed),
-            parts: missing.parts.load(Ordering::Relaxed),
-        },
-    })
+    let scale = (f32::from(width) / across, f32::from(height) / down);
+    let missing = paint(page, &RenderCache::new(), scale, (0.0, 0.0), (width, height), &mut pixels);
+    Ok(Picture { width: width.into(), height: height.into(), pixels, missing })
+}
+
+/// Draws on white what of a page lies at `from` and is of `size`, both in pixels, with `scale` pixels for a point.
+fn paint<'a>(
+    page: &'a Page<'a>,
+    cache: &RenderCache<'a>,
+    (x_scale, y_scale): (f32, f32),
+    from: (f64, f64),
+    size: (u16, u16),
+    pixels: &mut [u8],
+) -> Missing {
+    let noticed = Arc::<Noticed>::default();
+    let scale = PixmapSettings { x_scale, y_scale, bg_color: WHITE };
+    hayro::render_part(page, cache, &settings(&noticed), &RenderSettings::default(), &scale, from, size, pixels);
+    Missing {
+        fonts: noticed.fonts.load(Ordering::Relaxed),
+        images: noticed.images.load(Ordering::Relaxed),
+        parts: noticed.parts.load(Ordering::Relaxed),
+    }
 }
 
 #[derive(Default)]

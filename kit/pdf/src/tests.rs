@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! What the changes in `../hayro` are for, on small files made here. Those that would take gigabytes elsewhere say so
+//! What the changes in `../../hayro` are for, on small files made here. Those that would take gigabytes elsewhere say so
 //! in a few hundred bytes, and are refused before they take them.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -474,7 +474,7 @@ fn alone(name: &str) -> bool {
         return true;
     }
     let output = std::process::Command::new(std::env::current_exe().expect("this program"))
-        .args(["--exact", &format!("pdf::tests::{name}"), "--nocapture"])
+        .args(["--exact", &format!("tests::{name}"), "--nocapture"])
         .env("PDF_ALONE", "1")
         .output()
         .expect("it starts");
@@ -609,7 +609,7 @@ fn what_cannot_be_read_is_told() {
 
 /// IBM Plex Sans, with outlines that are "broken", or "empty" as ConTeXt writes a space.
 fn plex(outlines_are: &str) -> Vec<u8> {
-    let mut font = include_bytes!("../../../../kernoid_ui/assets/fonts/IBMPlexSans-Regular.ttf").to_vec();
+    let mut font = include_bytes!("../../flutter/kernoid_ui/assets/fonts/IBMPlexSans-Regular.ttf").to_vec();
     let number = |at: usize| u32::from_be_bytes(font[at..at + 4].try_into().expect("four bytes")) as usize;
     let table = (12..).step_by(16).find(|at| &font[*at..at + 4] == b"glyf").expect("outlines");
     let outlines = number(table + 8)..number(table + 8) + number(table + 12);
@@ -796,7 +796,7 @@ fn a_font_of_pictures_that_is_not_there_does_not_become_letters() {
 #[test]
 fn a_character_that_the_font_standing_in_lacks_is_not_another_one() {
     // Chinese with a font that has none.
-    let plex: FontData = Arc::new(include_bytes!("../../../../kernoid_ui/assets/fonts/IBMPlexSans-Regular.ttf"));
+    let plex: FontData = Arc::new(include_bytes!("../../flutter/kernoid_ui/assets/fonts/IBMPlexSans-Regular.ttf"));
     let settings = InterpreterSettings {
         font_resolver: Arc::new(move |_| Some((plex.clone(), 0))),
         ..InterpreterSettings::default()

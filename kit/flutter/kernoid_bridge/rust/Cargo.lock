@@ -2099,6 +2099,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-pdf"
+version = "0.13.0"
+dependencies = [
+ "hayro",
+]
+
+[[package]]
 name = "kernoid-pim"
 version = "0.13.0"
 dependencies = [
@@ -2129,7 +2136,6 @@ name = "kernoid_bridge"
 version = "0.13.0"
 dependencies = [
  "flutter_rust_bridge",
- "hayro",
  "jiff",
  "jni",
  "kernoid-client",
@@ -2138,6 +2144,7 @@ dependencies = [
  "kernoid-crypt",
  "kernoid-desktop",
  "kernoid-http",
+ "kernoid-pdf",
  "kernoid-spaces",
  "rustls",
  "rustls-platform-verifier",

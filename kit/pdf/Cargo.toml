@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT
+# PDFs as pictures: for kernoid's apps, through the bridge (`kit/flutter/kernoid_bridge`), and as WebAssembly in the browser
+# (`web/`, `@kernoid/pdf`). Not on crates.io: it stands on hayro with changes of ours (`../hayro/README.md`), whose names there
+# are hayro's.
+[package]
+name = "kernoid-pdf"
+description = "PDFs as pictures, for files from anywhere: within limits of time and memory, natively and in the browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+publish = false
+
+[features]
+# What `@kernoid/pdf` calls (`src/wasm.rs`), exported by name: only for WebAssembly, built with `scripts/build-wasm.sh`.
+wasm = []
+
+[dependencies]
+hayro = { path = "../hayro/hayro" }
+
+# The kit's lints, but `unsafe_code` denied instead of forbidden: an allocator has no safe form (`src/watch.rs`), nor has a
+# function that is exported by name (`src/wasm.rs`). They alone allow it.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -333,6 +333,9 @@ jobs:
       - run: cargo check --locked -p kernoid-crypt --target wasm32-unknown-unknown --no-default-features --features seal,secret,spaces
         env:
           RUSTFLAGS: --cfg getrandom_backend="custom"
+      - run: cargo test --locked -p kernoid-pdf --features wasm
+      - run: cargo clippy --locked -p kernoid-pdf --all-targets --features wasm
+      - run: cargo clippy --locked -p kernoid-pdf --target wasm32-unknown-unknown --features wasm
       # The vaults for the web app compile SQLite for the browser: clang and llvm-ar – clang without Nix's wrapper, whose
       # flags are for this machine. And a session bus for what speaks D-Bus.
       - uses: falkoss/starterpack/.github/actions/nix@afb447f1a95b2337f240b02bc1770377b77f3cd6
@@ -363,6 +366,7 @@ jobs:
           cargo install wasm-bindgen-cli --version "$(crypt/scripts/wasm-bindgen-version.sh)" --locked
           crypt/scripts/build-wasm-e2e.sh
           spaces/scripts/build-wasm-vault.sh
+          pdf/scripts/build-wasm.sh
       - name: The licences of what is in the WebAssembly
         run: python3 ../scripts/licenses.py --check webassembly
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -374,6 +378,11 @@ jobs:
         with:
           name: vault-wasm
           path: web/vault/dist
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdf-wasm
+          path: kit/pdf/web/wasm
           retention-days: 7
 
   # The kit's Flutter packages (kit/flutter/, MIT, KPR 0008): each analysed and tested; the bridge's Rust side checked
@@ -577,7 +586,18 @@ jobs:
         with:
           name: vault-wasm
           path: web/vault/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pdf-wasm
+          path: kit/pdf/web/wasm
       - run: npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.12.0
+      - name: What draws PDFs (@kernoid/pdf)
+        working-directory: kit/pdf/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run check
+          pnpm test
+          pnpm run check-package
       - run: pnpm install --frozen-lockfile
       - name: The administration's API types match docs/_data/openapi.json
         run: |
@@ -613,7 +633,7 @@ jobs:
 
   # Known vulnerabilities, licences and sources of the dependencies (deny.toml, kit/deny.toml, tui/deny.toml,
   # operator/deny.toml; pnpm's audit for
-  # web/ and kit/ts). Separate from the image: an advisory published today fails this job, not the release of unrelated changes.
+  # web/, kit/ts and kit/pdf/web). Separate from the image: an advisory published today fails this job, not the release of unrelated changes.
   deps:
     needs: plan
     if: needs.plan.outputs.code == 'true'
@@ -644,6 +664,7 @@ jobs:
           npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.12.0
           pnpm audit
           pnpm --dir ../kit/ts audit
+          pnpm --dir ../kit/pdf/web audit
 
   # The server, the kit and the terminal app on macOS too, where much of the development happens. macOS runners have no
   # containers: PostgreSQL comes from Nix.

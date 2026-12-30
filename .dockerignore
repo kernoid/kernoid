@@ -11,6 +11,9 @@ tui/
 kit/target/
 kit/*/target/
 kit/flutter/
+kit/pdf/web/node_modules
+kit/pdf/web/dist
+kit/pdf/web/wasm
 kit/ts/node_modules
 kit/ts/dist
 kit/ts/examples/

@@ -7,6 +7,18 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Added
+
+- **PDFs in the web app without a viewer of the browser's:** where there is none, as on many phones, the app draws the pages itself.
+  PDFs in vaults are shown, too, instead of only downloaded: what was decrypted stays on the page.
+- **`@kernoid/pdf`** (`kit/pdf/web`), PDFs as pictures for web apps: drawn by hayro in a worker, within limits of time and memory. Its
+  WebAssembly is there with and without vectors (`simd128`), and the browser gets the one it can run.
+
+### Changed
+
+- What draws PDFs in the apps is a crate of the kit, `kernoid-pdf` (`kit/pdf`), and the changed hayro is in `kit/hayro`; both were in
+  `kernoid_bridge`. For apps nothing changes.
+
 ## [0.13.0] – 2026-12-30
 
 **Upgrading:** where people log in with SAML at an identity provider, stop the processes of 0.12 before `kernoid migrate`. The

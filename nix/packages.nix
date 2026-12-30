@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# kernoid built with Nix: the WebAssembly of the kit (e2e, vault), the web builds (login UI, web app) and the server
+# kernoid built with Nix: the WebAssembly of the kit (e2e, vault, pdf), the web builds (login UI, web app) and the server
 # with both built in – the same steps as the Dockerfile. Based on the flake of kernoid/kernoid#1 (Ophelia G. Benn).
 {
   lib,
@@ -24,6 +24,8 @@ let
       [
         ../kit/Cargo.toml
         ../kit/Cargo.lock
+        # No member, but what kernoid-pdf stands on.
+        ../kit/hayro
       ]
       ++ map (name: ../kit + "/${name}") (lib.importTOML ../kit/Cargo.toml).workspace.members
     );
@@ -50,6 +52,8 @@ let
         --manifest-path crypt/Cargo.toml --no-default-features --features openpgp-wasm --lib --crate-type cdylib
       cargo rustc --offline --locked --release --target wasm32-unknown-unknown \
         --manifest-path spaces/Cargo.toml --no-default-features --features wasm --lib --crate-type cdylib
+      patchShebangs pdf/scripts
+      CARGO_NET_OFFLINE=true pdf/scripts/build-wasm.sh "$PWD/pdf-wasm"
       runHook postBuild
     '';
     doCheck = false;
@@ -59,15 +63,16 @@ let
         target/wasm32-unknown-unknown/release/kernoid_crypt.wasm
       wasm-bindgen --target web --out-dir "$out/vault" --out-name kernoid_vault \
         target/wasm32-unknown-unknown/release/kernoid_spaces.wasm
+      cp -r pdf-wasm "$out/pdf"
       runHook postInstall
     '';
     meta = {
-      description = "WebAssembly of kernoid-crypt (OpenPGP) and kernoid-spaces (vaults) for the web app";
+      description = "WebAssembly of kernoid-crypt (OpenPGP), kernoid-spaces (vaults) and kernoid-pdf for the web app";
       license = lib.licenses.mit;
     };
   };
 
-  # web/, and the TypeScript SDK it takes by path as source (kit/ts).
+  # web/, and what it takes by path as source: the TypeScript SDK (kit/ts) and what draws PDFs (kit/pdf/web).
   webSrc = lib.fileset.toSource {
     inherit root;
     fileset = lib.fileset.unions [
@@ -84,6 +89,8 @@ let
       ))
       ../kit/ts/package.json
       ../kit/ts/src
+      ../kit/pdf/web/package.json
+      ../kit/pdf/web/src
     ];
   };
 
@@ -112,7 +119,10 @@ let
     preBuild = ''
       cp -r ${kernoid-wasm}/e2e e2e/dist
       cp -r ${kernoid-wasm}/vault vault/dist
-      chmod -R u+w e2e/dist vault/dist
+      # Only sourceRoot is made writable.
+      chmod -R u+w ../kit
+      cp -r ${kernoid-wasm}/pdf ../kit/pdf/web/wasm
+      chmod -R u+w e2e/dist vault/dist ../kit/pdf/web/wasm
     '';
     buildPhase = ''
       runHook preBuild

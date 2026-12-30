@@ -47,7 +47,8 @@ pnpm --filter @kernoid/app run api               # after changing the API: the a
 
 The WebAssembly packages the web app loads – `@kernoid/e2e` and `@kernoid/vault` – are built from the kit
 (`pnpm --filter @kernoid/e2e run wasm`, `pnpm --filter @kernoid/vault run wasm`, or `kit/crypt/scripts/build-wasm-e2e.sh`
-and `kit/spaces/scripts/build-wasm-vault.sh`); the vault's build compiles SQLite and needs a clang that knows wasm32
+and `kit/spaces/scripts/build-wasm-vault.sh`), and so is what draws PDFs (`kit/pdf/scripts/build-wasm.sh`, for
+`@kernoid/pdf` in `kit/pdf/web`); the vault's build compiles SQLite and needs a clang that knows wasm32
 and `llvm-ar`.
 
 The TypeScript SDK (`kit/ts`, MIT) is a pnpm workspace of its own, with its example app:

@@ -1966,6 +1966,31 @@
    ]
   },
   {
+   "name": "kernoid-pdf",
+   "layer": "kit",
+   "area": "apps",
+   "licence": "MIT",
+   "description": "PDFs as pictures, for files from anywhere: within limits of time and memory, natively and in the browser",
+   "path": "kit/pdf",
+   "default": [],
+   "features": [
+    {
+     "name": "wasm",
+     "enables": [],
+     "note": "What `@kernoid/pdf` calls (`src/wasm.rs`), exported by name: only for WebAssembly, built with `scripts/build-wasm.sh`."
+    }
+   ],
+   "depends": [],
+   "optional": [],
+   "external": [
+    {
+     "name": "hayro",
+     "optional": false
+    }
+   ],
+   "kprs": []
+  },
+  {
    "name": "kernoid-pim",
    "layer": "kit",
    "area": "groupware",
@@ -3245,16 +3270,13 @@
     "kernoid-credentials",
     "kernoid-crypt",
     "kernoid-desktop",
+    "kernoid-pdf",
     "kernoid-spaces"
    ],
    "optional": [],
    "external": [
     {
      "name": "flutter_rust_bridge",
-     "optional": false
-    },
-    {
-     "name": "hayro",
      "optional": false
     },
     {

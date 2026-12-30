@@ -45,7 +45,7 @@ table() { sed -n "/^\\[$2\\]/,/^\\[/s/^version = \"\\(.*\\)\"/\\1/p" "$1"; } # m
 for manifest in Cargo.toml kit/Cargo.toml; do says "$manifest" "$(table "$manifest" workspace.package)"; done
 bridge=kit/flutter/kernoid_bridge/rust/Cargo.toml
 for manifest in tui/Cargo.toml operator/Cargo.toml "$bridge"; do says "$manifest" "$(table "$manifest" package)"; done
-for manifest in $(git ls-files 'kit/ts/*package.json' 'web/*/package.json'); do
+for manifest in $(git ls-files 'kit/ts/*package.json' kit/pdf/web/package.json 'web/*/package.json'); do
     said=$(sed -n 's/^  "version": "\(.*\)",*$/\1/p' "$manifest")
     [ -z "$said" ] || says "$manifest" "$said"
 done
@@ -70,8 +70,8 @@ while IFS=: read -r file line image; do
     [ "${image##*:}" = "$version" ] || problem "$file:$line" "names the image $image, not $version"
 done < <(git grep -noE 'ghcr\.io/kernoid/kernoid(-relay)?:[0-9][0-9A-Za-z.-]*[0-9A-Za-z]' -- deploy docs README.md)
 
-# --- what the registries show of each package: README and licence (kit/ts makes its LICENSE as it is built)
-packages=(tui operator kit/ts kit/flutter/kernoid_sdk)
+# --- what the registries show of each package: README and licence (kit/ts and kit/pdf/web make their LICENSE as they are built)
+packages=(tui operator kit/ts kit/pdf/web kit/flutter/kernoid_sdk)
 for manifest in $(git ls-files 'crates/*/Cargo.toml' 'kit/*/Cargo.toml'); do
     grep -qE '^publish = (false|\[\])' "$manifest" || packages+=("$(dirname "$manifest")")
 done

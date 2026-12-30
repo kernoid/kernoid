@@ -5,7 +5,9 @@
 # them (at least two weeks old, `tui/scripts/check-age.py --dir=kit`).
 [workspace]
 resolver = "3"
-members = ["client", "core", "runtime", "codec", "blob", "crypt", "spaces", "pim", "mime", "markup", "proof", "access", "search", "db", "jobs", "privacy", "credentials", "http", "embed", "dbus", "desktop"]
+members = ["client", "core", "runtime", "codec", "blob", "crypt", "spaces", "pim", "mime", "markup", "proof", "access", "search", "db", "jobs", "privacy", "credentials", "http", "embed", "dbus", "desktop", "pdf"]
+# Crates others made, with changes of ours (hayro/README.md): only kernoid-pdf takes them, and the kit's lints are not theirs.
+exclude = ["hayro"]
 
 [workspace.package]
 version = "0.13.0"
@@ -35,3 +37,8 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# What draws PDFs in the browser (pdf/scripts/build-wasm.sh): fast.
+[profile.fast]
+inherits = "release"
+opt-level = 3

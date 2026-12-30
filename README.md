@@ -63,6 +63,7 @@ programs built on kernoid; a Cargo workspace apart from the server's:
 | `kernoid-embed` (`kit/embed`) | a folder, such as a built web app, embedded into a program by its build script and served: media types, ETags, caching, the app's page for its own paths |
 | `kernoid-dbus` (`kit/dbus`) | a small, blocking D-Bus client without unsafe code: calls, signals and objects of one's own on the session bus of Linux |
 | `kernoid-desktop` (`kit/desktop`) | the desktop for programs of any kind, on Linux, macOS and Windows: notifications, and an icon with a menu in the menu bar or the system tray |
+| `kernoid-pdf` (`kit/pdf`) | PDFs as pictures, for files from anywhere: drawn by hayro within limits of time and memory; feature `wasm`: its web build `@kernoid/pdf` (`kit/pdf/web`). Not on crates.io: it stands on a changed hayro ([why](kit/hayro/README.md)) |
 | `kernoid-http` (`kit/http`) | kernoid's HTTP client: strict HTTP/1.1, streamed bodies, proxies, public addresses only where a URL is someone else's |
 | `kernoid-codec` (`kit/codec`) | encodings, each a feature: base16/32/64, BER, CBOR, DER, X.509 with PEM, deflate, ZIP, IDNA, percent-encoding and forms, protocol buffers, QR codes, quoted-printable |
 | `kernoid-markup` (`kit/markup`) | markup, each a feature: a strict XML reader, HTML as plain text, Markdown (CommonMark) as safe HTML or text |

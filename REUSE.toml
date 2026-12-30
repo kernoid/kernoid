@@ -158,35 +158,35 @@ precedence = "override"
 SPDX-FileCopyrightText = "WHATWG (Apple, Google, Mozilla, Microsoft)"
 SPDX-License-Identifier = "CC-BY-4.0"
 
-# hayro, with changes of ours (kit/flutter/kernoid_bridge/hayro/README.md): four crates as they came, under their licence, our
+# hayro, with changes of ours (kit/hayro/README.md): four crates as they came, under their licence, our
 # changes to them alike. Ported from pdf.js, which is under the Apache License alone: what the second entry names.
 [[annotations]]
-path = ["kit/flutter/kernoid_bridge/hayro/LICENSE-*", "kit/flutter/kernoid_bridge/hayro/hayro/**", "kit/flutter/kernoid_bridge/hayro/hayro-*/**"]
+path = ["kit/hayro/LICENSE-*", "kit/hayro/hayro/**", "kit/hayro/hayro-*/**"]
 precedence = "override"
 SPDX-FileCopyrightText = ["The Hayro Authors", "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the kernoid contributors"]
 SPDX-License-Identifier = "Apache-2.0 OR MIT"
 
 [[annotations]]
-path = ["kit/flutter/kernoid_bridge/hayro/hayro-syntax/src/crypto/**", "kit/flutter/kernoid_bridge/hayro/hayro-interpret/src/color/cal_rgb.rs"]
+path = ["kit/hayro/hayro-syntax/src/crypto/**", "kit/hayro/hayro-interpret/src/color/cal_rgb.rs"]
 precedence = "override"
 SPDX-FileCopyrightText = ["The Hayro Authors", "2012 Mozilla Foundation"]
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = "kit/flutter/kernoid_bridge/hayro/hayro-syntax/src/transform.rs"
+path = "kit/hayro/hayro-syntax/src/transform.rs"
 precedence = "override"
 SPDX-FileCopyrightText = "2018 the Kurbo Authors"
 SPDX-License-Identifier = "Apache-2.0 OR MIT"
 
 # Its fonts, which stand in for the 14 every PDF may count on, and its colour profiles.
 [[annotations]]
-path = "kit/flutter/kernoid_bridge/hayro/hayro-font/assets/**"
+path = "kit/hayro/hayro-font/assets/**"
 precedence = "override"
 SPDX-FileCopyrightText = ["2014 PDFium Authors", "2014 Foxit Software Inc."]
 SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
-path = "kit/flutter/kernoid_bridge/hayro/hayro-interpret/assets/**"
+path = "kit/hayro/hayro-interpret/assets/**"
 precedence = "override"
 SPDX-FileCopyrightText = "NONE"
 SPDX-License-Identifier = "CC0-1.0"

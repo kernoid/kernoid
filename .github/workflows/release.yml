@@ -172,6 +172,7 @@ jobs:
           cargo install wasm-bindgen-cli --version "$(crypt/scripts/wasm-bindgen-version.sh)" --locked
           crypt/scripts/build-wasm-e2e.sh
           spaces/scripts/build-wasm-vault.sh
+          pdf/scripts/build-wasm.sh
       # In the job web's container: Node 26 and pnpm, as there.
       - name: The login UI and the web app, into kernoid-web
         run: |

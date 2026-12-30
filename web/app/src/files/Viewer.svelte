@@ -9,6 +9,7 @@
   import { beside } from "../ui/beside.js";
   import { modal } from "../ui/modal.js";
   import { kindOf, text } from "./kind.js";
+  import PdfPages from "./PdfPages.svelte";
 
   let {
     name,
@@ -36,6 +37,10 @@
     kind !== "text" ? Promise.resolve("") : body ? Promise.resolve(new TextDecoder().decode(body)) : text(inline, size),
   );
 
+  /** The browser's own viewer knows more – searching, copying, links –, but on phones there is often none, and what was
+   * decrypted here must not go into a frame (login_ui.rs). */
+  const own = $derived(body !== undefined || navigator.pdfViewerEnabled === false);
+
   const keyboard = modal(() => onclose());
 </script>
 
@@ -52,8 +57,7 @@
   <div class="sheet">
     <header class="toolbar">
       <h2 class="grow">{name}</h2>
-      {#if kind === "pdf"}
-        <!-- Some browsers – on phones especially – show no PDF in a frame. -->
+      {#if kind === "pdf" && !own}
         <a class="button" href={inline} target="_blank" rel="noopener">{t("Open in a new tab")}</a>
       {/if}
       <a class="button" href={url} download={name}>{t("Download")}</a>
@@ -69,7 +73,11 @@
         <!-- svelte-ignore a11y_media_has_caption -->
         <video controls autoplay src={inline}></video>
       {:else if kind === "pdf"}
-        <iframe src={inline} title={name}></iframe>
+        {#if own}
+          <PdfPages source={body ?? inline} />
+        {:else}
+          <iframe src={inline} title={name}></iframe>
+        {/if}
       {:else if kind === "text"}
         <Failure error={content.error} />
         {#if content.value !== undefined && !content.loading}

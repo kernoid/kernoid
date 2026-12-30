@@ -181,6 +181,9 @@ importers:
       '@kernoid/e2e':
         specifier: workspace:*
         version: link:../e2e
+      '@kernoid/pdf':
+        specifier: link:../../kit/pdf/web
+        version: link:../../kit/pdf/web
       '@kernoid/sdk':
         specifier: link:../../kit/ts
         version: link:../../kit/ts

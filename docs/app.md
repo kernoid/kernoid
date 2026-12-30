@@ -22,7 +22,8 @@ to be taken back; closing or leaving an email being written asks first, as nothi
 | Account | a picture (PNG, JPEG or WebP, cut to a square in the browser; others in the tenant see it, everyone else initials), name, appearance (light, dark or as the system – also for the login – and comfortable or compact), the address emails come from, how long sent emails wait to be taken back, how long the Trash keeps them, the language of emails from kernoid, the vacation response, notifications on this device (new mail, reminders, notices) and, by kind of notice, whether it is pushed or emailed, password, second factors, services to log in with (providers linked and to link), recovery codes, app passwords and the settings for mail programs, calendars and file managers, applications, logins of apps, sessions (see [Login]({{ '/login/' | relative_url }})) |
 
 Files are attached to events and tasks by choosing or dropping them, up to 20 for each, and kept when it is saved. Pictures,
-PDFs, sound, film and text are shown in place; anything else – web pages and SVG drawings too – is only downloaded. What is attached to
+PDFs, sound, film and text are shown in place; anything else – web pages and SVG drawings too – is only downloaded. Where the
+browser has no viewer for PDFs, as on many phones, the app draws the pages itself, without search and selection. What is attached to
 one event of a series belongs to that one alone. Whoever may only read sees and downloads the files. Encrypted calendars, task
 lists and address books take neither attachments nor pictures: kernoid keeps files with what it can read.
 

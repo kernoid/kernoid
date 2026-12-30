@@ -121,7 +121,7 @@
 
   async function open(entry: spaces.Entry): Promise<void> {
     const kind = kindOf(entry.name, entry.mediaType);
-    if (kind === "other" || kind === "pdf") {
+    if (kind === "other") {
       await run(() => spaces.save(jmap, vault, entry));
       return;
     }

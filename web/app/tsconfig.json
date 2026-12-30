@@ -14,7 +14,7 @@
     "skipLibCheck": true,
     "noEmit": true,
     "types": ["svelte", "vite/client"],
-    "paths": { "@kernoid/sdk": ["../../kit/ts/src/index.ts"], "@kernoid/sdk/openapi": ["../../kit/ts/src/openapi.ts"] }
+    "paths": { "@kernoid/pdf": ["../../kit/pdf/web/src/index.ts"], "@kernoid/sdk": ["../../kit/ts/src/index.ts"], "@kernoid/sdk/openapi": ["../../kit/ts/src/openapi.ts"] }
   },
   "include": ["src/**/*.ts", "src/**/*.svelte", "test", "vite.config.ts"]
 }

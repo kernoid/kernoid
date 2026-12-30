@@ -35,9 +35,9 @@ kernoid-crypt = { version = "0.13.0", features = ["openpgp"] }
 kernoid-desktop = "0.13.0"
 # Vaults on spaces for the shells: their sealed store and the codes the app hands them.
 kernoid-spaces = { version = "0.13.0", features = ["vault"] }
-# PDFs as pictures (`src/pdf.rs`): hayro 0.10.0 with changes of ours, in `../hayro` – its README says which and why. By
-# path, which holds for a program that takes this crate from git, too.
-hayro = { path = "../hayro/hayro" }
+# PDFs as pictures (`src/api/pdf.rs`). It is not on crates.io, so by path, which holds for a program that takes this crate from
+# git, too.
+kernoid-pdf = { path = "../../../pdf" }
 # Named only for its feature: prefer the post-quantum key exchange X25519MLKEM768, as kernoid does (KPR 0006, 2).
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 serde = { version = "1.0.228", features = ["derive"] }

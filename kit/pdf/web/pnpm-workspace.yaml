@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# A package of its own with its lock file, as the SDK (kit/ts); web/ takes it by path.
+packages: []
+savePrefix: ""
+# Only versions published at least two weeks ago (in minutes), as in web/ – and its exception for the smallest version
+# that fixes a security advisory (GHSA-p4f5-76q4-ffq7, vite's dev server).
+minimumReleaseAge: 20160
+minimumReleaseAgeExclude:
+  - vite@8.3.7
