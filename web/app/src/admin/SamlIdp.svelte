@@ -51,8 +51,8 @@
           <td class="small">
             {t(key.state)} <span class="muted">{t("since {date}", { date: when(key.state_since) })}</span>
           </td>
-          <td class="end">
-            {#if key.state === "next"}
+          {#if key.state === "next"}
+            <td class="end">
               <button
                 type="button"
                 class="quiet"
@@ -61,8 +61,10 @@
               >
                 {t("Sign with it now")}
               </button>
-            {/if}
-          </td>
+            </td>
+          {:else}
+            <td></td>
+          {/if}
         </tr>
       {:else}
         <tr><td class="muted">{emptyText(keys, t("No SAML key yet; one is made with the first SAML application."))}</td></tr>
