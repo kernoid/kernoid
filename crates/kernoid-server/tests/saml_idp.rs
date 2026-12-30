@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! kernoid as a SAML identity provider over HTTP (KPR 0023, 7): what browser, login UI, service and administrator see.
-//! `scripts/saml-interop.py` does the same with a service of others.
+//! `scripts/saml-check.sh` does the same with a service of others.
+#![cfg(feature = "saml")]
 
 use std::sync::Arc;
 

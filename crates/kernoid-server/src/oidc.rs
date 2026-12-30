@@ -340,8 +340,7 @@ pub(crate) fn frontchannel_page(headers: &HeaderMap, next: &str, uris: &[String]
     );
     let mut sources = origins.join(" ");
     // A frame of kernoid's own goes on to the SAML service it tells, with an address or a form.
-    #[cfg(feature = "saml")]
-    if uris.iter().any(|uri| uri.contains("/saml/logout/")) {
+    if cfg!(feature = "saml") && uris.iter().any(|uri| uri.contains("/saml/logout/")) {
         sources.push_str(" https: http://localhost:* http://127.0.0.1:*");
     }
     let policy = format!("default-src 'none'; frame-src {sources}; frame-ancestors 'none'");
