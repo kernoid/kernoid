@@ -4,9 +4,9 @@
 # checks changelogs, versions, READMEs and licences (scripts/release-check.sh), and that the environment `release` has a
 # reviewer. Then `approve` waits for a maintainer, once for everything that follows – the environment `release`, the only
 # one with reviewers. Before it nothing carries the version in public. After it `images` gives the images the version's
-# tags, `chart` pushes the operator's Helm chart, `crates` publishes on crates.io, `npm` stages the TypeScript SDK on
-# npm, where a maintainer's 2FA makes it public, and `pub` publishes the Flutter SDK on pub.dev. Last, `announce` makes
-# the release on GitHub from the changelog. The environments `crates-io`, `npm` and `pub-dev`
+# tags, `chart` pushes the operator's Helm chart, `crates` publishes on crates.io, `npm` and `npm-pdf` stage the
+# TypeScript SDK and @kernoid/pdf on npm, where a maintainer's 2FA makes them public, and `pub` publishes the Flutter SDK
+# on pub.dev. Last, `announce` makes the release on GitHub from the changelog. The environments `crates-io`, `npm` and `pub-dev`
 # are what the registries' trusted publishing names; they admit only tags `v*` and ask nobody. Only this workflow may
 # publish packages: the trusted publishers of crates.io and npm name release.yml, pub.dev takes a version from its tag
 # and the environment alone, and ci.yml has no `id-token`. Actions are pinned by commit, with the version as a comment.
@@ -264,6 +264,54 @@ jobs:
           fi
           echo "::notice::@kernoid/sdk $version is staged: approve it on npmjs.com (Staged Packages) to publish it"
 
+  # What draws PDFs in the browser, @kernoid/pdf, on npm: as the job `npm`, and as there it is only staged. The WebAssembly
+  # is built here from the commit's sources, twice (kit/pdf/scripts/build-wasm.sh).
+  npm-pdf:
+    needs: approve
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: kit/pdf/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+      - name: The version is the tag's
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "::error::kit/pdf/web/package.json is $version, the tag $GITHUB_REF_NAME"; exit 1; }
+      - name: The WebAssembly
+        run: |
+          rustup toolchain install
+          ../scripts/build-wasm.sh
+      - name: The package
+        run: |
+          npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.12.0
+          pnpm install --frozen-lockfile
+          pnpm run check-package
+          pnpm run test
+      - name: Stage it
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          node -e 'const [a,b]=process.argv[1].split(".").map(Number); process.exit(a>11||(a==11&&b>=15)?0:1)' "$(npm --version)" \
+            || { echo "::error::npm $(npm --version) cannot stage a package: 11.15.0 or later"; exit 1; }
+          if npm view "@kernoid/pdf@$version" version >/dev/null 2>&1; then
+            echo "@kernoid/pdf $version is on npm already"; exit 0
+          fi
+          # Staged by an earlier run of this release: as in the job `npm`.
+          set -o pipefail
+          if ! npm stage publish --ignore-scripts 2>&1 | tee /tmp/stage.log; then
+            grep -q "Cannot stage previously published version" /tmp/stage.log || exit 1
+          fi
+          echo "::notice::@kernoid/pdf $version is staged: approve it on npmjs.com (Staged Packages) to publish it"
+
   # The Flutter SDK on pub.dev, on a release, in the tag's version: through pub.dev's automated publishing – a token that
   # GitHub signs for this run, which pub.dev checks for the repository, the tag and the environment `pub-dev`; no stored
   # secret. pub.dev has no staging, and a version can only be marked as retracted: `approve` is the last
@@ -311,7 +359,7 @@ jobs:
   # The release on GitHub, last: the changelog's section of the version, which whoever watches the repository is told
   # of. A pre-release before 1.0. One that is there already is left alone, so the job can run again.
   announce:
-    needs: [images, chart, crates, npm, pub]
+    needs: [images, chart, crates, npm, npm-pdf, pub]
     runs-on: ubuntu-latest
     permissions:
       contents: write
