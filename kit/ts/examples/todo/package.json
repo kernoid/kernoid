@@ -1,6 +1,6 @@
 {
   "name": "kernoid-todo",
-  "version": "0.13.2",
+  "version": "0.13.3",
   "private": true,
   "license": "MIT",
   "description": "A to-do list on kernoid's tasks: the example of @kernoid/sdk",
@@ -13,7 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@kernoid/sdk": "0.13.2"
+    "@kernoid/sdk": "0.13.3"
   },
   "devDependencies": {
     "typescript": "6.0.3",

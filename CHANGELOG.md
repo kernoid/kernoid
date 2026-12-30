@@ -7,6 +7,8 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+## [0.13.3] – 2026-12-31
+
 Upgrading needs nothing but `kernoid migrate`, as always, and the new version. The keys of the certificates there are stay.
 
 ### Added
@@ -1976,7 +1978,8 @@ Marked `OPEN` in the documentation, among them: public links to files, resumable
 OAUTHBEARER and LDAP, IMAP `SORT` and `THREAD`, a week and a day view, an audit log in the web app, a Kubernetes
 operator – planned for 0.2.
 
-[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.13.2...HEAD
+[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.13.3...HEAD
+[0.13.3]: https://github.com/kernoid/kernoid/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/kernoid/kernoid/compare/v0.13.0...v0.13.2
 [0.13.0]: https://github.com/kernoid/kernoid/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/kernoid/kernoid/compare/v0.11.0...v0.12.0

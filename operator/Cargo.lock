@@ -937,11 +937,11 @@ dependencies = [
 
 [[package]]
 name = "kernoid-codec"
-version = "0.13.2"
+version = "0.13.3"
 
 [[package]]
 name = "kernoid-operator"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "futures-util",
  "k8s-openapi",
@@ -960,7 +960,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-runtime"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "log",
  "serde",
