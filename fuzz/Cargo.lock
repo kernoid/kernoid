@@ -2485,6 +2485,7 @@ dependencies = [
  "kernoid-crypt",
  "kernoid-http",
  "kernoid-jobs",
+ "kernoid-markup",
  "kernoid-platform",
  "kernoid-store",
  "rustls",
