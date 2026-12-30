@@ -61,7 +61,7 @@ needs PostgreSQL and S3-compatible object storage from elsewhere, like every ins
 ```sh
 kubectl apply -f deploy/kubernetes/crd.json -f deploy/kubernetes/operator.yaml
 # or, with Helm (from a release on, the chart is published next to the image):
-#   helm install kernoid-operator oci://ghcr.io/kernoid/charts/kernoid-operator --version 0.12.0 \
+#   helm install kernoid-operator oci://ghcr.io/kernoid/charts/kernoid-operator --version 0.13.0 \
 #     -n kernoid-system --create-namespace
 kubectl create namespace kernoid
 kubectl -n kernoid create secret generic kernoid --from-literal=database-url=… --from-literal=migrate-url=… \
@@ -256,8 +256,9 @@ it says what to do besides migrating. Then:
 While the migration runs, processes of the old version keep running against the new schema; a release whose
 migrations the old version cannot work with says so in the changelog, and then the old processes stop first. So it is from
 0.11 to 0.12 – with Compose, leave out the last line of the backup's commands, which starts the old version again, change the
-version and then run `docker compose up -d`; the operator replaces them pod by pod, so deactivate no account until all pods are new. Before 1.0 upgrades are
-not checked with every release.
+version and then run `docker compose up -d`; the operator replaces them pod by pod, so deactivate no account until all pods are new.
+From 0.12 to 0.13 it is so where people log in with SAML at an identity provider: until the old processes are replaced, these
+logins fail. Before 1.0 upgrades are not checked with every release.
 
 **Back to the version before.** Migrations go forward only, and `kernoid migrate` of an older version refuses a schema it
 does not know. Its processes may start with the new schema all the same, but cannot change what the new version has written

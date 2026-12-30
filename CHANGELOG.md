@@ -7,6 +7,16 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+## [0.13.0] – 2026-12-30
+
+**Upgrading:** where people log in with SAML at an identity provider, stop the processes of 0.12 before `kernoid migrate`. The
+migration renames the table with kernoid's SAML keys, and until they are replaced those processes can neither answer such a
+login nor show or change the keys. Everything else goes on while it runs. Back to 0.12 means the backup made before
+([Operations](https://kernoid.dev/operations/#upgrading)).
+
+An identity provider that sends kernoid unsigned LogoutResponses, and a directory that relies on what the SCIM service used to
+overlook, need a change: see *Changed*.
+
 ### Added
 
 - **SAML 2.0 identity provider** (KPR 0023, 7): services that speak SAML log people in with kernoid, as applications of the kind
