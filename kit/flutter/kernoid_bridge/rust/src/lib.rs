@@ -8,6 +8,9 @@ pub mod program;
 pub mod provider;
 mod sealed;
 
+/// PDFs as pictures, under the name they had before they became a crate of their own.
+pub use kernoid_pdf as pdf;
+
 /// Counts what reading a PDF takes; for all else it is the system's (`kernoid-pdf`).
 #[global_allocator]
 static ALLOCATOR: kernoid_pdf::Counting = kernoid_pdf::Counting;

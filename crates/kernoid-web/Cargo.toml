@@ -19,7 +19,7 @@ include = ["/Cargo.toml", "/LICENSE", "/README.md", "/build.rs", "/src/**", "/di
 workspace = true
 
 [dependencies]
-kernoid-embed = { version = "0.13.0", path = "../../kit/embed" }
+kernoid-embed = { version = "0.13.1", path = "../../kit/embed" }
 
 [build-dependencies]
-kernoid-embed = { version = "0.13.0", path = "../../kit/embed" }
+kernoid-embed = { version = "0.13.1", path = "../../kit/embed" }
