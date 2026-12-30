@@ -23,6 +23,13 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   attribute that is returned; PATCH with every path of RFC 7644; `attributes` and `excludedAttributes`; `POST /.search`;
   `GET /scim/v2` over users and groups; `If-None-Match`; sorting by every returned attribute; `/ResourceTypes/{id}` and
   `/Schemas/{id}`, with the schemas in full; `/Me` is answered `501`.
+- **Connected services** (KPR 0023, 9): kernoid keeps a tenant's people and groups in services outside over SCIM 2.0 –
+  everyone, or the accounts and groups named for a service. It logs in with a bearer token, a password or OAuth client
+  credentials, says what it would do before it is switched on, sends only what differs, looks daily for what others
+  changed, and holds back when many accounts would be removed at once. In the app's administration, under
+  `/v1/scim-targets`, in GraphQL (`scimTargets`) and as `kernoid scim-target`; needs `provisioning.manage`. Tried against
+  kernoid's own SCIM service and scim2-server 0.11.0; not with a commercial service yet (OPEN).
+- A kind of notice, `scim_target.stopped`: a connected service is held or cannot be reached.
 
 ### Changed
 

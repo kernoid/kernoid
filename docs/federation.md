@@ -8,7 +8,8 @@ permalink: /federation/
 
 A tenant that already has a directory – Entra ID, Google Workspace, Okta, Keycloak, ADFS … – connects it to
 kernoid: its people **log in there** (OpenID Connect or SAML 2.0), and the directory **provisions** their accounts and
-groups in kernoid (SCIM 2.0).
+groups in kernoid (SCIM 2.0). kernoid can also be that directory for others: it keeps its people in
+[connected services](#connected-services).
 
 And the other way round, kernoid is the directory of other services: people **log in with kernoid** to
 [services that speak SAML](#services-that-speak-saml) – those that speak OpenID Connect are in
@@ -228,3 +229,75 @@ A deactivated account – by `active` or by `DELETE` – can still be read and f
 A SCIM token holds `directory.read`, `accounts.manage` and `groups.manage` – no more. It cannot deactivate an account
 that holds further permissions (an administrator), nor change the members of a group that holds roles. Changes it
 makes name it in the audit log (`scim:<token id>`).
+
+## Connected services
+
+The other direction: kernoid keeps the tenant's people and groups in services outside that have a SCIM 2.0 server – a
+ticket system, a wiki, a chat. Whoever is added in kernoid is added there, whoever leaves loses access there. The app's
+administration has them under "Connected services", the API under `/v1/scim-targets` and `scimTargets`, the program under
+[`kernoid scim-target`]({{ '/cli/' | relative_url }}#kernoid-scim-target); all need `provisioning.manage`.
+
+1. **Connect the service:** a name, the address of its SCIM service without `/Users` (HTTPS, public), and how kernoid
+   logs in – a bearer token, a user name and password, or OAuth 2.0 client credentials. The secret is stored sealed and
+   never shown again. A tenant has at most 20.
+2. **Say who goes there:** every person of the tenant, or accounts and groups named one by one. A group brings its
+   members; with "a group goes there itself, too" (`as_group`) the group is kept there as well. Only active accounts of
+   people go – no shared mailboxes, no service accounts.
+3. **Look first:** a preview reads the service and says how many accounts it would create, take over, change or
+   deactivate, and where something is in the way. It changes nothing.
+4. **Switch it on.** That needs a preview of the present settings no older than a day.
+
+```sh
+curl -X POST https://id.example.org/v1/scim-targets -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{ "name": "Tickets", "base_url": "https://tickets.example/scim/v2", "auth": { "type": "bearer" }, "secret": "…" }'
+```
+
+| Setting | Meaning |
+|---|---|
+| `auth` | `{"type": "bearer"}`, `{"type": "basic", "user": …}`, `{"type": "oauth", "user": <client id>, "token_url": …, "scope": …}` |
+| `everyone` | every person of the tenant goes there |
+| `removal` | what becomes of accounts there that no longer belong there: `deactivate` (default) or `delete` |
+| `adopt` | takes over accounts and groups that are there already under the same name; otherwise they are left alone and shown as a conflict |
+| `mapping` | what the service is told beside the login name (`userName`), `active` and the account's id (`externalId`) – see below |
+| `removal_limit` | more removals at once than this (default 10), and than a tenth of the accounts there, wait for a confirmation |
+
+**What it is told.** A mapping takes SCIM attributes from sources: `account_id`, `login`, `username`, `email`,
+`display_name`, `given_name`, `family_name`, `language`, `external_id`, `groups`, and `fixed` with a text. Left out, it is
+`displayName`, `name.givenName`, `name.familyName` and `emails`. Attributes of an extension are named by their URN, for
+example `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber`; `groups` are several values and need an attribute that takes them,
+such as `entitlements` or `roles`. A password is never sent. What
+else the service knows of an account stays as it is.
+
+**How it goes on.** A change here is there within seconds. kernoid sends what differs, not a list of events: after an outage
+the service gets the state of now. Once a day, or on request (`…/reconcile`), kernoid reads the accounts there and puts
+right what somebody changed; accounts it did not put there are counted and left alone. Above 200 000 accounts it does not
+compare.
+
+| State | Meaning |
+|---|---|
+| `draft` | connected, never switched on |
+| `on` | changes are sent |
+| `off` | nothing is sent, and nobody is removed there |
+| `held` | more accounts are to be removed than `removal_limit`: they stay until an administrator confirms (`…/confirm-removals`, with the number that was shown). Everything else goes on |
+| `failing` | nothing went through for three days; kernoid goes on trying, and is `on` again once something does |
+
+Administrators get a notice when a service is `held` or `failing`. If the service refuses the login (`401`, `403`), kernoid
+stops at once and tries again with growing pauses, at most 12 hours; a new secret is tried at once. Each account and
+group has a state of its own (`…/objects`): `waiting`, `synced`, `failed` – the service refused it – or `conflict`.
+
+**Who is removed when:**
+
+- deactivated, restricted or no longer assigned: as `removal` says; groups are deleted;
+- deleted for good ([Privacy]({{ '/privacy/' | relative_url }})): deleted there, whatever `removal` says, and without
+  waiting for a confirmation;
+- **the service is removed from kernoid: nobody.** To have the accounts removed there, take away who goes there first;
+- the tenant is deleted: its accounts are deleted at the services that are on. What cannot be reached is tried for a
+  week, then forgotten. Deactivating a tenant changes nothing there.
+
+**What to know:**
+
+- A new address needs the secret with it, and switches the service off: kernoid looks for its accounts there anew.
+- A service that ignores `externalId` cannot be asked whether an account whose creation got no answer is there: it is shown
+  as a conflict (`exists`). Set `adopt`, or remove it there.
+- Tried against kernoid's own SCIM service and against scim2-server 0.11.0. **OPEN:** nobody has tried it with a
+  commercial service yet.

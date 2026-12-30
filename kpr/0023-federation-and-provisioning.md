@@ -459,10 +459,14 @@ server. kernoid is the source: what the service changes on its own is put right 
   by one. Only active accounts of the kind `person`. **Groups** go there only if named for it; of their members, those
   that are there themselves.
 - **What is said of them:** `userName`, `active`, `externalId` (the account's id) always; the rest is a mapping from
-  SCIM attributes to the sources of 7.4, with a default of `displayName`, `name.givenName`, `name.familyName` and
+  SCIM attributes to the sources of 7.4 – without roles, which belong to projects –, with a default of `displayName`, `name.givenName`, `name.familyName` and
   `emails`. Attributes of the enterprise extension and of a service's own can be named by their URN. A password is never sent.
 - **Those who no longer go there** are deactivated (`active: false`, the default) or deleted, as the service is set. An erased
-  account is deleted in either case. Groups are deleted.
+  account is deleted in either case. Groups are deleted. A restricted account (KPR 0020) counts as inactive.
+- **A new URL** switches the service off and forgets the ids it gave: its accounts are found again by `externalId`.
+- **Removing a service** leaves the accounts there as they are. A **deleted tenant's** accounts are deleted at the services
+  that are on; one that is off, or that nothing was ever sent to, is forgotten at once, any other when it has nobody left, after seven days in any
+  case. Deactivating a tenant changes nothing there.
 
 ### 9.2 State, not a log
 
@@ -472,16 +476,20 @@ server. kernoid is the source: what the service changes on its own is put right 
   from the state then. So several changes become one request, nothing is lost in an outage, and nothing old is sent
   after something new.
 - **One job per service** (KPR 0018), one worker at a time: accounts first, then groups. A new object is looked for before it
-  is created – by `externalId`, then by `userName` –, so that an attempt whose answer was lost creates nobody twice.
+  is created – by `externalId`, then by `userName` –, so that an attempt whose answer was lost creates nobody twice. A service that
+  does not keep `externalId` cannot tell such an account from somebody else's: it is a conflict, unless the service is set to `adopt`.
+- **What a service says is not trusted:** its ids stay one segment of a path, an id it gives twice is a conflict, only what fits a
+  filter is taken from the answer to it, and lists, pages, bodies and time are limited.
 - **Taking over:** an account that is there already under the same `userName` is taken over only if the service is set to
   `adopt`, else shown as a conflict; one that carries another `externalId` never.
 - **Changing:** `PATCH` if the service's `ServiceProviderConfig` says it can, else `PUT`; members of groups in steps of 100.
 - **Failures:** `429` and `5xx` and no answer are tried again with the pauses of KPR 0024, 3; a longer `Retry-After` is
   honoured up to 12 hours. Another `4xx` is the object's: it is shown and tried again after a change or at the next
-  reconciliation. `401` and `403` hold the whole service. After five failures in a row the service waits as a whole,
-  after three days it is `failing`, and its administrators get a notice (KPR 0019).
-- **Reconciliation**, daily and on request: kernoid reads the service's accounts and groups in pages, compares them with what
-  should be there, and marks what differs. Accounts there that kernoid did not put there are counted and left alone.
+  reconciliation. `401` and `403` pause the whole service at the first one, with the same growing pauses. After five failures in a row the service waits as a whole,
+  after three days it is `failing`, and its administrators get a notice (KPR 0019); it is still
+  tried, and `on` again with the first success.
+- **Reconciliation**, daily and on request: kernoid reads the service's accounts in pages, compares them with what
+  should be there, and marks what differs; the groups it keeps there are read one by one, with their members. More than 200 000 accounts are not compared. Accounts there that kernoid did not put there are counted and left alone.
 
 ### 9.3 Preview and brakes
 
@@ -489,7 +497,9 @@ server. kernoid is the source: what the service changes on its own is put right 
   create, take over, change and deactivate, and where it would conflict. It can be switched on only with a preview of its present
   settings no older than a day.
 - **Held:** if a run would deactivate or delete more than the service's limit (default 10 accounts, and more than a tenth of
-  those there), none of these is done until an administrator confirms: a removed group assignment must not empty a service.
+  those there), none of these is done – nor are groups deleted – until an administrator confirms: a removed group assignment must not empty a service.
+  The administrators get a notice. A confirmation names the number that was shown; if by then more would go, it is refused. It is for once.
+  The erased are not counted and do not wait. The brake looks at what is to go at one moment: many small removals over days pass.
 - **State:** `draft`, `on`, `off`, `held`, `failing`; per object `waiting`, `synced`, `failed`, `conflict`, with the time and
   status of the last attempt and a word for the error – never what the service answered.
 

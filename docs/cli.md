@@ -56,6 +56,26 @@ The background work of the role `worker` as jobs of kernoid's queue (KPR 0018).
 | `kernoid webhooks redeliver <WEBHOOK> <DELIVERY>` | sends one that ended again |
 | `kernoid webhooks remove <WEBHOOK>` | removes it with its log |
 
+## `kernoid scim-target`
+
+[Connected services]({{ '/federation/' | relative_url }}#connected-services) of a tenant: where kernoid keeps its people
+and groups over SCIM 2.0 (KPR 0023, 9). The worker does what is asked for here.
+
+| Command | What it does |
+|---|---|
+| `kernoid scim-target list <TENANT>` | the services with state and address |
+| `kernoid scim-target show <SERVICE>` | the settings of one, and how it fares |
+| `kernoid scim-target add <TENANT> <NAME> <URL> [--user <NAME> \| --client-id <ID> --token-url <URL> [--scope <SCOPES>]] [--everyone] [--delete] [--adopt] [--removal-limit <N>] [--map <ATTRIBUTE=SOURCE>]…` | connects one as a draft; the token, password or client secret comes from standard input |
+| `kernoid scim-target set <SERVICE> [--name <NAME>] [--url <URL>] [--secret] [--everyone <BOOL>] [--delete <BOOL>] [--adopt <BOOL>] [--removal-limit <N>] [--map …]…` | changes it; `--secret` reads a new one from standard input, which another address needs |
+| `kernoid scim-target assignments <SERVICE>` | the accounts and groups named for it |
+| `kernoid scim-target assign <SERVICE> --account <ID>\|--group <ID> [--as-group]` / `unassign …` | names one, or takes it away |
+| `kernoid scim-target preview <SERVICE> [--start]` | has the worker look at the service / prints what it found |
+| `kernoid scim-target activate <SERVICE>` / `deactivate <SERVICE>` | switches it on – after a preview – or off |
+| `kernoid scim-target objects <SERVICE> [--state <STATE>] [--limit <N>]` | the accounts and groups there, and how each fares |
+| `kernoid scim-target reconcile <SERVICE>` | compares it with what should be there, now |
+| `kernoid scim-target confirm-removals <SERVICE> <ACCOUNTS>` | lets a service that is held remove up to so many accounts |
+| `kernoid scim-target remove <SERVICE>` | forgets it; the accounts there stay |
+
 ## Set-up
 
 `kernoid bootstrap --host <DOMAIN> --domain <DOMAIN> --administrator <ADDRESS>` sets up an empty installation in one

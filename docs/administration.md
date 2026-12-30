@@ -27,7 +27,7 @@ A permission allows one kind of administration. **Tenant permissions** act withi
 | `applications.manage` | applications: create, change, new secret, second-factor policy, options (token format, offline access, consent, logout URIs) |
 | `authorizations.manage` | giving accounts and groups project roles |
 | `identity_providers.manage` | connecting identity providers accounts log in with ([Identity providers]({{ '/federation/' | relative_url }})) |
-| `provisioning.manage` | SCIM tokens for the tenant's directory |
+| `provisioning.manage` | SCIM tokens for the tenant's directory; [connected services]({{ '/federation/' | relative_url }}#connected-services) kernoid keeps accounts in |
 | `tenant.notify.manage` | the tenant's defaults of notifications and which kinds are mandatory ([Notifications]({{ '/notifications/' | relative_url }}#for-tenants)) |
 | `privacy.manage` | exporting, erasing and restricting what is kept about people; holds, retention, consents ([Privacy]({{ '/privacy/' | relative_url }})) |
 | `webhooks.manage` | the tenant's [webhooks](#webhooks): seeing them with their addresses, setting, testing and removing them |
