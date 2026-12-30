@@ -4,8 +4,9 @@
 
 use kernoid_store::PgPool;
 use hickory_resolver::proto::rr::RData;
+use rustls::pki_types::CertificateDer;
 
-use crate::{Dns, dkim};
+use crate::{Dns, dane, dkim};
 
 /// What kernoid suggests for DMARC.
 pub const SUGGESTED_DMARC: &str = "v=DMARC1; p=quarantine";
@@ -32,11 +33,11 @@ impl Status {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordCheck {
-    /// `MX`, `SPF`, `DKIM` or `DMARC`.
+    /// `MX`, `SPF`, `DKIM`, `DMARC` or `TLSA`.
     pub kind: &'static str,
     /// Where it belongs.
     pub name: String,
-    /// The record type: `MX` or `TXT`.
+    /// The record type: `MX`, `TXT` or `TLSA`.
     pub record_type: &'static str,
     pub expected: String,
     pub found: Vec<String>,
@@ -187,9 +188,133 @@ pub async fn check(dns: &Dns, pool: &PgPool, hostname: &str, spf: Option<&str>, 
     checks
 }
 
+/// Checks the TLSA records of `host` (the MX host, `smtp.hostname`), by which others' mail servers check its certificate
+/// (DANE, RFC 7672): the record of the key in use, and that of the key to follow it (`next`, SubjectPublicKeyInfo in DER).
+/// `chain` is what the server shows, its own certificate first. They count only in a zone signed with DNSSEC, and without
+/// them mail arrives as well: `missing` is no fault. `different` is one – servers that check DANE deliver nothing.
+pub async fn check_tlsa(
+    dns: &Dns,
+    host: &str,
+    chain: &[CertificateDer<'_>],
+    next: Option<&[u8]>,
+) -> Vec<RecordCheck> {
+    let published = dane::published(dns, host).await.unwrap_or_else(|error| {
+        tracing::debug!(%host, %error, "looking up TLSA records");
+        dane::Published::default()
+    });
+    tlsa_checks(host, chain, next, &published)
+}
+
+fn tlsa_checks(
+    host: &str,
+    chain: &[CertificateDer<'_>],
+    next: Option<&[u8]>,
+    published: &dane::Published,
+) -> Vec<RecordCheck> {
+    let key = chain.first().and_then(|own| kernoid_codec::x509::Certificate::read(own).ok());
+    let Some(key) = key.map(|own| own.public_key().as_der().to_vec()) else { return Vec::new() };
+    let record = |expected: String, status: Status| RecordCheck {
+        kind: "TLSA",
+        name: format!("_25._tcp.{host}"),
+        record_type: "TLSA",
+        expected,
+        found: published.records.clone(),
+        status,
+    };
+    // Whatever others' servers accept is right, also records of another form than the one suggested.
+    let accepted =
+        !published.usable.entries.is_empty() && dane::verify(&published.usable, &[host], chain).is_ok();
+    let status = match published.records.is_empty() {
+        true => Status::Missing,
+        false if accepted => Status::Ok,
+        false => Status::Different,
+    };
+    let mut checks = vec![record(dane::record_of_key(&key), status)];
+    if let Some(next) = next {
+        let expected = dane::record_of_key(next);
+        let status = if published.usable.accepts_key(next) {
+            Status::Ok
+        } else if published.records.contains(&expected) {
+            // There, but another digest counts in its place (RFC 7671, 9).
+            Status::Different
+        } else {
+            Status::Missing
+        };
+        checks.push(record(expected, status));
+    }
+    checks
+}
+
 #[cfg(test)]
 mod tests {
+    use hickory_resolver::proto::rr::rdata::tlsa::{CertUsage, Matching, Selector};
+    use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
+    use sha2::{Digest, Sha256, Sha512};
+
     use super::*;
+
+    fn key_and_chain() -> (KeyPair, Vec<CertificateDer<'static>>) {
+        let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
+        let certificate = Params::new(["mail.firma.de"]).self_signed(&key).unwrap();
+        (key, vec![CertificateDer::from(certificate.der().to_vec())])
+    }
+
+    /// What DNS shows, from records as they are written.
+    fn zone(records: &[String]) -> dane::Published {
+        let mut published = dane::Published::default();
+        for record in records {
+            let fields: Vec<&str> = record.split(' ').collect();
+            let number = |n: usize| fields[n].parse::<u8>().unwrap();
+            let data = kernoid_codec::base64::hex::decode(fields[3]).unwrap();
+            published.add(CertUsage::from(number(0)), Selector::from(number(1)), Matching::from(number(2)), &data);
+        }
+        assert_eq!(published.records, records);
+        published
+    }
+
+    #[test]
+    fn tlsa_records_are_right_when_others_accept_the_certificate() {
+        let (key, chain) = key_and_chain();
+        let (other, _) = key_and_chain();
+        let (own, stale) = (dane::record_of_key(key.public_key_der()), dane::record_of_key(other.public_key_der()));
+        let hex = |bytes: &[u8]| kernoid_codec::base64::hex::encode(bytes);
+        assert_eq!(own, format!("3 1 1 {}", hex(&Sha256::digest(key.public_key_der()))));
+        let status = |records: &[String]| {
+            let checks = tlsa_checks("mail.firma.de", &chain, None, &zone(records));
+            assert_eq!(checks.len(), 1);
+            assert_eq!((checks[0].name.as_str(), &checks[0].expected), ("_25._tcp.mail.firma.de", &own));
+            assert_eq!(checks[0].found, records);
+            checks[0].status
+        };
+        assert_eq!(status(&[]), Status::Missing);
+        assert_eq!(status(std::slice::from_ref(&own)), Status::Ok);
+        assert_eq!(status(&[stale.clone(), own.clone()]), Status::Ok, "one that fits is enough");
+        assert_eq!(status(std::slice::from_ref(&stale)), Status::Different);
+        // Another form that fits; one that hides the right one, for a stronger digest counts; one SMTP cannot use.
+        assert_eq!(status(&[format!("3 0 1 {}", hex(&Sha256::digest(&chain[0])))]), Status::Ok);
+        let stronger = format!("3 1 2 {}", hex(&Sha512::digest(other.public_key_der())));
+        assert_eq!(status(&[own.clone(), stronger]), Status::Different);
+        assert_eq!(status(&[own.replacen('3', "1", 1)]), Status::Different);
+        assert!(tlsa_checks("mail.firma.de", &[], None, &zone(&[])).is_empty(), "no certificate, nothing to publish");
+    }
+
+    #[test]
+    fn the_record_of_the_next_key_is_checked_beside_the_one_in_use() {
+        let (key, chain) = key_and_chain();
+        let (next, _) = key_and_chain();
+        let (own, following) = (dane::record_of_key(key.public_key_der()), dane::record_of_key(next.public_key_der()));
+        let status = |records: &[String]| {
+            let checks = tlsa_checks("mail.firma.de", &chain, Some(next.public_key_der()), &zone(records));
+            assert_eq!([&checks[0].expected, &checks[1].expected], [&own, &following]);
+            (checks[0].status, checks[1].status)
+        };
+        assert_eq!(status(&[]), (Status::Missing, Status::Missing));
+        assert_eq!(status(std::slice::from_ref(&own)), (Status::Ok, Status::Missing));
+        assert_eq!(status(&[own.clone(), following.clone()]), (Status::Ok, Status::Ok));
+        assert_eq!(status(std::slice::from_ref(&following)), (Status::Different, Status::Ok), "too early");
+        let stronger = format!("3 1 2 {}", kernoid_codec::base64::hex::encode(Sha512::digest(key.public_key_der())));
+        assert_eq!(status(&[stronger, following.clone()]), (Status::Ok, Status::Different));
+    }
 
     #[test]
     fn records_compare_by_content() {

@@ -701,11 +701,11 @@ pub(crate) struct TenantHeader {
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "RecordCheck")]
 pub(crate) struct RecordCheckView {
-    /// `MX`, `SPF`, `DKIM` or `DMARC`.
+    /// `MX`, `SPF`, `DKIM`, `DMARC` or `TLSA`.
     kind: String,
     /// The name the record belongs at.
     name: String,
-    /// `MX` or `TXT`.
+    /// `MX`, `TXT` or `TLSA`.
     record_type: String,
     /// What to publish.
     expected: String,
@@ -731,7 +731,7 @@ impl MailDnsView {
 }
 
 #[cfg(feature = "data")]
-/// The tenant's verified domains as mail domains of kernoid: the DNS records to publish (MX, SPF, DKIM, DMARC) and
+/// The tenant's verified domains as mail domains of kernoid: the DNS records to publish (MX, SPF, DKIM, DMARC, TLSA) and
 /// whether they are published (needs `directory.read`; reads DNS, changes nothing).
 #[utoipa::path(get, path = "/v1/tenant/mail-dns", tag = "tenant", params(TenantHeader, PageParams), responses(
     (status = 200, body = List<MailDnsView>),

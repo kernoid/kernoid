@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT key_sealed,\n                    CASE WHEN next_key_wanted THEN next_key_sealed END AS next_key_sealed,\n                    CASE WHEN next_key_wanted THEN next_public_key END AS next_public_key\n             FROM tls_certificates WHERE domain = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key_sealed",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "tls_certificates",
+            "name": "key_sealed"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "next_key_sealed",
+        "type_info": "Bytea",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "next_public_key",
+        "type_info": "Bytea",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "17ff51a98383494471e93dc1279b268363e76c750d78666e5433fe1920185d7f"
+}

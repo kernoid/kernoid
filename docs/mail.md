@@ -151,6 +151,25 @@ and whether it is published:
 | SPF | TXT on the domain | `v=spf1 mx -all`, or `smtp.spf` (for a relay, its SPF include) |
 | DKIM | TXT at `<selector>._domainkey.<domain>`, one per key | the keys kernoid made, `v=DKIM1; k=rsa; p=…` and `v=DKIM1; k=ed25519; p=…` |
 | DMARC | TXT at `_dmarc.<domain>` | any policy; kernoid suggests `v=DMARC1; p=quarantine` |
+| TLSA | TLSA at `_25._tcp.<smtp.hostname>` | `3 1 1 …`, the key of kernoid's certificate; optional, see below |
+
+### DANE for incoming mail
+
+With a TLSA record (DANE, [RFC 7672](https://www.rfc-editor.org/rfc/rfc7672)) other mail servers deliver to kernoid only over
+TLS and only to the certificate it names, so that nobody on the way can switch encryption off. It is optional – without
+it mail arrives as before –, and it counts only where both the mail domain and the zone of `smtp.hostname` are signed
+with DNSSEC; kernoid does not check that they are.
+
+- **What to publish** is in the list above: `3 1 1` – the server's own key, as a SHA-256 digest. kernoid takes it from the certificate
+  its mail server shows: that of `mail.tls`, else the one from the ACME CA for `smtp.hostname` (which has to be a domain of
+  an instance), else that of `http.tls`. Without a certificate the record is left out.
+- **`ok`** means that a server that checks DANE accepts kernoid's certificate, with a record of another form, too.
+  **`missing`** is no fault. **`different` is one:** records are published and the certificate matches none, so servers
+  that check DANE deliver nothing until it does.
+- **The key must stay.** With `[http.acme]` a renewal keeps it, and
+  [a new one takes two steps]({{ '/operations/' | relative_url }}#certificates-from-an-acme-ca); the next key's record is
+  then in the list, too. Certificates from files (`mail.tls`, `http.tls`) are made elsewhere: see to it that whatever
+  renews them keeps the key – in Caddy `reuse_private_keys`, in certbot `--reuse-key`.
 
 ## JMAP
 

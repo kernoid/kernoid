@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT chain_pem, next_public_key, next_key_since, next_key_wanted FROM tls_certificates WHERE domain = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "chain_pem",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tls_certificates",
+            "name": "chain_pem"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "next_public_key",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "tls_certificates",
+            "name": "next_public_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "next_key_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tls_certificates",
+            "name": "next_key_since"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "next_key_wanted",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tls_certificates",
+            "name": "next_key_wanted"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "a04bc97a8becbf5daf3df29ade7cbf01bd4ad63f25578138aea002df53d4ab01"
+}

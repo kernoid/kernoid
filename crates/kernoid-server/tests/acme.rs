@@ -12,7 +12,7 @@ use axum::{
 use http_body_util::BodyExt;
 use kernoid_accounts::{DomainName, Identity};
 use kernoid_config::Http;
-use kernoid_server::acme::{Certificates, http_router, status};
+use kernoid_server::acme::{Certificates, http_router, issued, prepare_next_key, status, use_next_key};
 use kernoid_store::events::EventStore;
 use kernoid_store::{MainKeys, Purpose, crypto::Key};
 use sqlx::PgPool;
@@ -179,7 +179,22 @@ async fn orders_from_a_test_ca(pool: PgPool) {
     let certificates = Certificates::new(pool.clone(), main.clone(), None);
     assert_eq!(certificates.refresh().await.unwrap(), 1);
 
-    // The account is kept: a second order uses it.
+    // A renewal keeps the key, until the next one is made and wanted.
+    let first = issued(&pool, "login.firma.de").await.unwrap().unwrap();
+    let next = prepare_next_key(&pool, &main, "login.firma.de").await.unwrap().next.unwrap();
+    assert_eq!(orderer.renew().await.unwrap().issued, 0, "a key that waits is no reason to order");
+    sqlx::query!("UPDATE tls_certificates SET not_after = now()").execute(&pool).await.unwrap();
+    assert_eq!(orderer.renew().await.unwrap().issued, 1);
+    let renewed = issued(&pool, "login.firma.de").await.unwrap().unwrap();
+    assert_ne!(renewed.chain[0], first.chain[0]);
+    assert_eq!((renewed.public_key, renewed.next.as_ref()), (first.public_key, Some(&next)));
+    assert!(use_next_key(&pool, "login.firma.de").await.unwrap());
+    assert_eq!(orderer.renew().await.unwrap().issued, 1, "due at once");
+    let changed = issued(&pool, "login.firma.de").await.unwrap().unwrap();
+    assert_eq!((changed.public_key, changed.next), (next.public_key, None));
+    assert_eq!(orderer.renew().await.unwrap().issued, 0);
+
+    // The account is kept: another order uses it.
     sqlx::query!("DELETE FROM tls_certificates").execute(&pool).await.unwrap();
     assert_eq!(orderer.renew().await.unwrap().issued, 1);
     assert_eq!(sqlx::query_scalar!("SELECT count(*) FROM acme_accounts").fetch_one(&pool).await.unwrap(), Some(1));

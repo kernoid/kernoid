@@ -4772,7 +4772,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The tenant's verified domains as mail domains of kernoid: the DNS records to publish (MX, SPF, DKIM, DMARC) and
+         * The tenant's verified domains as mail domains of kernoid: the DNS records to publish (MX, SPF, DKIM, DMARC, TLSA) and
          *     whether they are published (needs `directory.read`; reads DNS, changes nothing).
          */
         get: operations["get_v1_tenant_mail_dns"];
@@ -7761,11 +7761,11 @@ export interface components {
             expected: string;
             /** @description What DNS has now. */
             found: string[];
-            /** @description `MX`, `SPF`, `DKIM` or `DMARC`. */
+            /** @description `MX`, `SPF`, `DKIM`, `DMARC` or `TLSA`. */
             kind: string;
             /** @description The name the record belongs at. */
             name: string;
-            /** @description `MX` or `TXT`. */
+            /** @description `MX`, `TXT` or `TLSA`. */
             record_type: string;
             /** @description `ok`, `missing` or `different`. */
             status: string;

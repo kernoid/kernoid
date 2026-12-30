@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tls_certificates SET next_key_wanted = true WHERE domain = $1 AND next_key_sealed IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "975747ac9a28366c7c47afb0bfe9a18101435f2f47ac241f62adaf4a95e8bdcf"
+}

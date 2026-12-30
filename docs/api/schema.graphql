@@ -3674,7 +3674,7 @@ type QueuedRecipientList {
 
 type RecordCheck {
 	"""
-	`MX`, `SPF`, `DKIM` or `DMARC`.
+	`MX`, `SPF`, `DKIM`, `DMARC` or `TLSA`.
 	"""
 	kind: String!
 	"""
@@ -3682,7 +3682,7 @@ type RecordCheck {
 	"""
 	name: String!
 	"""
-	`MX` or `TXT`.
+	`MX`, `TXT` or `TLSA`.
 	"""
 	recordType: String!
 	"""

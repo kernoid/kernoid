@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tls_certificates (domain, chain_pem, key_sealed, not_after, next_key_sealed, next_public_key,\n             next_key_since)\n         VALUES ($1, '', $2, now(), $3, '', now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "426ddff13b3f5e6738143165f6e2d27f64b8fdf40bac2d75ffaf64050ea12b77"
+}

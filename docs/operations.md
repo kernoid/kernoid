@@ -199,9 +199,23 @@ terms_agreed = true          # you have read the CA's terms of service; kernoid 
   `api` process answers any challenge and serves any certificate; they pick up new ones within a minute.
 - `kernoid acme status` lists every instance domain with the end of its certificate, or why ordering one failed.
 - The **account** at the CA is made at the first order (ECDSA P-256, requests signed with ES256) and kept for the
-  directory; before each round kernoid asks the CA for it again (`onlyReturnExisting`). Certificates get a new P-256
-  key each time. When the CA refuses an order, `kernoid acme status` shows its error document, e.g.
-  `rateLimited: … (again after 3600 s)`.
+  directory; before each round kernoid asks the CA for it again (`onlyReturnExisting`). When the CA refuses an order,
+  `kernoid acme status` shows its error document, e.g. `rateLimited: … (again after 3600 s)`.
+- **A renewal keeps the certificate's key** (P-256, made with the domain's first certificate), so that what is published
+  about it stays true – above all [TLSA records]({{ '/mail/' | relative_url }}#dane-for-incoming-mail). Up to 0.13.2 every
+  renewal made a new one.
+- **A new key takes two steps**, so that it can be published before it is used:
+
+  ```sh
+  kernoid acme next-key mail.example.org       # makes the next key and shows the TLSA records of both; run again, it shows them again
+  # publish both, wait twice the records' TTL
+  kernoid acme use-next-key mail.example.org   # the worker orders a certificate with it within the hour
+  kernoid acme status                          # no next key any more: it is in use – now the old record can go
+  ```
+
+  `use-next-key` looks at DNS first: where TLSA records are published and none names the next key, it refuses. `--force`
+  does not look – for a key that has become known to others, or one the CA refuses (`badPublicKey`, after a certificate was
+  revoked for it). Without TLSA records there is nothing to wait for.
 - Testing: point `directory` at a test CA such as [Pebble](https://github.com/letsencrypt/pebble), with its root in
   `ca_root`. Let's Encrypt's staging directory (`https://acme-staging-v02.api.letsencrypt.org/directory`) has higher
   limits than production. The ignored test `orders_from_a_test_ca` (`crates/kernoid-server/tests/acme.rs`) orders

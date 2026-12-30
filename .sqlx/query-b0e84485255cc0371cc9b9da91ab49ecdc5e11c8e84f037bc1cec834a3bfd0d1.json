@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tls_certificates SET not_after = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b0e84485255cc0371cc9b9da91ab49ecdc5e11c8e84f037bc1cec834a3bfd0d1"
+}

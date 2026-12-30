@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tls_certificates SET next_key_sealed = $2, next_public_key = $3, next_key_since = now()\n         WHERE domain = $1 AND next_key_sealed IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c285d8146e1078ec83d08014fc630e6d4ed3bf5df66d6d94c2cd53bf82e157e4"
+}

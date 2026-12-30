@@ -342,6 +342,7 @@ For each verified domain, kernoid says what to publish and whether it is publish
 | SPF (TXT on the domain) | `v=spf1 mx -all`, or `smtp.spf` if set |
 | DKIM (TXT at `<selector>._domainkey.<domain>`) | the public key of each active and next key |
 | DMARC (TXT at `_dmarc.<domain>`) | a record (suggested: `v=DMARC1; p=quarantine`) |
+| TLSA (at `_25._tcp.<smtp.hostname>`) | `3 1 1` with the key of the certificate the MX shows, and that of a key to follow it (KPR 0024, 1) – optional; right if RFC 7672 has others accept the certificate |
 
 The check reads DNS when asked and changes nothing.
 

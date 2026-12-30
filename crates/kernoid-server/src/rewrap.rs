@@ -35,7 +35,7 @@ fn places(purpose: Purpose, db: &PgPool, main: &MainKeys, privacy: &Privacy) -> 
             #[cfg(feature = "data")]
             kernoid_smtp::dkim::under_main_key(db),
         ],
-        Purpose::TlsKey => vec![crate::acme::keys_under_main_key(db)],
+        Purpose::TlsKey => vec![crate::acme::keys_under_main_key(db), crate::acme::next_keys_under_main_key(db)],
         Purpose::AcmeAccount => vec![crate::acme::accounts_under_main_key(db)],
         Purpose::WebPushKey => vec![
             #[cfg(feature = "data")]

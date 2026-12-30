@@ -188,18 +188,69 @@ fn public_key_info(certificate: &[u8]) -> Option<Vec<u8>> {
 
 /// Whether `entry` describes `certificate` (DER).
 fn describes(entry: &TlsaEntry, certificate: &[u8]) -> bool {
-    let selected = if entry.spki {
-        match public_key_info(certificate) {
-            Some(info) => info,
-            None => return false,
-        }
-    } else {
-        certificate.to_vec()
-    };
+    if !entry.spki {
+        return holds(entry, certificate);
+    }
+    public_key_info(certificate).is_some_and(|info| holds(entry, &info))
+}
+
+/// Whether `entry`'s data is `selected`, or its digest.
+fn holds(entry: &TlsaEntry, selected: &[u8]) -> bool {
     match entry.matching {
         TlsaMatching::Full => selected == entry.data,
-        TlsaMatching::Sha256 => Sha256::digest(&selected).as_slice() == entry.data.as_slice(),
-        TlsaMatching::Sha512 => Sha512::digest(&selected).as_slice() == entry.data.as_slice(),
+        TlsaMatching::Sha256 => Sha256::digest(selected).as_slice() == entry.data.as_slice(),
+        TlsaMatching::Sha512 => Sha512::digest(selected).as_slice() == entry.data.as_slice(),
+    }
+}
+
+/// The TLSA record for a server's own key (SubjectPublicKeyInfo, DER) as it is published: DANE-EE, the key, SHA-256 –
+/// `3 1 1`, what RFC 7672, 3.1 recommends. It holds for as long as the server keeps the key.
+pub fn record_of_key(public_key: &[u8]) -> String {
+    format!("3 1 1 {}", kernoid_codec::base64::hex::encode(Sha256::digest(public_key)))
+}
+
+impl Tlsa {
+    /// Whether a server with this key (SubjectPublicKeyInfo, DER) is accepted for the key alone, whatever certificate
+    /// it has: one of the records that count names it (DANE-EE).
+    pub fn accepts_key(&self, public_key: &[u8]) -> bool {
+        strongest(&self.entries).iter().any(|entry| entry.end_entity && entry.spki && holds(entry, public_key))
+    }
+}
+
+/// The TLSA records DNS shows for a host's port 25, whether or not DNSSEC vouches for them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct Published {
+    /// As they are written in a zone, all of them.
+    pub records: Vec<String>,
+    /// Those SMTP can use.
+    pub usable: Tlsa,
+}
+
+/// Looks up the TLSA records of `host`'s port 25, for whoever publishes them; none is no error.
+pub async fn published(dns: &crate::Dns, host: &str) -> Result<Published, crate::dns::DnsError> {
+    let Some(resolver) = dns.resolver() else {
+        return Err(crate::dns::DnsError::Temporary("no name servers".into()));
+    };
+    let lookup = match resolver.lookup(format!("_25._tcp.{}", absolute(host)), RecordType::TLSA).await {
+        Ok(lookup) => lookup,
+        Err(error) if error.is_no_records_found() || error.is_nx_domain() => return Ok(Published::default()),
+        Err(error) => return Err(crate::dns::DnsError::Temporary(error.to_string())),
+    };
+    let mut published = Published::default();
+    for record in lookup.answers() {
+        if let RData::TLSA(tlsa) = &record.data {
+            published.add(tlsa.cert_usage, tlsa.selector, tlsa.matching, &tlsa.cert_data);
+        }
+    }
+    Ok(published)
+}
+
+impl Published {
+    pub(crate) fn add(&mut self, usage: CertUsage, selector: Selector, matching: Matching, data: &[u8]) {
+        let hex = kernoid_codec::base64::hex::encode(data);
+        self.records.push(format!("{} {} {} {hex}", u8::from(usage), u8::from(selector), u8::from(matching)));
+        self.usable.entries.extend(entry(usage, selector, matching, data));
     }
 }
 

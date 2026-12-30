@@ -29575,7 +29575,7 @@
         "tags": [
           "tenant"
         ],
-        "summary": "The tenant's verified domains as mail domains of kernoid: the DNS records to publish (MX, SPF, DKIM, DMARC) and\nwhether they are published (needs `directory.read`; reads DNS, changes nothing).",
+        "summary": "The tenant's verified domains as mail domains of kernoid: the DNS records to publish (MX, SPF, DKIM, DMARC, TLSA) and\nwhether they are published (needs `directory.read`; reads DNS, changes nothing).",
         "operationId": "get_v1_tenant_mail_dns",
         "parameters": [
           {
@@ -40527,7 +40527,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`MX`, `SPF`, `DKIM` or `DMARC`."
+            "description": "`MX`, `SPF`, `DKIM`, `DMARC` or `TLSA`."
           },
           "name": {
             "type": "string",
@@ -40535,7 +40535,7 @@
           },
           "record_type": {
             "type": "string",
-            "description": "`MX` or `TXT`."
+            "description": "`MX`, `TXT` or `TLSA`."
           },
           "status": {
             "type": "string",

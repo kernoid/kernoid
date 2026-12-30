@@ -130,9 +130,12 @@ async fn seed(it: &Stores) -> (Uuid, Uuid) {
 
     // What a certificate authority and a push service give.
     sqlx::query!(
-        "INSERT INTO tls_certificates (domain, chain_pem, key_sealed, not_after) VALUES ($1, '', $2, now())",
+        "INSERT INTO tls_certificates (domain, chain_pem, key_sealed, not_after, next_key_sealed, next_public_key,
+             next_key_since)
+         VALUES ($1, '', $2, now(), $3, '', now())",
         HOST,
         seal(Purpose::TlsKey, format!("kernoid/tls-key/v1/{HOST}")),
+        seal(Purpose::TlsKey, format!("kernoid/tls-key/v1/next/{HOST}")),
     )
     .execute(&it.db)
     .await
@@ -213,6 +216,7 @@ async fn everything_opens_with_the_new_main_key_alone(pool: PgPool) {
     assert_eq!(before[Purpose::Webhook.name()].previous, 2, "the older secret too");
     assert_eq!(before[Purpose::CredentialTransaction.name()].previous, 2, "key and result");
     assert_eq!(before[Purpose::Notice.name()].previous, 1, "only what the main key sealed");
+    assert_eq!(before[Purpose::TlsKey.name()].previous, 2, "the key in use and the next");
 
     let done = by_purpose(rewrap::seal_again(&pool, &both.main_keys, &privacy).await.unwrap());
     for (name, tally) in &done {

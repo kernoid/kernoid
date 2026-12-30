@@ -4,8 +4,13 @@
 
 use kernoid_config::Config;
 use kernoid_platform::privacy::Privacy;
-use kernoid_runtime::error::{self, Context};
-use kernoid_server::rewrap;
+use kernoid_runtime::{
+    bail,
+    error::{self, Context},
+    format_err,
+};
+use kernoid_server::{acme, rewrap};
+use kernoid_smtp::dane;
 use kernoid_store::{MainKeys, Purpose, TenantKeys, events::EventStore, rewrap::Tally};
 use uuid::Uuid;
 
@@ -75,6 +80,17 @@ kernoid_runtime::commands! {
     pub(crate) enum AcmeCommand {
         /// Every instance domain with its certificate's end, or why ordering one failed.
         Status,
+        /// Make the key that is to follow a domain's, and show the TLSA records of both. A renewal keeps the key; the next
+        /// one is used after `use-next-key`.
+        NextKey { domain: String },
+        /// Order a certificate with the next key, within the hour. Refused while TLSA records are published and none is
+        /// the next key's.
+        UseNextKey {
+            domain: String,
+            /// Do not look at DNS, e.g. when the key in use has become known to others.
+            #[arg(long)]
+            force: bool,
+        },
     }
 }
 
@@ -172,8 +188,54 @@ pub(crate) async fn saml_key(config: &Config, command: SamlKeyCommand) -> error:
     Ok(())
 }
 
-/// How often the worker looks for certificates to order or renew.
-pub(crate) async fn acme_status(config: &Config) -> error::Result<()> {
+pub(crate) async fn acme(config: &Config, command: AcmeCommand) -> error::Result<()> {
+    match command {
+        AcmeCommand::Status => acme_status(config).await,
+        AcmeCommand::NextKey { domain } => {
+            let domain = super::domain(&domain)?;
+            let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
+            let issued = acme::prepare_next_key(&db, &main_keys(config)?, domain.as_str()).await?;
+            println!("in use  _25._tcp.{domain}. IN TLSA {}", dane::record_of_key(&issued.public_key));
+            if let Some(next) = issued.next {
+                println!("next    _25._tcp.{domain}. IN TLSA {}", dane::record_of_key(&next.public_key));
+            }
+            println!();
+            println!(
+                "If you publish TLSA records, publish both, wait until the old answer has left every cache (twice the \
+                 records' TTL), then run `kernoid acme use-next-key {domain}`."
+            );
+            Ok(())
+        }
+        AcmeCommand::UseNextKey { domain, force } => {
+            let domain = super::domain(&domain)?;
+            let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
+            let next = acme::issued(&db, domain.as_str()).await?.and_then(|issued| issued.next);
+            let next =
+                next.with_context(|| format!("no next key waits: `kernoid acme next-key {domain}` makes one"))?;
+            if !force {
+                let dns = kernoid_smtp::Dns::from_system().map_err(|error| format_err!("DNS: {error}"))?;
+                let published = dane::published(&dns, domain.as_str())
+                    .await
+                    .context("whether TLSA records are published (--force does not look)")?;
+                if !published.records.is_empty() && !published.usable.accepts_key(&next.public_key) {
+                    bail!(
+                        "_25._tcp.{domain} has TLSA records, and none names the next key: mail servers that check DANE \
+                         would deliver nothing. Publish `{}` first, or use --force",
+                        dane::record_of_key(&next.public_key)
+                    );
+                }
+            }
+            acme::use_next_key(&db, domain.as_str()).await?;
+            println!(
+                "the worker orders a certificate with the next key within the hour; `kernoid acme status` says when it is \
+                 done. Remove the TLSA record of the key before it only then"
+            );
+            Ok(())
+        }
+    }
+}
+
+async fn acme_status(config: &Config) -> error::Result<()> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     for state in kernoid_server::acme::status(&db).await? {
         let certificate = state.not_after.map_or_else(|| "no certificate".to_owned(), |end| format!("until {end}"));
@@ -182,6 +244,11 @@ pub(crate) async fn acme_status(config: &Config) -> error::Result<()> {
             format!("  – {} failed attempt(s), next {next}: {error}", state.attempts)
         });
         println!("{:<40} {certificate}{}", state.domain, failed.unwrap_or_default());
+        // A chain that cannot be read is no reason to leave out the other domains.
+        if let Ok(Some(next)) = acme::issued(&db, &state.domain).await.map(|issued| issued.and_then(|it| it.next)) {
+            let when = if next.wanted { "used with the next order" } else { "waits" };
+            println!("{:<40} next key since {}, {when}", "", next.since);
+        }
     }
     Ok(())
 }

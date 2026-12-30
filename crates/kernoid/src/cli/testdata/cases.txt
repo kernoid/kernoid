@@ -1034,6 +1034,12 @@ project list bad	exit 2
 project list ''	exit 2
 acme	exit 2
 acme status	Cli { config: None, command: Acme(Status) }
+acme next-key a-domain	Cli { config: None, command: Acme(NextKey { domain: "a-domain" }) }
+acme next-key	exit 2
+acme use-next-key a-domain	Cli { config: None, command: Acme(UseNextKey { domain: "a-domain", force: false }) }
+acme use-next-key a-domain --force	Cli { config: None, command: Acme(UseNextKey { domain: "a-domain", force: true }) }
+acme use-next-key	exit 2
+acme use-next-key a-domain a-domain	exit 2
 mail	exit 2
 mail mailboxes 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Mail(Mailboxes { account: 0192f1e4-0000-7000-8000-000000000001 }) }
 mail mailboxes	exit 2

@@ -448,6 +448,11 @@ project list
   <tenant> required
 acme
 acme status
+acme next-key
+  <domain> required
+acme use-next-key
+  <domain> required
+  --force switch
 mail
 mail mailboxes
   <account> required

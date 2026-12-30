@@ -121,7 +121,9 @@ docker compose run --rm -v "$PWD/setup:/setup" kernoid bootstrap --host login.ex
 | `kernoid instance add-domain <INSTANCE> <DOMAIN>` | reaches the instance under another domain as well |
 | `kernoid instance remove-domain <INSTANCE> <DOMAIN>` | not the primary domain |
 | `kernoid instance set-primary <INSTANCE> <DOMAIN>` | the domain the issuer and links use |
-| `kernoid acme status` | every instance domain with its certificate's end, or why ordering one failed |
+| `kernoid acme status` | every instance domain with its certificate's end, or why ordering one failed; and whether a next key waits |
+| `kernoid acme next-key <DOMAIN>` | makes the key that is to follow the certificate's – a renewal keeps it – and shows the TLSA records of both |
+| `kernoid acme use-next-key <DOMAIN> [--force]` | has a certificate with the next key ordered, within the hour; refused while TLSA records are published without it, unless `--force` ([Operations]({{ '/operations/' | relative_url }}#certificates-from-an-acme-ca)) |
 | `kernoid instance set-login-ui <INSTANCE> [URL]` | sends logins to a login UI of the instance's own; without URL, back to kernoid's |
 | `kernoid instance set-passkey-rp-id <INSTANCE> <DOMAIN>` | binds passkeys to another RP ID; earlier passkeys stop working |
 | `kernoid instance define-role <INSTANCE> <ROLE> --permission <P>…` / `delete-role <INSTANCE> <ROLE>` | instance roles of the instance's own |
@@ -156,7 +158,7 @@ docker compose run --rm -v "$PWD/setup:/setup" kernoid bootstrap --host login.ex
 | `kernoid tenant mail-retention <TENANT> --trash-days <DAYS> --junk-days <DAYS>` | empties Trash and Junk after so many days; `none` keeps them |
 | `kernoid tenant files-retention <TENANT> --trash-days <DAYS>` | empties the accounts' file trash after so many days; `none` keeps what is there |
 | `kernoid tenant language <TENANT> de\|en\|none` | the language of the emails kernoid writes to accounts that chose none; `none` for English |
-| `kernoid tenant mail-dns <TENANT>` | the DNS records the tenant's mail domains need (MX, SPF, DKIM, DMARC) and whether they are published |
+| `kernoid tenant mail-dns <TENANT>` | the DNS records the tenant's mail domains need (MX, SPF, DKIM, DMARC, TLSA) and whether they are published |
 | `kernoid tenant dkim-rotate <TENANT> --domain <DOMAIN> [--algorithm rsa\|ed25519]` | a new DKIM key for the domain; it signs once DNS shows its record |
 | `kernoid tenant grant <TENANT> --account <ID> \| --group <ID> --role <ROLE>` | assigns a tenant role, e.g. the first `tenant_admin` |
 | `kernoid tenant revoke <TENANT> --account <ID> \| --group <ID> --role <ROLE>` | the last `tenant_admin` stays |

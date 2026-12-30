@@ -190,7 +190,7 @@ pub(crate) async fn run(config: &Arc<Config>, command: Command) -> error::Result
         Command::Jobs(command) => jobs::run(config, command).await,
         Command::Webhooks(command) => webhooks::run(config, command).await,
         Command::ScimTarget(command) => scim_target::run(config, command).await,
-        Command::Acme(keys::AcmeCommand::Status) => keys::acme_status(config).await,
+        Command::Acme(command) => keys::acme(config, command).await,
         Command::Openapi | Command::GraphqlSchema | Command::Licenses | Command::RelayAlone(_) => {
             unreachable!("handled before the configuration")
         }

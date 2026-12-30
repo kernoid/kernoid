@@ -5,7 +5,11 @@ use kernoid_accounts::{CHALLENGE_LABEL, DnsResolver, role::Role as AccessRole};
 use kernoid_config::Config;
 use kernoid_runtime::error::{self, Context};
 use kernoid_runtime::{bail, format_err};
-use kernoid_server::{removal, stores::Stores};
+use kernoid_server::{
+    mail_dns::{MailDns, MailRecords},
+    removal,
+    stores::Stores,
+};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -186,7 +190,7 @@ kernoid_runtime::commands! {
         Roles {
             tenant: Uuid,
         },
-        /// The DNS records the tenant's mail domains need (MX, SPF, DKIM, DMARC) and whether they are published.
+        /// The DNS records the tenant's mail domains need (MX, SPF, DKIM, DMARC, TLSA) and whether they are published.
         MailDns {
             tenant: Uuid,
         },
@@ -347,7 +351,7 @@ pub(crate) async fn run(config: &Config, command: TenantCommand) -> error::Resul
             if !state.domains.get(&domain).is_some_and(|claim| claim.verified) {
                 bail!("{domain} is not a verified domain of the tenant");
             }
-            let selector = checker.rotate_dkim(domain.as_str(), algorithm).await?;
+            let selector = checker.checker().rotate_dkim(domain.as_str(), algorithm).await?;
             println!("publish {selector}._domainkey.{domain}; `kernoid tenant mail-dns` shows the record");
         }
         TenantCommand::MailDns { tenant } => {
@@ -360,7 +364,7 @@ pub(crate) async fn run(config: &Config, command: TenantCommand) -> error::Resul
                 }
                 println!("{domain}");
                 for check in checker.check(domain.as_str()).await {
-                    println!("  {:<6} {:<9} {:<40} {}", check.kind, check.status.as_str(), check.name, check.expected);
+                    println!("  {:<6} {:<9} {:<40} {}", check.kind, check.status, check.name, check.expected);
                     for found in &check.found {
                         println!("  {:<6} {:<9} {:<40} found: {found}", "", "", "");
                     }
@@ -372,15 +376,16 @@ pub(crate) async fn run(config: &Config, command: TenantCommand) -> error::Resul
 }
 
 /// The DNS check of mail domains, when `[smtp]` is configured.
-pub(crate) async fn mail_dns_checker(config: &Config) -> error::Result<Option<kernoid_smtp::dns_check::Checker>> {
+pub(crate) async fn mail_dns_checker(config: &Config) -> error::Result<Option<MailRecords>> {
     let Some(smtp) = &config.smtp else { return Ok(None) };
     let pool = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let dns = kernoid_smtp::Dns::from_system().map_err(|error| format_err!("DNS: {error}"))?;
-    Ok(Some(kernoid_smtp::dns_check::Checker {
+    let checker = kernoid_smtp::dns_check::Checker {
         dns,
         pool,
         hostname: smtp.hostname.trim_end_matches('.').to_lowercase(),
         spf: smtp.spf.clone(),
         main: main_keys(config)?,
-    }))
+    };
+    Ok(Some(MailRecords::new(checker, config)))
 }

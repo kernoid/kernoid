@@ -7,8 +7,22 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+Upgrading needs nothing but `kernoid migrate`, as always, and the new version. The keys of the certificates there are stay.
+
+### Added
+
+- **A new TLS key in two steps:** `kernoid acme next-key <DOMAIN>` makes the key that is to follow and shows the TLSA records of both;
+  `kernoid acme use-next-key <DOMAIN>` has a certificate with it ordered, and refuses while DNS publishes TLSA records without
+  it (`--force` does not look). `kernoid acme status` says where a next key waits
+  ([how to](https://kernoid.dev/operations/#certificates-from-an-acme-ca)).
+- **TLSA in the check of a tenant's DNS** (`kernoid tenant mail-dns`, `/v1/tenant/mail-dns`, the administration's *Domains*): the
+  record `3 1 1` for the certificate kernoid's mail server shows, and `different` where the published ones do not accept it
+  ([DANE for incoming mail](https://kernoid.dev/mail/#dane-for-incoming-mail)). It is optional; that it is missing is no fault.
+
 ### Changed
 
+- **Renewing a certificate from an ACME CA keeps its key.** Up to 0.13.2 every renewal made a new one, so a TLSA record stopped
+  matching with each of them, and servers that check DANE no longer delivered.
 - Reading base16, base32 and base64 (`kernoid-codec`) looks characters up in a table instead of searching the alphabet:
   base64 about 17 times as fast (measured on Apple silicon). What is accepted and refused is the same.
 

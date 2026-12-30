@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The tenant's domains: adding one (with the TXT record that proves it), checking it, removing it – and the DNS
-     records mail needs (MX, SPF, DKIM, DMARC), with what DNS answers today; a domain's DKIM keys can be changed. -->
+     records mail needs (MX, SPF, DKIM, DMARC, TLSA), with what DNS answers today; a domain's DKIM keys can be changed. -->
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
@@ -93,7 +93,8 @@
         {#each entry.records as record, index (index)}
           <tr>
             <td>{record.kind}</td>
-            <td class={record.status === "ok" ? "ok" : "warn"}>{t(record.status)}</td>
+            <!-- Mail arrives without a TLSA record, too: one that is missing is no warning, a wrong one is. -->
+            <td class={record.status === "ok" ? "ok" : record.kind === "TLSA" && record.status === "missing" ? "muted" : "warn"}>{t(record.status)}</td>
             <td class="name">
               <code>{`${record.name} ${record.record_type}`}</code>
               <div>
