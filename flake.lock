@@ -46,14 +46,14 @@
     "uflosc": {
       "flake": false,
       "locked": {
-        "lastModified": 1798423289,
-        "narHash": "sha256-SFXbfcupNRVsSDttoLFla70jmMF80mbezq26uTgzIY8=",
+        "lastModified": 1798730676,
+        "narHash": "sha256-f/2ZVlt/sVQVjvL6rkd7e9joIxjtXfuROrAPdnBU4cg=",
         "type": "tarball",
-        "url": "https://github.com/uflosc/uflosc/archive/refs/tags/v0.1.0.tar.gz"
+        "url": "https://github.com/uflosc/uflosc/archive/refs/tags/v0.2.0.tar.gz"
       },
       "original": {
         "type": "tarball",
-        "url": "https://github.com/uflosc/uflosc/archive/refs/tags/v0.1.0.tar.gz"
+        "url": "https://github.com/uflosc/uflosc/archive/refs/tags/v0.2.0.tar.gz"
       }
     }
   },

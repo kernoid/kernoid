@@ -14,7 +14,7 @@
     # For a virtual machine on its hypervisor (`lib.machine`) and the test of that: files alone, since uflosc's own flake
     # has kernoid as an input.
     uflosc = {
-      url = "https://github.com/uflosc/uflosc/archive/refs/tags/v0.1.0.tar.gz";
+      url = "https://github.com/uflosc/uflosc/archive/refs/tags/v0.2.0.tar.gz";
       flake = false;
     };
   };
