@@ -29,9 +29,22 @@ pub fn https(
 /// It listens from the call on, not only once it is awaited: call it before saying that the program is ready, or a signal
 /// that comes in between ends the process at once.
 ///
+/// So the call itself needs a running Tokio runtime, since 0.13.0; up to 0.12 only awaiting it did. Call it inside the
+/// runtime, not as an argument to a function that has yet to build one:
+///
+/// ```
+/// let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+/// runtime.block_on(async {
+///     let told = kernoid_runtime::serve::shutdown_signal();
+///     // … say that the program is ready, and serve until `told` is done.
+///     # drop(told);
+/// });
+/// # Ok::<(), std::io::Error>(())
+/// ```
+///
 /// # Panics
 ///
-/// Outside a Tokio runtime, and if the system refuses to listen for signals.
+/// If called outside a Tokio runtime, and if the system refuses to listen for signals.
 pub fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
     #[cfg(unix)]
     let (mut interrupt, mut terminate) = {

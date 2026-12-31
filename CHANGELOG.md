@@ -27,6 +27,8 @@ Upgrading needs nothing but `kernoid migrate`, as always, and the new version. T
   matching with each of them, and servers that check DANE no longer delivered.
 - Reading base16, base32 and base64 (`kernoid-codec`) looks characters up in a table instead of searching the alphabet:
   base64 about 17 times as fast (measured on Apple silicon). What is accepted and refused is the same.
+- The documentation of `kernoid_runtime::serve::shutdown_signal` says what 0.13.0 did not: since then the call itself, not only
+  awaiting it, needs a running Tokio runtime, and panics without one. It behaves as in 0.13.2.
 
 ## [0.13.2] – 2026-12-30
 
@@ -93,7 +95,8 @@ overlook, need a change: see *Changed*.
 ### Fixed
 
 - `kernoid-relay` told to stop in the moment it said that it is listening ended at once instead of in order.
-  `kernoid_runtime::serve::shutdown_signal` listens from the call on, not only once it is awaited.
+  `kernoid_runtime::serve::shutdown_signal` listens from the call on, not only once it is awaited. So the call itself needs a
+  running Tokio runtime: a program that calls it before it has built one panics at its start.
 
 ## [0.12.0] – 2026-12-27
 
