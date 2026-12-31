@@ -15,6 +15,9 @@ asks for them unless the app leaves them out:
   `ios/Flutter/Debug.xcconfig` and `Release.xcconfig`, below the line that includes `Generated.xcconfig`.
 - **Android:** `flutter build apk --target-platform android-arm64`.
 
+For the App Store the iOS app needs a build phase that adds Apple's privacy manifest to the library:
+[`kernoid_bridge`](../kernoid_bridge/README.md) has it.
+
 On Android it also holds the system's key store that kernoid_shell's `KeyStore` talks to over the channel
 `dev.kernoid.kernoid_native/key_store` (`android/src/main/java/…/KeyStorePlugin.java`): values sealed with AES-GCM
 under a key of the Android Keystore, bound to their key's name, in a SharedPreferences file of their own. Elsewhere the

@@ -25,6 +25,23 @@ from the kernel and go back to it, as Apple's own allocator keeps them.
 does not bring its Chinese font the Japanese one stands in: characters it lacks are boxes, and the person is told. CoreText could
 give the outlines.
 
+**Apple's privacy manifest:** for the App Store on iOS, a library that calls certain functions has to say why, in a `PrivacyInfo.xcprivacy`
+in its own framework. `lib/PrivacyInfo.xcprivacy` does so for this one, and an iOS app puts it there with a build phase of the
+target *Runner* in Xcode, a *Run Script* below *Thin Binary* (not based on dependency analysis):
+
+```sh
+"$FLUTTER_ROOT/bin/dart" --packages="$SRCROOT/../.dart_tool/package_config.json" package:kernoid_bridge/privacy.dart kernoid_bridge
+```
+
+The name at the end is the library's. A program whose own crate calls more of what
+[Apple lists](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) gives the path of its own manifest, which
+names all of it, after the name. An extension of the app that links this crate itself, as a File Provider does, has its own
+bundle and needs a manifest there, too.
+
+**OPEN:** SQLite calls `statfs` and `fstatfs` to learn the kind of file system and choose how to lock. Apple counts them as asking for
+disk space, and none of its reasons for that is true here, so the manifest names none. Whether App Store Connect takes the
+library so, only an upload shows; Apple can be [asked for a new reason](https://developer.apple.com/contact/request/privacy-manifest-reason/).
+
 **Licences:** `licenses/rust.txt` holds the texts of everything in the library, which an app has to bring along; the pubspec names
 it, so Flutter puts it into the app, and `LicensesPage` of `kernoid_shell` shows it. After a change of `rust/Cargo.lock`, of the Rust
 version or of `kit/hayro`, `python3 scripts/licenses.py bridge` (in kernoid/kernoid) writes it anew. A crate that brings no text needs

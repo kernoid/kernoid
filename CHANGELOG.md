@@ -16,6 +16,9 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   image and the system for updates ([how to](https://kernoid.dev/nixos/#on-uflosc)). Mail is off in it for now.
 - **`kernoid_db::start_sqlite`** (feature `start`) is now the one place where SQLite starts; `kernoid_spaces::store::start_sqlite` calls it.
   `kernoid-spaces` and `kernoid-jobs` with `sqlite` therefore depend on `kernoid-db`.
+- **Apple's privacy manifest for the apps' Rust library** (`kernoid_bridge`): an iOS app adds a build phase that puts it into the
+  library's framework (`kit/flutter/kernoid_bridge/README.md`). It gives the reason for reading files' metadata. For `statfs` in
+  SQLite Apple's list has none that is true; whether an upload is refused for that is open.
 
 ### Fixed
 
