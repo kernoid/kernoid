@@ -15,6 +15,8 @@ mod signal;
 // The device's adapter takes tables apart nowhere: the servers' do.
 #[cfg_attr(not(any(feature = "postgres", feature = "sqlite")), allow(dead_code))]
 mod sql;
+#[cfg(feature = "start")]
+mod start;
 mod value;
 
 #[cfg(feature = "conformance")]
@@ -33,6 +35,8 @@ pub use error::{Error, Result, Retry};
 pub use migrate::Migrated;
 pub use model::{Collection, Collections, Field, Index, Only, Part, Step};
 pub use op::{Changes, Cond, Find, FromValue, Lock, Object, One, Op, Operand, Reply, Row};
+#[cfg(feature = "start")]
+pub use start::{sqlite_started, start_sqlite};
 pub use value::{Kind, Value, to_micros};
 
 /// A future an adapter gives back.

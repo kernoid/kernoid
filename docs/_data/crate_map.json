@@ -1018,7 +1018,9 @@
     },
     {
      "name": "device",
-     "enables": [],
+     "enables": [
+      "start"
+     ],
      "note": "SQLite through rusqlite, without a runtime: a program on a device, a web page."
     },
     {
@@ -1042,6 +1044,11 @@
       "tokio/rt"
      ],
      "note": "SQLite through sqlx: a server on one machine, several processes on one file."
+    },
+    {
+     "name": "start",
+     "enables": [],
+     "note": "Only the start of SQLite, once in a process (`start_sqlite`), for who opens connections of its own."
     }
    ],
    "depends": [],
@@ -1508,7 +1515,9 @@
     }
    ],
    "depends": [],
-   "optional": [],
+   "optional": [
+    "kernoid-db"
+   ],
    "external": [
     {
      "name": "jiff",
@@ -3039,6 +3048,7 @@
     "kernoid-crypt"
    ],
    "optional": [
+    "kernoid-db",
     "kernoid-http",
     "kernoid-pim"
    ],

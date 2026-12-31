@@ -2254,6 +2254,7 @@ name = "kernoid-jobs"
 version = "0.13.3"
 dependencies = [
  "jiff",
+ "kernoid-db",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2374,6 +2375,7 @@ dependencies = [
  "kernoid-codec",
  "kernoid-core",
  "kernoid-crypt",
+ "kernoid-db",
  "kernoid-http",
  "kernoid-pim",
  "rusqlite",

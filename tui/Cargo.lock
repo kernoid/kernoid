@@ -1848,6 +1848,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-db"
+version = "0.13.3"
+dependencies = [
+ "jiff",
+ "rusqlite",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "kernoid-dbus"
 version = "0.13.3"
 dependencies = [
@@ -1910,6 +1921,7 @@ dependencies = [
  "kernoid-codec",
  "kernoid-core",
  "kernoid-crypt",
+ "kernoid-db",
  "kernoid-http",
  "rusqlite",
  "rustls",

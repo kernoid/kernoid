@@ -21,6 +21,8 @@ workspace = true
 jiff = { version = "1.0.1", features = ["serde", "tzdb-bundle-always"] }
 # The device's store; without it, a program brings its own `Store`.
 rusqlite = { version = "0.42.0", features = ["bundled"], optional = true }
+# The start of SQLite, shared with whatever else opens a database in the process.
+kernoid-db = { version = "0.13.3", path = "../db", features = ["start"], optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
@@ -28,8 +30,12 @@ thiserror = "2.0.21"
 [features]
 default = ["sqlite"]
 # The queue on a device in SQLite (`sqlite::SqliteStore`).
-sqlite = ["dep:rusqlite"]
+sqlite = ["dep:rusqlite", "dep:kernoid-db"]
 
 [[test]]
 name = "device"
+required-features = ["sqlite"]
+
+[[test]]
+name = "start"
 required-features = ["sqlite"]

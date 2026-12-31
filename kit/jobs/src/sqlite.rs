@@ -6,6 +6,8 @@
 use std::sync::Mutex;
 
 use jiff::Timestamp;
+/// Starts SQLite once in the process, for programs that open the connection of [`SqliteStore::new`] themselves.
+pub use kernoid_db::start_sqlite;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::JobError;
@@ -79,18 +81,23 @@ fn json(value: &serde_json::Value) -> String {
 
 impl SqliteStore {
     /// The store in this connection, its tables made if they are missing.
+    ///
+    /// The program opened it, and with it maybe SQLite itself: where encrypted databases are opened at the same moment
+    /// (SQLCipher), it calls [`start_sqlite`] before. [`SqliteStore::open`] and [`SqliteStore::in_memory`] do so.
     pub fn new(connection: Connection) -> Result<SqliteStore, JobError> {
         connection.execute_batch(SCHEMA).map_err(sql)?;
         Ok(SqliteStore { connection: Mutex::new(connection) })
     }
 
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<SqliteStore, JobError> {
+        start_sqlite().map_err(sql)?;
         let connection = Connection::open(path).map_err(sql)?;
         connection.busy_timeout(std::time::Duration::from_secs(5)).map_err(sql)?;
         SqliteStore::new(connection)
     }
 
     pub fn in_memory() -> Result<SqliteStore, JobError> {
+        start_sqlite().map_err(sql)?;
         SqliteStore::new(Connection::open_in_memory().map_err(sql)?)
     }
 

@@ -11,6 +11,7 @@ SQL, no table name built at run time, no type of a driver in between.
 | `postgres` | `postgres::PostgresDb`, or any `sqlx::PgPool` | several processes and servers |
 | `sqlite` | `sqlite::SqliteDb`, or any `sqlx::SqlitePool` | one machine; several processes may share the file |
 | `device` | `device::Device`, synchronous, on rusqlite | apps, which have no async runtime |
+| `start` | – | `start_sqlite`, the start of SQLite once in a process; `device` has it, too |
 | `memory` | `memory::Memory` | tests, and the reference the others are compared with |
 | `conformance` | – | the tests every adapter passes, for adapters written elsewhere |
 
@@ -102,6 +103,10 @@ The servers' adapters use **sqlx**, for SQLite, too: a program's own transaction
 and programs on kernoid use sqlx. The device's adapter is **rusqlite**, synchronous like the apps' code and the spaces'
 stores. Both are the same SQLite in one build (`libsqlite3-sys` may be linked once): sqlx from 0.9.1 and rusqlite 0.42 agree
 on 0.40, and a test opens one file with both.
+
+A process has one SQLite, and where SQLCipher is in it, its start is not safe among threads: a database opened while another
+thread starts it may refuse its key. What opens one in the kit calls `start_sqlite` first; so should a program before
+connections of its own.
 
 The statements of both SQL adapters come from one place (`sql`), so that they cannot drift apart. SQLite is told which index to
 read by (`INDEXED BY`) – its planner otherwise prefers another and sorts –, so a missing index is an error there, not a

@@ -14,6 +14,15 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   `kernoid-restore` for the way back ([how to](https://kernoid.dev/nixos/#backup-and-the-way-back)).
 - **kernoid as a virtual machine of uflosc**, for logins, calendars and files: `lib.machine` of the flake makes the
   image and the system for updates ([how to](https://kernoid.dev/nixos/#on-uflosc)). Mail is off in it for now.
+- **`kernoid_db::start_sqlite`** (feature `start`) is now the one place where SQLite starts; `kernoid_spaces::store::start_sqlite` calls it.
+  `kernoid-spaces` and `kernoid-jobs` with `sqlite` therefore depend on `kernoid-db`.
+
+### Fixed
+
+- **A queue on a device beside encrypted stores** (`kernoid-jobs`): `SqliteStore::open` and `in_memory` start SQLite the same way as
+  stores do. As the first database of a process they could still make an encrypted store that another thread opened at that
+  moment fail with "PRAGMA key requires a key of one or more characters". For `SqliteStore::new` the program opens the
+  connection, and calls `kernoid_jobs::sqlite::start_sqlite` before.
 
 ## [0.13.3] – 2026-12-31
 
