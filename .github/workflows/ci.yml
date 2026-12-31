@@ -347,6 +347,9 @@ jobs:
           CC_wasm32_unknown_unknown: clang
           AR_wasm32_unknown_unknown: llvm-ar
       - run: cargo test --locked --features kernoid-client/peer,kernoid-client/collections,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown,kernoid-embed/axum
+      # Encrypted stores: no crate of the kit turns SQLCipher on, apps do. In a step of its own, as it takes SQLite's place.
+      - run: cargo clippy --locked -p kernoid-spaces --all-targets --features sqlcipher,vault,collections,peer
+      - run: cargo test --locked -p kernoid-spaces --features sqlcipher,vault,collections,peer
       # What speaks D-Bus, on a session bus of its own (the tests skip themselves without the variable).
       - name: The session bus
         run: |

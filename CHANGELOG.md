@@ -20,6 +20,8 @@ Upgrading needs nothing but `kernoid migrate`, as always, and the new version. T
 - **TLSA in the check of a tenant's DNS** (`kernoid tenant mail-dns`, `/v1/tenant/mail-dns`, the administration's *Domains*): the
   record `3 1 1` for the certificate kernoid's mail server shows, and `different` where the published ones do not accept it
   ([DANE for incoming mail](https://kernoid.dev/mail/#dane-for-incoming-mail)). It is optional; that it is missing is no fault.
+- **`kernoid_spaces::store::start_sqlite`** starts SQLite once in the process. Stores do it by themselves; a program that opens
+  SQLite connections of its own beside encrypted stores calls it before them.
 
 ### Changed
 
@@ -29,6 +31,12 @@ Upgrading needs nothing but `kernoid migrate`, as always, and the new version. T
   base64 about 17 times as fast (measured on Apple silicon). What is accepted and refused is the same.
 - The documentation of `kernoid_runtime::serve::shutdown_signal` says what 0.13.0 did not: since then the call itself, not only
   awaiting it, needs a running Tokio runtime, and panics without one. It behaves as in 0.13.2.
+
+### Fixed
+
+- **Encrypted stores opened at the same moment** (`kernoid-spaces` with `sqlcipher`): when several threads opened the first databases of
+  a process together, some could fail with "PRAGMA key requires a key of one or more characters". SQLite says that it is ready
+  before SQLCipher is; stores now wait for both. Opening failed with an error; a store that opened was not affected.
 
 ## [0.13.2] – 2026-12-30
 

@@ -94,5 +94,9 @@ name = "peers"
 required-features = ["peer"]
 
 [[test]]
+name = "sqlcipher"
+required-features = ["sqlcipher"]
+
+[[test]]
 name = "streams"
 required-features = ["sqlite"]

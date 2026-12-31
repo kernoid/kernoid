@@ -60,6 +60,8 @@ impl From<rusqlite::Error> for Error {
 
 impl State {
     pub fn open(path: &Path) -> Result<State> {
+        // SQLite is shared with the stores of spaces, which may be encrypted.
+        kernoid_spaces::store::start_sqlite().map_err(|error| Error::State(error.to_string()))?;
         let db = Connection::open(path)?;
         db.execute_batch(
             "PRAGMA journal_mode = WAL;

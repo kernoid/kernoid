@@ -14,6 +14,8 @@ pub mod streams;
 
 #[cfg(feature = "sqlite")]
 use std::path::Path;
+#[cfg(feature = "sqlite")]
+use std::sync::OnceLock;
 
 #[cfg(feature = "sqlite")]
 use std::borrow::Cow;
@@ -128,10 +130,41 @@ impl std::fmt::Debug for Writer {
     }
 }
 
+/// Starts SQLite, once in the process, and has whoever comes meanwhile wait until it is done: each way to a store calls
+/// this before it opens a connection.
+///
+/// SQLite starts by itself with the first connection, but not safely with SQLCipher in it: `sqlite3_initialize` says that
+/// it is ready before SQLCipher's part (`SQLITE_EXTRA_INIT`) has run. A second thread that opened its first database in
+/// between got a connection that knows no keys ("PRAGMA key requires a key of one or more characters").
+///
+/// The connection in memory calls `sqlite3_initialize` and fails with what it returns; the binding has no safe function for
+/// it alone. A failure stays: SQLite would say from the next call on that it is ready.
+///
+/// Every [`Store`] does this by itself. A program that opens connections of its own with [`rusqlite`], maybe at the same
+/// moment as its first store, calls this before them: they start SQLite, too, and do not wait.
+#[cfg(feature = "sqlite")]
+pub fn start_sqlite() -> Result<(), StoreError> {
+    static STARTED: OnceLock<Result<(), (rusqlite::ffi::Error, String)>> = OnceLock::new();
+    let started = STARTED.get_or_init(|| match Connection::open_in_memory() {
+        Ok(_) => Ok(()),
+        Err(error) => {
+            let code = error.sqlite_error().copied();
+            Err((code.unwrap_or(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR)), error.to_string()))
+        }
+    });
+    match started {
+        Ok(()) => Ok(()),
+        Err((code, text)) => {
+            Err(rusqlite::Error::SqliteFailure(*code, Some(format!("SQLite did not start: {text}"))).into())
+        }
+    }
+}
+
 /// Opens the database file at `path`, creating it if needed, and keeps it from others: only its owner reads it. SQLite
 /// gives the files beside it (`-wal`, `-shm`) the same permissions.
 #[cfg(feature = "sqlite")]
 fn connect(path: &Path) -> Result<Connection, StoreError> {
+    start_sqlite()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
@@ -200,12 +233,14 @@ impl Store {
 
     /// A store in memory, gone when dropped – for tests.
     pub fn in_memory() -> Result<Self, StoreError> {
+        start_sqlite()?;
         Self::prepare(Connection::open_in_memory()?, None)
     }
 
     /// A store in memory with what `bytes` holds – a whole database as [`Store::to_bytes`] gave it. Where a program keeps it elsewhere than in a file: a web page's IndexedDB.
     #[cfg(feature = "serialize")]
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, StoreError> {
+        start_sqlite()?;
         let mut connection = Connection::open_in_memory()?;
         connection.deserialize_read_exact(rusqlite::MAIN_DB, bytes, bytes.len(), false)?;
         Self::prepare(connection, None)
