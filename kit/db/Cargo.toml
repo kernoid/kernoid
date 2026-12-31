@@ -36,7 +36,7 @@ default = []
 # PostgreSQL through sqlx: several processes and servers.
 postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/uuid", "dep:tokio"]
 # SQLite through sqlx: a server on one machine, several processes on one file.
-sqlite = ["dep:sqlx", "sqlx/sqlite", "dep:tokio", "tokio/rt"]
+sqlite = ["start", "dep:sqlx", "sqlx/sqlite", "dep:tokio", "tokio/rt"]
 # SQLite through rusqlite, without a runtime: a program on a device, a web page.
 device = ["start"]
 # Only the start of SQLite, once in a process (`start_sqlite`), for who opens connections of its own.

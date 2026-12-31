@@ -45,6 +45,7 @@ impl SqliteDb {
     /// The database in a file, made if it is not there – readable by this user alone. The directory is the operator's to
     /// protect: SQLite keeps two more files beside the first.
     pub async fn open(path: impl AsRef<Path>) -> Result<SqliteDb> {
+        crate::start_sqlite().map_err(Error::database)?;
         let path = path.as_ref();
         #[cfg(unix)]
         {
@@ -63,6 +64,7 @@ impl SqliteDb {
 
     /// A database that is gone with its last user, for tests.
     pub async fn in_memory() -> Result<SqliteDb> {
+        crate::start_sqlite().map_err(Error::database)?;
         let options = SqliteConnectOptions::from_str("sqlite::memory:").map_err(failed)?.foreign_keys(true);
         // Every connection would have a database of its own.
         let pool = SqlitePoolOptions::new()
@@ -85,7 +87,8 @@ impl SqliteDb {
             .busy_timeout(BUSY)
     }
 
-    /// A pool of the program, opened with [`SqliteDb::options`].
+    /// A pool of the program, opened with [`SqliteDb::options`] – after [`crate::start_sqlite`], where encrypted databases
+    /// are opened at the same moment.
     pub fn new(pool: SqlitePool) -> SqliteDb {
         SqliteDb { pool, writer: Arc::new(Semaphore::new(1)), channels: Channels::default() }
     }

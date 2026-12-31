@@ -23,6 +23,9 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   stores do. As the first database of a process they could still make an encrypted store that another thread opened at that
   moment fail with "PRAGMA key requires a key of one or more characters". For `SqliteStore::new` the program opens the
   connection, and calls `kernoid_jobs::sqlite::start_sqlite` before.
+- **A relay for tests beside encrypted stores** (`kernoid_relay::testing::start`): `kernoid_db::sqlite::SqliteDb::open` and `in_memory`,
+  which it uses, start SQLite the same way. A test no longer has to call `start_sqlite` before. The feature `sqlite` of
+  `kernoid-db` therefore takes `rusqlite`, too; both use the same SQLite, as before.
 
 ## [0.13.3] – 2026-12-31
 

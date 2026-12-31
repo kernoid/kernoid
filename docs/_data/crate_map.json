@@ -1040,6 +1040,7 @@
     {
      "name": "sqlite",
      "enables": [
+      "start",
       "sqlx/sqlite",
       "tokio/rt"
      ],

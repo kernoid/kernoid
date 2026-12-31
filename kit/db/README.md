@@ -11,7 +11,7 @@ SQL, no table name built at run time, no type of a driver in between.
 | `postgres` | `postgres::PostgresDb`, or any `sqlx::PgPool` | several processes and servers |
 | `sqlite` | `sqlite::SqliteDb`, or any `sqlx::SqlitePool` | one machine; several processes may share the file |
 | `device` | `device::Device`, synchronous, on rusqlite | apps, which have no async runtime |
-| `start` | – | `start_sqlite`, the start of SQLite once in a process; `device` has it, too |
+| `start` | – | `start_sqlite`, the start of SQLite once in a process; `sqlite` and `device` have it, too |
 | `memory` | `memory::Memory` | tests, and the reference the others are compared with |
 | `conformance` | – | the tests every adapter passes, for adapters written elsewhere |
 
