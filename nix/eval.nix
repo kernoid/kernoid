@@ -4,6 +4,7 @@
 {
   nixpkgs,
   modules,
+  machine,
   system,
 }:
 let
@@ -24,8 +25,9 @@ let
         ];
       };
     in
-    # The path alone: what it names is not built.
-    "${name}: ${builtins.unsafeDiscardStringContext machine.config.system.build.toplevel.drvPath}";
+    pathOf name machine.config.system.build.toplevel;
+  # The path alone: what it names is not built.
+  pathOf = name: package: "${name}: ${builtins.unsafeDiscardStringContext package.drvPath}";
   kernoid = settings: {
     services.garage.environmentFile = "/run/secrets/garage.env";
     services.kernoid = {
@@ -61,7 +63,23 @@ nixpkgs.legacyPackages.${system}.writeText "kernoid-systems" (
           files = false;
         };
       };
+      backup = {
+        services.kernoid = {
+          enable = true;
+          environmentFiles = [ "/run/secrets/kernoid.env" ];
+          settings.blob.kind = "folder";
+          backup = {
+            enable = true;
+            elsewhere.repository = "rest:https://backup.example.org/kernoid";
+            elsewhere.passwordFile = "/run/secrets/restic";
+            elsewhere.forget = [ "--keep-daily 14" ];
+            key.repository = "rest:https://key.example.org/kernoid";
+            key.passwordFile = "/run/secrets/restic-key";
+          };
+        };
+      };
       relay.services.kernoid-relay.enable = true;
     }
+    ++ [ (pathOf "uflosc-machine" (machine system [ ]).config.system.build.uflosc-image) ]
   )
 )

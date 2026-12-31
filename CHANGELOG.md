@@ -7,6 +7,14 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Added
+
+- **Backups on NixOS** (`services.kernoid.backup`), for a server with its database and the objects in a folder on the
+  same machine: both every night, encrypted to another machine with restic, the main key to a place of its own, and
+  `kernoid-restore` for the way back ([how to](https://kernoid.dev/nixos/#backup-and-the-way-back)).
+- **kernoid as a virtual machine of uflosc**, for logins, calendars and files: `lib.machine` of the flake makes the
+  image and the system for updates ([how to](https://kernoid.dev/nixos/#on-uflosc)). Mail is off in it for now.
+
 ## [0.13.3] – 2026-12-31
 
 Upgrading needs nothing but `kernoid migrate`, as always, and the new version. The keys of the certificates there are stay.

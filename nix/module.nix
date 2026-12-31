@@ -8,6 +8,7 @@
 #   kernoid-migrate         `kernoid migrate` as the owner, before every start of kernoid
 #   kernoid                 `kernoid serve`
 #   kernoid-bootstrap       `kernoid bootstrap`: the first instance, tenant and administrator (bootstrap.*)
+# and those of the backup (backup.nix).
 #
 # PostgreSQL is reached over its socket with peer authentication: the system user kernoid may log in only as kernoid_app,
 # kernoid-migrate as kernoid_owner and, for what the migration does to the data, as kernoid_app – the separation of
@@ -188,6 +189,8 @@ let
   );
 in
 {
+  imports = [ ./backup.nix ];
+
   options.services.kernoid = {
     enable = lib.mkEnableOption "kernoid, one core for mail, identity and files – and everything built on it";
 

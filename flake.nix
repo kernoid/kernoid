@@ -11,6 +11,12 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # For a virtual machine on its hypervisor (`lib.machine`) and the test of that: files alone, since uflosc's own flake
+    # has kernoid as an input.
+    uflosc = {
+      url = "https://github.com/uflosc/uflosc/archive/refs/tags/v0.1.0.tar.gz";
+      flake = false;
+    };
   };
 
   outputs =
@@ -18,6 +24,7 @@
       self,
       nixpkgs,
       rust-overlay,
+      uflosc,
     }:
     let
       inherit (nixpkgs) lib;
@@ -69,25 +76,56 @@
         };
       nixosModules.default = self.nixosModules.kernoid;
 
-      checks =
+      # A server as a virtual machine on a hypervisor of uflosc (docs/nixos.md): `machine "x86_64-linux" [ modules ]`, a system
+      # for nixosConfigurations. In its config.system.build are uflosc-image, what the hypervisor makes the machine from,
+      # and toplevel, for its updates.
+      lib.machine =
+        platform: modules:
+        lib.nixosSystem {
+          modules = [
+            { nixpkgs.hostPlatform = platform; }
+            "${uflosc}/nix/image.nix"
+            "${uflosc}/nix/guest.nix"
+            self.nixosModules.kernoid
+            ./nix/machine.nix
+          ]
+          ++ modules;
+        };
+
+      # On a Mac the machines run there too (Apple's virtualisation); an aarch64-linux builder has to build them.
+      checks = forAllSystems (
+        pkgs:
         let
-          test = import ./nix/test.nix { module = self.nixosModules.kernoid; };
+          inherit (pkgs.stdenv.hostPlatform) system;
+          linux = lib.replaceStrings [ "darwin" ] [ "linux" ] system;
+          test =
+            module:
+            lib.nixos.runTest {
+              imports = [ module ];
+              hostPkgs = pkgs;
+              node.pkgs = nixpkgs.legacyPackages.${linux};
+            };
+          module = self.nixosModules.kernoid;
         in
-        lib.genAttrs (lib.filter (lib.hasSuffix "-linux") systems) (system: {
-          nixos = nixpkgs.legacyPackages.${system}.testers.runNixOSTest test;
+        {
+          nixos = test (import ./nix/test.nix { inherit module; });
+          backup = test (import ./nix/test-backup.nix { inherit module; });
+        }
+        // lib.optionalAttrs (system == linux) {
           systems = import ./nix/eval.nix {
             inherit nixpkgs system;
             modules = self.nixosModules;
+            inherit (self.lib) machine;
           };
-        })
-        // {
-          # The machine is aarch64-linux, QEMU runs on macOS (Apple's virtualisation).
-          aarch64-darwin.nixos = lib.nixos.runTest {
-            imports = [ test ];
-            hostPkgs = nixpkgs.legacyPackages.aarch64-darwin;
-            node.pkgs = nixpkgs.legacyPackages.aarch64-linux;
-          };
-        };
+          # KVM inside KVM.
+          uflosc = test (
+            import ./nix/test-uflosc.nix {
+              inherit uflosc;
+              machine = self.lib.machine linux;
+            }
+          );
+        }
+      );
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
     };

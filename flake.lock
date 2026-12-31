@@ -19,7 +19,8 @@
     "root": {
       "inputs": {
         "nixpkgs": "nixpkgs",
-        "rust-overlay": "rust-overlay"
+        "rust-overlay": "rust-overlay",
+        "uflosc": "uflosc"
       }
     },
     "rust-overlay": {
@@ -40,6 +41,19 @@
         "owner": "oxalica",
         "repo": "rust-overlay",
         "type": "github"
+      }
+    },
+    "uflosc": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798423289,
+        "narHash": "sha256-SFXbfcupNRVsSDttoLFla70jmMF80mbezq26uTgzIY8=",
+        "type": "tarball",
+        "url": "https://github.com/uflosc/uflosc/archive/refs/tags/v0.1.0.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://github.com/uflosc/uflosc/archive/refs/tags/v0.1.0.tar.gz"
       }
     }
   },

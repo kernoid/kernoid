@@ -458,6 +458,9 @@ A backup has three parts. Without any one of them, nothing can be restored.
 | **Object storage** – or its folder (`[blob] kind = "folder"`) | the content: mail, files – encrypted with the tenants' keys | bucket versioning or replication to a second site, or a copy (`rclone`, the provider's backups) |
 | **The main key** | `encryption.main_key` – without it, the tenant keys, signing keys and every sealed secret cannot be opened | kept apart from both, e.g. in the operator's password manager or a key store; never next to a database backup |
 
+On NixOS the module makes all three, and brings them back ([Backup and the way back]({{ '/nixos/' | relative_url
+}}#backup-and-the-way-back)).
+
 **Order and consistency.** kernoid writes content to object storage before the database records it. So:
 
 1. take the database backup first,
