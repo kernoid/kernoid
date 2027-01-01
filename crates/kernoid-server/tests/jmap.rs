@@ -22,8 +22,22 @@ use tower::ServiceExt;
 const HOST: &str = "login.firma.de";
 const PASSWORD: &str = "correct horse battery staple";
 
+/// The same database with connections of the server's own, closed with the test's: sqlx gives the tests of a program 20
+/// together, and as each takes up to five here, they would hold some and wait for others, 30 seconds at a time.
+async fn connections_of_its_own(of_test: &PgPool) -> PgPool {
+    let connect = (*of_test.connect_options()).clone();
+    let pool = sqlx::postgres::PgPoolOptions::new().max_connections(5).connect_with(connect).await.unwrap();
+    let (ends, own) = (of_test.close_event(), pool.clone());
+    tokio::spawn(async move {
+        ends.await;
+        own.close().await;
+    });
+    pool
+}
+
 /// An instance at HOST with the account alice@firma.de; its app password.
 async fn app(pool: &PgPool) -> (Router, String) {
+    let pool = &connections_of_its_own(pool).await;
     let identity = Identity::new(EventStore::new(pool.clone()));
     let domain = |name: &str| DomainName::parse(name).unwrap();
     let instance = identity.add_instance("Firma", &domain(HOST), "test").await.unwrap();
