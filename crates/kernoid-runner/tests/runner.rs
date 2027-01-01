@@ -9,12 +9,32 @@ use kernoid_platform::jobs::runner::{self, MemoryResults, RunnerOptions, StaticT
 use kernoid_platform::jobs::{JobRef, Queue};
 use kernoid_runner::{Client, Config};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio_util::sync::CancellationToken;
 
 const TOKEN: &str = "a-token-for-the-runner";
 
-async fn serve(queue: &Queue, results: Arc<dyn runner::Results>) -> String {
+/// What serves the runner, with connections of its own: sqlx gives the tests of a program 20 together, and as each takes
+/// up to five here, they would hold some and wait for others, 30 seconds at a time.
+struct Server {
+    pool: PgPool,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Server {
+    /// Lets go of the test's database, which is removed next.
+    async fn stop(self) {
+        self.task.abort();
+        let _ = self.task.await;
+        self.pool.close().await;
+    }
+}
+
+async fn serve(of_test: PgPool, results: Arc<dyn runner::Results>) -> (Queue, String, Server) {
+    let connect = (*of_test.connect_options()).clone();
+    of_test.close().await;
+    let pool = PgPoolOptions::new().max_connections(5).connect_with(connect).await.unwrap();
+    let queue = Queue::new(pool.clone());
     let routes = runner::router(
         queue.clone(),
         Arc::new(StaticTokens::new().with(TOKEN, "service:test")),
@@ -27,8 +47,8 @@ async fn serve(queue: &Queue, results: Arc<dyn runner::Results>) -> String {
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, routes).await });
-    format!("http://127.0.0.1:{}", address.port())
+    let task = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    (queue, format!("http://127.0.0.1:{}", address.port()), Server { pool, task })
 }
 
 fn config(dir: &std::path::Path) -> Config {
@@ -60,9 +80,8 @@ fn process(payload: Value) -> NewJob {
 
 #[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
 async fn processes_run_with_logs_results_and_their_end(pool: PgPool) {
-    let queue = Queue::new(pool);
     let results = Arc::new(MemoryResults::default());
-    let url = serve(&queue, results.clone()).await;
+    let (queue, url, server) = serve(pool, results.clone()).await;
     let work = std::env::temp_dir().join(format!("kernoid-runner-test-{}", uuid::Uuid::now_v7()));
 
     let good = queue
@@ -121,6 +140,7 @@ async fn processes_run_with_logs_results_and_their_end(pool: PgPool) {
     // Every job's working directory is gone.
     assert_eq!(std::fs::read_dir(&work).unwrap().count(), 0);
     let _ = std::fs::remove_dir(&work);
+    server.stop().await;
 }
 
 /// A runner of a queue, its working directory and what stops it.
@@ -130,6 +150,7 @@ struct Running {
     work: std::path::PathBuf,
     shutdown: CancellationToken,
     task: tokio::task::JoinHandle<()>,
+    server: Server,
 }
 
 impl Running {
@@ -144,8 +165,7 @@ impl Running {
         results: Arc<MemoryResults>,
         change: impl FnOnce(&mut Config),
     ) -> Running {
-        let queue = Queue::new(pool);
-        let url = serve(&queue, served).await;
+        let (queue, url, server) = serve(pool, served).await;
         let name = format!("kernoid-runner-test-{}", uuid::Uuid::now_v7());
         let work = std::env::temp_dir().join(name);
         std::fs::create_dir(&work).unwrap();
@@ -155,7 +175,7 @@ impl Running {
         let client = Client::new(&url, kernoid_runner::Credentials::Token(TOKEN.into())).unwrap();
         let stop = shutdown.clone();
         let task = tokio::spawn(async move { kernoid_runner::run(client, config, stop).await.unwrap() });
-        Running { queue, results, work, shutdown, task }
+        Running { queue, results, work, shutdown, task, server }
     }
 
     async fn stop(self) {
@@ -163,6 +183,7 @@ impl Running {
         self.task.await.unwrap();
         assert_eq!(std::fs::read_dir(self.work.join("jobs")).unwrap().count(), 0, "a working directory is left");
         std::fs::remove_dir_all(&self.work).unwrap();
+        self.server.stop().await;
     }
 
     async fn error(&self, job: &JobRef) -> String {
