@@ -620,7 +620,7 @@ pub fn remove_member(streams: &mut Streams, space: &SpaceId, account: &str) -> R
 /// says so (`false`), for the caller to come in again with the account's code. The vault is forgotten, unless something
 /// written here has not been sent: that stays, and is sent once the device is in again ([`Streams::recover`]).
 pub fn sync(streams: &mut Streams, space: &SpaceId) -> Result<bool> {
-    match streams.read_on(space) {
+    match streams.catch_up(space) {
         Ok(()) => Ok(true),
         Err(error) if crate::streams::is_removed(&error) => {
             if streams.queued(space)? == 0 {

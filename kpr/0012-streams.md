@@ -393,7 +393,8 @@ The protocol is unchanged; what changes is when a device sends.
   the newest key even if another device renewed the stream meanwhile. If the relay refuses the purge for good, the
   stream shows again. A stream made offline and purged before it reached the relay is forgotten, with what waited for
   it.
-- `StreamsReport` names `sent`, `rejected`, `queued`, `local`, `refused`, `missing` and `not_let_in`.
+- `StreamsReport` names `sent`, `rejected`, `queued`, `local`, `refused`, `missing` and `not_let_in`. What a synchronisation that
+  breaks off, or the reading before a change, would have told is kept on the device and is in the next report that is returned.
 
 ## 12. Spaces
 

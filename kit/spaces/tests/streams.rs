@@ -744,7 +744,7 @@ fn a_break_while_sending_sends_nothing_twice() {
     assert_eq!(laptop.queued(&space).unwrap(), 3, "two sent, the third's answer lost");
     network.set_online(true);
     let report = laptop.sync(&space).unwrap();
-    assert_eq!((report.sent, report.queued), (3, 0), "{report:?}");
+    assert_eq!((report.sent, report.queued), (5, 0), "with the two sent before the break: {report:?}");
     assert!(report.rejected.is_empty());
 
     let mut phone = device("alice-phone");
@@ -1754,6 +1754,122 @@ fn who_came_in_is_named_whatever_breaks_off_afterwards() {
     }
 }
 
+/// What the relay refused for good is named by the first synchronisation that returns a report – but not what the
+/// program was told of as an error.
+#[test]
+fn what_was_refused_for_good_is_named_whatever_breaks_off_afterwards() {
+    let Some(url) = relay() else { return };
+    let mut wrong = vec![];
+    for how in ["broken off after", "a change", "another write", "a new generation"] {
+        let mut house = House::new(&url);
+        let (space, folder) = (house.space.clone(), house.folder.clone());
+        house.laptop_wire.does(|_, _, _| Do::Fail);
+        let first = house.laptop.write(&space, &folder, &note("first")).unwrap();
+        let mut records = 0;
+        house.laptop_wire.does(move |method, url, _| {
+            if method == "POST" && url.ends_with("/records") {
+                records += 1;
+                if records == 1 || how == "another write" {
+                    return Do::Say(400, json!({"error": "not a record"}));
+                }
+            }
+            if how == "broken off after" && url.ends_with("/follow") { Do::Fail } else { Do::Pass }
+        });
+        match how {
+            "a change" => {
+                let alice = house.laptop.person(&space).unwrap();
+                house.laptop.set_permissions(&space, &alice, &[Permission::Write, Permission::Members]).unwrap();
+            }
+            "another write" => {
+                let error = house.laptop.write(&space, &folder, &note("second")).unwrap_err();
+                assert!(error.to_string().contains("not a record"), "{error}");
+            }
+            "a new generation" => {
+                house.laptop.renew(&space, &folder).unwrap();
+            }
+            _ => assert!(house.laptop.sync(&space).is_err()),
+        }
+        house.laptop_wire.passes();
+        assert_eq!(house.laptop.queued(&space).unwrap(), 0, "{how}");
+        let rejected = house.laptop.sync(&space).unwrap().rejected;
+        let named: Vec<_> = rejected.iter().flat_map(|rejected| rejected.hashes.clone()).collect();
+        if named != [first] {
+            wrong.push(format!("{how}: {} named", named.len()));
+        }
+        assert!(house.laptop.sync(&space).unwrap().rejected.is_empty(), "named once: {how}");
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// What was read, sent and passed over is in the first report that is returned, too.
+#[test]
+fn what_was_read_is_told_whatever_breaks_off_afterwards() {
+    let Some(url) = relay() else { return };
+    let mut wrong = vec![];
+    for how in ["nothing", "broken off after", "a change"] {
+        let mut house = House::new(&url);
+        let (space, folder) = (house.space.clone(), house.folder.clone());
+        house.laptop.sync(&space).unwrap();
+        let below = house.bob.new_stream(&space, &Parent::Stream(folder.clone())).unwrap();
+        house.bob.write(&space, &folder, &note("for the folder")).unwrap();
+        house.bob.write(&space, &below, &note("below it")).unwrap();
+        house.laptop_wire.does(|_, _, _| Do::Fail);
+        house.laptop.write(&space, &folder, &note("of the laptop")).unwrap();
+        let mut follows = 0;
+        house.laptop_wire.does(move |_, url, _| {
+            follows += usize::from(url.ends_with("/follow"));
+            // The first brings the folder's news, the second what is below.
+            if how == "broken off after" && follows == 2 { Do::Fail } else { Do::Pass }
+        });
+        match how {
+            "a change" => {
+                let alice = house.laptop.person(&space).unwrap();
+                house.laptop.set_permissions(&space, &alice, &[Permission::Write, Permission::Members]).unwrap();
+            }
+            "broken off after" => assert!(house.laptop.sync(&space).is_err()),
+            _ => {}
+        }
+        house.laptop_wire.passes();
+        let report = house.laptop.sync(&space).unwrap();
+        if (report.received, &report.new_streams[..], report.sent) != (2, &[below][..], 1) {
+            wrong.push(format!("{how}: {report:?}"));
+        }
+        let report = house.laptop.sync(&space).unwrap();
+        assert_eq!((report.received, report.new_streams.len(), report.sent), (0, 0, 0), "told once: {how}");
+    }
+
+    // Nothing stays to be told for a program that takes no report.
+    let mut house = House::new(&url);
+    let (space, folder) = (house.space.clone(), house.folder.clone());
+    house.laptop.sync(&space).unwrap();
+    for title in ["read on", "caught up"] {
+        house.bob.write(&space, &folder, &note(title)).unwrap();
+        if title == "read on" { house.laptop.read_on(&space) } else { house.laptop.catch_up(&space) }.unwrap();
+    }
+    assert_eq!(house.laptop.sync(&space).unwrap(), Default::default());
+
+    // A relay that hands out something that is no record, and not what was read before.
+    let folder = house.folder.to_string();
+    house.laptop_wire.does(move |_, url, body| {
+        if !url.ends_with("/follow") {
+            return Do::Pass;
+        }
+        let asked: Vec<serde_json::Value> = serde_json::from_slice(body).unwrap();
+        let of_folder = asked.iter().find(|ask| ask["stream"] == json!(folder)).unwrap();
+        let position = of_folder["after"].as_i64().unwrap() + 2;
+        let mut streams = serde_json::Map::new();
+        streams.insert(folder.clone(), json!({"records": [{"position": position, "record": "none"}]}));
+        Do::Say(200, json!({ "streams": streams }))
+    });
+    assert!(matches!(house.laptop.sync(&space), Err(SyncError::RelayBehind(_))));
+    house.laptop_wire.passes();
+    let refused = [house.laptop.sync(&space).unwrap().refused, house.laptop.sync(&space).unwrap().refused];
+    if refused != [1, 0] {
+        wrong.push(format!("passed over: {refused:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// Another request with the same invitation, tried before it is known that the first one came in, changes nothing.
 #[test]
 fn a_second_try_does_not_forget_who_came_first() {
@@ -2000,6 +2116,15 @@ fn a_device_that_comes_in_again_sends_what_waited() {
     let mut carol =
         Streams::with_transport(D, "carol-phone".parse().unwrap(), Store::in_memory().unwrap(), wire.clone());
     carol.recover(&url, &space, &code, None).unwrap();
+    // One the relay refuses for good, which no report has told yet.
+    wire.does(|_, _, _| Do::Fail);
+    let refused = carol.write(&space, &folder, &note("too long")).unwrap();
+    wire.does(|_, url, _| match url {
+        url if url.ends_with("/records") => Do::Say(400, json!({"error": "not a record"})),
+        url if url.ends_with("/follow") => Do::Fail,
+        _ => Do::Pass,
+    });
+    assert!(carol.sync(&space).is_err());
     wire.does(|_, _, _| Do::Fail);
     carol.write(&space, &folder, &note("on the train")).unwrap();
     // Meanwhile Carol is taken out and in again.
@@ -2012,10 +2137,11 @@ fn a_device_that_comes_in_again_sends_what_waited() {
     assert!(!kernoid_spaces::vault::sync(&mut carol, &space).unwrap());
     assert_eq!(carol.queued(&space).unwrap(), 1, "kept");
     let report = carol.recover(&url, &space, &code, None).unwrap();
-    assert_eq!((report.queued, report.rejected.len()), (0, 0), "{report:?}");
+    assert_eq!((report.queued, report.rejected.len()), (0, 1), "{report:?}");
+    assert_eq!(report.rejected[0].hashes, [refused]);
     house.laptop.sync(&space).unwrap();
     assert_eq!(titles(&house.laptop, &space, &folder), ["one", "on the train", "two"]);
-    assert_eq!(titles(&carol, &space, &folder), ["one", "on the train", "two"]);
+    assert_eq!(titles(&carol, &space, &folder), ["one", "too long", "on the train", "two"]);
 }
 
 #[test]

@@ -19,7 +19,7 @@ use crate::store::streams::{Outgoing, Parent, StreamBackend};
 use crate::{RefusalCode, SyncError, state_error};
 
 /// An entry of the outbox the relay refused for good.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rejected {
     pub stream: StreamId,
     /// `stream`, `event`, `link`, `original` or `purge`.
@@ -192,7 +192,13 @@ impl<B: StreamBackend> Streams<B> {
             }
         }
         match refused {
-            Some(error) => Err(error),
+            Some((error, rejected)) => {
+                // Told with the error: no report names it again.
+                let mut state = self.state(space)?;
+                state.untold.rejected.retain(|untold| *untold != rejected);
+                self.save_state(space, &state)?;
+                Err(error)
+            }
             None => Ok(()),
         }
     }
@@ -208,7 +214,7 @@ impl<B: StreamBackend> Streams<B> {
         space: &SpaceId,
         report: &mut StreamsReport,
         watched: impl Fn(i64) -> bool,
-        refused: &mut Option<SyncError>,
+        refused: &mut Option<(SyncError, Rejected)>,
     ) -> Result<bool, SyncError> {
         let state = self.state(space)?;
         let Some(relay) = state.relay.clone() else { return Ok(true) };
@@ -227,7 +233,7 @@ impl<B: StreamBackend> Streams<B> {
         keys: &HybridKeys,
         report: &mut StreamsReport,
         watched: impl Fn(i64) -> bool,
-        refused: &mut Option<SyncError>,
+        refused: &mut Option<(SyncError, Rejected)>,
     ) -> Result<bool, SyncError> {
         if !self.finish_renewals(space)? {
             return Ok(false);
@@ -310,16 +316,22 @@ impl<B: StreamBackend> Streams<B> {
             if entry.kind == "purge" {
                 self.store.set_purging(space, &entry.stream, false)?;
             }
-            self.store.dequeue(space, entry.seq)?;
-            self.hold(space, entry.seq, None)?;
-            report.rejected.push(Rejected {
+            let rejected = Rejected {
                 stream: entry.stream.clone(),
                 kind: entry.kind.clone(),
                 hashes: hashes(&entry),
                 reason: error.to_string(),
-            });
+            };
+            // Before it leaves the outbox: nothing else on this device says so afterwards.
+            let mut state = self.state(space)?;
+            state.held.remove(&entry.seq);
+            if !state.untold.rejected.contains(&rejected) {
+                state.untold.rejected.push(rejected.clone());
+            }
+            self.save_state(space, &state)?;
+            self.store.dequeue(space, entry.seq)?;
             if watched(entry.seq) && refused.is_none() {
-                *refused = Some(error);
+                *refused = Some((error, rejected));
             }
         }
         Ok(true)

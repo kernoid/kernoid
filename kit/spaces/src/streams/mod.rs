@@ -114,9 +114,9 @@ struct State {
     /// The invitations devices came in with from here, by the hash of the invitation's secret ([`invitation_id`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     came: BTreeMap<DeviceKeyId, Sha256Hash>,
-    /// Those of them that no synchronisation named yet in the report it returned ([`StreamsReport::added`]).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    unnamed: Vec<DeviceKeyId>,
+    /// What is to be told in the next report that is returned.
+    #[serde(default, skip_serializing_if = "sync::Untold::is_empty")]
+    untold: sync::Untold,
     /// The latest time of this device's clock when the relay took a request of its, which it does only from a clock that
     /// is right; in milliseconds since 1970, 0 before.
     #[serde(default, skip_serializing_if = "is_zero")]

@@ -12,6 +12,7 @@ use kernoid_crypt::stream::{
     StreamRecord, Token, person_key,
 };
 use kernoid_crypt::{EncryptionError, signed};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::client::{Client, Tokens, says_removed};
@@ -26,7 +27,8 @@ use crate::{SyncError, relay_error, state_error};
 /// How many streams a relay takes in one request to follow them.
 const MAX_FOLLOW: usize = 1000;
 
-/// What a synchronisation did.
+/// What a synchronisation did – with what happened before and no report that was returned has told: when a synchronisation
+/// broke off, or a change read what is new first ([`Streams::read_on`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct StreamsReport {
@@ -38,10 +40,9 @@ pub struct StreamsReport {
     /// Streams this device can now open that it could not before.
     pub new_streams: Vec<StreamId>,
     /// Devices added by invitation from here. Each is named once, by the first [`Streams::sync`] that returns a report
-    /// after it came in – whatever broke off before, and also when a change let it in, which synchronises too. One that
-    /// left again before that is not named. [`Streams::came_with`] says with which invitation a device came, at any time:
-    /// a program that must not miss one, even if it ends before it has dealt with this report, asks that for the devices
-    /// of the roster.
+    /// after it came in. One that left again before that is not named. [`Streams::came_with`] says with which invitation
+    /// a device came, at any time: a program that must not miss one, even if it ends before it has dealt with this
+    /// report, asks that for the devices of the roster.
     pub added: Vec<DeviceKeyId>,
     /// Devices that asked with an invitation from here and that the relay refused to let in. They go on waiting and hear
     /// nothing of it; each synchronisation tries again and names them again, until the invitation has expired.
@@ -60,13 +61,35 @@ pub struct StreamsReport {
     /// Entries of the outbox sent.
     pub sent: usize,
     /// Entries of the outbox the relay refused for good – the device lost `write`, the stream was purged, someone else
-    /// renewed it in a way this device cannot follow. What they wrote stays on this device; nobody else sees it.
+    /// renewed it in a way this device cannot follow. What they wrote stays on this device; nobody else sees it. Each is
+    /// named once; one whose refusal was the error of what wrote it, as with [`Streams::write`], is not named here.
     pub rejected: Vec<Rejected>,
     /// Entries still waiting in the outbox: the relay could not be reached, or does not take them for now
     /// ([`Streams::delayed`]).
     pub queued: usize,
     /// The space is on this device alone – nothing was sent or received ([`Streams::publish`]).
     pub local: bool,
+}
+
+/// What no report that was returned has told yet: of a [`StreamsReport`] what the next synchronisation would not find
+/// again by itself. Devices that came in and entries that were refused are put here in the step that settles them, the
+/// rest when a report is not returned.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Untold {
+    received: usize,
+    new_streams: Vec<StreamId>,
+    pub(super) added: Vec<DeviceKeyId>,
+    refused: usize,
+    missing: usize,
+    sent: usize,
+    pub(super) rejected: Vec<Rejected>,
+}
+
+impl Untold {
+    pub(super) fn is_empty(&self) -> bool {
+        *self == Untold::default()
+    }
 }
 
 /// What a round of following knows of a stream from the records the node keeps of it.
@@ -184,13 +207,53 @@ impl<B: StreamBackend> Streams<B> {
     /// ([`StreamsReport::local`]). A relay that lost what this device had from it is told of when everything else is done
     /// ([`SyncError::RelayBehind`]).
     pub fn sync(&mut self, space: &SpaceId) -> Result<StreamsReport, SyncError> {
-        let mut report = self.synchronise(space)?;
-        self.name_added(space, &mut report)?;
+        let mut report = StreamsReport::default();
+        if let Err(error) = self.synchronise(space, &mut report) {
+            self.keep_untold(space, report)?;
+            return Err(error);
+        }
+        let mut state = self.state(space)?;
+        if state.untold.is_empty() {
+            return Ok(report);
+        }
+        let untold = std::mem::take(&mut state.untold);
+        let roster = self.roster(space)?;
+        report.added = untold.added;
+        report.added.retain(|device| roster.device(device).is_some());
+        report.rejected = untold.rejected;
+        if !untold.new_streams.is_empty() {
+            let here: BTreeSet<StreamId> = self.streams(space)?.into_iter().map(|state| state.stream).collect();
+            let found = std::mem::take(&mut report.new_streams);
+            report.new_streams = untold.new_streams.into_iter().filter(|stream| here.contains(stream)).collect();
+            report.new_streams.extend(found);
+        }
+        report.received += untold.received;
+        report.refused += untold.refused;
+        report.missing += untold.missing;
+        report.sent += untold.sent;
+        self.save_state(space, &state)?;
         Ok(report)
     }
 
-    /// As [`Streams::sync`], for which the devices that came in stay to be named.
-    fn synchronise(&mut self, space: &SpaceId) -> Result<StreamsReport, SyncError> {
+    /// Keeps what a report says that is not returned, for the next one.
+    fn keep_untold(&self, space: &SpaceId, report: StreamsReport) -> Result<(), SyncError> {
+        let StreamsReport { received, new_streams, refused, missing, sent, .. } = report;
+        let new = Untold { received, new_streams, refused, missing, sent, ..Untold::default() };
+        if new.is_empty() {
+            return Ok(());
+        }
+        let mut state = self.state(space)?;
+        let untold = &mut state.untold;
+        untold.received += new.received;
+        untold.new_streams.extend(new.new_streams);
+        untold.refused += new.refused;
+        untold.missing += new.missing;
+        untold.sent += new.sent;
+        self.save_state(space, &state)
+    }
+
+    /// As [`Streams::sync`], but for what is kept to be told ([`Untold`]).
+    fn synchronise(&mut self, space: &SpaceId, report: &mut StreamsReport) -> Result<(), SyncError> {
         let mut state = self.state(space)?;
         #[cfg(feature = "peer")]
         if state.among.is_some() {
@@ -199,10 +262,12 @@ impl<B: StreamBackend> Streams<B> {
                 self.settle(space)?;
                 self.flush_to_peers(space)?;
             }
-            return Ok(StreamsReport { local: true, waiting: !state.joined, ..StreamsReport::default() });
+            (report.local, report.waiting) = (true, !state.joined);
+            return Ok(());
         }
         let Some(relay) = state.relay.clone() else {
-            return Ok(StreamsReport { local: true, queued: self.queued(space)?, ..StreamsReport::default() });
+            (report.local, report.queued) = (true, self.queued(space)?);
+            return Ok(());
         };
         if state.asking.is_some() && !state.joined {
             self.ask(space)?;
@@ -210,7 +275,6 @@ impl<B: StreamBackend> Streams<B> {
         }
         let keys = self.device_keys(&state)?;
         let client = Client::new(&self.transport, &relay, self.domain, &keys);
-        let mut report = StreamsReport::default();
         let before = self.store.roster(self.domain, space)?;
         if state.founding.is_none() {
             return Err(state_error("this device does not know what the space's roster begins with"));
@@ -228,7 +292,7 @@ impl<B: StreamBackend> Streams<B> {
                 return Err(state_error("this device was removed from the space"));
             }
             report.waiting = true;
-            return Ok(report);
+            return Ok(());
         };
         // The person's key this device made when it asked to join: the roster must give the person that one, not a
         // key of whoever added it.
@@ -257,47 +321,62 @@ impl<B: StreamBackend> Streams<B> {
         }
 
         // The person's stream and the space stream.
-        let seeds = self.hold_keys(space, &keys, &roster, &me, &mut report)?;
+        let seeds = self.hold_keys(space, &keys, &roster, &me, report)?;
 
         // Requests to join made with invitations from here.
         if !state.invited.is_empty() {
-            self.admit(space, &client, &keys, &me, &mut state, &mut report)?;
+            self.admit(space, &client, &keys, &me, &mut state, report)?;
         }
 
         // What was held back until now.
-        self.take_due(space, &mut report)?;
+        self.take_due(space, report)?;
 
         // What waits in the outbox.
         if !self.flushing {
-            self.flush(space, &mut report)?;
+            self.flush(space, report)?;
         }
 
         // Every stream this device can open, until no new one turns up.
         let mut behind = BTreeSet::new();
         loop {
             let mut more = false;
-            let found = self.follow(space, &client, &me.person, &seeds, &mut report, &mut more, &mut behind)?;
-            if found.is_empty() && !more {
+            let known = report.new_streams.len();
+            self.follow(space, &client, &me.person, &seeds, report, &mut more, &mut behind)?;
+            if report.new_streams.len() == known && !more {
                 break;
             }
-            report.new_streams.extend(found);
         }
         report.ahead = self.noted_ahead(space)?;
         if !behind.is_empty() {
             return Err(SyncError::RelayBehind(behind.into_iter().collect()));
         }
         report.queued = self.queued(space)?;
-        Ok(report)
+        Ok(())
     }
 
     /// Reads what is new, before a change that follows from it: as [`Streams::sync`], but streams the relay lost
-    /// records of are no obstacle – what is there was read, and the next synchronisation tells of them, as it does of the
-    /// devices let in here ([`StreamsReport::added`]).
+    /// records of are no obstacle – what is there was read, and the next synchronisation tells of them, as it does of
+    /// everything that happened here ([`StreamsReport`]). A program that never takes a report uses [`Streams::catch_up`].
     pub fn read_on(&mut self, space: &SpaceId) -> Result<(), SyncError> {
-        match self.synchronise(space) {
+        let mut report = StreamsReport::default();
+        let result = self.synchronise(space, &mut report);
+        self.keep_untold(space, report)?;
+        match result {
             Err(SyncError::RelayBehind(streams)) if !streams.is_empty() => Ok(()),
-            result => result.map(drop),
+            result => result,
         }
+    }
+
+    /// As [`Streams::read_on`], for a program that takes no reports of a space: what there is to tell is forgotten, also
+    /// what earlier calls kept.
+    pub fn catch_up(&mut self, space: &SpaceId) -> Result<(), SyncError> {
+        self.read_on(space)?;
+        let mut state = self.state(space)?;
+        if !state.untold.is_empty() {
+            state.untold = Untold::default();
+            self.save_state(space, &state)?;
+        }
+        Ok(())
     }
 
     /// Moves this device's person on to a key of its own making when the current one was made by another person's
@@ -339,7 +418,7 @@ impl<B: StreamBackend> Streams<B> {
         Ok(true)
     }
 
-    /// One round of following: what is new in every stream this device can open; the streams newly found. The last
+    /// One round of following: what is new in every stream this device can open, with the streams newly found. The last
     /// record kept of a stream is asked for again; streams the relay does not have it of are `behind`. A stream the
     /// relay does not know at all may have been purged, so nothing is said of it.
     #[allow(clippy::too_many_arguments)]
@@ -352,7 +431,7 @@ impl<B: StreamBackend> Streams<B> {
         report: &mut StreamsReport,
         more: &mut bool,
         behind: &mut BTreeSet<StreamId>,
-    ) -> Result<Vec<StreamId>, SyncError> {
+    ) -> Result<(), SyncError> {
         let mut roster = self.roster(space)?;
         let me = client.keys.verifying().id();
         let space_stream = roster.space_stream().cloned();
@@ -371,7 +450,6 @@ impl<B: StreamBackend> Streams<B> {
             }
             wanted.push_back((state.stream, after));
         }
-        let mut found = Vec::new();
         while !wanted.is_empty() {
             let page: Vec<(StreamId, i64)> = wanted.drain(..wanted.len().min(MAX_FOLLOW)).collect();
             let answer = self.ask_for(space, client, &page)?;
@@ -456,7 +534,7 @@ impl<B: StreamBackend> Streams<B> {
                             report.received += 1;
                             events = true;
                         }
-                        Taken::Stream(child) => found.push(child),
+                        Taken::Stream(child) => report.new_streams.push(child),
                         Taken::Key => *more = true,
                         Taken::Nothing => {}
                         Taken::Refused => report.refused += 1,
@@ -487,7 +565,7 @@ impl<B: StreamBackend> Streams<B> {
                 wanted.extend(unfinished.into_iter().map(|(stream, last, _)| (stream, last)));
             }
         }
-        Ok(found)
+        Ok(())
     }
 
     /// What the relay has of streams, each after a position, read with the newest key this device holds of it.

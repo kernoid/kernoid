@@ -277,7 +277,7 @@ impl Vaults {
     /// Reads what is new in a vault this device has.
     pub async fn sync(&self, node: &FileNode) -> Result<()> {
         let space = space_id(node)?;
-        self.run(move |streams| streams.read_on(&space)).await
+        self.run(move |streams| streams.catch_up(&space)).await
     }
 
     /// The vault's name, once this device has it.

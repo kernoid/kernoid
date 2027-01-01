@@ -517,6 +517,7 @@ impl<B: StreamBackend> Streams<B> {
         };
         if let Some(before) = &before {
             state.codes = before.codes.clone();
+            state.untold = before.untold.clone();
             // What the device before had begun goes on under the new one; its records it signed itself.
             state.renewals = before.renewals.clone();
             state.renewals.values_mut().for_each(Renewal::sign_anew);
@@ -668,7 +669,7 @@ impl<B: StreamBackend> Streams<B> {
         for id in state.invited.iter().filter_map(Invited::id) {
             if let Some(device) = state.who_came(&roster, &id) {
                 settled.insert(id);
-                state.unnamed.push(device);
+                state.untold.added.push(device);
             }
         }
         // And for a day at most, whenever its request arrives: whoever finds it later does not come in.
@@ -729,7 +730,7 @@ impl<B: StreamBackend> Streams<B> {
             if status == 201 {
                 self.store.add_roster_record(self.domain, &record)?;
                 state.invited.remove(index);
-                state.unnamed.push(joining.device.id);
+                state.untold.added.push(joining.device.id);
                 self.save_state(space, state)?;
             } else if status == 403 {
                 let until = record.add_devices.iter().find_map(|device| device.until);
@@ -749,19 +750,6 @@ impl<B: StreamBackend> Streams<B> {
         // Those that asked with an invitation someone came in with just now are not asked about any more.
         report.asking.retain(|asking| state.invited.iter().any(|invited| invited.id() == Some(asking.invitation)));
         Ok(())
-    }
-
-    /// Names the devices that came in with invitations from here and were not named yet: only in a report that is returned,
-    /// whatever broke off since they came in. One that left again is not named.
-    pub(super) fn name_added(&self, space: &SpaceId, report: &mut StreamsReport) -> Result<(), SyncError> {
-        let mut state = self.state(space)?;
-        if state.unnamed.is_empty() {
-            return Ok(());
-        }
-        let roster = self.roster(space)?;
-        report.added = std::mem::take(&mut state.unnamed);
-        report.added.retain(|device| roster.device(device).is_some());
-        self.save_state(space, &state)
     }
 
     /// The record that adds the device that asked with an invitation – and its person, if it is a new one; none if the

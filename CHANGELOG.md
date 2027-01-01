@@ -7,12 +7,18 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Added
+
+- `Streams::catch_up` (`kernoid-spaces`) synchronises a space for programs that take no report. Vaults use it.
+
 ### Fixed
 
-- **Spaces: `StreamsReport::added` names every device that came in with an invitation**, once, in the first report that
-  `Streams::sync` returns afterwards (`kernoid-spaces`). One was left out when the synchronisation that let it in broke off
-  later on, and when a change – permissions, groups, removing a device – had let it in. Nothing is to be done; a program that must
-  not miss one even if it ends before it has read the report asks `Streams::came_with` for the devices of the roster.
+- **Spaces: what a synchronisation has to tell is not lost when it breaks off** (`kernoid-spaces`). `Streams::sync` returns it with
+  the next report, once: devices that came in with an invitation (`StreamsReport::added`), entries the relay refused for good
+  (`rejected`), new streams, and what was received, sent, passed over or is missing. The same goes for what is read before a
+  change – permissions, groups, removing a device – and by `Streams::read_on`; counts can be higher than what the one call did.
+  An entry whose refusal was the error of `Streams::write` is not named again. Nothing is to be done; a program that must not miss
+  a device that came in, even if it ends before it has read the report, asks `Streams::came_with` for the devices of the roster.
 
 ## [0.14.1] – 2027-01-02
 

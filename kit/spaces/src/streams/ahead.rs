@@ -215,6 +215,7 @@ impl<B: StreamBackend> Streams<B> {
             state.ahead.iter().filter(|(_, time)| Some(**time) <= until).map(|(stream, _)| stream.clone()).collect()
         };
         let mut next = BTreeMap::new();
+        let mut received = 0;
         for stream in &streams {
             let log = self.store.stream_log(space, stream)?;
             let events = || log.hashes().filter_map(|hash| Some((hash, log.get(hash)?)));
@@ -232,7 +233,7 @@ impl<B: StreamBackend> Streams<B> {
                 due += 1;
             }
             if due > 0 {
-                report.received += due;
+                received += due;
                 let audience = super::groups::newest_audience(&apart(log, before)?.shown, &[]);
                 self.reconcile(space, stream, audience.as_ref(), true)?;
             }
@@ -241,7 +242,10 @@ impl<B: StreamBackend> Streams<B> {
         state.clock = now;
         state.ahead.retain(|stream, _| !streams.contains(stream));
         state.ahead.extend(next);
-        self.save_state(space, &state)
+        self.save_state(space, &state)?;
+        // Only now: what breaks off before is looked at again, and would count twice.
+        report.received += received;
+        Ok(())
     }
 }
 
