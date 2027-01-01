@@ -7,33 +7,10 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-### Added
+## [0.14.1] – 2027-01-01
 
-- **Spaces: asking before somebody is let in.** `Streams::invite_as` makes an invitation that lets nobody in by itself
-  (`Inviting::asks`). `StreamsReport::asking` names who asks, and `Streams::let_in` chooses. Both sides read the same number
-  (`Asking::request`, `Streams::asked_with`), which tells the right device from another that has the invitation. Invitations stay
-  as they are unless a program asks for this, and guests and relays need no update. **Going back:** 0.14.0 and earlier on the same device let
-  nobody in with such an invitation.
-- **Spaces: an invitation may be good for less than a day** (`Inviting::lasts`), and can be taken back (`Streams::withdraw`).
-
-### Changed
-
-- **A device that waits to join a space only learns whether it was let in**: a relay hands it the roster once it is, and an
-  empty list until then. Invitations work as before, with earlier versions too. A device of an earlier version that waits
-  while its relay is updated may say until it is let in that the relay is behind; it then comes in by itself.
-- **Spaces: a device that was let in while the connection broke off** is named in `StreamsReport::added` by the next
-  synchronisation.
-- **Apps for iOS: SQLite is built without `statfs` and `fstatfs`**, for which Apple wants a reason and has none that fits. The build hook
-  does it (`buildRustLibrary`); an app that did so itself can drop its own flags.
-
-### Fixed
-
-- **JMAP: push streams outlast an error of the database.** The event stream and the WebSocket stay open and look again after a
-  second, then ever more rarely, up to once a minute; what moved meanwhile is told then. They were closed before.
-- **A device that waits to join a space may ask again when 20 requests wait**: after a break its relay refused it with 429,
-  although it had its place.
-
-## [0.14.0] – 2027-01-01
+**There is no release 0.14.0:** it was tagged, but no image, crate or package with that number came out. 0.14.1 takes its place and
+brings all its changes; they are listed here together. Whoever built from the tag `v0.14.0` should go on to 0.14.1, too.
 
 **Update soon – servers, relays, apps and programs on `kernoid-spaces`.** This release makes showing mail and files of others safer, and spaces no
 longer go along with false times. A server is upgraded as always: a backup, `kernoid migrate`, the new version
@@ -85,10 +62,15 @@ Each is described under *Changed*.
 - **`kernoid_db::start_sqlite`** (feature `start`) is now the one place where SQLite starts; `kernoid_spaces::store::start_sqlite` calls it.
   `kernoid-spaces` and `kernoid-jobs` with `sqlite` therefore depend on `kernoid-db`.
 - **Apple's privacy manifest for the apps' Rust library** (`kernoid_bridge`): an iOS app adds a build phase that puts it into the
-  library's framework (`kit/flutter/kernoid_bridge/README.md`). It gives the reason for reading files' metadata. For `statfs` in
-  SQLite Apple's list has none that is true; whether an upload is refused for that is open.
+  library's framework (`kit/flutter/kernoid_bridge/README.md`). It gives the reason for reading files' metadata.
 - **HTML of others as HTML to show** (`kernoid_markup::html::to_safe_html`): written anew with its text, structure, styles and links,
   and nothing that loads or connects by itself.
+- **Spaces: asking before somebody is let in.** `Streams::invite_as` makes an invitation that lets nobody in by itself
+  (`Inviting::asks`). `StreamsReport::asking` names who asks, and `Streams::let_in` chooses. Both sides read the same number
+  (`Asking::request`, `Streams::asked_with`), which tells the right device from another that has the invitation. Invitations stay
+  as they are unless a program asks for this, and guests and relays need no update. **Going back:** 0.13.3 and earlier on the same device let
+  nobody in with such an invitation.
+- **Spaces: an invitation may be good for less than a day** (`Inviting::lasts`), and can be taken back (`Streams::withdraw`).
 
 ### Changed
 
@@ -117,6 +99,13 @@ Each is described under *Changed*.
   anything else is saved.
 - **The `Content-Type` of a download** is written anew, over JMAP, links and WebDAV: one type, for text with its charset and without
   other parameters. What is not one type is sent as `application/octet-stream`.
+- **A device that waits to join a space only learns whether it was let in**: a relay hands it the roster once it is, and an
+  empty list until then. Invitations work as before, with earlier versions too. A device of an earlier version that waits
+  while its relay is updated may say until it is let in that the relay is behind; it then comes in by itself.
+- **Spaces: a device that was let in while the connection broke off** is named in `StreamsReport::added` by the next
+  synchronisation.
+- **Apps for iOS: SQLite is built without `statfs` and `fstatfs`**, for which Apple wants a reason and has none that fits. The build hook
+  does it (`buildRustLibrary`); an app that did so itself can drop its own flags.
 
 ### Fixed
 
@@ -127,6 +116,10 @@ Each is described under *Changed*.
 - **A relay for tests beside encrypted stores** (`kernoid_relay::testing::start`): `kernoid_db::sqlite::SqliteDb::open` and `in_memory`,
   which it uses, start SQLite the same way. A test no longer has to call `start_sqlite` before. The feature `sqlite` of
   `kernoid-db` therefore takes `rusqlite`, too; both use the same SQLite, as before.
+- **JMAP: push streams outlast an error of the database.** The event stream and the WebSocket stay open and look again after a
+  second, then ever more rarely, up to once a minute; what moved meanwhile is told then. They were closed before.
+- **A device that waits to join a space may ask again when 20 requests wait**: after a break its relay refused it with 429,
+  although it had its place.
 
 ### Security
 
@@ -2121,8 +2114,8 @@ Marked `OPEN` in the documentation, among them: public links to files, resumable
 OAUTHBEARER and LDAP, IMAP `SORT` and `THREAD`, a week and a day view, an audit log in the web app, a Kubernetes
 operator – planned for 0.2.
 
-[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.14.0...HEAD
-[0.14.0]: https://github.com/kernoid/kernoid/compare/v0.13.3...v0.14.0
+[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/kernoid/kernoid/compare/v0.13.3...v0.14.1
 [0.13.3]: https://github.com/kernoid/kernoid/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/kernoid/kernoid/compare/v0.13.0...v0.13.2
 [0.13.0]: https://github.com/kernoid/kernoid/compare/v0.12.0...v0.13.0

@@ -17,8 +17,8 @@ workspace = true
 [dependencies]
 bytes = "1.12.1"
 # The arguments, error type and logger of kernoid's programs.
-kernoid-runtime = { version = "0.14.0", path = "../../kit/runtime", features = ["cli", "error", "logging"] }
-kernoid-http = { version = "0.14.0", path = "../../kit/http", features = ["json"] }
+kernoid-runtime = { version = "0.14.1", path = "../../kit/runtime", features = ["cli", "error", "logging"] }
+kernoid-http = { version = "0.14.1", path = "../../kit/http", features = ["json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal", "time", "process", "io-util", "fs", "sync"] }

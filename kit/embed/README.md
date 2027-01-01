@@ -10,10 +10,10 @@ No procedural macro; without the feature `axum` no dependency.
 include = ["/Cargo.toml", "/README.md", "/build.rs", "/src/**", "/web/**"]
 
 [dependencies]
-kernoid-embed = { version = "0.14.0", features = ["axum"] }
+kernoid-embed = { version = "0.14.1", features = ["axum"] }
 
 [build-dependencies]
-kernoid-embed = "0.14.0"
+kernoid-embed = "0.14.1"
 ```
 
 `build.rs` names the folder, relative to the crate; it has to lie in the crate for the package on crates.io to carry it:

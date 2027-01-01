@@ -1767,7 +1767,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-blob"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "kernoid-core",
  "sha2 0.11.1",
@@ -1776,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-client"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1799,14 +1799,14 @@ dependencies = [
 
 [[package]]
 name = "kernoid-codec"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "kernoid-core"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "getrandom 0.4.3",
  "kernoid-codec",
@@ -1818,7 +1818,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-crypt"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -1849,7 +1849,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-db"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "jiff",
  "rusqlite",
@@ -1860,7 +1860,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-dbus"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "kernoid-codec",
  "thiserror 2.0.21",
@@ -1868,7 +1868,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-http"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "bytes",
  "kernoid-codec",
@@ -1884,11 +1884,11 @@ dependencies = [
 
 [[package]]
 name = "kernoid-markup"
-version = "0.14.0"
+version = "0.14.1"
 
 [[package]]
 name = "kernoid-mime"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "encoding_rs",
  "kernoid-codec",
@@ -1897,7 +1897,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-pim"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "jiff",
  "kernoid-codec",
@@ -1906,7 +1906,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-runtime"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "rustix",
  "zeroize",
@@ -1914,7 +1914,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-spaces"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "js-sys",
  "kernoid-blob",
@@ -1933,7 +1933,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-tui"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "getrandom 0.3.4",
  "jiff",

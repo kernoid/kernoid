@@ -19,16 +19,16 @@ jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.3"
 hmac = "0.13.0"
-kernoid-codec = { version = "0.14.0", path = "../../kit/codec", features = ["base64"] }
-kernoid-core = { version = "0.14.0", path = "../../kit/core", features = ["policy"] }
-kernoid-crypt = { version = "0.14.0", path = "../../kit/crypt", default-features = false, features = ["openpgp", "secret"] }
-kernoid-platform = { version = "0.14.0", path = "../kernoid-platform", features = ["limits"] }
-kernoid-privacy = { version = "0.14.0", path = "../../kit/privacy" }
-kernoid-runtime = { version = "0.14.0", path = "../../kit/runtime", features = ["net"] }
-kernoid-sieve = { version = "0.14.0", path = "../kernoid-sieve" }
-kernoid-store = { version = "0.14.0", path = "../kernoid-store" }
+kernoid-codec = { version = "0.14.1", path = "../../kit/codec", features = ["base64"] }
+kernoid-core = { version = "0.14.1", path = "../../kit/core", features = ["policy"] }
+kernoid-crypt = { version = "0.14.1", path = "../../kit/crypt", default-features = false, features = ["openpgp", "secret"] }
+kernoid-platform = { version = "0.14.1", path = "../kernoid-platform", features = ["limits"] }
+kernoid-privacy = { version = "0.14.1", path = "../../kit/privacy" }
+kernoid-runtime = { version = "0.14.1", path = "../../kit/runtime", features = ["net"] }
+kernoid-sieve = { version = "0.14.1", path = "../kernoid-sieve" }
+kernoid-store = { version = "0.14.1", path = "../kernoid-store" }
 # Mail messages: the kit's library (MIT), by path.
-kernoid-mime = { version = "0.14.0", path = "../../kit/mime" }
+kernoid-mime = { version = "0.14.1", path = "../../kit/mime" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
