@@ -7,6 +7,13 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Fixed
+
+- **Spaces: `StreamsReport::added` names every device that came in with an invitation**, once, in the first report that
+  `Streams::sync` returns afterwards (`kernoid-spaces`). One was left out when the synchronisation that let it in broke off
+  later on, and when a change – permissions, groups, removing a device – had let it in. Nothing is to be done; a program that must
+  not miss one even if it ends before it has read the report asks `Streams::came_with` for the devices of the roster.
+
 ## [0.14.1] – 2027-01-02
 
 **There is no release 0.14.0:** it was tagged, but no image, crate or package with that number came out. 0.14.1 takes its place and

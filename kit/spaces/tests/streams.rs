@@ -1698,6 +1698,62 @@ fn an_invitation_is_good_once_whatever_becomes_of_the_relays_answer() {
     }
 }
 
+/// Who came in is named by the first synchronisation that returns a report: what broke off before, or a change that let
+/// them in, keeps nobody back.
+#[test]
+fn who_came_in_is_named_whatever_breaks_off_afterwards() {
+    let Some(url) = relay() else { return };
+    for how in ["broken off after", "the second answer lost", "behind", "a change", "a change, then removed"] {
+        let mut house = House::new(&url);
+        let space = house.space.clone();
+        let mut guests = ["carol", "dave"].map(device);
+        let mut with = vec![];
+        for guest in &mut guests {
+            let invitation = house.laptop.invite(&space, true).unwrap();
+            guest.join(&invitation, None, Some("Guest")).unwrap();
+            with.push(invitation_id(&invitation).unwrap());
+        }
+        let mut came = guests.each_ref().map(|guest| guest.device_id(&space).unwrap()).to_vec();
+        let mut posts = 0;
+        house.laptop_wire.does(move |method, url, body| {
+            let roster = method == "POST" && url.ends_with("/roster");
+            posts += usize::from(roster);
+            match how {
+                "broken off after" if posts == 2 && !roster => Do::Fail,
+                "the second answer lost" if posts == 2 && roster => Do::LoseAnswer,
+                // A relay that lost every record.
+                "behind" if url.ends_with("/follow") => {
+                    let asked: Vec<serde_json::Value> = serde_json::from_slice(body).unwrap();
+                    let none = asked.iter().map(|ask| (ask["stream"].as_str().unwrap().into(), json!({"records": []})));
+                    Do::Say(200, json!({"streams": none.collect::<serde_json::Map<_, _>>()}))
+                }
+                _ => Do::Pass,
+            }
+        });
+        match how {
+            "a change" | "a change, then removed" => {
+                let alice = house.laptop.person(&space).unwrap();
+                house.laptop.set_permissions(&space, &alice, &[Permission::Write, Permission::Members]).unwrap();
+            }
+            "behind" => assert!(matches!(house.laptop.sync(&space), Err(SyncError::RelayBehind(_)))),
+            _ => assert!(house.laptop.sync(&space).is_err(), "{how}"),
+        }
+        house.laptop_wire.passes();
+        if how == "a change, then removed" {
+            house.laptop.remove_device(&space, &came.remove(0)).unwrap();
+            with.remove(0);
+        }
+        let mut added = house.laptop.sync(&space).unwrap().added;
+        for (device, with) in came.iter().zip(&with) {
+            assert_eq!(house.laptop.came_with(&space, device).unwrap(), Some(*with), "{how}");
+        }
+        added.sort();
+        came.sort();
+        assert_eq!(added, came, "{how}");
+        assert!(house.laptop.sync(&space).unwrap().added.is_empty(), "named once: {how}");
+    }
+}
+
 /// Another request with the same invitation, tried before it is known that the first one came in, changes nothing.
 #[test]
 fn a_second_try_does_not_forget_who_came_first() {

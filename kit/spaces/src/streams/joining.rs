@@ -668,23 +668,20 @@ impl<B: StreamBackend> Streams<B> {
         for id in state.invited.iter().filter_map(Invited::id) {
             if let Some(device) = state.who_came(&roster, &id) {
                 settled.insert(id);
-                if roster.device(&device).is_some() {
-                    report.added.push(device);
-                }
+                state.unnamed.push(device);
             }
         }
         // And for a day at most, whenever its request arrives: whoever finds it later does not come in.
         let now = now_s();
         state.invited.retain(|invited| invited.is_open(now) && invited.id().is_none_or(|id| !settled.contains(&id)));
-        let requests: Vec<Value> = if state.invited.is_empty() {
-            vec![]
-        } else {
-            client.json("GET", &format!("/v2/spaces/{space}/requests"), Tokens::default(), None)?
-        };
-        // Not before the relay answered: what breaks off there is said again by the next synchronisation.
         if state.invited.len() < invited {
             self.save_state(space, state)?;
         }
+        if state.invited.is_empty() {
+            return Ok(());
+        }
+        let requests: Vec<Value> =
+            client.json("GET", &format!("/v2/spaces/{space}/requests"), Tokens::default(), None)?;
         for request in requests {
             let Ok(joining) = from_root::<Joining>(request.to_string().as_bytes()) else { continue };
             let Some(index) = state.invited.iter().position(|invited| {
@@ -732,7 +729,7 @@ impl<B: StreamBackend> Streams<B> {
             if status == 201 {
                 self.store.add_roster_record(self.domain, &record)?;
                 state.invited.remove(index);
-                report.added.push(joining.device.id);
+                state.unnamed.push(joining.device.id);
                 self.save_state(space, state)?;
             } else if status == 403 {
                 let until = record.add_devices.iter().find_map(|device| device.until);
@@ -752,6 +749,19 @@ impl<B: StreamBackend> Streams<B> {
         // Those that asked with an invitation someone came in with just now are not asked about any more.
         report.asking.retain(|asking| state.invited.iter().any(|invited| invited.id() == Some(asking.invitation)));
         Ok(())
+    }
+
+    /// Names the devices that came in with invitations from here and were not named yet: only in a report that is returned,
+    /// whatever broke off since they came in. One that left again is not named.
+    pub(super) fn name_added(&self, space: &SpaceId, report: &mut StreamsReport) -> Result<(), SyncError> {
+        let mut state = self.state(space)?;
+        if state.unnamed.is_empty() {
+            return Ok(());
+        }
+        let roster = self.roster(space)?;
+        report.added = std::mem::take(&mut state.unnamed);
+        report.added.retain(|device| roster.device(device).is_some());
+        self.save_state(space, &state)
     }
 
     /// The record that adds the device that asked with an invitation – and its person, if it is a new one; none if the

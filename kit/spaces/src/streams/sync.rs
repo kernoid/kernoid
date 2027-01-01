@@ -37,7 +37,11 @@ pub struct StreamsReport {
     pub ahead: Vec<Ahead>,
     /// Streams this device can now open that it could not before.
     pub new_streams: Vec<StreamId>,
-    /// Devices added by invitation from here; [`Streams::came_with`] says with which.
+    /// Devices added by invitation from here. Each is named once, by the first [`Streams::sync`] that returns a report
+    /// after it came in – whatever broke off before, and also when a change let it in, which synchronises too. One that
+    /// left again before that is not named. [`Streams::came_with`] says with which invitation a device came, at any time:
+    /// a program that must not miss one, even if it ends before it has dealt with this report, asks that for the devices
+    /// of the roster.
     pub added: Vec<DeviceKeyId>,
     /// Devices that asked with an invitation from here and that the relay refused to let in. They go on waiting and hear
     /// nothing of it; each synchronisation tries again and names them again, until the invitation has expired.
@@ -180,6 +184,13 @@ impl<B: StreamBackend> Streams<B> {
     /// ([`StreamsReport::local`]). A relay that lost what this device had from it is told of when everything else is done
     /// ([`SyncError::RelayBehind`]).
     pub fn sync(&mut self, space: &SpaceId) -> Result<StreamsReport, SyncError> {
+        let mut report = self.synchronise(space)?;
+        self.name_added(space, &mut report)?;
+        Ok(report)
+    }
+
+    /// As [`Streams::sync`], for which the devices that came in stay to be named.
+    fn synchronise(&mut self, space: &SpaceId) -> Result<StreamsReport, SyncError> {
         let mut state = self.state(space)?;
         #[cfg(feature = "peer")]
         if state.among.is_some() {
@@ -280,9 +291,10 @@ impl<B: StreamBackend> Streams<B> {
     }
 
     /// Reads what is new, before a change that follows from it: as [`Streams::sync`], but streams the relay lost
-    /// records of are no obstacle – what is there was read, and the next synchronisation tells of them.
+    /// records of are no obstacle – what is there was read, and the next synchronisation tells of them, as it does of the
+    /// devices let in here ([`StreamsReport::added`]).
     pub fn read_on(&mut self, space: &SpaceId) -> Result<(), SyncError> {
-        match self.sync(space) {
+        match self.synchronise(space) {
             Err(SyncError::RelayBehind(streams)) if !streams.is_empty() => Ok(()),
             result => result.map(drop),
         }
