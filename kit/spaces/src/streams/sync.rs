@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::client::{Client, Tokens, says_removed};
 use super::groups::audience_of;
-use super::joining::NotLetIn;
+use super::joining::{Asking, NotLetIn};
 use super::outbox::Rejected;
 use super::renewing::someone_left;
 use super::{AUDIENCE, Ahead, Streams};
@@ -42,6 +42,9 @@ pub struct StreamsReport {
     /// Devices that asked with an invitation from here and that the relay refused to let in. They go on waiting and hear
     /// nothing of it; each synchronisation tries again and names them again, until the invitation has expired.
     pub not_let_in: Vec<NotLetIn>,
+    /// Devices that asked with an invitation from here that lets nobody in by itself ([`Streams::invite_as`]), and that
+    /// were not chosen: [`Streams::let_in`] chooses. Each synchronisation names them again while they wait.
+    pub asking: Vec<Asking>,
     /// Whether this device still waits to be added.
     pub waiting: bool,
     /// Records the relay handed out that this device did not take: not authentic, not their author's to write, of a
@@ -233,6 +236,7 @@ impl<B: StreamBackend> Streams<B> {
             state.joined = true;
             state.person = Some(me.person.clone());
             state.person_seed = None;
+            state.asked = None;
             self.save_state(space, &state)?;
         }
         // Another person's device made this person's key (it removed one of the person's devices) and so knows its

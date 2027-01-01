@@ -227,7 +227,16 @@ receiving key is the one the roster published.
 more than the inviting device has when it adds it. The permissions stay with the inviting device; the invitation does
 not carry them. Until it is added, the invited device knows the space as one it waits for (`Streams::waiting`), also
 after a restart, and not among those it is in (`Streams::spaces`). An invitation is good for 24 hours and once: the inviting device takes nobody in after that. A request
-the roster's rules refuse is passed over. A person who asked to join checks that the roster gives the person the key its
+the roster's rules refuse is passed over. An invitation MAY be good for less (`Inviting::lasts`), and the inviting device can take it
+back (`Streams::withdraw`).
+
+**Invitations that ask.** With an invitation made so (`Inviting::asks`) the inviting device MUST NOT add a device until its program
+has chosen the request (`Streams::let_in`). A request is known by the SHA-256 of its canonical encoding with everything in it: the
+identity of a device covers its verifying key alone, not the receiving key the space's keys are sealed to. Both sides can show that hash
+(`StreamsReport::asking`, `Streams::asked_with`); names in a request are claims. A request that replaces the chosen one is another one.
+Neither the invitation, the request nor the relay tells that the inviting device asks. Among peers invitations do not ask.
+
+**Coming in.** A person who asked to join checks that the roster gives the person the key its
 device made.
 
 **Permissions of persons.** A roster record MAY carry `set_permissions`

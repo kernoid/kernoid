@@ -19,7 +19,7 @@ use kernoid_spaces::store::{
     Store,
     streams::{NewEvent, Parent, StreamBackend},
 };
-use kernoid_spaces::streams::{Streams, invitation_id};
+use kernoid_spaces::streams::{Inviting, Streams, invitation_id};
 use kernoid_spaces::transport::{Transport, default_transport};
 use kernoid_spaces::{RefusalCode, SyncError, now_ms};
 use serde_json::json;
@@ -1570,6 +1570,162 @@ fn an_invitation_is_good_for_a_day() {
     carol.join(&invitation, None, Some("Carol")).unwrap();
     assert!(house.laptop.sync(&space).unwrap().added.is_empty());
     assert!(carol.sync(&space).unwrap().waiting);
+}
+
+/// An invitation for a new person that lets nobody in by itself; its text and what it is known by.
+fn invited_to_be_asked(house: &House) -> (String, kernoid_core::Sha256Hash) {
+    let inviting =
+        Inviting { new_person: true, permissions: vec![Permission::Write], asks: true, ..Inviting::default() };
+    let invitation = house.laptop.invite_as(&house.space, &inviting).unwrap();
+    let id = invitation_id(&invitation).unwrap();
+    (invitation, id)
+}
+
+#[test]
+fn nobody_comes_in_unasked_with_an_invitation_that_asks() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let space = house.space.clone();
+    let (invitation, id) = invited_to_be_asked(&house);
+    // Someone who found the invitation is first, and calls themselves Carol, too.
+    let (mut thief, mut carol) = (device("carol-laptop"), device("carol-phone"));
+    for guest in [&mut thief, &mut carol] {
+        guest.join(&invitation, Some("Phone"), Some("Carol")).unwrap();
+    }
+    for _ in 0..2 {
+        let report = house.laptop.sync(&space).unwrap();
+        assert!(report.added.is_empty());
+        let asked: Vec<_> = report.asking.iter().map(|asking| Some(asking.request)).collect();
+        assert_eq!(asked, [thief.asked_with(&space).unwrap(), carol.asked_with(&space).unwrap()]);
+        for (asking, guest) in report.asking.iter().zip([&thief, &carol]) {
+            assert_eq!((asking.invitation, asking.device), (id, guest.device_id(&space).unwrap()));
+            assert_eq!(asking.device_name.as_deref().zip(asking.person_name.as_deref()), Some(("Phone", "Carol")));
+        }
+    }
+    for guest in [&mut thief, &mut carol] {
+        assert!(guest.sync(&space).unwrap().waiting);
+        assert!(guest.roster(&space).unwrap().records().is_empty());
+        assert!(guest.streams(&space).unwrap().is_empty());
+    }
+
+    // The choice outlasts a relay that cannot be reached, and one that refuses for now.
+    let chosen = carol.asked_with(&space).unwrap().unwrap();
+    house.laptop.let_in(&space, &id, &chosen).unwrap();
+    for answer in [Do::Fail, Do::Say(409, json!({ "error": "not the next record" }))] {
+        let mut answer = Some(answer);
+        house.laptop_wire.does(move |method, url, _| match method {
+            "POST" if url.ends_with("/roster") => answer.take().unwrap_or(Do::Fail),
+            _ => Do::Pass,
+        });
+        assert!(house.laptop.sync(&space).map_or(true, |report| report.added.is_empty()));
+    }
+    house.laptop_wire.passes();
+    let report = house.laptop.sync(&space).unwrap();
+    assert_eq!(report.added, [carol.device_id(&space).unwrap()]);
+    assert!(report.asking.is_empty(), "the invitation is used: {report:?}");
+    assert!(!carol.sync(&space).unwrap().waiting);
+    assert_eq!(titles(&carol, &space, &house.folder), ["one"]);
+    assert_eq!(carol.asked_with(&space).unwrap(), None);
+    assert!(house.laptop.sync(&space).unwrap().added.is_empty());
+    assert!(thief.sync(&space).unwrap().waiting);
+    assert!(house.laptop.let_in(&space, &id, &thief.asked_with(&space).unwrap().unwrap()).is_err());
+}
+
+/// The identity of a device does not cover the key that the space's keys are sealed to; what is chosen does.
+#[test]
+fn who_is_let_in_is_the_whole_request() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let space = house.space.clone();
+    let inviting = Inviting { asks: true, ..Inviting::default() };
+    let invitation = house.laptop.invite_as(&space, &inviting).unwrap();
+    let id = invitation_id(&invitation).unwrap();
+    let secret = invitation.split_once("#streams=").unwrap().1.split('.').nth(1).unwrap();
+    let secret: [u8; 16] = from_base64url(secret).unwrap().try_into().unwrap();
+    let raw = Raw { keys: HybridKeys::generate(D), relay: url, transport: default_transport() };
+    let first = Device::new(&raw.keys, PersonId::generate(), "phone".parse().unwrap(), None);
+    let other = Device { receiving: Bytes(HybridKeys::generate(D).receiving().0.clone()), ..first.clone() };
+    let mut ask = |device: &Device| {
+        let body = to_root(&Joining::new(&secret, device.clone(), None)).unwrap();
+        assert_eq!(raw.send("POST", &format!("/v2/spaces/{space}/requests"), None, Some(body)), 201);
+        let report = house.laptop.sync(&space).unwrap();
+        assert!(report.added.is_empty(), "{report:?}");
+        let [asking] = &report.asking[..] else { panic!("{report:?}") };
+        assert_eq!(asking.device, first.id);
+        house.laptop.let_in(&space, &id, &asking.request).unwrap();
+        asking.request
+    };
+    let (one, another) = (ask(&first), ask(&other));
+    assert_ne!(one, another);
+    assert_eq!(house.laptop.sync(&space).unwrap().added, [first.id], "the one chosen last");
+}
+
+#[test]
+fn an_invitation_is_taken_back_and_lasts_as_long_as_it_says() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let space = house.space.clone();
+    let lasting = |lasts| Inviting { new_person: true, lasts: Some(lasts), ..Inviting::default() };
+    for lasts in [0, 86_401] {
+        assert!(house.laptop.invite_as(&space, &lasting(lasts)).is_err());
+    }
+    // Taken back before and after someone asked, with and without a choice.
+    for (asked, chosen) in [(false, false), (true, false), (true, true)] {
+        let (invitation, id) = invited_to_be_asked(&house);
+        let mut carol = device("carol-phone");
+        if asked {
+            carol.join(&invitation, None, Some("Carol")).unwrap();
+            assert_eq!(house.laptop.sync(&space).unwrap().asking.len(), 1);
+        }
+        if chosen {
+            house.laptop.let_in(&space, &id, &carol.asked_with(&space).unwrap().unwrap()).unwrap();
+        }
+        assert!(house.laptop.withdraw(&space, &id).unwrap());
+        assert!(!house.laptop.withdraw(&space, &id).unwrap());
+        assert!(house.laptop.let_in(&space, &id, &id).is_err());
+        if !asked {
+            carol.join(&invitation, None, Some("Carol")).unwrap();
+        }
+        let report = house.laptop.sync(&space).unwrap();
+        assert!(report.added.is_empty() && report.asking.is_empty(), "{report:?}");
+        assert!(carol.sync(&space).unwrap().waiting);
+    }
+    // One that does not ask is taken back, too, and nobody is chosen for it.
+    let plain = house.laptop.invite(&space, true).unwrap();
+    let id = invitation_id(&plain).unwrap();
+    assert!(house.laptop.let_in(&space, &id, &id).is_err());
+    assert!(house.laptop.withdraw(&space, &id).unwrap());
+
+    for (older, added) in [(3_500, 1), (3_700, 0)] {
+        let invitation = house.laptop.invite_as(&space, &lasting(3_600)).unwrap();
+        change_state(&house.laptop, &space, |state| {
+            let invited = state["invited"].as_array_mut().unwrap().last_mut().unwrap();
+            invited["made"] = json!(invited["made"].as_u64().unwrap() - older);
+        });
+        let mut dora = device("dora-phone");
+        dora.join(&invitation, None, Some("Dora")).unwrap();
+        assert_eq!(house.laptop.sync(&space).unwrap().added.len(), added, "{older}");
+    }
+}
+
+/// A program of 0.14.0 or earlier on the same store does not know that an invitation asks: it must not let anyone in with
+/// it. It takes what is kept for a secret in hexadecimal, and passes over what is none.
+#[test]
+fn earlier_versions_let_nobody_in_with_an_invitation_that_asks() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let space = house.space.clone();
+    let (invitation, _) = invited_to_be_asked(&house);
+    let mut carol = device("carol-phone");
+    carol.join(&invitation, None, Some("Carol")).unwrap();
+    change_state(&house.laptop, &space, |state| {
+        let invited = state["invited"].as_array_mut().unwrap().last_mut().unwrap();
+        assert!(kernoid_codec::hex::decode(invited["secret"].as_str().unwrap()).is_err());
+        // What an earlier version writes back.
+        invited.as_object_mut().unwrap().retain(|name, _| name != "chosen");
+    });
+    let report = house.laptop.sync(&space).unwrap();
+    assert_eq!((report.added.len(), report.asking.len()), (0, 1), "it asks after going forward again, too");
 }
 
 /// Relays of 0.14.0 and earlier handed the roster to a device that waits, later ones hand it nothing: with what it has of it

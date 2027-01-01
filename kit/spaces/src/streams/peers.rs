@@ -16,14 +16,14 @@ use kernoid_crypt::stream::{
 };
 use serde_json::json;
 
-use super::joining::now_s;
+use super::joining::{Inviting, now_s};
 use super::outbox::Pending;
 use super::room::Taken;
 use super::{Among, State, Streams};
 use crate::store::Store;
 use crate::store::peers::{Kept, Verdict};
 use crate::store::streams::{Parent, StreamBackend};
-use crate::{INVITATION_LIFETIME, SyncError, state_error};
+use crate::{SyncError, state_error};
 
 /// The kind of the event that says how far a device's records in a stream are taken after it lost the right to write.
 pub(crate) const CUT: &str = "kernoid_cut";
@@ -539,7 +539,8 @@ impl<B: StreamBackend> Streams<B> {
         if addresses.is_empty() || addresses.iter().any(|at| at.is_empty() || at.contains([',', '#', '/', ' '])) {
             return Err(state_error("an invitation names the addresses this device is reached at, host:port"));
         }
-        let (secret, founding) = self.invited(space, new_person, permissions, None)?;
+        let inviting = Inviting { new_person, permissions: permissions.to_vec(), ..Inviting::default() };
+        let (secret, founding) = self.invited(space, &inviting)?;
         let place = format!("{SCHEME}{}", addresses.join(","));
         Ok(super::invitation_text(&place, space, &secret, new_person, &founding))
     }
@@ -655,7 +656,7 @@ impl<B: StreamBackend> Streams<B> {
         Ok(state
             .invited
             .iter()
-            .filter(|invited| now_s().saturating_sub(invited.made) < INVITATION_LIFETIME)
+            .filter(|invited| invited.is_open(now_s()))
             .filter_map(|invited| secret_of(Some(&invited.secret)))
             .collect())
     }
@@ -670,9 +671,7 @@ impl<B: StreamBackend> Streams<B> {
             .invited
             .iter()
             .position(|invited| {
-                invited.secret == hex
-                    && now_s().saturating_sub(invited.made) < INVITATION_LIFETIME
-                    && invited.new_person == joining.person.is_some()
+                invited.secret == hex && invited.is_open(now_s()) && invited.new_person == joining.person.is_some()
             })
             .filter(|_| joining.proves(secret))
             .ok_or_else(|| state_error("no invitation for this request"))?;

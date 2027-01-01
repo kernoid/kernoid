@@ -58,7 +58,7 @@ use crate::transport::Transport;
 use crate::{SyncError, state_error};
 
 pub use ahead::{Ahead, StreamLog};
-pub use joining::{NotLetIn, invitation_id, invitation_text};
+pub use joining::{Asking, Inviting, NotLetIn, invitation_id, invitation_text};
 pub use originals::PART;
 pub use outbox::{Delayed, Rejected};
 #[cfg(feature = "peer")]
@@ -105,6 +105,9 @@ struct State {
     /// break, as the inviting device takes an invitation once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     asking: Option<String>,
+    /// The hash of that request, until this device is in ([`Streams::asked_with`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asked: Option<Sha256Hash>,
     /// The recovery codes of persons added from here, until a device of theirs came in with one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     codes: Vec<joining::Code>,

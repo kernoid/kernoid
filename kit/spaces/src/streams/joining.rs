@@ -25,9 +25,48 @@ pub(super) fn now_s() -> u64 {
     now_ms() / 1000
 }
 
+/// What an invitation is to be ([`Streams::invite_as`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Inviting {
+    /// For a new person, or for another device of this device's person.
+    pub new_person: bool,
+    /// What the invited device may do once it is added – none: reading ([`Streams::invite_with`]).
+    pub permissions: Vec<Permission>,
+    /// When the access of the invited device ends, in seconds since 1970 ([`Streams::invite_until`]).
+    pub until: Option<u64>,
+    /// How long the invitation is good for, in seconds: no longer than [`INVITATION_LIFETIME`], which it is without.
+    pub lasts: Option<u64>,
+    /// Whether nobody comes in with it until [`Streams::let_in`] says who: [`StreamsReport::asking`] names who asks.
+    pub asks: bool,
+}
+
+/// A device that asked with an invitation that lets nobody in by itself ([`Inviting::asks`]).
+///
+/// Whoever has the invitation can ask, and under any name. What tells the right device from another is `request`, which
+/// that device shows its own person ([`Streams::asked_with`]): the two are to be the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asking {
+    /// The hash of the whole request, with the keys the space's would be sealed to: what [`Streams::let_in`] takes.
+    pub request: Sha256Hash,
+    /// Which invitation it asked with ([`invitation_id`]).
+    pub invitation: Sha256Hash,
+    pub device: DeviceKeyId,
+    /// What the device calls itself: a claim.
+    pub device_name: Option<String>,
+    /// What the new person calls itself: a claim, too.
+    pub person_name: Option<String>,
+}
+
+/// Begins the kept secret of an invitation that asks. Versions before 0.14.1 do not know such ones: to them this is no
+/// secret, so that they let nobody in with it instead of everybody.
+const ASKS: &str = "asks:";
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Invited {
+    /// Hexadecimal; after [`ASKS`] where nobody is let in without being chosen.
     pub(super) secret: String,
+    /// When it was made, in seconds since 1970 – one that is good for less than [`INVITATION_LIFETIME`] is kept as made
+    /// that much earlier, which earlier versions go by as well.
     pub(super) made: u64,
     /// A new person, or a device of this device's person.
     pub(super) new_person: bool,
@@ -39,14 +78,41 @@ pub(super) struct Invited {
     /// Among peers: the device it was used by, which may ask again after a break.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) used: Option<String>,
+    /// Of an invitation that asks: the request that is let in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chosen: Option<Sha256Hash>,
+}
+
+impl Invited {
+    fn asks(&self) -> bool {
+        self.secret.starts_with(ASKS)
+    }
+
+    fn secret(&self) -> Option<[u8; 16]> {
+        let secret = self.secret.strip_prefix(ASKS).unwrap_or(&self.secret);
+        kernoid_codec::hex::decode(secret).ok()?.try_into().ok()
+    }
+
+    /// What it is known by ([`invitation_id`]).
+    fn id(&self) -> Option<Sha256Hash> {
+        self.secret().map(|secret| Sha256Hash::of(&secret))
+    }
+
+    pub(super) fn is_open(&self, now: u64) -> bool {
+        now.saturating_sub(self.made) < INVITATION_LIFETIME && self.until.is_none_or(|until| until > now)
+    }
+}
+
+/// What a request to join is known by on both sides: its hash, with everything in it.
+fn request_id(request: &Joining) -> Sha256Hash {
+    Sha256Hash::of(&to_root(request).expect("canonical"))
 }
 
 impl State {
     /// Notes which invitation a device is about to come in with, and forgets those of devices that left.
     pub(super) fn note_coming(&mut self, roster: &Roster, device: DeviceKeyId, invitation: usize) {
         self.came.retain(|known, _| roster.device(known).is_some());
-        let secret = kernoid_codec::hex::decode(&self.invited[invitation].secret).expect("it proved the request");
-        self.came.insert(device, Sha256Hash::of(&secret));
+        self.came.insert(device, self.invited[invitation].id().expect("it proved the request"));
     }
 }
 
@@ -150,7 +216,7 @@ impl<B: StreamBackend> Streams<B> {
         new_person: bool,
         permissions: &[Permission],
     ) -> Result<String, SyncError> {
-        self.invite_at_a_relay(space, new_person, permissions, None)
+        self.invite_as(space, &Inviting { new_person, permissions: permissions.to_vec(), ..Inviting::default() })
     }
 
     /// An invitation as of [`Streams::invite_with`] whose device has access until then, in seconds since 1970: the relay
@@ -165,55 +231,89 @@ impl<B: StreamBackend> Streams<B> {
         permissions: &[Permission],
         until: u64,
     ) -> Result<String, SyncError> {
-        if until <= now_s() {
-            return Err(state_error("access that has ended already"));
-        }
-        self.invite_at_a_relay(space, new_person, permissions, Some(until))
+        let permissions = permissions.to_vec();
+        self.invite_as(space, &Inviting { new_person, permissions, until: Some(until), ..Inviting::default() })
     }
 
-    fn invite_at_a_relay(
-        &self,
-        space: &SpaceId,
-        new_person: bool,
-        permissions: &[Permission],
-        until: Option<u64>,
-    ) -> Result<String, SyncError> {
+    /// An invitation as `inviting` says. With [`Inviting::asks`] whoever found the invitation does not come in by it: each
+    /// synchronisation names who asks ([`StreamsReport::asking`]), and [`Streams::let_in`] chooses. The invited device
+    /// notices nothing but that it waits longer.
+    pub fn invite_as(&self, space: &SpaceId, inviting: &Inviting) -> Result<String, SyncError> {
+        if inviting.until.is_some_and(|until| until <= now_s()) {
+            return Err(state_error("access that has ended already"));
+        }
+        if inviting.lasts.is_some_and(|lasts| lasts == 0 || lasts > INVITATION_LIFETIME) {
+            return Err(state_error(format!("an invitation is good for 1 to {INVITATION_LIFETIME} seconds")));
+        }
         self.at_a_relay(space)?;
         let relay = published(&self.state(space)?)?.to_owned();
-        let (secret, founding) = self.invited(space, new_person, permissions, until)?;
-        Ok(invitation_text(&relay, space, &secret, new_person, &founding))
+        let (secret, founding) = self.invited(space, inviting)?;
+        Ok(invitation_text(&relay, space, &secret, inviting.new_person, &founding))
+    }
+
+    /// Lets in the device that asked with this request ([`StreamsReport::asking`]), and no other: the next
+    /// synchronisation adds it, or the one after a break. Until then another choice takes its place. Only when the person
+    /// at that device reads the same [`Streams::asked_with`] is it theirs – names and the device's identity are not
+    /// enough, for the identity does not cover the key the space's keys are sealed to.
+    pub fn let_in(&self, space: &SpaceId, invitation: &Sha256Hash, request: &Sha256Hash) -> Result<(), SyncError> {
+        let mut state = self.state(space)?;
+        let now = now_s();
+        let open = |invited: &&mut Invited| invited.asks() && invited.is_open(now) && invited.id() == Some(*invitation);
+        let invited = state.invited.iter_mut().find(open);
+        let invited = invited.ok_or_else(|| state_error("no open invitation here that asks whom to let in"))?;
+        invited.chosen = Some(*request);
+        self.save_state(space, &state)
+    }
+
+    /// Takes back an invitation made here, by its [`invitation_id`]: nobody comes in with it any more. Whether there was
+    /// one that was open; whoever came in already stays ([`Streams::remove_device`]).
+    pub fn withdraw(&self, space: &SpaceId, invitation: &Sha256Hash) -> Result<bool, SyncError> {
+        let mut state = self.state(space)?;
+        let now = now_s();
+        let open = |invited: &Invited| invited.used.is_none() && invited.is_open(now);
+        let Some(index) = state.invited.iter().position(|i| open(i) && i.id() == Some(*invitation)) else {
+            return Ok(false);
+        };
+        state.invited.remove(index);
+        self.save_state(space, &state)?;
+        Ok(true)
+    }
+
+    /// What this device asked to join a space with, while it waits: who invited it reads the same in [`Asking::request`]
+    /// and lets in the device whose person says so. A program shows both alike, and enough of it: what is shortened can
+    /// be made to match by whoever has the invitation and the relay's help, the sooner the shorter it is.
+    ///
+    /// None once it is in, and where it asked with a version before 0.14.1.
+    pub fn asked_with(&self, space: &SpaceId) -> Result<Option<Sha256Hash>, SyncError> {
+        let state = self.state(space)?;
+        Ok(state.asked.filter(|_| !state.joined))
     }
 
     /// Notes an invitation; returns its secret and what the space is known by.
-    pub(super) fn invited(
-        &self,
-        space: &SpaceId,
-        new_person: bool,
-        permissions: &[Permission],
-        until: Option<u64>,
-    ) -> Result<([u8; 16], Sha256Hash), SyncError> {
+    pub(super) fn invited(&self, space: &SpaceId, inviting: &Inviting) -> Result<([u8; 16], Sha256Hash), SyncError> {
         let mut state = self.state(space)?;
         let keys = self.device_keys(&state)?;
         let roster = self.roster(space)?;
         let me = roster.device(&keys.verifying().id()).ok_or_else(|| state_error("this device is not added yet"))?;
-        if new_person && !me.may(Permission::Members) {
+        if inviting.new_person && !me.may(Permission::Members) {
             return Err(state_error("only a device with `members` invites new persons"));
         }
-        if let Some(missing) = permissions.iter().find(|p| !me.may(**p)) {
+        if let Some(missing) = inviting.permissions.iter().find(|p| !me.may(**p)) {
             return Err(state_error(format!("this device cannot give a permission it does not have: {missing:?}")));
         }
-        let mut permissions = permissions.to_vec();
+        let mut permissions = inviting.permissions.clone();
         permissions.sort();
         permissions.dedup();
         let secret: [u8; 16] = kernoid_core::random();
         state.invited.retain(|i| now_s().saturating_sub(i.made) < INVITATION_LIFETIME);
         state.invited.push(Invited {
-            secret: kernoid_codec::hex::encode(secret),
-            made: now_s(),
-            new_person,
+            secret: format!("{}{}", if inviting.asks { ASKS } else { "" }, kernoid_codec::hex::encode(secret)),
+            made: now_s() - (INVITATION_LIFETIME - inviting.lasts.unwrap_or(INVITATION_LIFETIME)),
+            new_person: inviting.new_person,
             permissions,
-            until,
+            until: inviting.until,
             used: None,
+            chosen: None,
         });
         self.save_state(space, &state)?;
         let founding = roster.founding().ok_or_else(|| state_error("the space has no roster yet"))?;
@@ -264,6 +364,7 @@ impl<B: StreamBackend> Streams<B> {
             founding: Some(founding.hex()),
             person_seed,
             asking: Some(base64url(&to_root(&request).expect("canonical"))),
+            asked: Some(request_id(&request)),
             ..State::default()
         };
         // Before the relay has it: whoever invited adds the device of the first request, and none after it.
@@ -529,12 +630,10 @@ impl<B: StreamBackend> Streams<B> {
         state: &mut State,
         report: &mut StreamsReport,
     ) -> Result<(), SyncError> {
-        // An invitation is good for a day, whenever its request arrives: whoever finds it later does not come in.
+        // An invitation is good for a day at most, whenever its request arrives: whoever finds it later does not come in.
         let invited = state.invited.len();
         let now = now_s();
-        state.invited.retain(|invited| {
-            now.saturating_sub(invited.made) < INVITATION_LIFETIME && invited.until.is_none_or(|until| until > now)
-        });
+        state.invited.retain(|invited| invited.is_open(now));
         if state.invited.len() < invited {
             self.save_state(space, state)?;
         }
@@ -546,13 +645,23 @@ impl<B: StreamBackend> Streams<B> {
         for request in requests {
             let Ok(joining) = from_root::<Joining>(request.to_string().as_bytes()) else { continue };
             let Some(index) = state.invited.iter().position(|invited| {
-                kernoid_codec::hex::decode(&invited.secret)
-                    .ok()
-                    .and_then(|s| <[u8; 16]>::try_from(s).ok())
-                    .is_some_and(|secret| joining.proves(&secret) && invited.new_person == joining.person.is_some())
+                invited.new_person == joining.person.is_some()
+                    && invited.secret().is_some_and(|secret| joining.proves(&secret))
             }) else {
                 continue;
             };
+            let invited = &state.invited[index];
+            let asked = request_id(&joining);
+            if invited.asks() && invited.chosen != Some(asked) {
+                report.asking.push(Asking {
+                    request: asked,
+                    invitation: invited.id().expect("it proved the request"),
+                    device: joining.device.id,
+                    device_name: joining.device.name.clone(),
+                    person_name: joining.person.as_ref().and_then(|(person, _)| person.name.clone()),
+                });
+                continue;
+            }
             let roster = self.roster(space)?;
             // Where the space stream moved on to a key this device does not hold yet, a later round admits.
             let space_key = match (roster.space_stream(), roster.space_generation()) {
@@ -597,6 +706,8 @@ impl<B: StreamBackend> Streams<B> {
                 });
             }
         }
+        // Those that asked with an invitation someone came in with just now are not asked about any more.
+        report.asking.retain(|asking| state.invited.iter().any(|invited| invited.id() == Some(asking.invitation)));
         Ok(())
     }
 

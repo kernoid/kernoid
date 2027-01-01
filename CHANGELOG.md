@@ -7,6 +7,15 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Added
+
+- **Spaces: asking before somebody is let in.** `Streams::invite_as` makes an invitation that lets nobody in by itself
+  (`Inviting::asks`). `StreamsReport::asking` names who asks, and `Streams::let_in` chooses. Both sides read the same number
+  (`Asking::request`, `Streams::asked_with`), which tells the right device from another that has the invitation. Invitations stay
+  as they are unless a program asks for this, and guests and relays need no update. **Going back:** 0.14.0 and earlier on the same device let
+  nobody in with such an invitation.
+- **Spaces: an invitation may be good for less than a day** (`Inviting::lasts`), and can be taken back (`Streams::withdraw`).
+
 ### Changed
 
 - **A device that waits to join a space only learns whether it was let in**: a relay hands it the roster once it is, and an

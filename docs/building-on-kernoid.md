@@ -515,6 +515,19 @@ Update the relay and every device of the space first: a relay of 0.10.1 or earli
 only `StreamsReport::not_let_in` says, where it was invited, and a device of 0.10.1 or earlier reads nothing new of the
 space until it is updated.
 
+**Asking before somebody is let in.** Whoever has an invitation comes in with it, also someone it was not meant for. Where that matters, ask
+first:
+
+1. `Streams::invite_as(space, &Inviting { new_person: true, asks: true, ..Inviting::default() })` makes the invitation;
+   `lasts` shortens the day it is good for.
+2. The guest joins as always. Its program shows `Streams::asked_with(space)` while it waits.
+3. After a synchronisation `StreamsReport::asking` names who asks. Show `request` of each in the same form; names are only what a guest
+   says of itself. The person compares the two, over the telephone for instance.
+4. `Streams::let_in(space, &asking.invitation, &asking.request)` chooses, and the next synchronisation lets that device in, and no other.
+
+Show enough of the number: what is shortened can be made to match, the sooner the shorter it is. `Streams::withdraw` takes an
+invitation back. Among peers invitations do not ask.
+
 ## Building blocks for programs
 
 Beside identity, mail, files and spaces, kernoid offers what programs otherwise build again and again
