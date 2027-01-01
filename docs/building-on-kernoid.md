@@ -263,7 +263,8 @@ own – and adds its own, which administrators then find beside kernoid's, with 
   `links` for what a public link may do. `Policies::changes` tells when to ask again.
 - **Links of the program's own** go through `kernoid_core::policy::links`: `admit` when one is made, `open` each time it is
   opened – by the server that serves it, as a device that was offline may not have known the newest rule. Which files a
-  browser may show is `kernoid_core::media::shown`.
+  browser may show says `kernoid_core::media::MediaType`: `read` the stored type, decide by `shown`, and send what it writes
+  as the `Content-Type` – never the stored text.
 
 A program beside kernoid does the same over HTTP, with a service account that holds the project role `policies`:
 `PUT /v1/policies/declarations`, and `GET /v1/policies/effective?tenant=<id>&place=<place>`, whose `ETag` with

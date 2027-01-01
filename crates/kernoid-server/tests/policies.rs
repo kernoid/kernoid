@@ -452,6 +452,14 @@ async fn what_can_carry_programs_is_never_shown_as_it_is(owner: PgPool) {
     let (kind, disposition, body) = blob(html, "text/html").await;
     assert!(kind.starts_with("text/html") && disposition.starts_with("inline"), "{kind} {disposition}");
     assert!(!body.contains("script"), "{body}");
+    // What is not one type is no HTML, and neither a page nor text: it is saved, as a file of unknown type.
+    for odd in
+        ["text/html,%20image/png", "image/png,text/html", "text/html;%20a=b,%20text/plain", "image/svg%2Bxml,a/b"]
+    {
+        let (kind, disposition, _) = blob(html, odd).await;
+        assert_eq!(kind, "application/octet-stream", "{odd}");
+        assert!(disposition.starts_with("attachment"), "{odd}: {disposition}");
+    }
     // Hidden, people with a link do not even see it; who logs in saves it.
     assert_eq!(w.set(&root, path, json!("hide")).await, 200);
     assert_eq!(w.open(&at(html)).await.0, 404);

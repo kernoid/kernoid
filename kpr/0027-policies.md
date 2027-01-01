@@ -135,8 +135,10 @@ At every level including a place:
 - `download`: the browser saves such a file and never shows it. `show`: HTML is written anew by kernoid-markup, without
   scripts, forms or anything from elsewhere, and shown as a page in a sandbox; other types are shown as plain text. HTML larger than 4 MiB is only saved. The file is
   never sent as it is to be shown. `hide`: people with a link do not get such files; people who log in save them.
-- Which types are shown at all is one list, `kernoid_core::media`: images but SVG, sound, video, PDF and plain text.
-  Programs take it from there.
+- Which types are shown at all is one list, `kernoid_core::media`: the usual types of images, sound and video, PDF and plain
+  text – no playlists, which name other files to load. Programs take it from there. The type is read strictly and written anew
+  (`MediaType`): what decides and what is sent are the same. What is not exactly one type is sent as `application/octet-stream` and
+  only saved; against `uploads.blocked_types` it counts as every type it names.
 - A file is checked by its name and its media type when it is written, renamed, given another type, copied or
   moved into a store – over JMAP, WebDAV and links alike. Files already there stay. What is refused answers the problem `policy` or
   JMAP's `forbidden` with `policy` and `origin`; a file that is too large answers 413 over HTTP.
