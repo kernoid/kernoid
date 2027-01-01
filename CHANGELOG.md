@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-## [0.14.1] – 2027-01-01
+## [0.14.1] – 2027-01-02
 
 **There is no release 0.14.0:** it was tagged, but no image, crate or package with that number came out. 0.14.1 takes its place and
 brings all its changes; they are listed here together. Whoever built from the tag `v0.14.0` should go on to 0.14.1, too.
