@@ -1079,8 +1079,6 @@ async fn a_web_socket_outlasts_errors_of_the_database_and_ends_with_the_server(p
     tokio::time::sleep(Duration::from_millis(3_500)).await;
     let begun = Instant::now();
     stop.cancel();
-    server.await.unwrap().unwrap();
-    assert!(begun.elapsed() < Duration::from_secs(2), "{:?}", begun.elapsed());
     stream.read_to_end(&mut told).await.unwrap();
     assert!(told.ends_with(b"0\r\n\r\n"), "{}", String::from_utf8_lossy(&told));
     loop {
@@ -1090,6 +1088,10 @@ async fn a_web_socket_outlasts_errors_of_the_database_and_ends_with_the_server(p
             other => panic!("{other:?}"),
         }
     }
+    // Both hang up: the server need not wait for them (`LINGER`).
+    drop((stream, socket));
+    server.await.unwrap().unwrap();
+    assert!(begun.elapsed() < Duration::from_secs(2), "{:?}", begun.elapsed());
 }
 
 /// A stream ends with the login it was opened with – a session that logged out, a token that was revoked or ran out, an
