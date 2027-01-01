@@ -45,6 +45,7 @@ pub struct Inviting {
 /// Whoever has the invitation can ask, and under any name. What tells the right device from another is `request`, which
 /// that device shows its own person ([`Streams::asked_with`]): the two are to be the same.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Asking {
     /// The hash of the whole request, with the keys the space's would be sealed to: what [`Streams::let_in`] takes.
     pub request: Sha256Hash,
