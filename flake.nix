@@ -84,7 +84,19 @@
         lib.nixosSystem {
           modules = [
             { nixpkgs.hostPlatform = platform; }
-            "${uflosc}/nix/image.nix"
+            # It imports a file of nixpkgs by pkgs.path, which Nix copies to the store first, and `nix flake check --no-build`
+            # does not. The input itself is there.
+            (
+              { pkgs, ... }@args:
+              import "${uflosc}/nix/image.nix" (
+                args
+                // {
+                  pkgs = pkgs // {
+                    path = nixpkgs.outPath;
+                  };
+                }
+              )
+            )
             "${uflosc}/nix/guest.nix"
             self.nixosModules.kernoid
             ./nix/machine.nix
