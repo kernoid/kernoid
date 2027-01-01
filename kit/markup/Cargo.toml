@@ -20,7 +20,8 @@ exclude = ["tests/data"]
 workspace = true
 
 [features]
-# HTML as plain text, from the HTML standard's syntax, linear on any input (`kernoid_markup::html`).
+# HTML as plain text, and HTML of others made safe to show, from the HTML standard's syntax, linear on any input
+# (`kernoid_markup::html`).
 html = []
 # CommonMark Markdown to HTML and plain text, GitHub's extensions as options (`kernoid_markup::markdown`); URLs
 # normalized with kernoid-codec's percent-encoding.

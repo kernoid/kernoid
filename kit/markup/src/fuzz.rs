@@ -11,12 +11,18 @@ fn in_proportion(input: &[u8], output: &str) {
 }
 
 #[cfg(feature = "html")]
-/// HTML as text and as a preview.
+/// HTML as text, as a preview and made safe.
 pub fn html(data: &[u8]) {
-    use crate::html::{decode, to_preview, to_text};
+    use crate::html::{decode, to_preview, to_safe_html, to_text};
     let text = String::from_utf8_lossy(data);
     for written in [to_text(&text, None), to_text(&text, Some(72)), to_preview(&text), decode(&text)] {
         in_proportion(data, &written);
+    }
+    let safe = to_safe_html(&text, &mut |_| None, &mut |_| None);
+    in_proportion(data, &safe);
+    let lower = safe.to_ascii_lowercase();
+    for never in ["<script", "<link", "<iframe", "<svg", "<base", "<meta", "@import"] {
+        assert!(!lower.contains(never) || (never == "@import" && text.to_ascii_lowercase().contains(never)), "{never}");
     }
 }
 

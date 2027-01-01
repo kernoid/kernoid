@@ -19,6 +19,8 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 - **Apple's privacy manifest for the apps' Rust library** (`kernoid_bridge`): an iOS app adds a build phase that puts it into the
   library's framework (`kit/flutter/kernoid_bridge/README.md`). It gives the reason for reading files' metadata. For `statfs` in
   SQLite Apple's list has none that is true; whether an upload is refused for that is open.
+- **HTML of others as HTML to show** (`kernoid_markup::html::to_safe_html`): written anew with its text, structure, styles and links,
+  and nothing that loads or connects by itself.
 
 ### Fixed
 

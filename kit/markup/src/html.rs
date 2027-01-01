@@ -5,11 +5,17 @@
 //! nothing of scripts, styles or the head is shown. Nothing is run or loaded. Lines are wrapped at a width, or not at
 //! all – search text takes them as they are. That is the full rendering ([`to_text`]), for replies, `text/plain`
 //! alternatives and reading. A preview ([`to_preview`]: mail lists, notifications) is readable text only – no link
-//! targets, no list markers, no quotation prefixes, no rules –, on one line.
+//! targets, no list markers, no quotation prefixes, no rules –, on one line. To show HTML as its author laid it out there
+//! is [`to_safe_html`].
 //!
 //! The work is linear in the input whatever it holds: an unterminated tag, comment or raw text ends the scan instead of
 //! being searched for again, a closing tag pops what it closes at most once, and only the first [`MAX_LEVELS`] levels
 //! of quotation and lists are drawn.
+
+mod css;
+mod safe;
+
+pub use safe::to_safe_html;
 
 /// Levels of quotations and lists drawn in a line's prefix; deeper ones are read but not indented further.
 pub const MAX_LEVELS: usize = 16;
@@ -43,7 +49,7 @@ fn render(html: &str, mut writer: Writer) -> String {
                 {
                     // Raw text: up to the closing tag, never markup, never shown.
                     if !closed {
-                        tokens.skip_raw(end);
+                        tokens.raw(end);
                     }
                     continue;
                 }
@@ -192,9 +198,10 @@ impl<'a> Tokens<'a> {
         }
     }
 
-    /// Passes over raw text up to the closing tag of `name` (any case), or to the end.
-    fn skip_raw(&mut self, name: &str) {
-        let rest = &self.html.as_bytes()[self.at..];
+    /// The raw text up to the closing tag of `name` (any case), or to the end; the tag is passed over, too.
+    fn raw(&mut self, name: &str) -> &'a str {
+        let begun = self.at;
+        let rest = &self.html.as_bytes()[begun..];
         let mut from = 0;
         while let Some(found) = rest[from..].windows(2).position(|pair| pair == b"</") {
             let start = from + found + 2;
@@ -205,11 +212,12 @@ impl<'a> Tokens<'a> {
             {
                 let gt = candidate.iter().position(|c| *c == b'>').map_or(candidate.len(), |end| end + 1);
                 self.at += start + gt;
-                return;
+                return &self.html[begun..begun + start - 2];
             }
             from = start;
         }
         self.at = self.html.len();
+        &self.html[begun..]
     }
 }
 
@@ -232,43 +240,42 @@ fn tag_end(text: &str) -> Option<usize> {
     None
 }
 
-/// The value of attribute `wanted` among `attributes`, its character references decoded.
-fn attribute(attributes: &str, wanted: &str) -> Option<String> {
-    let mut rest = attributes;
-    loop {
-        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
+/// The attributes of a start tag as they are written: name and value, character references not decoded.
+struct Attributes<'a>(&'a str);
+
+impl<'a> Iterator for Attributes<'a> {
+    type Item = (&'a str, Option<&'a str>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let rest = self.0.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
         if rest.is_empty() {
             return None;
         }
         let name_len = rest.find(|c: char| c.is_ascii_whitespace() || c == '=' || c == '/').unwrap_or(rest.len());
-        let name = &rest[..name_len];
-        rest = rest[name_len..].trim_start();
-        let value = if let Some(after) = rest.strip_prefix('=') {
-            let after = after.trim_start();
-            let (value, next) = match after.chars().next() {
-                Some(q @ ('"' | '\'')) => {
-                    let body = &after[1..];
-                    let end = body.find(q).unwrap_or(body.len());
-                    (&body[..end], body.get(end + 1..).unwrap_or(""))
-                }
-                _ => {
-                    let end = after.find(|c: char| c.is_ascii_whitespace()).unwrap_or(after.len());
-                    (&after[..end], &after[end..])
-                }
-            };
-            rest = next;
-            Some(value)
-        } else {
-            if name_len == 0 {
-                // A stray character: skip it.
-                rest = rest.get(1..).unwrap_or("");
-            }
-            None
+        let (name, rest) = rest.split_at(name_len);
+        let rest = rest.trim_start();
+        let Some(after) = rest.strip_prefix('=') else {
+            self.0 = rest;
+            return Some((name, None));
         };
-        if name.eq_ignore_ascii_case(wanted) {
-            return Some(decode(value.unwrap_or("")));
-        }
+        let after = after.trim_start();
+        let (value, next) = match after.chars().next() {
+            Some(q @ ('"' | '\'')) => {
+                let body = &after[1..];
+                let end = body.find(q).unwrap_or(body.len());
+                (&body[..end], body.get(end + 1..).unwrap_or(""))
+            }
+            _ => after.split_at(after.find(|c: char| c.is_ascii_whitespace()).unwrap_or(after.len())),
+        };
+        self.0 = next;
+        Some((name, Some(value)))
     }
+}
+
+/// The value of attribute `wanted` among `attributes`, its character references decoded.
+fn attribute(attributes: &str, wanted: &str) -> Option<String> {
+    let (_, value) = Attributes(attributes).find(|(name, _)| name.eq_ignore_ascii_case(wanted))?;
+    Some(decode(value.unwrap_or("")))
 }
 
 /// Text with its character references decoded: named ones (the common ones of mail), decimal and hexadecimal.

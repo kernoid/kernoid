@@ -9,7 +9,8 @@ Markdown's URLs). Data formats (JSON, YAML, TOML) do not belong here.
   elements, character references): block elements become lines, paragraphs, headings, lists, quotations and
   preformatted text keep their shape, links become `text <url>`, images their alternative text; nothing of scripts,
   styles or the head is shown, nothing is run or loaded. Lines are wrapped at a width, or not at all (previews and
-  search text). The work is linear in the input whatever it holds.
+  search text). The work is linear in the input whatever it holds. And HTML of others as HTML to show
+  (`to_safe_html`): written anew with its text, structure, styles and links; it loads and connects to nothing by itself.
 - `markdown` – CommonMark 0.31.2 to HTML that is safe to show, or to plain text; GitHub's extensions as options
   (see below).
 - `xml` – a strict XML reader, kernoid's own, written from XML 1.0 (Fifth Edition) and Namespaces in XML 1.0 – a pull
@@ -39,6 +40,8 @@ let github = to_html("| a | b |\n|---|---|\n| ~~x~~ | www.example.com |", Option
 - **Safe to show by default:** raw HTML is escaped, links and images to `javascript:`, `vbscript:`, `file:` and
   `data:` lead nowhere (`href=""`). `Options::raw_html` and `Options::unsafe_urls` are for trusted input only;
   `Options::data_images` allows `data:image/png|gif|jpeg|webp` in images.
+- **What it shows may still load and connect:** an image from elsewhere is loaded with the page, and links lead there.
+  Where that must not happen, give the HTML to `html::to_safe_html`.
 - **GitHub's extensions** as options, off by default (`Options::gfm()` turns them on): tables, strikethrough, autolinks
   without `<…>` and task lists – tested with the examples of the GitHub Flavored Markdown specification 0.29.
 - **Near-linear time** on any input (cmark's pathological cases are tests), and no recursion: input nested tens of

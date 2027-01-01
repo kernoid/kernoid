@@ -5,7 +5,8 @@
 //!
 //! The HTML is for showing to people what someone else wrote: by default raw HTML is escaped – shown as the text it
 //! is – and links and images to `javascript:`, `vbscript:`, `file:` and `data:` lead nowhere. Only for trusted
-//! input do [`Options::raw_html`] and [`Options::unsafe_urls`] let them through.
+//! input do [`Options::raw_html`] and [`Options::unsafe_urls`] let them through. Images from elsewhere stay, and are
+//! loaded when the HTML is shown; `html::to_safe_html` takes them out.
 //!
 //! GitHub's extensions – tables, strikethrough, autolinks without `<…>`, task lists – are options, off by default
 //! ([`Options::gfm`] turns all four on).
