@@ -14,6 +14,9 @@
 //! With the feature `peer`, a space can also live among devices that reach each other directly, without a relay (KPR
 //! 0012, 16 to 22): [`Streams::found_among_peers`], [`crate::peer`].
 
+mod ahead;
+#[cfg(all(test, feature = "sqlite"))]
+mod ahead_tests;
 mod client;
 #[cfg(feature = "peer")]
 pub(crate) mod exchange;
@@ -41,7 +44,7 @@ use std::sync::Arc;
 
 use joining::Invited;
 use kernoid_blob::Blobs;
-use kernoid_core::log::{Clock, DeviceId, Log};
+use kernoid_core::log::{Clock, DeviceId};
 use kernoid_core::{Sha256Hash, SpaceId};
 use kernoid_crypt::Domain;
 use kernoid_crypt::pq::HybridKeys;
@@ -54,6 +57,7 @@ use crate::store::streams::{StreamBackend, StreamState};
 use crate::transport::Transport;
 use crate::{SyncError, state_error};
 
+pub use ahead::{Ahead, StreamLog};
 pub use joining::{NotLetIn, invitation_id, invitation_text};
 pub use originals::PART;
 pub use outbox::{Delayed, Rejected};
@@ -107,6 +111,17 @@ struct State {
     /// The invitations devices came in with from here, by the hash of the invitation's secret ([`invitation_id`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     came: BTreeMap<DeviceKeyId, Sha256Hash>,
+    /// The latest time of this device's clock when the relay took a request of its, which it does only from a clock that
+    /// is right; in milliseconds since 1970, 0 before.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    clock: u64,
+    /// The streams with events that are held back, each with the time of the first of them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    ahead: BTreeMap<StreamId, u64>,
+}
+
+fn is_zero(number: &u64) -> bool {
+    *number == 0
 }
 
 impl std::fmt::Debug for State {
@@ -363,12 +378,12 @@ impl<B: StreamBackend> Streams<B> {
         self.clock.device()
     }
 
-    /// The events of a stream on this device.
-    pub fn log(&self, space: &SpaceId, stream: &StreamId) -> Result<Log, SyncError> {
+    /// The events of a stream on this device: what is shown, and apart from it what is dated too far ahead to be shown yet.
+    pub fn log(&self, space: &SpaceId, stream: &StreamId) -> Result<StreamLog, SyncError> {
         if self.is_purging(space, stream)? {
-            return Ok(Log::new());
+            return Ok(StreamLog::default());
         }
-        Ok(self.store.stream_log(space, stream)?)
+        self.log_apart(space, stream)
     }
 
     /// Forgets a space on this device – after it was removed from it, before it comes in again with a recovery code.

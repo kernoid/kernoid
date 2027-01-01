@@ -123,7 +123,7 @@ fn node(nodes: &Db, runtime: &Handle, name: &str, key: &str) -> Streams<Node> {
 }
 
 fn titles(streams: &Streams<Node>, space: &SpaceId, stream: &StreamId) -> Vec<String> {
-    let log = streams.log(space, stream).unwrap();
+    let log = streams.log(space, stream).unwrap().shown;
     log.ordered().iter().filter_map(|(_, e)| e.members.get("title")?.as_str().map(str::to_owned)).collect()
 }
 

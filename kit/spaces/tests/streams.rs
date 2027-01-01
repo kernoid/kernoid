@@ -17,11 +17,11 @@ use kernoid_crypt::{
 };
 use kernoid_spaces::store::{
     Store,
-    streams::{Parent, StreamBackend},
+    streams::{NewEvent, Parent, StreamBackend},
 };
 use kernoid_spaces::streams::{Streams, invitation_id};
 use kernoid_spaces::transport::{Transport, default_transport};
-use kernoid_spaces::{RefusalCode, SyncError};
+use kernoid_spaces::{RefusalCode, SyncError, now_ms};
 use serde_json::json;
 use std::sync::{
     Arc, Mutex,
@@ -41,7 +41,7 @@ fn device(name: &str) -> Streams {
 }
 
 fn titles(streams: &Streams, space: &kernoid_core::SpaceId, stream: &StreamId) -> Vec<String> {
-    let log = streams.log(space, stream).unwrap();
+    let log = streams.log(space, stream).unwrap().shown;
     log.ordered().iter().filter_map(|(_, e)| e.members.get("title")?.as_str().map(str::to_owned)).collect()
 }
 
@@ -780,8 +780,7 @@ fn signed_events_name_their_author() {
     // Mallory's own, its key named as Alice's.
     let mut clock = kernoid_core::log::Clock::new(device_of(mallory.keys.verifying()));
     let event = |clock: &mut kernoid_core::log::Clock, title: &str| {
-        kernoid_core::log::Event::new(clock.now(1_800_000_000_000), 1, None, &json!({"kind": "note", "title": title}))
-            .unwrap()
+        kernoid_core::log::Event::new(clock.now(now_ms()), 1, None, &json!({"kind": "note", "title": title})).unwrap()
     };
     let hers = Signed::sign(event(&mut clock, "Claimed"), &mallory.keys).unwrap();
     let mut claimed: serde_json::Value = serde_json::from_slice(&hers.to_canonical()).unwrap();
@@ -795,6 +794,71 @@ fn signed_events_name_their_author() {
     assert_eq!(titles(&bob, &space, &space_stream), ["Plain", "Signed", "Mallory"]);
     let signers: Vec<_> = bob.signed_events(&space, &space_stream).unwrap().iter().map(|s| *s.key()).collect();
     assert!(signers.contains(&mallory.keys.verifying().id()) && signers.len() == 2);
+}
+
+/// A member's program writes an event with a time of its choice.
+fn dated(streams: &mut Streams, space: &SpaceId, stream: &StreamId, (wall_ms, counter): (u64, u32), title: &str) {
+    let (seq, prev) = streams.chain_head(space, stream).unwrap();
+    let time = kernoid_core::log::Hlc { wall_ms, counter, device: streams.device_name().clone() };
+    let event = kernoid_core::log::Event::new(time, seq, prev, &json!({"kind": "note", "title": title})).unwrap();
+    let canonical = event.to_canonical().unwrap();
+    let hash = kernoid_core::Sha256Hash::of(&canonical).to_string();
+    let payload = json!({"kind": "event", "event": Bytes(canonical.clone())}).to_string().into_bytes();
+    let (space, stream) = (space.clone(), stream.clone());
+    let new = NewEvent { space, stream, hash, canonical, kind: "event", payload };
+    streams.store_mut().add_new_events(&[new]).unwrap();
+}
+
+/// Events dated more than a day ahead are held back on every device until their time has come, and draw no clock along
+/// (KPR 0012, 12).
+#[test]
+fn events_dated_far_ahead_wait_for_their_time() {
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let Some(url) = relay() else { return };
+    let mut laptop = device("alice-laptop8");
+    let (space, _code) = laptop.found(&url, None, Some("Laptop"), Some("Alice")).unwrap();
+    let stream = laptop.space_stream(&space).unwrap();
+    let mut bob = device("bob-tablet8");
+    bob.join(&laptop.invite(&space, true).unwrap(), Some("Tablet"), Some("Bob")).unwrap();
+    laptop.sync(&space).unwrap();
+    bob.sync(&space).unwrap();
+
+    dated(&mut bob, &space, &stream, ((1 << 53) - 1, u32::MAX), "last");
+    let soon = now_ms() + DAY + 5_000;
+    dated(&mut bob, &space, &stream, (soon, 0), "soon");
+    assert_eq!(bob.sync(&space).unwrap().sent, 2);
+    let report = laptop.sync(&space).unwrap();
+    assert_eq!((report.received, report.refused, report.missing), (0, 0, 0), "{report:?}");
+    assert_eq!((report.ahead.len(), report.ahead[0].events), (1, 2), "{report:?}");
+    laptop.write(&space, &stream, &json!({"kind": "note", "title": "one"})).unwrap();
+    laptop.write_signed(&space, &stream, &json!({"kind": "note", "title": "two"})).unwrap();
+    // Bob's program goes on as well: his chain with it.
+    bob.sync(&space).unwrap();
+    bob.write(&space, &stream, &json!({"kind": "note", "title": "three"})).unwrap();
+    assert_eq!(laptop.sync(&space).unwrap().received, 1);
+    // A device that comes later gets everything at once and says the same.
+    let mut phone = device("alice-phone8");
+    phone.join(&laptop.invite(&space, false).unwrap(), Some("Phone"), None).unwrap();
+    laptop.sync(&space).unwrap();
+    phone.sync(&space).unwrap();
+    let states = |devices: [&Streams; 3]| devices.map(|device| device.log(&space, &stream).unwrap().shown.state());
+    for device in [&laptop, &bob, &phone] {
+        assert_eq!(titles(device, &space, &stream), ["one", "two", "three"]);
+        let ahead = device.ahead(&space).unwrap();
+        assert_eq!((ahead.len(), ahead[0].events, ahead[0].held), (1, 2, true));
+        assert_eq!(ahead[0].person, Some(bob.person(&space).unwrap()));
+    }
+    let [a, b, c] = states([&laptop, &bob, &phone]);
+    assert!(a == b && b == c);
+
+    std::thread::sleep(std::time::Duration::from_millis((soon + 100).saturating_sub(now_ms() + DAY)));
+    assert_eq!(laptop.sync(&space).unwrap().received, 1, "what has become due");
+    assert_eq!(laptop.sync(&space).unwrap().received, 0);
+    for device in [&laptop, &bob, &phone] {
+        assert_eq!(titles(device, &space, &stream), ["one", "two", "three", "soon"]);
+    }
+    let [a, b, c] = states([&laptop, &bob, &phone]);
+    assert!(a == b && b == c);
 }
 
 /// Heads (KPR 0013, 3): each device states what it holds of a stream; the newest head of each is found, and a device

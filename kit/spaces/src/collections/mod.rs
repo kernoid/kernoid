@@ -174,6 +174,9 @@ pub struct Contents {
     pub properties: Properties,
     /// How many changes are passed over, since they do not keep to the rules.
     pub refused: usize,
+    /// How many events of the collection are not shown yet, as they are dated too far ahead ([`crate::streams::StreamLog`]): changes
+    /// that seem to be missing. A program says so.
+    pub held_back: usize,
     items: BTreeMap<String, Item>,
     /// By uid what a new object of this uid had seen: the deletion of the one before.
     gone: HashMap<String, Vec<Sha256Hash>>,
@@ -194,6 +197,7 @@ struct Changes {
     itself: Vec<Change>,
     objects: BTreeMap<String, Vec<Change>>,
     refused: usize,
+    held_back: usize,
     /// What only those who see the collection know, and whoever removes it names: nobody else can hide it.
     keys: BTreeSet<String>,
 }
@@ -243,8 +247,8 @@ fn changes_but<B: StreamBackend>(
     removed: &HashSet<(String, String)>,
 ) -> Result<Changes> {
     let log = streams.log(space, stream)?;
-    let mut changes = Changes::default();
-    log.ordered().into_iter().for_each(|(hash, event)| changes.take(hash, event));
+    let mut changes = Changes { held_back: log.held_back.len(), ..Changes::default() };
+    log.shown.ordered().into_iter().for_each(|(hash, event)| changes.take(hash, event));
     let name = stream.to_string();
     let gone = changes.keys.iter().any(|key| removed.contains(&(name.clone(), key.clone())));
     Ok(if gone { Changes::default() } else { changes })
@@ -252,7 +256,7 @@ fn changes_but<B: StreamBackend>(
 
 /// The streams the space stream calls removed, each with the key it was named by.
 fn removed<B: StreamBackend>(streams: &Streams<B>, space: &SpaceId) -> Result<HashSet<(String, String)>> {
-    let log = streams.log(space, &streams.space_stream(space)?)?;
+    let log = streams.log(space, &streams.space_stream(space)?)?.shown;
     let events = log.ordered().into_iter().map(|(_, event)| event).filter(|event| event.kind == REMOVED);
     let text = |event: &Record, key: &str| event.members.get(key).and_then(Value::as_str).map(str::to_owned);
     Ok(events.filter_map(|event| Some((text(event, "stream")?, text(event, "key")?))).collect())
@@ -362,7 +366,8 @@ pub fn read<B: StreamBackend>(streams: &Streams<B>, space: &SpaceId, stream: &St
     let changes = changes(streams, space, stream)?;
     let itself = merge(&changes.itself).object.filter(|_| !changes.itself.is_empty());
     let properties = Properties::read(&itself.ok_or_else(|| no_collection(stream))?);
-    let mut contents = Contents { properties, refused: changes.refused, ..Contents::default() };
+    let mut contents =
+        Contents { properties, refused: changes.refused, held_back: changes.held_back, ..Contents::default() };
     for (uid, changes) in changes.objects {
         let Merged { object, seen, conflicts, first, last } = merge(&changes);
         let id = id_of(stream, &uid);

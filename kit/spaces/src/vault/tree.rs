@@ -147,7 +147,7 @@ fn hashes_in(value: &Value, found: &mut BTreeSet<Sha256Hash>) {
 
 /// What a stream says, as a directory or as a file.
 fn said(streams: &Streams, space: &SpaceId, stream: &StreamId) -> Result<Said> {
-    let log = streams.log(space, stream)?;
+    let log = streams.log(space, stream)?.shown;
     let mut said = Said::default();
     for (hash, event) in log.ordered() {
         let mut members = event.members.clone();

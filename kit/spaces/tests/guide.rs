@@ -42,7 +42,7 @@ fn founded_and_shared(relay: &str, token: Option<&str>, dir: &Path) -> Result<Ve
 
     // Both read the same, in the same order.
     ann.sync(&space)?;
-    let log = ann.log(&space, &notes)?;
+    let log = ann.log(&space, &notes)?.shown;
     let titles: Vec<String> = log.ordered().iter().map(|(_, event)| event.members["title"].to_string()).collect();
     // </page>
     Ok(titles)

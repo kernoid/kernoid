@@ -24,7 +24,7 @@ fn anyone_founds_a_space_and_takes_others_in() {
     phone.join(&laptop.invite(&space, false).unwrap(), Some("Phone"), None).unwrap();
     laptop.sync(&space).unwrap();
     phone.sync(&space).unwrap();
-    assert_eq!(phone.log(&space, &stream).unwrap().ordered().len(), 1);
+    assert_eq!(phone.log(&space, &stream).unwrap().shown.ordered().len(), 1);
     // Each relay is one of its own.
     assert_ne!(testing::start(NOTES.scheme), relay);
 }

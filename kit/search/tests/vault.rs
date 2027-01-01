@@ -126,7 +126,8 @@ fn streams_of_spaces_as_a_source() {
     impl kernoid_search::Indexer for Kinds<'_> {
         fn document(&self, id: &str) -> Result<Option<kernoid_search::Document>, kernoid_search::IndexError> {
             let (space, stream) = kernoid_search::spaces::parse_id(id).unwrap();
-            let log = self.0.log(&space, &stream).map_err(|e| kernoid_search::IndexError::Indexer(e.to_string()))?;
+            let log =
+                self.0.log(&space, &stream).map_err(|e| kernoid_search::IndexError::Indexer(e.to_string()))?.shown;
             let text: Vec<String> = log.ordered().into_iter().map(|(_, e)| e.kind.clone()).collect();
             Ok(Some(kernoid_search::Document {
                 id: id.into(),

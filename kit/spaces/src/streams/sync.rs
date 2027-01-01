@@ -19,7 +19,7 @@ use super::groups::audience_of;
 use super::joining::NotLetIn;
 use super::outbox::Rejected;
 use super::renewing::someone_left;
-use super::{AUDIENCE, Streams};
+use super::{AUDIENCE, Ahead, Streams};
 use crate::store::streams::{Parent, StreamBackend};
 use crate::{SyncError, relay_error, state_error};
 
@@ -28,9 +28,13 @@ const MAX_FOLLOW: usize = 1000;
 
 /// What a synchronisation did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StreamsReport {
-    /// Events received.
+    /// Events received – those dated too far ahead once their time has come ([`Streams::ahead`]).
     pub received: usize,
+    /// What the space holds back now, by stream and author: entries that seem to be missing until their time has come. A
+    /// program tells its user.
+    pub ahead: Vec<Ahead>,
     /// Streams this device can now open that it could not before.
     pub new_streams: Vec<StreamId>,
     /// Devices added by invitation from here; [`Streams::came_with`] says with which.
@@ -240,6 +244,9 @@ impl<B: StreamBackend> Streams<B> {
             self.admit(space, &client, &keys, &me, &mut state, &mut report)?;
         }
 
+        // What was held back until now.
+        self.take_due(space, &mut report)?;
+
         // What waits in the outbox.
         if !self.flushing {
             self.flush(space, &mut report)?;
@@ -255,6 +262,7 @@ impl<B: StreamBackend> Streams<B> {
             }
             report.new_streams.extend(found);
         }
+        report.ahead = self.noted_ahead(space)?;
         if !behind.is_empty() {
             return Err(SyncError::RelayBehind(behind.into_iter().collect()));
         }
@@ -593,7 +601,8 @@ impl<B: StreamBackend> Streams<B> {
                     }
                 }
                 let hash = Sha256Hash::of(&event.to_canonical().map_err(EventError::from)?);
-                Ok(if self.store.add_stream_event(space, stream, &hash.to_string(), &canonical)? {
+                let held = self.holds_back(space, stream, &event.time)?;
+                Ok(if self.store.add_stream_event(space, stream, &hash.to_string(), &canonical)? && !held {
                     Taken::Event
                 } else {
                     Taken::Nothing

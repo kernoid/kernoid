@@ -388,6 +388,28 @@ The protocol is unchanged; what changes is when a device sends.
 - A **space** is shared and encrypted as a whole.
 - Its **events** are immutable, identified by their hash, and merged by union. Each event carries its device's hybrid
   logical clock, its position in the device's chain of events and the hash of the event before.
+- **Times far ahead.** In a space at a relay, a device holds back an event dated more than 24 hours ahead of its own
+  clock, whoever wrote it: it keeps the event and does not show it until its time has come.
+  - Whether an event is shown follows from its time alone, whenever the log is read – not from when or in what order
+    it came. Devices with the same events show the same, as far as their clocks agree. What an earlier version took is
+    held back, too.
+  - A device that writes goes on after the latest event shown, so no clock goes along with a time far ahead. Its chain
+    goes on from its last event, shown or not: it may step back in time there. A program that makes its events itself
+    takes `seq` and `prev` from `Streams::chain_head`.
+  - Later events of the same device are shown if their own time allows it. The chain then has a gap until what was held back
+    is shown. So a device whose clock was wrong, or had gone along with another's, is heard again once it is right.
+  - The clock compared with is never behind the one this device had when the relay last took a request of its – the
+    relay refuses a wrong one (section 5) –, so that nothing shown disappears when a clock falls back.
+  - What becomes due counts as `received` in the next `StreamsReport`. Heads and checkpoints (KPR 0013) of a device count
+    what is held back.
+  - `Streams::ahead` names stream, author and time of such events, the device's own among them, and so does every synchronisation
+    (`StreamsReport::ahead`); `Streams::log` gives what is shown and what is held back apart. Honest ones can be among them: an earlier version went along with a time far ahead. A program says that
+    something is missing, above all where it adds up, and never takes what is held back for deleted.
+  - Nothing is written anew with another time: the old event would still come in when its time has come, and others
+    name it by its hash.
+  - Without a relay – among peers, or on one device – nobody vouches for a clock: everything is shown, and `ahead` tells
+    of it. Writing fails if an event there has the last time there is, as nothing could come after it
+    (`SyncError::ClockExhausted`); what the foundation writes itself, a removal among it, does not.
 - Its **members** – devices, backends, recovery codes – are in an ordered list, the roster, that the relay keeps
   (section 6).
 - **Originals** are stored by hash, encrypted.
@@ -755,7 +777,7 @@ Guaranteed, if the cryptography holds and the software of the devices named keep
 | a member with `members` gives persons different space keys | the hash in the roster (`read`) shows it; that person is cut off, as at a relay |
 | replay of a connection, or of a proof on another one | *E* differs |
 | downgrade | there is one version and one key exchange; a peer without it is not spoken to |
-| a member dates its events in the far future | they stay the last ones of their kind, so a file it changed is what it says for good; the versions before it are there as after any change. Everyone's clocks go on after them |
+| a member dates its events in the far future | they stay the last ones of their kind, so a file it changed is what it says for good; the versions before it are there as after any change. Everyone's clocks go on after them. `Streams::ahead` names the member; at a relay they are held back (section 12) |
 | a member sends names that mean something to a terminal or a file system | names that are paths, or that the system takes for another entry's, are not written; `kernoid-tui` prints no control characters |
 | exhausting a device | limits of section 21; a member can still cause work, and fill what each device lets others fill |
 | who sees what on the network | addresses, times and sizes; a peer also sees which streams another reads of those it reads itself, and every member sees that something was sealed to a person, by whom and when |

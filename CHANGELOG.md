@@ -7,6 +7,12 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+**Before programs on `kernoid-spaces` are updated:** if a device of a space ever had a wrong clock, entries can **seem to be missing
+afterwards, those of other members too**. Earlier versions went along with a time far ahead and dated everything after it the
+same way. Such entries are no longer shown until that time has come. Nothing is deleted. A program has to say
+so, above all if it adds something up: every synchronisation names them (`StreamsReport::ahead`), and `Streams::log` gives them.
+Update all devices of a space: an earlier version goes along with false times as before.
+
 ### Added
 
 - **Backups on NixOS** (`services.kernoid.backup`), for a server with its database and the objects in a folder on the
@@ -24,6 +30,21 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ### Changed
 
+- **Breaking: `Streams::log`** (`kernoid-spaces`) gives a `StreamLog`: `shown`, and apart from it `held_back`, the events dated too far
+  ahead. Where a program took the log, it now takes `log(…)?.shown`, or `log(…)?.all()` if it has to have everything – and
+  decides what to say of the rest. A program that writes events itself (`write_events`) takes `seq` and `prev` from the new
+  `Streams::chain_head`, which counts both, and sets its clock by `shown` alone.
+- **Breaking: `StreamsReport` and `SyncError`** are open to additions (`non_exhaustive`). New are `StreamsReport::ahead`, which names what is
+  held back by stream, author and time, and `SyncError::ClockExhausted`: without a relay, nothing can come after an event with
+  the last time there is. `Streams::ahead` looks through a whole space.
+- **Breaking: `collections::Contents`** has `held_back`, how many changes are not shown yet, and the folder sync's `Report` has
+  `held_back`, the files it left alone for that. `vault::held_back` says what is held back in a vault.
+- **Events dated more than 24 hours ahead are held back** in a space at a relay (`kernoid-spaces`, KPR 0012, 12) until their time has
+  come, also those a device has already, and its clock no longer goes along with them. What becomes due counts as `received`.
+  What a device with a wrong clock wrote, or one that had gone along with a false time, is kept and shows later; what it
+  writes from now on shows at once. Without a relay everything is shown as before.
+- **A folder kept in step with a vault** (`kernoid-client`) leaves files alone that only look deleted or changed back because the
+  vault holds something back.
 - **Links in mail lead to a page that says where they go** (web app, both views), as the apps ask before they open one. Video
   meetings and links attached to events and tasks are opened by a button.
 - **The original view of an email** is written anew by the server from the elements and styles it knows. Drawings (SVG) in mail

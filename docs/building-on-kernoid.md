@@ -349,9 +349,12 @@ ben.write(&joined, &notes, &json!({ "kind": "note", "title": "Bought" }))?;
 
 // Both read the same, in the same order.
 ann.sync(&space)?;
-let log = ann.log(&space, &notes)?;
+let log = ann.log(&space, &notes)?.shown;
 let titles: Vec<String> = log.ordered().iter().map(|(_, event)| event.members["title"].to_string()).collect();
 ```
+
+`log` also has `held_back`: events dated more than a day ahead, by a wrong clock for instance, which are not shown until
+their time has come. `report.ahead` names them after each `sync`. Tell your users, or they think entries are lost.
 
 These calls wait for the relay: in an async program they run on a blocking thread (`spawn_blocking`). The program's
 scheme, here `notes`, has to be among the relay's `relay.domains`.

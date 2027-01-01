@@ -489,7 +489,7 @@ impl<B: StreamBackend> Streams<B> {
         stream: &StreamId,
         payload: &impl Serialize,
     ) -> Result<(), SyncError> {
-        let (_, pending) = self.new_event(space, stream, payload)?;
+        let (_, pending) = self.new_event(space, stream, payload, false)?;
         self.keep_pending(space, stream, pending)
     }
 }

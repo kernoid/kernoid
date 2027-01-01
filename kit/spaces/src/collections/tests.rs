@@ -48,9 +48,9 @@ fn a_collection_says_what_it_is() {
     set_properties(&mut streams, &space, &stream, &new).unwrap();
     let found = read(&streams, &space, &stream).unwrap().properties;
     assert_eq!(found, Properties { takes: [Kind::Event, Kind::Task].into(), ..new.clone() }, "what it takes stays");
-    let events = streams.log(&space, &stream).unwrap().ordered().len();
+    let events = streams.log(&space, &stream).unwrap().shown.ordered().len();
     set_properties(&mut streams, &space, &stream, &new).unwrap();
-    assert_eq!(streams.log(&space, &stream).unwrap().ordered().len(), events, "nothing to write");
+    assert_eq!(streams.log(&space, &stream).unwrap().shown.ordered().len(), events, "nothing to write");
     let bad = Properties { time_zone: Some("Mars/Base".into()), ..new };
     assert!(set_properties(&mut streams, &space, &stream, &bad).is_err());
     assert!(make(&mut streams, &space, None, &named("x", &[Kind::Event, Kind::Card])).is_err());

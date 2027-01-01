@@ -19,9 +19,11 @@ pub mod tree;
 #[cfg(all(feature = "wasm", target_family = "wasm", target_os = "unknown"))]
 pub mod wasm;
 
+use std::collections::BTreeSet;
+
 use crate::store::streams::Parent;
 use crate::{SyncError, streams::Streams};
-use kernoid_core::{Sha256Hash, SpaceId};
+use kernoid_core::{Sha256Hash, SpaceId, log::Log};
 use kernoid_crypt::{
     RecoveryCode,
     stream::{Permission, PersonId, StreamId},
@@ -105,9 +107,11 @@ pub fn stream_id(id: &str) -> Result<StreamId> {
 
 /// The events of a stream, in order.
 fn events(streams: &Streams, space: &SpaceId, stream: &StreamId) -> Result<Vec<Event>> {
-    let log = streams.log(space, stream)?;
-    Ok(log
-        .ordered()
+    Ok(read(&streams.log(space, stream)?.shown))
+}
+
+fn read(log: &Log) -> Vec<Event> {
+    log.ordered()
         .into_iter()
         .filter_map(|(_, event)| {
             // The log keeps the kind in its frame; the payload's other members beside it.
@@ -115,7 +119,7 @@ fn events(streams: &Streams, space: &SpaceId, stream: &StreamId) -> Result<Vec<E
             members.insert("kind".into(), Value::String(event.kind.clone()));
             serde_json::from_value(Value::Object(members)).ok()
         })
-        .collect())
+        .collect()
 }
 
 fn root_or(streams: &Streams, space: &SpaceId, directory: Option<StreamId>) -> Result<StreamId> {
@@ -169,6 +173,32 @@ pub fn list(streams: &Streams, space: &SpaceId, directory: Option<StreamId>) -> 
     entries
         .sort_by(|a, b| b.directory.cmp(&a.directory).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     Ok(entries)
+}
+
+/// What events of a vault say that are dated too far ahead to be shown yet ([`crate::streams::StreamLog`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HeldBack {
+    /// What they say something of in its directory: a name, a move, the trash ([`Entry::id`]).
+    pub entries: BTreeSet<String>,
+    /// Versions of files ([`Entry::version`]).
+    pub versions: BTreeSet<String>,
+}
+
+/// What is held back in a vault. A program that keeps files in step leaves alone what came from there: until its time has
+/// come it only looks as if it had been deleted or changed back.
+pub fn held_back(streams: &Streams, space: &SpaceId) -> Result<HeldBack> {
+    let mut held = HeldBack::default();
+    for state in streams.streams(space)?.into_iter().filter(|state| !state.inbox) {
+        for event in read(&streams.log(space, &state.stream)?.held_back) {
+            match event {
+                Event::Entry { stream, .. } | Event::Gone { stream } => _ = held.entries.insert(stream.to_string()),
+                Event::Version { parts, .. } => held.versions.extend(parts.first().map(ToString::to_string)),
+                Event::Vault { .. } => {}
+            }
+        }
+    }
+    Ok(held)
 }
 
 type Version = (Vec<Sha256Hash>, u64, Option<String>, Option<String>);

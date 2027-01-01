@@ -54,7 +54,7 @@ use std::{
 
 use crate::{
     Client, FILENODE,
-    e2e::{E2e, Vaults},
+    e2e::{E2e, HeldBack, Vaults},
     files::{self, FileNode, Trashed},
 };
 use serde_json::{Value, json};
@@ -185,6 +185,9 @@ pub struct Report {
     pub locked: Vec<String>,
     /// Files whose content has not arrived on this device yet: on a space without a server ([`space`]).
     pub waiting: Vec<RelPath>,
+    /// What stays here as it was, as its vault holds back what it was agreed on by: dated too far ahead
+    /// ([`kernoid_spaces::streams::StreamLog`]). For others it seems to be missing or changed back.
+    pub held_back: Vec<RelPath>,
 }
 
 /// A folder kept in step with one store (an account's own files, a drive, or files shared with the user).
@@ -309,7 +312,14 @@ impl Folder {
                 .map(|(path, (node, _))| (path.clone(), node.clone()))
                 .collect();
             for (path, root) in roots {
-                space_tree(vaults, &root, &path, names, &known, &mut remote, &mut report.skipped).await?;
+                space_tree(vaults, &root, (None, &path), names, &known, &mut remote, &mut report.skipped).await?;
+                let file = FileNode { id: root.id.clone(), space: root.space.clone(), ..FileNode::default() };
+                let held = vaults.held_back(&file).await?;
+                if !(held.entries.is_empty() && held.versions.is_empty()) {
+                    let base = self.state.base()?;
+                    let kept = keep_held(vaults, &root, &held, &base, names, &mut remote, &mut report.skipped).await?;
+                    report.held_back.extend(kept);
+                }
             }
         }
         let (mut local, mut base) = self.look()?;
@@ -925,19 +935,19 @@ async fn open_space(
     vaults.name(&file).await.ok().flatten()
 }
 
-/// What lies in a vault, below its directory at `root_path`: its streams as nodes of the tree (trashed ones
-/// left out), a file's version as its blob.
+/// What lies in a vault, below a directory of it (`None`: its top) at a path: its streams as nodes of the tree (trashed
+/// ones left out), a file's version as its blob.
 async fn space_tree(
     vaults: &Vaults,
     root: &Node,
-    root_path: &str,
+    (from, at): (Option<String>, &str),
     names: Names,
     known: &BTreeSet<String>,
     tree: &mut BTreeMap<RelPath, (Node, Remote)>,
     skipped: &mut Vec<String>,
 ) -> Result<()> {
     let file = FileNode { id: root.id.clone(), space: root.space.clone(), ..FileNode::default() };
-    let mut pending: Vec<(Option<String>, String)> = vec![(None, root_path.to_owned())];
+    let mut pending: Vec<(Option<String>, String)> = vec![(from, at.to_owned())];
     while let Some((directory, at)) = pending.pop() {
         let mut seen: Vec<String> = Vec::new();
         let mut entries = vaults.list(&file, directory.as_deref()).await?;
@@ -972,6 +982,65 @@ async fn space_tree(
         }
     }
     Ok(())
+}
+
+/// What was agreed on of a vault and is held back there now – dated too far ahead, by a version that still took it –
+/// stays in the tree as it was: it only looks deleted, or changed back, until its time has come. What is changed here goes
+/// to the vault as ever. Returns the paths.
+async fn keep_held(
+    vaults: &Vaults,
+    root: &Node,
+    held: &HeldBack,
+    base: &BTreeMap<RelPath, Base>,
+    names: Names,
+    tree: &mut BTreeMap<RelPath, (Node, Remote)>,
+    skipped: &mut Vec<String>,
+) -> Result<Vec<RelPath>> {
+    let known: BTreeSet<String> = base.values().map(|entry| entry.remote.id.clone()).collect();
+    let mut kept = Vec::new();
+    // From the top down: what lies in a directory that is kept is looked up there.
+    for (path, entry) in base {
+        let remote = &entry.remote;
+        let old_version = remote.blob.as_ref().is_some_and(|version| held.versions.contains(version));
+        let is_held = old_version || held.entries.contains(&remote.id);
+        if remote.vault.as_ref() != Some(&root.id) || remote.id == root.id || !is_held {
+            continue;
+        }
+        // A version made since counts, also where only the place of the file is held back.
+        let shown = tree.values().map(|(_, shown)| shown).find(|shown| shown.id == remote.id);
+        let remote = &shown.filter(|_| !old_version).unwrap_or(remote).clone();
+        if tree.get(path).is_some_and(|(_, shown)| shown == remote) {
+            continue;
+        }
+        let elsewhere: Vec<RelPath> =
+            tree.iter().filter(|(_, (node, _))| node.id == remote.id).map(|(path, _)| path.clone()).collect();
+        for path in &elsewhere {
+            forget(tree, path);
+        }
+        // Something else has the name now.
+        if tree.contains_key(path) {
+            continue;
+        }
+        let parent = base.get(plan::parent(path)).map_or_else(|| root.id.clone(), |above| above.remote.id.clone());
+        let node = Node {
+            id: remote.id.clone(),
+            parent: Some(parent),
+            name: path.rsplit('/').next().unwrap_or(path).to_owned(),
+            directory: remote.directory,
+            blob: remote.blob.clone(),
+            size: remote.size,
+            role: None,
+            vault: Some(root.id.clone()),
+            locked: false,
+            space: root.space.clone(),
+        };
+        tree.insert(path.clone(), (node, remote.clone()));
+        kept.push(path.clone());
+        if remote.directory {
+            space_tree(vaults, root, (Some(remote.id.clone()), path), names, &known, tree, skipped).await?;
+        }
+    }
+    Ok(kept)
 }
 
 fn gone(path: &str) -> Error {
@@ -1435,6 +1504,69 @@ mod tests {
         let names = Names { windows: true, ignore_case: true };
         assert!(!names.usable("lpt1") && !names.usable("aux.tar.gz") && !names.usable("a\u{1}b"));
         assert!(names.usable("COM10") && names.usable("console.txt"));
+    }
+
+    /// After an update the vault no longer shows what is dated too far ahead: nothing of it is deleted here, or changed back.
+    #[cfg(feature = "peer")]
+    #[tokio::test]
+    async fn what_a_vault_holds_back_stays_in_the_folder() {
+        let vaults = Vaults::with_originals("laptop");
+        let vault = vaults.found_here("v").await;
+        let put = |parent: Option<String>, name: &'static str| {
+            let (vaults, vault) = (&vaults, &vault);
+            async move { vaults.put_file(vault, parent.as_deref(), name, b"x".to_vec(), None, None, None).await.unwrap() }
+        };
+        let directory = vaults.make_directory(&vault, None, "Plans").await.unwrap();
+        let inner = put(Some(directory.clone()), "inner.txt").await;
+        let (gone, deleted) = (put(None, "gone.txt").await, put(None, "deleted.txt").await);
+        let (older, moved) = (put(None, "older.txt").await, put(None, "before.txt").await);
+        let root = Node { space: vault.space.clone(), ..node("v", None, "Vault", true).1 };
+        let root = Node { vault: Some("v".into()), ..root };
+        let mut base: BTreeMap<RelPath, Base> = BTreeMap::new();
+        let versions: BTreeMap<String, String> =
+            vaults.list(&vault, None).await.unwrap().into_iter().map(|entry| (entry.id, entry.version)).collect();
+        for (path, id, version) in [
+            ("Vault/Plans", &directory, None),
+            ("Vault/gone.txt", &gone, Some(versions[&gone].clone())),
+            ("Vault/deleted.txt", &deleted, Some(versions[&deleted].clone())),
+            ("Vault/older.txt", &older, Some("held".to_owned())),
+            ("Vault/after.txt", &moved, Some(versions[&moved].clone())),
+        ] {
+            let directory = version.is_none();
+            let remote = Remote { id: id.clone(), directory, blob: version, size: 1, vault: Some("v".into()) };
+            let local = Local { directory, size: 1, modified: 0, file: 0, made: 0 };
+            base.insert(path.into(), Base { remote, local });
+        }
+        // As if the directory had never said it: that is held back. One file was deleted in truth.
+        for id in [&gone, &deleted] {
+            vaults.remove(&vault, None, id).await.unwrap();
+        }
+        // To remove a directory throws away what is in it; in the trash it is only not shown.
+        vaults.set_trashed(&vault, None, &directory, true).await.unwrap();
+        let held = vaults.held_back(&vault).await.unwrap();
+        assert!(held.entries.is_empty() && held.versions.is_empty(), "nobody vouches for a clock without a relay");
+        let mut held = held;
+        held.entries.extend([directory.clone(), gone.clone(), moved.clone()]);
+        held.versions.insert("held".into());
+
+        let (mut tree, mut skipped) = (BTreeMap::new(), Vec::new());
+        let known = BTreeSet::new();
+        space_tree(&vaults, &root, (None, "Vault"), Names::default(), &known, &mut tree, &mut skipped).await.unwrap();
+        assert_eq!(tree.keys().collect::<Vec<_>>(), ["Vault/before.txt", "Vault/older.txt"]);
+        let told = keep_held(&vaults, &root, &held, &base, Names::default(), &mut tree, &mut skipped).await.unwrap();
+        assert_eq!(told, ["Vault/Plans", "Vault/after.txt", "Vault/gone.txt", "Vault/older.txt"]);
+        let kept = ["Vault/Plans", "Vault/Plans/inner.txt", "Vault/after.txt", "Vault/gone.txt", "Vault/older.txt"];
+        assert_eq!(tree.keys().collect::<Vec<_>>(), kept);
+        assert_eq!(tree["Vault/Plans/inner.txt"].1.id, inner);
+        let local = base.iter().map(|(path, entry)| (path.clone(), entry.local)).collect();
+        let actions = plan::plan(&base, &paths(&tree), &local);
+        let fetched = Action::Download {
+            path: "Vault/Plans/inner.txt".into(),
+            id: inner,
+            blob: tree["Vault/Plans/inner.txt"].1.blob.clone().unwrap(),
+        };
+        assert_eq!(actions.len(), 2, "{actions:?}");
+        assert!(actions.contains(&fetched) && actions.contains(&Action::DeleteLocal("Vault/deleted.txt".into())));
     }
 
     #[test]

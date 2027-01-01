@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use kernoid_core::SpaceId;
-use kernoid_core::log::Event;
+use kernoid_core::log::{Event, Log};
 use kernoid_crypt::stream::{PersonId, StreamId};
 use serde_json::json;
 
@@ -16,6 +16,17 @@ use crate::{SyncError, state_error};
 /// The persons an event of kind [`AUDIENCE`] names; none if it names something that is no person.
 pub(super) fn audience_of(event: &Event) -> Option<BTreeSet<PersonId>> {
     event.members.get("persons")?.as_array()?.iter().map(|person| person.as_str()?.parse().ok()).collect()
+}
+
+/// The audience the newest event of kind [`AUDIENCE`] in a log names, those of `without` left aside.
+pub(super) fn newest_audience(log: &Log, without: &[Vec<u8>]) -> Option<BTreeSet<PersonId>> {
+    log.ordered()
+        .into_iter()
+        .rev()
+        .filter(|(_, event)| {
+            event.kind == AUDIENCE && !event.to_canonical().is_ok_and(|event| without.contains(&event))
+        })
+        .find_map(|(_, e)| audience_of(e))
 }
 
 impl<B: StreamBackend> Streams<B> {
@@ -50,15 +61,7 @@ impl<B: StreamBackend> Streams<B> {
         stream: &StreamId,
         without: &[Vec<u8>],
     ) -> Result<Option<BTreeSet<PersonId>>, SyncError> {
-        let log = self.store.stream_log(space, stream)?;
-        Ok(log
-            .ordered()
-            .into_iter()
-            .rev()
-            .filter(|(_, event)| {
-                event.kind == AUDIENCE && !event.to_canonical().is_ok_and(|event| without.contains(&event))
-            })
-            .find_map(|(_, e)| audience_of(e)))
+        Ok(newest_audience(&self.log_apart(space, stream)?.shown, without))
     }
 
     /// Follows a stream's audience: a person no longer in it – no longer than in `before`, or linked by this device

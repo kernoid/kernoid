@@ -34,7 +34,7 @@ use crate::{
     files::{FileNode, Principal},
 };
 
-pub use kernoid_spaces::vault::{Entry, Level};
+pub use kernoid_spaces::vault::{Entry, HeldBack, Level};
 
 const USING: [&str; 2] = [FILENODE, OPENPGP];
 /// The capability that names the relay of vaults on spaces.
@@ -140,6 +140,21 @@ impl Vaults {
     #[cfg(feature = "collections")]
     pub fn collections(&self) -> crate::collections::Collections {
         crate::collections::Collections::kept(self.streams.clone(), self.sealed.clone())
+    }
+
+    /// Vaults in memory with their originals, for spaces on this device alone.
+    #[cfg(all(test, feature = "peer"))]
+    pub(crate) fn with_originals(name: &str) -> Self {
+        let streams = kernoid_spaces::vault::open(Store::in_memory().unwrap(), name, None).unwrap();
+        let streams = streams.with_blobs(Arc::new(kernoid_blob::MemoryBlobs::default()));
+        Self { streams: Arc::new(Mutex::new(streams)), sealed: None }
+    }
+
+    /// A space on this device alone, as the vault of a directory.
+    #[cfg(all(test, feature = "peer"))]
+    pub(crate) async fn found_here(&self, id: &str) -> FileNode {
+        let space = self.run(|streams| Ok(streams.found_local(None, None)?.0)).await.unwrap();
+        FileNode { id: id.to_owned(), space: Some(space.to_string()), ..FileNode::default() }
     }
 
     /// Runs `work` on the spaces, off the async runtime (the relay's requests and the store block).
@@ -275,6 +290,12 @@ impl Vaults {
     pub async fn list(&self, node: &FileNode, directory: Option<&str>) -> Result<Vec<Entry>> {
         let (space, directory) = (space_id(node)?, stream(directory)?);
         self.run(move |streams| kernoid_spaces::vault::list(streams, &space, directory)).await
+    }
+
+    /// What is held back in the vault: dated too far ahead to be shown yet ([`kernoid_spaces::vault::held_back`]).
+    pub async fn held_back(&self, node: &FileNode) -> Result<HeldBack> {
+        let space = space_id(node)?;
+        self.run(move |streams| kernoid_spaces::vault::held_back(streams, &space)).await
     }
 
     /// Makes a directory in a directory of the vault; returns its id.

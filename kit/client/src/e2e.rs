@@ -29,7 +29,7 @@ mod sealed;
 mod spaces;
 
 pub use sealed::{Collection, Object, SealedEntry, Shut};
-pub use spaces::{Entry, Level, SPACE_VAULTS, Vaults, relay_url};
+pub use spaces::{Entry, HeldBack, Level, SPACE_VAULTS, Vaults, relay_url};
 
 use crate::{
     Client, Error, MAIL, Result, SUBMISSION,

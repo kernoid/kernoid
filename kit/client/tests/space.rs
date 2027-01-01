@@ -177,7 +177,9 @@ mod direct {
                             .streams(&space)
                             .unwrap()
                             .iter()
-                            .map(|state| format!("{}{}", state.stream, s.log(&space, &state.stream).unwrap().state()))
+                            .map(|state| {
+                                format!("{}{}", state.stream, s.log(&space, &state.stream).unwrap().shown.state())
+                            })
                             .collect();
                         all.sort();
                         all.concat()

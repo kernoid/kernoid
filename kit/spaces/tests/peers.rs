@@ -55,7 +55,7 @@ fn write(node: &PeerNode, space: &SpaceId, stream: &StreamId, title: &str) {
 }
 
 fn titles(node: &PeerNode, space: &SpaceId, stream: &StreamId) -> Vec<String> {
-    let log = node.with(|s| s.log(space, stream)).unwrap();
+    let log = node.with(|s| s.log(space, stream)).unwrap().shown;
     log.ordered().iter().filter_map(|(_, e)| e.members.get("title")?.as_str().map(str::to_owned)).collect()
 }
 

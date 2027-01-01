@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, btree_map::Entry};
 
 use kernoid_core::log::checkpoint::{Behind, Checkpoint};
-use kernoid_core::log::{Clock, DeviceId, Event, EventError, EventHash, Log, checkpoint};
+use kernoid_core::log::{DeviceId, Event, EventError, EventHash, Log, checkpoint};
 use kernoid_core::{Bytes, SpaceId, from_root, to_root};
 use kernoid_crypt::pq::HybridKeys;
 use kernoid_crypt::signed;
@@ -14,6 +14,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::Streams;
+use super::ahead::{check_follows, is_last, latest};
 use super::client::{Client, Tokens};
 use super::outbox::Pending;
 use crate::store::streams::{NewEvent, StreamBackend};
@@ -102,7 +103,7 @@ impl<B: StreamBackend> Streams<B> {
     ) -> Result<EventHash, SyncError> {
         self.may(space, Permission::Write)?;
         self.shown(space, stream)?;
-        let (hash, pending) = self.new_event(space, stream, payload)?;
+        let (hash, pending) = self.new_event(space, stream, payload, true)?;
         let seq = self.queue(space, stream, &pending)?;
         self.send_now(space, &[seq])?;
         Ok(hash)
@@ -114,10 +115,11 @@ impl<B: StreamBackend> Streams<B> {
     ///
     /// Each must be this device's next event in its stream, as the ones before it in `events` leave the stream: its
     /// device [`Streams::device_name`], its `seq` and `prev` the head of the device's chain there
-    /// ([`Log::chain_head`]), its time after every event there. Otherwise as [`Streams::write`]; an error of the relay's
+    /// ([`Streams::chain_head`]), its time after every event shown there and not further ahead of this device's clock than
+    /// what is shown ([`Streams::ahead`]). Otherwise as [`Streams::write`]; an error of the relay's
     /// says it refused one for good, after all were written here.
     pub fn write_events(&mut self, events: &[(SpaceId, StreamId, Event)]) -> Result<Vec<EventHash>, SyncError> {
-        let mut logs: BTreeMap<(&SpaceId, &StreamId), Log> = BTreeMap::new();
+        let mut logs: BTreeMap<(&SpaceId, &StreamId), (Log, Option<u64>)> = BTreeMap::new();
         let mut new = Vec::with_capacity(events.len());
         let mut hashes = Vec::with_capacity(events.len());
         for (space, stream, event) in events {
@@ -127,14 +129,24 @@ impl<B: StreamBackend> Streams<B> {
                 if self.held_keys(space, stream)?.is_empty() {
                     return Err(state_error(format!("this device cannot open {stream}")));
                 }
-                unread.insert(self.store.stream_log(space, stream)?);
+                unread.insert((self.store.stream_log(space, stream)?, self.until(space)?));
             }
-            let log = logs.get_mut(&(space, stream)).expect("just read");
+            let (log, until) = logs.get_mut(&(space, stream)).expect("just read");
             if *event.device() != self.device {
                 return Err(state_error(format!("an event of {}, not of this device", event.device())));
             }
+            let latest = latest(log, *until);
+            if latest.is_some_and(is_last) {
+                return Err(SyncError::ClockExhausted);
+            }
+            if until.is_some_and(|until| event.time.wall_ms > until) {
+                return Err(state_error(format!(
+                    "event {} is dated more than a day ahead: nobody would see it",
+                    event.seq
+                )));
+            }
             if (event.seq, event.prev) != log.chain_head(&self.device)
-                || log.latest().is_some_and(|latest| event.time <= *latest)
+                || latest.is_some_and(|latest| event.time <= *latest)
             {
                 return Err(state_error(format!("event {} is not this device's next in {stream}", event.seq)));
             }
@@ -155,7 +167,8 @@ impl<B: StreamBackend> Streams<B> {
         let places = self.store.add_new_events(&new)?;
         let mut sending: BTreeMap<&SpaceId, Vec<i64>> = BTreeMap::new();
         for ((space, _, event), place) in events.iter().zip(places) {
-            self.clock.observe(&event.time, now_ms());
+            let clock = self.clock_after(&self.device, Some(&event.time), self.until(space)?);
+            self.keep_clock(clock);
             sending.entry(space).or_default().push(place);
         }
         // One space that fails keeps no other from being sent.
@@ -167,23 +180,30 @@ impl<B: StreamBackend> Streams<B> {
         refused.map(|()| hashes)
     }
 
-    /// An event of `payload` in a stream's log here, and what goes into the outbox of it.
+    /// An event of `payload` in a stream's log here, and what goes into the outbox of it. `in_order`: refused if nothing can
+    /// come after what is there ([`SyncError::ClockExhausted`]) – the foundation's own events are written all the same.
     pub(super) fn new_event(
         &mut self,
         space: &SpaceId,
         stream: &StreamId,
         payload: &impl Serialize,
+        in_order: bool,
     ) -> Result<(EventHash, Pending), SyncError> {
         if self.held_keys(space, stream)?.is_empty() {
             return Err(state_error(format!("this device cannot open {stream}")));
         }
         let mut log = self.store.stream_log(space, stream)?;
-        if let Some(latest) = log.latest() {
-            self.clock.observe(latest, now_ms());
+        let until = self.until(space)?;
+        let latest = latest(&log, until).cloned();
+        let mut clock = self.clock_after(&self.device, latest.as_ref(), until);
+        let hash = log.append(&mut clock, now_ms(), payload)?;
+        let event = log.get(&hash).expect("just written");
+        if in_order {
+            check_follows(&event.time, latest.as_ref())?;
         }
-        let hash = log.append(&mut self.clock, now_ms(), payload)?;
-        let canonical = log.get(&hash).expect("just written").to_canonical().expect("canonical");
+        let canonical = event.to_canonical().expect("canonical");
         check_size(&canonical)?;
+        self.keep_clock(clock);
         self.store.add_stream_event(space, stream, &hash.to_string(), &canonical)?;
         Ok((hash, Pending::Event { event: Bytes(canonical) }))
     }
@@ -205,13 +225,14 @@ impl<B: StreamBackend> Streams<B> {
         }
         let (_, keys, _) = self.context(space)?;
         let mut log = self.store.stream_log(space, stream)?;
-        let mut clock = Clock::new(signed::device_of(keys.verifying()));
-        if let Some(latest) = log.latest() {
-            clock.observe(latest, now_ms());
-            self.clock.observe(latest, now_ms());
-        }
+        let until = self.until(space)?;
+        let latest = latest(&log, until).cloned();
+        let mut clock = self.clock_after(&signed::device_of(keys.verifying()), latest.as_ref(), until);
+        let own = self.clock_after(&self.device, latest.as_ref(), until);
+        self.keep_clock(own);
         let hash = log.append(&mut clock, now_ms(), payload)?;
         let event = log.get(&hash).expect("just written").clone();
+        check_follows(&event.time, latest.as_ref())?;
         let signed = Signed::sign(event, &keys).map_err(|e| state_error(format!("signing an event: {e}")))?;
         let canonical = signed.to_canonical();
         check_size(&canonical)?;
@@ -222,9 +243,13 @@ impl<B: StreamBackend> Streams<B> {
     }
 
     /// The signed events of a stream on this device (KPR 0013, 1) – each verified as it arrived, readable in plain
-    /// text by anyone who has its signer's verifying key (`Device::verifying` in the roster).
+    /// text by anyone who has its signer's verifying key (`Device::verifying` in the roster). Without those dated too far
+    /// ahead to be shown yet ([`Streams::ahead`]).
     pub fn signed_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Signed>, SyncError> {
-        Ok(self.store.signed_events(space, stream)?)
+        let until = self.until(space)?;
+        let mut signed = self.store.signed_events(space, stream)?;
+        signed.retain(|signed| until.is_none_or(|until| signed.event().time.wall_ms <= until));
+        Ok(signed)
     }
 
     /// Writes this device's head of a stream (KPR 0013, 3): a signed statement of what it holds of the stream's log,
@@ -241,7 +266,7 @@ impl<B: StreamBackend> Streams<B> {
     /// passed over.
     pub fn heads(&self, space: &SpaceId, stream: &StreamId) -> Result<BTreeMap<DeviceId, Checkpoint>, SyncError> {
         let mut heads: BTreeMap<DeviceId, (kernoid_core::log::Hlc, Checkpoint)> = BTreeMap::new();
-        for signed in self.store.signed_events(space, stream)? {
+        for signed in self.signed_events(space, stream)? {
             let event = signed.event();
             if event.kind != checkpoint::HEAD {
                 continue;
@@ -278,6 +303,8 @@ mod tests {
     use kernoid_crypt::Domain;
     use serde_json::json;
 
+    use kernoid_core::log::Clock;
+
     use super::*;
     use crate::store::Store;
 
@@ -307,19 +334,19 @@ mod tests {
         let hashes = streams.write_events(&batch).unwrap();
         assert_eq!((hashes.len(), hashes[0]), (3, hash));
         assert_eq!(waiting(&streams), (before.0 + 2, before.1 + 1));
-        let log = streams.log(&one, &a).unwrap();
+        let log = streams.log(&one, &a).unwrap().shown;
         assert!(log.len() == 2 && log.verify().is_empty());
 
         // One that does not follow keeps all of them out – as does one of another device or before what is there.
         let good = next(&log, &mut clock, 4);
         let mut stranger = Clock::new("phone".parse().unwrap());
-        let mut late = next(&streams.log(&two, &b).unwrap(), &mut clock, 5);
+        let mut late = next(&streams.log(&two, &b).unwrap().shown, &mut clock, 5);
         late.time.wall_ms = 1;
         for bad in [batch[2].2.clone(), next(&Log::new(), &mut stranger, 6), late] {
             let refused = [(one.clone(), a.clone(), good.clone()), (two.clone(), b.clone(), bad)];
             assert!(streams.write_events(&refused).is_err());
             assert_eq!(waiting(&streams), (before.0 + 2, before.1 + 1));
-            assert_eq!(streams.log(&one, &a).unwrap().len(), 2);
+            assert_eq!(streams.log(&one, &a).unwrap().shown.len(), 2);
         }
 
         // Nor does the store keep the first when it fails at a later one.
@@ -332,12 +359,12 @@ mod tests {
             )
             .unwrap();
         assert!(streams.write_events(&[(one.clone(), a.clone(), good.clone())]).is_err());
-        assert_eq!(streams.log(&one, &a).unwrap().len(), 2);
+        assert_eq!(streams.log(&one, &a).unwrap().shown.len(), 2);
         streams.store_mut().connection().execute_batch("DROP TRIGGER full").unwrap();
         streams.write_events(&[(one.clone(), a.clone(), good)]).unwrap();
 
         // What the engine writes itself comes after.
         streams.write(&one, &a, &json!({ "kind": "moved" })).unwrap();
-        assert!(streams.log(&one, &a).unwrap().verify().is_empty());
+        assert!(streams.log(&one, &a).unwrap().shown.verify().is_empty());
     }
 }

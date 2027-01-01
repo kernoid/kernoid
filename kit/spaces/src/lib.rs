@@ -29,6 +29,7 @@ pub const FOUNDER_HEADER: &str = "kernoid-session";
 
 /// Why synchronising failed.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum SyncError {
     /// The store.
     #[error(transparent)]
@@ -71,6 +72,11 @@ pub enum SyncError {
         "the relay no longer has everything this device knows of the space – it may have been restored from a backup"
     )]
     RelayBehind(Vec<kernoid_crypt::stream::StreamId>),
+    /// Nothing can be written into the stream any more: an event there has the last time there is, and nothing could come
+    /// after it. Only among peers and in a space on this device alone; at a relay such an event is held back
+    /// ([`streams::StreamLog`]).
+    #[error("the clock cannot go on: an event of the stream has the last time there is")]
+    ClockExhausted,
     /// What was asked does not fit the state of the space.
     #[error("{0}")]
     State(String),

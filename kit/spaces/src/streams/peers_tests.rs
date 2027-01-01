@@ -150,7 +150,7 @@ fn stamp(device: &Streams, space: &SpaceId) -> (i64, usize) {
 }
 
 fn titles(device: &Streams, space: &SpaceId, stream: &StreamId) -> BTreeSet<String> {
-    let log = device.log(space, stream).unwrap();
+    let log = device.log(space, stream).unwrap().shown;
     log.ordered().iter().filter_map(|(_, e)| e.members.get("title")?.as_str().map(str::to_owned)).collect()
 }
 
