@@ -2,7 +2,10 @@
 // HTML emails shown as rich text without risk: parsed into an inert document, cut down to text, structure, tables,
 // links and embedded (data:) images, and shown in a shadow root so that nothing of the email reaches the app's
 // styles. The page's Content-Security-Policy stays the second line: no scripts and no remote images, whatever slips
-// through.
+// through. Links go by way of a page of this app that says where they lead (leave.ts). The original view has the same
+// rules, on the server (`to_safe_html`).
+
+import { leaving } from "../leave/leave.js";
 
 const ALLOWED = new Set([
   "a", "abbr", "b", "blockquote", "br", "caption", "cite", "code", "col", "colgroup", "dd", "del", "div", "dl", "dt",
@@ -16,12 +19,16 @@ const DROPPED = new Set(["script", "style", "noscript", "iframe", "frame", "fram
 
 const ATTRIBUTES = new Set(["href", "src", "alt", "title", "colspan", "rowspan", "align", "width", "height", "dir", "lang"]);
 
-/** Whether a URL may stay: web and mail links; for images only data:. */
-function safeUrl(value: string, image: boolean): boolean {
-  const url = value.trim().toLowerCase();
-  if (image) return url.startsWith("data:image/");
-  return url.startsWith("https:") || url.startsWith("http:") || url.startsWith("mailto:") || url.startsWith("#");
+/** Pictures that are only pixels: an SVG is a document of its own. */
+const PICTURE = /^data:image\/(x-png|png|gif|p?jpeg|jpg|webp|avif|bmp|x-ms-bmp)[;,]/i;
+
+/** The address a link gets: to the web by way of a page that says where it leads; to mail and within the text as it is. */
+export function safeLink(value: string): string | undefined {
+  const address = value.trim();
+  return /^(mailto:|#)/i.test(address) ? address : leaving(address);
 }
+
+export const safePicture = (value: string): string | undefined => (PICTURE.test(value.trim()) ? value.trim() : undefined);
 
 function clean(source: Node, target: Node, document: Document): void {
   for (const child of Array.from(source.childNodes)) {
@@ -42,10 +49,13 @@ function clean(source: Node, target: Node, document: Document): void {
     for (const attribute of Array.from(element.attributes)) {
       const key = attribute.name.toLowerCase();
       if (!ATTRIBUTES.has(key)) continue;
-      if ((key === "href" || key === "src") && !safeUrl(attribute.value, name === "img")) continue;
-      copy.setAttribute(key, attribute.value);
+      const value = key === "href" ? safeLink(attribute.value) : key === "src" ? safePicture(attribute.value) : attribute.value;
+      if (value !== undefined) copy.setAttribute(key, value);
     }
     if (name === "a") {
+      // Where it leads is for the browser to say, not for the email.
+      copy.removeAttribute("title");
+      if (copy.hasAttribute("href")) copy.setAttribute("title", element.getAttribute("href")?.trim() ?? "");
       copy.setAttribute("target", "_blank");
       copy.setAttribute("rel", "noopener noreferrer nofollow");
     }

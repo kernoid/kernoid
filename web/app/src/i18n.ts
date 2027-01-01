@@ -27,6 +27,12 @@ const de: Record<string, string> = {
   Junk: "Spam",
   Trash: "Papierkorb",
   "No messages": "Keine Nachrichten",
+  "This link leads to": "Dieser Link führt zu",
+  "This link leads to no valid address.": "Dieser Link führt zu keiner gültigen Adresse.",
+  "What stands before the “@” in this address is not the site. It leads to {host}.":
+    "Was in dieser Adresse vor dem „@“ steht, ist nicht die Website. Sie führt zu {host}.",
+  "The name of this site has letters outside of a–z. Some of them look just like others: check that it is the site you expect.":
+    "Der Name dieser Website enthält Buchstaben außerhalb von a–z. Manche sehen genauso aus wie andere: Prüfen Sie, ob es die Website ist, die Sie erwarten.",
   "{count} of {total} emails": "{count} von {total} E-Mails",
   "Show more": "Mehr anzeigen",
   "The end is before the start": "Das Ende liegt vor dem Beginn",

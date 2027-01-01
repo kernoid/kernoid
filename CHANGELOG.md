@@ -22,6 +22,11 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 - **HTML of others as HTML to show** (`kernoid_markup::html::to_safe_html`): written anew with its text, structure, styles and links,
   and nothing that loads or connects by itself.
 
+### Changed
+
+- **Links in mail lead to a page that says where they go** (web app, both views), as the apps ask before they open one. Video
+  meetings and links attached to events and tasks are opened by a button.
+
 ### Fixed
 
 - **A queue on a device beside encrypted stores** (`kernoid-jobs`): `SqliteStore::open` and `in_memory` start SQLite the same way as

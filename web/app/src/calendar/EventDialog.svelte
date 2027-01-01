@@ -45,6 +45,7 @@
     places,
   } from "./model.js";
   import { address } from "./participants.js";
+  import { openAway, targetOf } from "../leave/leave.js";
   import Seen from "./Seen.svelte";
   import { repeats } from "./series.js";
   import { seenChange, seenOf } from "./seen.js";
@@ -327,7 +328,8 @@
       <span>{t("Video meeting")}</span>
       {#if meeting}
         <span class="row">
-          <a class="button primary" href={meeting} target="_blank" rel="noopener noreferrer">{t("Join")}</a>
+          <!-- A button, not a link: the address came with an invitation (leave.ts). -->
+          <button type="button" class="primary" title={meeting} disabled={!targetOf(meeting)} onclick={() => openAway(meeting)}>{t("Join")}</button>
           {#if canEdit}
             <button type="button" onclick={removeMeeting}>{t("Remove")}</button>
           {/if}

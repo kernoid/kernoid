@@ -7,6 +7,7 @@
   import { formatSize } from "../files/model.js";
   import Viewer from "../files/Viewer.svelte";
   import { locale, t } from "../i18n.js";
+  import { openAway, targetOf } from "../leave/leave.js";
   import { type Links, MOST, attached, followable, homeOf, largest, nameOf, showable, upload, withFile } from "./attachments.js";
   import FileIcon from "./FileIcon.svelte";
   import Icon from "./Icon.svelte";
@@ -131,6 +132,9 @@
             <a class="button icon quiet small" href={target} download={name} aria-label={`${t("Download")}: ${name}`} data-tip={t("Download")}>
               <Icon icon={Download} size={16} />
             </a>
+          {:else if away && targetOf(away)}
+            <!-- A button, not a link: the address may be someone else's (leave.ts). -->
+            <button type="button" class="link away" title={away} onclick={() => openAway(away)}>{name}</button>
           {:else if away}
             <a class="away" href={away} target="_blank" rel="noopener noreferrer">{name}</a>
           {:else}
