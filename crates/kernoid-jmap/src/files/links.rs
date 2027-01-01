@@ -30,7 +30,7 @@ impl Context<'_> {
         };
         let view = files.view(access).await?;
         let identity = self.links()?;
-        let rules = identity.link_policies(owner).await.map_err(MethodError::server_fail)?.links();
+        let rules = Box::pin(identity.link_policies(owner)).await.map_err(MethodError::server_fail)?.links();
         let mut links = identity.file_links(owner, node).await.map_err(MethodError::server_fail)?;
         links.retain(|link| view.rights(link.node).contains(Rights::SHARE));
         let found = self.get(&args)?.choose(
@@ -124,7 +124,13 @@ impl Context<'_> {
         };
         // Who does not say gets what the rules allow.
         let download = match object.get("mayDownload") {
-            None => identity.link_policies(owner).await.map_err(|error| SetError::internal(&error))?.links().download,
+            None => {
+                Box::pin(identity.link_policies(owner))
+                    .await
+                    .map_err(|error| SetError::internal(&error))?
+                    .links()
+                    .download
+            }
             Some(_) => flag("mayDownload", true)?,
         };
         let rights = LinkRights { read: flag("mayRead", true)?, download, add: flag("mayAdd", false)? };

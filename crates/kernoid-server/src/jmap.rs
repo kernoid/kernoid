@@ -434,7 +434,7 @@ pub(crate) async fn file_response(
     let mut response = match way {
         Way::Page => match whole(download).await {
             Ok(html) => page(kernoid_jmap::safe_page(&html, &mut |_| None)),
-            Err(response) => return response,
+            Err(response) => return *response,
         },
         _ => {
             if way == Way::Text {
@@ -456,7 +456,7 @@ pub(crate) async fn file_response(
 }
 
 /// The text of a whole file.
-async fn whole(download: kernoid_jmap::Download) -> Result<String, Response> {
+async fn whole(download: kernoid_jmap::Download) -> Result<String, Box<Response>> {
     let mut content = download.content;
     let mut bytes = Vec::new();
     while let Some(piece) = content.next().await {
@@ -465,7 +465,7 @@ async fn whole(download: kernoid_jmap::Download) -> Result<String, Response> {
             Err(error) => {
                 tracing::error!(%error, "a file could not be read");
                 let problem = Problem::new(StatusCode::INTERNAL_SERVER_ERROR);
-                return Err(problem.detail("the content could not be read").into_response());
+                return Err(Box::new(problem.detail("the content could not be read").into_response()));
             }
         }
     }

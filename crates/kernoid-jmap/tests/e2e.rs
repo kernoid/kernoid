@@ -56,7 +56,7 @@ impl kernoid_jmap::KeyDirectory for Directory {
 
 async fn call(jmap: &Jmap, caller: &Caller, name: &str, args: Value) -> Value {
     let request = json!({ "using": USING, "methodCalls": [[name, args, "0"]] });
-    let response = jmap.api(caller, request.to_string().as_bytes()).await.unwrap();
+    let response = Box::pin(jmap.api(caller, request.to_string().as_bytes())).await.unwrap();
     let entry = &response["methodResponses"][0];
     assert_eq!(entry[0], name, "{entry}");
     entry[1].clone()
@@ -117,7 +117,8 @@ async fn mail_arrives_encrypted_to_the_key_the_client_made(pool: PgPool) {
     let lost = Box::pin(lost_email(&mail, &blobs, tenant, account)).await;
     let earlier = String::from_utf8_lossy(MAIL).replace("<plan@", "<earlier@");
     let delivery = Delivery { from: "eve@elsewhere.example", to: address, junk: false };
-    let Delivered::Stored(before) = mail.deliver(account, Bytes::from(earlier), delivery).await.unwrap() else {
+    let Delivered::Stored(before) = Box::pin(mail.deliver(account, Bytes::from(earlier), delivery)).await.unwrap()
+    else {
         panic!("not stored");
     };
     mail.set_keywords(account, before.id, &[kernoid_mail::Keyword::parse("$flagged").unwrap()]).await.unwrap();
@@ -176,7 +177,9 @@ async fn mail_arrives_encrypted_to_the_key_the_client_made(pool: PgPool) {
 
     // What arrives now is encrypted before it is stored.
     let delivery = Delivery { from: "eve@elsewhere.example", to: address, junk: false };
-    let Delivered::Stored(imported) = mail.deliver(account, Bytes::from_static(MAIL), delivery).await.unwrap() else {
+    let Delivered::Stored(imported) =
+        Box::pin(mail.deliver(account, Bytes::from_static(MAIL), delivery)).await.unwrap()
+    else {
         panic!("not stored");
     };
     let raw = mail.raw_email(account, imported.id).await.unwrap();
@@ -309,7 +312,7 @@ async fn encrypted_calendars_hold_only_what_the_apps_encrypted(pool: PgPool) {
         let (jmap, alice) = (&jmap, &alice);
         async move {
             let request = json!({ "using": using, "methodCalls": [[name, args, "0"]] });
-            let response = jmap.api(alice, request.to_string().as_bytes()).await.unwrap();
+            let response = Box::pin(jmap.api(alice, request.to_string().as_bytes())).await.unwrap();
             response["methodResponses"][0][1].clone()
         }
     };
@@ -368,7 +371,7 @@ async fn encrypted_calendars_hold_only_what_the_apps_encrypted(pool: PgPool) {
         let (jmap, bobs) = (&jmap, &bobs);
         async move {
             let request = json!({ "using": using, "methodCalls": [[name, args, "0"]] });
-            let response = jmap.api(bobs, request.to_string().as_bytes()).await.unwrap();
+            let response = Box::pin(jmap.api(bobs, request.to_string().as_bytes())).await.unwrap();
             response["methodResponses"][0][1].clone()
         }
     };

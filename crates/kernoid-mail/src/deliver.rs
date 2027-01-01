@@ -411,7 +411,7 @@ impl Mail {
         // place it goes to. When the delivery is tried again, what was sent on already is not sent again.
         for send in &outcome.sends {
             // Passed on outside the tenant only where that is allowed (KPR 0027, 5.4); otherwise it stays here.
-            if !send.vacation && !self.may_forward(account, &send.to).await? {
+            if !send.vacation && !Box::pin(self.may_forward(account, &send.to)).await? {
                 tracing::info!(%account, "mail is not passed on outside the tenant here; keeping it");
                 outcome.targets.push((Target::Keep, Vec::new()));
                 continue;
