@@ -19,6 +19,8 @@ workspace = true
 [features]
 # The event log of a space: hybrid logical clocks, chains per device, checkpoints and heads (`log`, KPR 0012, KPR 0013).
 log = []
+# What an administration allows, level by level, what a link to files may do by it, and which files a browser shows (`policy`, `media`, KPR 0027).
+policy = []
 
 [package.metadata.docs.rs]
 all-features = true

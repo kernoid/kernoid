@@ -4,7 +4,8 @@
 //!
 //! Binary encodings – base64, DER, X.509, deflate, ZIP – are kernoid-codec's; XML and HTML kernoid-markup's.
 //! With the feature `log`, the event log of a space with hybrid logical clocks, chains per device, checkpoints and
-//! heads ([`log`], KPR 0013).
+//! heads ([`log`], KPR 0013). With the feature `policy`, what an administration allows, level by level ([`policy`],
+//! KPR 0027), and which files a browser may show ([`media`]).
 
 use std::{fmt, str::FromStr};
 
@@ -16,6 +17,10 @@ use sha2::{Digest, Sha256};
 mod canonical;
 #[cfg(feature = "log")]
 pub mod log;
+#[cfg(feature = "policy")]
+pub mod media;
+#[cfg(feature = "policy")]
+pub mod policy;
 
 pub use canonical::{CanonicalError, MAX_SAFE_INTEGER, canonicalize, to_canonical_vec};
 
