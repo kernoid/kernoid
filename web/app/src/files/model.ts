@@ -281,7 +281,28 @@ export interface FileLink {
   mayRead: boolean;
   /** Files can be added to it (a folder); without `mayRead` a drop box. */
   mayAdd: boolean;
+  /** What is seen can be saved; without it, people see what a browser shows. */
+  mayDownload: boolean;
   created: string;
+  /** Whether it opens by the administration's rules in force, until when, and the rule that closes it. */
+  open: boolean;
+  ends: string | null;
+  closedBy: string | null;
+}
+
+/** What the administration allows links here (KPR 0027, 5.1). */
+export interface LinkRules {
+  allowed: boolean;
+  expiryRequired: boolean;
+  maxDays: number | null;
+  passwordRequired: boolean;
+  mayDownload: boolean;
+  mayAdd: boolean;
+}
+
+export interface Links {
+  list: FileLink[];
+  rules: LinkRules;
 }
 
 /** What a link lets people do: view, view and add, or only add (a folder). */
@@ -298,8 +319,8 @@ export function linksAvailable(jmap: Jmap): boolean {
   return FILE_LINKS in (jmap.session.capabilities ?? {});
 }
 
-export async function links(jmap: Jmap, accountId: string, node: FileNode): Promise<FileLink[]> {
-  return (await jmap.call<{ list: FileLink[] }>(LINKS, "FileLink/get", { accountId, nodeId: node.id })).list;
+export function links(jmap: Jmap, accountId: string, node: FileNode): Promise<Links> {
+  return jmap.call<Links>(LINKS, "FileLink/get", { accountId, nodeId: node.id });
 }
 
 /** Makes a link; answers its address – the only time it can be shown. */
@@ -310,8 +331,9 @@ export async function createLink(
   mode: LinkMode,
   expires: string | null,
   password: string | null,
+  mayDownload: boolean,
 ): Promise<string> {
-  const rights = { mayRead: mode !== "drop", mayAdd: mode !== "view" };
+  const rights = { mayRead: mode !== "drop", mayAdd: mode !== "view", mayDownload };
   const result = await jmap.call<{ created?: Record<string, { token: string }>; notCreated?: Record<string, { type: string; description?: string }> }>(
     LINKS,
     "FileLink/set",

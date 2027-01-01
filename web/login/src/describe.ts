@@ -24,6 +24,10 @@ const KNOWN: Record<string, Key> = {
   "an account with this address exists already": "There is an account with this address already.",
   "the passkey exists already": "This passkey is set up already.",
   "the account has no passkey": "The account has no passkey.",
+  "this way to log in is not allowed here; take another one": "Your organisation does not allow this way to log in. Take another one.",
+  "the password is easy to guess: a name or address, something repeated or a plain sequence":
+    "This password is easy to guess: it is a name or an address, repeats itself or is a plain sequence.",
+  "the password is in a list of leaked passwords": "This password is in a list of leaked passwords. Take another one.",
   "too much at once, try again later": "This was too much at once – try again later.",
 };
 

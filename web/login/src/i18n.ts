@@ -36,6 +36,10 @@ const de = {
   "The account has no passkey.": "Das Konto hat keinen Passkey.",
   "This was too much at once – try again later.": "Das war zu viel auf einmal – versuchen Sie es später erneut.",
   "A password has at least {count} characters.": "Ein Passwort hat mindestens {count} Zeichen.",
+  "Your organisation does not allow this way to log in. Take another one.": "Ihre Organisation erlaubt diesen Anmeldeweg nicht. Nehmen Sie einen anderen.",
+  "This password is easy to guess: it is a name or an address, repeats itself or is a plain sequence.":
+    "Dieses Passwort ist leicht zu erraten: Es ist ein Name oder eine Adresse, wiederholt sich oder ist eine einfache Folge.",
+  "This password is in a list of leaked passwords. Take another one.": "Dieses Passwort steht in einer Liste bekannt gewordener Passwörter. Nehmen Sie ein anderes.",
   "Passkeys cannot be used here.": "Passkeys können hier nicht verwendet werden.",
   "This device has a passkey for the account already.": "Dieses Gerät hat schon einen Passkey für das Konto.",
   "Log out – {product}": "Abmelden – {product}",

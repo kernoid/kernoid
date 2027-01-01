@@ -25,6 +25,7 @@
     Send,
     Server,
     Settings as SettingsIcon,
+    Shield,
     ShieldCheck,
     ShieldUser,
     Users,
@@ -50,6 +51,9 @@
   import MailQueue from "./MailQueue.svelte";
   import Privacy from "./Privacy.svelte";
   import Projects from "./Projects.svelte";
+  import Policies from "./policies/Policies.svelte";
+  import Security from "./policies/Security.svelte";
+  import Head from "./ui/Head.svelte";
   import Providers from "./Providers.svelte";
   import Roles from "./Roles.svelte";
   import SamlKeys from "./SamlKeys.svelte";
@@ -63,6 +67,7 @@
 
   type Page =
     | "settings"
+    | "security"
     | "domains"
     | "accounts"
     | "service-accounts"
@@ -79,6 +84,7 @@
     | "privacy"
     | "audit"
     | "instance"
+    | "instance-rules"
     | "tenants"
     | "instance-roles"
     | "instance-webhooks"
@@ -88,6 +94,7 @@
 
   const TENANT_PAGES: [Page, string, string][] = [
     ["settings", "Settings", "tenant.manage"],
+    ["security", "Security", "directory.read"],
     ["domains", "Domains", "domains.manage"],
     ["accounts", "Accounts", "accounts.manage"],
     ["service-accounts", "Service accounts", "accounts.manage"],
@@ -106,6 +113,7 @@
   ];
   const INSTANCE_PAGES: [Page, string][] = [
     ["instance", "Instance"],
+    ["instance-rules", "Rules"],
     ["tenants", "Tenants"],
     ["instance-roles", "Instance roles"],
     ["instance-webhooks", "Webhooks"],
@@ -115,6 +123,7 @@
   ];
   const ICONS: Record<Page, typeof Globe> = {
     settings: SettingsIcon,
+    security: Shield,
     domains: Globe,
     "service-accounts": Cable,
     accounts: Users,
@@ -131,6 +140,7 @@
     privacy: ShieldUser,
     audit: ScrollText,
     instance: Server,
+    "instance-rules": Shield,
     tenants: Building,
     "instance-roles": ShieldCheck,
     "instance-webhooks": Webhook,
@@ -254,6 +264,8 @@
       {#key `${worked()}/${page}`}
         {#if page === "settings"}
           <Settings instance={access.value?.instance ?? false} />
+        {:else if page === "security"}
+          <Security tab={hash.id} {may} />
         {:else if page === "domains"}
           <Domains />
         {:else if page === "accounts"}
@@ -288,6 +300,12 @@
           <Audit object={hash.id} instance={access.value.instance} />
         {:else if page === "instance"}
           <Instance />
+        {:else if page === "instance-rules"}
+          <Head
+            title={t("Rules")}
+            description={t("What holds in every tenant of the instance. Tenants can only be stricter.")}
+          />
+          <Policies level="operator" manage />
         {:else if page === "tenants"}
           <Tenants />
         {:else if page === "instance-roles"}

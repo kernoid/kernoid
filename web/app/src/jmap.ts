@@ -153,11 +153,11 @@ export class Jmap {
   async moveOver(using: string[], type: string, from: string, to: string, create: Record<string, { id: string } & Record<string, unknown>>, extra: Record<string, unknown> = {}): Promise<void> {
     const responses = await this.request(using, [[`${type}/copy`, { fromAccountId: from, accountId: to, create, onSuccessDestroyOriginal: true, ...extra }, "0"]]);
     const [copied, removed] = (responses.get("0") ?? []) as [
-      { created?: Record<string, { id: string }> | null; notCreated?: Record<string, { type: string; description?: string }> | null },
+      { created?: Record<string, { id: string }> | null; notCreated?: Record<string, { type: string; description?: string; policy?: string }> | null },
       { notDestroyed?: Record<string, { type: string; description?: string }> | null } | undefined,
     ];
     const refused = Object.values(copied.notCreated ?? {})[0];
-    if (refused) throw new JmapError(refused.type, refused.description);
+    if (refused) throw new JmapError(refused.type, refused.description, refused.policy);
     const kept = Object.entries(removed?.notDestroyed ?? {});
     if (!kept[0]) return;
     const copies = Object.entries(create).flatMap(([key, { id }]) => (kept.some(([left]) => left === id) ? (copied.created?.[key]?.id ?? []) : []));
@@ -177,7 +177,7 @@ export class Jmap {
 
   /** `*\/set` with one change; throws the SetError if it was refused. */
   async set(using: string[], type: string, accountId: string, change: { create?: Record<string, unknown>; update?: Record<string, unknown>; destroy?: string[] }, extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-    const result = await this.call<Record<string, Record<string, { type: string; description?: string }> | undefined>>(using, `${type}/set`, {
+    const result = await this.call<Record<string, Record<string, { type: string; description?: string; policy?: string }> | undefined>>(using, `${type}/set`, {
       accountId,
       ...change,
       ...extra,
@@ -185,7 +185,7 @@ export class Jmap {
     for (const key of ["notCreated", "notUpdated", "notDestroyed"]) {
       const failed = result[key];
       const first = failed ? Object.values(failed)[0] : undefined;
-      if (first) throw new JmapError(first.type, first.description);
+      if (first) throw new JmapError(first.type, first.description, first.policy);
     }
     return result as unknown as Record<string, unknown>;
   }

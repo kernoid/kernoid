@@ -16,6 +16,17 @@ describe("what the server refused", () => {
     expect(message(new JmapError("forbidden", "the task list may not be written"))).toBe("You are not allowed to do this. (the task list may not be written)");
   });
 
+  it("is told by the rule of the administration that does not allow it", () => {
+    expect(explain(new JmapError("forbidden", "a link has a password here", "links.password_required"))).toEqual({ text: "Your organisation wants every link to have a password." });
+    const refused = { type: "urn:kernoid:problem:policy", title: "Title", status: 403 };
+    expect(message(problemOf(403, JSON.stringify({ ...refused, detail: "no zip", policy: "uploads.blocked_types" })))).toBe("Your organisation does not take files of this type. (no zip)");
+    // Not the twelve characters kernoid itself wants.
+    expect(message(new KernoidError({ ...refused, detail: "a password has at least 16 characters here", policy: "passwords.min_length" }))).toBe(
+      "The password is too short: your organisation wants at least 16 characters.",
+    );
+    expect(message(problemOf(403, JSON.stringify({ ...refused, detail: "not on Sundays", policy: "aktujo.sundays" })))).toBe("A rule of your organisation does not allow this. (not on Sundays)");
+  });
+
   it("is told by its status if the type is new or the answer another server's", () => {
     expect(explain(problem("brand-new", 409, "taken")).text).toBe("This exists already, or the name is taken.");
     expect(message(problemOf(503, "<html>"))).toBe("The server cannot reach its data right now. Try again later.");

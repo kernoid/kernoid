@@ -18,6 +18,8 @@ describe("what went wrong at the login", () => {
     expect(say(new DOMException("The relying party ID is not a registrable domain suffix", "SecurityError"))).toBe("The passkey was not used.");
     expect(say(refused(401, "the code is not valid or was used already"))).toBe("The code is not valid or was used already.");
     expect(say(refused(400, "a password has at least 12 characters and at most 512 bytes"))).toBe("A password has at least 12 characters.");
+    expect(say(refused(403, "a password has at least 16 characters here"))).toBe("A password has at least 16 characters.");
+    expect(say(refused(403, "this way to log in is not allowed here; take another one"))).toBe("Your organisation does not allow this way to log in. Take another one.");
   });
 });
 

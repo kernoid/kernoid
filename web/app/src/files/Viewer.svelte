@@ -8,7 +8,7 @@
   import { t } from "../i18n.js";
   import { beside } from "../ui/beside.js";
   import { modal } from "../ui/modal.js";
-  import { kindOf, text } from "./kind.js";
+  import { type Reading, kindOf, text } from "./kind.js";
   import PdfPages from "./PdfPages.svelte";
 
   let {
@@ -23,7 +23,8 @@
     name: string;
     type: string | null | undefined;
     size: number | null;
-    url: string;
+    /** Saves it; without one, it can only be looked at. */
+    url: string | undefined;
     inline: string;
     /** The content at hand already – decrypted here –: text is read from it, not fetched (the page fetches only from
      * its own origin, never from `blob:`). */
@@ -33,9 +34,10 @@
 
   // svelte-ignore state_referenced_locally
   const kind = kindOf(name, type);
-  const content = loaded(() =>
-    kind !== "text" ? Promise.resolve("") : body ? Promise.resolve(new TextDecoder().decode(body)) : text(inline, size),
-  );
+  const content = loaded((): Promise<Reading> => {
+    if (kind !== "text") return Promise.resolve({ text: "" });
+    return body ? Promise.resolve({ text: new TextDecoder().decode(body) }) : text(inline, size);
+  });
 
   /** The browser's own viewer knows more – searching, copying, links –, but on phones there is often none, and what was
    * decrypted here must not go into a frame (login_ui.rs). */
@@ -60,7 +62,9 @@
       {#if kind === "pdf" && !own}
         <a class="button" href={inline} target="_blank" rel="noopener">{t("Open in a new tab")}</a>
       {/if}
-      <a class="button" href={url} download={name}>{t("Download")}</a>
+      {#if url}
+        <a class="button" href={url} download={name}>{t("Download")}</a>
+      {/if}
       <button type="button" onclick={() => onclose()}>{t("Close")}</button>
     </header>
     <div class="stage">
@@ -81,12 +85,16 @@
       {:else if kind === "text"}
         <Failure error={content.error} />
         {#if content.value !== undefined && !content.loading}
-          <pre class="text">{content.value}</pre>
+          {#if "page" in content.value}
+            <iframe src={inline} title={name} sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>
+          {:else}
+            <pre class="text">{content.value.text}</pre>
+          {/if}
         {:else}
           <p class="muted">{t("Loading")}</p>
         {/if}
       {:else}
-        <p class="muted">{t("There is no preview for this file. Download it to open it.")}</p>
+        <p class="muted">{url ? t("There is no preview for this file. Download it to open it.") : t("There is no preview for this file.")}</p>
       {/if}
     </div>
   </div>

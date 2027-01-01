@@ -188,13 +188,17 @@
                       {child.name}
                     </button>
                   {:else}
-                    <button type="button" class="quiet file" onclick={() => (viewing = child)}>{child.name}</button>
+                    {#if info.mayDownload || child.shown}
+                      <button type="button" class="quiet file" onclick={() => (viewing = child)}>{child.name}</button>
+                    {:else}
+                      <span class="muted" title={t("This link lets people look, not save, and a browser does not show this file.")}>{child.name}</span>
+                    {/if}
                   {/if}
                 </td>
                 <td class="muted small">{child.size == null ? "" : formatSize(child.size, locale)}</td>
                 <td class="muted small">{when(child.modified)}</td>
                 <td class="end">
-                  {#if child.nodeType === "file"}
+                  {#if child.nodeType === "file" && info.mayDownload}
                     <a class="button quiet" href={download(child, access)}>{t("Download")}</a>
                   {/if}
                 </td>
@@ -210,9 +214,16 @@
         <h2>{node.name}</h2>
         <p class="muted">{formatSize(node.size ?? 0, locale)} · {when(node.modified)}</p>
         <div class="actions">
-          <button type="button" onclick={() => (viewing = node)}>{t("Show")}</button>
-          <a class="button primary" href={download(node, access)}>{t("Download")}</a>
+          {#if info?.mayDownload || node.shown}
+            <button type="button" onclick={() => (viewing = node)}>{t("Show")}</button>
+          {/if}
+          {#if info?.mayDownload}
+            <a class="button primary" href={download(node, access)}>{t("Download")}</a>
+          {/if}
         </div>
+        {#if !info?.mayDownload && !node.shown}
+          <p class="muted">{t("This link lets people look, not save, and a browser does not show this file.")}</p>
+        {/if}
       </section>
     {/if}
   {/if}
@@ -221,7 +232,7 @@
       name={viewing.name}
       type={viewing.mediaType}
       size={viewing.size}
-      url={download(viewing, access)}
+      url={info?.mayDownload ? download(viewing, access) : undefined}
       inline={download(viewing, access, true)}
       onclose={() => (viewing = undefined)}
     />

@@ -13,12 +13,16 @@ export interface LinkNode {
   size: number | null;
   mediaType: string | null;
   modified: string;
+  /** A browser shows it; without the right to save, nothing else is given out. */
+  shown: boolean;
 }
 
 export interface LinkInfo {
   node: LinkNode;
   mayRead: boolean;
   mayAdd: boolean;
+  /** What is seen can be saved. */
+  mayDownload: boolean;
 }
 
 /** A file on its way in, or arrived. */

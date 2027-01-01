@@ -357,7 +357,7 @@ input[type="checkbox"], input[type="radio"] { min-height: 0; accent-color: var(-
 .dialog > h2:first-child { margin-top: 0; }
 .dialog label { display: block; margin-bottom: 10px; }
 .dialog label > span { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 3px; }
-.dialog label input:not([type="checkbox"]), .dialog label select { width: 100%; }
+.dialog label input:not([type="checkbox"]):not([type="radio"]), .dialog label select { width: 100%; }
 .dialog .field { margin-bottom: 10px; }
 .dialog .crumbs { margin-bottom: 6px; }
 .dialog ul.folders { list-style: none; padding: 0; margin: 0 0 10px; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
@@ -534,6 +534,13 @@ a.button { display: inline-block; text-decoration: none; color: inherit; padding
 .tenant-pick select { width: 100%; }
 .page.admin > * { max-width: 980px; }
 .page.admin > .overlay { max-width: none; }
+.rules { list-style: none; margin: 0; padding: 0; }
+.rules > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.rules > li:last-child { border-bottom: 0; }
+.rules > li > .grow { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
+.rules p { margin: 2px 0 0; }
+.rules .holds { display: flex; flex-direction: column; flex: 0 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.page.admin label.place { max-width: 420px; margin-bottom: 8px; }
 .head { margin-bottom: 4px; flex-wrap: wrap; }
 .head h1 { margin: 0; }
 .page .stack label:not(.inline) input:not([type="checkbox"]):not([type="radio"]), .page .stack label select, .page .stack label textarea,

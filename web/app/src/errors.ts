@@ -27,6 +27,7 @@ const ACCOUNT: [RegExp, string][] = [
   [/^the passkey exists already/, "This passkey is set up already."],
   [/^passkeys are not available here/, "Passkeys cannot be used here."],
   [/^a password has at least/, "The password is too short or too long: it needs at least 12 characters."],
+  [/^the password is in a list of leaked/, "This password is in a list of leaked passwords. Take another one."],
   [/^an account has at most \d+ app passwords/, "You have as many app passwords as an account can have. Remove one first."],
   [/^the account has no address to confirm/, "There is no address to confirm."],
 ];
@@ -36,6 +37,8 @@ export class JmapError extends Error {
   constructor(
     readonly type: string,
     readonly description?: string,
+    /** The rule of the administration that does not allow it (KPR 0027). */
+    readonly policy?: string,
   ) {
     super(description ? `${type}: ${description}` : type);
   }
@@ -60,15 +63,18 @@ export class ProblemError extends Error {
   /** After `urn:kernoid:problem:`; of another server's answer, nothing. */
   readonly type: string | undefined;
   readonly detail: string | undefined;
+  /** The rule of the administration that does not allow it (KPR 0027). */
+  readonly policy: string | undefined;
 
   constructor(
     readonly status: number,
     problem: unknown,
   ) {
-    const { type, title, detail } = (typeof problem === "object" && problem ? problem : {}) as { type?: string; title?: string; detail?: string };
+    const { type, title, detail, policy } = (typeof problem === "object" && problem ? problem : {}) as { type?: string; title?: string; detail?: string; policy?: string };
     super(detail ?? title ?? `${status}`);
     this.type = type?.startsWith(PREFIX) ? type.slice(PREFIX.length) : undefined;
     this.detail = detail;
+    this.policy = policy;
   }
 }
 
@@ -111,6 +117,23 @@ const PROBLEMS: Record<string, Meaning> = {
   internal: FAILED,
   unavailable: ["The server cannot reach its data right now. Try again later."],
 };
+
+/** What a rule of the administration does not allow (KPR 0027), by the rule; `{count}` is the number in the server's words. */
+const POLICIES: Record<string, Meaning> = {
+  "links.allowed": ["Your organisation does not allow public links here."],
+  "links.expiry_required": ["Your organisation wants every link to have an end. Choose a date."],
+  "links.max_days": ["Your organisation does not let a link last that long. Choose an earlier date."],
+  "links.password_required": ["Your organisation wants every link to have a password."],
+  "links.download": ["Your organisation does not let people save files from links."],
+  "links.drop_box": ["Your organisation does not let people add files through links."],
+  "uploads.max_bytes": ["The file is larger than your organisation allows.", "more"],
+  "uploads.blocked_types": ["Your organisation does not take files of this type.", "more"],
+  "login.methods": ["Your organisation does not allow this way to log in."],
+  "app_passwords.allowed": ["Your organisation does not allow app passwords."],
+  "passwords.min_length": ["The password is too short: your organisation wants at least {count} characters."],
+  "passwords.refuse_guessable": ["This password is easy to guess: it is a name or an address, repeats itself or is a plain sequence."],
+};
+const POLICY: Meaning = ["A rule of your organisation does not allow this.", "more"];
 
 /** Where an answer has no type, or one that is new: by its status (KPR 0024, 10.5). */
 const STATUSES: Record<number, Meaning> = {
@@ -166,6 +189,12 @@ const REFUSALS: Record<string, Meaning> = {
 
 /** A failure for the person: what it means in their language, and what the server said, in English, if that is more. */
 export function explain(failure: unknown): { text: string; detail?: string } {
+  const rule = refusedBy(failure);
+  if (rule) {
+    const [text, more] = POLICIES[rule.policy] ?? POLICY;
+    const told = t(text, { count: /\d+/.exec(rule.said ?? "")?.[0] ?? "" });
+    return more && rule.said ? { text: told, detail: rule.said } : { text: told };
+  }
   if (failure instanceof JmapError) return said(REFUSALS[failure.type], failure.description, failure.message);
   if (failure instanceof ProblemError) return said(PROBLEMS[failure.type ?? ""] ?? STATUSES[failure.status], failure.detail, failure.message);
   if (failure instanceof KernoidError) {
@@ -179,6 +208,14 @@ export function explain(failure: unknown): { text: string; detail?: string } {
   }
   // Of this app, or its OpenPGP: those someone can meet have a text.
   return { text: t(failure instanceof Error ? failure.message : String(failure)) };
+}
+
+/** The rule of the administration that refused something, and the server's words. */
+function refusedBy(failure: unknown): { policy: string; said: string | undefined } | undefined {
+  if (failure instanceof JmapError) return failure.policy ? { policy: failure.policy, said: failure.description } : undefined;
+  if (failure instanceof ProblemError) return failure.policy ? { policy: failure.policy, said: failure.detail } : undefined;
+  if (failure instanceof KernoidError) return failure.problem.policy ? { policy: failure.problem.policy, said: failure.problem.detail } : undefined;
+  return undefined;
 }
 
 function said(meaning: Meaning | undefined, detail: string | undefined, otherwise: string): { text: string; detail?: string } {

@@ -2791,6 +2791,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/instance/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the operator allows in every tenant of the instance (needs `instance.read`). */
+        get: operations["get_v1_instance_policies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instance/policies/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One policy of the instance, as it stands (needs `instance.read`). */
+        get: operations["get_v1_instance_policies_name"];
+        /**
+         * Sets a policy for every tenant of the instance (needs `instance.manage`): it takes the place of the default, and
+         *     tenants can only be stricter.
+         */
+        put: operations["put_v1_instance_policies_name"];
+        post?: never;
+        /** Takes the operator's setting of a policy back: the default holds again (needs `instance.manage`). */
+        delete: operations["delete_v1_instance_policies_name"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instance/policies/{name}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What a setting would mean for every tenant, without making it (needs `instance.read`). */
+        post: operations["post_v1_instance_policies_name_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/instance/primary-domain": {
         parameters: {
             query?: never;
@@ -3316,6 +3372,47 @@ export interface paths {
          *     the new password – and the second factor, if the account has one.
          */
         post: operations["post_v1_password_links_redeem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/policies/declarations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Declares the policies of a program built on kernoid, in place of those it declared before (a service account's token
+         *     with the project role `policies`). They are set, shown and logged like kernoid's.
+         */
+        put: operations["put_v1_policies_declarations"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/policies/effective": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What holds in a tenant or a place of it: kernoid's policies and the program's own (a service account's token with the
+         *     project role `policies`). The answer has an `ETag`; with `If-None-Match` and `wait` it comes as soon as something
+         *     changed.
+         */
+        get: operations["get_v1_policies_effective"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4746,6 +4843,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenant/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every link into the files of the tenant's people and drives, and whether it opens (needs `directory.read`). */
+        get: operations["get_v1_tenant_links"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenant/links/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a link for good, whoever made it (needs `policies.manage`). */
+        delete: operations["delete_v1_tenant_links_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenant/login-policy": {
         parameters: {
             query?: never;
@@ -4901,6 +5032,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenant/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the tenant allows – all of it, or one file store or space –, with what holds and who made it so (needs
+         *     `directory.read`).
+         */
+        get: operations["get_v1_tenant_policies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenant/policies/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One policy of the tenant, as it stands (needs `directory.read`). */
+        get: operations["get_v1_tenant_policies_name"];
+        /**
+         * Sets a policy for the tenant or a place of it (needs `policies.manage`). It can only be stricter than what holds
+         *     above.
+         */
+        put: operations["put_v1_tenant_policies_name"];
+        post?: never;
+        /** Takes the tenant's setting of a policy back: what holds above holds (needs `policies.manage`). */
+        delete: operations["delete_v1_tenant_policies_name"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenant/policies/{name}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a setting would mean, without making it: what would hold, and how many links it would touch (needs
+         *     `directory.read`).
+         */
+        post: operations["post_v1_tenant_policies_name_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenant/policy": {
         parameters: {
             query?: never;
@@ -4935,6 +5128,26 @@ export interface paths {
          *     `policies.manage`).
          */
         put: operations["put_v1_tenant_registration"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tenant/security": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What could be stronger in the tenant, and who has a role there – computed now, sent nowhere (needs
+         *     `directory.read`).
+         */
+        get: operations["get_v1_tenant_security"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -5228,6 +5441,13 @@ export interface components {
             address: string;
             /** @description The primary address – the login name; the others are aliases. */
             primary: boolean;
+        };
+        AdministratorView: {
+            account: string;
+            display_name: string;
+            /** @description Those through a group, too. */
+            roles: string[];
+            second_factor: boolean;
         };
         Answer: {
             challenge_id: string;
@@ -5541,6 +5761,13 @@ export interface components {
             data: Record<string, never>;
             secret: string;
         };
+        /** @description What a program declares. */
+        Declarations: {
+            /** @description All of them (KPR 0027, 1): `name`, `kind`, `default`, `levels`, `title` and `about` by language, at least `en`. */
+            policies: Record<string, never>[];
+            /** @description The first part of the names of all its policies: lower-case letters, digits and `_`. */
+            program: string;
+        };
         DeclareBody: {
             /**
              * @description The kinds (KPR 0019, 1.1): `name`, `title`, `channels`, `delivery`, `urgency`,
@@ -5643,6 +5870,13 @@ export interface components {
          * @enum {string}
          */
         E2eRuleView: "allowed" | "required" | "forbidden";
+        /** @description What holds for a tenant or a place of it, for a program. */
+        EffectiveView: {
+            /** @description kernoid's policies and the program's own, by name. */
+            policies: {
+                [key: string]: components["schemas"]["HoldsView"];
+            };
+        };
         /** @description What a finished erasure left: no word of whom it was about. */
         ErasureRecordView: {
             done: components["schemas"]["DateTime"];
@@ -5820,6 +6054,27 @@ export interface components {
             reason: string;
             until?: components["schemas"]["DateTime"] | null;
         };
+        /** @description Something that could be stronger. */
+        HintView: {
+            /**
+             * Format: int64
+             * @description How many people, links or passwords it is about.
+             */
+            count: number;
+            /**
+             * @description `admins_without_factor`, `one_administrator`, `factor_not_required`, `links_without_end`,
+             *     `links_without_password`, `app_passwords`, `unused_accounts` or `forwarding_allowed`.
+             */
+            kind: string;
+            /** @description The policy that changes it, where there is one. */
+            policy?: string | null;
+        };
+        /** @description A value that holds, and who made it so. */
+        HoldsView: {
+            /** @description `operator`, `tenant` or `place`: the level that made it as strict as it is; null: the default. */
+            origin?: string | null;
+            value: unknown;
+        };
         IdpLinkView: {
             created_at: components["schemas"]["DateTime"];
             identity_provider: string;
@@ -5960,6 +6215,8 @@ export interface components {
             nodeType: string;
             /** @description The directory it is in; none for what the link names. */
             parentId?: string | null;
+            /** @description A browser shows it in place (`inline=1`). */
+            shown: boolean;
             /** Format: int64 */
             size?: number | null;
         };
@@ -5984,7 +6241,9 @@ export interface components {
         LinkView: {
             /** @description Files can be added to it (a directory). */
             mayAdd: boolean;
-            /** @description Its contents can be seen and downloaded. */
+            /** @description They can be saved, too; otherwise only what a browser shows is sent. */
+            mayDownload: boolean;
+            /** @description Its contents can be seen. */
             mayRead: boolean;
             /** @description What the link names. */
             node: components["schemas"]["LinkNodeView"];
@@ -6483,6 +6742,41 @@ export interface components {
             next?: string | null;
         };
         /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_PolicyView: {
+            items: {
+                /** @description What it does and what it does not, by language. */
+                about: {
+                    [key: string]: string;
+                };
+                /** @description What holds above this level, and bounds it. */
+                above: components["schemas"]["HoldsView"];
+                default: unknown;
+                /** @description What holds here. */
+                effective: components["schemas"]["HoldsView"];
+                /**
+                 * @description What its values are: `type` – `allowed`, `required`, `at_most`, `at_least`, `one_of`, `blocked`, `only` – with
+                 *     `unit`, `least` and `most`, or `words`.
+                 */
+                kind: Record<string, never>;
+                /** @description Where it can be set: `operator`, `tenant`, `place`. */
+                levels: string[];
+                /** @description `links.max_days`. */
+                name: string;
+                /** @description The program that declared it; null: kernoid. */
+                program?: string | null;
+                /** @description Whether this level set it. */
+                set: boolean;
+                /** @description What it is called, by language; `en` is always there. */
+                title: {
+                    [key: string]: string;
+                };
+                /** @description What this level set; null also where that is no bound. */
+                value: unknown;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
         List_PreferenceView: {
             items: {
                 /** @description The kind (empty: every kind of the program). */
@@ -6895,6 +7189,34 @@ export interface components {
             next?: string | null;
         };
         /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_TenantLinkView: {
+            items: {
+                /** @description The policy that closes it; null also where it ended as it was made to. */
+                closed_by?: string | null;
+                created_at: components["schemas"]["DateTime"];
+                created_by: string;
+                /** @description It opens a directory, not a file. */
+                directory: boolean;
+                drive: boolean;
+                ends_at?: components["schemas"]["DateTime"] | null;
+                expires_at?: components["schemas"]["DateTime"] | null;
+                id: string;
+                may_add: boolean;
+                may_download: boolean;
+                may_read: boolean;
+                /** @description The name of what it opens – only in a drive; what people call their own files is not told. */
+                name?: string | null;
+                /** @description Whether it opens by the policies in force. */
+                open: boolean;
+                /** @description The account or drive whose files it leads into. */
+                owner: string;
+                owner_name: string;
+                password: boolean;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
         List_TenantServiceView: {
             items: {
                 /** @description Whether the tenant gets it – the installation runs it and the operator did not switch it off for the tenant. */
@@ -7205,6 +7527,11 @@ export interface components {
         NewPassword: {
             password: string;
         };
+        /** @description What a policy is set to. */
+        NewPolicy: {
+            /** @description As the policy's kind takes it; null for no bound. */
+            value: unknown;
+        };
         NewPrivacyHold: {
             /** @description Everything kept about this account; one of `account`, `kind` and `object` is given. */
             account?: string | null;
@@ -7465,6 +7792,37 @@ export interface components {
         Policy: {
             mfa_required: boolean;
         };
+        /** @description A policy, and how it stands at one level. */
+        PolicyView: {
+            /** @description What it does and what it does not, by language. */
+            about: {
+                [key: string]: string;
+            };
+            /** @description What holds above this level, and bounds it. */
+            above: components["schemas"]["HoldsView"];
+            default: unknown;
+            /** @description What holds here. */
+            effective: components["schemas"]["HoldsView"];
+            /**
+             * @description What its values are: `type` – `allowed`, `required`, `at_most`, `at_least`, `one_of`, `blocked`, `only` – with
+             *     `unit`, `least` and `most`, or `words`.
+             */
+            kind: Record<string, never>;
+            /** @description Where it can be set: `operator`, `tenant`, `place`. */
+            levels: string[];
+            /** @description `links.max_days`. */
+            name: string;
+            /** @description The program that declared it; null: kernoid. */
+            program?: string | null;
+            /** @description Whether this level set it. */
+            set: boolean;
+            /** @description What it is called, by language; `en` is always there. */
+            title: {
+                [key: string]: string;
+            };
+            /** @description What this level set; null also where that is no bound. */
+            value: unknown;
+        };
         PreferenceView: {
             /** @description The kind (empty: every kind of the program). */
             kind: string;
@@ -7503,6 +7861,12 @@ export interface components {
             /** @description The issuer's certificate subject (or the `iss` of an SD-JWT VC). */
             issuer: string;
             query_id: string;
+        };
+        /** @description What a change would mean. */
+        PreviewView: {
+            after: components["schemas"]["HoldsView"];
+            before: components["schemas"]["HoldsView"];
+            links?: components["schemas"]["TouchedView"] | null;
         };
         PrimaryDomain: {
             domain: string;
@@ -7635,8 +7999,12 @@ export interface components {
             detail?: string | null;
             /** @description The parts of the request at fault, where it is not the request as a whole. */
             errors?: components["schemas"]["Fault"][];
+            /** @description The level that says so: `operator`, `tenant` or `place`; absent where it is the default. */
+            origin?: string | null;
             /** @description The permission the caller lacks (type `forbidden`). */
             permission?: string | null;
+            /** @description The policy that does not allow it (type `policy`). */
+            policy?: string | null;
             /** @description The service that is switched off (type `service-off`). */
             service?: string | null;
             /** Format: int32 */
@@ -8185,6 +8553,12 @@ export interface components {
         Secret: {
             client_secret: string;
         };
+        /** @description How safe the tenant's settings are. */
+        SecurityView: {
+            /** @description Who has a role in the tenant, and so may do more than others. */
+            administrators: components["schemas"]["AdministratorView"][];
+            hints: components["schemas"]["HintView"][];
+        };
         /** @description An account that may not send. */
         SendingBlockView: {
             account: string;
@@ -8374,6 +8748,30 @@ export interface components {
             /** @description The language of the emails kernoid writes to accounts that chose none – `en` or `de`; null for English. */
             language?: string | null;
         };
+        /** @description A link into the files of the tenant. */
+        TenantLinkView: {
+            /** @description The policy that closes it; null also where it ended as it was made to. */
+            closed_by?: string | null;
+            created_at: components["schemas"]["DateTime"];
+            created_by: string;
+            /** @description It opens a directory, not a file. */
+            directory: boolean;
+            drive: boolean;
+            ends_at?: components["schemas"]["DateTime"] | null;
+            expires_at?: components["schemas"]["DateTime"] | null;
+            id: string;
+            may_add: boolean;
+            may_download: boolean;
+            may_read: boolean;
+            /** @description The name of what it opens – only in a drive; what people call their own files is not told. */
+            name?: string | null;
+            /** @description Whether it opens by the policies in force. */
+            open: boolean;
+            /** @description The account or drive whose files it leads into. */
+            owner: string;
+            owner_name: string;
+            password: boolean;
+        };
         TenantPolicy: {
             /**
              * Format: int32
@@ -8428,6 +8826,34 @@ export interface components {
             secret: string;
             /** @description `otpauth://` URI for a QR code. */
             uri: string;
+        };
+        /** @description How many links a change touches. */
+        TouchedView: {
+            /**
+             * Format: int64
+             * @description Open now, and closed then.
+             */
+            closed: number;
+            /**
+             * Format: int64
+             * @description Let people do less.
+             */
+            narrowed: number;
+            /**
+             * Format: int64
+             * @description Closed now, and open then.
+             */
+            opened: number;
+            /**
+             * Format: int64
+             * @description End earlier.
+             */
+            shortened: number;
+        };
+        /** @description What a policy might be set to. */
+        TriedPolicy: {
+            /** @description As for setting it; left out: what taking the setting back would mean. */
+            value?: unknown;
         };
         /** @description What a trust configuration says (KPR 0022, 9.1). */
         TrustBody: {
@@ -16755,6 +17181,194 @@ export interface operations {
             503: components["responses"]["ServiceUnavailable"];
         };
     };
+    get_v1_instance_policies: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_PolicyView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    get_v1_instance_policies_name: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    put_v1_instance_policies_name: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPolicy"];
+            };
+        };
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    delete_v1_instance_policies_name: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    post_v1_instance_policies_name_preview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Within 24 hours, the same request with the same key gets the first answer again. */
+                "idempotency-key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TriedPolicy"];
+            };
+        };
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
     put_v1_instance_primary_domain: {
         parameters: {
             query?: never;
@@ -17985,6 +18599,15 @@ export interface operations {
                     "application/json": components["schemas"]["PasswordRequired"];
                 };
             };
+            /** @description the link does not let people save files, and a browser does not show this one */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description no such link or file */
             404: {
                 headers: {
@@ -18444,6 +19067,90 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    put_v1_policies_declarations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Declarations"];
+            };
+        };
+        responses: {
+            /** @description It is done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            /** @description another program has the name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    get_v1_policies_effective: {
+        parameters: {
+            query: {
+                /** @description The tenant: the project's own, or one that was granted it. */
+                tenant: string;
+                /** @description One file store or space of it: `store:<id>` or `space:<id>`. */
+                place?: string;
+                /** @description With `If-None-Match`: waits so many seconds, at most 25, for a change before it answers `304`. */
+                wait?: number;
+            };
+            header?: {
+                /** @description the `ETag` of the answer the program has */
+                "If-None-Match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveView"];
+                };
+            };
+            /** @description nothing changed */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -23021,6 +23728,71 @@ export interface operations {
             503: components["responses"]["ServiceUnavailable"];
         };
     };
+    get_v1_tenant_links: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_TenantLinkView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    delete_v1_tenant_links_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
     get_v1_tenant_login_policy: {
         parameters: {
             query?: never;
@@ -23480,6 +24252,220 @@ export interface operations {
             503: components["responses"]["ServiceUnavailable"];
         };
     };
+    get_v1_tenant_policies: {
+        parameters: {
+            query?: {
+                /** @description One file store or space of the tenant instead of all of it: `store:<id of the account or drive>` or `space:<id>`. */
+                place?: string;
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_PolicyView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    get_v1_tenant_policies_name: {
+        parameters: {
+            query?: {
+                /** @description One file store or space of the tenant instead of all of it: `store:<id of the account or drive>` or `space:<id>`. */
+                place?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    put_v1_tenant_policies_name: {
+        parameters: {
+            query?: {
+                /** @description One file store or space of the tenant instead of all of it: `store:<id of the account or drive>` or `space:<id>`. */
+                place?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPolicy"];
+            };
+        };
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    delete_v1_tenant_policies_name: {
+        parameters: {
+            query?: {
+                /** @description One file store or space of the tenant instead of all of it: `store:<id of the account or drive>` or `space:<id>`. */
+                place?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    post_v1_tenant_policies_name_preview: {
+        parameters: {
+            query?: {
+                /** @description One file store or space of the tenant instead of all of it: `store:<id of the account or drive>` or `space:<id>`. */
+                place?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description Within 24 hours, the same request with the same key gets the first answer again. */
+                "idempotency-key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TriedPolicy"];
+            };
+        };
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
     put_v1_tenant_policy: {
         parameters: {
             query?: never;
@@ -23607,6 +24593,36 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    get_v1_tenant_security: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };
