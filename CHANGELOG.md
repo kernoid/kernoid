@@ -49,7 +49,10 @@ Update all devices of a space: an earlier version goes along with false times as
   meetings and links attached to events and tasks are opened by a button.
 - **The original view of an email** is written anew by the server from the elements and styles it knows. Drawings (SVG) in mail
   are no longer shown, and embedded images count towards the limit each time they are shown.
-- **Downloads are shown in place** (`inline=1`) only if they are images, sound, video, PDF or plain text; anything else is saved.
+- **Downloads are shown in place** (`inline=1`) only if they are of the usual types of images, sound and video, PDF or plain text;
+  anything else is saved.
+- **The `Content-Type` of a download** is written anew, over JMAP, links and WebDAV: one type, for text with its charset and without
+  other parameters. What is not one type is sent as `application/octet-stream`.
 
 ### Fixed
 

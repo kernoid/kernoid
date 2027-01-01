@@ -311,6 +311,7 @@ async fn drives_are_administered_and_reached_over_webdav(pool: PgPool) {
     assert_eq!(text(&app, refused).await.0, StatusCode::BAD_GATEWAY);
 }
 
+#[allow(clippy::disallowed_methods)] // a test's fixture
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn links_open_files_to_anyone_who_has_them(pool: PgPool) {
     let (app, _alice_id, bob_id) = setup(&pool).await;
@@ -383,6 +384,22 @@ async fn links_open_files_to_anyone_who_has_them(pool: PgPool) {
     let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).unwrap_or_default().to_owned();
     assert!(header("content-disposition").contains("filename*=UTF-8''a%20t%C3%A4xt.txt"), "{headers:?}");
     assert_eq!(header("x-content-type-options"), "nosniff");
+    // A type stored before types were checked is written anew here too.
+    for (stored, sent, shown) in [
+        ("text/plain;,image/svg+xml", "application/octet-stream", "attachment; "),
+        ("image/png, text/html", "application/octet-stream", "attachment; "),
+        ("Image/PNG; a=b", "image/png", "inline; "),
+    ] {
+        for stores in [
+            "UPDATE file_contents SET media_type = $1",
+            "UPDATE file_nodes SET media_type = $1 WHERE node_type = 'file'",
+        ] {
+            sqlx::query(stores).bind(stored).execute(&pool).await.unwrap();
+        }
+        let (status, headers, _) = text(&app, download(&open, &file, "&inline=1")).await;
+        assert_eq!((status, headers["content-type"].to_str().unwrap()), (StatusCode::OK, sent));
+        assert!(headers["content-disposition"].to_str().unwrap().starts_with(shown), "{stored}: {headers:?}");
+    }
     assert_eq!(text(&app, download(&open, &secret, "")).await.0, StatusCode::NOT_FOUND);
     let outside = format!("/v1/links/{open}/nodes?parent={}", secret.as_str().unwrap());
     assert_eq!(anyone.status("GET", &outside, None).await, 404);

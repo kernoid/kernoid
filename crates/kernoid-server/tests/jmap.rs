@@ -466,6 +466,27 @@ async fn an_email_is_viewed_as_laid_out_in_a_sandbox(pool: PgPool) {
         let disposition = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
         assert!(disposition.starts_with(shown), "{query}: {disposition}");
     }
+
+    // The type is read strictly and written anew, also where it comes with the question.
+    for (asked, sent, shown) in [
+        ("image/png,%20text/html", "application/octet-stream", false),
+        ("image/png;%20a=b,%20text/html", "application/octet-stream", false),
+        ("text/plain;%20charset=utf-8,%20text/html", "application/octet-stream", false),
+        ("text/plain;,image/svg%2Bxml", "application/octet-stream", false),
+        ("application/pdf,text/html", "application/octet-stream", false),
+        ("text/plain;%20charset=UTF-8;%20a=b", "text/plain; charset=utf-8", true),
+        ("application/pdf;%20a=b", "application/pdf", true),
+        ("audio/mpegurl", "audio/mpegurl", false),
+    ] {
+        let uri = format!("/jmap/download/{account}/{image}/x?inline=1&accept={asked}");
+        let (status, headers, _) = send(&app, get(&uri, Some(&auth))).await;
+        assert_eq!((status, headers[header::CONTENT_TYPE].to_str().unwrap()), (StatusCode::OK, sent), "{asked}");
+        let disposition = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
+        assert!(disposition.starts_with(if shown { "inline; " } else { "attachment; " }), "{asked}: {disposition}");
+        // Only a PDF is without the sandbox.
+        let policy = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        assert_eq!(policy.contains("sandbox"), sent != "application/pdf", "{asked}: {policy}");
+    }
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

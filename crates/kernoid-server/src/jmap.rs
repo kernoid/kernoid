@@ -27,7 +27,7 @@ use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::{AppState, Client, Problem, instance::of_request, jmap_watch::Watcher};
+use crate::{AppState, Client, Problem, instance::of_request, jmap_watch::Watcher, media_type::MediaType};
 
 /// The JMAP of this installation; absent where kernoid handles no mail and no files.
 #[allow(clippy::result_large_err, reason = "the error is the finished answer, built once on the error path")]
@@ -370,23 +370,17 @@ pub(crate) fn byte_range(headers: &HeaderMap) -> Option<(u64, Option<u64>)> {
 
 /// What a downloaded blob may do in the browser. Its type comes from whoever stored it, and it is served from the
 /// instance's origin: an HTML or SVG file opened directly would run its scripts there. So the browser takes the type
-/// as given (`nosniff`) and treats the content as a sandboxed document of its own origin – except a PDF, which the
+/// as sent (`nosniff`) and treats the content as a sandboxed document of its own origin – except a PDF, which the
 /// browsers' viewers refuse in a sandbox, and which the web app shows in a frame of the same origin.
 const DOWNLOAD_POLICY: &str = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'";
 /// The PDF viewers of browsers are plugins: `default-src 'none'` (and so `object-src`) would block them.
 const PDF_POLICY: &str = "frame-ancestors 'self'";
 
-/// How a download may be shown where it was asked to be (`inline=1`): in place if it is an image, sound, video, PDF or
-/// plain text. A page – HTML, SVG, other XML – is only saved: whoever wrote it does not show pages at this server's
-/// address. An `<img>` shows an SVG either way.
+/// How a download may be shown where it was asked to be (`inline=1`): in place if it is of one of the types of images,
+/// sounds, videos, PDF or plain text in `media_type.rs`. A page – HTML, SVG, other XML – is only saved: whoever wrote it
+/// does not show pages at this server's address. An `<img>` shows an SVG either way.
 pub(crate) fn disposition(inline: Option<&str>, kind: &str) -> &'static str {
-    let kind = kind.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
-    let shown = match kind.split_once('/') {
-        Some(("image" | "audio" | "video", kind)) => !kind.contains("xml") && !kind.contains("svg"),
-        Some(("application", "pdf") | ("text", "plain")) => true,
-        _ => false,
-    };
-    if inline == Some("1") && shown { "inline" } else { "attachment" }
+    if inline == Some("1") && MediaType::read(kind).shown() { "inline" } else { "attachment" }
 }
 
 /// An email shown as its sender laid it out (`/jmap/view`): its own styles, embedded images – nothing else. No scripts,
@@ -446,19 +440,17 @@ pub(crate) async fn download_response(download: kernoid_jmap::Download, ranged: 
     }
     response.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(length));
     response.headers_mut().insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    let kind = MediaType::read(download.kind.as_deref().unwrap_or_default());
     // Whoever asks may say more; without a word a browser would show a page opened by its address.
-    if disposition(Some("1"), download.kind.as_deref().unwrap_or_default()) == "attachment" {
+    if !kind.shown() {
         response.headers_mut().insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
     }
-    let pdf = download.kind.as_deref().is_some_and(|kind| kind.eq_ignore_ascii_case("application/pdf"));
-    if let Some(kind) = download.kind.and_then(|kind| HeaderValue::from_str(&kind).ok()) {
-        response.headers_mut().insert(header::CONTENT_TYPE, kind);
-    }
+    response.headers_mut().insert(header::CONTENT_TYPE, kind.header());
     let headers = response.headers_mut();
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(if pdf { PDF_POLICY } else { DOWNLOAD_POLICY }),
+        HeaderValue::from_static(if kind.is_pdf() { PDF_POLICY } else { DOWNLOAD_POLICY }),
     );
     response
 }

@@ -52,6 +52,7 @@ mod mail_admin;
 pub mod mail_dns;
 #[cfg(feature = "data")]
 mod mail_settings;
+mod media_type;
 pub mod metrics;
 mod mfa;
 mod module_sessions;

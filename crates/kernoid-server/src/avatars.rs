@@ -15,7 +15,7 @@ use axum::{
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::{AppState, CurrentInstance, Problem, sessions::SessionToken, sessions::problem};
+use crate::{AppState, CurrentInstance, Problem, media_type::MediaType, sessions::SessionToken, sessions::problem};
 
 /// The largest picture taken: enough for a sharp square photo, small enough for lists.
 const MAX_SIZE: usize = 1024 * 1024;
@@ -138,9 +138,7 @@ pub(crate) async fn get(
     };
     let mut response = content.into_response();
     let headers = response.headers_mut();
-    if let Ok(value) = HeaderValue::from_str(&row.media_type) {
-        headers.insert(header::CONTENT_TYPE, value);
-    }
+    headers.insert(header::CONTENT_TYPE, MediaType::read(&row.media_type).header());
     if let Ok(value) = HeaderValue::from_str(&format!("\"{}\"", row.version)) {
         headers.insert(header::ETAG, value);
     }
