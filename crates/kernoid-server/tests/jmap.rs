@@ -955,6 +955,59 @@ async fn open_streams_do_not_hold_up_a_shutdown(pool: PgPool) {
     }
 }
 
+/// A stream outlasts a database that cannot be asked for a while: what moved meanwhile is told afterwards, without another
+/// change, and a login that ended meanwhile ends it then.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+#[allow(clippy::disallowed_methods)] // tables that are gone for a while
+async fn a_stream_outlasts_errors_of_the_database(pool: PgPool) {
+    let (app, app_password) = app(&pool).await;
+    let (token, _) = access_token(&pool, "listens", &["urn:kernoid:data"]).await;
+    let account: uuid::Uuid = sqlx::query_scalar("SELECT id FROM accounts").fetch_one(&pool).await.unwrap();
+    let request = get("/jmap/eventsource?types=Mailbox,TaskAlert&closeafter=no&ping=0", Some(&token));
+    let mut stream = app.clone().oneshot(request).await.unwrap().into_body();
+    assert_eq!(next_event(&mut stream).await.0, "state");
+    // The stream's login cannot be looked up; that of the program that makes the change can.
+    let run = async |sql: &'static str| {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    };
+    let quiet = async |stream: &mut Body| {
+        let told = tokio::time::timeout(std::time::Duration::from_millis(500), stream.frame()).await;
+        assert!(told.is_err(), "neither told nor ended: {told:?}");
+    };
+
+    run("ALTER TABLE access_tokens RENAME TO access_tokens_gone").await;
+    let create = json!({
+        "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+        "methodCalls": [["Mailbox/set", { "accountId": account, "create": { "n": { "name": "Projects" } } }, "a"]],
+    });
+    let create = Request::post("/jmap/api")
+        .header("host", HOST)
+        .header(header::AUTHORIZATION, basic("alice@firma.de", &app_password))
+        .header("content-type", "application/json")
+        .body(Body::from(create.to_string()))
+        .unwrap();
+    let (status, _, body) = send(&app, create).await;
+    assert!(status == StatusCode::OK && body.contains("\"created\""), "{body}");
+    quiet(&mut stream).await;
+    // Nor is anything else told while nobody knows whether the login stands.
+    let alert = json!({ "@type": "TaskAlert", "accountId": account, "taskId": "t", "alertId": "a" });
+    assert!(kernoid_store::feed::tell(&mut pool.acquire().await.unwrap(), account, &alert).await.unwrap());
+    quiet(&mut stream).await;
+    run("ALTER TABLE access_tokens_gone RENAME TO access_tokens").await;
+    let (event, told) = next_event(&mut stream).await;
+    assert_eq!(event, "state");
+    assert!(told["changed"][account.to_string()]["Mailbox"].is_string(), "{told}");
+    assert_eq!(next_event(&mut stream).await, ("taskAlert".to_owned(), alert));
+
+    run("ALTER TABLE access_tokens RENAME TO access_tokens_gone").await;
+    kernoid_store::feed::publish(&mut pool.acquire().await.unwrap(), account).await.unwrap();
+    quiet(&mut stream).await;
+    run("UPDATE access_tokens_gone SET expires_at = now()").await;
+    run("ALTER TABLE access_tokens_gone RENAME TO access_tokens").await;
+    let end = tokio::time::timeout(std::time::Duration::from_secs(10), stream.frame()).await;
+    assert!(end.expect("it ends with the next look").is_none());
+}
+
 /// A stream ends with the login it was opened with – a session that logged out, a token that was revoked or ran out, an
 /// app password that was removed –, and with no other.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

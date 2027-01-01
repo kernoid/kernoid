@@ -24,6 +24,8 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ### Fixed
 
+- **JMAP: push streams outlast an error of the database.** The event stream and the WebSocket stay open and look again after a
+  second, then ever more rarely, up to once a minute; what moved meanwhile is told then. They were closed before.
 - **A device that waits to join a space may ask again when 20 requests wait**: after a break its relay refused it with 429,
   although it had its place.
 

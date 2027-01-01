@@ -81,6 +81,21 @@ async fn versions_follow_each_other() {
     schema.done().await;
 }
 
+/// Whether a plan sorts objects. Tuples may be sorted, to find double ones.
+fn sorts_objects(plan: &str) -> bool {
+    let mut keys = plan.lines().filter_map(|line| line.trim().strip_prefix("Sort Key: "));
+    keys.any(|key| !key.trim_start_matches('(').starts_with("unnest"))
+}
+
+/// PostgreSQL 18.7 names the keys of the same plan otherwise than 18.6.
+#[test]
+fn sorted_tuples_are_told_from_sorted_objects() {
+    assert!(!sorts_objects("  ->  Sort\n        Sort Key: unnest, unnest_1\n"));
+    assert!(!sorts_objects("  ->  Sort\n        Sort Key: ((unnest.unnest)::text) COLLATE \"C\", unnest.unnest_1\n"));
+    assert!(sorts_objects("Sort\n  Sort Key: queue, due\n"));
+    assert!(sorts_objects("Sort\n  Sort Key: due\n  ->  Sort\n        Sort Key: unnest\n"));
+}
+
 #[tokio::test]
 async fn postgres_reads_by_the_index() {
     let Some(schema) = Schema::new().await else { return };
@@ -97,9 +112,7 @@ async fn postgres_reads_by_the_index() {
         let plan = postgres.explain(&op).await.unwrap();
         println!("{name}:\n{plan}\n");
         assert!(plan.contains(index), "{name}: {plan}");
-        // Tuples may be sorted to find double ones; objects are not.
-        let sorts = plan.contains("Sort") && !plan.contains("Sort Key: unnest");
-        assert!(!sorts && !plan.contains("Seq Scan"), "{name}: {plan}");
+        assert!(!sorts_objects(&plan) && !plan.contains("Seq Scan"), "{name}: {plan}");
     }
     schema.done().await;
 }

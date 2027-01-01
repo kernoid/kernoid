@@ -3,6 +3,8 @@
 //! the states of all it reaches, then whatever moved. What is shared with the caller is read again with every change it
 //! may hear of and once a minute, so that a new share is heard of and a withdrawn one is not; a login that
 //! ended – logged out, revoked, run out – and an account that is deactivated or loses JMAP's services end the stream.
+//! While the database cannot be asked, the stream stays and tells nothing – whether the login still stands is not known
+//! either –, and what moved meanwhile is told afterwards.
 
 use std::{collections::BTreeSet, time::Duration};
 
@@ -25,6 +27,8 @@ use crate::jmap::Callers;
 
 /// How often the caller and what is shared with it are read again without a change.
 const AGAIN: Duration = Duration::from_secs(60);
+/// How long after a look that failed the next one is made; twice as long after each more, up to [`AGAIN`].
+const RETRY: Duration = Duration::from_secs(1);
 
 /// One listening client.
 pub(crate) struct Watcher {
@@ -45,6 +49,8 @@ pub(crate) struct Watcher {
     /// The first change is sent even if it says nothing: the client knows then that it is heard.
     first: bool,
     read: Instant,
+    /// After looks that failed: when the next one is made, and how long is waited after that one.
+    retry: Option<(Instant, Duration)>,
 }
 
 enum Look {
@@ -70,6 +76,7 @@ impl Watcher {
             all: true,
             first: true,
             read: Instant::now(),
+            retry: None,
         }
     }
 
@@ -93,6 +100,10 @@ impl Watcher {
                     () = tokio::time::sleep_until(self.read + AGAIN) => self.all = true,
                 }
             }
+            // What is heard meanwhile waits in the receivers; if it gets too much for them, all is looked at.
+            if let Some((at, _)) = self.retry {
+                tokio::time::sleep_until(at).await;
+            }
             loop {
                 match self.receiver.try_recv() {
                     Ok(account) => self.heard(account),
@@ -105,8 +116,9 @@ impl Watcher {
                 Ok(Look::Same) => {}
                 Ok(Look::Gone) => return None,
                 Err(error) => {
-                    tracing::warn!(%error, account = %self.caller.account, "JMAP: the states to tell");
-                    return None;
+                    let wait = self.retry.map_or(RETRY, |(_, next)| next);
+                    self.retry = Some((Instant::now() + wait, (wait * 2).min(AGAIN)));
+                    tracing::warn!(%error, account = %self.caller.account, ?wait, "JMAP: the states to tell");
                 }
             }
         }
@@ -138,6 +150,7 @@ impl Watcher {
         (self.caller, self.reach, self.read) = (caller, reach, Instant::now());
         self.changed.clear();
         self.all = false;
+        self.retry = None;
         let first = std::mem::take(&mut self.first);
         Ok(if first || !change.is_empty() { Look::Moved(change.change()) } else { Look::Same })
     }
