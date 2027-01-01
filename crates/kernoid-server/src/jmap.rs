@@ -376,6 +376,19 @@ const DOWNLOAD_POLICY: &str = "sandbox; default-src 'none'; img-src 'self' data:
 /// The PDF viewers of browsers are plugins: `default-src 'none'` (and so `object-src`) would block them.
 const PDF_POLICY: &str = "frame-ancestors 'self'";
 
+/// How a download may be shown where it was asked to be (`inline=1`): in place if it is an image, sound, video, PDF or
+/// plain text. A page – HTML, SVG, other XML – is only saved: whoever wrote it does not show pages at this server's
+/// address. An `<img>` shows an SVG either way.
+pub(crate) fn disposition(inline: Option<&str>, kind: &str) -> &'static str {
+    let kind = kind.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    let shown = match kind.split_once('/') {
+        Some(("image" | "audio" | "video", kind)) => !kind.contains("xml") && !kind.contains("svg"),
+        Some(("application", "pdf") | ("text", "plain")) => true,
+        _ => false,
+    };
+    if inline == Some("1") && shown { "inline" } else { "attachment" }
+}
+
 /// An email shown as its sender laid it out (`/jmap/view`): its own styles, embedded images – nothing else. No scripts,
 /// forms or plugins (sandbox), nothing loaded from elsewhere – no remote images, so no tracking –, framed only by the
 /// web app; links open outside the frame.
@@ -433,6 +446,10 @@ pub(crate) async fn download_response(download: kernoid_jmap::Download, ranged: 
     }
     response.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(length));
     response.headers_mut().insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    // Whoever asks may say more; without a word a browser would show a page opened by its address.
+    if disposition(Some("1"), download.kind.as_deref().unwrap_or_default()) == "attachment" {
+        response.headers_mut().insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
+    }
     let pdf = download.kind.as_deref().is_some_and(|kind| kind.eq_ignore_ascii_case("application/pdf"));
     if let Some(kind) = download.kind.and_then(|kind| HeaderValue::from_str(&kind).ok()) {
         response.headers_mut().insert(header::CONTENT_TYPE, kind);
@@ -548,7 +565,9 @@ pub(crate) async fn download(
                 }
                 return response;
             }
-            download.kind = Some(query.accept.or(download.kind).unwrap_or_else(|| "application/octet-stream".into()));
+            let kind = query.accept.or(download.kind).unwrap_or_else(|| "application/octet-stream".into());
+            let disposition = disposition(query.inline.as_deref(), &kind);
+            download.kind = Some(kind);
             let mut response = download_response(download, range.is_some()).await;
             if !response.status().is_success() {
                 return response;
@@ -556,7 +575,6 @@ pub(crate) async fn download(
             // The name as the client gave it, quoted; only printable ASCII, so that it cannot break the header. With
             // `inline=1` the browser shows it in place (the web app's viewer) – under the download's sandbox policy.
             let name: String = name.chars().filter(|c| c.is_ascii_graphic() && *c != '"' && *c != '\\').collect();
-            let disposition = if query.inline.as_deref() == Some("1") { "inline" } else { "attachment" };
             if let Ok(disposition) = HeaderValue::from_str(&format!("{disposition}; filename=\"{name}\"")) {
                 response.headers_mut().insert(header::CONTENT_DISPOSITION, disposition);
             }

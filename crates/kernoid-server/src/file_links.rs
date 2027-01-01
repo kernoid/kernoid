@@ -297,7 +297,7 @@ pub(crate) async fn download(
     }
     let ascii: String = name.chars().filter(|c| c.is_ascii_graphic() && *c != '"' && *c != '\\').collect();
     let encoded = kernoid_codec::percent::encode(name, &kernoid_codec::percent::FORM);
-    let disposition = if query.inline.as_deref() == Some("1") { "inline" } else { "attachment" };
+    let disposition = crate::jmap::disposition(query.inline.as_deref(), &readable.info.media_type);
     if let Ok(value) =
         HeaderValue::from_str(&format!("{disposition}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"))
     {

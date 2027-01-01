@@ -437,7 +437,8 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   KPR 0019.
 - **VacationResponse** (RFC 8621, 8) reads and changes the account's vacation response (9.1).
 - **Original view:** `/jmap/view/{account}/{blob}` serves an HTML email as its sender laid it out, as a page of its
-  own in a sandbox: its styles and embedded images, no scripts, no forms, nothing loaded from elsewhere.
+  own in a sandbox: its styles and embedded images, no scripts, no forms, nothing loaded from elsewhere. The server MUST
+  write the page anew from elements and attributes it knows. Links lead to a page of the web app first, which says where they go.
 
 ### 11.2 IMAP
 

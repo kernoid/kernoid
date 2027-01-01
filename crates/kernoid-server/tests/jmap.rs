@@ -387,7 +387,7 @@ async fn an_email_is_viewed_as_laid_out_in_a_sandbox(pool: PgPool) {
         .to_owned();
     let raw = "From: news@example.org\r\nTo: alice@firma.de\r\nSubject: News\r\nMIME-Version: 1.0\r\n\
         Content-Type: multipart/related; boundary=b\r\n\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
-        <style>p{color:red}</style><p>Hi <img src=\"cid:logo@x\"></p><script>alert(1)</script>\r\n\
+        <style>p{color:red}</style><link rel=preconnect href=https://x.example><p>Hi <img src=\"cid:logo@x\"></p><script>alert(1)</script>\r\n\
         --b\r\nContent-Type: image/png\r\nContent-ID: <logo@x>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--b--\r\n";
     let upload = Request::post(format!("/jmap/upload/{account}/"))
         .header("host", HOST)
@@ -440,6 +440,8 @@ async fn an_email_is_viewed_as_laid_out_in_a_sandbox(pool: PgPool) {
         page.contains("<style>p{color:red}</style>") && page.contains("src=\"data:image/png;base64,iVBORw0KGgo=\""),
         "{page}"
     );
+    // Of what leads elsewhere by itself, nothing is in the page.
+    assert!(!page.contains("x.example") && !page.contains("<script"), "{page}");
 
     // Only a reader of the email; only an HTML part.
     let (status, _, _) = send(&app, get(&format!("/jmap/view/{account}/{part}"), None)).await;
@@ -447,6 +449,23 @@ async fn an_email_is_viewed_as_laid_out_in_a_sandbox(pool: PgPool) {
     let image = part.rsplit_once('-').map(|(email, _)| format!("{email}-2")).unwrap();
     let (status, _, _) = send(&app, get(&format!("/jmap/view/{account}/{image}"), Some(&auth))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // By the address of its download a page is saved, not shown, whatever is asked; an image is shown.
+    for (blob, query, shown) in [
+        (&part, "", "attachment"),
+        (&part, "?inline=1", "attachment; "),
+        (&part, "?inline=1&accept=Text/HTML;%20charset=utf-8", "attachment; "),
+        (&part, "?inline=1&accept=image/svg%2Bxml", "attachment; "),
+        (&part, "?inline=1&accept=application/xhtml%2Bxml", "attachment; "),
+        (&image, "?inline=1&accept=image/png", "inline; "),
+        (&image, "?accept=image/png", "attachment; "),
+    ] {
+        let (status, headers, _) =
+            send(&app, get(&format!("/jmap/download/{account}/{blob}/x{query}"), Some(&auth))).await;
+        assert_eq!(status, StatusCode::OK);
+        let disposition = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
+        assert!(disposition.starts_with(shown), "{query}: {disposition}");
+    }
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

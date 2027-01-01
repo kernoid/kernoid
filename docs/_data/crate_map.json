@@ -1439,6 +1439,7 @@
     "kernoid-files",
     "kernoid-groupware",
     "kernoid-mail",
+    "kernoid-markup",
     "kernoid-mime",
     "kernoid-pim",
     "kernoid-platform",
@@ -1641,7 +1642,7 @@
     {
      "name": "html",
      "enables": [],
-     "note": "HTML as plain text, from the HTML standard's syntax, linear on any input (`kernoid_markup::html`)."
+     "note": "HTML as plain text, and HTML of others made safe to show, from the HTML standard's syntax, linear on any input (`kernoid_markup::html`)."
     },
     {
      "name": "markdown",

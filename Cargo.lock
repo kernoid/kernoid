@@ -2507,6 +2507,7 @@ dependencies = [
  "kernoid-files",
  "kernoid-groupware",
  "kernoid-mail",
+ "kernoid-markup",
  "kernoid-mime",
  "kernoid-pim",
  "kernoid-platform",

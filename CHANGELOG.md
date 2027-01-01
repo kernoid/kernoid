@@ -26,6 +26,9 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 - **Links in mail lead to a page that says where they go** (web app, both views), as the apps ask before they open one. Video
   meetings and links attached to events and tasks are opened by a button.
+- **The original view of an email** is written anew by the server from the elements and styles it knows. Drawings (SVG) in mail
+  are no longer shown, and embedded images count towards the limit each time they are shown.
+- **Downloads are shown in place** (`inline=1`) only if they are images, sound, video, PDF or plain text; anything else is saved.
 
 ### Fixed
 

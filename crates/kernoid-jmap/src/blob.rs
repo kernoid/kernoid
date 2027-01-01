@@ -2,8 +2,11 @@
 //! Blobs (RFC 8620, 6): an email's raw message (`m-…`), one of its parts (`p-…-n`), an upload (`u-…`), the
 //! content of a file (`f-…`, KPR 0005, 8), or what is attached to events, tasks and contacts (`a-…`, `i-…`, KPR 0004, 20).
 
+use std::collections::HashMap;
+
 use bytes::Bytes;
 use futures_util::{Stream, stream};
+use kernoid_markup::html::to_safe_html;
 use kernoid_mime::{Kind, Message, PartRef};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -120,42 +123,47 @@ pub(crate) fn part_content(raw: &[u8], index: usize) -> Option<Bytes> {
     Some(Bytes::from(content(&part).into_owned()))
 }
 
-/// The largest embedded image an email's view takes, and all of them together.
+/// The largest embedded image an email's view takes, and all of them together – each as often as it is shown.
 const MAX_EMBEDDED: usize = 5 * 1024 * 1024;
 const MAX_EMBEDDED_ALL: usize = 20 * 1024 * 1024;
 
-/// An email's HTML part as a page of its own, for the original view: its text, the images it embeds (`cid:`) as
-/// `data:` URLs, links opening outside the frame. The server sends it with a policy that runs nothing, sends nothing
-/// and loads nothing from elsewhere – a sandbox without scripts or forms.
+/// The web app's page that says where a link leads, and goes there when asked to: `leave.html#<address>`. The fragment
+/// stays in the browser.
+const LEAVE: &str = "/app/leave.html#";
+
+/// An email's HTML part as a page of its own, for the original view: its text, structure and styles, the images it
+/// embeds (`cid:`) as `data:` URLs, links by way of [`LEAVE`]. Nothing else of it reaches the browser
+/// (`kernoid_markup::html::to_safe_html`); the server also sends a policy that runs nothing and loads nothing.
 fn email_view(raw: &[u8], index: usize) -> Option<String> {
     let message = Message::parse(raw)?;
     let part = part_at(&message, index)?;
     if part.kind() != Kind::Html {
         return None;
     }
-    let mut html = part.text()?.into_owned();
-    let mut budget = MAX_EMBEDDED_ALL;
+    let html = part.text()?;
+    let mut embedded = HashMap::new();
     for part in message.root().parts() {
-        let (Some(id), Kind::Binary | Kind::InlineBinary) = (part.content_id(), part.kind()) else {
-            continue;
-        };
-        let bytes = part.decoded();
-        let kind = part.content_type().map(|kind| match kind.subtype() {
-            Some(sub) => format!("{}/{sub}", kind.ctype()),
-            None => kind.ctype().to_owned(),
-        });
-        let Some(kind) = kind.filter(|kind| kind.starts_with("image/")) else { continue };
-        if bytes.len() > MAX_EMBEDDED || bytes.len() > budget {
-            continue;
-        }
-        let reference = format!("cid:{}", id.trim_start_matches('<').trim_end_matches('>'));
-        if html.contains(&reference) {
-            budget -= bytes.len();
-            let data = format!("data:{kind};base64,{}", kernoid_codec::base64::STANDARD.encode(&bytes));
-            html = html.replace(&reference, &data);
+        if let (Some(id), Kind::Binary | Kind::InlineBinary) = (part.content_id(), part.kind()) {
+            embedded.entry(id.trim_start_matches('<').trim_end_matches('>').to_owned()).or_insert(part);
         }
     }
-    Some(format!("<meta charset=\"utf-8\"><base target=\"_blank\">{html}"))
+    let mut budget = MAX_EMBEDDED_ALL;
+    let mut image = |address: &str| {
+        let (scheme, id) = address.split_at_checked(4)?;
+        let part = embedded.get(id).filter(|_| scheme.eq_ignore_ascii_case("cid:"))?;
+        let kind = part.content_type()?;
+        let bytes = part.decoded();
+        if bytes.len() > MAX_EMBEDDED {
+            return None;
+        }
+        budget = budget.checked_sub(bytes.len())?;
+        let data = kernoid_codec::base64::STANDARD.encode(&bytes);
+        Some(format!("data:{}/{};base64,{data}", kind.ctype(), kind.subtype()?))
+    };
+    let mut link = |address: &str| {
+        Some(format!("{LEAVE}{}", kernoid_codec::percent::encode(address, &kernoid_codec::percent::FORM)))
+    };
+    Some(format!("<meta charset=\"utf-8\">{}", to_safe_html(&html, &mut link, &mut image)))
 }
 
 /// A blob to send, as it is read: from byte `start` to `end` (exclusive) of `size`.
@@ -456,12 +464,38 @@ mod tests {
             --b\r\nContent-Type: image/png\r\nContent-ID: <logo@x>\r\nContent-Transfer-Encoding: base64\r\n\r\n\
             iVBORw0KGgo=\r\n--b--\r\n";
         let view = email_view(raw.as_bytes(), 1).unwrap();
-        assert!(view.starts_with("<meta charset=\"utf-8\"><base target=\"_blank\">"), "{view}");
-        assert!(view.contains("style=\"color:red\">Grüße"), "{view}");
-        assert!(view.contains("src=\"data:image/png;base64,iVBORw0KGgo=\""), "{view}");
-        // Remote images stay as they are: the page's policy does not load them.
-        assert!(view.contains("https://tracker.example/p.gif"));
+        assert_eq!(
+            view.trim_end(),
+            "<meta charset=\"utf-8\"><p style=\"color:red\">Grüße <img src=\"data:image/png;base64,iVBORw0KGgo=\"> <img></p>"
+        );
         assert_eq!(email_view(raw.as_bytes(), 2), None, "not an HTML part");
+    }
+
+    #[test]
+    fn the_view_of_an_html_part_leads_nowhere_by_itself() {
+        let raw = "From: a@x.example\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+            <link rel=preconnect href=https://x.example><iframe srcdoc=\"<link rel=preconnect href=https://x.example>\"></iframe>\
+            <style>@import 'https://x.example';</style><a href=\"https://x.example/ä?a=1&amp;b=2\" title=Bank>x</a>";
+        assert_eq!(
+            email_view(raw.as_bytes(), 0).unwrap(),
+            "<meta charset=\"utf-8\"><style>@none \"\";</style>\
+             <a href=\"/app/leave.html#https%3A%2F%2Fx.example%2F%C3%A4%3Fa%3D1%26b%3D2\" title=\"https://x.example/ä?a=1&amp;b=2\" \
+             target=\"_blank\" rel=\"noopener noreferrer nofollow\">x</a>"
+        );
+    }
+
+    /// An image shown many times counts each time: a small email must not become a page of gigabytes.
+    #[test]
+    fn embedded_images_are_limited_together() {
+        let image = kernoid_codec::base64::STANDARD.encode(vec![0; 3 * 1024 * 1024]);
+        let raw = format!(
+            "MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n\
+             {}\r\n--b\r\nContent-Type: image/png\r\nContent-ID: <i@x>\r\nContent-Transfer-Encoding: base64\r\n\r\n{image}\r\n--b--\r\n",
+            "<img src=\"cid:i@x\">".repeat(50)
+        );
+        let view = email_view(raw.as_bytes(), 1).unwrap();
+        assert_eq!(view.matches("src=").count(), 6);
+        assert!(view.len() < MAX_EMBEDDED_ALL * 3 / 2, "{}", view.len());
     }
 
     #[test]
