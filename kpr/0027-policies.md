@@ -133,7 +133,7 @@ At every level including a place:
 | `uploads.blocked_types` | `blocked` | none | Files of these endings (`.exe`) and media types (`application/x-msdownload`, `video/*`) are not taken. |
 
 - `download`: the browser saves such a file and never shows it. `show`: HTML is written anew by kernoid-markup, without
-  scripts, forms or anything from elsewhere, and shown as a page in a sandbox; other types are shown as plain text. The file is
+  scripts, forms or anything from elsewhere, and shown as a page in a sandbox; other types are shown as plain text. HTML larger than 4 MiB is only saved. The file is
   never sent as it is to be shown. `hide`: people with a link do not get such files; people who log in save them.
 - Which types are shown at all is one list, `kernoid_core::media`: images but SVG, sound, video, PDF and plain text.
   Programs take it from there.
@@ -166,8 +166,9 @@ For the operator and the tenant:
   sequence of the alphabet, the digits or a row of the keyboard. Where the configuration names a list of leaked passwords
   (`login.leaked_passwords`), a new password in it is refused. The list is a file of the installation; nothing about a password leaves it.
 - `login.methods` is about the first step of a login; a way that is not allowed is refused at the login; sessions there are go on. A change is refused when no
-  active administrator of the tenant would have an allowed way left. The instance's rule is checked for the administrators of the
-  instance.
+  active administrator of the tenant would have an allowed way left, or none of the instance, who may live in the tenant. While a way is
+  left out, the last administrator with an allowed one cannot lose it either: removing the passkey or the link to a provider, the role
+  or the account is refused. Switching a provider off is not, as that may have to happen at once; the command line sets the rule back.
 - `login.second_factor` works as the tenant's own switch with its period of grace (KPR 0003, 12); whichever asks for it holds.
 - App passwords that exist do not work while they are not allowed; they are not removed. Programs that take a person's own
   password take it still, unless `login.methods` is without `password`.
@@ -198,7 +199,8 @@ A program built on kernoid uses the same rules instead of its own:
 - **Declaring.** A program declares its policies with their whole list: in kernoid's process with
   `embedded::Program::policies`, elsewhere with `PUT /v1/policies/declarations` as a service account with the project
   role `policies`. The first part of every name is the program's; a program MUST NOT declare under another's name or kernoid's
-  areas. A policy no longer declared is no longer shown; its settings stay and hold again when it is declared again. What a
+  areas. A project has one program's name, and a name one project; the program that builds kernoid in takes its name from
+  a project that has it. A policy no longer declared is no longer shown; its settings stay and hold again when it is declared again. What a
   program that builds kernoid in declares holds for every instance of the process, else for the instance of the project.
 - **Asking.** `GET /v1/policies/effective?tenant=…&place=…` – in the process `Embedded::policies` – answers
   kernoid's and the program's own policies as they are in force, each with its origin. Programs ask about the tenants

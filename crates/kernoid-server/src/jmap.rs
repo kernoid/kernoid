@@ -402,21 +402,19 @@ pub(crate) enum Way {
     Saved,
 }
 
-/// How a file of type `kind` is sent where it was asked to be shown (`inline`): in place if it is of one of
-/// the types browsers show (`kernoid_core::media`). What can carry programs – HTML, SVG, other XML – is never sent as it is to be shown:
-/// whoever wrote it does not show pages at this server's address. `active` is the policy `files.active_content` in
-/// force where the file lies (KPR 0027, 5.2). An `<img>` shows an SVG either way.
-pub(crate) fn way(inline: bool, kind: &MediaType, active: &str) -> Way {
+/// How a file of type `kind` is sent where it was asked to be shown (`inline`): in place if it is of one of the types
+/// browsers show (`kernoid_core::media`). What can carry programs – HTML, SVG, other XML – is never sent as it is to be
+/// shown: whoever wrote it does not show pages at this server's address. `active` is the policy `files.active_content`
+/// in force where the file lies (KPR 0027, 5.2). An `<img>` shows an SVG either way.
+pub(crate) fn way(inline: bool, kind: &MediaType, size: u64, active: &str) -> Way {
     match kind.shown() {
         _ if !inline => Way::Saved,
         Shown::AsIs => Way::Shown,
-        Shown::Active if active == SHOW => {
-            if kind.is_html() {
-                Way::Page
-            } else {
-                Way::Text
-            }
-        }
+        Shown::Active if active == SHOW => match kind.is_html() {
+            true if size > MAX_PAGE => Way::Saved,
+            true => Way::Page,
+            false => Way::Text,
+        },
         Shown::Active | Shown::Saved => Way::Saved,
     }
 }
@@ -433,7 +431,6 @@ pub(crate) async fn file_response(
 ) -> Response {
     let ascii: String = name.chars().filter(|c| c.is_ascii_graphic() && *c != '"' && *c != '\\').collect();
     let encoded = kernoid_codec::percent::encode(name, &kernoid_codec::percent::FORM);
-    let way = if way == Way::Page && download.size > MAX_PAGE { Way::Saved } else { way };
     let mut response = match way {
         Way::Page => match whole(download).await {
             Ok(html) => page(kernoid_jmap::safe_page(&html, &mut |_| None)),
@@ -664,7 +661,7 @@ pub(crate) async fn download(
                 },
                 _ => DOWNLOAD.to_owned(),
             };
-            let way = way(inline, &kind, &rule);
+            let way = way(inline, &kind, download.size, &rule);
             // A page is written from the whole.
             if way == Way::Page && range.is_some() {
                 match jmap.download(&caller, &account, &blob, None).await {

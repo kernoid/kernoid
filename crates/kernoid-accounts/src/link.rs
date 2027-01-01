@@ -44,13 +44,15 @@ impl Identity {
     pub async fn unlink_account(&self, account: Uuid, idp: Uuid, subject: &str, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
         let subject = subject.to_owned();
-        self.account_command(instance, tenant, account, creator, None, |state| {
-            if !state.links.contains(&(idp, subject.clone())) {
-                return Err(IdentityError::NotFound("the link"));
-            }
-            Ok(vec![AccountEvent::LinkRemoved { idp, subject: subject.clone() }])
-        })
-        .await
+        let keeping = self.keeping_ways(instance, tenant);
+        keeping
+            .account_command(instance, tenant, account, creator, None, |state| {
+                if !state.links.contains(&(idp, subject.clone())) {
+                    return Err(IdentityError::NotFound("the link"));
+                }
+                Ok(vec![AccountEvent::LinkRemoved { idp, subject: subject.clone() }])
+            })
+            .await
     }
 
     /// Unlinks an external identity from the token's own account – after a recent login (with a second factor, if
@@ -60,18 +62,20 @@ impl Identity {
         let account = session.account.id;
         let (instance, tenant) = self.account_owner(account).await?;
         let subject = subject.to_owned();
-        self.account_command(instance, tenant, account, &format!("account:{account}"), None, |state| {
-            if !state.links.contains(&(idp, subject.clone())) {
-                return Err(IdentityError::NotFound("the link"));
-            }
-            if !state.has_password && state.passkeys.is_empty() && state.links.len() == 1 {
-                return Err(IdentityError::Refused(
-                    "this is the only way to log in to the account; set a password or add a passkey first".into(),
-                ));
-            }
-            Ok(vec![AccountEvent::LinkRemoved { idp, subject: subject.clone() }])
-        })
-        .await
+        let keeping = self.keeping_ways(instance, tenant);
+        keeping
+            .account_command(instance, tenant, account, &format!("account:{account}"), None, |state| {
+                if !state.links.contains(&(idp, subject.clone())) {
+                    return Err(IdentityError::NotFound("the link"));
+                }
+                if !state.has_password && state.passkeys.is_empty() && state.links.len() == 1 {
+                    return Err(IdentityError::Refused(
+                        "this is the only way to log in to the account; set a password or add a passkey first".into(),
+                    ));
+                }
+                Ok(vec![AccountEvent::LinkRemoved { idp, subject: subject.clone() }])
+            })
+            .await
     }
 
     /// The account an external identity is linked to.

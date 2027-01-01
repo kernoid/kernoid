@@ -982,7 +982,7 @@ impl Oidc {
         let found = sqlx::query!(
             r#"SELECT r.used_at, r.expires_at > now() AS "fresh!", r.family, r.instance_id, r.application_id,
                       r.account_id, r.session_id, r.scopes, r.offline, r.auth_time, r.checks,
-                      s.ends_at AS "session_expires?",
+                      s.expires_at AS "session_expires?",
                       (a.active AND t.active AND (r.offline OR s.ends_at > now()))
                           IS TRUE AS "alive!",
                       a.tenant_id
@@ -1065,6 +1065,9 @@ impl Oidc {
         require_consent(&mut tx, &client, grant.account, &grant.scopes).await?;
         let refresh_token = issue(&mut tx, instance, &client, &grant, &access_token).await?;
         tx.commit().await.map_err(store)?;
+        if let (false, Some(session)) = (grant.offline, grant.session) {
+            self.identity.note_session_use(session).await?;
+        }
         self.respond(instance, client.id, &grant, access_token, refresh_token).await
     }
 

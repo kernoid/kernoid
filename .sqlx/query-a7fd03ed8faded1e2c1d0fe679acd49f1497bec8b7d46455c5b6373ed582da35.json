@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM policy_declarations WHERE program = $1 AND project_id IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a7fd03ed8faded1e2c1d0fe679acd49f1497bec8b7d46455c5b6373ed582da35"
+}

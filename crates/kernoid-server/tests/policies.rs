@@ -380,6 +380,8 @@ async fn a_link_to_look_at_lets_nobody_save(owner: PgPool) {
     let directory = w.directory("Box").await;
     let text = w.file(Some(directory), "note.txt", "text/plain", "hello").await.unwrap();
     let archive = w.file(Some(directory), "all.zip", "application/zip", "PK").await.unwrap();
+    let long = format!("<p>{}</p>", "x".repeat(4 * 1024 * 1024));
+    let long = w.file(Some(directory), "long.html", "text/html", &long).await.unwrap();
     let (_, looking) = w.link(directory, LinkRights { read: true, download: false, add: false }).await;
     let (_, saving) = w.link(directory, LinkRights::default()).await;
     let at = |token: &str, node: Uuid| format!("/v1/links/{token}/download/{node}");
@@ -399,6 +401,15 @@ async fn a_link_to_look_at_lets_nobody_save(owner: PgPool) {
     assert_eq!(w.set(&root, "/v1/tenant/policies/links.download", json!(false)).await, 200);
     assert_eq!(w.open(&at(&saving, archive)).await.0, 403);
     assert!(w.open(&at(&saving, text)).await.2.starts_with("inline"));
+    // A page too long to be written anew would be saved as it is: nobody gets it, and the list says so.
+    assert_eq!(w.set(&root, "/v1/instance/policies/files.active_content", json!("show")).await, 200);
+    let (status, _, _, body) = w.open(&at(&looking, long)).await;
+    assert_eq!((status, body.contains("xxxx")), (403, false));
+    let (_, _, _, list) = w.open(&format!("/v1/links/{looking}/nodes")).await;
+    let list: Value = serde_json::from_str(&list).unwrap();
+    let nodes = list.as_array().or_else(|| list["nodes"].as_array()).unwrap();
+    let shown = |name: &str| nodes.iter().find(|node| node["name"] == name).unwrap()["shown"].clone();
+    assert_eq!((shown("note.txt"), shown("long.html")), (json!(true), json!(false)));
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -447,6 +458,12 @@ async fn what_can_carry_programs_is_never_shown_as_it_is(owner: PgPool) {
     let (_, _, _, list) = w.open(&format!("/v1/links/{token}/nodes")).await;
     assert!(!list.contains("page.html") && !list.contains("drawing.svg"), "{list}");
     assert!(blob(html, "text/html").await.1.starts_with("attachment"));
+    // What counts is the type it has now, also for what is sent.
+    let other = NodeUpdate { media_type: Some("application/octet-stream".into()), ..NodeUpdate::default() };
+    w.stores.files().update(&FileAccess::own(w.alice), html, other, &SetOptions::default()).await.unwrap();
+    let (status, kind, disposition, _) = w.open(&at(html)).await;
+    assert_eq!((status, kind.as_str()), (200, "application/octet-stream"));
+    assert!(disposition.starts_with("attachment"), "{disposition}");
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -478,6 +495,11 @@ async fn uploads_keep_to_the_rules_on_every_way_in(owner: PgPool) {
     // What is there stays: it can be moved and thrown away.
     let to_top = NodeUpdate { parent: Some(None), ..NodeUpdate::default() };
     files.update(&me, old, to_top, &options).await.unwrap();
+    let thrown = files.trash(&me, old).await.unwrap();
+    // But it gets no such name on the way there.
+    let renamed = NodeUpdate { parent: Some(thrown.parent), name: Some("x.exe".into()), ..NodeUpdate::default() };
+    let error = files.update(&me, plain, renamed, &options).await.unwrap_err();
+    assert!(refused(&error, "uploads.blocked_types"), "{error}");
 
     // WebDAV, a link and JMAP.
     let (_, secret) = w.stores.identity().add_app_password(w.alice, "Files", WHO).await.unwrap();
@@ -592,6 +614,27 @@ async fn logins_and_passwords_keep_to_the_rules(owner: PgPool) {
     assert_eq!(status, 400, "{problem}");
     assert!(problem["detail"].as_str().unwrap().contains("log in"), "{problem}");
     assert!(w.try_login("alice@firma.de").await.is_ok());
+
+    // Nor those of the instance who live in the tenant, where one of its own has a passkey.
+    let (admin, operator) = (Role::tenant_admin(), Role::instance_admin());
+    let alice = Principal::Account(w.alice);
+    identity.grant_role(w.tenant, alice, &admin, WHO).await.unwrap();
+    sqlx::query!(
+        "INSERT INTO account_passkeys (id, account_id, name, credential_id, credential) VALUES ($1, $2, 'Key', 'k', '{}')",
+        Uuid::now_v7(),
+        w.alice,
+    )
+    .execute(&owner)
+    .await
+    .unwrap();
+    assert_eq!(w.set(&root, &policy("login.methods"), json!(["passkey"])).await, 400);
+    identity.grant_instance_role(w.instance, alice, &operator, WHO).await.unwrap();
+    assert_eq!(w.set(&root, &policy("login.methods"), json!(["passkey"])).await, 200);
+    assert!(w.try_login("alice@firma.de").await.is_err());
+    // While it holds, the last who can log in keeps the role, though another has it.
+    assert!(identity.revoke_role(w.tenant, alice, &admin, WHO).await.is_err());
+    assert_eq!(w.call(&root, "DELETE", &policy("login.methods"), Value::Null).await.0, 204);
+    identity.revoke_role(w.tenant, alice, &admin, WHO).await.unwrap();
 
     // App passwords stop, and work again.
     let (_, secret) = identity.add_app_password(w.alice, "Mail", WHO).await.unwrap();
@@ -716,7 +759,13 @@ async fn programs_declare_and_ask(owner: PgPool) {
     assert_eq!(w.call(&robot, "PUT", path, declare(json!([policy("boards.most")]))).await.0, 204);
     let (_, shown) = w.call(&root, "GET", "/v1/tenant/policies/boards.most", Value::Null).await;
     assert_eq!(shown["effective"]["value"], 5, "{shown}");
-    assert!(identity.declare_policies("boards", None, &[]).await.is_err(), "the name is taken");
+    // A project has one name, and a program kernoid runs in takes its own back.
+    let second = json!({ "program": "lists", "policies": [policy("lists.most")] });
+    assert_eq!(w.call(&robot, "PUT", path, second).await.0, 400);
+    let own = vec![serde_json::from_value(policy("boards.most")).unwrap()];
+    identity.declare_policies("boards", None, &own).await.unwrap();
+    assert_eq!(w.call(&robot, "PUT", path, declare(json!([policy("boards.most")]))).await.0, 409);
+    assert_eq!(w.call(&root, "GET", "/v1/tenant/policies/boards.most", Value::Null).await.1["effective"]["value"], 5);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

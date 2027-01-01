@@ -591,6 +591,43 @@ async fn refresh_tokens_rotate(pool: PgPool) {
     assert!(matches!(setup.oidc.token(&setup.instance, &wider).await, Err(OidcError::InvalidScope)));
 }
 
+/// An app that goes on with a session uses it, and its next token lasts as the session may, not as it would unused
+/// (KPR 0027, 5.3).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn refreshing_keeps_an_idle_session(pool: PgPool) {
+    let setup = setup(&pool, Key::random().unwrap()).await;
+    let code = code(&setup, "openid").await;
+    let first = setup.oidc.token(&setup.instance, &token_request(&setup, &code)).await.unwrap();
+    sqlx::query!(
+        "INSERT INTO policies (instance_id, policy, value, set_at) VALUES ($1, 'sessions.idle_minutes', '30', now())",
+        setup.instance.id,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let unused = async |minutes: i32| {
+        sqlx::query!("UPDATE sessions SET last_used_at = now() - make_interval(mins => $1)", minutes)
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+    unused(25).await;
+    let request = refresh_request(&setup, first.refresh_token.as_ref().unwrap());
+    let second = setup.oidc.token(&setup.instance, &request).await.unwrap();
+    let kept = sqlx::query!(
+        r#"SELECT (SELECT min(last_used_at) > now() - interval '1 minute' FROM sessions) AS "used!",
+                  (SELECT max(expires_at) > now() + interval '40 minutes' FROM refresh_tokens) AS "lasts!""#,
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(kept.used && kept.lasts);
+    // Unused for longer, it has ended for the app, too.
+    unused(31).await;
+    let request = refresh_request(&setup, second.refresh_token.as_ref().unwrap());
+    assert!(matches!(setup.oidc.token(&setup.instance, &request).await, Err(OidcError::InvalidGrant(_))));
+}
+
 /// RFC 6749, 6: an access token may ask for less than was granted; the next refresh token still stands for all of it.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn an_access_token_with_fewer_scopes_leaves_the_grant_as_it_was(pool: PgPool) {

@@ -783,6 +783,37 @@ async fn sessions_that_end_without_a_browser(pool: PgPool) {
     assert_eq!(s.oidc.deliver_saml_logouts(None).await.unwrap().delivered, 1);
 }
 
+/// A service is told when the session ends by the rules in force, also by one set after the login – as the longest it may
+/// last, not as it would end unused –, and a session that ended by them logs nobody in (KPR 0027, 5.3).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn the_rules_of_sessions_hold_for_services(pool: PgPool) {
+    let s = setup(&pool).await;
+    let alice = session(&s).await;
+    sqlx::query!("UPDATE sessions SET expires_at = created_at + interval '720 hours'").execute(&s.pool).await.unwrap();
+    let left = async || (s.log_in(&alice).await.session_ends.unwrap().as_second() - Timestamp::now().as_second()) / 60;
+    assert!(left().await > 700 * 60);
+    for (policy, value) in [("sessions.max_hours", "2"), ("sessions.idle_minutes", "30")] {
+        sqlx::query!(
+            "INSERT INTO policies (instance_id, policy, value, set_at) VALUES ($1, $2, $3::text::jsonb, now())",
+            s.instance.id,
+            policy,
+            value,
+        )
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    }
+    let left = left().await;
+    assert!((110..=120).contains(&left), "{left} minutes");
+
+    // It ends between the login and the answer.
+    let start = s.begin(&authn_request("", "")).await;
+    let code = s.finish(&start, &alice).await;
+    sqlx::query!("UPDATE sessions SET last_used_at = now() - interval '31 minutes'").execute(&s.pool).await.unwrap();
+    let form = s.respond(&code, Some(&start.secret)).await.unwrap();
+    assert!(xml_of(&form).contains("status:RequestDenied"), "{}", xml_of(&form));
+}
+
 /// Nothing of a login is left of an erased account, and events name neither keys nor people.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn what_is_kept(pool: PgPool) {

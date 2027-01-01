@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT program FROM policy_declarations WHERE project_id = $1 AND program <> $2 LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "program",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "policy_declarations",
+            "name": "program"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c32110243875517181f6966d7b077b7a7a95c3fe9067ae14ba19ef50845fd97d"
+}

@@ -1,0 +1,165 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM authorization_codes c\n               USING auth_requests r, sessions s LEFT JOIN live_sessions l ON l.id = s.id, accounts a, applications p, tenants t\n               WHERE c.code_hash = $1 AND c.expires_at > now() AND r.id = c.auth_request_id AND r.browser_hash = $2\n                 AND r.instance_id = $3 AND p.id = r.application_id AND p.tenant_id = $4 AND s.id = c.session_id\n                 AND a.id = c.account_id AND t.id = a.tenant_id\n               RETURNING r.application_id, r.redirect_uri, r.state, r.saml_request_id, r.saml_contexts, r.saml_subject,\n                         s.id AS session, s.checks, s.created_at, coalesce(l.expires_at, s.expires_at) AS \"expires_at!\", a.id AS account, a.tenant_id,\n                         (l.ends_at > now() AND a.active AND t.active) IS TRUE AS \"lives!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "application_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "application_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "redirect_uri",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "redirect_uri"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "saml_request_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "saml_request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "saml_contexts",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "saml_contexts"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "saml_subject",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "saml_subject"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "session",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "checks",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "checks"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "expires_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "account",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "lives!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Bytea",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "a98e2b105170e59106d5c1a33c479f4c3d7df249a676772f0d965915f0f79015"
+}

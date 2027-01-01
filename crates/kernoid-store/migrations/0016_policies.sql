@@ -43,10 +43,12 @@ ALTER TABLE sessions ADD COLUMN last_used_at timestamptz NOT NULL DEFAULT now();
 
 -- The sessions that were not ended, with when they end by the policies of their instance and tenant (sessions.max_hours
 -- and sessions.idle_minutes: the smallest number a level set, as kernoid_core::policy resolves it – a test compares the
--- two). Whoever asks whether a session is good asks here, with ends_at > now().
+-- two). Whoever asks whether a session is good asks here, with ends_at > now(). expires_at is when it ends however much it
+-- is used: what is told to others, and given to what goes on with the session.
 CREATE VIEW live_sessions AS
     SELECT s.id, s.instance_id, s.tenant_id, s.account_id, s.token_hash, s.checks, s.created_at, s.last_used_at,
            s.client_address, s.user_agent,
+           least(s.expires_at, s.created_at + p.longest) AS expires_at,
            least(s.expires_at, s.created_at + p.longest, s.last_used_at + p.idle) AS ends_at
     FROM sessions s
     LEFT JOIN LATERAL (

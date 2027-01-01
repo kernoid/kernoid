@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO policies (instance_id, policy, value, set_at) VALUES ($1, 'sessions.idle_minutes', '30', now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7daae5c964123de4b2e3f1b112d27a3375016d44052e4a0ddb01e97431525a92"
+}

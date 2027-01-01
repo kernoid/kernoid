@@ -656,6 +656,28 @@ limits block
   --until
 limits unblock
   <account> required
+policies
+policies list
+  <of> required
+  --place
+policies set
+  <of> required
+  --place
+  <name> required
+  <value> required
+policies remove
+  <of> required
+  --place
+  <name> required
+policies preview
+  <of> required
+  --place
+  <name> required
+  <value> required
+policies links
+  <tenant> required
+policies security
+  <tenant> required
 jobs
 jobs list
   --state

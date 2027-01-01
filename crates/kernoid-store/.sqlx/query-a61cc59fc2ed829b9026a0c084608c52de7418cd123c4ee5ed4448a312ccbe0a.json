@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.policy, p.value, p.tenant_id IS NOT NULL AS \"tenant!\", p.place_id IS NOT NULL AS \"place!\"\n               FROM accounts a JOIN tenants t ON t.id = a.tenant_id JOIN policies p ON p.instance_id = t.instance_id\n               WHERE a.id = $1 AND (p.tenant_id IS NULL OR p.tenant_id = t.id)\n                 AND (p.place_id IS NULL OR (p.place_kind = 'store' AND p.place_id = a.id))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "policy",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "policies",
+            "name": "policy"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "value",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "policies",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "tenant!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "place!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "a61cc59fc2ed829b9026a0c084608c52de7418cd123c4ee5ed4448a312ccbe0a"
+}

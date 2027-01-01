@@ -4,7 +4,7 @@
 //! together by `kernoid_store::policies` and computed by `kernoid_core::policy`, which every crate that keeps to a rule asks.
 //! Programs built on kernoid declare policies of their own here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
@@ -219,6 +219,8 @@ impl Identity {
         let value = value.map(|setting| setting.to_json());
         let (name, place) = (declaration.name, scope.place());
         let keep_way = name == names::LOGIN_METHODS;
+        // Ways to log in are taken away one at a time, like roles.
+        let events = self.under(|conditions| conditions.instance = Some(instance)).events;
         match scope {
             PolicyScope::Instance(_) => {
                 let decide = |state: &Instance| {
@@ -240,7 +242,7 @@ impl Identity {
                         require_way(connection, keep_way && before > 0, instance, None).await
                     }) as InlineFuture<'_>
                 });
-                self.events.execute_with(instance, instance, &instance.to_string(), creator, decide, store).await?;
+                events.execute_with(instance, instance, &instance.to_string(), creator, decide, store).await?;
             }
             PolicyScope::Tenant(tenant, _) => {
                 let decide = |state: &Tenant| {
@@ -258,12 +260,18 @@ impl Identity {
                 };
                 let store = inline(move |connection, events| {
                     Box::pin(async move {
-                        let before = if keep_way { ways_in(connection, instance, Some(tenant)).await? } else { 0 };
+                        // Those of the instance may live in this tenant, whose rule holds for them, too.
+                        let mut before = [0, 0];
+                        if keep_way {
+                            before[0] = ways_in(connection, instance, Some(tenant)).await?;
+                            before[1] = ways_in(connection, instance, None).await?;
+                        }
                         crate::tenant::project(connection, events).await?;
-                        require_way(connection, keep_way && before > 0, instance, Some(tenant)).await
+                        require_way(connection, before[0] > 0, instance, Some(tenant)).await?;
+                        require_way(connection, before[1] > 0, instance, None).await
                     }) as InlineFuture<'_>
                 });
-                self.events.execute_with(instance, tenant, &tenant.to_string(), creator, decide, store).await?;
+                events.execute_with(instance, tenant, &tenant.to_string(), creator, decide, store).await?;
             }
         }
         Ok(())
@@ -350,7 +358,8 @@ impl Identity {
 
     /// Declares all policies of a program, in place of those it declared before; what was set for one that is no longer there
     /// stays, for when it is declared again. `project` is the program's instance and project, `None` for a program that
-    /// builds kernoid in, whose policies there are in every instance. A name belongs to who declared it first.
+    /// builds kernoid in, whose policies there are in every instance. A name belongs to the project that declared it first, and
+    /// a project has one; the program that builds kernoid in takes its name from any.
     pub async fn declare_policies(
         &self,
         program: &str,
@@ -385,8 +394,36 @@ impl Identity {
         )
         .fetch_one(&mut *tx)
         .await?;
-        if others {
-            return Err(IdentityError::Exists("a program of this name"));
+        match project {
+            // The program kernoid runs in goes before: it must start whatever a project declared.
+            None if others => {
+                tracing::warn!(program, "a project declared policies under this program's name; they are removed");
+                sqlx::query!("DELETE FROM policy_declarations WHERE program = $1 AND project_id IS NOT NULL", program)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            Some(_) if others => return Err(IdentityError::Exists("a program of this name")),
+            Some(project) => {
+                sqlx::query!(
+                    r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#,
+                    format!("policies/{project}"),
+                )
+                .fetch_one(&mut *tx)
+                .await?;
+                let another = sqlx::query_scalar!(
+                    "SELECT program FROM policy_declarations WHERE project_id = $1 AND program <> $2 LIMIT 1",
+                    project,
+                    program,
+                )
+                .fetch_optional(&mut *tx)
+                .await?;
+                if let Some(another) = another {
+                    return Err(IdentityError::Refused(format!(
+                        "the project declares policies as {another}; a project has one program – declare none under that name first"
+                    )));
+                }
+            }
+            None => {}
         }
         let declared = declarations.iter().map(|declaration| {
             serde_json::to_value(declaration).map_err(|error| IdentityError::Refused(error.to_string()))
@@ -555,15 +592,36 @@ async fn ways_in(
     .await?;
     let mut able = 0;
     for admin in admins {
-        let allowed = Policies::of_tenant(&mut *connection, admin.tenant, None).await?.get(names::LOGIN_METHODS);
-        let allowed = allowed.value.words();
         let ways = [
             (kernoid::PASSWORD, admin.password),
             (kernoid::PASSKEY, admin.passkey),
             (kernoid::PROVIDER, admin.provider),
             (kernoid::CREDENTIAL, admin.credential),
         ];
+        let allowed = Policies::of_tenant(&mut *connection, admin.tenant, None).await?.get(names::LOGIN_METHODS);
+        let allowed = allowed.value.words();
         able += i64::from(ways.iter().any(|(way, has)| *has && allowed.contains(*way)));
+    }
+    Ok(able)
+}
+
+/// How many of `tenants`, and the instance, have an administrator who can log in where `login.methods` leaves out a
+/// way. Where every way is allowed this says nothing of them: they count, whatever their administrators have set up.
+pub(crate) async fn with_way_in(
+    connection: &mut PgConnection,
+    instance: Uuid,
+    tenants: &BTreeSet<Uuid>,
+) -> std::result::Result<i64, Error> {
+    let restricted = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM policies WHERE instance_id = $1 AND policy = $2) AS "restricted!""#,
+        instance,
+        names::LOGIN_METHODS,
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    let mut able = 0;
+    for tenant in tenants.iter().copied().map(Some).chain([None]) {
+        able += i64::from(!restricted || ways_in(connection, instance, tenant).await? > 0);
     }
     Ok(able)
 }

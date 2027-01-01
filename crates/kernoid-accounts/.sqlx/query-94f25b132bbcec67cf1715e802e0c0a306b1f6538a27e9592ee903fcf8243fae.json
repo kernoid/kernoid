@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT checks AS \"checks!\" FROM live_sessions\n                     WHERE id = $1 AND account_id = $2 AND ends_at > now()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "checks!",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "live_sessions",
+            "name": "checks"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "94f25b132bbcec67cf1715e802e0c0a306b1f6538a27e9592ee903fcf8243fae"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM policies p WHERE p.place_kind = 'space'\n               AND NOT EXISTS (SELECT 1 FROM relay_spaces s WHERE s.space = p.place_id::text)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "e3815b4282468123467c3e19054a562668376c9c86da098e346b5a3ad0d624e0"
+}

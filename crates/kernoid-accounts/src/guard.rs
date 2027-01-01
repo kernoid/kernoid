@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::{
     Identity, IdentityError,
+    policies::with_way_in,
     role::{Admin, Permission, Rights, Role, group_rights, rights_of, role_rights},
     version::Versioned,
 };
@@ -76,7 +77,8 @@ pub(crate) struct Conditions {
     pub over_linked: Option<Uuid>,
     /// The administrator holds everything the accounts of this tenant hold in the instance.
     pub over_tenant: Option<Uuid>,
-    /// The tenants – and the instance – that must not lose their last administrator.
+    /// The tenants – and the instance – that must not lose their last administrator, nor the last one who can log in
+    /// where `login.methods` leaves out a way (KPR 0027, 5.3).
     pub keep_admin: Option<BTreeSet<Uuid>>,
     /// No service account may come to hold an instance role with a secret that does not expire.
     pub secrets_expire: bool,
@@ -96,6 +98,7 @@ struct Checks {
     /// What was there before the change, to see what it takes away.
     tenant_admins: AtomicI64,
     instance_admins: AtomicI64,
+    with_way_in: AtomicI64,
     lasting_secrets: AtomicI64,
 }
 
@@ -115,6 +118,7 @@ impl Identity {
             conditions: conditions.clone(),
             tenant_admins: AtomicI64::new(0),
             instance_admins: AtomicI64::new(0),
+            with_way_in: AtomicI64::new(0),
             lasting_secrets: AtomicI64::new(0),
         };
         Self { events: self.events.guarded(Arc::new(checks)), conditions: Some(Arc::new(conditions)), ..self.clone() }
@@ -143,6 +147,14 @@ impl Identity {
     /// any of them, so the administrator must hold what they hold.
     pub fn over_linked(&self, idp: Uuid) -> Self {
         self.under(|conditions| conditions.over_linked = Some(idp))
+    }
+
+    /// Commands that take a way to log in away from an account of `tenant`.
+    pub(crate) fn keeping_ways(&self, instance: Uuid, tenant: Uuid) -> Self {
+        self.under(|conditions| {
+            conditions.instance = Some(instance);
+            conditions.keep_admin.get_or_insert_default().insert(tenant);
+        })
     }
 
     /// Commands about an account's logins that nobody but the account asked for: refused if it holds any permission.
@@ -247,6 +259,7 @@ impl Checks {
         if let (Some(tenants), Some(instance)) = (&conditions.keep_admin, conditions.instance) {
             self.tenant_admins.store(tenants_with_admin(connection, tenants).await?, Ordering::Relaxed);
             self.instance_admins.store(instance_admins(connection, instance).await?, Ordering::Relaxed);
+            self.with_way_in.store(with_way_in(connection, instance, tenants).await?, Ordering::Relaxed);
         }
         if let (true, Some(instance)) = (conditions.secrets_expire, conditions.instance) {
             self.lasting_secrets.store(lasting_secrets(connection, instance).await?, Ordering::Relaxed);
@@ -295,6 +308,12 @@ impl Checks {
             if self.instance_admins.load(Ordering::Relaxed) > 0 && instance_admins(connection, instance).await? == 0 {
                 return Err(refuse(IdentityError::Refused(
                     "this would leave the instance without an active instance_admin".into(),
+                )));
+            }
+            if with_way_in(connection, instance, tenants).await? < self.with_way_in.load(Ordering::Relaxed) {
+                return Err(refuse(IdentityError::Refused(
+                    "no administrator could log in any more: none of the others has set up a way that login.methods allows"
+                        .into(),
                 )));
             }
         }

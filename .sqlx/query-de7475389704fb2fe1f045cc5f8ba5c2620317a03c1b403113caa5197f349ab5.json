@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sessions SET expires_at = created_at + interval '720 hours'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "de7475389704fb2fe1f045cc5f8ba5c2620317a03c1b403113caa5197f349ab5"
+}

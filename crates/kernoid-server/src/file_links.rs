@@ -152,6 +152,11 @@ fn within<'a>(view: &'a View, link: &OpenLink, id: Uuid) -> Option<&'a NodeInfo>
     (id == link.node || view.ancestors(id).contains(&link.node)).then_some(node)
 }
 
+/// The media type of a file as it is now – that of its content may be the one it had when it was written.
+fn kind(node: &NodeInfo) -> MediaType {
+    MediaType::read(node.media_type.as_deref().unwrap_or_default())
+}
+
 fn node_view(node: &NodeInfo, link: &OpenLink) -> LinkNodeView {
     LinkNodeView {
         id: node.id.to_string(),
@@ -164,21 +169,15 @@ fn node_view(node: &NodeInfo, link: &OpenLink) -> LinkNodeView {
         size: node.size,
         media_type: node.media_type.clone(),
         modified: node.modified,
-        shown: way(
-            true,
-            &MediaType::read(node.media_type.as_deref().unwrap_or_default()),
-            &active_content(&link.policies),
-        ) != Way::Saved
-            && node.node_type == NodeType::File,
+        shown: node.node_type == NodeType::File
+            && way(true, &kind(node), node.size.unwrap_or_default(), &active_content(&link.policies)) != Way::Saved,
     }
 }
 
 /// Whether people with the link do not get this file: one that can carry programs, where these are hidden
 /// (KPR 0027, 5.2).
 fn hidden(node: &NodeInfo, link: &OpenLink) -> bool {
-    node.node_type == NodeType::File
-        && MediaType::read(node.media_type.as_deref().unwrap_or_default()).shown() == Shown::Active
-        && active_content(&link.policies) == HIDE
+    node.node_type == NodeType::File && kind(node).shown() == Shown::Active && active_content(&link.policies) == HIDE
 }
 
 /// What a link opens (KPR 0005, 11.3).
@@ -295,14 +294,14 @@ pub(crate) async fn download(
     if hidden(node, &link) {
         return not_found();
     }
-    let name = node.name.clone();
+    let (name, kind) = (node.name.clone(), kind(node));
     let readable = match files.readable(&view.access, content).await {
         Ok(readable) => readable,
         Err(_) => return not_found(),
     };
     // Where nothing may be saved, what a browser shows is shown, whatever was asked for.
     let inline = query.inline.as_deref() == Some("1") || !link.rights.download;
-    let way = way(inline, &MediaType::read(&readable.info.media_type), &active_content(&link.policies));
+    let way = way(inline, &kind, readable.info.size, &active_content(&link.policies));
     if way == Way::Saved && !link.rights.download {
         return Problem::new(StatusCode::FORBIDDEN).detail("this link lets people look, not save").into_response();
     }
@@ -327,7 +326,7 @@ pub(crate) async fn download(
         size,
         start,
         end,
-        kind: Some(readable.info.media_type.clone()),
+        kind: Some(kind.to_string()),
         content: Box::pin(files.read(&readable.content, start, end)),
     };
     let mut response = file_response(download, range.is_some(), way, &name).await;

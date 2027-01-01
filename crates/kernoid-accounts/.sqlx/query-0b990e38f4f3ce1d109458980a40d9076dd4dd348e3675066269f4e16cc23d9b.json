@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FILTER (WHERE NOT has_factor) AS \"without_factor!\",\n                      count(*) FILTER (WHERE created_at < $3 AND NOT used) AS \"unused!\",\n                      coalesce(sum(programs), 0)::bigint AS \"programs!\"\n               FROM (SELECT a.created_at,\n                            EXISTS (SELECT 1 FROM account_totp WHERE account_id = a.id AND confirmed_at IS NOT NULL)\n                                OR EXISTS (SELECT 1 FROM account_passkeys WHERE account_id = a.id) AS has_factor,\n                            (SELECT count(*) FROM account_app_passwords WHERE account_id = a.id) AS programs,\n                            EXISTS (SELECT 1 FROM live_sessions WHERE account_id = a.id AND last_used_at >= $3)\n                                OR EXISTS (SELECT 1 FROM account_app_passwords\n                                           WHERE account_id = a.id AND last_used_at >= $3)\n                                OR EXISTS (SELECT 1 FROM events e\n                                           WHERE e.instance_id = $2 AND e.owner = $1 AND e.event_type = 'session.created'\n                                             AND e.created_at >= $3 AND e.creator = 'account:' || a.id) AS used\n                     FROM accounts a WHERE a.tenant_id = $1 AND a.active AND a.kind = 'person') people",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "without_factor!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "unused!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "programs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "0b990e38f4f3ce1d109458980a40d9076dd4dd348e3675066269f4e16cc23d9b"
+}

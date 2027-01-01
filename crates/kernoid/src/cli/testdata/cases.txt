@@ -1303,3 +1303,13 @@ scim-target preview 00000000-0000-0000-0000-000000000001 --start	Cli { config: N
 scim-target activate 00000000-0000-0000-0000-000000000001	Cli { config: None, command: ScimTarget(Activate { target: 00000000-0000-0000-0000-000000000001 }) }
 scim-target confirm-removals 00000000-0000-0000-0000-000000000001	exit 2
 scim-target remove 00000000-0000-0000-0000-000000000001	Cli { config: None, command: ScimTarget(Remove { target: 00000000-0000-0000-0000-000000000001 }) }
+policies	exit 2
+policies list 00000000-0000-0000-0000-000000000001	Cli { config: None, command: Policies(List { of: 00000000-0000-0000-0000-000000000001, place: None }) }
+policies set 00000000-0000-0000-0000-000000000001 links.max_days 30	Cli { config: None, command: Policies(Set { of: 00000000-0000-0000-0000-000000000001, place: None, name: "links.max_days", value: "30" }) }
+policies set 00000000-0000-0000-0000-000000000001 links.max_days	exit 2
+policies set 00000000-0000-0000-0000-000000000001 --place store:00000000-0000-0000-0000-000000000001 links.allowed false	Cli { config: None, command: Policies(Set { of: 00000000-0000-0000-0000-000000000001, place: Some("store:00000000-0000-0000-0000-000000000001"), name: "links.allowed", value: "false" }) }
+policies remove 00000000-0000-0000-0000-000000000001 links.max_days	Cli { config: None, command: Policies(Remove { of: 00000000-0000-0000-0000-000000000001, place: None, name: "links.max_days" }) }
+policies preview 00000000-0000-0000-0000-000000000001 links.max_days none	Cli { config: None, command: Policies(Preview { of: 00000000-0000-0000-0000-000000000001, place: None, name: "links.max_days", value: "none" }) }
+policies links 00000000-0000-0000-0000-000000000001	Cli { config: None, command: Policies(Links { tenant: 00000000-0000-0000-0000-000000000001 }) }
+policies security 00000000-0000-0000-0000-000000000001	Cli { config: None, command: Policies(Security { tenant: 00000000-0000-0000-0000-000000000001 }) }
+policies security	exit 2

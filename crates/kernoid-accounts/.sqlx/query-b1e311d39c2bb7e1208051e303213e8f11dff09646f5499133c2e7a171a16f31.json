@@ -1,0 +1,159 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.id, l.owner_id, a.display_name, a.kind = 'drive' AS \"drive!\", n.name,\n                      n.node_type = 'directory' AS \"directory!\", l.expires_at, l.password_hash IS NOT NULL AS \"password!\",\n                      l.may_read, l.may_add, l.may_download, l.created_by, l.created_at\n               FROM file_links l JOIN accounts a ON a.id = l.owner_id JOIN file_nodes n ON n.id = l.node_id\n               WHERE a.tenant_id = $1 AND ($2::uuid IS NULL OR l.id > $2) ORDER BY l.id LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "owner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "owner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "drive!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "file_nodes",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "directory!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "password!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "may_read",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "may_read"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "may_add",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "may_add"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "may_download",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "may_download"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "created_by",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      false,
+      null,
+      true,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b1e311d39c2bb7e1208051e303213e8f11dff09646f5499133c2e7a171a16f31"
+}

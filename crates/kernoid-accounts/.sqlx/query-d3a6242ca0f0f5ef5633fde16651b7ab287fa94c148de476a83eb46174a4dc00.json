@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM policies WHERE instance_id = $1 AND tenant_id IS NOT DISTINCT FROM $2\n                   AND place_id IS NOT DISTINCT FROM $3 AND policy = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d3a6242ca0f0f5ef5633fde16651b7ab287fa94c148de476a83eb46174a4dc00"
+}

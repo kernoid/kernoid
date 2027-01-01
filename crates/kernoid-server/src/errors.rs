@@ -100,7 +100,7 @@ pub(crate) struct Failure {
     /// The service that is off.
     pub service: Option<&'static str>,
     /// The policy that does not allow it, and the level that says so.
-    pub policy: Option<(String, Option<Level>)>,
+    pub policy: Option<Box<(String, Option<Level>)>>,
 }
 
 impl Failure {
@@ -179,7 +179,7 @@ impl Failure {
             if let Some(service) = service {
                 extensions.set("service", service);
             }
-            if let Some((policy, origin)) = policy {
+            if let Some((policy, origin)) = policy.map(|policy| *policy) {
                 extensions.set("policy", policy);
                 extensions.set("origin", origin.map(Level::as_str));
             }
@@ -225,7 +225,7 @@ impl IntoResponse for Failure {
         problem.detail = self.detail;
         problem.permission = self.permission;
         problem.service = self.service.map(str::to_owned);
-        if let Some((policy, origin)) = self.policy {
+        if let Some((policy, origin)) = self.policy.map(|policy| *policy) {
             problem = problem.policy(policy, origin);
         }
         let mut response = problem.into_response();
@@ -291,7 +291,7 @@ impl From<IdentityError> for Failure {
             _ => None,
         };
         let policy = match &error {
-            IdentityError::Policy { policy, origin, .. } => Some((policy.clone(), *origin)),
+            IdentityError::Policy { policy, origin, .. } => Some(Box::new((policy.clone(), *origin))),
             _ => None,
         };
         let bearer = matches!(error, IdentityError::InvalidSession);

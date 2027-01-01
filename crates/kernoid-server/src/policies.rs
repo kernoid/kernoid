@@ -153,10 +153,10 @@ pub(crate) struct TouchedView {
 impl From<PolicyPreview> for PreviewView {
     fn from(preview: PolicyPreview) -> Self {
         let links = preview.links.map(|links| TouchedView {
-            closed: links.closed as u64,
-            shortened: links.shortened as u64,
-            narrowed: links.narrowed as u64,
-            opened: links.opened as u64,
+            closed: links.closed,
+            shortened: links.shortened,
+            narrowed: links.narrowed,
+            opened: links.opened,
         });
         Self { before: preview.before.into(), after: preview.after.into(), links }
     }

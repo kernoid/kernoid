@@ -242,13 +242,14 @@ impl Oidc {
         let over = || refused(FINISHED);
         let browser = browser.ok_or_else(over)?;
         let login = sqlx::query!(
-            r#"DELETE FROM authorization_codes c USING auth_requests r, sessions s, accounts a, applications p, tenants t
+            r#"DELETE FROM authorization_codes c
+               USING auth_requests r, sessions s LEFT JOIN live_sessions l ON l.id = s.id, accounts a, applications p, tenants t
                WHERE c.code_hash = $1 AND c.expires_at > now() AND r.id = c.auth_request_id AND r.browser_hash = $2
                  AND r.instance_id = $3 AND p.id = r.application_id AND p.tenant_id = $4 AND s.id = c.session_id
                  AND a.id = c.account_id AND t.id = a.tenant_id
                RETURNING r.application_id, r.redirect_uri, r.state, r.saml_request_id, r.saml_contexts, r.saml_subject,
-                         s.id AS session, s.checks, s.created_at, s.expires_at, a.id AS account, a.tenant_id,
-                         (s.terminated_at IS NULL AND s.expires_at > now() AND a.active AND t.active) AS "lives!""#,
+                         s.id AS session, s.checks, s.created_at, coalesce(l.expires_at, s.expires_at) AS "expires_at!", a.id AS account, a.tenant_id,
+                         (l.ends_at > now() AND a.active AND t.active) IS TRUE AS "lives!""#,
             &lookup_hash(code)[..],
             &lookup_hash(browser)[..],
             instance.id,

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM tenant_domains d JOIN accounts a ON a.tenant_id = d.tenant_id\n                              WHERE a.id = $1 AND d.domain = $2 AND d.verified) AS \"own!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "own!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b9d725a1cad2fccf47f9f838e98fd0544d627325380e4ec86b637f3cba2e5166"
+}

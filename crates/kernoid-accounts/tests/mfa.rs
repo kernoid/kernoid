@@ -20,6 +20,8 @@ use kernoid_accounts::{
         RelyingParty,
         webauthn::{EDDSA, ES256},
     },
+    policies::PolicyScope,
+    role::{Principal, Role},
     session::{ClientMeta, FAILURES_PER_NAME},
 };
 use kernoid_store::events::EventStore;
@@ -224,6 +226,24 @@ async fn passkeys_register_and_check(pool: PgPool) {
         s.identity.start_passkey_check(&rp(), s.instance, &s.token).await.map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
+}
+
+/// Where only passkeys are allowed, the last administrator with one keeps it (KPR 0027, 5.3).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn the_last_allowed_way_of_an_administrator_stays(pool: PgPool) {
+    let s = setup(&pool).await;
+    let tenant = s.identity.account(s.account).await.unwrap().tenant;
+    s.identity.grant_role(tenant, Principal::Account(s.account), &Role::tenant_admin(), WHO).await.unwrap();
+    let mut authenticator = SoftPasskey::new(ES256);
+    register(&s, &mut authenticator).await;
+    let id = s.identity.passkeys(s.instance, &s.token).await.unwrap()[0].id;
+    let only = Value::from(vec!["passkey"]);
+    let scope = PolicyScope::Tenant(tenant, None);
+    s.identity.set_policy(scope, "login.methods", Some(&only), WHO).await.unwrap();
+    assert!(s.identity.remove_passkey(s.instance, &s.token, id).await.is_err());
+    assert_eq!(s.identity.passkeys(s.instance, &s.token).await.unwrap().len(), 1);
+    s.identity.set_policy(scope, "login.methods", None, WHO).await.unwrap();
+    s.identity.remove_passkey(s.instance, &s.token, id).await.unwrap();
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

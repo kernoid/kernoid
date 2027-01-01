@@ -264,7 +264,8 @@ impl Identity {
     /// Removes one of the session's account's passkeys.
     pub async fn remove_passkey(&self, instance: Uuid, token: &str, passkey: Uuid) -> Result<()> {
         let session = self.factor_session(instance, token).await?;
-        self.events
+        self.keeping_ways(instance, session.account.tenant)
+            .events
             .execute_with(
                 instance,
                 session.account.tenant,

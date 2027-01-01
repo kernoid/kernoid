@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM sieve_scripts s JOIN accounts a ON a.id = s.account_id\n               WHERE a.tenant_id = $1 AND a.active AND s.active AND s.content ~* '\\mredirect\\M'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b60939523bf4117b79ff378c28868b87b1ed2706f6aff75a17a53ccb4b5406f8"
+}

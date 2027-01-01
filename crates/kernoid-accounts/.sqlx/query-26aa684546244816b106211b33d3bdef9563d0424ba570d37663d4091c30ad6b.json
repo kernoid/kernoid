@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.program, d.project_id, d.declaration FROM policy_declarations d\n             WHERE (d.instance_id = $1 OR d.instance_id IS NULL)\n               AND (d.project_id IS NULL OR $2::uuid IS NULL\n                    OR EXISTS (SELECT 1 FROM projects p WHERE p.id = d.project_id AND p.tenant_id = $2)\n                    OR EXISTS (SELECT 1 FROM project_grants g WHERE g.project_id = d.project_id AND g.tenant_id = $2))\n             ORDER BY d.program, d.position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "program",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "policy_declarations",
+            "name": "program"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "policy_declarations",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "declaration",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "policy_declarations",
+            "name": "declaration"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "26aa684546244816b106211b33d3bdef9563d0424ba570d37663d4091c30ad6b"
+}

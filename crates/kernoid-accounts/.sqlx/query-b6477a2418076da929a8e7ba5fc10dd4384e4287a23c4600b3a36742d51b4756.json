@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT declaration FROM policy_declarations\n             WHERE instance_id IS NOT DISTINCT FROM $1 AND program = $2 ORDER BY position",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "declaration",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "policy_declarations",
+            "name": "declaration"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b6477a2418076da929a8e7ba5fc10dd4384e4287a23c4600b3a36742d51b4756"
+}

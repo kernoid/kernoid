@@ -1185,6 +1185,7 @@ impl Files {
         } else {
             update.parent.unwrap_or(node.parent)
         };
+        let named = update.name.is_some();
         let name = update.name.unwrap_or_else(|| node.name.clone());
         let moved = parent != node.parent;
         let renamed = moved || name != node.name;
@@ -1327,8 +1328,11 @@ impl Files {
         record(&mut tx, account, modseq, id, Change::Updated).await?;
         let before = node;
         let node = load_one(&mut tx, account, id).await?;
-        // What is only moved within its store is here already; what goes into the trash gets a name there by itself.
-        if new_content.is_some() || node.media_type != before.media_type || (node.name != before.name && !to_trash) {
+        // What is only moved within its store is here already, also with a number it got in the trash.
+        if new_content.is_some()
+            || node.media_type != before.media_type
+            || (node.name != before.name && (named || !to_trash))
+        {
             policy::check(&mut *tx, account, node.taken(new_content.is_some()).as_slice()).await?;
         }
         tx.commit().await?;
