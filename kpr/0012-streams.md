@@ -226,7 +226,9 @@ receiving key is the one the roster published.
 `write` if the inviting device may write, otherwise nothing, i.e. reading), whatever its request asks for, and never
 more than the inviting device has when it adds it. The permissions stay with the inviting device; the invitation does
 not carry them. Until it is added, the invited device knows the space as one it waits for (`Streams::waiting`), also
-after a restart, and not among those it is in (`Streams::spaces`). An invitation is good for 24 hours and once: the inviting device takes nobody in after that. A request
+after a restart, and not among those it is in (`Streams::spaces`). An invitation is good for 24 hours and once: the inviting device takes nobody in after that.
+Before it adds a device it MUST note which invitation that one comes with, and where it did not learn the relay's answer, it MUST look
+in the roster before it lets anyone in with the same invitation. A request
 the roster's rules refuse is passed over. An invitation MAY be good for less (`Inviting::lasts`), and the inviting device can take it
 back (`Streams::withdraw`).
 

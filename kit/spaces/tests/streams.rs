@@ -971,6 +971,8 @@ enum Do {
     Fail,
     /// A refusal.
     Say(u16, serde_json::Value),
+    /// The relay gets it, and something on the way answers this.
+    Replace(u16),
     /// The relay's answer to `follow`, with at most so many records of a stream; it has `more` then.
     Shorten(usize),
 }
@@ -1018,6 +1020,10 @@ impl Transport for Wire {
                 Err("the answer was lost".into())
             }
             Do::Fail => Err("offline".into()),
+            Do::Replace(status) => {
+                self.inner.send(method, url, headers, body)?;
+                Ok((status, vec![]))
+            }
             Do::Shorten(most) => {
                 let (status, bytes) = self.inner.send(method, url, headers, body)?;
                 let mut answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -1629,6 +1635,95 @@ fn nobody_comes_in_unasked_with_an_invitation_that_asks() {
     assert!(house.laptop.sync(&space).unwrap().added.is_empty());
     assert!(thief.sync(&space).unwrap().waiting);
     assert!(house.laptop.let_in(&space, &id, &thief.asked_with(&space).unwrap().unwrap()).is_err());
+}
+
+/// The relay adds a device, and its answer is lost: the next synchronisation says who came in, and nobody follows.
+#[test]
+fn an_invitation_is_good_once_whatever_becomes_of_the_relays_answer() {
+    let Some(url) = relay() else { return };
+    for asks in [false, true] {
+        let mut house = House::new(&url);
+        let space = house.space.clone();
+        let inviting = Inviting { new_person: true, asks, ..Inviting::default() };
+        // The phone removes one, too.
+        let alice = house.laptop.person(&space).unwrap();
+        house.laptop.set_permissions(&space, &alice, &[Permission::Write, Permission::Members]).unwrap();
+        // The next synchronisation, the invitation taken back before it, or the device removed by another one before it.
+        for (round, between) in ["nothing", "withdrawn", "invited", "removed"].into_iter().enumerate() {
+            let invitation = house.laptop.invite_as(&space, &inviting).unwrap();
+            let id = invitation_id(&invitation).unwrap();
+            let (mut carol, mut late) = (device(&format!("carol-{round}")), device(&format!("late-{round}")));
+            carol.join(&invitation, None, Some("Carol")).unwrap();
+            let request = carol.asked_with(&space).unwrap().unwrap();
+            if asks {
+                house.laptop.let_in(&space, &id, &request).unwrap();
+            }
+            house.laptop_wire.does(|method, url, _| match method {
+                "POST" if url.ends_with("/roster") => Do::LoseAnswer,
+                _ => Do::Pass,
+            });
+            assert!(house.laptop.sync(&space).is_err());
+            house.laptop_wire.passes();
+            let came = carol.device_id(&space).unwrap();
+            assert!(!carol.sync(&space).unwrap().waiting, "the relay has it");
+            match between {
+                "withdrawn" => assert!(house.laptop.withdraw(&space, &id).unwrap(), "not known here yet"),
+                "invited" => drop(house.laptop.invite(&space, false).unwrap()),
+                "removed" => {
+                    house.phone.sync(&space).unwrap();
+                    house.phone.remove_device(&space, &came).unwrap();
+                }
+                _ => {}
+            }
+            late.join(&invitation, None, Some("Late")).unwrap();
+            if between == "nothing" {
+                house.laptop.invite(&space, false).unwrap();
+                house.laptop_wire.does(|_, url, _| if url.ends_with("/requests") { Do::Fail } else { Do::Pass });
+                assert!(house.laptop.sync(&space).is_err(), "said again after a break");
+                house.laptop_wire.passes();
+            }
+            let report = house.laptop.sync(&space).unwrap();
+            let added = if between == "removed" { vec![] } else { vec![came] };
+            assert_eq!(report.added, added, "{between}, asks: {asks}");
+            assert!(report.asking.is_empty(), "{report:?}");
+            if between != "removed" {
+                assert_eq!(house.laptop.came_with(&space, &came).unwrap(), Some(id));
+            }
+            let report = house.laptop.sync(&space).unwrap();
+            assert!(report.added.is_empty() && report.asking.is_empty(), "said once: {report:?}");
+            assert!(late.sync(&space).unwrap().waiting);
+            assert!(!house.laptop.withdraw(&space, &id).unwrap());
+            assert!(house.laptop.let_in(&space, &id, &late.asked_with(&space).unwrap().unwrap()).is_err());
+        }
+    }
+}
+
+/// Another request with the same invitation, tried before it is known that the first one came in, changes nothing.
+#[test]
+fn a_second_try_does_not_forget_who_came_first() {
+    let Some(url) = relay() else { return };
+    let mut house = House::new(&url);
+    let space = house.space.clone();
+    let invitation = house.laptop.invite(&space, true).unwrap();
+    let (mut carol, mut late) = (device("carol-phone"), device("late-phone"));
+    for guest in [&mut carol, &mut late] {
+        guest.join(&invitation, None, Some("Guest")).unwrap();
+    }
+    // The relay adds the first and something on the way answers for it; the second it refuses, as the roster has moved on.
+    let mut first = true;
+    house.laptop_wire.does(move |method, url, _| {
+        if method == "POST" && url.ends_with("/roster") && std::mem::take(&mut first) {
+            Do::Replace(502)
+        } else {
+            Do::Pass
+        }
+    });
+    let _ = house.laptop.sync(&space);
+    house.laptop_wire.passes();
+    assert_eq!(house.laptop.sync(&space).unwrap().added, [carol.device_id(&space).unwrap()]);
+    assert!(house.laptop.sync(&space).unwrap().added.is_empty());
+    assert!(!carol.sync(&space).unwrap().waiting);
+    assert!(late.sync(&space).unwrap().waiting);
 }
 
 /// The identity of a device does not cover the key that the space's keys are sealed to; what is chosen does.

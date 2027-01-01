@@ -110,10 +110,27 @@ fn request_id(request: &Joining) -> Sha256Hash {
 }
 
 impl State {
-    /// Notes which invitation a device is about to come in with, and forgets those of devices that left.
+    /// Notes which invitation a device is about to come in with, and forgets those of devices that left – but none while
+    /// its invitation is kept: whether the device came in may not be known yet.
     pub(super) fn note_coming(&mut self, roster: &Roster, device: DeviceKeyId, invitation: usize) {
-        self.came.retain(|known, _| roster.device(known).is_some());
+        let kept: BTreeSet<Sha256Hash> = self.invited.iter().filter_map(Invited::id).collect();
+        self.came.retain(|known, with| roster.device(known).is_some() || kept.contains(with));
         self.came.insert(device, self.invited[invitation].id().expect("it proved the request"));
+    }
+
+    /// The device that came in with an invitation, as the roster's records say – also one that left again.
+    fn who_came(&self, roster: &Roster, invitation: &Sha256Hash) -> Option<DeviceKeyId> {
+        let added = |device: &DeviceKeyId| {
+            roster.records().iter().any(|record| record.add_devices.iter().any(|added| added.id == *device))
+        };
+        self.came.iter().find(|(device, with)| *with == invitation && added(device)).map(|(device, _)| *device)
+    }
+
+    /// Whether an invitation is kept: while it is open, and until it is known what became of a device that was about to
+    /// come in with it.
+    fn keeps(&self, invited: &Invited, now: u64) -> bool {
+        let tried = || invited.id().is_some_and(|id| self.came.values().any(|with| *with == id));
+        invited.is_open(now) || (invited.used.is_none() && tried())
     }
 }
 
@@ -258,6 +275,9 @@ impl<B: StreamBackend> Streams<B> {
     /// enough, for the identity does not cover the key the space's keys are sealed to.
     pub fn let_in(&self, space: &SpaceId, invitation: &Sha256Hash, request: &Sha256Hash) -> Result<(), SyncError> {
         let mut state = self.state(space)?;
+        if state.who_came(&self.roster(space)?, invitation).is_some() {
+            return Err(state_error("a device came in with this invitation already"));
+        }
         let now = now_s();
         let open = |invited: &&mut Invited| invited.asks() && invited.is_open(now) && invited.id() == Some(*invitation);
         let invited = state.invited.iter_mut().find(open);
@@ -267,7 +287,8 @@ impl<B: StreamBackend> Streams<B> {
     }
 
     /// Takes back an invitation made here, by its [`invitation_id`]: nobody comes in with it any more. Whether there was
-    /// one that was open; whoever came in already stays ([`Streams::remove_device`]).
+    /// one that was open; whoever came in already stays ([`Streams::remove_device`]). Where the last synchronisation broke
+    /// off while it let a device in, only the next one knows whether that came in, and says so ([`StreamsReport::added`]).
     pub fn withdraw(&self, space: &SpaceId, invitation: &Sha256Hash) -> Result<bool, SyncError> {
         let mut state = self.state(space)?;
         let now = now_s();
@@ -275,7 +296,14 @@ impl<B: StreamBackend> Streams<B> {
         let Some(index) = state.invited.iter().position(|i| open(i) && i.id() == Some(*invitation)) else {
             return Ok(false);
         };
-        state.invited.remove(index);
+        if state.who_came(&self.roster(space)?, invitation).is_some() {
+            return Ok(false);
+        }
+        // Ended, and kept until it is known whether a device came in with it.
+        state.invited[index].made = 0;
+        if !state.keeps(&state.invited[index], now) {
+            state.invited.remove(index);
+        }
         self.save_state(space, &state)?;
         Ok(true)
     }
@@ -306,7 +334,9 @@ impl<B: StreamBackend> Streams<B> {
         permissions.sort();
         permissions.dedup();
         let secret: [u8; 16] = kernoid_core::random();
-        state.invited.retain(|i| now_s().saturating_sub(i.made) < INVITATION_LIFETIME);
+        let now = now_s();
+        let kept = state.invited.iter().filter(|invited| state.keeps(invited, now)).cloned().collect();
+        state.invited = kept;
         state.invited.push(Invited {
             secret: format!("{}{}", if inviting.asks { ASKS } else { "" }, kernoid_codec::hex::encode(secret)),
             made: now_s() - (INVITATION_LIFETIME - inviting.lasts.unwrap_or(INVITATION_LIFETIME)),
@@ -631,18 +661,30 @@ impl<B: StreamBackend> Streams<B> {
         state: &mut State,
         report: &mut StreamsReport,
     ) -> Result<(), SyncError> {
-        // An invitation is good for a day at most, whenever its request arrives: whoever finds it later does not come in.
+        // An invitation is good once: the relay may have added a device whose answer did not arrive here.
         let invited = state.invited.len();
+        let roster = self.roster(space)?;
+        let mut settled = BTreeSet::new();
+        for id in state.invited.iter().filter_map(Invited::id) {
+            if let Some(device) = state.who_came(&roster, &id) {
+                settled.insert(id);
+                if roster.device(&device).is_some() {
+                    report.added.push(device);
+                }
+            }
+        }
+        // And for a day at most, whenever its request arrives: whoever finds it later does not come in.
         let now = now_s();
-        state.invited.retain(|invited| invited.is_open(now));
+        state.invited.retain(|invited| invited.is_open(now) && invited.id().is_none_or(|id| !settled.contains(&id)));
+        let requests: Vec<Value> = if state.invited.is_empty() {
+            vec![]
+        } else {
+            client.json("GET", &format!("/v2/spaces/{space}/requests"), Tokens::default(), None)?
+        };
+        // Not before the relay answered: what breaks off there is said again by the next synchronisation.
         if state.invited.len() < invited {
             self.save_state(space, state)?;
         }
-        if state.invited.is_empty() {
-            return Ok(());
-        }
-        let requests: Vec<Value> =
-            client.json("GET", &format!("/v2/spaces/{space}/requests"), Tokens::default(), None)?;
         for request in requests {
             let Ok(joining) = from_root::<Joining>(request.to_string().as_bytes()) else { continue };
             let Some(index) = state.invited.iter().position(|invited| {

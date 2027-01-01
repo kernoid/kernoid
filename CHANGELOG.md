@@ -21,6 +21,8 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 - **A device that waits to join a space only learns whether it was let in**: a relay hands it the roster once it is, and an
   empty list until then. Invitations work as before, with earlier versions too. A device of an earlier version that waits
   while its relay is updated may say until it is let in that the relay is behind; it then comes in by itself.
+- **Spaces: a device that was let in while the connection broke off** is named in `StreamsReport::added` by the next
+  synchronisation.
 - **Apps for iOS: SQLite is built without `statfs` and `fstatfs`**, for which Apple wants a reason and has none that fits. The build hook
   does it (`buildRustLibrary`); an app that did so itself can drop its own flags.
 
