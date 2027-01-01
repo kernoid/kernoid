@@ -129,7 +129,11 @@ Future<({File library, List<Uri> sources})> _cargo(
       for (final argument in target.linkerArguments) ...['-C', 'link-arg=$argument'],
     ],
     crate,
-    {...environment, ...target.environment},
+    {
+      ...environment,
+      ...target.environment,
+      if (code.targetOS == OS.iOS) ...await sqliteWithoutStatfs(folder.resolve('include/')),
+    },
   );
   final built = folder.resolve('${target.triple}/release/');
   final file = File.fromUri(built.resolve(code.targetOS.dylibFileName(library)));
@@ -138,6 +142,38 @@ Future<({File library, List<Uri> sources})> _cargo(
   final notes = File.fromUri(built.resolve('${file.uri.pathSegments.last.replaceFirst(RegExp(r'\.\w+$'), '')}.d'));
   return (library: file, sources: notes.existsSync() ? sourcesOf(await notes.readAsString()) : const <Uri>[]);
 }
+
+/// What cargo is told in the environment so that the library's SQLite calls neither `statfs` nor `fstatfs`: on iOS Apple
+/// wants a reason for them, and none on its list is what SQLite asks them, the kind of file system a file is on.
+///
+/// Without `SQLITE_ENABLE_LOCKING_STYLE` SQLite does not look for network drives, to lock files there in other ways. The
+/// question left is whether a file is on a FAT drive, whose faults it works around: a header of ours, written into
+/// [folder], answers no for it. Neither kind of drive holds an app's own files on iOS; on macOS one may, so SQLite stays as
+/// it is there. [environment] is what holds already: its flags and folders are kept.
+Future<Map<String, String>> sqliteWithoutStatfs(Uri folder, {Map<String, String>? environment}) async {
+  final header = File.fromUri(folder.resolve('kernoid_sqlite.h'));
+  await header.parent.create(recursive: true);
+  await header.writeAsString(_sqliteHeader);
+  final before = environment ?? Platform.environment;
+  return {
+    'LIBSQLITE3_FLAGS': [
+      '-DSQLITE_ENABLE_LOCKING_STYLE=0',
+      '-DSQLITE_CUSTOM_INCLUDE=kernoid_sqlite.h',
+      ?before['LIBSQLITE3_FLAGS'],
+    ].join(' '),
+    'C_INCLUDE_PATH': [header.parent.path, ?before['C_INCLUDE_PATH']].join(':'),
+  };
+}
+
+/// The system's own declaration comes first: what follows would garble it.
+const _sqliteHeader = '''
+/* SPDX-License-Identifier: MIT */
+#include <string.h>
+#include <sys/param.h>
+#include <sys/mount.h>
+#undef fstatfs
+#define fstatfs(file, about) (memset((about), 0, sizeof *(about)), 0)
+''';
 
 /// The files that cargo's notes (`<library>.d`, in make's syntax) name as what a library was built from.
 List<Uri> sourcesOf(String notes) {

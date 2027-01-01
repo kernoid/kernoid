@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: MIT -->
-<!-- What Apple wants to know of kernoid's Rust library on iOS; lib/privacy.dart puts it into the library's framework. The
-     README says what is OPEN: SQLite calls statfs and fstatfs, for which Apple's list has no reason that is true. -->
+<!-- What Apple wants to know of kernoid's Rust library on iOS; lib/privacy.dart puts it into the library's framework.
+     SQLite is built so that it calls neither statfs nor fstatfs (lib/build.dart), for which Apple's list has no reason that is true. -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>

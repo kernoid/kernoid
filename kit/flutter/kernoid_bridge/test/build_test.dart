@@ -41,6 +41,36 @@ CodeConfig _config(OS os, Architecture architecture, {IOSSdk sdk = IOSSdk.iPhone
 void main() {
   tearDownAll(() => _out.deleteSync(recursive: true));
 
+  test('SQLite for iOS is built without statfs', () async {
+    final folder = _out.uri.resolve('with a space/');
+    final told = await sqliteWithoutStatfs(
+      folder,
+      environment: {'LIBSQLITE3_FLAGS': '-DOTHER', 'C_INCLUDE_PATH': '/other'},
+    );
+    expect(told['LIBSQLITE3_FLAGS'], endsWith(' -DOTHER'));
+    final [ours, other] = told['C_INCLUDE_PATH']!.split(':');
+    expect(other, '/other');
+    expect(File('$ours/kernoid_sqlite.h').existsSync(), isTrue);
+    expect((await sqliteWithoutStatfs(folder, environment: {}))['LIBSQLITE3_FLAGS'], isNot(contains('null')));
+    if (!Platform.isMacOS) return;
+    // As SQLite calls it, in a file that takes the header in first and the system's afterwards.
+    final source = File.fromUri(_out.uri.resolve('asks.c'))
+      ..writeAsStringSync('''
+#include "kernoid_sqlite.h"
+#include <sys/mount.h>
+int asks(int file) {
+  struct statfs about;
+  if( fstatfs(file, &about) == -1 ) return 1;
+  return about.f_fstypename[0];
+}
+''');
+    final object = '${_out.path}/asks.o';
+    final built = await Process.run('/usr/bin/cc', ['-c', source.path, '-o', object], environment: told);
+    expect(built.exitCode, 0, reason: '${built.stderr}');
+    final calls = await Process.run('/usr/bin/nm', ['-u', object]);
+    expect(calls.stdout, isNot(contains('statfs')));
+  });
+
   test('each system and processor the apps are made for has its target', () {
     String triple(OS os, Architecture architecture, {IOSSdk sdk = IOSSdk.iPhoneOS}) =>
         RustTarget.of(_config(os, architecture, sdk: sdk)).triple;

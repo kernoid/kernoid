@@ -38,9 +38,11 @@ The name at the end is the library's. A program whose own crate calls more of wh
 names all of it, after the name. An extension of the app that links this crate itself, as a File Provider does, has its own
 bundle and needs a manifest there, too.
 
-**OPEN:** SQLite calls `statfs` and `fstatfs` to learn the kind of file system and choose how to lock. Apple counts them as asking for
-disk space, and none of its reasons for that is true here, so the manifest names none. Whether App Store Connect takes the
-library so, only an upload shows; Apple can be [asked for a new reason](https://developer.apple.com/contact/request/privacy-manifest-reason/).
+SQLite asks `statfs` and `fstatfs` for the kind of file system. Apple counts them as asking for disk space, and none of its reasons for
+that is true here. So `buildRustLibrary` builds SQLite for iOS without them (`sqliteWithoutStatfs` in `lib/build.dart`), and an app does
+nothing for it. What is built for iOS without that hook, as an extension may be, needs the same environment for cargo:
+`LIBSQLITE3_FLAGS`, and `C_INCLUDE_PATH` with the header. `nm -u` on the library shows what it calls. On macOS, where Apple asks for
+no reasons, SQLite stays as it is: a person's files may be on a network drive there.
 
 **Licences:** `licenses/rust.txt` holds the texts of everything in the library, which an app has to bring along; the pubspec names
 it, so Flutter puts it into the app, and `LicensesPage` of `kernoid_shell` shows it. After a change of `rust/Cargo.lock`, of the Rust
